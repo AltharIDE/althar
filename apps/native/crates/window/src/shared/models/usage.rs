@@ -90,6 +90,8 @@ pub struct UsageLine {
     pub id: String,
     pub name: String,
     pub mark: Option<Brand>,
+    /// It is on a plan, rather than paid per use.
+    pub by_plan: bool,
     /// What a plan's account took, as a share of its week.
     pub took: Option<f64>,
     /// What a key's account spent, in dollars.
@@ -119,6 +121,7 @@ pub fn usage_lines(usage: Option<&[AccountUse]>, names: &ModelNames) -> Vec<Usag
                     Some(provider) => provider_words(use_, provider, Some(names)),
                 },
                 mark: brand_of(&use_.agent_id),
+                by_plan: paid_by_plan,
                 took: paid_by_plan
                     .then(|| use_.took.map(|took| took.get()))
                     .flatten(),

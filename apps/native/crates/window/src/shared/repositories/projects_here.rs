@@ -115,9 +115,7 @@ fn page_clones(product: &Product) -> bool {
 }
 
 /// The connections of a list, as it knows them.
-pub(super) fn connections_of(
-    list: Option<&ConnectionList>,
-) -> impl Iterator<Item = &ConnectionSummary> {
+pub fn connections_of(list: Option<&ConnectionList>) -> impl Iterator<Item = &ConnectionSummary> {
     list.into_iter()
         .flat_map(|list| &list.connections)
         .filter_map(|connection| match connection {

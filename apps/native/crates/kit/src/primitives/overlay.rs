@@ -1273,6 +1273,8 @@ struct Open {
     bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     on_escape: Rc<RefCell<OnEscape>>,
     close: Rc<RefCell<Option<OnClose>>>,
+    /// It only says more of what is under it, as a tooltip does.
+    tip: bool,
 }
 
 /// What shuts a layer's overlay, for a part inside it that shuts it (`PopoverClose`).
@@ -1411,12 +1413,27 @@ impl Layer {
             bounds: bounds.clone(),
             on_escape: Rc::new(RefCell::new(on_escape)),
             close: Rc::new(RefCell::new(None)),
+            tip: false,
         });
         Layer {
             id: layers.next,
             _alive: alive,
             bounds,
             on_outside: Rc::new(RefCell::new(None)),
+        }
+    }
+
+    /// It only says more of what is under it, as a tooltip or a preview does: the page keeps its keys while it shows
+    /// ([`overlaid`]).
+    pub fn is_tip(&self, cx: &mut App) {
+        if cx.has_global::<Layers>()
+            && let Some(open) = cx
+                .global_mut::<Layers>()
+                .open
+                .iter_mut()
+                .find(|open| open.id == self.id)
+        {
+            open.tip = true;
         }
     }
 
@@ -1529,9 +1546,16 @@ pub fn close_layer(id: u64, window: &mut Window, cx: &mut App) {
     }
 }
 
-/// Whether a layer is open in `window`: something is over the page, which Escape closes first (`overlaid`).
+/// Whether something is open over the page in `window`, which has the keys until Escape closes it (`overlaid`): not a
+/// tooltip or a preview, which only says more of what is under it.
 pub fn overlaid(window: &Window, cx: &App) -> bool {
-    top(window, cx).is_some()
+    let id = window.window_handle().window_id();
+    cx.try_global::<Layers>().is_some_and(|layers| {
+        layers
+            .open
+            .iter()
+            .any(|open| open.window == id && !open.tip && open.alive.strong_count() > 0)
+    })
 }
 
 // ---- Focus kept inside ----

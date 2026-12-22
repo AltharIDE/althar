@@ -128,6 +128,216 @@ fn under(root: u32) -> Vec<(u32, String)> {
     found
 }
 
+/// On a Mac each renderer shut itself in as it started, as the system says of it.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_page_runs_in_chromiums_sandbox() {
+    unsafe extern "C" {
+        /// Whether the process is in a sandbox (libsandbox's, which has no header): with no operation asked about, 1
+        /// where it is in any.
+        fn sandbox_check(pid: i32, operation: *const std::ffi::c_char, kind: i32, ...) -> i32;
+    }
+    let Some(cef) = cef() else {
+        eprintln!("skipped: ALTHAR_CEF_DIR doesn't hold CEF");
+        return;
+    };
+    let cache = tempfile::tempdir().unwrap();
+    let web = Web::new(
+        helper(),
+        cache.path().into(),
+        format!("live-sandbox-{}", std::process::id()),
+    );
+    web.set_cef(cef);
+    let (tell, events) = mpsc::channel();
+    let page = web
+        .open(
+            Opening {
+                url: "data:text/html,<p>Kept in".into(),
+                width: 200,
+                height: 100,
+                scale: 1.0,
+                purpose: Purpose::Beside,
+                profile: Some("task-sandbox".into()),
+                listening: vec![],
+                allowed: vec![],
+            },
+            move |event| {
+                let _ = tell.send(event);
+            },
+        )
+        .unwrap();
+    wait_for(&events, "frame", |event| {
+        matches!(event, PageEvent::Frame { .. })
+    });
+    let said = std::process::Command::new("ps")
+        .args(["-axo", "pid=,ppid=,command="])
+        .output()
+        .unwrap();
+    let processes: Vec<(i32, i32, String)> = String::from_utf8_lossy(&said.stdout)
+        .lines()
+        .filter_map(|line| {
+            let mut parts = line.split_whitespace();
+            let (pid, parent) = (parts.next()?.parse().ok()?, parts.next()?.parse().ok()?);
+            Some((pid, parent, parts.collect::<Vec<_>>().join(" ")))
+        })
+        .collect();
+    let own = std::process::id() as i32;
+    let renderers: Vec<&(i32, i32, String)> = processes
+        .iter()
+        .filter(|(_, parent, command)| {
+            command.contains("--type=renderer")
+                && processes
+                    .iter()
+                    .any(|(pid, of, _)| pid == parent && *of == own)
+        })
+        .collect();
+    assert!(!renderers.is_empty(), "no renderer among {processes:?}");
+    for (pid, _, command) in renderers {
+        // SAFETY: with no operation named, nothing more is read of the call's arguments.
+        let kept = unsafe { sandbox_check(*pid, std::ptr::null(), 0) };
+        assert_eq!(kept, 1, "a renderer runs outside it: {command}");
+    }
+    web.close(page);
+}
+
+/// On Windows Chromium gives each renderer a token at the system's lowest level of trust, which nothing of the person's
+/// lets in: as the package has the helper, started by CEF's own program (`ALTHAR_WEB_SANDBOX=1`).
+#[cfg(windows)]
+#[test]
+fn a_page_runs_in_chromiums_sandbox_as_packaged() {
+    let Some(cef) = cef() else {
+        eprintln!("skipped: ALTHAR_CEF_DIR doesn't hold CEF");
+        return;
+    };
+    if std::env::var_os("ALTHAR_WEB_SANDBOX").is_none() {
+        eprintln!("skipped: ALTHAR_WEB_SANDBOX doesn't say the helper is the packaged one");
+        return;
+    }
+    let cache = tempfile::tempdir().unwrap();
+    let web = Web::new(
+        helper(),
+        cache.path().into(),
+        format!("live-sandbox-{}", std::process::id()),
+    );
+    web.set_cef(cef);
+    let (tell, events) = mpsc::channel();
+    let page = web
+        .open(
+            Opening {
+                url: "data:text/html,<p>Kept in".into(),
+                width: 200,
+                height: 100,
+                scale: 1.0,
+                purpose: Purpose::Beside,
+                profile: Some("task-sandbox".into()),
+                listening: vec![],
+                allowed: vec![],
+            },
+            move |event| {
+                let _ = tell.send(event);
+            },
+        )
+        .unwrap();
+    wait_for(&events, "frame", |event| {
+        matches!(event, PageEvent::Frame { .. })
+    });
+    let trust: Vec<(u32, Option<u32>)> = integrity::under(std::process::id())
+        .into_iter()
+        .map(|pid| (pid, integrity::of(pid)))
+        .collect();
+    if !trust.iter().any(|(_, level)| *level == Some(0)) {
+        let lines = std::process::Command::new("powershell")
+            .args([
+                "-NoProfile",
+                "-Command",
+                "Get-CimInstance Win32_Process -Filter \"Name='althar-web-helper.exe'\" | ForEach-Object { \"$($_.ProcessId) of $($_.ParentProcessId): $($_.CommandLine)\" }",
+            ])
+            .output()
+            .map(|said| String::from_utf8_lossy(&said.stdout).into_owned());
+        panic!("no process of the page's is untrusted: {trust:?}, of {lines:?}");
+    }
+    web.close(page);
+}
+
+/// How far Windows trusts a process: its token's integrity level, 0 where it is untrusted, 0x2000 as a person starts it.
+#[cfg(windows)]
+mod integrity {
+    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::Security::{
+        GetSidSubAuthority, GetSidSubAuthorityCount, GetTokenInformation, TOKEN_MANDATORY_LABEL,
+        TOKEN_QUERY, TokenIntegrityLevel,
+    };
+    use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
+        TH32CS_SNAPPROCESS,
+    };
+    use windows_sys::Win32::System::Threading::{
+        OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+
+    /// Every process under `root`.
+    pub fn under(root: u32) -> Vec<u32> {
+        let mut all: Vec<(u32, u32)> = Vec::new();
+        // SAFETY: the entry says its own size, and the snapshot is closed once read.
+        unsafe {
+            let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+            assert_ne!(snapshot, INVALID_HANDLE_VALUE);
+            let mut entry: PROCESSENTRY32W = std::mem::zeroed();
+            entry.dwSize = size_of::<PROCESSENTRY32W>() as u32;
+            let mut more = Process32FirstW(snapshot, &mut entry);
+            while more != 0 {
+                all.push((entry.th32ProcessID, entry.th32ParentProcessID));
+                more = Process32NextW(snapshot, &mut entry);
+            }
+            CloseHandle(snapshot);
+        }
+        let mut found = vec![root];
+        let mut at = 0;
+        while at < found.len() {
+            let parent = found[at];
+            for (pid, of) in &all {
+                if *of == parent && !found.contains(pid) {
+                    found.push(*pid);
+                }
+            }
+            at += 1;
+        }
+        found.split_off(1)
+    }
+
+    pub fn of(pid: u32) -> Option<u32> {
+        // SAFETY: every handle is closed, and the label is read from a buffer aligned and as long as Windows said it filled.
+        unsafe {
+            let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+            if process.is_null() {
+                return None;
+            }
+            let mut token: HANDLE = std::ptr::null_mut();
+            let opened = OpenProcessToken(process, TOKEN_QUERY, &mut token);
+            CloseHandle(process);
+            if opened == 0 {
+                return None;
+            }
+            let mut label = [0u64; 16];
+            let mut length = 0;
+            let read = GetTokenInformation(
+                token,
+                TokenIntegrityLevel,
+                label.as_mut_ptr().cast(),
+                size_of_val(&label) as u32,
+                &mut length,
+            );
+            CloseHandle(token);
+            if read == 0 {
+                return None;
+            }
+            let sid = (*label.as_ptr().cast::<TOKEN_MANDATORY_LABEL>()).Label.Sid;
+            let last = u32::from(*GetSidSubAuthorityCount(sid)).checked_sub(1)?;
+            Some(*GetSidSubAuthority(sid, last))
+        }
+    }
+}
+
 /// What a page runs is in Chromium's sandbox, as Electron's was: its renderer under a filter of the system calls it may
 /// make, in namespaces of its own, where it finds no other process. `ALTHAR_WEB_SANDBOX=1` says this system allows it,
 /// so a run where it should be there fails without it.
@@ -947,6 +1157,445 @@ fn the_runtime_s_page_calls_are_carried_out_on_its_owner_s_page() {
     web.stop();
 }
 
+/// A page reaches a run on a worker through its tunnel: the page, what it reads, where its app sends it on and its live
+/// reload's WebSocket carry the tunnel's secret, back and forward and all; a site elsewhere that points at the tunnel gets
+/// nothing of it; and it closes with the page.
+#[test]
+fn a_page_reaches_a_run_on_a_worker_through_a_tunnel_of_its_own() {
+    use althar_web::beside::{Beside, Line, PageMove};
+    use althar_web::tunnels::Tunnels;
+    use althar_web::tunnels::loopback::{OpenFailed, Whole, Worker, WorkerSocket};
+    use std::io::{Read, Write};
+    use std::net::TcpStream;
+
+    /// The run is what listens on this port here.
+    struct Here(u16);
+    impl Worker for Here {
+        fn open(&self) -> Result<WorkerSocket, OpenFailed> {
+            let socket = TcpStream::connect(("127.0.0.1", self.0)).unwrap();
+            let (read, close) = (socket.try_clone().unwrap(), socket.try_clone().unwrap());
+            Ok(WorkerSocket {
+                read: Box::new(read),
+                write: Box::new(socket),
+                close: Arc::new(move || {
+                    let _ = close.shutdown(std::net::Shutdown::Both);
+                }),
+            })
+        }
+        fn whole(&self, _: &str, _: &str) -> Option<Result<Whole, OpenFailed>> {
+            None
+        }
+    }
+
+    let cache = tempfile::tempdir().unwrap();
+    let Some(web) = web_for("tunnel", cache.path()) else {
+        eprintln!("skipped: ALTHAR_CEF_DIR doesn't hold CEF");
+        return;
+    };
+    // The run's app: `/` goes on to `/app`, which reads a script and opens a WebSocket.
+    let (server, port) = listener();
+    let asked: Arc<Mutex<Vec<String>>> = Arc::default();
+    let hearing = asked.clone();
+    std::thread::spawn(move || {
+        for stream in server.incoming() {
+            let Ok(mut stream) = stream else { continue };
+            let asked = hearing.clone();
+            std::thread::spawn(move || {
+                loop {
+                    let mut head = Vec::new();
+                    let mut byte = [0u8; 1];
+                    while !head.ends_with(b"\r\n\r\n") {
+                        match stream.read(&mut byte) {
+                            Ok(1) => head.push(byte[0]),
+                            _ => return,
+                        }
+                    }
+                    let head = String::from_utf8_lossy(&head).into_owned();
+                    let path = head.split(' ').nth(1).unwrap_or("/").to_owned();
+                    asked.lock().unwrap().push(path.clone());
+                    let (kind, body) = match path.as_str() {
+                        "/" => {
+                            let _ = stream.write_all(
+                                b"HTTP/1.1 302 Found\r\nLocation: /app\r\nContent-Length: 0\r\n\r\n",
+                            );
+                            continue;
+                        }
+                        "/hmr" => {
+                            let key = head
+                                .lines()
+                                .find_map(|line| {
+                                    let (name, value) = line.split_once(':')?;
+                                    name.eq_ignore_ascii_case("sec-websocket-key")
+                                        .then(|| value.trim().to_owned())
+                                })
+                                .unwrap_or_default();
+                            // The one key a page may be sent this accept for is worked out by the page's own: SHA-1.
+                            let accept = accept_of(&key);
+                            let _ = write!(
+                                stream,
+                                "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Accept: {accept}\r\n\r\n"
+                            );
+                            let _ = stream.write_all(b"\x81\x02ok");
+                            let _ = stream.read(&mut byte);
+                            return;
+                        }
+                        "/app.js" => (
+                            "text/javascript",
+                            "document.title='ran';new WebSocket(location.origin.replace('http','ws')+'/hmr').onmessage=e=>document.title+=' and heard '+e.data",
+                        ),
+                        "/missing.js" => {
+                            let _ = stream
+                                .write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n");
+                            continue;
+                        }
+                        "/many" => (
+                            "text/html",
+                            "<title>Many</title><script>for(let n=0;n<12;n++)document.write(`<script src=/part${n}.js><\\/script>`)</script><script src=/missing.js></script>",
+                        ),
+                        path if path.starts_with("/part") => ("text/javascript", "0"),
+                        _ => (
+                            "text/html",
+                            "<title>App</title><script type=module src=/app.js></script>",
+                        ),
+                    };
+                    let _ = write!(
+                        stream,
+                        "HTTP/1.1 200 OK\r\nContent-Type: {kind}\r\nContent-Length: {}\r\n\r\n{body}",
+                        body.len()
+                    );
+                }
+            });
+        }
+    });
+    let beside = Beside::new(web.clone(), String::new());
+    beside.set_tunnels(Tunnels::new(move |_| Arc::new(Here(port))));
+    let owner = "task_0123456789abcdef0123456789abcdef";
+    let run = "althar-preview://proc_0123456789abcdef0123456789abcdef.proj_0123456789abcdef0123456789abcdef/";
+    let until = |what: &str, there: &dyn Fn(&str, &str) -> bool| -> (String, String) {
+        let by = Instant::now() + WAIT;
+        loop {
+            let state = beside.state(owner);
+            if let Some(state) = &state
+                && !state.loading
+                && there(&state.address, &state.title)
+            {
+                return (state.address.clone(), state.title.clone());
+            }
+            assert!(Instant::now() < by, "{what}: {state:?}");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    };
+    beside.person_open(owner, run).unwrap();
+    let (address, _) = until("the run", &|_, title| title == "ran and heard ok");
+    assert!(address.starts_with("http://127.0.0.1:") && address.ends_with("/app"));
+    let tunnel = address.trim_end_matches("/app").to_owned();
+
+    // A site elsewhere, whose link to the tunnel gets nothing of it: refused there.
+    let link = format!("<title>Site</title><a id=in href='{tunnel}/linked'>in</a>");
+    let site = serve(Box::leak(link.into_boxed_str()));
+    beside.person_open(owner, &site).unwrap();
+    until("the site", &|_, title| title == "Site");
+    let page = beside.page_of(owner).unwrap();
+    let devtools = web.devtools(page).unwrap();
+    let evaluate = |script: &str| {
+        devtools
+            .call(
+                "Runtime.evaluate",
+                json!({ "expression": script, "returnByValue": true, "awaitPromise": true, "userGesture": true }),
+                WAIT,
+            )
+            .unwrap()["result"]["value"]
+            .clone()
+    };
+    let before = asked.lock().unwrap().len();
+    // Refused by the tunnel, so the run's app never hears of either.
+    evaluate(&format!(
+        "fetch('{tunnel}/read',{{mode:'no-cors'}}).catch(()=>0)"
+    ));
+    evaluate("document.getElementById('in').click()");
+    until("refused", &|address, _| address.ends_with("/linked"));
+    assert_eq!(asked.lock().unwrap()[before..], [] as [String; 0]);
+
+    // Back to the run by the bar, as Althar's own move.
+    beside.person_open(owner, &format!("{tunnel}/app")).unwrap();
+    until("typed", &|_, title| title == "ran and heard ok");
+    beside.person_move(owner, PageMove::Reload);
+    std::thread::sleep(Duration::from_millis(300));
+    until("again", &|_, title| title == "ran and heard ok");
+    let state = beside.state(owner).unwrap();
+    assert_eq!((state.line, state.preview_files.is_some()), (None, true));
+
+    // An app of many files is counted as they come, and a script it needs that fails is said, to the lead too.
+    beside
+        .person_open(owner, &format!("{tunnel}/many"))
+        .unwrap();
+    until("many", &|_, title| title == "Many");
+    let by = Instant::now() + WAIT;
+    while beside.state(owner).unwrap().line != Some(Line::Preview) {
+        assert!(Instant::now() < by, "{:?}", beside.state(owner));
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let files = beside.state(owner).unwrap().preview_files.unwrap();
+    assert!((12..=14).contains(&files), "{files}");
+    let missing = format!("GET {tunnel}/missing.js answered 404");
+    let logs = beside
+        .call(
+            &json!(owner),
+            &json!({ "op": "logs", "since": 0, "kind": "network" }),
+        )
+        .unwrap();
+    assert!(logs["text"].as_str().unwrap().contains(&missing), "{logs}");
+
+    beside.close(owner);
+    let host = tunnel.trim_start_matches("http://").to_owned();
+    let by = Instant::now() + WAIT;
+    while TcpStream::connect(&host).is_ok() {
+        assert!(Instant::now() < by, "the tunnel stayed open");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    web.stop();
+}
+
+/// A mermaid diagram is drawn as its shapes and its words, in the colours asked for, reaching nothing it names; one that
+/// isn't a diagram says why; and the page that draws them goes once nothing is asked of it.
+#[test]
+fn a_diagram_is_drawn_as_shapes_and_words_and_its_page_goes_when_idle() {
+    use althar_web::diagrams::Diagrams;
+
+    let cache = tempfile::tempdir().unwrap();
+    let Some(web) = web_for("diagrams", cache.path()) else {
+        eprintln!("skipped: ALTHAR_CEF_DIR doesn't hold CEF");
+        return;
+    };
+    let overlay =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../desktop/dist/overlay/diagram.js");
+    let Ok(script) = std::fs::read_to_string(&overlay) else {
+        eprintln!("skipped: no {}", overlay.display());
+        return;
+    };
+    let faces = vec![(
+        400,
+        &include_bytes!("../../kit/assets/fonts/inter-variable-400.ttf")[..],
+    )];
+    let diagrams = Diagrams::closing_after(web.clone(), script, faces, Duration::from_secs(2));
+    let colours = json!({
+        "dark": false, "paper": "#ffffff", "fill": "#f4f2ec", "edge": "#d6d1c6", "ink": "#141417",
+        "ink2": "#45454c", "line": "#6f6f77", "fill2": "#e7e3da", "fill3": "#fbfaf7",
+    });
+    let drawn = diagrams
+        .draw("graph LR\n  A[Plan] --> B[Build it]", &colours)
+        .unwrap();
+    let words: Vec<&str> = drawn["words"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|line| line["text"].as_str().unwrap())
+        .collect();
+    assert_eq!(words, ["Plan", "Build it"]);
+    assert_eq!(drawn["words"][0]["color"], "#141417ff");
+    let svg = drawn["svg"].as_str().unwrap();
+    assert!(svg.starts_with("<svg") && svg.contains("#f4f2ec") && !svg.contains("Build it"));
+    assert!(drawn["width"].as_f64().unwrap() > 100.0);
+
+    // As the kit's own page draws them, which the gallery holds: the same size, and the same words where they stand.
+    let gallery: Vec<serde_json::Value> =
+        serde_json::from_str(include_str!("../../gallery/data/diagrams.json")).unwrap();
+    for one in gallery
+        .iter()
+        .filter(|one| one["theme"] == "light" && one["error"].is_null())
+    {
+        let source = one["source"].as_str().unwrap();
+        let drawn = diagrams.draw(source, &colours).unwrap();
+        let near = |a: &serde_json::Value, b: &serde_json::Value| {
+            (a.as_f64().unwrap() - b.as_f64().unwrap()).abs() < 1.5
+        };
+        let (words, theirs) = (
+            drawn["words"].as_array().unwrap(),
+            one["words"].as_array().unwrap(),
+        );
+        assert_eq!(words.len(), theirs.len(), "{source}");
+        for (word, theirs) in words.iter().zip(theirs) {
+            assert!(
+                word["text"] == theirs["text"]
+                    && ["x", "y", "size"]
+                        .iter()
+                        .all(|at| near(&word[at], &theirs[at])),
+                "{source}: {word} where the kit has {theirs}"
+            );
+        }
+        assert!(near(&drawn["width"], &one["width"]), "{source}");
+    }
+
+    let why = diagrams
+        .draw("graph LR\n  A[Plan --> ", &colours)
+        .unwrap_err();
+    assert!(why.contains("Parse error"), "{why}");
+
+    // A picture a diagram names is never asked for.
+    let (server, port) = listener();
+    server.set_nonblocking(true).unwrap();
+    let picture = format!(
+        "flowchart LR\n  A@{{ img: \"http://127.0.0.1:{port}/a.png\", label: \"Seen\", w: 60, h: 60 }} --> B[On]"
+    );
+    let _ = diagrams.draw(&picture, &colours);
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(server.accept().is_err(), "the picture was asked for");
+
+    let by = Instant::now() + WAIT;
+    while diagrams.is_open() || web.pages() > 0 {
+        assert!(Instant::now() < by, "its page stayed open");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    // And opens again with the next.
+    assert!(diagrams.draw("graph LR\n  A --> B", &colours).is_ok());
+    web.stop();
+}
+
+/// What a WebSocket's server answers its page's key with (RFC 6455).
+fn accept_of(key: &str) -> String {
+    let bytes = sha1(format!("{key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11").as_bytes());
+    base64::engine::general_purpose::STANDARD.encode(bytes)
+}
+
+/// SHA-1, which a WebSocket's handshake is made with and nothing else here is.
+fn sha1(message: &[u8]) -> [u8; 20] {
+    let mut hash: [u32; 5] = [
+        0x6745_2301,
+        0xefcd_ab89,
+        0x98ba_dcfe,
+        0x1032_5476,
+        0xc3d2_e1f0,
+    ];
+    let mut padded = message.to_vec();
+    padded.push(0x80);
+    while padded.len() % 64 != 56 {
+        padded.push(0);
+    }
+    padded.extend((message.len() as u64 * 8).to_be_bytes());
+    for block in padded.chunks(64) {
+        let mut words = [0u32; 80];
+        for (word, bytes) in words.iter_mut().zip(block.chunks(4)) {
+            *word = u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
+        }
+        for at in 16..80 {
+            words[at] =
+                (words[at - 3] ^ words[at - 8] ^ words[at - 14] ^ words[at - 16]).rotate_left(1);
+        }
+        let [mut a, mut b, mut c, mut d, mut e] = hash;
+        for (at, word) in words.iter().enumerate() {
+            let (mix, add) = match at / 20 {
+                0 => ((b & c) | (!b & d), 0x5a82_7999),
+                1 => (b ^ c ^ d, 0x6ed9_eba1),
+                2 => ((b & c) | (b & d) | (c & d), 0x8f1b_bcdc_u32),
+                _ => (b ^ c ^ d, 0xca62_c1d6),
+            };
+            let next = (a.rotate_left(5))
+                .wrapping_add(mix)
+                .wrapping_add(e)
+                .wrapping_add(add)
+                .wrapping_add(*word);
+            (e, d, c, b, a) = (d, c, b.rotate_left(30), a, next);
+        }
+        for (sum, part) in hash.iter_mut().zip([a, b, c, d, e]) {
+            *sum = sum.wrapping_add(part);
+        }
+    }
+    let mut out = [0u8; 20];
+    for (bytes, word) in out.chunks_mut(4).zip(hash) {
+        bytes.copy_from_slice(&word.to_be_bytes());
+    }
+    out
+}
+
+/// What a page holds is said for assistive technology once something listens: its parts by role and name, where they show,
+/// what changes in them as it changes, and nothing once nothing listens.
+#[test]
+fn a_page_says_what_it_holds_for_assistive_technology() {
+    use althar_web::accessible::{Part, Tree};
+    fn find<'a>(part: &'a Part, role: &str) -> Option<&'a Part> {
+        if part.role == role {
+            return Some(part);
+        }
+        part.children.iter().find_map(|child| find(child, role))
+    }
+    let cache = tempfile::tempdir().unwrap();
+    let Some(web) = web_for("accessible", cache.path()) else {
+        eprintln!("skipped: ALTHAR_CEF_DIR doesn't hold CEF");
+        return;
+    };
+    let (tell, events) = mpsc::channel();
+    let page = web
+        .open(
+            Opening {
+                url: serve(
+                    "<!doctype html><title>Form</title><body style='margin:0'><h1>A form</h1>\
+                     <label>Name <input id=who value=Ada></label><button style='position:absolute;left:20px;top:1000px;width:80px;height:30px'>Send</button>",
+                ),
+                width: 300,
+                height: 200,
+                scale: 1.0,
+                purpose: Purpose::Beside,
+                profile: Some("task-accessible".into()),
+                listening: vec![],
+                allowed: vec![],
+            },
+            move |event| {
+                let _ = tell.send(event);
+            },
+        )
+        .unwrap();
+    web.send(ToHelper::Accessible { page, on: true });
+    let tree = std::cell::RefCell::new(Tree::default());
+    let until = |what: &str, there: &dyn Fn(&Part) -> bool| {
+        let by = Instant::now() + WAIT;
+        loop {
+            if tree.borrow().parts().as_ref().is_some_and(there) {
+                return;
+            }
+            match events.recv_timeout(by.saturating_duration_since(Instant::now())) {
+                Ok(PageEvent::Said(FromHelper::Accessible { places, said, .. })) => {
+                    if !places {
+                        tree.borrow_mut().changed(&said);
+                    } else if tree.borrow_mut().moved(&said) {
+                        // Scrolled: asked for afresh, as the window does.
+                        for on in [false, true] {
+                            web.send(ToHelper::Accessible { page, on });
+                        }
+                    }
+                }
+                Ok(_) => {}
+                Err(_) => panic!("never {what}: {:?}", tree.borrow().parts()),
+            }
+        }
+    };
+    until("said", &|page| {
+        page.name == "Form"
+            && find(page, "heading").is_some_and(|part| part.name == "A form")
+            && find(page, "textField")
+                .is_some_and(|part| part.name == "Name" && part.value == "Ada")
+            && find(page, "button").is_some_and(|part| (part.place.x, part.place.y) == (20., 1000.))
+    });
+    let devtools = web.devtools(page).unwrap();
+    let evaluate = |script: &str| {
+        devtools
+            .call("Runtime.evaluate", json!({ "expression": script }), WAIT)
+            .unwrap();
+    };
+    web.send(ToHelper::Focus {
+        page,
+        focused: true,
+    });
+    evaluate("who.value = 'Bob'; who.focus()");
+    until("changed", &|page| {
+        find(page, "textField").is_some_and(|part| part.value == "Bob" && part.focused)
+    });
+    evaluate("scrollTo(0, 500)");
+    until("scrolled", &|page| {
+        find(page, "button").is_some_and(|part| part.place.y == 500.)
+    });
+    web.stop();
+}
+
 /// A page drags what it has with the pointer the window passes on, its picture under it, and takes files dropped on it;
 /// words are selected by the button held; and what the page doesn't take opens nothing in its place.
 #[test]
@@ -1009,7 +1658,12 @@ fn a_page_drags_what_it_has_and_takes_files_dropped_on_it() {
             std::thread::sleep(Duration::from_millis(50));
         }
     };
-    until("loaded", "document.readyState", "complete");
+    // Its own document, not the blank one a page has before it goes anywhere, which is complete too.
+    until(
+        "loaded",
+        "document.readyState + ' ' + document.querySelectorAll('#card').length",
+        "complete 1",
+    );
     until_it_takes_a_press(&web, page, 150.0, 180.0);
     let mouse = |kind, x, y| {
         web.send(ToHelper::Mouse {
@@ -1038,8 +1692,13 @@ fn a_page_drags_what_it_has_and_takes_files_dropped_on_it() {
     };
 
     // The button held, words are selected as the pointer passes over them.
-    pull((21.0, 150.0), (143.0, 150.0));
-    mouse(MouseKind::Up, 143.0, 150.0);
+    // To just inside their end, which each system's own font puts elsewhere: past it, the nearest place is the tray's.
+    let end = evaluate("words.getBoundingClientRect().right")
+        .as_f64()
+        .unwrap() as f32
+        - 2.0;
+    pull((21.0, 150.0), (end, 150.0));
+    mouse(MouseKind::Up, end, 150.0);
     until("selected", "getSelection().toString()", "one two three");
     evaluate("getSelection().removeAllRanges()");
 
@@ -1374,6 +2033,224 @@ fn a_canvas_version_is_drawn_from_the_artifact_store_and_exported_as_a_pdf() {
     if let Some(out) = std::env::var_os("ALTHAR_WEB_SHOTS") {
         std::fs::write(PathBuf::from(out).join("canvas.pdf"), &pdf).unwrap();
     }
+    web.stop();
+}
+
+/// Each kind of canvas downloads as each format it offers, where the person says: drawn in a page nobody sees, at the
+/// size asked, and a download that fails leaves what was there before.
+#[test]
+fn a_canvas_and_a_board_of_it_download_as_each_format() {
+    use althar_web::canvases::board_download::BoardFormat;
+    use althar_web::canvases::boards::GroundDownload;
+    use althar_web::canvases::drawn::{DownloadFormat, Saves};
+    use althar_web::canvases::manifest::{
+        CanvasFile, CanvasManifest, artifact_path, manifest_bytes,
+    };
+    use althar_web::canvases::shown::Canvases;
+    use althar_web::canvases::views::CanvasTarget;
+    use sha2::{Digest, Sha256};
+    let cache = tempfile::tempdir().unwrap();
+    let Some(web) = web_for("canvas-download", cache.path()) else {
+        eprintln!("skipped: ALTHAR_CEF_DIR doesn't hold CEF");
+        return;
+    };
+    let store = tempfile::tempdir().unwrap();
+    let keep = |bytes: &[u8]| {
+        let digest: String = Sha256::digest(bytes)
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        let path = artifact_path(store.path(), &digest);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, bytes).unwrap();
+        digest
+    };
+    let canvas = |number: u32, files: &[(&str, &str, &str)]| CanvasTarget {
+        project_id: "proj_0123456789abcdef0123456789abcdef".into(),
+        canvas_id: "cnv_0123456789abcdef0123456789abcdef".into(),
+        version: number,
+        manifest: keep(&manifest_bytes(&CanvasManifest {
+            entry: files[0].0.into(),
+            files: (files.iter())
+                .map(|(name, text, kind)| {
+                    CanvasFile::new(name, &keep(text.as_bytes()), text.len() as u64, kind)
+                })
+                .collect(),
+        })),
+        boards: false,
+    };
+    // A page's pixel, and the picture's size: red, green, blue, how far it covers.
+    let picture = |path: &std::path::Path, x: u32, y: u32| {
+        let decoder =
+            png::Decoder::new(std::io::BufReader::new(std::fs::File::open(path).unwrap()));
+        let mut reader = decoder.read_info().unwrap();
+        let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
+        let info = reader.next_frame(&mut pixels).unwrap();
+        let samples = info.color_type.samples();
+        let at = (y as usize * info.width as usize + x as usize) * samples;
+        let mut pixel = pixels[at..at + samples].to_vec();
+        pixel.resize(4, 255);
+        (info.width, info.height, pixel)
+    };
+    let canvases = Canvases::new(web.clone(), store.path().into(), String::new());
+    let to = tempfile::tempdir().unwrap();
+    let save = |target: &CanvasTarget, format, extension: &str| {
+        let download = canvases.download(target, "The plan", format, None).unwrap();
+        assert_eq!(
+            download.saves,
+            Saves::File {
+                name: "The plan".into(),
+                extension: extension.into()
+            }
+        );
+        let path = to.path().join(format!("{}.{extension}", target.version));
+        canvases.save(&download, &path).unwrap()
+    };
+
+    // A page, as tall as what is in it, its script run and its pictures waited for.
+    let page = canvas(
+        1,
+        &[
+            (
+                "index.html",
+                "<!doctype html><body style='margin:0'><div id=a style='height:1200px'></div><div style='height:300px;background:#00f'></div>\
+                 <script>document.getElementById('a').style.background='#f00'</script>",
+                "text/html",
+            ),
+            ("deep/notes.txt", "kept", "text/plain"),
+        ],
+    );
+    let png = save(&page, DownloadFormat::Png, "png");
+    if let Some(out) = std::env::var_os("ALTHAR_WEB_SHOTS") {
+        std::fs::copy(&png, PathBuf::from(out).join("canvas.png")).unwrap();
+    }
+    assert_eq!(picture(&png, 700, 600), (1440, 1500, vec![255, 0, 0, 255]));
+    assert_eq!(picture(&png, 1439, 1400).2, [0, 0, 255, 255]);
+    let pdf = std::fs::read(save(&page, DownloadFormat::Pdf, "pdf")).unwrap();
+    assert!(pdf.starts_with(b"%PDF"));
+    let files = canvases
+        .download(&page, "The plan", DownloadFormat::Files, None)
+        .unwrap();
+    assert_eq!(files.saves, Saves::Folder);
+    let first = canvases.save(&files, to.path()).unwrap();
+    assert_eq!(first, to.path().join("The plan"));
+    assert_eq!(
+        std::fs::read_to_string(first.join("deep").join("notes.txt")).unwrap(),
+        "kept"
+    );
+    // Again, it goes beside the first rather than into it.
+    assert_eq!(
+        canvases.save(&files, to.path()).unwrap(),
+        to.path().join("The plan-2")
+    );
+
+    // A drawing at twice its size, on nothing.
+    let drawing = canvas(
+        2,
+        &[(
+            "logo.svg",
+            "<svg xmlns='http://www.w3.org/2000/svg' width='60' height='40'><rect width='30' height='40' fill='#0f0'/></svg>",
+            "image/svg+xml",
+        )],
+    );
+    let png = save(&drawing, DownloadFormat::Png, "png");
+    assert_eq!(picture(&png, 20, 40), (120, 80, vec![0, 255, 0, 255]));
+    assert_eq!(
+        picture(&png, 100, 40).2[3],
+        0,
+        "clear where nothing is drawn"
+    );
+    let source = std::fs::read_to_string(save(&drawing, DownloadFormat::Source, "svg")).unwrap();
+    assert!(source.starts_with("<svg"));
+
+    // One that isn't a drawing says so, and leaves the file that was there.
+    let broken = canvas(3, &[("logo.svg", "<p>not one</p>", "image/svg+xml")]);
+    let was = to.path().join("3.png");
+    std::fs::write(&was, "mine").unwrap();
+    let said = althar_words::words().main.app.canvases;
+    let download = canvases
+        .download(&broken, "The plan", DownloadFormat::Png, None)
+        .unwrap();
+    assert_eq!(canvases.save(&download, &was), Err(said.not_svg.into()));
+    assert_eq!(std::fs::read_to_string(&was).unwrap(), "mine");
+    assert!(
+        std::fs::read_dir(to.path())
+            .unwrap()
+            .flatten()
+            .all(|entry| !entry.file_name().to_string_lossy().starts_with('.')),
+        "nothing half written is left"
+    );
+    assert_eq!(
+        canvases
+            .download(&page, "The plan", DownloadFormat::Source, None)
+            .err(),
+        Some(said.format.into())
+    );
+
+    // Boards: each its own picture in its page's folder, or one page each of a PDF; and one alone, larger.
+    let colour =
+        |colour: &str| format!("<!doctype html><body style='margin:0;background:{colour}'>");
+    let (red, blue) = (colour("#f00"), colour("#00f"));
+    let boards = canvas(
+        4,
+        &[
+            (
+                "canvas.json",
+                r#"{"boards":[{"name":"Start","file":"start.html","width":400,"height":300},{"name":"End","file":"end.html","width":200,"height":500}]}"#,
+                "application/json",
+            ),
+            ("start.html", &red, "text/html"),
+            ("end.html", &blue, "text/html"),
+        ],
+    );
+    let every = canvases
+        .download(&boards, "Flow", DownloadFormat::Png, None)
+        .unwrap();
+    assert_eq!(every.saves, Saves::Folder);
+    let folder = canvases.save(&every, to.path()).unwrap();
+    let page = std::fs::read_dir(&folder).unwrap().next().unwrap().unwrap();
+    assert_eq!(
+        picture(&page.path().join("Start.png"), 10, 10),
+        (400, 300, vec![255, 0, 0, 255])
+    );
+    assert_eq!(
+        picture(&page.path().join("End.png"), 199, 499),
+        (200, 500, vec![0, 0, 255, 255])
+    );
+    let pdf = std::fs::read(save(&boards, DownloadFormat::Pdf, "pdf")).unwrap();
+    assert!(pdf.starts_with(b"%PDF"));
+    let one = |board, format, scale| {
+        canvases.board_download(
+            &boards,
+            &GroundDownload {
+                page: 0,
+                board,
+                format,
+                scale,
+            },
+        )
+    };
+    let end = one(1, BoardFormat::Png, 3).unwrap();
+    assert_eq!(
+        end.saves,
+        Saves::File {
+            name: "End@3x".into(),
+            extension: "png".into()
+        }
+    );
+    let end = canvases.save(&end, &to.path().join("end.png")).unwrap();
+    assert_eq!(picture(&end, 599, 1499), (600, 1500, vec![0, 0, 255, 255]));
+    let jpg = one(0, BoardFormat::Jpg, 1).unwrap();
+    let jpg = canvases.save(&jpg, &to.path().join("start.jpg")).unwrap();
+    assert!(std::fs::read(jpg).unwrap().starts_with(&[0xff, 0xd8]));
+    assert_eq!(
+        one(2, BoardFormat::Png, 1).err(),
+        Some(said.no_board.into())
+    );
+    assert_eq!(
+        one(0, BoardFormat::Svg, 1).err(),
+        Some(said.board_format.into())
+    );
     web.stop();
 }
 

@@ -1,4 +1,4 @@
-//! A canvas in its panel in a window of its own, with no runtime behind it: `CanvasPane` over a small artifact store
+//! A canvas's page in a window of its own, with no runtime behind it: `CanvasPage` over a small artifact store
 //! this makes (a page with a stylesheet, reading Althar's tokens), to look at under Xvfb (crates/web/README.md,
 //! "Working on it").
 //!
@@ -9,13 +9,14 @@
 //! It needs `althar-web-helper` built beside it (`target/release`).
 
 use std::path::Path;
+use std::rc::Rc;
 
 use althar_web::canvases::manifest::{CanvasFile, CanvasManifest, artifact_path, manifest_bytes};
 use althar_web::canvases::shown::Canvases;
 use althar_web::canvases::tokens::canvas_tokens;
 use althar_web::canvases::views::CanvasTarget;
 use althar_web::web::Web;
-use althar_web_view::{CanvasPane, OpenCanvas};
+use althar_web_view::CanvasPage;
 use gpui_kit::{App, AppContext, Bounds, TitlebarOptions, WindowBounds, WindowOptions, px, size};
 use sha2::{Digest, Sha256};
 
@@ -80,16 +81,12 @@ fn main() {
         store.clone(),
         canvas_tokens(&read("tokens.css"), &read("dark.css")),
     );
-    let open = OpenCanvas {
-        target: CanvasTarget {
-            project_id: "proj_0123456789abcdef0123456789abcdef".into(),
-            canvas_id: "cnv_0123456789abcdef0123456789abcdef".into(),
-            version: 2,
-            manifest,
-            boards: false,
-        },
-        title: "Plan".into(),
-        versions: Some(3),
+    let target = CanvasTarget {
+        project_id: "proj_0123456789abcdef0123456789abcdef".into(),
+        canvas_id: "cnv_0123456789abcdef0123456789abcdef".into(),
+        version: 2,
+        manifest,
+        boards: false,
     };
 
     gpui_kit::application().run(move |cx: &mut App| {
@@ -102,13 +99,16 @@ fn main() {
                 cx,
             ))),
             titlebar: Some(TitlebarOptions {
-                title: Some("A canvas, in its panel".into()),
+                title: Some("A canvas".into()),
                 ..Default::default()
             }),
             ..Default::default()
         };
         gpui_kit::open_window(options, cx, move |_, cx| {
-            cx.new(|cx| CanvasPane::new(web, &canvases, open, cx).on_close(|_, cx| cx.quit()))
+            cx.new(|cx| {
+                let ready = gpui_kit::Task::ready(Ok(()));
+                CanvasPage::new(web, canvases, target, None, ready, Rc::new(|_, _| ()), cx)
+            })
         })
         .detach();
     });

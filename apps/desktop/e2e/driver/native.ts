@@ -306,11 +306,14 @@ export const launchNative = async (home: string, env: Record<string, string>, op
     // As the keyboard gives it: a click would press it, and put a field's caret where it landed.
     const focus = async () => {
       if (await unsaid()) return click()
+      // A menu's items are one Tab stop: the arrows move among them, and Tab would leave the menu.
+      const { found } = await one(steps, true)
+      const key = 'element' in found && /menu.?item/i.test(found.element.role ?? '') ? 'down' : 'tab'
       for (let stop = 0; stop < STOPS; stop++) {
         if (await has()) return
-        await hooks.ask('key tab')
+        await hooks.ask(`key ${key}`)
       }
-      throw new Error(`Tab doesn’t reach ${what()} in ${STOPS} stops; ${shows(await tree())}`)
+      throw new Error(`${key === 'tab' ? 'Tab' : 'Down'} doesn’t reach ${what()} in ${STOPS} stops; ${shows(await tree())}`)
     }
     const wait = (options?: { readonly timeout?: number }) => ({ timeout: budget.medium, ...options, message: what() })
     const said = (wanted: string | RegExp, read: () => Promise<string>, not: boolean, options?: Wait) => {
@@ -333,10 +336,19 @@ export const launchNative = async (home: string, env: Record<string, string>, op
     const state = (read: (element: Element) => boolean | undefined) => async () =>
       String(await now((_, found) => ('element' in found ? (read(found.element) ?? false) : false)))
     const stands = () => standing(steps)
+    /** As Playwright has it, a part scrolled out of the window is visible still: it is laid out, to be scrolled to. */
+    const laidOut = async () => {
+      const now = await tree()
+      const [only, ...others] = resolve(now, steps)
+      if (only === undefined || others.length > 0 || visibleOf(only)) return stands()
+      const box = boundsOf(only)
+      const outside = box.y >= now.height || box.y + box.height <= 0
+      return outside && box.width > 0 && box.height > 0 ? 'visible' : stands()
+    }
     const counted = async () => String(resolve(await tree(), steps).length)
     const checks = (not: boolean): Expectations => ({
-      toBeVisible: is('visible', stands, not),
-      toBeHidden: is(/^(hidden|absent)$/, stands, not),
+      toBeVisible: is('visible', laidOut, not),
+      toBeHidden: is(/^(hidden|absent)$/, laidOut, not),
       toBeAttached: is(/^(visible|hidden)$/, stands, not),
       // Part of it shows inside its clip and the window's: what the tree says of a part that is visible.
       toBeInViewport: is('visible', stands, not),

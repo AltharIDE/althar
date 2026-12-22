@@ -62,6 +62,8 @@ use gpui_kit::{AnyElement, App, IntoElement, SharedString, Window};
 use indexmap::IndexMap;
 
 use super::blocks::{ArrivalBlock, Block, Delivery, TurnBlock, YouBlock};
+use super::cards::Cards;
+use super::cards_view;
 use super::evidence::shots_of;
 use super::kit;
 use super::lines::fold_lines::{Line, LineMore, LinesBlock, Link, summary_of, words_of};
@@ -213,6 +215,8 @@ pub struct Draws {
     pub signed: Option<SharedString>,
     /// Draws a task's card where the coordinator planned it: the coordinator's conversation alone has them.
     pub card: Option<DrawCard>,
+    /// The cards its agent leaves for the person to press.
+    pub cards: Cards,
     /// Its agent's last turn failed, and can be tried again now.
     pub retryable: bool,
     /// The ways out of a failed turn are offered: no step of the task waits on the person, whose call has them.
@@ -1388,8 +1392,10 @@ impl Draws {
             LineMore::Summary { text } => {
                 el(&LINES, "summary").element(Markdown::new(id_of("summary", id), text.clone()))
             }
-            // kit: coordinator/SettingChange once ported, with its Undo.
-            LineMore::Setting { .. } => El::new(),
+            LineMore::Setting { change } => match cards_view::setting(id, change, &self.cards) {
+                Held::El(drawn) => drawn,
+                Held::Any(drawn) => El::new().element(drawn),
+            },
             LineMore::Said {
                 text,
                 links,
@@ -1715,22 +1721,25 @@ impl Draws {
                 window,
                 cx,
             )],
-            // A step's report is a task's, and its thread draws it in its rounds. The rest are cards of the coordinator's
-            // area, which the kit doesn't have yet.
-            // kit: coordinator/{TaskCard,IssueDraft,IssueChanges,Automation,TaskAsk,SettingChange} once ported
             Block::Card { id, card } => self
                 .card
                 .as_ref()
                 .and_then(|draw| draw(id, card, window, cx))
                 .into_iter()
                 .collect(),
+            Block::Draft { id, draft } => {
+                vec![cards_view::draft(id, draft, &self.cards, self.now)]
+            }
+            Block::Changes { id, changes } => vec![cards_view::changes(id, changes, &self.cards)],
+            Block::TaskAsk { id, ask } => {
+                vec![cards_view::task_ask(id, ask, &self.cards, &self.on)]
+            }
+            Block::Setting { id, change } => vec![cards_view::setting(id, change, &self.cards)],
+            // A step's report is a task's, and its thread draws it in its rounds.
+            // kit: coordinator/{AutomationCard,PresetOffer} and thread/{ReviewDraft,SmallChange,ModelMove} once ported
             Block::Step(_)
-            | Block::Draft { .. }
-            | Block::Changes { .. }
             | Block::Review { .. }
             | Block::Automation { .. }
-            | Block::TaskAsk { .. }
-            | Block::Setting { .. }
             | Block::SmallChange { .. }
             | Block::ModelMove { .. }
             | Block::Artifact { .. } => Vec::new(),

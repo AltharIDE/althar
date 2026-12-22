@@ -426,6 +426,8 @@ impl RenderOnce for HoverCard {
         }
         if let Some(layer) = kept.read(cx).layer.clone() {
             let changer = changer.clone();
+            // It only says more of what is under it: the page keeps its keys.
+            layer.is_tip(cx);
             layer.on_outside(Rc::new(move |_: &MouseDownEvent, window, cx| {
                 changer.change(false, window, cx)
             }));
@@ -895,6 +897,19 @@ mod plays {
             .filter(|node| node.node.role() == accesskit::Role::Tooltip)
             .map(|node| node.node.label().unwrap_or_default().to_string())
             .collect()
+    }
+
+    /// A tip only says more of what is under it: the page keeps its keys while one shows, as it doesn't under a menu.
+    #[test]
+    fn a_tip_leaves_the_page_its_keys() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            Tooltip::new("a", IconButton::new("a", IconName::Plus, "Add"), "Add").into_any_element()
+        });
+        keys("tab", cx);
+        after(Duration::ZERO, cx);
+        assert_eq!(tips(cx), ["Add"]);
+        assert!(!cx.update(|window, cx| crate::primitives::overlaid(window, cx)));
     }
 
     /// Focus from the keyboard opens a tip at once; tips show one at a time: the next shuts the one before it.

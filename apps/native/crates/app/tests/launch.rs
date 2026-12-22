@@ -132,6 +132,7 @@ fn launch(home: &Path) -> Launched {
         .env("ALTHAR_FAKE_AGENTS", "1")
         .env("ALTHAR_QUIT_WITHOUT_ASKING", "1")
         .env("ALTHAR_FAKE_TRAY", "0")
+        .env("ALTHAR_FAKE_SPEECH", "1")
         .env("ALTHAR_DRIVER", "stdin")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -193,6 +194,15 @@ fn starts_its_runtime_draws_its_window_from_what_the_runtime_answers_and_quits_c
         ));
     }
     println!("window {width}x{height}: {parts} part(s), {lines} line(s) of text drawn");
+
+    // What is said is written down by the app's speech process, on the Node it ships: the tests' own microphone and words.
+    let dictated = app.ask("dictate 500", SOON);
+    if dictated["words"] != "Also check the webhook retry path."
+        || dictated["loudest"].as_f64().unwrap_or_default() < 0.15
+    {
+        app.fail(&format!("dictation wrote nothing down: {dictated}"));
+    }
+    println!("dictated: {dictated}");
 
     // Quit, as the menu's: the runtime is asked to stop, stops itself, and the app goes with nothing wrong.
     app.ask("quit", SOON);

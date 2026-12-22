@@ -17,6 +17,7 @@ use gpui_kit::{
     SharedString, Styled, Subscription, Task, Window, div,
 };
 
+use super::agent_tools::Tool;
 use super::agents_view::Agents;
 use super::cards::{Quick, cards_of, turn};
 use super::choices::Choices;
@@ -24,6 +25,7 @@ use super::code_hosts_view::{OnWalk, code_hosts, walking};
 use super::sections::{groups_for, section_title};
 use super::sections_view as draws;
 use super::storage::StorageModel;
+use super::tools_view::ToolsSection;
 use crate::data::models::{Models, Watching};
 use crate::features::accounts::removal::AccountRemoval;
 use crate::features::accounts::sign_in::AccountSignIn;
@@ -175,6 +177,8 @@ pub struct SettingsScreen {
     own: State<Own>,
     storage: Option<Rc<StorageModel>>,
     removal: Rc<AccountRemoval>,
+    /// The MCP servers, or the skills, where that is the section.
+    tools: Option<Rc<ToolsSection>>,
     /// The switch of a whole agent the runtime didn't take.
     not_turned: State<Option<(String, bool)>>,
     _hearing: Subscription,
@@ -191,7 +195,7 @@ impl SettingsScreen {
         let section = settings_section_of(section)
             .unwrap_or(FIRST_SECTION)
             .to_owned();
-        let (workspace, host, remote, start, signing) = {
+        let (workspace, host, remote, start, signing, elsewhere) = {
             let state = state.read(cx);
             (
                 state.workspace.clone(),
@@ -199,6 +203,7 @@ impl SettingsScreen {
                 state.remote(),
                 state.start.clone(),
                 state.accounts.signing_in(),
+                state.remote().then(|| state.name()),
             )
         };
         let (scope, _telling) = scope(&workspace, cx);
@@ -216,6 +221,12 @@ impl SettingsScreen {
                 },
                 &scope,
             ),
+            tools: match section.as_str() {
+                "mcp-servers" => Some(Tool::Server),
+                "skills" => Some(Tool::Skill),
+                _ => None,
+            }
+            .map(|kind| ToolsSection::new(kind, start.clone(), elsewhere, &scope)),
             removal: AccountRemoval::new(start, &scope),
             not_turned: State::new(None, &scope),
             section,
@@ -414,6 +425,11 @@ impl SettingsScreen {
                     goes.tell(Going::OpenSettings(Some("this-mac".into())), cx);
                 })
             }
+            "mcp-servers" | "skills" => self
+                .tools
+                .as_ref()
+                .map(ToolsSection::draw)
+                .unwrap_or_default(),
             // Not ported yet (this folder's `mod`).
             _ => Vec::new(),
         }

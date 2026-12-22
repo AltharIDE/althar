@@ -8,8 +8,10 @@ use std::time::Duration;
 
 use althar_kit::theme::{Appearance, Theme};
 use althar_shell::attention::notify::Allowed;
+use althar_shell::places::attachments::{Refused, measure};
+use althar_shell::places::pictures;
 use althar_shell::places::repositories::{
-    FoundIds, code_home, find_repositories, places_for, shown_at, still_found,
+    FoundIds, clone_place_for, code_home, find_repositories, places_for, shown_at, still_found,
 };
 use althar_shell::preferences::AppPreferences;
 use althar_shell::preferences::consent::do_not_track;
@@ -19,12 +21,15 @@ use althar_shell::system::clipboard::token_in;
 use althar_shell::system::open::open_external;
 use althar_shell::system::sounds::{SOUNDS, alert_sounds, play_sound};
 use althar_window::host::{
-    FoundRepositories, FoundRepository, Host, NotificationsShown, PickFor, StoragePlace,
+    AddedFrom, ClonePlace, FoundRepositories, FoundRepository, Host, ImageRefused,
+    NotificationsShown, PickFor, StoragePlace,
 };
+use althar_window::shared::items::files::{Attached, Why};
+use althar_window::shared::items::images::{PictureType, ReadImage, picture_url};
 use althar_window::shared::window::preferences::Preferences;
 use althar_words::words;
 use futures_lite::future::{BoxedLocal, FutureExt};
-use gpui_kit::{App, AsyncApp, PathPromptOptions};
+use gpui_kit::{App, AsyncApp, PathPromptOptions, SharedString};
 use serde_json::Value;
 
 /// How long the runtime may take to grant a folder: it only keeps it, unless it is still starting.
@@ -82,37 +87,59 @@ impl AppHost {
     }
 }
 
-/// The folder the person picks: the one a spec said, in a test build, else the system's picker's.
-fn picking(purpose: PickFor, cx: &AsyncApp) -> BoxedLocal<Option<PathBuf>> {
+/// The folders the person picks: those a spec said, in a test build, else the system's picker's; none where they cancel.
+/// GPUI's picker has no title or folder to open at of its own, which Electron's has.
+fn picking(
+    prompt: impl Into<SharedString>,
+    several: bool,
+    cx: &AsyncApp,
+) -> BoxedLocal<Vec<PathBuf>> {
     #[cfg(feature = "test-hooks")]
     if let Some(chosen) = crate::hooks::chosen_folders() {
-        return async move { chosen.into_iter().next() }.boxed_local();
+        let most = if several { chosen.len() } else { 1 };
+        return async move { chosen.into_iter().take(most).collect() }.boxed_local();
     }
-    let folders = words().main.app.folders;
     let options = PathPromptOptions {
         files: false,
         directories: true,
-        multiple: false,
-        prompt: Some(
-            match purpose {
-                PickFor::Project => folders.repository,
-                PickFor::Account => folders.account,
-            }
-            .into(),
-        ),
+        multiple: several,
+        prompt: Some(prompt.into()),
     };
     let picked = cx.update(|cx| cx.prompt_for_paths(options));
     async move {
         match picked.await {
-            Ok(Ok(paths)) => paths?.into_iter().next(),
+            Ok(Ok(paths)) => paths.unwrap_or_default(),
             Ok(Err(error)) => {
                 eprintln!("the folder picker didn't open: {error}");
-                None
+                Vec::new()
             }
-            Err(_) => None,
+            Err(_) => Vec::new(),
         }
     }
     .boxed_local()
+}
+
+/// A place as the person knows it, from ~: `path` has its links followed, as their home may not.
+fn shown_real(path: &Path, home: &Path) -> String {
+    let real = std::fs::canonicalize(home).unwrap_or_else(|_| home.to_owned());
+    shown_at(path, if path.starts_with(&real) { &real } else { home })
+}
+
+impl AppHost {
+    /// Asks for one folder, and gives what `then` makes of it off the window's thread.
+    fn pick_one<A: Send + 'static>(
+        &self,
+        prompt: impl Into<SharedString>,
+        then: impl FnOnce(&Services, &Path) -> Option<A> + Send + 'static,
+    ) -> BoxedLocal<Option<A>> {
+        let picked = picking(prompt, false, &self.cx);
+        let (services, executor) = (self.services.clone(), self.cx.background_executor().clone());
+        async move {
+            let path = picked.await.into_iter().next()?;
+            executor.spawn(async move { then(&services, &path) }).await
+        }
+        .boxed_local()
+    }
 }
 
 impl Host for AppHost {
@@ -121,15 +148,75 @@ impl Host for AppHost {
     }
 
     fn pick_folder(&self, purpose: PickFor) -> BoxedLocal<Option<String>> {
-        let picked = picking(purpose, &self.cx);
+        let folders = words().main.app.folders;
+        let prompt = match purpose {
+            PickFor::Project => folders.repository,
+            PickFor::Account => folders.account,
+        };
+        self.pick_one(prompt, |services, path| {
+            services.allow_folder(path, GRANT_WAIT)
+        })
+    }
+
+    fn pick_folders(&self) -> BoxedLocal<Vec<String>> {
+        let picked = picking(words().main.app.folders.project_folders, true, &self.cx);
         let (services, executor) = (self.services.clone(), self.cx.background_executor().clone());
         async move {
-            let path = picked.await?;
+            let paths = picked.await;
             executor
-                .spawn(async move { services.allow_folder(&path, GRANT_WAIT) })
+                .spawn(async move {
+                    paths
+                        .iter()
+                        .filter_map(|path| services.allow_folder(path, GRANT_WAIT))
+                        .collect()
+                })
                 .await
         }
         .boxed_local()
+    }
+
+    fn pick_place(&self, name: &str) -> BoxedLocal<Option<String>> {
+        let folders = words().main.app.folders;
+        let prompt = if name.is_empty() {
+            folders.place.to_owned()
+        } else {
+            folders.place_named(name)
+        };
+        self.pick_one(prompt, |services, path| {
+            services.allow_folder(path, GRANT_WAIT)
+        })
+    }
+
+    fn clone_place(&self) -> BoxedLocal<Option<ClonePlace>> {
+        let services = self.services.clone();
+        self.behind(move || {
+            let home = code_home();
+            let places = places_for(&home, cfg!(target_os = "macos"));
+            let path = clone_place_for(&find_repositories(&places), &places)?;
+            Some(ClonePlace {
+                grant: services.allow_folder(&path, GRANT_WAIT)?,
+                place: shown_real(&path, &home),
+            })
+        })
+    }
+
+    fn pick_clone_place(&self) -> BoxedLocal<Option<ClonePlace>> {
+        self.pick_one(words().main.app.folders.clone, |services, path| {
+            Some(ClonePlace {
+                grant: services.allow_folder(path, GRANT_WAIT)?,
+                place: shown_at(path, &code_home()),
+            })
+        })
+    }
+
+    fn open_folder_access(&self) {
+        if cfg!(target_os = "macos")
+            && let Err(error) = open_external(
+                "x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders",
+            )
+        {
+            eprintln!("the system's settings didn't open: {error}");
+        }
     }
 
     fn grant_dropped(&self, path: PathBuf) -> BoxedLocal<Option<String>> {
@@ -139,6 +226,74 @@ impl Host for AppHost {
             path.is_dir()
                 .then(|| services.allow_folder(&path, GRANT_WAIT))
                 .flatten()
+        })
+    }
+
+    fn read_image(
+        &self,
+        name: &str,
+        from: AddedFrom,
+    ) -> BoxedLocal<Result<ReadImage, ImageRefused>> {
+        let name = name.to_owned();
+        self.behind(move || {
+            let bytes = match from {
+                AddedFrom::Bytes(bytes) => bytes.to_vec(),
+                AddedFrom::Path(path) => {
+                    let found = std::fs::metadata(&path).map_err(|_| ImageRefused::Unreadable)?;
+                    if found.len() > pictures::INPUT_LIMIT {
+                        return Err(ImageRefused::TooLarge);
+                    }
+                    std::fs::read(&path).map_err(|_| ImageRefused::Unreadable)?
+                }
+            };
+            let read = pictures::read(bytes).map_err(|why| match why {
+                pictures::Refused::TooLarge => ImageRefused::TooLarge,
+                pictures::Refused::Unsupported => ImageRefused::Unsupported,
+            })?;
+            Ok(ReadImage {
+                name,
+                media_type: match read.kind {
+                    pictures::Kind::Png => PictureType::Png,
+                    pictures::Kind::Jpeg => PictureType::Jpeg,
+                    pictures::Kind::Gif => PictureType::Gif,
+                    pictures::Kind::Webp => PictureType::Webp,
+                },
+                src: picture_url(&read.digest, true),
+                data: read.data,
+                digest: read.digest,
+                bytes: read.bytes,
+                width: read.size.map(|(width, _)| f64::from(width)),
+                height: read.size.map(|(_, height)| f64::from(height)),
+            })
+        })
+    }
+
+    fn attach(&self, path: PathBuf) -> BoxedLocal<Option<Attached>> {
+        let services = self.services.clone();
+        self.behind(move || {
+            let name = path.file_name()?.to_string_lossy().into_owned();
+            let refused = |why| {
+                Some(Attached::Refused {
+                    name: name.clone(),
+                    why,
+                })
+            };
+            let measured = match measure(&path) {
+                Ok(measured) => measured,
+                Err(Refused::TooLarge) => return refused(Why::TooLarge),
+                Err(Refused::TooManyFiles) => return refused(Why::TooManyFiles),
+                Err(Refused::Unreadable) => return refused(Why::Unreadable),
+            };
+            let Some(grant) = services.allow_folder(&path, GRANT_WAIT) else {
+                return refused(Why::Unreadable);
+            };
+            Some(Attached::Ok {
+                grant,
+                folder: measured.entries.is_some(),
+                bytes: measured.bytes as f64,
+                entries: measured.entries.map(|entries| entries as f64),
+                name,
+            })
         })
     }
 

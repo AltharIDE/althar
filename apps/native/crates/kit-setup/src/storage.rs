@@ -267,6 +267,7 @@ impl RenderOnce for Storage {
                 .w(px(30.))
                 .disabled(place.figure == StorageFigure::Missing)
                 .aria_label(t.show_label(t.show, &title))
+                .title(show_title.clone())
                 .description(show_title)
                 .on_click(move |_, window, cx| {
                     if let Some(on) = &on_show {

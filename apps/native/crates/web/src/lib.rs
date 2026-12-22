@@ -10,8 +10,9 @@
 //! # What Electron did that isn't here yet
 //!
 //! - From pages.ts: the comment overlay's marks and pins, what an action set going (`aftermath`), network logs
-//!   beyond failed loads, refusals and downloads, and the worker previews and tunnels (`workerPreview*.ts`,
-//!   `workerTunnels.ts`, which go through the workspace's connection). Here: the agents' calls, yielding to the
+//!   beyond failed loads, refusals and downloads, and the run a page on a tunnel shows. Runs on workers are reached
+//!   through [`tunnels`]; the window a run opens in for a workspace on another computer (`workerPreview.ts`) isn't here.
+//!   Here: the agents' calls, yielding to the
 //!   person, dialogs, the viewport's emulation (a device's size, drawn smaller to fit its place in the window),
 //!   console logs, sleep and wake, downloads refused and offered to the person's browser, permissions refused, each
 //!   owner's profile on disk, and what the person does from the page's bar ([`beside::Beside::state`] and the calls
@@ -21,18 +22,23 @@
 //!   `PagePane`); comments on the page, the run a page shows (stopped, run again, ask the lead), a tab of its own, and
 //!   the setting for how long cookies are kept aren't there yet. A link or a run's address in a conversation opens
 //!   through the window's `features::browser`, which the app answers.
-//! - From the helper: the cursor's custom images, a drag out of the page into another app, accessibility through the helper, and Chromium's
-//!   sandbox on macOS and Windows. On Linux pages run in it wherever the system gives a program its own namespaces
-//!   (the helper's `sandbox` says where not). A page has no context menu, as Electron's had none. File pickers are here, asked over DevTools ([`web::Web::open`]): CEF 158 never calls the helper's own
-//!   dialog handler for a windowless page, since Chromium's `FileSelectHelper` ends a request whose page has no
+//! - From the helper: the cursor's custom images, a drag out of the page into another app: none
+//!   yet. Pages run in Chromium's sandbox, on Linux wherever the system gives a program its own namespaces (the
+//!   helper's `sandbox` says where not). What a page holds for assistive technology is said to the window ([`accessible`]),
+//!   which draws it as nodes of its own over the page; a frame of another site isn't joined to its page's there, and no
+//!   screen reader has been tried. A page has no context menu, as Electron's had none. File pickers are here, asked
+//!   over DevTools ([`web::Web::open`]): CEF 158 never calls the helper's own dialog handler for a windowless page, since Chromium's `FileSelectHelper` ends a request whose page has no
 //!   window before the dialog CEF would ask it at is made (the handler stays, for a CEF that does). `<select>` lists,
 //!   input methods, JavaScript dialogs, the system's clipboard (on Linux, on the session's
 //!   own platform, headless where there is no display; on macOS and Windows as Chromium has it) and the guards on a
 //!   page's navigations and pop-ups are here.
 //! - Canvases: [`canvases::shown`] draws one in the helper, served from the artifact store, steered as
-//!   `canvasNavigation` steers it, and `althar-web-view`'s `CanvasPane` shows it in a panel (the kit's `SidePanel`,
-//!   standing in for its `CanvasPanel`). The app doesn't open one beside a conversation yet (it has no read of a
-//!   canvas's versions); versions' steps, comments, the boards' bar and the kinds drawn without a page aren't there.
+//!   `canvasNavigation` steers it, a canvas of boards laid out by [`canvases::ground`]; the window shows one beside a
+//!   conversation (`althar-window`'s `features::canvases`, `althar-web-view`'s `CanvasPage`), with its versions, its
+//!   comments and their pins. Not here yet: the comment box for a part of a board pointed at (the kit has none yet), a
+//!   comment on words selected in a document, a file in the viewer, and saving to a repository. A board downloads from
+//!   the button on it; [`canvases::drawn`] downloads a whole version too, which only the artifact's room asks for, and
+//!   that isn't here yet.
 //! - CEF's H.264, HEVC and AAC: its standard build plays none (the gate's note).
 //! - A dialog an agent answers goes through the window's protocol, not DevTools: CEF doesn't hand DevTools'
 //!   `Page.handleJavaScriptDialog` to the dialog the helper holds. CEF's Alloy runtime denies notifications and the
@@ -42,14 +48,14 @@
 //!
 //! Built, linted and run live on both by CI (`.github/workflows/native-web.yml`, on macOS 15 on Apple silicon and
 //! Windows Server 2025), with CEF fetched as the app fetches it: every live test passes on both, the agents' and the
-//! system clipboard's among them. Nobody has looked at a page on either, and the GPUI view (`althar-web-view`) isn't
-//! built there: what the live tests assert of the helper is what is known. The three other platforms a CEF is pinned
+//! system clipboard's among them. Nobody has looked at a page on either: what the live tests assert of the helper is what is known. The three other platforms a CEF is pinned
 //! for (Linux and Windows on ARM, macOS on Intel) passed the same job in one run, and aren't run on each push; on
 //! Windows on ARM the in-page driver didn't build, so the agents' tests were skipped there.
 //!
 //! - Windows: the helper finds `libcef.dll` through `PATH` ([`process`]), started from a folder that holds no CEF,
 //!   as a package has it. It carries the manifest that says which Windows it was written for (`althar-web-helper`'s
-//!   `build.rs`), and is built without CEF's sandbox (it wants the program built as a DLL). Frames are a mapped file
+//!   `build.rs`); as packaged it is a DLL that CEF's starter program loads, for Chromium's sandbox
+//!   (`scripts/package/windowsHelper.ts`). Frames are a mapped file
 //!   in the temporary folder ([`frames`]), removed as its page closes while both ends still map it, as on the
 //!   others. A page's first frame can come blank there, and a page is slower to have its document than on Linux.
 //! - macOS: the helper loads the framework by path and makes the application CEF asks (`althar-web-helper`'s `main`
@@ -68,6 +74,7 @@
 //!   makes a key from the Mac's own key code and AppKit's characters, which the helper fills in, and leaves
 //!   Command+C and its kin to the app, which the helper carries out on the frame with the focus ([`mac_keys`]).
 
+pub mod accessible;
 pub mod addresses;
 pub mod agent;
 pub mod beside;
@@ -75,6 +82,7 @@ pub mod bridge;
 pub mod canvases;
 pub mod cookies;
 pub mod devices;
+pub mod diagrams;
 pub mod drive;
 pub mod driving;
 pub mod element_words;
@@ -88,4 +96,5 @@ pub mod process;
 pub mod protocol;
 pub mod rules;
 pub mod shots;
+pub mod tunnels;
 pub mod web;

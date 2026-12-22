@@ -15,7 +15,7 @@
 
 use std::collections::HashMap;
 use std::sync::mpsc::{self, Receiver, Sender};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
@@ -28,8 +28,9 @@ use crate::devices::{Viewport, browser_agent, device_of, mobile_agent};
 use crate::drive::logs::{
     CAPACITY, LogKind, Logs, MOST_READ, Which, log_words, logs_of, read_logs,
 };
-use crate::drive::words::{Whose, nothing_open};
+use crate::drive::words::{NO_TUNNEL, Whose, nothing_open};
 use crate::protocol::{FromHelper, PageId, Purpose, ToHelper};
+use crate::tunnels::{Tunnels, target_of};
 use crate::web::{Opening, PageEvent, Web};
 
 /// The size a page an agent opens is laid out at before a window shows it (`fit`: the window's, once it does).
@@ -57,6 +58,8 @@ struct Standing {
     emulating: Option<String>,
     mobile: bool,
     line: Option<Line>,
+    /// The files that came from a run on a worker during this load.
+    preview_files: usize,
     /// What a download refused was of, where it has a web address the person's browser can fetch.
     download: Option<String>,
 }
@@ -75,6 +78,8 @@ pub enum Line {
     Download { name: String, offered: bool },
     /// The address didn't answer.
     Failed { host: String },
+    /// A script or a stylesheet the page of a run on a worker needs failed.
+    Preview,
     /// The page's process stopped.
     Gone,
 }
@@ -92,6 +97,8 @@ pub struct PageState {
     pub line: Option<Line>,
     /// The lead (or the coordinator, beside its conversation) is acting on it now.
     pub working: bool,
+    /// Of the page of a run on a worker, the files that came during its load, for progress before the app draws.
+    pub preview_files: Option<usize>,
 }
 
 /// Where the person sends a page from its bar (page.ts's `PageMove`).
@@ -153,6 +160,8 @@ pub struct Beside {
     pages: Arc<Mutex<HashMap<String, Held>>>,
     asleep: Arc<Mutex<HashMap<String, Asleep>>>,
     told: Arc<Mutex<Option<Told>>>,
+    /// The ways to runs on workers, once the app gives them.
+    tunnels: Arc<OnceLock<Tunnels>>,
 }
 
 fn locked<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -176,6 +185,37 @@ impl Beside {
             pages: Arc::default(),
             asleep: Arc::default(),
             told: Arc::default(),
+            tunnels: Arc::default(),
+        }
+    }
+
+    /// How pages reach runs on workers; given once, before one opens.
+    pub fn set_tunnels(&self, tunnels: Tunnels) {
+        let _ = self.tunnels.set(tunnels);
+    }
+
+    /// The address a page loads for one asked for: a run on a worker's is its tunnel's, made where there is none yet.
+    /// `None` where it can't be made.
+    fn through(&self, owner: &str, address: &str) -> Option<String> {
+        match target_of(address) {
+            None => Some(address.to_owned()),
+            Some(target) => self.tunnels.get()?.reach(owner, &target).ok(),
+        }
+    }
+
+    /// Sends a page to an address, its helper told first of the tunnels its owner's pages opened.
+    fn go(&self, owner: &str, page: PageId, url: &str) {
+        self.say_ways(owner, page);
+        self.web.send(ToHelper::Navigate {
+            page,
+            url: url.to_owned(),
+        });
+    }
+
+    fn say_ways(&self, owner: &str, page: PageId) {
+        let ways = (self.tunnels.get()).map_or_else(Vec::new, |tunnels| tunnels.ways(owner));
+        if !ways.is_empty() {
+            self.web.send(ToHelper::Ways { page, ways });
         }
     }
 
@@ -234,6 +274,9 @@ impl Beside {
             if let Some(held) = held {
                 self.web.close(held.page);
                 self.tell(owner, None);
+            }
+            if let Some(tunnels) = self.tunnels.get() {
+                tunnels.release(owner);
             }
             // What its pages kept goes with it, once CEF has let go of the files.
             let folder = owner_of_str(owner).and_then(|owner| {
@@ -409,19 +452,17 @@ impl Beside {
                 ))
             }
             (PageCall::Open { url }, held) => {
+                let url = self.through(&owner.id, url).ok_or(NO_TUNNEL)?;
                 // The loads counted before the page is asked to go: one that ends before the wait for it begins
                 // (a local page, on a slow start) is still the load this call started.
                 let (page, standing, before) = match held {
                     Some((page, standing, _)) => {
                         let before = locked(&standing).loads;
-                        self.web.send(ToHelper::Navigate {
-                            page,
-                            url: url.clone(),
-                        });
+                        self.go(&owner.id, page, &url);
                         (page, standing, before)
                     }
                     None => {
-                        let (page, standing) = self.open(owner, url)?;
+                        let (page, standing) = self.open(owner, &url)?;
                         (page, standing, 0)
                     }
                 };
@@ -651,6 +692,9 @@ impl Beside {
             viewport: standing.viewport,
             line: standing.line.clone(),
             working: held.acting > 0,
+            preview_files: (self.tunnels.get())
+                .and_then(|tunnels| tunnels.run_of(&standing.url))
+                .map(|_| standing.preview_files),
         })
     }
 
@@ -660,7 +704,17 @@ impl Beside {
         let Some(named) = owner_of_str(owner) else {
             return Ok(false);
         };
-        let typed = typed_address(address);
+        let run = target_of(address).is_some();
+        let Some(address) = self.through(owner, address) else {
+            // A run whose tunnel can't be made didn't answer.
+            if self.held(owner).is_none() {
+                self.open(&named, BLANK)?;
+            }
+            let host = "localhost".to_owned();
+            self.say(owner, Some(Line::Failed { host }));
+            return Ok(true);
+        };
+        let typed = typed_address(&address);
         let verdict = typed
             .as_deref()
             .map(|typed| (refusal_of(typed, FrameKind::Top), sign_in_of(typed)));
@@ -668,7 +722,9 @@ impl Beside {
             (Some(typed), Some((None, None))) => Some(typed.clone()),
             _ => None,
         };
-        let held = match self.held(owner) {
+        let there = self.held(owner);
+        let opened_already = there.is_some();
+        let held = match there {
             Some(held) => held,
             None => self.open(&named, goes.as_deref().unwrap_or(BLANK))?,
         };
@@ -678,11 +734,9 @@ impl Beside {
             (Some(_), Some((None, Some(service)))) => self.say(owner, Some(Line::SignIn(service))),
             (Some(typed), Some((None, None))) => {
                 locked(&held.1).line = None;
-                if locked(&held.1).url != typed {
-                    self.web.send(ToHelper::Navigate {
-                        page: held.0,
-                        url: typed,
-                    });
+                // A run opened again loads again, as it may have started since.
+                if opened_already && (run || locked(&held.1).url != typed) {
+                    self.go(owner, held.0, &typed);
                 }
                 self.changed(owner);
             }
@@ -714,7 +768,10 @@ impl Beside {
         });
         let cleared = {
             let mut standing = locked(&standing);
-            let clears = matches!(standing.line, Some(Line::Failed { .. } | Line::Gone));
+            let clears = matches!(
+                standing.line,
+                Some(Line::Failed { .. } | Line::Preview | Line::Gone)
+            );
             if clears {
                 standing.line = None;
             }
@@ -772,6 +829,9 @@ impl Beside {
             self.web.close(held.page);
             self.tell(owner, None);
         }
+        if let Some(tunnels) = self.tunnels.get() {
+            tunnels.release(owner);
+        }
     }
 
     /// Clears what an owner's pages kept (cookies, storage, cache) at the person's word, and loads its page again
@@ -815,9 +875,10 @@ impl Beside {
         let profile = partition_of(owner)
             .trim_start_matches("persist:")
             .to_owned();
+        let ways = (self.tunnels.get()).map_or_else(Vec::new, |tunnels| tunnels.ways(&owner.id));
         let page = self
             .web
-            .open(
+            .open_through(
                 Opening {
                     url: url.to_owned(),
                     width: UNSHOWN.0,
@@ -828,6 +889,7 @@ impl Beside {
                     listening: Vec::new(),
                     allowed: Vec::new(),
                 },
+                ways,
                 move |event| {
                     let (watchers, newest, logs) = &kept;
                     match &event {
@@ -852,6 +914,7 @@ impl Beside {
                             // A new page clears what was said of the last.
                             if *loading && !standing.loading {
                                 standing.line = None;
+                                standing.preview_files = 0;
                             }
                             standing.loading = *loading;
                             standing.back = *can_back;
@@ -903,6 +966,38 @@ impl Beside {
                                 "error",
                                 &format!("{url}: refused, {why}"),
                             );
+                        }
+                        PageEvent::Said(FromHelper::Fetched {
+                            method,
+                            url,
+                            failed,
+                            needed,
+                            run,
+                            ..
+                        }) => {
+                            if let Some(why) = failed {
+                                let said = format!("{method} {url} {why}");
+                                locked(logs).add(LogKind::Network, "error", &said);
+                            }
+                            let mut standing = locked(&keep);
+                            // Of the run the page shows, not another its page asks something of.
+                            let own = *run && host_of(url) == host_of(&standing.url);
+                            let tells = if failed.is_some() {
+                                let stops = own && *needed;
+                                if stops {
+                                    standing.line = Some(Line::Preview);
+                                }
+                                stops
+                            } else {
+                                if own && standing.loading {
+                                    standing.preview_files += 1;
+                                }
+                                // A burst of modules needs only a few updates in the window.
+                                own && standing.loading && standing.preview_files % 10 == 0
+                            };
+                            if !tells {
+                                return;
+                            }
                         }
                         PageEvent::Said(FromHelper::Outside { url, .. }) => {
                             if let Some(service) = sign_in_of(url) {
