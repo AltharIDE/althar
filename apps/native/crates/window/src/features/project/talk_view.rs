@@ -1053,6 +1053,7 @@ impl TalkScreen {
                 answers: self.answers.clone(),
                 asking: None,
                 editor: false,
+                own_app: self.opened.own_app(),
                 reads: self.parts.clone(),
                 previews: self.model.composing().previews.clone(),
                 pushing: false,
