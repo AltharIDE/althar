@@ -1086,8 +1086,7 @@ impl TaskScreen {
             CallAct::Settings(section) => self.settings(section, cx),
             CallAct::SignIn(agent) => self.sign_in(agent, cx),
             CallAct::Install(agent) => self.goes.tell(Going::OpenAgent(agent), cx),
-            // host: Settings opens on this worker once its page goes to one.
-            CallAct::Computer(_) => self.settings("computers", cx),
+            CallAct::Computer(id) => self.goes.tell(Going::OpenComputer(Some(id)), cx),
             CallAct::Report(step) => {
                 let head = self.model.head();
                 let about = About::Failed {

@@ -80,10 +80,16 @@ fn shown_of(head: &ThreadSnapshot) -> Option<String> {
 
 /// When the first of the accounts out of usage has it again.
 fn soonest_back(agents: &[AgentStatus], now: Timestamp) -> Option<Timestamp> {
-    agents
-        .iter()
-        .flat_map(|agent| &agent.accounts)
-        .filter_map(|account| account.out_until.as_deref()?.parse::<Timestamp>().ok())
+    let accounts = agents.iter().flat_map(|agent| &agent.accounts);
+    soonest(
+        accounts.filter_map(|account| account.out_until.as_deref()),
+        now,
+    )
+}
+
+fn soonest<'a>(untils: impl Iterator<Item = &'a str>, now: Timestamp) -> Option<Timestamp> {
+    untils
+        .filter_map(|until| until.parse::<Timestamp>().ok())
         .filter(|at| *at > now)
         .min()
 }
@@ -91,28 +97,20 @@ fn soonest_back(agents: &[AgentStatus], now: Timestamp) -> Option<Timestamp> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use althar_contract::AccountStatus;
 
     #[test]
-    fn the_soonest_account_back_is_the_first_still_out() {
-        let out = |until: &str| AccountStatus {
-            out_until: Some(until.to_owned()),
-            ..AccountStatus::default()
-        };
-        let agent = AgentStatus {
-            accounts: vec![
-                out("2026-01-01T09:00:00Z"),
-                out("2026-01-01T12:00:00Z"),
-                out("2026-01-01T11:00:00Z"),
-                AccountStatus::default(),
-            ],
-            ..AgentStatus::default()
-        };
+    fn the_soonest_back_is_the_first_of_those_still_out() {
         let now = "2026-01-01T10:00:00Z".parse().unwrap();
+        let untils = [
+            "2026-01-01T09:00:00Z",
+            "2026-01-01T12:00:00Z",
+            "not a time",
+            "2026-01-01T11:00:00Z",
+        ];
         assert_eq!(
-            soonest_back(&[agent], now),
+            soonest(untils.into_iter(), now),
             Some("2026-01-01T11:00:00Z".parse().unwrap())
         );
-        assert_eq!(soonest_back(&[], now), None);
+        assert_eq!(soonest(std::iter::empty(), now), None);
     }
 }
