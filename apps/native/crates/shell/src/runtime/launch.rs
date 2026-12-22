@@ -198,6 +198,12 @@ fn launching_on(
     set("ALTHAR_COMPILE_CACHE", Some(path(&options.compile_cache)));
     // The runtime logs when its thread ran late, packaged or not, so a slowness someone reports has its evidence.
     set("ALTHAR_LAG_LOG", Some("1".into()));
+    // A development build of the app, unpackaged: its workspace takes a development build of the phone's app (ADR-119).
+    // Said either way.
+    set(
+        "ALTHAR_DEVELOPMENT",
+        Some(if crate::services::packaged() { "0" } else { "1" }.into()),
+    );
     // Said either way, so nothing inherited turns the person's account on.
     set(
         "ALTHAR_ACCOUNTS",
@@ -473,6 +479,7 @@ mod tests {
         assert_eq!(said("ALTHAR_LOGS").as_deref(), Some("/l"));
         assert_eq!(said("ALTHAR_COMPILE_CACHE").as_deref(), Some("/c"));
         assert_eq!(said("ALTHAR_LAG_LOG").as_deref(), Some("1"));
+        assert_eq!(said("ALTHAR_DEVELOPMENT").as_deref(), Some("1"));
         assert_eq!(said("ALTHAR_ACCOUNTS").as_deref(), Some("0"));
         assert_eq!(said("ALTHAR_NODE").as_deref(), Some("/n/node"));
         assert_eq!(said("ALTHAR_FAKE_AGENTS").as_deref(), Some("1"));
