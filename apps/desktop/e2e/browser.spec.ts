@@ -341,14 +341,14 @@ test('from the coordinator, the project’s run opens beside its conversation, t
     await expect.poll(() => inside.drawn()).not.toBeNull()
 
     // A window reloaded that doesn't know where the page showed has none drawn over it: main hid it as the document went.
-    // Only Electron's can forget what the app still has: the native window reads it from the app that draws the page.
+    // Only Electron's can forget what the app still has: in the native app, which draws the page itself, the person closes it.
     if (app.kind === 'electron') {
       await page.keep('althar.pages', '{}')
       page = await inside.windowAgain()
       await expectPanes(page, { conversation: true, board: false })
-      await expect(panel).toHaveCount(0)
       await expect.poll(() => inside.drawn()).toBeNull()
-    }
+    } else await panel.getByRole('button', { name: 'Close' }).click()
+    await expect(panel).toHaveCount(0)
     // Opened again, it is where it was.
     await showPanes(page, { conversation: true, board: true })
     await open.click()

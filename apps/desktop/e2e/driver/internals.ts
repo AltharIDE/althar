@@ -300,3 +300,47 @@ export const dragDivider = async (
     go: () => page.evaluate(() => (window as unknown as { held?: Animation[] }).held?.forEach((one) => one.play())),
   }
 }
+
+/**
+ * What main puts on the Dock from here, as the PNG it is given, and an icon's own picture as main reads it from
+ * `path`. The native app says neither yet: it needs a test hook of its own.
+ */
+export const watchDock = async (app: App) => {
+  if (app.kind === 'native') throw new Error('The native app says nothing of its Dock: the driver needs a hook for what it last put there')
+  const { electronApp } = electronOf(app)
+  await electronApp.evaluate(({ app }) => {
+    const dock = app.dock
+    if (dock === undefined) throw new Error('No Dock')
+    const shown: Array<string> = []
+    Object.assign(globalThis, { dockShown: shown })
+    const setIcon = dock.setIcon.bind(dock)
+    dock.setIcon = (picture) => {
+      shown.push(typeof picture === 'string' ? picture : picture.toPNG().toString('base64'))
+      setIcon(picture)
+    }
+  })
+  return {
+    last: () => electronApp.evaluate(() => (globalThis as unknown as { dockShown: Array<string> }).dockShown.at(-1) ?? null),
+    pictureOf: (path: string) =>
+      electronApp.evaluate(({ nativeImage }, path) => nativeImage.createFromPath(path).toPNG().toString('base64'), path),
+  }
+}
+
+/** Sets the window's clock to `time`, for what it reads after its next reload. The native app's can't be set yet. */
+export const setClock = async (app: App, time: Date): Promise<void> => {
+  if (app.kind === 'native') throw new Error('The native app’s clock can’t be set: the driver needs a hook for it')
+  await electronOf(app).page.clock.install({ time })
+}
+
+/** Shoots the icon picker with the Dock it shows the chosen icon in; the native app's shot is of the window. */
+export const shootPickerRow = async (app: App, path: string): Promise<void> => {
+  if (app.kind === 'native') return app.window.screenshot({ path, animations: 'disabled' })
+  const { page } = electronOf(app)
+  await page
+    .getByRole('main')
+    .locator('div')
+    .filter({ has: page.getByRole('radiogroup', { name: 'App icon' }) })
+    .filter({ has: page.locator('[aria-hidden="true"] img') })
+    .last()
+    .screenshot({ path, scale: 'css', animations: 'disabled' })
+}
