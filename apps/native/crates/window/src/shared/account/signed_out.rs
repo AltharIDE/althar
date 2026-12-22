@@ -3,10 +3,11 @@
 
 use std::rc::Rc;
 
-use althar_client::reads::{Watch, keys};
+use althar_client::reads::keys;
 use althar_client::{Pressed, Presses, Workspace, command_id};
 use althar_contract::{CloudAccount, CloudEndedWhy, PutCloudEndingAsidePayload, calls};
 
+use crate::data::while_shown::WhileShown;
 use crate::model::{Scope, State};
 
 /// What signed them out, where the runtime knows and this client does too.
@@ -16,7 +17,7 @@ pub fn known_why(why: &CloudEndedWhy) -> Option<&CloudEndedWhy> {
 
 pub struct SignedOut {
     workspace: Rc<Workspace>,
-    account: Watch<CloudAccount>,
+    account: WhileShown<CloudAccount>,
     aside: State<bool>,
     presses: Presses,
 }
@@ -24,13 +25,9 @@ pub struct SignedOut {
 impl SignedOut {
     /// Read from [`SignedOut::set_shown`] on.
     pub fn new(workspace: Rc<Workspace>, scope: &Scope) -> SignedOut {
-        let told = scope.clone();
-        let account = workspace
-            .reads()
-            .watch(&keys::cloud_account(), false, move || told.changed());
         SignedOut {
+            account: WhileShown::new(workspace.clone(), keys::cloud_account, scope),
             workspace,
-            account,
             aside: State::new(false, scope),
             presses: Presses::new(),
         }
