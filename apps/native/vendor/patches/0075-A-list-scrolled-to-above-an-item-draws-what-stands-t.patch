@@ -1,20 +1,21 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Tue, 22 Dec 2026 19:57:16 +0000
-Subject: [PATCH 75/75] A list scrolled to above an item draws what stands there
+Subject: [PATCH 75/79] A list scrolled to above an item draws what stands
+ there
 
 scroll_to with an offset over its item's top, as for one brought in with room
 above it, left that room blank until the person scrolled. The items before it are
 measured up to the view's top, and the list's place is in the one there.
 ---
- gpui/src/elements/list.rs | 57 +++++++++++++++++++++++++++++++++++++++++++++++
+ gpui/src/elements/list.rs | 57 +++++++++++++++++++++++++++++++++++++++
  1 file changed, 57 insertions(+)
 
 diff --git a/gpui/src/elements/list.rs b/gpui/src/elements/list.rs
-index 5b9c042a7..68c9488a7 100644
+index 24ef87c..754a40a 100644
 --- a/gpui/src/elements/list.rs
 +++ b/gpui/src/elements/list.rs
-@@ -1074,6 +1074,31 @@ impl StateInner {
+@@ -1167,6 +1167,31 @@ impl StateInner {
  
          let mut cursor = old_items.cursor::<Count>(());
  
@@ -46,7 +47,7 @@ index 5b9c042a7..68c9488a7 100644
          // Render items after the scroll top, including those in the trailing overdraw
          cursor.seek(&Count(scroll_top.item_ix), Bias::Right);
          for (ix, item) in cursor.by_ref().enumerate() {
-@@ -1850,6 +1875,38 @@ mod test {
+@@ -2007,6 +2032,38 @@ mod test {
          assert_eq!(scroll_top.offset_in_item, px(10.));
      }
  
@@ -85,6 +86,3 @@ index 5b9c042a7..68c9488a7 100644
      #[gpui::test]
      fn test_reset_after_paint_before_scroll(cx: &mut TestAppContext) {
          let cx = cx.add_empty_window();
--- 
-2.51.0
-

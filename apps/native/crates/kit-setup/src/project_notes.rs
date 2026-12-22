@@ -394,7 +394,7 @@ impl RenderOnce for ProjectNotes {
                                 })
                             };
                             let (typed, entered) = (editing.clone(), save.clone());
-                            let mut field = Field::area(sub(&note_id, "field"));
+                            let mut field = Field::area(sub(&note_id, "field")).fixed();
                             if let Some(limit) = limit {
                                 field = field.max_length(limit);
                             }

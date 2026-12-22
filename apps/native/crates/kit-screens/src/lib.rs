@@ -9,6 +9,7 @@ pub mod artifacts;
 pub mod automations;
 pub mod coming_next;
 pub mod home;
+pub mod launch;
 pub mod new_project;
 pub mod not_open;
 pub mod project_repositories;
@@ -27,6 +28,7 @@ pub use artifacts::{
 pub use automations::{AutomationPage, AutomationPageProps, Automations, AutomationsProps};
 pub use coming_next::{ComingNext, RoadmapItem, RoadmapPicture, RoadmapStage};
 pub use home::{ChatBar, ChatBarProject, Home, HomeEvent, HomeNeed, HomeOpenChat};
+pub use launch::Launch;
 pub use new_project::{
     NewProject, NewProjectFinding, NewProjectFound, NewProjectProps, NewProjectRepository,
     NewProjectSuggestion, new_project_text,

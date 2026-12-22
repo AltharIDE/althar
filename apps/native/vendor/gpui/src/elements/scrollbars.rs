@@ -838,9 +838,12 @@ impl Target {
             return;
         };
         let part = bar.part_at(event.position);
-        // Pressed with Shift (or Option on a Mac, or the middle button on Linux), the track brings the thumb there.
+        // Pressed with Shift (or the middle button on Linux), the track brings the thumb there; on a Mac as the person
+        // has set it, and the other way with Option.
         let brings = match event.button {
-            MouseButton::Left if cfg!(target_os = "macos") => event.modifiers.alt,
+            MouseButton::Left if cfg!(target_os = "macos") => {
+                cx.scrollbars_jump() != event.modifiers.alt
+            }
             MouseButton::Left => event.modifiers.shift,
             MouseButton::Middle => cfg!(any(target_os = "linux", target_os = "freebsd")),
             _ => return,
