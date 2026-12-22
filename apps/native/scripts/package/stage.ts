@@ -25,6 +25,7 @@ import { fetchNode, NODE_IN_APP, nodeProgram } from '../../../desktop/scripts/no
 
 const root = join(import.meta.dirname, '..', '..', '..', '..')
 export const desktop = join(root, 'apps', 'desktop')
+const native = join(root, 'apps', 'native')
 const windows = process.platform === 'win32'
 
 const own = JSON.parse(readFileSync(join(desktop, 'package.json'), 'utf8')) as {
@@ -71,6 +72,8 @@ export const buildBundles = () => {
     ['vite.chip.config.ts'],
   ])
     execFileSync('bunx', ['vp', 'build', '--config', ...args], { cwd: desktop, stdio: 'inherit', shell: windows })
+  // The app's own beside them: what draws its diagrams.
+  execFileSync('bunx', ['vp', 'build', '--config', 'vite.diagram.config.ts'], { cwd: native, stdio: 'inherit', shell: windows })
 }
 
 /** Fails where the resources lack a program for this processor, or carry an agent's own, which comes on first use. */
@@ -82,7 +85,7 @@ export const assertResources = (resources: string, arch: string) => {
     if (!program.startsWith(realpathSync(resources)) || !existsSync(program))
       throw new Error(`The package has no ${binary.name}'s ${binary.file}`)
   }
-  for (const name of ['runtime/runtime.js', 'speech/speech.js', 'computer/worker.js', 'overlay/overlay.js'])
+  for (const name of ['runtime/runtime.js', 'speech/speech.js', 'computer/worker.js', 'overlay/overlay.js', 'overlay/diagram.js'])
     if (!existsSync(join(resources, name))) throw new Error(`The package has no ${name}`)
   if (!existsSync(join(resources, NODE_IN_APP, 'bin', nodeProgram(process.platform)))) throw new Error('The package has no Node')
   assertNoAgentPrograms(resources)

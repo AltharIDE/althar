@@ -23,6 +23,9 @@ serde_json = "=1.0.157"
 aes = "=0.9.4"
 sha1_smol = "=1.0.1"
 base64 = "=0.22.1"
+# A picture sent with a message, drawn smaller where it is large (places/pictures.rs): in the lock, with these kinds, as
+# GPUI's.
+image = { version = "=0.25.10", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
 # Local times as the person's computer has them: when a season's icon ends, a report's name.
 jiff.workspace = true
 # Random ids, as Electron's main makes them with randomUUID: an install's, a request's, a keyring's new password; v7, as

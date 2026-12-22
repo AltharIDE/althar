@@ -7,7 +7,7 @@
 //! [`Drafting`] is `useDrafts` and `useDraftingCards`: the drafts heard now, where each shows in the thread, and Hold for
 //! them. The card is drawn by `card_view`.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
@@ -259,6 +259,8 @@ struct Inner {
     thread_id: String,
     /// The drafts, and how many times they moved.
     drafts: Rc<RefCell<(Vec<Draft>, u64)>>,
+    /// Whether its screen shows.
+    shown: Rc<Cell<bool>>,
     /// The drafts held here, by key.
     pressed: State<HashSet<String>>,
     heard: RefCell<HashMap<String, Option<Anchor>>>,
@@ -292,10 +294,13 @@ impl Drafting {
         scope: &Scope,
     ) -> Drafting {
         let drafts: Rc<RefCell<(Vec<Draft>, u64)>> = Rc::default();
+        let shown = Rc::new(Cell::new(false));
         let live = {
             let (drafts, scope, thread) = (drafts.clone(), scope.clone(), thread_id.to_owned());
+            let shown = shown.clone();
             workspace.live().listen(move |event| {
-                if let HeardLiveLaneEvent::Drafting(event) = event
+                if shown.get()
+                    && let HeardLiveLaneEvent::Drafting(event) = event
                     && event.thread_id == thread
                 {
                     let version = drafts.borrow().1 + 1;
@@ -317,6 +322,7 @@ impl Drafting {
             conversation,
             thread_id: thread_id.to_owned(),
             drafts,
+            shown,
             pressed: State::new(HashSet::new(), scope),
             heard: RefCell::default(),
             placed: RefCell::default(),
@@ -326,9 +332,12 @@ impl Drafting {
         }))
     }
 
-    /// Lets go of what it heard: hidden, it may miss the rest.
-    pub fn forget(&self) {
-        forget(&self.0.drafts);
+    /// It shows, or no longer does. Hidden it hears nothing, and lets go of what it heard, as it misses the rest.
+    pub fn set_shown(&self, shown: bool) {
+        self.0.shown.set(shown);
+        if !shown {
+            forget(&self.0.drafts);
+        }
     }
 
     /// The thread's items with its drafts in them.

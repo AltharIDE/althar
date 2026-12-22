@@ -13,6 +13,7 @@ use std::{
 mod changes;
 mod diagram;
 mod draw;
+mod streaming;
 
 pub use changes::{MarkedMarkdown, is_relative, mark_changes, new_text_of, resolve_path};
 pub use diagram::{
@@ -170,6 +171,12 @@ impl Markdown {
         self
     }
 
+    /// `className`: a class of what holds it, whose CSS reads the text's own blocks (`.words > *`).
+    pub fn class(mut self, module: &'static Module, class: &'static str) -> Markdown {
+        self.class = Some((module, class));
+        self
+    }
+
     pub fn file(mut self, file: impl Into<Rc<MarkdownFile>>) -> Markdown {
         self.file = Some(file.into());
         self
@@ -190,8 +197,20 @@ impl Styled for Markdown {
 impl RenderOnce for Markdown {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         // What isn't drawn yet as the web draws it (draw.rs): a file's HTML and the pictures its words carry, and the
-        // pace and fade of what is still being written.
-        let props = &self.props;
+        // fade of the newest words of what is still being written.
+        let mut props = self.props;
+        // Still being written, it shows at an even pace, without what would change its mind as it grows.
+        let paced = althar_kit::motion::pace::paced_text(
+            ElementId::NamedChild(std::sync::Arc::new(self.id.clone()), "pace".into()),
+            &props.source,
+            props.streaming,
+            window,
+            cx,
+        );
+        if props.streaming {
+            props.source = streaming::streamable(&paced).into();
+        }
+        let props = &props;
         let text = althar_words::words().kit.thread.markdown;
         let blocks = draw::blocks_of(&props.source);
         let to = props.to.unwrap_or(blocks.len()).min(blocks.len());
@@ -224,6 +243,9 @@ impl RenderOnce for Markdown {
             })
             .when(self.file.is_some(), |root| root.class(&STYLES, "file"))
             .when(props.streaming, |root| root.attr("aria-busy", "true"))
+            .when_some(self.class, |root, (module, class)| {
+                root.class(module, class)
+            })
             .refine(&self.style);
         if let Some((module, class)) = self.class {
             root = root.class(module, class);

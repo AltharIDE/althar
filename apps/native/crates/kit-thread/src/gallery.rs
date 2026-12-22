@@ -23,6 +23,8 @@ use gpui_kit::{
 };
 use serde::Deserialize;
 
+use crate::part::IntoEl;
+
 static STYLES: Module = Module::new("thread/Gallery/Gallery.module.css");
 
 /// A picture the lead means the person to see, with what it shows.
@@ -156,6 +158,13 @@ impl Gallery {
 
 impl RenderOnce for Gallery {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        self.into_el(window, cx)
+    }
+}
+
+/// The gallery as an element of the thread's flow.
+impl IntoEl for Gallery {
+    fn into_el(self, window: &mut Window, cx: &mut App) -> El {
         let Gallery { id, props, text: t } = self;
         let child = |what: String| ElementId::NamedChild(Arc::new(id.clone()), what.into());
         let shell = thread_shell();

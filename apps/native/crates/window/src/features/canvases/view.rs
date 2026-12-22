@@ -2,12 +2,13 @@
 //! `]`, its comments gathered in the conversation's draft, and what is on it by its kind: a document and a diagram in
 //! Althar's own Markdown, a drawing and a picture as pictures, a page and boards in the app's web content.
 //!
-//! Not here yet: a comment written on a part of a board or on the words selected in a document (the kit has no comment
-//! box, and Markdown no selection), a file in the viewer, saving to a repository, downloading, and the artifact's room.
+//! Not here yet: a comment on the words selected in a document (Markdown has no selection), a file in the viewer, saving
+//! to a repository, downloading a whole version, and the artifact's room.
 
 use std::rc::Rc;
 use std::sync::Arc;
 
+use althar_kit_browser::{CommentBox, CommentBoxProps, PageBox, Room};
 use althar_kit_reads::markdown::{Markdown, MarkdownSize};
 use althar_kit_thread::canvas_panel::{
     CanvasPagePlace, CanvasPanel, CanvasPanelChip, CanvasPanelComment, CanvasPanelProps,
@@ -21,9 +22,12 @@ use gpui_kit::{
     WeakEntity, Window, canvas, div, img, prelude::FluentBuilder as _, px, size,
 };
 
-use super::model::{CanvasModel, Drawn, OpenCanvas, number_of, pins_of};
-use crate::features::browser::host::{self, CanvasAt, CanvasNews, CanvasPlace, Chip};
-use crate::shared::composer::comments::{Comments, Hearing};
+use super::model::{CanvasModel, Drawn, OpenCanvas, number_of, on_board, pins_of};
+use crate::features::browser::host::{
+    self, CanvasAt, CanvasNews, CanvasPlace, CanvasPointed, Chip,
+};
+use crate::shared::composer::comments::{CommentOn, Comments, Hearing};
+use crate::shared::composer::picked::sized;
 use crate::views::live::{Live, scope};
 
 /// The conversation's draft, where comments on the canvas wait for the person's message.
@@ -53,8 +57,22 @@ struct Pictured {
     _reading: Task<()>,
 }
 
+/// A comment being written on a part of a board.
+struct Writing {
+    pointed: Box<CanvasPointed>,
+    /// The comment waiting in the draft that it changes, by its id and its note; none where it is a new one.
+    comment: Option<(String, String)>,
+    /// The version the part was pointed at on, and its title: the comment is on it, whatever shows by then.
+    on: (u32, String),
+}
+
 pub struct CanvasScreen {
     model: CanvasModel,
+    writing: Option<Writing>,
+    /// The part a pin's comment is on, being found again.
+    finding: Task<()>,
+    /// The room a board's view has, as it was last laid out.
+    page_room: Room,
     draft: Option<CanvasDraft>,
     placed: Option<Placed>,
     pictured: Option<Pictured>,
@@ -112,6 +130,9 @@ impl CanvasScreen {
             .map(|draft| (draft.comments).subscribe(&draft.key, move || changed.changed()));
         CanvasScreen {
             model,
+            writing: None,
+            finding: Task::ready(()),
+            page_room: Room::default(),
             draft,
             placed: None,
             pictured: None,
@@ -169,14 +190,20 @@ impl CanvasScreen {
         }
         match news {
             CanvasNews::Drawn => self.drawn = Some(at.version),
-            // No comment box in the kit yet: the outline goes again.
-            CanvasNews::Pointed(_) => {
-                if let Some(place) = self.placed.as_ref().and_then(|placed| placed.place.clone()) {
-                    place.hand.clear(cx);
+            // Its comment opens, where there is a draft to keep it in.
+            CanvasNews::Pointed(pointed) => match self.model.title_of(at.version) {
+                Some(title) if self.draft.is_some() => {
+                    self.writing = Some(Writing {
+                        pointed,
+                        comment: None,
+                        on: (at.version, title),
+                    });
                 }
-            }
-            CanvasNews::Pin(_) => {}
+                _ => self.written(cx),
+            },
+            CanvasNews::Pin(n) => self.pinned(n, cx),
             CanvasNews::Key(key) => match key.as_str() {
+                "escape" => self.written(cx),
                 "older" => self.model.step(-1),
                 "newer" => self.model.step(1),
                 "comment" => self.comment_asked += 1,
@@ -188,6 +215,150 @@ impl CanvasScreen {
         cx.notify();
     }
 
+    /// The comment is written, or set aside: its box goes, and the outline of what it is on.
+    fn written(&mut self, cx: &mut Context<CanvasScreen>) {
+        self.writing = None;
+        if let Some(place) = self.placed.as_ref().and_then(|placed| placed.place.clone()) {
+            place.hand.clear(cx);
+        }
+        cx.notify();
+    }
+
+    /// A pin pressed: a comment still in the draft opens again, where its part shows now, to change its words or take it
+    /// away. It stays on the version, part and picture it was made on.
+    fn pinned(&mut self, n: u32, cx: &mut Context<CanvasScreen>) {
+        let Some(draft) = &self.draft else { return };
+        let drafts = draft.comments.comments_of(&draft.key);
+        let sent = self.model.comments();
+        let (_, numbers) = pins_of(&sent, &drafts, &self.model.open().canvas_id);
+        let Some(mine) = drafts
+            .into_iter()
+            .find(|one| numbers.get(&one.id) == Some(&n))
+        else {
+            return;
+        };
+        let CommentOn::Canvas(spot) = &mine.on else {
+            return;
+        };
+        let (Some(part), Some(place)) = (
+            on_board(&spot.anchor),
+            self.placed.as_ref().and_then(|placed| placed.place.clone()),
+        ) else {
+            return;
+        };
+        let on = (spot.version as u32, spot.title.clone());
+        let found = place.hand.find(&part, cx);
+        self.finding = cx.spawn(async move |this, cx| {
+            let Some(pointed) = found.await else { return };
+            let _ = this.update(cx, |this, cx| {
+                this.writing = Some(Writing {
+                    pointed,
+                    comment: Some((mine.id, mine.note)),
+                    on,
+                });
+                cx.notify();
+            });
+        });
+    }
+
+    /// What was written on the part goes in the draft: a new comment with its picture, or an old one's words changed.
+    fn write(&mut self, note: &str, cx: &mut Context<CanvasScreen>) {
+        if let (Some(writing), Some(draft)) = (&self.writing, &self.draft) {
+            if let Some((id, _)) = &writing.comment {
+                draft.comments.rewrite(&draft.key, id, note, None);
+            } else if let Some(on) =
+                self.model
+                    .part_comment(&writing.pointed.part, &writing.pointed.picked, &writing.on)
+            {
+                let crop = writing.pointed.crop.clone();
+                draft
+                    .comments
+                    .save_page_comment(&draft.key, None, note, on, crop);
+            }
+        }
+        self.written(cx);
+    }
+
+    /// Takes the comment being changed out of the draft.
+    fn unwrite(&mut self, cx: &mut Context<CanvasScreen>) {
+        if let (Some(writing), Some(draft)) = (&self.writing, &self.draft)
+            && let Some((id, _)) = &writing.comment
+        {
+            draft.comments.drop_comment(&draft.key, id);
+        }
+        self.written(cx);
+    }
+
+    /// The comment being written on a part of a board, over the board: `n` is the number it will have.
+    fn comment_box(&self, n: u32, cx: &mut Context<CanvasScreen>) -> Option<AnyElement> {
+        let Writing {
+            pointed, comment, ..
+        } = self.writing.as_ref()?;
+        let picked = &pointed.picked;
+        let whole = picked.label == words().main.processes.overlay.whole_board;
+        let element = if whole {
+            &pointed.part.board
+        } else {
+            &picked.label
+        };
+        let id = comment.as_ref().map_or("new", |(id, _)| id);
+        let me = cx.weak_entity();
+        let (cancelled, removed) = (me.clone(), me.clone());
+        let props = CommentBoxProps {
+            at: PageBox {
+                x: pointed.at.x as f32,
+                y: pointed.at.y as f32,
+                width: pointed.at.width as f32,
+                height: pointed.at.height as f32,
+            },
+            room: self.page_room,
+            n,
+            element: element.clone().into(),
+            size: sized(picked.rect.width, picked.rect.height).into(),
+            default_value: comment
+                .as_ref()
+                .map(|(_, note)| note.clone())
+                .unwrap_or_default(),
+            existing: comment.is_some(),
+        };
+        let key = SharedString::from(format!("canvas-comment:{id}:{}", picked.selector));
+        Some(
+            CommentBox::new(key, props)
+                .on_submit(move |note, _, cx| {
+                    let _ = me.update(cx, |this, cx| this.write(&note, cx));
+                })
+                .on_cancel(move |_, cx| {
+                    let _ = cancelled.update(cx, |this, cx| this.written(cx));
+                })
+                .on_remove(move |_, cx| {
+                    let _ = removed.update(cx, |this, cx| this.unwrite(cx));
+                })
+                .into_any_element(),
+        )
+    }
+
+    /// Keeps the size of the room a board's view has, for the box a comment is written in.
+    fn measured_page(&self, cx: &mut Context<CanvasScreen>) -> impl IntoElement + use<> {
+        let measured = cx.weak_entity();
+        canvas(
+            move |bounds, _, cx| {
+                let room = Room {
+                    width: bounds.size.width.into(),
+                    height: bounds.size.height.into(),
+                };
+                let _ = measured.update(cx, |this, cx| {
+                    if this.page_room != room {
+                        this.page_room = room;
+                        cx.notify();
+                    }
+                });
+            },
+            |_, (), _, _| (),
+        )
+        .absolute()
+        .inset_0()
+    }
+
     /// The view of a page or of boards, made as its version first shows and let go with it.
     fn place(&mut self, at: CanvasAt, cx: &mut Context<CanvasScreen>) -> Option<CanvasPlace> {
         if self.placed.as_ref().is_none_or(|placed| placed.at != at) {
@@ -197,6 +368,8 @@ impl CanvasScreen {
                 let _ = me.update(cx, |this, cx| this.heard(&of, news, cx));
             });
             let place = host::host(cx).and_then(|host| host.canvas(at.clone(), hears, cx));
+            // What was being written was on the view that goes.
+            self.writing = None;
             self.placed = Some(Placed { at, place });
         }
         self.placed.as_ref()?.place.clone()
@@ -446,12 +619,19 @@ impl Render for CanvasScreen {
             panel = panel.on_comment_pick(move |id, _, cx| {
                 let part = (sent.iter())
                     .find(|one| one.id == id)
-                    .and_then(|one| super::model::on_board(&one.anchor));
+                    .and_then(|one| on_board(&one.anchor));
                 if let Some(part) = part {
-                    place.hand.find(&part, cx);
+                    place.hand.find(&part, cx).detach();
                 }
             });
         }
+        // The number a new comment will have, or the one it has.
+        let n = (self.writing.as_ref())
+            .and_then(|writing| writing.comment.as_ref())
+            .and_then(|(id, _)| numbers.get(id).copied())
+            .unwrap_or(numbers.len() as u32 + 1);
+        let comment_box = self.comment_box(n, cx).filter(|_| boards);
+        let page_room = boards.then(|| self.measured_page(cx));
         let canvas_id = self.model.open().canvas_id.clone();
         let on = match (drawn, placed) {
             (Some(Drawn::Markdown(source)), _) => Some(
@@ -461,7 +641,15 @@ impl Render for CanvasScreen {
             ),
             (_, Some(place)) => Some(
                 CanvasPagePlace::new("canvas-page", canvas_id)
-                    .child(div().absolute().inset_0().child(place.view))
+                    .child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .child(place.view)
+                            .children(page_room)
+                            // Over the view, from its corner.
+                            .children(comment_box.map(|it| div().absolute().inset_0().child(it))),
+                    )
                     .into_any_element(),
             ),
             _ => picture,

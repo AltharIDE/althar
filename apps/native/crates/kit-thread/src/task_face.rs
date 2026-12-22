@@ -157,7 +157,7 @@ impl IntoEl for TaskFace {
             Some((_, drawn)) => {
                 // Its room at the top scrolls with its blocks.
                 el(&STYLES, if self.under { "scroll fades" } else { "scroll" })
-                    .style("padding", "0")
+                    .style("padding", format!("0 {GUTTER}px"))
                     .element(drawn.top(TOP))
             }
             None => el(&STYLES, if self.under { "scroll fades" } else { "scroll" })

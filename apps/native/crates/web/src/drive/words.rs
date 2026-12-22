@@ -49,6 +49,7 @@ pub enum PageLine {
     Asked { asked: String, host: String },
     Download { name: String, offered: bool },
     Failed { host: String },
+    Preview,
     Gone,
 }
 
@@ -327,6 +328,9 @@ pub fn line_words(line: Option<&PageLine>) -> Option<String> {
                 ""
             }
         ),
+        PageLine::Preview => {
+            "A worker preview file failed to load. Check page_logs and reload the page.".to_string()
+        }
         PageLine::Failed { host } => format!("{} didn’t answer.", host_or_page(host)),
         PageLine::Gone => {
             "The page’s process stopped. page_move with reload starts it again.".to_string()

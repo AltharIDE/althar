@@ -577,9 +577,32 @@ fn query(page: &Page, refs: &Refs, target: &Target) -> Result<Vec<Element>, Why>
             kept
         }
         // A field's label is its name; `aria-label` on anything is too, as `getByLabelText` finds both.
-        By::Label(text) => matching(text, &|node| {
-            (!node.name.is_empty() && !named_by_content(node.role)).then(|| node.name.clone())
-        }),
+        By::Label(text) => {
+            let mut found = matching(text, &|node| {
+                (!node.name.is_empty() && !named_by_content(node.role)).then(|| node.name.clone())
+            });
+            // A `<label>`'s own words name the field it holds, as `getByLabelText` reads them: what a button or a
+            // field inside it says is no part of them, though it is of the field's name.
+            if found.is_empty() {
+                let labels = (0..page.dom.len()).filter(|&at| {
+                    let element = &page.dom[at];
+                    dom_here(at)
+                        && element.tag.as_ref() == "label"
+                        && text.matches(&super::script::collapse(&element.text))
+                });
+                for label in labels {
+                    let label = &page.dom[label];
+                    let held = page.nodes.iter().find(|node| {
+                        node.layer == label.layer
+                            && inside(label.bounds, node.bounds)
+                            && !node.name.is_empty()
+                            && !named_by_content(node.role)
+                    });
+                    found.extend(held.map(|node| Element::Node(node.id)));
+                }
+            }
+            found
+        }
         By::Placeholder(text) => matching(text, &|node| node.placeholder.clone()),
         By::DisplayValue(text) => matching(text, &|node| node.value.clone()),
         By::AltText(text) => matching(text, &|node| {
