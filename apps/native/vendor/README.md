@@ -395,6 +395,11 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     item's top, as one brought in with room above it, left that room blank until the person scrolled. The items before it
     are measured up to the view's top, and the list's place is in the one there.
 
+76. **What fades as one is drawn into the window's own texture** (`gpui_renderer_wgpu`), where the platform lets it be
+    copied from. Patch 73 drew a frame that has a faded group into a texture as large as the window, and that to the
+    window: 10 MB of the ten tasks' screen on Linux for good, as the allocator keeps what a view's fade took. A frame
+    with a blur is still drawn so, since a blur samples what is under it; and a pipeline is made as it is first taken.
+
 ### What the patches don't do yet
 
 - **DirectWrite varies a font on `wght` alone**: patch 27 draws the weight asked for; a font's other axes (`opsz`,
