@@ -516,6 +516,16 @@ impl WindowView {
         }
     }
 
+    /// The list of the conversation on show, a task's or a project's with its coordinator.
+    #[cfg(feature = "test-hooks")]
+    pub fn shown_list(&self, cx: &App) -> Option<gpui_kit::ListState> {
+        match self.screens.get(self.navigator.shown()?)? {
+            Screen::Thread(thread) => Some(thread.read(cx).list().clone()),
+            Screen::Board(board) => Some(board.read(cx).talk()?.read(cx).list(cx)),
+            _ => None,
+        }
+    }
+
     /// Where this window's web pages show.
     pub fn pages(&self) -> Pages {
         Pages::of(&self.saved)
@@ -631,6 +641,11 @@ impl WindowView {
     /// Asks Quit's question, over whatever the window shows; a window gone before it is answered is a cancel.
     pub fn ask_quit(&self, asked: QuitAsked, answered: impl FnOnce(QuitSaid) + 'static, cx: &App) {
         self.around.read(cx).quit.ask(asked, answered);
+    }
+
+    /// The window is gone: a question still asked in it is a cancel, however long its view is held.
+    pub fn gone(&self, cx: &App) {
+        self.around.read(cx).quit.answer(QuitSaid::Cancel);
     }
 
     /// Whether the window may pair a phone with the workspace it is on.

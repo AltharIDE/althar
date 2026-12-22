@@ -59,8 +59,7 @@ use althar_window::views::WindowView;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use gpui_kit::{
-    AnyView, App, AppContext, AsyncApp, Entity, Global, PathPromptOptions, SharedString, Task,
-    WeakEntity,
+    AnyView, App, AppContext, AsyncApp, Entity, Global, SharedString, Task, WeakEntity,
 };
 use sha2::{Digest as _, Sha256};
 
@@ -894,6 +893,16 @@ fn download_board(
     .detach();
 }
 
+/// Where the person saves a file named `name`, from the system's dialog, or as a spec said; none where they called it off.
+async fn save_as(folder: &std::path::Path, name: &str, cx: &mut AsyncApp) -> Option<PathBuf> {
+    #[cfg(feature = "test-hooks")]
+    if let Some(at) = crate::hooks::chosen_save(name) {
+        return Some(at);
+    }
+    let asked = cx.update(|cx| cx.prompt_for_new_path(folder, Some(name)));
+    asked.await.ok().and_then(Result::ok).flatten()
+}
+
 /// Asks the person where a download goes, and makes it there: what was saved, or nothing where they called it off.
 async fn save_download(
     canvases: Canvases,
@@ -904,21 +913,12 @@ async fn save_download(
     let chosen = match &download.saves {
         Saves::File { name, extension } => {
             let name = format!("{name}.{extension}");
-            let asked = cx.update(|cx| cx.prompt_for_new_path(&folder, Some(&name)));
-            asked.await.ok().and_then(Result::ok).flatten()
+            save_as(&folder, &name, cx).await
         }
-        Saves::Folder => {
-            let asked = cx.update(|cx| {
-                cx.prompt_for_paths(PathPromptOptions {
-                    files: false,
-                    directories: true,
-                    multiple: false,
-                    prompt: None,
-                })
-            });
-            let folders = asked.await.ok().and_then(Result::ok).flatten();
-            folders.and_then(|folders| folders.into_iter().next())
-        }
+        Saves::Folder => crate::window_host::picking("", false, cx)
+            .await
+            .into_iter()
+            .next(),
     };
     let Some(at) = chosen else { return Ok(None) };
     cx.background_executor()

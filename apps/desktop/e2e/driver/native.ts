@@ -9,6 +9,7 @@ import { budget } from '@althar/testing/budget'
 import { expect } from '@playwright/test'
 
 import { appEnv, failRefused, refusedLog } from '../support'
+import { endOf } from './electron'
 import type {
   App,
   AriaAttribute,
@@ -17,6 +18,7 @@ import type {
   Expected,
   LaunchOptions,
   Loc,
+  Notified,
   Role,
   RoleOptions,
   Scope,
@@ -54,6 +56,9 @@ const program = () =>
 
 const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
+/** What a window parked behind another draws: nothing. */
+const PARKED: Tree = { width: 0, height: 0, scale: 1, appearance: 'light', reducedMotion: false, elements: [], texts: [] }
+
 /** How often a wait looks again at the window, in ms. */
 const LOOK = 100
 
@@ -67,6 +72,16 @@ const STILL_LOOKS = 20
 
 /** How many Tab stops `focus` walks before it gives up on reaching a part. */
 const STOPS = 80
+
+/** Why a command wasn't done: the window it named is closed, or parked behind another, or the app itself has gone. */
+class Gone extends Error {
+  constructor(
+    readonly what: 'closed' | 'parked' | 'app',
+    message: string,
+  ) {
+    super(message)
+  }
+}
 
 interface Hooks {
   /** Says a command, and what the app answered; fails where it says it couldn't. */
@@ -88,13 +103,20 @@ const hooksOn = async (path: string, child: ChildProcess, log: string): Promise<
     one.once('error', reject)
   })
   let heard = ''
-  const waiting: Array<(line: string) => void> = []
+  const waiting: Array<{ readonly heard: (line: string) => void; readonly gone: () => void }> = []
+  let open = true
+  socket.on('error', () => {})
+  // The app went: what it was asked is never answered.
+  socket.on('close', () => {
+    open = false
+    for (const one of waiting.splice(0)) one.gone()
+  })
   socket.on('data', (chunk) => {
     heard += chunk.toString()
     for (let end = heard.indexOf('\n'); end !== -1; end = heard.indexOf('\n')) {
       const line = heard.slice(0, end)
       heard = heard.slice(end + 1)
-      waiting.shift()?.(line)
+      waiting.shift()?.heard(line)
     }
   })
   // One at a time, as the driver reads them. A command the app never answers is the test's to time out, as an action
@@ -104,10 +126,16 @@ const hooksOn = async (path: string, child: ChildProcess, log: string): Promise<
     const asked = last.then(
       () =>
         new Promise<Record<string, unknown>>((done, fail) => {
-          waiting.push((line) => {
-            const answer = JSON.parse(line) as Record<string, unknown>
-            if (answer.ok === true) done(answer)
-            else fail(new Error(`The native app couldn’t ${command}: ${String(answer.error)}`))
+          const gone = () => fail(new Gone('app', `The native app went before it could ${command}; its output is in ${log}`))
+          if (!open) return gone()
+          waiting.push({
+            heard: (line) => {
+              const answer = JSON.parse(line) as Record<string, unknown>
+              if (answer.ok === true) return done(answer)
+              const said = `The native app couldn’t ${command}: ${String(answer.error)}`
+              fail(answer.gone === 'closed' || answer.gone === 'parked' ? new Gone(answer.gone, said) : new Error(said))
+            },
+            gone,
           })
           socket.write(`${command}\n`)
         }),
@@ -208,347 +236,492 @@ export const launchNative = async (home: string, env: Record<string, string>, op
     await ended
   }
 
-  const tree = async () => (await hooks.ask('tree')) as unknown as Tree
-
-  /** The one part `steps` find, once it is there (and showing, where `showing`); several fail at once, as Playwright's strict locators do. */
-  const one = async (steps: ReadonlyArray<Step>, showing: boolean, timeout = budget.medium): Promise<{ found: Found; tree: Tree }> => {
-    const by = performance.now() + timeout
-    for (;;) {
-      const now = await tree()
-      const found = resolve(now, steps)
-      if (found.length > 1)
-        throw new Error(`${described(steps)} finds ${found.length} parts: ${found.map((each) => textOf(now, each)).join(', ')}`)
-      const [only] = found
-      if (only !== undefined && (!showing || visibleOf(only))) return { found: only, tree: now }
-      if (performance.now() > by)
-        throw new Error(`${described(steps)} wasn’t ${showing ? 'showing' : 'there'} in ${timeout / 1000} s; ${shows(now)}`)
-      await sleep(LOOK)
-    }
-  }
-
-  /** What the window shows, for a failure to say: its parts with a role and a name, and its first lines of text. */
-  const shows = (now: Tree) => {
-    const parts = now.elements.filter((each) => each.visible && each.label !== null).map((each) => `${each.role} “${each.label}”`)
-    const lines = now.texts.filter((each) => each.visible).map((each) => `“${each.text}”`)
-    return `the window shows ${parts.join(', ') || 'no named part'}, and reads ${lines.slice(0, 20).join(', ') || 'nothing'}`
-  }
-
-  /** An assertion that fails saying what the window showed as it gave up. */
-  const saying = (check: Promise<unknown>) =>
-    check.then(
-      () => {},
-      async (error: unknown) => {
-        const failed = error instanceof Error ? error : new Error(String(error))
-        failed.message = `${failed.message}\n${shows(await tree())}`
-        throw failed
-      },
-    )
-
-  /** Where one is, `visible`, `hidden`, `absent`, or how many there are. */
-  const standing = async (steps: ReadonlyArray<Step>) => {
-    const found = resolve(await tree(), steps)
-    if (found.length > 1) return `${found.length} parts`
-    const [only] = found
-    return only === undefined ? 'absent' : visibleOf(only) ? 'visible' : 'hidden'
-  }
-
-  /** Whether a part is laid out past the window's top or bottom, to be scrolled to. */
-  const past = (now: Tree, found: Found) => {
-    const box = boundsOf(found)
-    return (box.y >= now.height || box.y + box.height <= 0) && box.width > 0 && box.height > 0
-  }
-
-  /** Wheels over the part's column of the window, a part of its height at a time, until it shows whole. */
-  const toView = async (steps: ReadonlyArray<Step>) => {
-    const by = performance.now() + budget.medium
-    for (;;) {
-      const { found, tree: now } = await one(steps, false)
-      const box = boundsOf(found)
-      if (visibleOf(found) && box.y >= 0 && box.y + Math.min(box.height, now.height) <= now.height) return
-      if (performance.now() > by) throw new Error(`${described(steps)} didn’t scroll into view; ${shows(now)}`)
-      const away = box.y + box.height / 2 - now.height / 2
-      await hooks.ask(
-        `scroll ${box.x + box.width / 2} ${now.height / 2} 0 ${-Math.sign(away) * Math.min(Math.abs(away), now.height / 2)} pixels`,
-      )
-    }
-  }
-
-  const shoot = async (path: string, box?: Box) => {
-    mkdirSync(dirname(path), { recursive: true })
-    const whole = box === undefined ? path : join(folder, 'whole.png')
+  const running = () => child.exitCode === null && child.signalCode === null
+  /** Althar's windows, each by its name for the driver, and whether it shows. */
+  const windows = async () => {
     try {
-      await hooks.ask(`screenshot ${whole}`)
+      return (await hooks.ask('windows')).windows as ReadonlyArray<{ readonly id: string; readonly shown: boolean }>
     } catch (error) {
-      // GPUI renders to an image only on macOS and Windows: on Linux, the X window as the display has it.
-      if (process.platform !== 'linux' || child.pid === undefined) throw error
-      xShot(child.pid, whole)
-    }
-    if (box !== undefined) crop(whole, path, box, (await tree()).scale)
-  }
-
-  const scope = (before: ReadonlyArray<Step>): Scope => ({
-    getByRole: (role: Role, options: RoleOptions = {}) => loc([...before, { by: 'role', role, options }]),
-    getByText: (text, options: TextOptions = {}) => loc([...before, { by: 'text', text, options }]),
-    getByLabel: (text, options: TextOptions = {}) => loc([...before, { by: 'label', text, options }]),
-    getByPlaceholder: (text, options: TextOptions = {}) => loc([...before, { by: 'placeholder', text, options }]),
-  })
-
-  const STEPS = new WeakMap<Loc, ReadonlyArray<Step>>()
-  const stepsOf = (other: Loc): ReadonlyArray<Step> => {
-    const theirs = STEPS.get(other)
-    if (theirs === undefined) throw new Error('A locator takes another of the same app')
-    return theirs
-  }
-  /** Puts words in the field that has the keys, a new line as one, not as the Enter that sends. */
-  const typing = async (words: string) => {
-    for (const [index, line] of words.split('\n').entries()) {
-      if (index > 0) await hooks.ask('key shift-enter')
-      if (line !== '') await hooks.ask(`type ${JSON.stringify(line)}`)
+      if (error instanceof Gone) return []
+      throw error
     }
   }
-  /** Where the pointer is: gpui-kit's driver takes a place with each press, as a page's pointer keeps its own. */
-  let pointer = { x: 0, y: 0 }
-  const point = async (x: number, y: number) => {
-    // Past the window's edge, as a page's pointer may be put too, it is at the edge: gpui-kit's driver takes no place outside.
-    const { width, height } = await hooks.ask('window')
-    const within = (at: number, size: unknown) => Math.min(Math.max(at, 0), Number(size) - 1)
-    pointer = { x: within(x, width), y: within(y, height) }
-    await hooks.ask(`move ${pointer.x} ${pointer.y}`)
+  /** The window that shows first, once one is open. */
+  const first = async () => {
+    let name: string | undefined
+    await expect
+      .poll(
+        async () => {
+          name = (await windows()).find((one) => one.shown)?.id
+          return name !== undefined
+        },
+        { message: 'Althar’s window opens', timeout: budget.medium },
+      )
+      .toBe(true)
+    return name as string
   }
 
-  const loc = (steps: ReadonlyArray<Step>): Loc => {
-    const what = () => described(steps)
-    const normal = (said: string) => said.replace(/\s+/g, ' ').trim()
-    const text = async () => {
-      const { found, tree: now } = await one(steps, false)
-      return contentOf(now, found)
+  /** The driver on one of the app's windows, by its name, or on the tray's sheet (`tray`). */
+  const windowOn = (named: { name: string }): Win => {
+    const ask = (command: string) => hooks.ask(`@${named.name} ${command}`)
+    /** Asks what may close the window, or end the app, before it is answered. */
+    const answered = (command: string) =>
+      ask(command).catch((error: unknown) => {
+        if (!(error instanceof Gone && error.what === 'app')) throw error
+      })
+
+    // Parked behind another window, it draws nothing: what it shows is waited for until it is back.
+    const tree = async () => {
+      try {
+        return (await ask('tree')) as unknown as Tree
+      } catch (error) {
+        if (error instanceof Gone && error.what === 'parked') return PARKED
+        throw error
+      }
     }
-    const attribute = async (name: AriaAttribute) => attributeOf((await one(steps, false)).found, name)
-    /** What an assertion looks at each time it looks: the one part as it is now, or what stands in its place. */
-    const now = async <T>(read: (tree: Tree, found: Found) => T): Promise<T | string> => {
-      const seen = await tree()
-      const found = resolve(seen, steps)
+
+    /** The one part `steps` find, once it is there (and showing, where `showing`); several fail at once, as Playwright's strict locators do. */
+    const one = async (steps: ReadonlyArray<Step>, showing: boolean, timeout = budget.medium): Promise<{ found: Found; tree: Tree }> => {
+      const by = performance.now() + timeout
+      for (;;) {
+        const now = await tree()
+        const found = resolve(now, steps)
+        if (found.length > 1)
+          throw new Error(`${described(steps)} finds ${found.length} parts: ${found.map((each) => textOf(now, each)).join(', ')}`)
+        const [only] = found
+        if (only !== undefined && (!showing || visibleOf(only))) return { found: only, tree: now }
+        if (performance.now() > by)
+          throw new Error(`${described(steps)} wasn’t ${showing ? 'showing' : 'there'} in ${timeout / 1000} s; ${shows(now)}`)
+        await sleep(LOOK)
+      }
+    }
+
+    /** What the window shows, for a failure to say: its parts with a role and a name, and its first lines of text. */
+    const shows = (now: Tree) => {
+      const parts = now.elements.filter((each) => each.visible && each.label !== null).map((each) => `${each.role} “${each.label}”`)
+      const lines = now.texts.filter((each) => each.visible).map((each) => `“${each.text}”`)
+      return `the window shows ${parts.join(', ') || 'no named part'}, and reads ${lines.slice(0, 20).join(', ') || 'nothing'}`
+    }
+
+    /** An assertion that fails saying what the window showed as it gave up. */
+    const saying = (check: Promise<unknown>) =>
+      check.then(
+        () => {},
+        async (error: unknown) => {
+          const failed = error instanceof Error ? error : new Error(String(error))
+          failed.message = `${failed.message}\n${shows(await tree())}`
+          throw failed
+        },
+      )
+
+    /** Where one is, `visible`, `hidden`, `absent`, or how many there are. */
+    const standing = async (steps: ReadonlyArray<Step>) => {
+      const found = resolve(await tree(), steps)
+      if (found.length > 1) return `${found.length} parts`
       const [only] = found
-      return found.length === 1 && only !== undefined ? read(seen, only) : `(${found.length} parts)`
+      return only === undefined ? 'absent' : visibleOf(only) ? 'visible' : 'hidden'
     }
-    const textNow = async () => normal(String(await now(contentOf)))
-    const attributeNow = (name: AriaAttribute) => () => now((_, found) => attributeOf(found, name))
-    /** Its middle, once it holds still: a part still coming in is pressed where it stops, as Playwright waits for it to. */
-    const middle = async (timeout?: number) => {
-      // Scrolled to where it is laid out past the window's edge, as Playwright scrolls to what it presses.
-      const laid = await tree()
-      const [there, ...others] = resolve(laid, steps)
-      if (there !== undefined && others.length === 0 && !visibleOf(there) && past(laid, there)) await toView(steps)
-      const seen = async () => boundsOf((await one(steps, true, timeout)).found)
-      let box = await seen()
-      for (let looks = 0, kept = 0; looks < STILL_LOOKS && kept < STILL_FOR; looks++) {
-        await sleep(STILL)
-        const next = await seen()
-        const still = next.x === box.x && next.y === box.y && next.width === box.width && next.height === box.height
-        kept = still ? kept + 1 : 0
-        box = next
+
+    /** Whether a part is laid out past the window's top or bottom, to be scrolled to. */
+    const past = (now: Tree, found: Found) => {
+      const box = boundsOf(found)
+      return (box.y >= now.height || box.y + box.height <= 0) && box.width > 0 && box.height > 0
+    }
+
+    /** Wheels over the part's column of the window, a part of its height at a time, until it shows whole. */
+    const toView = async (steps: ReadonlyArray<Step>) => {
+      const by = performance.now() + budget.medium
+      for (;;) {
+        const { found, tree: now } = await one(steps, false)
+        const box = boundsOf(found)
+        if (visibleOf(found) && box.y >= 0 && box.y + Math.min(box.height, now.height) <= now.height) return
+        if (performance.now() > by) throw new Error(`${described(steps)} didn’t scroll into view; ${shows(now)}`)
+        const away = box.y + box.height / 2 - now.height / 2
+        await ask(
+          `scroll ${box.x + box.width / 2} ${now.height / 2} 0 ${-Math.sign(away) * Math.min(Math.abs(away), now.height / 2)} pixels`,
+        )
       }
-      return { x: box.x + box.width / 2, y: box.y + box.height / 2 }
     }
-    const click = async (options?: { readonly timeout?: number }) => {
-      pointer = await middle(options?.timeout)
-      await hooks.ask(`click ${pointer.x} ${pointer.y}`)
-    }
-    /** Has the part take keys: a field by a click on it, where it hasn't focus already. */
-    const has = async () => {
-      const { found } = await one(steps, true)
-      return 'element' in found && found.element.focused === true
-    }
-    /** A field that doesn't say whether it has focus: pressed, as a person's click gives it. */
-    const unsaid = async () => {
-      const { found } = await one(steps, true)
-      return 'element' in found && found.element.focused === undefined && /input/.test(found.element.role ?? '')
-    }
-    // As the keyboard gives it: a click would press it, and put a field's caret where it landed.
-    const focus = async () => {
-      if (await unsaid()) return click()
-      // A menu's items are one Tab stop: the arrows move among them, and Tab would leave the menu.
-      const { found } = await one(steps, true)
-      const key = 'element' in found && /menu.?item/i.test(found.element.role ?? '') ? 'down' : 'tab'
-      for (let stop = 0; stop < STOPS; stop++) {
-        if (await has()) return
-        await hooks.ask(`key ${key}`)
+
+    const shoot = async (path: string, box?: Box) => {
+      mkdirSync(dirname(path), { recursive: true })
+      const whole = box === undefined ? path : join(folder, 'whole.png')
+      try {
+        await ask(`screenshot ${whole}`)
+      } catch (error) {
+        // GPUI renders to an image only on macOS and Windows: on Linux, the X window as the display has it.
+        if (process.platform !== 'linux' || child.pid === undefined) throw error
+        xShot(child.pid, whole)
       }
-      throw new Error(`${key === 'tab' ? 'Tab' : 'Down'} doesn’t reach ${what()} in ${STOPS} stops; ${shows(await tree())}`)
+      if (box !== undefined) crop(whole, path, box, (await tree()).scale)
     }
-    const wait = (options?: { readonly timeout?: number }) => ({ timeout: budget.medium, ...options, message: what() })
-    const said = (wanted: string | RegExp, read: () => Promise<string>, not: boolean, options?: Wait) => {
-      // That it isn't so is said of a part that is there, as Playwright says it: one that isn't yet is waited for.
-      if (not)
-        return saying(
+
+    const scope = (before: ReadonlyArray<Step>): Scope => ({
+      getByRole: (role: Role, options: RoleOptions = {}) => loc([...before, { by: 'role', role, options }]),
+      getByText: (text, options: TextOptions = {}) => loc([...before, { by: 'text', text, options }]),
+      getByLabel: (text, options: TextOptions = {}) => loc([...before, { by: 'label', text, options }]),
+      getByPlaceholder: (text, options: TextOptions = {}) => loc([...before, { by: 'placeholder', text, options }]),
+    })
+
+    const STEPS = new WeakMap<Loc, ReadonlyArray<Step>>()
+    const stepsOf = (other: Loc): ReadonlyArray<Step> => {
+      const theirs = STEPS.get(other)
+      if (theirs === undefined) throw new Error('A locator takes another of the same app')
+      return theirs
+    }
+    /** Puts words in the field that has the keys, a new line as one, not as the Enter that sends. */
+    const typing = async (words: string) => {
+      for (const [index, line] of words.split('\n').entries()) {
+        if (index > 0) await ask('key shift-enter')
+        if (line !== '') await ask(`type ${JSON.stringify(line)}`)
+      }
+    }
+    /** Where the pointer is: gpui-kit's driver takes a place with each press, as a page's pointer keeps its own. */
+    let pointer = { x: 0, y: 0 }
+    const point = async (x: number, y: number) => {
+      // Past the window's edge, as a page's pointer may be put too, it is at the edge: gpui-kit's driver takes no place outside.
+      const { width, height } = await ask('window')
+      const within = (at: number, size: unknown) => Math.min(Math.max(at, 0), Number(size) - 1)
+      pointer = { x: within(x, width), y: within(y, height) }
+      await ask(`move ${pointer.x} ${pointer.y}`)
+    }
+
+    const loc = (steps: ReadonlyArray<Step>): Loc => {
+      const what = () => described(steps)
+      const normal = (said: string) => said.replace(/\s+/g, ' ').trim()
+      const text = async () => {
+        const { found, tree: now } = await one(steps, false)
+        return contentOf(now, found)
+      }
+      const attribute = async (name: AriaAttribute) => attributeOf((await one(steps, false)).found, name)
+      /** What an assertion looks at each time it looks: the one part as it is now, or what stands in its place. */
+      const now = async <T>(read: (tree: Tree, found: Found) => T): Promise<T | string> => {
+        const seen = await tree()
+        const found = resolve(seen, steps)
+        const [only] = found
+        return found.length === 1 && only !== undefined ? read(seen, only) : `(${found.length} parts)`
+      }
+      const textNow = async () => normal(String(await now(contentOf)))
+      const attributeNow = (name: AriaAttribute) => () => now((_, found) => attributeOf(found, name))
+      /** Its middle, once it holds still: a part still coming in is pressed where it stops, as Playwright waits for it to. */
+      const middle = async (timeout?: number) => {
+        // Scrolled to where it is laid out past the window's edge, as Playwright scrolls to what it presses.
+        const laid = await tree()
+        const [there, ...others] = resolve(laid, steps)
+        if (there !== undefined && others.length === 0 && !visibleOf(there) && past(laid, there)) await toView(steps)
+        const seen = async () => boundsOf((await one(steps, true, timeout)).found)
+        let box = await seen()
+        for (let looks = 0, kept = 0; looks < STILL_LOOKS && kept < STILL_FOR; looks++) {
+          await sleep(STILL)
+          const next = await seen()
+          const still = next.x === box.x && next.y === box.y && next.width === box.width && next.height === box.height
+          kept = still ? kept + 1 : 0
+          box = next
+        }
+        return { x: box.x + box.width / 2, y: box.y + box.height / 2 }
+      }
+      const click = async (options?: { readonly timeout?: number }) => {
+        pointer = await middle(options?.timeout)
+        await answered(`click ${pointer.x} ${pointer.y}`)
+      }
+      /** Has the part take keys: a field by a click on it, where it hasn't focus already. */
+      const has = async () => {
+        const { found } = await one(steps, true)
+        return 'element' in found && found.element.focused === true
+      }
+      /** A field that doesn't say whether it has focus: pressed, as a person's click gives it. */
+      const unsaid = async () => {
+        const { found } = await one(steps, true)
+        return 'element' in found && found.element.focused === undefined && /input/.test(found.element.role ?? '')
+      }
+      // As the keyboard gives it: a click would press it, and put a field's caret where it landed.
+      const focus = async () => {
+        if (await unsaid()) return click()
+        // A menu's items are one Tab stop: the arrows move among them, and Tab would leave the menu.
+        const { found } = await one(steps, true)
+        const key = 'element' in found && /menu.?item/i.test(found.element.role ?? '') ? 'down' : 'tab'
+        for (let stop = 0; stop < STOPS; stop++) {
+          if (await has()) return
+          await ask(`key ${key}`)
+        }
+        throw new Error(`${key === 'tab' ? 'Tab' : 'Down'} doesn’t reach ${what()} in ${STOPS} stops; ${shows(await tree())}`)
+      }
+      const wait = (options?: { readonly timeout?: number }) => ({ timeout: budget.medium, ...options, message: what() })
+      const said = (wanted: string | RegExp, read: () => Promise<string>, not: boolean, options?: Wait) => {
+        // That it isn't so is said of a part that is there, as Playwright says it: one that isn't yet is waited for.
+        if (not)
+          return saying(
+            expect
+              .poll(async () => {
+                const says = await read()
+                const so = wanted instanceof RegExp ? wanted.test(says) : says === wanted
+                return { says, isNot: !so && !/^\(\d+ parts\)$/.test(says) }
+              }, wait(options))
+              .toMatchObject({ isNot: true }),
+          )
+        const poll = expect.poll(read, wait(options))
+        return saying(wanted instanceof RegExp ? poll.toMatch(wanted) : poll.toBe(wanted))
+      }
+      /** That what `read` says now is `yes`, or with `not` that it isn't. */
+      const is = (yes: string | RegExp, read: () => Promise<string>, not: boolean) => (options?: Wait) => said(yes, read, not, options)
+      const state = (read: (element: Element) => boolean | undefined) => async () =>
+        String(await now((_, found) => ('element' in found ? (read(found.element) ?? false) : false)))
+      const stands = () => standing(steps)
+      /** As Playwright has it, a part scrolled out of the window is visible still: it is laid out, to be scrolled to. */
+      const laidOut = async () => {
+        const now = await tree()
+        const [only, ...others] = resolve(now, steps)
+        if (only === undefined || others.length > 0 || visibleOf(only)) return stands()
+        return past(now, only) ? 'visible' : stands()
+      }
+      const counted = async () => String(resolve(await tree(), steps).length)
+      /** That each part found reads as wanted, in order. */
+      const texts = (wanted: ReadonlyArray<string | RegExp>, not: boolean, options?: Wait) =>
+        saying(
           expect
             .poll(async () => {
-              const says = await read()
-              const so = wanted instanceof RegExp ? wanted.test(says) : says === wanted
-              return { says, isNot: !so && !/^\(\d+ parts\)$/.test(says) }
+              const seen = await tree()
+              const read = resolve(seen, steps).map((found) => normal(contentOf(seen, found)))
+              const so =
+                read.length === wanted.length &&
+                wanted.every((one, at) => (one instanceof RegExp ? one.test(read[at] ?? '') : normal(one) === read[at]))
+              return so === not ? read : 'as wanted'
             }, wait(options))
-            .toMatchObject({ isNot: true }),
+            .toBe('as wanted'),
         )
-      const poll = expect.poll(read, wait(options))
-      return saying(wanted instanceof RegExp ? poll.toMatch(wanted) : poll.toBe(wanted))
+      const checks = (not: boolean): Expectations => ({
+        toBeVisible: is('visible', laidOut, not),
+        toBeHidden: is(/^(hidden|absent)$/, laidOut, not),
+        toBeAttached: is(/^(visible|hidden)$/, stands, not),
+        // Part of it shows inside its clip and the window's: what the tree says of a part that is visible.
+        toBeInViewport: is('visible', stands, not),
+        toHaveCount: (count, options) => said(String(count), counted, not, options),
+        toHaveText: (wanted, options) =>
+          Array.isArray(wanted)
+            ? texts(wanted as ReadonlyArray<string | RegExp>, not, options)
+            : said(wanted instanceof RegExp ? wanted : normal(wanted as string), textNow, not, options),
+        toContainText: (wanted, options) =>
+          said(wanted instanceof RegExp ? wanted : new RegExp(escaped(normal(wanted))), textNow, not, options),
+        toHaveAttribute: (name, value, options) => said(value, async () => String(await attributeNow(name)()), not, options),
+        toBeChecked: (options) =>
+          said(String(options?.checked ?? true), async () => String(await attributeNow('aria-checked')()), not, options),
+        toBeDisabled: is(
+          'true',
+          state((element) => element.disabled),
+          not,
+        ),
+        toBeEnabled: is(
+          'false',
+          state((element) => element.disabled),
+          not,
+        ),
+        toBeFocused: is(
+          'true',
+          state((element) => element.focused),
+          not,
+        ),
+        toHaveAccessibleDescription: (description, options) =>
+          said(description, () => now((_, found) => ('element' in found ? (found.element.description ?? '') : '')), not, options),
+        toHaveAccessibleName: (name, options) =>
+          said(name, () => now((tree, found) => ('element' in found ? nameOf(tree, found.element) : '')), not, options),
+        toHaveValue: (value, options) =>
+          said(value, () => now((_, found) => ('element' in found ? (found.element.value ?? '') : '')), not, options),
+      })
+      const expected: Expected = { ...checks(false), not: checks(true) }
+      const made: Loc = {
+        ...scope(steps),
+        first: () => loc([...steps, { by: 'first' }]),
+        last: () => loc([...steps, { by: 'last' }]),
+        nth: (index) => loc([...steps, { by: 'nth', index }]),
+        filter: ({ has, ...options }) => loc([...steps, { by: 'filter', ...options, ...(has ? { has: stepsOf(has) } : {}) }]),
+        or: (other) =>
+          loc([
+            { by: 'or', other: steps },
+            { by: 'or', other: stepsOf(other) },
+          ]),
+        click,
+        hover: async () => {
+          const { x, y } = await middle()
+          await point(x, y)
+        },
+        focus,
+        fill: async (words) => {
+          await focus()
+          await ask(`key ${keystroke('ControlOrMeta+a')}`)
+          await (words === '' ? ask('key backspace') : typing(words))
+        },
+        press: async (chord) => {
+          await focus()
+          await ask(`key ${keystroke(chord)}`)
+        },
+        pressSequentially: async (words) => {
+          await focus()
+          await ask(`type ${JSON.stringify(words)}`)
+        },
+        waitFor: async (options) => void (await one(steps, true, options?.timeout)),
+        scrollIntoViewIfNeeded: () => toView(steps),
+        boundingBox: async () => boundsOf((await one(steps, false)).found),
+        all: async () => resolve(await tree(), steps).map((_, index) => loc([...steps, { by: 'nth', index }])),
+        count: async () => resolve(await tree(), steps).length,
+        isChecked: async () => (await attributeNow('aria-checked')()) === 'true',
+        isVisible: async () => {
+          const now = await standing(steps)
+          if (now.endsWith('parts')) throw new Error(`${what()} finds ${now}`)
+          return now === 'visible'
+        },
+        textContent: text,
+        getAttribute: attribute,
+        screenshot: async ({ path }) => shoot(path, boundsOf((await one(steps, true)).found)),
+        expected,
+      }
+      STEPS.set(made, steps)
+      return made
     }
-    /** That what `read` says now is `yes`, or with `not` that it isn't. */
-    const is = (yes: string | RegExp, read: () => Promise<string>, not: boolean) => (options?: Wait) => said(yes, read, not, options)
-    const state = (read: (element: Element) => boolean | undefined) => async () =>
-      String(await now((_, found) => ('element' in found ? (read(found.element) ?? false) : false)))
-    const stands = () => standing(steps)
-    /** As Playwright has it, a part scrolled out of the window is visible still: it is laid out, to be scrolled to. */
-    const laidOut = async () => {
-      const now = await tree()
-      const [only, ...others] = resolve(now, steps)
-      if (only === undefined || others.length > 0 || visibleOf(only)) return stands()
-      return past(now, only) ? 'visible' : stands()
+
+    const window: Win = {
+      ...scope([]),
+      keyboard: {
+        press: async (chord) => void (await ask(`key ${keystroke(chord)}`)),
+        type: async (words) => void (await ask(`type ${JSON.stringify(words)}`)),
+      },
+      blur: async () => void (await ask('blur')),
+      mouse: {
+        move: async (x, y, options) => {
+          const from = pointer
+          const steps = options?.steps ?? 1
+          for (let step = 1; step <= steps; step++)
+            await point(from.x + ((x - from.x) * step) / steps, from.y + ((y - from.y) * step) / steps)
+        },
+        down: async () => void (await ask(`down ${pointer.x} ${pointer.y}`)),
+        up: async () => void (await ask(`up ${pointer.x} ${pointer.y}`)),
+        click: async (x, y) => {
+          pointer = { x, y }
+          await ask(`click ${x} ${y}`)
+        },
+        // A page's wheel moves what it shows down by a positive `y`; GPUI's moves the content, so the other way.
+        wheel: async (x, y) => void (await ask(`scroll ${pointer.x} ${pointer.y} ${-x} ${-y} pixels`)),
+      },
+      setSize: async (width, height) => {
+        await ask(`resize ${width} ${height}`)
+        await expect
+          .poll(async () => {
+            const now = await ask('window')
+            return [now.width, now.height]
+          })
+          .toEqual([width, height])
+      },
+      emulate: async ({ colorScheme, reducedMotion }) => {
+        if (colorScheme !== undefined) await ask(`appearance ${colorScheme}`)
+        if (reducedMotion !== undefined) await ask(`motion ${reducedMotion === 'reduce' ? 'reduce' : 'full'}`)
+      },
+      appearance: async () => ((await ask('window')).appearance === 'dark' ? 'dark' : 'light'),
+      still: async () => void (await ask('still')),
+      screenshot: ({ path, clip }) => shoot(path, clip),
+      kept: async (key) => ((await ask(`kept ${key}`)) as { readonly kept: string | null }).kept,
+      keep: async (key, value) => void (await ask(`keep ${key} ${value}`)),
+      // The window keeps nothing a page would read again but in the app itself: Althar quits and starts again on its home,
+      // back where it was, at its size, so what shows is what was kept.
+      reload: async () => {
+        const [{ asked }, { width, height }] = [await ask('state'), await ask('window')]
+        await stop()
+        ;({ child, hooks, ended } = await start())
+        named.name = await first()
+        await ask(`resize ${String(width)} ${String(height)}`)
+        const [, kind, id] = /^#?\/(projects|threads|settings)\/([^/?]+)/.exec(String(asked)) ?? []
+        if (kind !== undefined && id !== undefined) await ask(`open ${kind === 'settings' ? kind : kind.slice(0, -1)} ${id}`)
+        await ask('still')
+      },
+      name: async () => named.name,
+      close: async () => {
+        await answered('close')
+        await window.closed()
+      },
+      buttonsLook: async () => String((await ask('state')).buttons),
+      closeActivated: async (phase) => {
+        await ask(`close ${phase}`)
+        await window.closed()
+      },
+      closed: async () => {
+        while (running() && (await windows()).some((one) => one.id === named.name)) await sleep(LOOK)
+      },
+      scrolled: async () => Math.round(Number((await ask('conversation')).scrolled)),
+      scrollTo: async (px) => void (await ask(`conversation ${px}`)),
+      holdRuntime: async () => {
+        await ask('runtime hold')
+        return async () => void (await ask('runtime release'))
+      },
+      computerUses: async () => (await hooks.ask('computers')).states as ReadonlyArray<string>,
+      openApart: async (id) => void (await ask(`apart ${id}`)),
     }
-    const counted = async () => String(resolve(await tree(), steps).length)
-    const checks = (not: boolean): Expectations => ({
-      toBeVisible: is('visible', laidOut, not),
-      toBeHidden: is(/^(hidden|absent)$/, laidOut, not),
-      toBeAttached: is(/^(visible|hidden)$/, stands, not),
-      // Part of it shows inside its clip and the window's: what the tree says of a part that is visible.
-      toBeInViewport: is('visible', stands, not),
-      toHaveCount: (count, options) => said(String(count), counted, not, options),
-      toHaveText: (wanted, options) => said(wanted instanceof RegExp ? wanted : normal(wanted), textNow, not, options),
-      toContainText: (wanted, options) =>
-        said(wanted instanceof RegExp ? wanted : new RegExp(escaped(normal(wanted))), textNow, not, options),
-      toHaveAttribute: (name, value, options) => said(value, async () => String(await attributeNow(name)()), not, options),
-      toBeChecked: (options) =>
-        said(String(options?.checked ?? true), async () => String(await attributeNow('aria-checked')()), not, options),
-      toBeDisabled: is(
-        'true',
-        state((element) => element.disabled),
-        not,
-      ),
-      toBeEnabled: is(
-        'false',
-        state((element) => element.disabled),
-        not,
-      ),
-      toBeFocused: is(
-        'true',
-        state((element) => element.focused),
-        not,
-      ),
-      toHaveAccessibleDescription: (description, options) =>
-        said(description, () => now((_, found) => ('element' in found ? (found.element.description ?? '') : '')), not, options),
-      toHaveAccessibleName: (name, options) =>
-        said(name, () => now((tree, found) => ('element' in found ? nameOf(tree, found.element) : '')), not, options),
-      toHaveValue: (value, options) =>
-        said(value, () => now((_, found) => ('element' in found ? (found.element.value ?? '') : '')), not, options),
-    })
-    const expected: Expected = { ...checks(false), not: checks(true) }
-    const made: Loc = {
-      ...scope(steps),
-      first: () => loc([...steps, { by: 'first' }]),
-      last: () => loc([...steps, { by: 'last' }]),
-      nth: (index) => loc([...steps, { by: 'nth', index }]),
-      filter: ({ has, ...options }) => loc([...steps, { by: 'filter', ...options, ...(has ? { has: stepsOf(has) } : {}) }]),
-      or: (other) =>
-        loc([
-          { by: 'or', other: steps },
-          { by: 'or', other: stepsOf(other) },
-        ]),
-      click,
-      hover: async () => {
-        const { x, y } = await middle()
-        await point(x, y)
-      },
-      focus,
-      fill: async (words) => {
-        await focus()
-        await hooks.ask(`key ${keystroke('ControlOrMeta+a')}`)
-        await (words === '' ? hooks.ask('key backspace') : typing(words))
-      },
-      press: async (chord) => {
-        await focus()
-        await hooks.ask(`key ${keystroke(chord)}`)
-      },
-      pressSequentially: async (words) => {
-        await focus()
-        await hooks.ask(`type ${JSON.stringify(words)}`)
-      },
-      waitFor: async (options) => void (await one(steps, true, options?.timeout)),
-      scrollIntoViewIfNeeded: () => toView(steps),
-      boundingBox: async () => boundsOf((await one(steps, false)).found),
-      all: async () => resolve(await tree(), steps).map((_, index) => loc([...steps, { by: 'nth', index }])),
-      count: async () => resolve(await tree(), steps).length,
-      isChecked: async () => (await attributeNow('aria-checked')()) === 'true',
-      isVisible: async () => {
-        const now = await standing(steps)
-        if (now.endsWith('parts')) throw new Error(`${what()} finds ${now}`)
-        return now === 'visible'
-      },
-      textContent: text,
-      getAttribute: attribute,
-      screenshot: async ({ path }) => shoot(path, boundsOf((await one(steps, true)).found)),
-      expected,
-    }
-    STEPS.set(made, steps)
-    return made
+    return window
   }
 
-  const window: Win = {
-    ...scope([]),
-    keyboard: {
-      press: async (chord) => void (await hooks.ask(`key ${keystroke(chord)}`)),
-      type: async (words) => void (await hooks.ask(`type ${JSON.stringify(words)}`)),
-    },
-    blur: async () => void (await hooks.ask('blur')),
-    mouse: {
-      move: async (x, y, options) => {
-        const from = pointer
-        const steps = options?.steps ?? 1
-        for (let step = 1; step <= steps; step++)
-          await point(from.x + ((x - from.x) * step) / steps, from.y + ((y - from.y) * step) / steps)
-      },
-      down: async () => void (await hooks.ask(`down ${pointer.x} ${pointer.y}`)),
-      up: async () => void (await hooks.ask(`up ${pointer.x} ${pointer.y}`)),
-      click: async (x, y) => {
-        pointer = { x, y }
-        await hooks.ask(`click ${x} ${y}`)
-      },
-      // A page's wheel moves what it shows down by a positive `y`; GPUI's moves the content, so the other way.
-      wheel: async (x, y) => void (await hooks.ask(`scroll ${pointer.x} ${pointer.y} ${-x} ${-y} pixels`)),
-    },
-    setSize: async (width, height) => {
-      await hooks.ask(`resize ${width} ${height}`)
-      await expect
-        .poll(async () => {
-          const now = await hooks.ask('window')
-          return [now.width, now.height]
-        })
-        .toEqual([width, height])
-    },
-    emulate: async ({ colorScheme, reducedMotion }) => {
-      if (colorScheme !== undefined) await hooks.ask(`appearance ${colorScheme}`)
-      if (reducedMotion !== undefined) await hooks.ask(`motion ${reducedMotion === 'reduce' ? 'reduce' : 'full'}`)
-    },
-    appearance: async () => ((await hooks.ask('window')).appearance === 'dark' ? 'dark' : 'light'),
-    still: async () => void (await hooks.ask('still')),
-    screenshot: ({ path, clip }) => shoot(path, clip),
-    kept: async (key) => ((await hooks.ask(`kept ${key}`)) as { readonly kept: string | null }).kept,
-    keep: async (key, value) => void (await hooks.ask(`keep ${key} ${value}`)),
-    // The window keeps nothing a page would read again but in the app itself: Althar quits and starts again on its home,
-    // back where it was, at its size, so what shows is what was kept.
-    reload: async () => {
-      const [{ asked }, { width, height }] = [await hooks.ask('state'), await hooks.ask('window')]
-      await stop()
-      ;({ child, hooks, ended } = await start())
-      await hooks.ask(`resize ${String(width)} ${String(height)}`)
-      const [, kind, id] = /^#?\/(projects|threads|settings)\/([^/?]+)/.exec(String(asked)) ?? []
-      if (kind !== undefined && id !== undefined) await hooks.ask(`open ${kind === 'settings' ? kind : kind.slice(0, -1)} ${id}`)
-      await hooks.ask('still')
-    },
-  }
-
+  const opened = windowOn({ name: await first() })
+  const say = async (command: string) => void (await hooks.ask(command))
+  const attention = () =>
+    hooks.ask('attention') as unknown as Promise<{
+      readonly notifications: ReadonlyArray<Notified>
+      readonly count: number | null
+      readonly holds: number
+    }>
   return {
     kind: 'native',
-    window,
-    chooseFolder: async (path) => void (await hooks.ask(`choose folder ${JSON.stringify(typeof path === 'string' ? [path] : path)}`)),
+    window: opened,
+    main: async () => windowOn({ name: await first() }),
+    opening: async (act) => {
+      const before = new Set((await windows()).map((one) => one.id))
+      await act()
+      let name: string | undefined
+      await expect
+        .poll(
+          async () => {
+            name = (await windows()).find((one) => !before.has(one.id))?.id
+            return name !== undefined
+          },
+          { message: 'Another window opens', timeout: budget.medium },
+        )
+        .toBe(true)
+      return windowOn({ name: name as string })
+    },
+    putAway: () => say('put away'),
+    launchAgain: () => endOf(spawn(program(), [], { env: appEnv(home, env), stdio: 'ignore' })),
+    showing: async () => (await windows()).filter((one) => one.shown).map((one) => one.id),
+    chooseFolder: (path) => say(`choose folder ${JSON.stringify(typeof path === 'string' ? [path] : path)}`),
+    chooseSave: (path) => say(`choose save ${path}`),
+    catchOutside: () => say('outside catch'),
+    outside: async () => (await hooks.ask('outside')).opened as ReadonlyArray<string>,
+    catchButtons: () => say('buttons catch'),
+    buttons: async () => (await hooks.ask('buttons')).asked as ReadonlyArray<'minimize' | 'maximize' | 'unmaximize'>,
+    attention: {
+      catch: () => say('attention catch'),
+      away: (is) => say(`attention ${is ? 'away' : 'back'}`),
+      notifications: async () => (await attention()).notifications,
+      click: () => say('attention click'),
+      count: async () => (await attention()).count,
+      holds: async () => (await attention()).holds,
+      power: (source) => say(`power ${source}`),
+    },
+    menu: {
+      labels: async () => (await hooks.ask('menu')).menus as ReadonlyArray<string>,
+      bar: async () => (await hooks.ask('menu')).bar === true,
+      pick: (item) => say(item === 'quit' ? 'quit' : `menu ${item}`),
+    },
+    tray: {
+      click: async () => {
+        await say('tray click')
+        await expect.poll(async () => (await hooks.ask('tray state')).sheetOpen).toBe(true)
+        return windowOn({ name: 'tray' })
+      },
+      open: async () => (await hooks.ask('tray state')).sheetOpen === true,
+    },
+    runtimePid: async () => ((await hooks.ask('runtime')).pid as number | null) ?? undefined,
+    activate: () => say('reopen'),
+    // The app hears nothing of it, as Electron's main doesn't.
+    power: async () => {},
+    quit: () => say('quit'),
+    quitAnyway: stop,
+    running,
+    exited: () => ended,
     close: async () => {
       await stop()
       rmSync(folder, { recursive: true, force: true })
