@@ -151,7 +151,6 @@ impl Popover {
         self
     }
 
-
     pub fn props(mut self, props: PopoverProps) -> Popover {
         self.props = props;
         self
