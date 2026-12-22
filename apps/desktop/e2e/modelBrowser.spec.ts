@@ -4,15 +4,16 @@ import { join } from 'node:path'
 import { Worker } from 'node:worker_threads'
 
 import { budget } from '@althar/testing/budget'
-import { type ElementHandle, expect, type Page, test } from '@playwright/test'
+import { test } from '@playwright/test'
 
 import { repository } from '../tests/repository'
-import { launch, openFirstProject } from './support'
+import { expect, launch, type Win } from './driver/driver'
+import { openFirstProject } from './driver/flows'
 
 /*
  * The full model picker, in a real window with every core kept busy: a model's default effort, and a model switched off,
- * show in the frame after the press. Each is timed in the page, from the press to the change on screen, and said on the
- * console. Here the runtime answers quickly, its store empty; that the press never waits on it, however long it takes, is
+ * show in the frame after the press. Each is timed in the window, from the press to the change on screen, and said on
+ * the console. Here the runtime answers quickly, its store empty; that the press never waits on it, however long it takes, is
  * modelsBrowser.test.tsx's to show, with a runtime that answers only when told.
  */
 
@@ -41,7 +42,7 @@ const loaded = test.extend<{ cpuLoad: () => Promise<number> }>({
 })
 
 /** Opens the full model picker from a preset's lead, in Settings › Tasks › Presets. */
-const openBrowser = async (page: Page) => {
+const openBrowser = async (page: Win) => {
   await page.keyboard.press('ControlOrMeta+Shift+Comma')
   await page
     .getByRole('navigation', { name: 'Settings' })
@@ -55,48 +56,15 @@ const openBrowser = async (page: Page) => {
   return page.getByRole('dialog', { name: 'Models' })
 }
 
-/** Starts timing `target`: from the next press on what `pressed` finds to the moment what `shown` reads of it first changes. */
-const arm = (target: ElementHandle, shown: 'text' | 'pressed', pressed: string) =>
-  target.evaluate(
-    (element, { how, on }) => {
-      const read = () => (how === 'text' ? element.textContent : (element as Element).getAttribute('aria-pressed'))
-      const before = read()
-      const state = window as unknown as { pressedAt?: number; shownAt?: number }
-      state.pressedAt = undefined
-      state.shownAt = undefined
-      const press = (event: Event) => {
-        if (!(event.target instanceof Element) || event.target.closest(on) === null) return
-        state.pressedAt = performance.now()
-        document.removeEventListener('pointerup', press, { capture: true })
-      }
-      document.addEventListener('pointerup', press, { capture: true })
-      const watch = new MutationObserver(() => {
-        if (read() === before) return
-        state.shownAt = performance.now()
-        watch.disconnect()
-      })
-      watch.observe(element, { subtree: true, childList: true, characterData: true, attributes: true })
-    },
-    { how: shown, on: pressed },
-  )
-
-/** How long, in ms, from the press to the change on screen, once both have happened. */
-const took = async (page: Page) => {
-  await expect.poll(() => page.evaluate(() => (window as unknown as { shownAt?: number }).shownAt)).toBeDefined()
-  return page.evaluate(() => {
-    const state = window as unknown as { pressedAt: number; shownAt: number }
-    return Math.round(state.shownAt - state.pressedAt)
-  })
-}
-
 loaded('the full model picker shows a default effort and a model switched off at once, with every core busy', async ({ cpuLoad }) => {
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
   mkdirSync(join(home, 'profile'), { recursive: true })
   writeFileSync(join(home, 'profile', 'desktop.json'), JSON.stringify({ appearance: 'light' }))
-  const { electronApp, page } = await launch(home, {}, { scheme: 'system' })
+  const app = await launch(home, {}, { scheme: 'system' })
+  const page = app.window
   try {
-    await page.setViewportSize({ width: 1180, height: 900 })
-    await openFirstProject(electronApp, page, repository(home))
+    await page.setSize(1180, 900)
+    await openFirstProject(app, repository(home))
     const browser = await openBrowser(page)
     const first = browser.getByRole('combobox', { name: /^Default effort for / }).first()
     await expect(first).toBeVisible()
@@ -107,20 +75,22 @@ loaded('the full model picker shows a default effort and a model switched off at
 
     const cores = await cpuLoad()
 
-    await arm(await effort.elementHandle().then((one) => one!), 'text', '[role="option"]')
+    const shows = await page.timed(`Default effort for ${name}`, 'text')
     await effort.click()
-    const other = page.getByRole('option').filter({ hasNotText: was }).first()
-    const chosen = ((await other.textContent()) ?? '').trim()
-    await other.click()
-    const effortMs = await took(page)
+    await expect(page.getByRole('option').first()).toBeVisible()
+    const efforts = await Promise.all((await page.getByRole('option').all()).map(async (one) => ((await one.textContent()) ?? '').trim()))
+    const other = efforts.findIndex((one) => !one.toLowerCase().includes(was.trim().toLowerCase()))
+    const chosen = efforts[other] ?? ''
+    await page.getByRole('option').nth(other).click()
+    const effortMs = await shows()
     await expect(effort).toHaveText(chosen)
 
     const off = browser.getByRole('button', { name: `Don’t use ${name}` })
-    await arm(await off.elementHandle().then((one) => one!), 'pressed', 'button')
+    const goes = await page.timed(`Don’t use ${name}`, 'pressed')
     await off.click()
-    const offMs = await took(page)
+    const offMs = await goes()
     await expect(off).toHaveAttribute('aria-pressed', 'true')
-    await browser.screenshot({ path: 'test-results/model-browser-under-load.png', scale: 'css', animations: 'disabled' })
+    await browser.screenshot({ path: 'test-results/model-browser-under-load.png', animations: 'disabled' })
 
     // One frame is at most about 16 ms at 60 Hz.
     process.stdout.write(
@@ -142,6 +112,6 @@ loaded('the full model picker shows a default effort and a model switched off at
       })
     }).toPass({ timeout: budget.medium })
   } finally {
-    await electronApp.close()
+    await app.close()
   }
 })

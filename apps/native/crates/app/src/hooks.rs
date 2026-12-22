@@ -70,9 +70,12 @@
 //! - `menu`, `menu workspaces`: the app's menus, by their labels, and whether a bar shows them; or picks Workspaces;
 //! - `go <address>`: goes to an address as the window writes them (`state`'s `asked`);
 //! - `watch <label>`, `watched <label>`: whether a part by that label shows in any frame drawn from then on;
+//! - `timed <label>`, `took`: how long the last press took to show in the part by that label, in ms (timed.rs);
 //! - `memory`: what the app holds, in MB;
 //! - `computers`: the tasks that use the computer, or ask to;
-//! - `runtime`: its process; `runtime hold`, `runtime release`: holds what the window sends it, or sends it on (hold.rs);
+//! - `online true`, `online false`: the computer's connection, as if it were there or gone;
+//! - `runtime`: its process; `runtime hold`, `runtime release`: holds what the window sends it (`runtime hold TryAgain`,
+//!   that call alone), or sends it on (hold.rs);
 //! - `attention catch`, `attention away|back`, `attention`, `attention click`: catches notifications, the count and what
 //!   keeps this computer awake; has the person be in another app, or back; what was caught; clicks the last notification;
 //! - `power battery|mains`: what powers this computer, once attention is caught;
@@ -92,6 +95,7 @@
 
 mod app;
 mod hold;
+mod timed;
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -350,6 +354,9 @@ fn on_window(
     session: &mut Session,
     cx: &mut AsyncApp,
 ) -> String {
+    if line.starts_with("click ") {
+        timed::pressed();
+    }
     match line {
         "tree" => said(tree(window, cx)),
         "window" => said(facts(window, cx)),
@@ -510,9 +517,11 @@ async fn workspace_command(
             .map(|view| json!({ "id": name_of(&view) })),
         ["state", "workspace"] => {
             let state = controller.state(owner);
+            let device = (state.identity.as_ref()).map(|identity| identity.device_id.clone());
             Ok(json!({
                 "connection": state.connection,
                 "role": state.identity.map(|identity| identity.role),
+                "device": device,
             }))
         }
         ["apart", id] => controller
@@ -634,6 +643,12 @@ async fn run(
             let _ = window.update(cx, |_, window, _| watch(label, window));
             Ok(json!({}))
         }
+        ["timed", ..] => {
+            let label = line.trim().trim_start_matches("timed ").to_owned();
+            let _ = window.update(cx, |_, window, _| timed::start(label, window));
+            Ok(json!({}))
+        }
+        ["took"] => Ok(timed::took()),
         ["watched", ..] => {
             let label = line.trim().trim_start_matches("watched ");
             let seen = WATCHED.lock().ok();

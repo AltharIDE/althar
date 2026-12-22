@@ -140,6 +140,9 @@ fn ink_of(name: &str) -> ProjectInk {
     serde_json::from_value(serde_json::Value::String(name.to_owned())).unwrap_or(ProjectInk::Clay)
 }
 
+/// Opens a workspace on a project of it, or its home.
+type OpensProject = Rc<dyn Fn(Option<String>, &mut Window, &mut App)>;
+
 /// A button the engine draws on `host`, reached by Tab, with the kit's ring while the keyboard has it.
 pub(super) fn reached(
     button: El,
@@ -168,7 +171,7 @@ fn shelf(
     key: &str,
     projects: Option<WorkspaceProjects>,
     live: bool,
-    open: Rc<dyn Fn(Option<String>)>,
+    open: OpensProject,
     new: Option<Close>,
     window: &mut Window,
     cx: &mut App,
@@ -185,7 +188,7 @@ fn shelf(
         // "No projects yet. New project", the link where the sentence puts it.
         let welcome = open.clone();
         let link = LinkButton::new(format!("new-{key}"), text.new_project)
-            .on_click(move |_, _, _| welcome(None));
+            .on_click(move |_, window, cx| welcome(None, window, cx));
         let mut empty = el(&STYLES, "empty").tag("p");
         for part in text.no_projects(link) {
             empty = match part {
@@ -211,7 +214,9 @@ fn shelf(
         shelf = shelf.child(
             El::new().tag("li").child(
                 button
-                    .on(host.on_click(move |_, _, _| opening(Some(id.clone()))))
+                    .on(host.on_click(move |_, window, cx| {
+                        opening(Some(id.clone()), window, cx);
+                    }))
                     .observed()
                     .child(
                         el(&STYLES, "mark").styling(
@@ -538,13 +543,11 @@ impl ManageWorkspaces {
                         &id,
                         row.projects,
                         row.live == Liveness::Live,
-                        {
-                            let close = close.clone();
-                            Rc::new(move |project| {
-                                let _ = &close;
-                                opening(project)
-                            })
-                        },
+                        // Away first, as from the menu: the window goes to it with nothing over it.
+                        Rc::new(move |project, window, cx| {
+                            close(window, cx);
+                            opening(project);
+                        }),
                         self.new_on(&id),
                         window,
                         cx,
@@ -699,8 +702,11 @@ impl Render for ManageWorkspaces {
                     model.local_projects(),
                     true,
                     {
-                        let model = model.clone();
-                        Rc::new(move |project| model.open("local", project.as_deref()))
+                        let (model, close) = (model.clone(), self.close.clone());
+                        Rc::new(move |project, window, cx| {
+                            close(window, cx);
+                            model.open("local", project.as_deref());
+                        })
                     },
                     self.new_on("local"),
                     window,

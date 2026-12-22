@@ -83,7 +83,7 @@ use crate::shared::models::choice::Choice;
 use crate::shared::models::view::{OnChoice, model_choice};
 use crate::shared::tasks::running::{pill_of, run_id_of};
 use crate::shared::thread::artifact_view::newest_in_blocks;
-use crate::shared::thread::blocks::Block;
+use crate::shared::thread::blocks::{Block, held_by_failed};
 use crate::shared::thread::host_view::{Over, ThreadHost};
 use crate::shared::thread::kit as thread_kit;
 use crate::shared::thread::view::{
@@ -1138,6 +1138,10 @@ impl Render for TalkScreen {
             .blocks
             .iter()
             .rposition(|block| matches!(block, Block::Turn(_) | Block::Waiting(_)));
+        let held = match head.retryable {
+            Some(true) => held_by_failed(&made.blocks),
+            _ => 0..0,
+        };
         let (me, drawn) = (cx.entity().downgrade(), made.clone());
         let list = VirtualBlocks::new(&self.blocks, move |at, window, cx| {
             if at == 0 {
@@ -1155,9 +1159,13 @@ impl Render for TalkScreen {
                 return opening;
             }
             match drawn.blocks.get(at - 1) {
-                Some(block) => drawn
-                    .draws
-                    .block(block, Some(at - 1) == last, false, window, cx),
+                Some(block) => drawn.draws.block(
+                    block,
+                    Some(at - 1) == last,
+                    held.contains(&(at - 1)),
+                    window,
+                    cx,
+                ),
                 None => {
                     let mut closing: Vec<Held> = placed
                         .shown
