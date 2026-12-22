@@ -1,4 +1,4 @@
-import { expect, type Locator, type Page } from '@playwright/test'
+import { type ElectronApplication, expect, type Locator, type Page } from '@playwright/test'
 
 import { chooseFolder, launch, sizeWindow, still } from '../support'
 import type { App, AriaAttribute, Expectations, Expected, LaunchOptions, Loc, RoleOptions, Scope, TextOptions, Win } from './app'
@@ -74,6 +74,9 @@ const loc = (locator: Locator): Loc => {
   return made
 }
 
+/** What each app drives, for the little a spec reads past the driver (internals.ts). */
+export const ELECTRON = new WeakMap<App, { electronApp: ElectronApplication; page: Page; locate: (locator: Locator) => Loc }>()
+
 /** Electron's app on `home`, launched as the specs launch it (support.ts, `launch`). */
 export const launchElectron = async (home: string, env: Record<string, string>, options: LaunchOptions): Promise<App> => {
   const { electronApp, page } = await launch(home, env, options)
@@ -115,11 +118,13 @@ export const launchElectron = async (home: string, env: Record<string, string>, 
     await expect.poll(runtimePid).not.toBe(killed)
     await expect.poll(() => page.evaluate(() => 'beforeCrash' in window).catch(() => true)).toBe(false)
   }
-  return {
+  const app: App = {
     kind: 'electron',
     window,
     crashRuntime,
     chooseFolder: (path) => chooseFolder(electronApp, path),
     close: () => electronApp.close(),
   }
+  ELECTRON.set(app, { electronApp, page, locate: loc })
+  return app
 }

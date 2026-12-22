@@ -655,6 +655,7 @@ impl ProjectScreen {
     }
 
     fn asked(&mut self, intent: ProjectIntent, cx: &mut Context<ProjectScreen>) {
+        let was = self.room;
         match intent {
             ProjectIntent::Room(room) => {
                 if let Some(home) = home_of(room) {
@@ -684,6 +685,12 @@ impl ProjectScreen {
         self.tabs.view(self.model.project_id(), self.room.as_str());
         self.follow(cx);
         cx.notify();
+        if was == Room::Settings
+            && self.room != Room::Settings
+            && let Some(settings) = &self.settings
+        {
+            settings.update(cx, |settings, cx| settings.put_away(cx));
+        }
     }
 }
 
