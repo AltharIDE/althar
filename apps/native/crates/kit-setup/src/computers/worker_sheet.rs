@@ -467,7 +467,8 @@ impl RenderOnce for WorkerSheet {
                 .when_some(why, |foot, why| {
                     foot.child(el(&STYLES, "line").tag("span").text(why))
                 })
-                .child(el(&TILES, "danger").styling(remove)),
+                // On the button itself: `.foot .danger` draws its line in the danger colour, which the button draws.
+                .element(remove.class(&TILES, "danger")),
         );
 
         let mut sheet = el(&TILES, "opened").child(detail(
