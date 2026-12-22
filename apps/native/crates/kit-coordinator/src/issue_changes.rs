@@ -150,6 +150,7 @@ fn link(id: ElementId, classes: &'static str, url: String, words_of: SharedStrin
     el(&STYLES, classes)
         .tag("a")
         .attr("href", url.clone())
+        .attr("target", "_blank")
         .on(div()
             .id(id)
             .role(Role::Link)

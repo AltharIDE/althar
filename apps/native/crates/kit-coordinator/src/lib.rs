@@ -17,3 +17,5 @@ pub use issue::*;
 pub use task_card::*;
 mod issue_changes;
 pub use issue_changes::*;
+mod issue_draft;
+pub use issue_draft::*;
