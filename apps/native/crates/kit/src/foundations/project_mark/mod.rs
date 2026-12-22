@@ -20,6 +20,7 @@ use gpui_kit::{
 pub use drawing::{CellFill, CellShape, MarkCell, ProjectInk, composition, project_ink};
 
 use super::{
+    looped::Flipped,
     loops,
     picture::{Picture, css},
 };
@@ -134,6 +135,9 @@ pub fn corner_of(size: f32) -> f32 {
 /// How long the arc takes to go round once.
 const ROUND: Duration = Duration::from_millis(2800);
 
+/// How many places it is drawn at on its way, which the scene shows in turn: 30 a second, a pixel or so apart.
+const TURNS: usize = 84;
+
 impl RenderOnce for ProjectMark {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = cx.theme().tokens;
@@ -162,8 +166,14 @@ impl RenderOnce for ProjectMark {
             let gap = (size / 10.).round().max(3.);
             let width = size + gap * 2.;
             let live = colour(theme.live);
+            let still = |turned| Picture::new(ring_svg(size, corner, gap, live, turned));
             let ring = match cx.reduce_motion() {
-                true => Picture::new(ring_svg(size, corner, gap, live, None)),
+                true => still(None).into_any_element(),
+                false if !loops::held() && !loops::sampled() => {
+                    let id = SharedString::from(format!("project-mark-run-{}", self.seed));
+                    let turns = (0..TURNS).map(|at| still(Some(at as f32 / TURNS as f32)));
+                    Flipped::new(id, turns.collect(), ROUND, window, cx).into_any_element()
+                }
                 false => {
                     let id = SharedString::from(format!("project-mark-run-{}", self.seed));
                     let turned = loops::phase(id, ROUND, window, cx);
@@ -173,6 +183,7 @@ impl RenderOnce for ProjectMark {
                         true => Picture::new(svg),
                         false => Picture::moving(svg),
                     }
+                    .into_any_element()
                 }
             };
             mark = mark.child(

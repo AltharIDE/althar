@@ -98,6 +98,21 @@ PSS by 22 MB. The share came out the same under alone, PSS and PSS of anon and s
 doesn't turn on the choice; the choice makes it hold up when what runs beside the app changes. macOS (`phys_footprint`) and Windows (the private working set) count memory their own way, named in
 `memory.ts`, to be filled in.
 
+On a computer with no graphics card, as Linux's runners are, the native app draws with Mesa's software Vulkan, whose
+files are its window's own to hold and are counted. The table says how much of the figure they are, as a fact: nothing
+is taken off for them.
+
+## Frames while idle
+
+`bun run budget:frames` (`frames.ts`) holds the native app to what it may draw while nothing is asked of it: on Home, a
+project, Settings and a task, with work running in view, the same with less motion, the same with the window put away,
+and on the first run's first screen. Each is counted over ten idle seconds by the driver's `idle`: how many times the
+window's views were drawn anew, how many frames it showed, and the processor's time. Where nothing moves nothing is
+drawn. What moves for as long as work runs is moved by the scene alone (`crates/kit/src/foundations/looped.rs`): its
+views are never drawn for it, and it shows 30 frames a second at most, 20 where the processor draws them. A window put
+away shows none. The processor's time takes in the drawing itself on a runner with no graphics card, so its limit with
+work running is wide there. Written to `out/budget/frames.json`.
+
 ## Reading a result
 
 `out/budget/<scenario>/<app>.json` has every sample: each process's PSS and its parts, its RSS and USS, the
