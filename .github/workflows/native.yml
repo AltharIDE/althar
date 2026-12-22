@@ -76,6 +76,12 @@ jobs:
           libwayland-dev libx11-xcb-dev libxcb1-dev libfontconfig-dev libfreetype-dev libzstd-dev
       - run: cargo clippy --locked -p althar-native -- -D warnings
         working-directory: apps/native
+      # And for Windows, which draws through a renderer of its own: what GPUI's other two learn, it has to as well.
+      - run: |
+          rustup target add x86_64-pc-windows-gnu
+          sudo apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64
+          scripts/crossCheck.sh windows --locked -p althar-native
+        working-directory: apps/native
 
   # The crates on GPUI, built and tested on each platform the app ships on, so a wave is checked on macOS and Windows
   # without a person at each (docs/plans/native.md, open question 8). Run by hand or from claude/native-ci until they
@@ -125,21 +131,33 @@ jobs:
       # there takes longer than all that is above.
       - if: ${{ !cancelled() && runner.os != 'Windows' }}
         run: cargo test --locked --release -p althar-window -p althar-client -p althar-store
-      # The terminal's and the kit's screens by area, each a crate of its own: drawn the same on every system, so on Linux
-      # alone.
-      - if: ${{ !cancelled() && runner.os == 'Linux' }}
-        uses: oven-sh/setup-bun@v2
+
+  # The terminal's and the kit's screens by area, each a crate of its own: drawn the same on every system, so on Linux alone,
+  # and beside the suites above rather than after them, which take their hour.
+  kit-areas:
+    name: Native kit by area
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: apps/native
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+      - run: >-
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends libxkbcommon-dev libxkbcommon-x11-dev
+          libwayland-dev libx11-xcb-dev libxcb1-dev libfontconfig-dev libfreetype-dev libzstd-dev
+      - run: rustup show
+      - uses: oven-sh/setup-bun@v2
         with:
           bun-version-file: .bun-version
-      - if: ${{ !cancelled() && runner.os == 'Linux' }}
-        uses: ./.github/actions/electron
+      - uses: ./.github/actions/electron
         with:
           binary: 'false'
       # What the stories give their components, which some of these tests draw with: written, not kept in the repository.
-      - if: ${{ !cancelled() && runner.os == 'Linux' }}
-        run: bun run stories
-      - if: ${{ !cancelled() && runner.os == 'Linux' }}
-        run: >-
+      - run: bun run stories
+      - run: >-
           cargo test --locked --release --no-fail-fast -p althar-terminal -p althar-kit-board -p althar-kit-browser
           -p althar-kit-chrome -p althar-kit-composer -p althar-kit-coordinator -p althar-kit-dock -p althar-kit-files
           -p althar-kit-home -p althar-kit-outputs -p althar-kit-reads -p althar-kit-screens -p althar-kit-setup

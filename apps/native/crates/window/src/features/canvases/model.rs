@@ -10,9 +10,11 @@ use std::rc::Rc;
 use althar_client::reads::Watch;
 use althar_client::{Read, ReadKey, Workspace};
 use althar_contract::{
-    CanvasAnchor, CanvasAnchorElement, CanvasAnchorWhole, CanvasDetail, CanvasKind, CanvasSummary,
-    CanvasText, CanvasVersionFacts, GetCanvasPayload, ReadCanvasTextPayload, calls,
+    CanvasAnchor, CanvasAnchorElement, CanvasAnchorPassage, CanvasAnchorWhole, CanvasDetail,
+    CanvasKind, CanvasSummary, CanvasText, CanvasVersionFacts, GetCanvasPayload,
+    ReadCanvasTextPayload, calls,
 };
+use althar_kit::text::selection::Said;
 
 use super::artifacts::see_canvas;
 use super::save::SaveModel;
@@ -114,6 +116,60 @@ pub struct BoardPart {
     pub page: String,
     pub board: String,
     pub selector: String,
+}
+
+/// The most of the words selected a comment says it is on, as JavaScript counts them.
+const LONGEST_SELECTION: usize = 240;
+
+/// The words selected in a document, and the heading they are under: what a comment on them is on.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Passage {
+    pub text: String,
+    pub heading: Option<String>,
+}
+
+/// What of a document is selected (`selectionIn`): its words, a space where any white space was, cut where there are many,
+/// and the nearest heading before them, or the one they start in.
+pub fn passage_in(selected: &str, page: &[Said]) -> Option<Passage> {
+    let mut text = selected.split_whitespace().collect::<Vec<_>>().join(" ");
+    if text.is_empty() {
+        return None;
+    }
+    if text.encode_utf16().count() > LONGEST_SELECTION {
+        let mut long = 0;
+        text = (text.chars())
+            .take_while(|letter| {
+                long += letter.len_utf16();
+                long < LONGEST_SELECTION
+            })
+            .chain(['…'])
+            .collect();
+    }
+    fn said(all: &[Said], words: &mut String) {
+        for one in all {
+            match one {
+                Said::Element { children, .. } => said(children, words),
+                Said::Words { text, .. } => words.push_str(text),
+            }
+        }
+    }
+    /// Reads on to where the selection starts: whether it was there.
+    fn heading_of(all: &[Said], heading: &mut Option<String>) -> bool {
+        all.iter().any(|one| match one {
+            Said::Element { standing, children } => {
+                if matches!(&*standing.tag, "h1" | "h2" | "h3" | "h4") {
+                    let mut words = String::new();
+                    said(children, &mut words);
+                    *heading = Some(words.trim().to_owned());
+                }
+                heading_of(children, heading)
+            }
+            Said::Words { selected, .. } => selected.as_ref().is_some_and(|it| !it.is_empty()),
+        })
+    }
+    let mut heading = None;
+    heading_of(page, &mut heading);
+    Some(Passage { text, heading })
 }
 
 /// A comment's place on a board, where it is on one.
@@ -424,12 +480,26 @@ impl CanvasModel {
             .map(|version| version.title.clone())
     }
 
-    /// A comment on all of the version shown, for the conversation's draft.
-    pub fn whole_comment(&self, note: &str) -> Option<GatheredComment> {
+    /// A comment on words of the document shown, for the conversation's draft.
+    pub fn passage_comment(&self, note: &str, passage: &Passage) -> Option<GatheredComment> {
+        let anchor = CanvasAnchor::Passage(CanvasAnchorPassage {
+            heading: passage.heading.clone(),
+            text: passage.text.clone(),
+            ..Default::default()
+        });
+        self.commented(note, Some(anchor))
+    }
+
+    fn commented(&self, note: &str, anchor: Option<CanvasAnchor>) -> Option<GatheredComment> {
         Some(GatheredComment::new(
             &format!("canvas-{}", althar_client::command_id()),
             note,
-            CommentOn::Canvas(self.spot(None)?),
+            CommentOn::Canvas(self.spot(anchor)?),
         ))
+    }
+
+    /// A comment on all of the version shown, for the conversation's draft.
+    pub fn whole_comment(&self, note: &str) -> Option<GatheredComment> {
+        self.commented(note, None)
     }
 }
