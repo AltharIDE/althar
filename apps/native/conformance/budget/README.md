@@ -27,7 +27,7 @@ bun run budget all --shots
 
 # The native app: its test-hooks build as what ships is built, `althar-native` in Cargo's `dist` folder unless
 # given after --
-cargo build --profile dist -p althar-native --features test-hooks
+bun scripts/package/program.ts --features test-hooks
 bun run budget all --app native --shots
 
 # With its runtime on another Node: without --node it runs on the first `node` on PATH, as the app finds it

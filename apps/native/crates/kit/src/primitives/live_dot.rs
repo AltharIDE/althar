@@ -98,7 +98,10 @@ impl RenderOnce for LiveDot {
             pulse,
             signal,
         } = self.props;
-        let ink = colour(if signal { theme.signal } else { theme.live });
+        let ink = match signal {
+            true => crate::css::colour_here("--signal", colour(theme.signal), window, cx),
+            false => crate::css::colour_here("--live", colour(theme.live), window, cx),
+        };
         let ease = |progress: f32| tokens::EASE.sample(progress);
         let side = if pulse { 5. } else { 6. };
         let mut dot = div()

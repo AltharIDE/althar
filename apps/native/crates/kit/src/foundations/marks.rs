@@ -74,7 +74,7 @@ impl RenderOnce for BrandMark {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         let mut mark = div().flex_none().size(px(self.size));
         mark.style().refine(&self.style);
-        mark.child(Picture::new(drawing(self.brand, self.size)))
+        mark.child(Picture::new(drawing(self.brand, self.size)).square())
     }
 }
 
