@@ -7,9 +7,9 @@ import type { AriaAttribute, Role, RoleOptions, TextOptions } from './app'
  *
  * A part's role is AccessKit's, named as gpui-kit names it (`checkbox`, `textinput`); its name is its label, or else
  * the text painted inside it. A part is inside another where its path in the window's elements starts with the
- * other's, as an element is inside another in the DOM; a line of text is inside a part where it was painted in the
- * part's box, as lines carry no path. Where Playwright counts a part scrolled out of view as visible, the native window
- * counts only what shows inside its clip, so `toBeVisible` asks more of it.
+ * other's, as an element is inside another in the DOM; a line of text carries no path, and is inside a part where it
+ * was painted in the part's box, or as the part was. Where Playwright counts a part scrolled out of view as visible,
+ * the native window counts only what shows inside its clip, so `toBeVisible` asks more of it.
  */
 
 export interface Box {
@@ -28,8 +28,12 @@ export interface Element {
   readonly placeholder: string | null
   readonly bounds: Box
   readonly visible: boolean
+  /** Under a modal dialog: a browser hides it from what finds parts by their role. */
+  readonly under?: boolean
   /** The first line painted since it began: those before it are of what it is over, as a dialog is over a page. */
   readonly from?: number
+  /** One past the last line painted in it: each from `from` up to it is its own, scrolled out of it or not. */
+  readonly to?: number
   /** What it is seen through: the window, or the list that scrolls it. */
   readonly clip?: Box
   readonly checked?: boolean
@@ -54,9 +58,13 @@ export interface Line {
   /** All it says, where it is drawn cut short with an ellipsis; null where it is drawn whole. */
   readonly whole?: string | null
   readonly bounds: Box
+  /** What it is seen through, as an element's. */
+  readonly clip?: Box
   readonly visible: boolean
   /** Its words between what is set among them (a picker, a chip), each run where it stands; none in a line of words alone. */
   readonly runs?: ReadonlyArray<{ readonly text: string; readonly bounds: Box }>
+  /** What it is set in, a piece for each style, where it has several: a word of code or in bold, which the web has an element for. */
+  readonly pieces?: ReadonlyArray<{ readonly text: string; readonly bounds: Box }>
 }
 
 export interface Tree {
@@ -77,6 +85,7 @@ export type Step =
   | { readonly by: 'text'; readonly text: string | RegExp; readonly options: TextOptions }
   | { readonly by: 'label'; readonly text: string | RegExp; readonly options: TextOptions }
   | { readonly by: 'placeholder'; readonly text: string | RegExp; readonly options: TextOptions }
+  | { readonly by: 'inked' }
   | { readonly by: 'first' }
   | { readonly by: 'last' }
   | { readonly by: 'nth'; readonly index: number }
@@ -123,6 +132,10 @@ const saidIn = (line: Line) => line.whole ?? line.text
 const paintedIn = (element: Element, line: Line) =>
   (line.at ?? Infinity) >= (element.from ?? 0) && holds(element.bounds, centre(line.bounds))
 
+/** Whether a line was painted as a part was: its own, wherever it is scrolled to. */
+const paintedAs = ({ from, to }: Element, { at }: Line) =>
+  at !== undefined && from !== undefined && to !== undefined && at >= from && at < to
+
 /** How far out of its part a line kept for a screen reader starts: its margin, as `VisuallyHidden` has it. */
 const UNSEEN = 2
 
@@ -130,9 +143,14 @@ const UNSEEN = 2
 const startsIn = (box: Box, line: Box) =>
   holds({ x: box.x - UNSEEN, y: box.y - UNSEEN, width: box.width + UNSEEN * 2, height: box.height + UNSEEN * 2 }, line)
 
+/** Whether a line is a part's to be read: over it, or kept in it for a screen reader. */
+const readIn = (element: Element, line: Line) => paintedIn(element, line) || (!line.visible && startsIn(element.bounds, line.bounds))
+
 /** The lines of text painted inside a part. */
-const linesIn = (tree: Tree, element: Element) =>
-  tree.texts.flatMap(runsOf).filter((line) => paintedIn(element, line) || (!line.visible && startsIn(element.bounds, line.bounds)))
+const linesIn = (tree: Tree, element: Element) => tree.texts.flatMap(runsOf).filter((line) => readIn(element, line))
+
+/** Whether a line of a part is scrolled or cut out of its sight, which the web's text content has too. */
+const outOfSight = ({ bounds }: Element, line: Line) => !line.visible || !holds(bounds, centre(line.bounds))
 
 /** Whether two lines stand on one row. */
 const onOneRow = (one: Box, other: Box) => Math.abs(centre(one).y - centre(other).y) < Math.min(one.height, other.height) / 2
@@ -165,11 +183,22 @@ export const textOf = (tree: Tree, found: Found): string =>
   'line' in found ? saidIn(found.line) : inReadingOrder(linesIn(tree, found.element)).map(saidIn).join(' ')
 
 /**
+ * All the lines in a part: as they are read, or, where some are scrolled out of sight, as they were painted, since what is
+ * scrolled away lies on the rows of what is over it.
+ */
+const allIn = (tree: Tree, element: Element): ReadonlyArray<Line> => {
+  const lines = tree.texts.flatMap(runsOf).filter((line) => readIn(element, line) || paintedAs(element, line))
+  if (!lines.some((line) => outOfSight(element, line))) return inReadingOrder(lines)
+  return lines.toSorted((one, other) => (one.at ?? 0) - (other.at ?? 0))
+}
+
+/**
  * What a part holds, as Playwright reads the web's text content: what is drawn in it, and a menu item's description where the
  * menu says it at its foot, which the web keeps in the item, unseen (`Menu`'s `descriptions="foot"`).
  */
 export const contentOf = (tree: Tree, found: Found): string => {
-  const drawn = textOf(tree, found)
+  const lines = 'line' in found ? [found.line] : allIn(tree, found.element)
+  const drawn = lines.map(saidIn).join(' ')
   if (!('element' in found) || !/menu.?item/i.test(found.element.role ?? '')) return drawn
   const { description } = found.element
   return description === null || normal(drawn).includes(normal(description)) ? drawn : `${drawn} ${description}`
@@ -236,7 +265,7 @@ const inside = (tree: Tree, outer: Found | undefined, inner: Found): boolean => 
   const { element } = outer
   if (!('line' in inner)) return under(element, inner.element)
   const { line } = inner
-  if (paintedIn(element, line)) return true
+  if (paintedIn(element, line) || paintedAs(element, line)) return true
   // Scrolled out of it, a line stands past its box: it is still inside where a part of it that scrolled out holds it.
   return !line.visible && tree.elements.some((part) => !part.visible && under(element, part) && paintedIn(part, line))
 }
@@ -256,6 +285,7 @@ const byRole = (tree: Tree, role: Role, options: RoleOptions) => {
   return tree.elements.filter(
     (element) =>
       element.role !== null &&
+      element.under !== true &&
       roles.includes(element.role) &&
       (options.name === undefined || matches(nameOf(tree, element), options.name, options.exact)) &&
       // One that says no level is still a heading: a screen not on the kit's engine says none.
@@ -305,8 +335,8 @@ const joined = (lines: ReadonlyArray<Line>): Line => {
   const boxes = lines.map((line) => line.bounds)
   const [x, y] = [Math.min(...boxes.map((box) => box.x)), Math.min(...boxes.map((box) => box.y))]
   return {
-    text: lines.map((line) => line.text.trim()).join(' '),
-    at: lines[0]?.at,
+    // A word broken after its own hyphen goes on, on the next line; any other line ends at a space.
+    text: lines.reduce((said, line) => (said === '' || /\S-$/.test(said) ? said + line.text.trim() : `${said} ${line.text.trim()}`), ''),
     bounds: {
       x,
       y,
@@ -315,6 +345,7 @@ const joined = (lines: ReadonlyArray<Line>): Line => {
     },
     visible: lines.some((line) => line.visible),
     ...(lines[0]?.at === undefined ? {} : { at: lines[0].at }),
+    ...(lines[0]?.clip === undefined ? {} : { clip: lines[0].clip }),
   }
 }
 
@@ -329,7 +360,20 @@ const candidatesOf = (tree: Tree, step: Extract<Step, { by: 'role' | 'text' | 'l
       .flatMap((lines) => {
         const said = lines.filter(says)
         const whole = joined(lines)
-        return said.length > 0 || lines.length === 1 ? said : says(whole) ? [whole] : []
+        if (said.length > 0) return said
+        if (lines.length > 1 && says(whole)) return [whole]
+        // A word set apart in it, found by itself as the web's element for it is.
+        return lines.flatMap((line) =>
+          (line.pieces ?? [])
+            .filter((piece) => matches(piece.text, step.text, step.options.exact))
+            .map((piece): Line => ({
+              text: piece.text,
+              bounds: piece.bounds,
+              visible: line.visible,
+              ...(line.at === undefined ? {} : { at: line.at }),
+              ...(line.clip === undefined ? {} : { clip: line.clip }),
+            })),
+        )
       })
       .map((line) => ({ line }))
   }
@@ -352,7 +396,8 @@ export const resolve = (tree: Tree, steps: ReadonlyArray<Step>, from?: Found): A
       found = ordered(candidates.filter((candidate) => scopes.some((scope) => inside(tree, scope, candidate))))
     } else {
       const some = found.filter((one): one is Found => one !== undefined)
-      if (step.by === 'first') found = some.slice(0, 1)
+      if (step.by === 'inked') found = some.filter((one) => 'element' in one && one.element.attrs?.['data-inked'] !== undefined)
+      else if (step.by === 'first') found = some.slice(0, 1)
       else if (step.by === 'last') found = some.slice(-1)
       else if (step.by === 'nth') found = some.slice(step.index, step.index + 1)
       else if (step.by === 'or') found = ordered([...some, ...resolve(tree, step.other)])

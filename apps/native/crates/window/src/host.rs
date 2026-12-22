@@ -204,8 +204,30 @@ pub enum ImageRefused {
     Unsupported,
 }
 
+/// How far a first run's welcome came (`WelcomeMilestone`): never what the person wrote or chose by name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WelcomeMilestone {
+    /// A step shown, by its name.
+    Step(&'static str),
+    /// The first project tried, by the way its code comes in, and whether it was made.
+    Project { way: &'static str, created: bool },
+    /// Its last step opened the project.
+    Completed,
+}
+
+/// How saving a picture went: kept, called off, or not kept, with why in a line.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PictureKept {
+    Kept,
+    Cancelled,
+    Failed(String),
+}
+
 /// What the window asks of the shell.
 pub trait Host {
+    /// Says how far a first run's welcome came, for the usage data the person leaves on (`host.welcomeUsage`).
+    fn welcome_usage(&self, _milestone: WelcomeMilestone) {}
+
     /// The system the app runs on (`host.platform`).
     fn platform(&self) -> Platform {
         Platform::current()
@@ -292,6 +314,12 @@ pub trait Host {
     /// The grant of a repository found, by its id (`host.grantFound`); none where it is no longer the one found.
     fn grant_found(&self, _id: &str) -> BoxedLocal<Option<String>> {
         async { None }.boxed_local()
+    }
+
+    /// Saves a picture's original on this computer, where the person chooses (`host.savePicture`): by Althar's address for
+    /// it, under a name made from its own.
+    fn save_picture(&self, _address: &str, _name: &str) -> BoxedLocal<PictureKept> {
+        async { PictureKept::Cancelled }.boxed_local()
     }
 
     /// Opens a page in the person's browser (`window.open(url, '_blank')`).

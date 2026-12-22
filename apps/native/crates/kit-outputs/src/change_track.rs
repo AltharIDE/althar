@@ -438,7 +438,7 @@ impl RenderOnce for ChangeTrack {
                     )
                     .collect();
                 let choosing = chosen.clone();
-                el(&STYLES, "tabs").element(
+                El::new().style("display", "contents").element(
                     Segmented::new(
                         (id.clone(), "tabs"),
                         options,
@@ -448,6 +448,7 @@ impl RenderOnce for ChangeTrack {
                             ALL.into()
                         }),
                     )
+                    .class(&STYLES, "tabs")
                     .label(w.files_of)
                     .on_change(move |value, window, cx| {
                         choosing.update(cx, |chosen, _| *chosen = value);

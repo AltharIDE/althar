@@ -15,7 +15,7 @@ use std::{
 use althar_kit::{
     aria::{Aria, AriaExt as _, HasPopup, Live},
     css::{El, Module, el},
-    dom::Rhythm,
+    dom::{Rhythm, on_screen},
     forced::{self, Kind},
     foundations::{
         Brand, BrandMark, Icon, IconName, loops,
@@ -23,7 +23,7 @@ use althar_kit::{
         vocabulary_text::{blocker_stands_text, task_end_text},
     },
     motion::now,
-    observe::{Observe as _, press_x},
+    observe::{Observe as _, ObservePart as _, press_x},
     primitives::{
         Align, BranchSelect, BranchSelectProps, BranchVariant, Button, ButtonVariant, ClickHandler,
         CountdownRing, LinkButton, LiveDot, Menu, MenuItem, MenuRadioGroup, MenuRadioItem,
@@ -41,8 +41,8 @@ use althar_words::{
 use gpui_kit::{
     AnyElement, App, Bounds, ClickEvent, ContentMask, Div, ElementId, Entity,
     InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Pixels, RenderOnce,
-    Role, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Window, canvas,
-    div, fill, point, prelude::FluentBuilder as _, px, size,
+    Role, SharedString, Stateful, StatefulInteractiveElement as _, StyleRefinement, Styled, Window,
+    canvas, div, fill, point, prelude::FluentBuilder as _, px, size,
 };
 use serde::Deserialize;
 
@@ -113,6 +113,8 @@ struct Pressed {
     row: Rc<Cell<f32>>,
     /// The row's box, which its menu keeps within.
     kept: Rc<Cell<Option<Bounds<Pixels>>>>,
+    /// Whether the press going on is on a branch picker over the row ([`OverCover`]).
+    branch: Rc<Cell<bool>>,
 }
 
 /// How long a shut menu takes to fade: moving its anchor sooner drags it along.
@@ -510,6 +512,35 @@ fn going(arrivals: &mut Arrivals, key: String, words_of: SharedString) -> El {
     )
 }
 
+/// The row's branch picker over its cover, which the web puts there with `z-index: 3`. The engine draws none, and the
+/// cover, later in the tree, hears the same press: this says the press is the branch's, so the cover leaves it.
+#[derive(IntoElement)]
+struct OverCover {
+    select: BranchSelect,
+    took: Rc<Cell<bool>>,
+}
+
+impl Styled for OverCover {
+    fn style(&mut self) -> &mut StyleRefinement {
+        self.select.style()
+    }
+}
+
+impl RenderOnce for OverCover {
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        let (down, up, out) = (self.took.clone(), self.took.clone(), self.took);
+        // Given back once the press has been dealt with, by everything it reaches.
+        let done = |took: Rc<Cell<bool>>, cx: &mut App| cx.defer(move |_| took.set(false));
+        div()
+            .flex()
+            .min_w_0()
+            .capture_any_mouse_down(move |_, _, _| down.set(true))
+            .capture_any_mouse_up(move |_, _, cx| done(up.clone(), cx))
+            .on_mouse_up_out(MouseButton::Left, move |_, _, cx| done(out.clone(), cx))
+            .child(self.select)
+    }
+}
+
 /// An invisible button a menu opens from, laid over its row.
 fn cover_trigger(id: ElementId, name: SharedString, title: Option<SharedString>) -> OpenWith {
     OpenWith(Box::new(move |opening: Opening| {
@@ -542,11 +573,16 @@ struct Cover {
 
 impl RenderOnce for Cover {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let expanded = self.pressable.expanded;
         let (root, pointer) = self.pressable.build(window, cx);
         let popup = self.popup;
         El::new()
             .tag("button")
             .attr("type", "button")
+            // `.row:has([aria-expanded='true'])`: the row stays lit while its menu is open.
+            .when_some(expanded, |button, open| {
+                button.attr("aria-expanded", open.to_string())
+            })
             .when_some(self.title, |button, title| button.attr("title", title))
             .pointer(pointer)
             .on(root)
@@ -652,8 +688,8 @@ fn row(id: &ElementId, arrivals: &mut Arrivals, key: String, row: Row, cx: &App)
                             .capture_any_mouse_down({
                                 let pressed = pressed.clone();
                                 move |event, _, cx| {
-                                    // A menu open keeps its anchor where it is.
-                                    if pressed.read(cx).open {
+                                    // A menu open keeps its anchor where it is, and the branch's press is its own.
+                                    if pressed.read(cx).open || pressed.read(cx).branch.get() {
                                         return;
                                     }
                                     let x = press_x(f32::from(event.position.x)) - left.get();
@@ -673,6 +709,8 @@ fn row(id: &ElementId, arrivals: &mut Arrivals, key: String, row: Row, cx: &App)
                                 back(&pressed, Duration::ZERO, window, cx)
                             }),
                     )
+                    // The cover's own box, for the motion capture: the web moves it to the pointer by its style.
+                    .element(div().absolute().inset_0().sized_part("cover"))
                     .element(pick),
             )
         });
@@ -986,7 +1024,10 @@ impl RenderOnce for TaskLaunch {
         };
         let counting =
             drafting.is_none() && !held && !started && !blocked && props.queued.is_none();
-        if counting {
+        // Its own clock runs only while the card shows, nine tenths of it (`useOnScreen`).
+        let watch = on_screen(named(&id, "seen"), window, cx);
+        let seen = watch.shows;
+        if counting && (seen || props.starts_at.is_some()) {
             if props.starts_at.is_none() {
                 kept.update(cx, |kept, _| {
                     kept.left.get_or_insert(wait);
@@ -996,7 +1037,8 @@ impl RenderOnce for TaskLaunch {
                 } else {
                     // Its own clock runs once the card has been seen, a frame after it is first drawn, as the web's
                     // does; a card with the switch is seen at once there.
-                    let unseen = match kept.read(cx).mounted.is_none() && props.works_in.is_none() {
+                    let unseen = match kept.read(cx).left == Some(wait) && props.works_in.is_none()
+                    {
                         true => FRAME,
                         false => Duration::ZERO,
                     };
@@ -1010,8 +1052,10 @@ impl RenderOnce for TaskLaunch {
             text.starting.into()
         } else if held {
             text.held.into()
-        } else {
+        } else if seen || props.starts_at.is_some() {
             text.starts_in(f64::from(left)).into()
+        } else {
+            text.starts_after_seen(f64::from(left)).into()
         };
         let share = (left as f32 / wait.max(1) as f32).min(1.);
         let hold: Act = {
@@ -1057,6 +1101,13 @@ impl RenderOnce for TaskLaunch {
             && (props.branches.len() > 1
                 || (self.on_create_branch.is_some() && !props.branches.is_empty())
                 || (props.toward.is_some() && props.toward != props.default_branch));
+        // Whether the press going on is on the branch picker, which lies over the end row's cover.
+        let branch_took = window
+            .use_keyed_state(named(&id, "branch-press"), cx, |_, _| {
+                Rc::new(Cell::new(false))
+            })
+            .read(cx)
+            .clone();
         let branch_pick = picks.then(|| {
             let value = props
                 .toward
@@ -1082,7 +1133,10 @@ impl RenderOnce for TaskLaunch {
             if let Some(on) = self.on_create_branch.clone() {
                 select = select.on_create(move |next, window, cx| on(next, window, cx));
             }
-            el(&STYLES, "branch").styling(select)
+            el(&STYLES, "branch").styling(OverCover {
+                select,
+                took: branch_took.clone(),
+            })
         });
 
         // Which parts move in.
@@ -1330,7 +1384,14 @@ impl RenderOnce for TaskLaunch {
                                 el(&STYLES, "effort")
                                     .tag("span")
                                     .when(!chosen, |effort| effort.class(&STYLES, "byDefault"))
-                                    .text(format!(" {effort}")),
+                                    .text(format!(" {effort}"))
+                                    // Said with the effort, painted nowhere.
+                                    .when(!chosen, |said| {
+                                        said.inline(VisuallyHidden::new(format!(
+                                            " {}",
+                                            text.by_default
+                                        )))
+                                    }),
                             )
                         }),
                 }
@@ -1472,9 +1533,16 @@ impl RenderOnce for TaskLaunch {
                 }
                 let pressed = at_pointer(&id, "end", window, cx);
                 let changed = open_change(&pressed);
+                let took = branch_took.clone();
+                pressed.update(cx, |pressed, _| pressed.branch = took.clone());
                 let menu = Menu::new(named(&id, "ends"), trigger, text.end_label)
                     .width(420.)
-                    .on_open_change(move |open, window, cx| changed(open, window, cx))
+                    .open(pressed.read(cx).open)
+                    .on_open_change(move |open, window, cx| {
+                        if !(open && took.get()) {
+                            changed(open, window, cx)
+                        }
+                    })
                     .child(group)
                     .into_any_element();
                 (menu, pressed)
@@ -1825,7 +1893,7 @@ impl RenderOnce for TaskLaunch {
         let here = std::mem::take(&mut arrivals.here);
         kept.update(cx, |kept, _| kept.mounted = Some(here));
 
-        el(&STYLES, "launch")
+        let card = el(&STYLES, "launch")
             .when(held, |launch| launch.class(&STYLES, "held"))
             .when(drafting.is_some(), |launch| {
                 launch.class(&STYLES, "drafting")
@@ -1842,7 +1910,8 @@ impl RenderOnce for TaskLaunch {
                     .observed()
                     .children(rows),
             )
-            .child(foot)
+            .child(foot);
+        watch.watch(0.9, card)
     }
 }
 
@@ -1913,3 +1982,6 @@ impl RenderOnce for AddBack {
             .observed()
     }
 }
+
+#[cfg(test)]
+mod tests;

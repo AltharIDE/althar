@@ -1222,6 +1222,7 @@ mod tests {
                 thickness: gpui::px(1.),
                 color: Some(gpui::red()),
                 wavy: true,
+                line: Default::default(),
                 offset: None,
             }),
             ..Default::default()

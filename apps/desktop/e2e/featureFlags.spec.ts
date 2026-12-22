@@ -2,11 +2,13 @@ import { mkdirSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { expect, type Page, test } from '@playwright/test'
+import { test } from '@playwright/test'
 
 import { repository } from '../tests/repository'
+import { expect, launch, type Win } from './driver/driver'
+import { openFirstProject } from './driver/flows'
 import { fakeCloud } from './fakeCloud'
-import { launch, openFirstProject, sizeWindow, still, withFeatures } from './support'
+import { withFeatures } from './support'
 
 /*
  * The person's Althar account behind its feature flag, in the built app (main/preferences/featureFlags.ts), against
@@ -17,9 +19,9 @@ import { launch, openFirstProject, sizeWindow, still, withFeatures } from './sup
 
 const SHOTS = 'test-results/featureFlags'
 
-const shoot = async (page: Page, name: string) => {
-  await still(page)
-  await page.screenshot({ path: join(SHOTS, `${name}.png`), scale: 'css', animations: 'disabled' })
+const shoot = async (page: Win, name: string) => {
+  await page.still()
+  await page.screenshot({ path: join(SHOTS, `${name}.png`), animations: 'disabled' })
 }
 
 test('keeps accounts off until the Feature flags menu turns them on, with nothing reaching Althar Cloud while off', async () => {
@@ -28,7 +30,8 @@ test('keeps accounts off until the Feature flags menu turns them on, with nothin
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
   const repo = repository(home)
   const env = { ALTHAR_CLOUD_ORIGIN: cloud.origin }
-  let { electronApp, page } = await launch(home, env)
+  let app = await launch(home, env)
+  let page = app.window
   // Found in whichever window the app has now: it is launched again below.
   const card = () => page.getByRole('button', { name: /^Sign in to Althar/ })
   const menu = () => page.getByRole('dialog', { name: 'Feature flags' })
@@ -45,12 +48,12 @@ test('keeps accounts off until the Feature flags menu turns them on, with nothin
     await expect(page.getByRole('heading', { name: 'Agents', level: 1 })).toBeVisible()
   }
   try {
-    await sizeWindow(electronApp, page, 1180, 800)
+    await page.setSize(1180, 800)
     // Off: a first run starts at the tour, with no door before it.
     await expect(page.getByRole('heading', { name: 'Work happens in projects', level: 1 })).toBeVisible()
     await expect(page.getByRole('heading', { name: 'Welcome to Althar' })).toHaveCount(0)
     await shoot(page, 'flags-01-first-run-off')
-    await openFirstProject(electronApp, page, repo)
+    await openFirstProject(app, repo)
     // Settings opens as before accounts: no card on top of the side, and the account's address opens Agents.
     await settings()
     await expect(card()).toHaveCount(0)
@@ -90,9 +93,10 @@ test('keeps accounts off until the Feature flags menu turns them on, with nothin
     await expect(card()).toBeVisible()
 
     // Kept across a restart; and on, signing in reaches the cloud as it does now.
-    await electronApp.close()
-    ;({ electronApp, page } = await launch(home, env))
-    await sizeWindow(electronApp, page, 1180, 800)
+    await app.close()
+    app = await launch(home, env)
+    page = app.window
+    await page.setSize(1180, 800)
     await settings()
     await card().click()
     await expect(page.getByRole('heading', { name: 'Your account', level: 1 })).toBeVisible()
@@ -111,7 +115,7 @@ test('keeps accounts off until the Feature flags menu turns them on, with nothin
     await expect(card()).toHaveCount(0)
     await shoot(page, 'flags-06-off-again')
   } finally {
-    await electronApp.close()
+    await app.close()
     await cloud.close()
   }
 })
@@ -123,23 +127,15 @@ test('ignores Accounts a profile kept on, as a packaged app: no door, no account
   const repo = repository(home)
   // A profile a build from source turned Accounts on in, opened by a release (main/main.ts, ALTHAR_AS_PACKAGED).
   withFeatures(home, { accounts: true })
-  const { electronApp, page } = await launch(home, { ALTHAR_CLOUD_ORIGIN: cloud.origin, ALTHAR_AS_PACKAGED: '1' })
+  const app = await launch(home, { ALTHAR_CLOUD_ORIGIN: cloud.origin, ALTHAR_AS_PACKAGED: '1' })
+  const page = app.window
   try {
-    await sizeWindow(electronApp, page, 1180, 800)
+    await page.setSize(1180, 800)
     await expect(page.getByRole('heading', { name: 'Work happens in projects', level: 1 })).toBeVisible()
     await expect(page.getByRole('heading', { name: 'Welcome to Althar' })).toHaveCount(0)
     // The window is handed every flag off, and no way to change one.
-    expect(
-      await page.evaluate(() =>
-        (window as unknown as { althar: { features: { now: () => unknown; set?: unknown } } }).althar.features.now(),
-      ),
-    ).toEqual({
-      accounts: false,
-    })
-    expect(await page.evaluate(() => typeof (window as unknown as { althar: { features: { set?: unknown } } }).althar.features.set)).toBe(
-      'undefined',
-    )
-    await openFirstProject(electronApp, page, repo)
+    expect(await app.features()).toEqual({ accounts: false, changes: false })
+    await openFirstProject(app, repo)
     await page.keyboard.press('ControlOrMeta+Shift+Comma')
     await expect(page.getByRole('heading', { name: 'Agents', level: 1 })).toBeVisible()
     await expect(page.getByRole('button', { name: /^Sign in to Althar/ })).toHaveCount(0)
@@ -153,7 +149,7 @@ test('ignores Accounts a profile kept on, as a packaged app: no door, no account
     await shoot(page, 'flags-07-packaged-computers')
     expect(cloud.heard()).toEqual([])
   } finally {
-    await electronApp.close()
+    await app.close()
     await cloud.close()
   }
 })

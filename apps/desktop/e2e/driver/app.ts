@@ -27,7 +27,7 @@ export interface TextOptions {
 }
 
 /** The ARIA states and properties a spec reads of a part. */
-export type AriaAttribute = `aria-${string}`
+export type AriaAttribute = `aria-${string}` | 'src'
 
 export interface Wait {
   /** How long it may take, in ms: the medium budget unless said. */
@@ -69,6 +69,8 @@ export interface Box {
 export interface Loc extends Scope {
   first(): Loc
   last(): Loc
+  /** Its words set in a syntax ink, or, in the native app, itself once some of its words are. */
+  inked(): Loc
   nth(index: number): Loc
   filter(options: { readonly hasText?: string | RegExp; readonly has?: Loc; readonly visible?: boolean }): Loc
   /** These or those, in the order the window has them. */
@@ -84,9 +86,15 @@ export interface Loc extends Scope {
   press(chord: string): Promise<void>
   /** Types `text` key by key, after what the field holds. */
   pressSequentially(text: string): Promise<void>
+  /** Files of this computer dragged from its desktop and dropped on it. */
+  dropFiles(paths: ReadonlyArray<string>): Promise<void>
   /** Until it shows. */
   waitFor(options?: Wait): Promise<void>
   scrollIntoViewIfNeeded(): Promise<void>
+  /** Presses it, and picks `paths`, files on disk, in the file picker it opens. */
+  pickFiles(paths: ReadonlyArray<string>): Promise<void>
+  /** Holds `paths`, files on disk, over it as from the file manager, until what it gives back is called: then they are let go there. */
+  dragFiles(paths: ReadonlyArray<string>): Promise<() => Promise<void>>
   boundingBox(): Promise<Box | null>
   /** Each part it finds now. */
   all(): Promise<ReadonlyArray<Loc>>
@@ -168,6 +176,8 @@ export interface Win extends Scope {
 export interface LaunchOptions {
   /** The app's appearance as its profile says, not light (Electron's `colorScheme: null`). */
   readonly scheme?: 'system'
+  /** The `althar://` link it is started on, as the system starts it on one. */
+  readonly link?: string
 }
 
 /** Althar, launched on a profile of its own. */
@@ -176,7 +186,58 @@ export interface App {
   readonly window: Win
   /** Answers the folder picker with `path`, or several, as if the person chose them. */
   chooseFolder(path: string | ReadonlyArray<string>): Promise<void>
+  /** Answers its save dialogs from now on with the name each offers, in `folder`. */
+  saveInto(folder: string): Promise<void>
+  /** The path each save dialog has offered since, in order. */
+  savesOffered(): Promise<ReadonlyArray<string>>
+  /** Hands it a link while it runs, as the system hands one to an app already open. */
+  openLink(link: string): Promise<void>
+  /** The features the window is handed on, and whether it may change them, as in a build from source. */
+  features(): Promise<{ readonly accounts: boolean; readonly changes: boolean }>
+  /** The files shown in the file manager since this was first asked: nothing opens for them. */
+  shownFiles(): Promise<ReadonlyArray<string>>
+  /** Leaves an error in the window's page that nothing catches; only Electron's window is a page. */
+  readonly leaveError?: (message: string) => Promise<void>
+  /** Presses an item of the app's menu: a Mac's Help › Report a problem, or Quit, whose key is Ctrl+Q off one. */
+  pressMenu(id: 'report' | 'quit'): Promise<void>
   /** Kills Althar's runtime as a crash would, and waits until another runs and the window has come back on it. */
   crashRuntime(): Promise<void>
+  /** Asks Althar to quit, as its menu does: answered at once, whatever it then asks. */
+  quit(): Promise<void>
+  /** Quits with work running, as a second Quit does: it says yes to the question the first asks. Until it has ended. */
+  quitAnyway(): Promise<void>
+  /** Whether its process runs. */
+  running(): boolean
+  /** Once its process has ended. */
+  ended(): Promise<void>
+  /**
+   * Closes its window as the window's own button does, until it is gone; `reopening` with the Dock's icon pressed as the
+   * window goes, or once it is gone.
+   */
+  closeWindow(options?: { readonly reopening?: 'closing' | 'destroyed' }): Promise<void>
+  /** Whether its window is open. */
+  windowOpen(): Promise<boolean>
+  /** Opens its window from the tray: a click on Althar's mark, then its sheet's Open Althar. */
+  openFromTray(): Promise<void>
+  /** Whether the tray's sheet is made. */
+  sheetMade(): Promise<boolean>
+  /** The notifications that said Althar is in the tray, since this was first asked. */
+  saidInTray(): Promise<ReadonlyArray<{ readonly title: string; readonly body: string }>>
+  /** How many turns ask for this computer, or use it. */
+  usingComputer(): Promise<number>
+  /** Presses the Dock's icon. */
+  reopen(): Promise<void>
+  /** Its window opened after one closed, once there is one: what drives the app from then on. */
+  windowAgain(): Promise<Win>
+  /** Puts its window out of the person's way, as another app in front of it does. */
+  putAway(): Promise<void>
+  /** Whether its window is before the person. */
+  inFront(): Promise<boolean>
+  /** Starts the app again on the same profile, as a person does, and answers the code it ends with. */
+  launchAgain(): Promise<number | null>
+  /** Pastes a file or a folder on disk into `field`, as copied in the file manager. */
+  pasteFile(field: Loc, path: string): Promise<void>
+  /** The words on the system's clipboard. */
+  clipboardText(): Promise<string>
   close(): Promise<void>
 }

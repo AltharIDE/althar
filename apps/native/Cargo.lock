@@ -443,6 +443,7 @@ dependencies = [
  "gpui-kit",
  "jiff 1.1.1",
  "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -504,7 +505,9 @@ dependencies = [
  "althar-words",
  "fancy-regex",
  "gpui-kit",
+ "html5ever",
  "markdown",
+ "markup5ever_rcdom",
  "regex",
  "serde",
  "serde_json",
@@ -516,7 +519,6 @@ version = "0.0.0"
 dependencies = [
  "althar-kit",
  "althar-kit-board",
- "althar-kit-browser",
  "althar-kit-chrome",
  "althar-kit-composer",
  "althar-kit-coordinator",
@@ -532,6 +534,7 @@ dependencies = [
  "base64 0.22.1",
  "gpui-kit",
  "serde",
+ "unicode-segmentation",
 ]
 
 [[package]]

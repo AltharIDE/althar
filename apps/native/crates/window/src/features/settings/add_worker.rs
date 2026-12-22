@@ -16,8 +16,9 @@ use std::rc::{Rc, Weak};
 use std::sync::LazyLock;
 
 use althar_client::elsewhere::model::{
-    CheckedAgent, SandboxAllowed, WorkerCheck, WorkerPhase, WorkerProblem as Stopped,
-    WorkerReachFound, WorkerReleaseState, WorkerSandbox, WorkerSetup, WorkerSetupAction,
+    CheckedAgent, SandboxAllowed, SetupWorkspace, WorkerCheck, WorkerPhase,
+    WorkerProblem as Stopped, WorkerReachFound, WorkerReleaseState, WorkerSandbox, WorkerSetup,
+    WorkerSetupAction,
 };
 use althar_client::{Workspace, command_id};
 use althar_contract::transport::ssh::SshTarget;
@@ -557,6 +558,12 @@ impl AddWorker {
         self.find(|one| (one.joined_with.iter().flatten()).any(|joined| ids.contains(joined)))
     }
 
+    /// Whether the setup is of a worker this workspace adds. The app has one setup for all its workspaces, and each one's
+    /// screen hears it: only the one that started it signs its key, waits for it and says where it is reached.
+    fn is_own(&self, setup: &WorkerSetup) -> bool {
+        setup.workspace.id == self.workspace.id
+    }
+
     /// What follows from where it stands: its key signed, its dialog giving way to the worker's sheet, the waits for it
     /// to connect, and a code made where one is wanted.
     fn follow(&self) {
@@ -572,7 +579,7 @@ impl AddWorker {
             return;
         };
         let asked = self.state.quietly(|state| {
-            let setup = state.setup.as_ref()?;
+            let setup = state.setup.as_ref().filter(|setup| self.is_own(setup))?;
             let key = (setup.public_key.clone()).filter(|_| setup.phase == WorkerPhase::Enroll)?;
             if state.enrolled.as_ref() == Some(&key) {
                 return None;
@@ -621,7 +628,8 @@ impl AddWorker {
     /// Started, checked and connected: the dialog gives way to its sheet. One its check stopped stays, with what to do.
     fn give_way(&self) {
         let added = self.state.read(|state| {
-            let setup = state.setup.as_ref().filter(|setup| check_passed(setup))?;
+            let setup =
+                (state.setup.as_ref()).filter(|setup| self.is_own(setup) && check_passed(setup))?;
             setup.worker_id.clone()
         });
         let connected = |id: &String| {
@@ -658,7 +666,8 @@ impl AddWorker {
     /// Check again, or connects by itself.
     fn wait(&self) {
         let wanted = self.state.read(|state| {
-            let setup = state.setup.as_ref().filter(|setup| check_passed(setup))?;
+            let setup =
+                (state.setup.as_ref()).filter(|setup| self.is_own(setup) && check_passed(setup))?;
             let id = setup.worker_id.clone()?;
             let connected = self
                 .find(|one| one.worker_id == id)
@@ -901,12 +910,17 @@ impl AddWorker {
         let name = (target.target.rsplit('@').next())
             .unwrap_or(&target.target)
             .to_owned();
+        let workspace = SetupWorkspace {
+            id: self.workspace.id.clone(),
+            name: self.outside.workspace.clone(),
+        };
         self.state.update(|state| {
             state.address_error = None;
             state.enrolled = None;
             state.overdue = false;
             state.setup = Some(WorkerSetup {
                 target: target.clone(),
+                workspace: workspace.clone(),
                 name,
                 phase: WorkerPhase::Running,
                 at: 0,
@@ -926,7 +940,7 @@ impl AddWorker {
                 log: Vec::new(),
             });
         });
-        let started = host.set_up(target, self.outside.here);
+        let started = host.set_up(target, self.outside.here, workspace);
         let state = self.state.clone();
         self.scope.detach(async move {
             if let Err(why) = started.await {
@@ -985,7 +999,9 @@ impl AddWorker {
 
     /// Asks the worker again whether it reaches its workspace, where it hasn't connected.
     pub fn reach(&self) {
-        let addresses = self.addresses();
+        let own =
+            (self.state).read(|state| state.setup.as_ref().is_some_and(|one| self.is_own(one)));
+        let addresses = self.addresses().filter(|_| own);
         self.act(WorkerSetupAction::Reach { addresses }, |setup| {
             setup.reaching = Some(true);
         });
@@ -1063,11 +1079,12 @@ impl AddWorker {
     pub fn setup(&self) -> Option<WorkerSetupView> {
         let addresses = self.addresses();
         self.state.read(|state| {
+            let setup = state.setup.as_ref()?;
             let joins = Joins {
-                workspace: &self.outside.workspace,
-                addresses: addresses.as_deref(),
+                workspace: &setup.workspace.name,
+                addresses: addresses.as_deref().filter(|_| self.is_own(setup)),
             };
-            Some(setup_view(state.setup.as_ref()?, joins, state.overdue))
+            Some(setup_view(setup, joins, state.overdue))
         })
     }
 

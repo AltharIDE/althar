@@ -95,6 +95,8 @@ pub struct Done {
     pub propagated: bool,
     /// For a frame, how many things asked for it.
     pub asked: usize,
+    /// For time passing, whether what the window shows changed meanwhile.
+    pub changed: bool,
 }
 
 /// What a frame published, as the play reads it: the accessibility tree, the parts the kit recorded and the lines of
@@ -239,9 +241,17 @@ impl Host for Tree<'_> {
     fn apply(&mut self, op: &Op) -> Result<Done> {
         match op {
             Op::Tick(by) => {
+                let window = self.window;
+                let drawn = || {
+                    (self.cx.clone()).update_window(window, |_, window, _| observe::drawn(window))
+                };
+                let before = drawn()?;
                 self.cx.executor().advance_clock(*by);
                 self.cx.run_until_parked();
-                Ok(Done::default())
+                Ok(Done {
+                    changed: drawn()? != before,
+                    ..Done::default()
+                })
             }
             Op::Park => {
                 self.cx.run_until_parked();

@@ -14,9 +14,13 @@ use std::{
 mod changes;
 mod diagram;
 mod draw;
+mod draw_html;
 mod fresh;
 #[cfg(test)]
 mod growing;
+mod html;
+#[cfg(test)]
+mod html_tests;
 mod lexed;
 mod long;
 mod streaming;
@@ -32,6 +36,7 @@ use lexed::Lexed;
 use long::{Long, Part, is_long};
 
 use althar_kit::{
+    ActiveTheme as _, Appearance,
     css::{El, Module, el},
     primitives::HeadingLevel,
 };
@@ -277,6 +282,8 @@ impl Markdown {
             made: 0,
             nested: false,
             fading,
+            dark: cx.theme().appearance == Appearance::Dark,
+            held: None,
         };
         let mut root = el(&STYLES, "md")
             .attr("data-thread-preview", "")
@@ -293,7 +300,7 @@ impl Markdown {
             None if !is_long(to - from, props.streaming) => {
                 for (at, block) in blocks[from..to].iter().enumerate() {
                     drawing.made = at << 16;
-                    root = drawing.block(block).add_to(root);
+                    root = drawing.block_in(root, block);
                 }
                 root
             }
@@ -315,7 +322,7 @@ impl Markdown {
                     root = match part {
                         Part::Block(at) => {
                             drawing.made = at << 16;
-                            drawing.block(&shown[at]).add_to(root)
+                            drawing.block_in(root, &shown[at])
                         }
                         Part::Held { gap, height, .. } => root.child(
                             El::new()

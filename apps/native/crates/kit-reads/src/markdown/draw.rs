@@ -105,6 +105,10 @@ pub struct Drawing<'a> {
     pub nested: bool,
     /// The words of a text still being written that came in lately, by where they stand in its source.
     pub fading: super::fresh::Fading,
+    /// Whether the window is dark, for a `<picture>`'s dark source in a file's HTML.
+    pub dark: bool,
+    /// What an inline tag of a file's HTML holds, while the tag is drawn around it.
+    pub held: Option<Vec<Node>>,
 }
 
 /// What a thread's host does with a web link: opens it as it chooses, and what the link says it does.
@@ -163,15 +167,14 @@ impl Drawing<'_> {
             let Some(block) = blocks.get(at).filter(|_| at < end) else {
                 break;
             };
-            let block = self.block(block);
             if marks.added.contains(&at) {
                 let added = match run.take() {
                     Some(run) => run,
                     None => self.changed("added", self.text.added),
                 };
-                run = Some(block.add_to(added));
+                run = Some(self.block_in(added, block));
             } else {
-                root = block.add_to(root.children(run.take()));
+                root = self.block_in(root.children(run.take()), block);
             }
         }
         root.children(run)
@@ -202,23 +205,31 @@ impl Drawing<'_> {
             in_link: false,
             nested: false,
             fading: Vec::new(),
+            dark: self.dark,
+            held: None,
         };
         for block in &blocks_of(text) {
-            group = drawing.block(block).add_to(group);
+            group = drawing.block_in(group, block);
         }
         group
     }
 
     /// A link out: a plain press opens it as the thread's host chooses, or in the person's browser; with a modifier,
     /// always there.
-    fn out_link(&mut self, parent: El, url: &str, title: Option<&str>, children: &[Node]) -> El {
+    pub(super) fn out_link(
+        &mut self,
+        parent: El,
+        url: &str,
+        title: Option<&str>,
+        words: &str,
+        fill: impl FnOnce(&mut Self, El) -> El,
+    ) -> El {
         let id = self.next_id("link");
         let href: SharedString = url.trim().to_owned().into();
         let note = match (&self.link.open, &self.link.note) {
             (Some(_), Some(note)) => note.of(&href),
             _ => self.text.new_tab.into(),
         };
-        let words: String = children.iter().map(words_of).collect();
         let open = self.link.open.clone();
         let host = div()
             .id(id)
@@ -237,7 +248,7 @@ impl Drawing<'_> {
                 }
             });
         let in_link = std::mem::replace(&mut self.in_link, true);
-        let link = self.inline(El::new().tag("a").on(host).observed(), children);
+        let link = fill(self, El::new().tag("a").on(host).observed());
         self.in_link = in_link;
         // The note is in its name alone: an element of its own among the words would make the link a box that never
         // breaks.
@@ -245,32 +256,38 @@ impl Drawing<'_> {
     }
 
     /// A link to a file beside this one, where the host opens files; otherwise only its words.
-    fn file_link(&mut self, parent: El, url: &str, title: Option<&str>, children: &[Node]) -> El {
+    pub(super) fn file_link(
+        &mut self,
+        parent: El,
+        url: &str,
+        title: Option<&str>,
+        words: &str,
+        fill: impl FnOnce(&mut Self, El) -> El,
+    ) -> El {
         let found = self.file.as_ref().and_then(|file| {
             let open = file.open.clone()?;
             Some((open, resolve_path(&file.folder, url)?))
         });
         let Some((open, path)) = found else {
-            return self.inline(parent, children);
+            return fill(self, parent);
         };
         let id = self.next_id("file-link");
-        let words: String = children.iter().map(words_of).collect();
         let host = div()
             .id(id)
             .role(Role::Button)
-            .aria_label(words)
+            .aria_label(words.to_owned())
             .aria_description(title.unwrap_or(&path).to_owned())
             .tab_index(0)
             .on_click(move |_, window, cx| open(&path, window, cx));
         let in_link = std::mem::replace(&mut self.in_link, true);
         // A `<button>` is a box in its line in Chromium, whatever `display: inline` says of it.
-        let button = self.inline(
+        let button = fill(
+            self,
             el(&STYLES, "fileLink")
                 .tag("button")
                 .style("display", "inline-block")
                 .on(host)
                 .observed(),
-            children,
         );
         self.in_link = in_link;
         parent.child(button)
@@ -278,7 +295,14 @@ impl Drawing<'_> {
 
     /// An image the file names beside it, or its words carry whole, as the host draws it; otherwise its words.
     /// Nothing is ever fetched.
-    fn image(&self, parent: El, url: &str, alt: &str, title: Option<&str>) -> El {
+    pub(super) fn image(
+        &self,
+        parent: El,
+        url: &str,
+        alt: &str,
+        title: Option<&str>,
+        width: Option<&str>,
+    ) -> El {
         let Some(file) = &self.file else {
             return parent.text(alt.to_owned());
         };
@@ -300,7 +324,7 @@ impl Drawing<'_> {
                     path: path.into(),
                     alt: alt.to_owned().into(),
                     title: title.map(|title| title.to_owned().into()),
-                    width: None,
+                    width: width.map(|width| width.to_owned().into()),
                 },
                 draw: draw.clone(),
             }),
@@ -308,7 +332,7 @@ impl Drawing<'_> {
         }
     }
 
-    fn next_id(&mut self, what: &str) -> ElementId {
+    pub(super) fn next_id(&mut self, what: &str) -> ElementId {
         self.made += 1;
         ElementId::NamedChild(
             Arc::new(self.id.clone()),
@@ -316,27 +340,39 @@ impl Drawing<'_> {
         )
     }
 
+    /// A heading of so many `#`, named by its words, to put them in.
+    pub(super) fn heading(&mut self, depth: u8, words: &str) -> El {
+        let level = (self.base + depth).saturating_sub(1).clamp(1, 6);
+        let tag = ["h1", "h2", "h3", "h4", "h5", "h6"][usize::from(level - 1)];
+        let class = match depth {
+            1 => "title",
+            2 => "heading section",
+            _ => "heading",
+        };
+        let id = self.next_id("heading");
+        el(&STYLES, class)
+            .tag(tag)
+            .on(div()
+                .id(id)
+                .role(Role::Heading)
+                .aria_level(usize::from(level))
+                .aria_label(SharedString::from(words.to_owned())))
+            .observed()
+    }
+
+    /// A block in `parent`: a file's HTML as what it draws, each piece beside the blocks around it.
+    pub fn block_in(&mut self, parent: El, node: &Node) -> El {
+        match node {
+            Node::Html(html) if self.file.is_some() => self.html_block(parent, &html.value),
+            node => self.block(node).add_to(parent),
+        }
+    }
+
     /// A block.
     pub fn block(&mut self, node: &Node) -> Drawn {
         Drawn::El(Box::new(match node {
             Node::Heading(heading) => {
-                let level = (self.base + heading.depth).saturating_sub(1).clamp(1, 6);
-                let tag = ["h1", "h2", "h3", "h4", "h5", "h6"][usize::from(level - 1)];
-                let class = match heading.depth {
-                    1 => "title",
-                    2 => "heading section",
-                    _ => "heading",
-                };
-                let id = self.next_id("heading");
-                let name = words_of(node);
-                let el = el(&STYLES, class)
-                    .tag(tag)
-                    .on(div()
-                        .id(id)
-                        .role(Role::Heading)
-                        .aria_level(usize::from(level))
-                        .aria_label(SharedString::from(name)))
-                    .observed();
+                let el = self.heading(heading.depth, &words_of(node));
                 self.inline(el, &heading.children)
             }
             Node::Paragraph(paragraph) => {
@@ -387,7 +423,7 @@ impl Drawing<'_> {
                             }
                             child => {
                                 let nested = std::mem::replace(&mut self.nested, true);
-                                let li = self.block(child).add_to(li);
+                                let li = self.block_in(li, child);
                                 self.nested = nested;
                                 li
                             }
@@ -431,7 +467,7 @@ impl Drawing<'_> {
                         .child(el(&STYLES, "alertName").tag("p").text(name));
                     let nested = std::mem::replace(&mut self.nested, false);
                     for child in &rest {
-                        alert = self.block(child).add_to(alert);
+                        alert = self.block_in(alert, child);
                     }
                     self.nested = nested;
                     return Drawn::El(Box::new(alert));
@@ -439,7 +475,7 @@ impl Drawing<'_> {
                 let mut out = El::new().tag("blockquote");
                 let nested = std::mem::replace(&mut self.nested, true);
                 for child in &quote.children {
-                    out = self.block(child).add_to(out);
+                    out = self.block_in(out, child);
                 }
                 self.nested = nested;
                 out
@@ -493,7 +529,7 @@ impl Drawing<'_> {
                 let children = cell.children().cloned().unwrap_or_default();
                 let (id, base, text, made) = (self.id.clone(), self.base, *self.text, self.made);
                 let (found, code) = (self.found.clone(), self.code.clone());
-                let (file, link) = (self.file.clone(), self.link.clone());
+                let (file, link, dark) = (self.file.clone(), self.link.clone(), self.dark);
                 // the ids a cell's parts take, apart from the rest
                 self.made += 1000;
                 Cell::drawn(words_of(cell), move |el| {
@@ -511,6 +547,8 @@ impl Drawing<'_> {
                         nested: false,
                         // A table's cells aren't placed, on the web either.
                         fading: Vec::new(),
+                        dark,
+                        held: None,
                     }
                     .inline(el, &children)
                 })
@@ -520,7 +558,15 @@ impl Drawing<'_> {
 
     /// Inline parts, added to `parent`.
     pub fn inline(&mut self, mut parent: El, nodes: &[Node]) -> El {
-        for node in nodes {
+        let mut at = 0;
+        while let Some(node) = nodes.get(at) {
+            let (drawn, next) = self.html_inline(parent, nodes, at);
+            parent = drawn;
+            if let Some(next) = next {
+                at = next;
+                continue;
+            }
+            at += 1;
             parent = match node {
                 Node::Text(text) => {
                     let at = text.position.as_ref().map(|it| it.start.offset);
@@ -563,16 +609,20 @@ impl Drawing<'_> {
                         parent.child(chip)
                     }
                 },
-                Node::Break(_) => parent.text("\n"),
-                Node::Link(link) if safe_href(&link.url) => {
-                    self.out_link(parent, &link.url, link.title.as_deref(), &link.children)
-                }
+                Node::Break(_) => parent.child(El::new().tag("br")),
                 Node::Link(link) => {
-                    self.file_link(parent, &link.url, link.title.as_deref(), &link.children)
+                    let words: String = link.children.iter().map(words_of).collect();
+                    let title = link.title.as_deref();
+                    let fill =
+                        |drawing: &mut Self, link_: El| drawing.inline(link_, &link.children);
+                    match safe_href(&link.url) {
+                        true => self.out_link(parent, &link.url, title, &words, fill),
+                        false => self.file_link(parent, &link.url, title, &words, fill),
+                    }
                 }
                 Node::LinkReference(link) => self.inline(parent, &link.children),
                 Node::Image(image) => {
-                    self.image(parent, &image.url, &image.alt, image.title.as_deref())
+                    self.image(parent, &image.url, &image.alt, image.title.as_deref(), None)
                 }
                 Node::ImageReference(image) => parent.text(image.alt.clone()),
                 Node::Html(html) => parent.text(html.value.clone()),

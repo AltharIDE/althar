@@ -853,7 +853,9 @@ impl Reader<'_> {
         };
         let margin = |margin: gpui_kit::Length| match margin {
             gpui_kit::Length::Definite(margin) => length(margin),
-            gpui_kit::Length::Auto => px(0.),
+            // A share of what isn't known here is none of it, and a size's keyword is no margin.
+            gpui_kit::Length::Calc(by, _) => by,
+            _ => px(0.),
         };
         let margin = (margin(own.margin.left), margin(own.margin.right));
         let raised = self.raised(parent)
@@ -2684,6 +2686,10 @@ fn record(core: &Core, line: &LineBox, kept: usize, window: &mut Window) {
         .fold(first.descent.round(), Pixels::max);
     joined.text = words.into();
     painted.push(joined.clone());
+    #[cfg(feature = "test-support")]
+    if pieces.len() > 1 {
+        crate::observe::set_pieces(&joined, pieces);
+    }
     #[cfg(feature = "test-support")]
     if line.ellipsis.is_some() {
         let start = (line.frags.iter()).find_map(|frag| match &frag.part {

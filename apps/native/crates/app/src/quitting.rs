@@ -102,6 +102,8 @@ impl QuitHooks for AppQuit {
         self.quitting.load(Ordering::SeqCst)
     }
     fn say_in_tray(&self, title: &str, body: &str) {
+        #[cfg(feature = "test-hooks")]
+        crate::hooks::said_in_tray(title, body);
         self.services.attention().say_quietly(title, body);
     }
 }

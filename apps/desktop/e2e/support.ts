@@ -12,7 +12,6 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { delimiter, dirname, join } from 'node:path'
-import { DatabaseSync } from 'node:sqlite'
 
 import { budget } from '@althar/testing/budget'
 import { _electron as electron, type ElectronApplication, expect, type Locator, type Page, test } from '@playwright/test'
@@ -508,27 +507,6 @@ export const startTask = async (page: Page, title: string, lead = '[lead:finish]
   await start.waitFor()
   await still(page)
   await start.click()
-}
-
-/** Starts a task whose lead works until it is stopped (`[lead:wait]`), and waits for its turn to be delivered: work Quit would stop. */
-export const workingLead = async (page: Page, home: string) => {
-  await startTask(page, 'Keep the session alive', '[lead:wait]')
-  await expect
-    .poll(() => {
-      const store = new DatabaseSync(join(home, 'profile', 'althar.sqlite'), { readOnly: true })
-      try {
-        return (
-          store
-            .prepare(`SELECT t.id FROM turn_deliveries d
-          JOIN threads t ON t.id = d.thread_id JOIN tasks k ON k.id = t.task_id
-          WHERE k.title = 'Keep the session alive' AND d.state = 'delivered' LIMIT 1`)
-            .get() !== undefined
-        )
-      } finally {
-        store.close()
-      }
-    })
-    .toBe(true)
 }
 
 /** Quits with work running, as a second Quit does: it says yes to the question the first asks. */
