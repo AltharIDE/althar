@@ -310,6 +310,12 @@ impl ProjectSettingsScreen {
             return;
         }
         section.clone_into(&mut self.section);
+        self.put_away(cx);
+    }
+
+    /// Leaving for another of the project's views puts away what was open in the section, as the web's section goes with
+    /// the page; what the person is writing stays.
+    pub fn put_away(&mut self, cx: &mut Context<ProjectSettingsScreen>) {
         self.look.set(Look::default());
         self.tasks.set(TasksLook::default());
         self.ruling.set(RulesLook::default());
