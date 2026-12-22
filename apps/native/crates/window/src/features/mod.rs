@@ -4,6 +4,7 @@
 //! tests.
 
 pub mod accounts;
+pub mod automations;
 pub mod board;
 pub mod browser;
 pub mod canvases;
