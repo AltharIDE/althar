@@ -81,6 +81,7 @@ use crate::shared::calls::{
 };
 use crate::shared::cards::issue_view::unfurled;
 use crate::shared::cards::run_of::RunOpen;
+use crate::shared::cards::run_of::run_failed;
 use crate::shared::code::view::SaidIn;
 use crate::shared::composer::kit::commented_lines;
 use crate::shared::items::files::file_attachments;
@@ -121,6 +122,8 @@ pub enum ThreadAct {
         picked: QuestionAnswer,
     },
     StopRun(String),
+    /// Help with a run that failed: a prompt in the composer, unsent.
+    HelpRun(Box<althar_contract::RunItemContent>),
     /// Runs a runnable of the project again, its default with none.
     RunAgain(Option<String>),
     Push {
@@ -1855,6 +1858,9 @@ impl Draws {
         } else {
             card.on_run_again(self.act(ThreadAct::RunAgain(run.runnable_id.clone())))
         };
+        if run_failed(run) {
+            card = card.on_help(self.act(ThreadAct::HelpRun(Box::new(run.clone()))));
+        }
         Held::any(card)
     }
 

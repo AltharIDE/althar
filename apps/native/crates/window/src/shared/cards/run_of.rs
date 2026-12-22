@@ -15,9 +15,10 @@ use althar_contract::{
     Lane, OutputText, ReadLaunchOutputPayload, RunItemContent, RunItemContentRefKind, calls,
 };
 use althar_words::words;
-use futures_lite::future::BoxedLocal;
+use futures_lite::future::{BoxedLocal, FutureExt as _};
 
 use crate::model::{Scope, State, Task};
+use crate::shared::composer::help_me_fix::{Ended, Fix};
 
 /// How often what a run prints is read again while its console is open.
 pub const EVERY: u64 = 1_000;
@@ -35,6 +36,29 @@ pub fn run_failed(run: &RunItemContent) -> bool {
     run.ended
         .as_ref()
         .is_some_and(|ended| !ended.stopped && ended.code.is_none_or(|code| code.get() != 0.0))
+}
+
+/// A failed run, as far as its help needs.
+pub fn fix_of(run: &RunItemContent) -> Fix {
+    Fix {
+        name: run.name.clone(),
+        command: run.command.clone(),
+        ended: run.ended.as_ref().map(|ended| Ended {
+            code: ended.code.map(|code| code.get()),
+            last: ended.last.clone(),
+        }),
+    }
+}
+
+/// What a run printed, for its help: none where it can't be read.
+pub fn printed_by(workspace: &Workspace, launch_id: &str) -> BoxedLocal<Option<String>> {
+    let read = workspace
+        .calls()
+        .call::<calls::ReadLaunchOutput>(ReadLaunchOutputPayload {
+            id: launch_id.to_owned(),
+            ..Default::default()
+        });
+    async move { read.await.ok().map(|output| output.text) }.boxed_local()
 }
 
 /// What a card asked for, as a run is asked for it again.

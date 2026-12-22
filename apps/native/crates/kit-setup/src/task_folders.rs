@@ -889,3 +889,42 @@ impl Element for Hatch {
         Picture::new(doc).paint(id, inspector, bounds, &mut (), &mut (), window, cx);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::{Role, Styled as _, div, px};
+    use serde_json::json;
+
+    use super::*;
+    use crate::harness::{app, named, open, painted};
+
+    #[test]
+    fn lists_held_folders_with_nothing_to_press_and_shows_only_when_they_go_where_not_listed() {
+        let shown = |props: serde_json::Value| {
+            let mut app = app();
+            app.update(gpui_kit::base::init);
+            let props: TaskFoldersProps = serde_json::from_value(props).expect("props");
+            let cx = open(&mut app, move |_, _| {
+                div()
+                    .w(px(600.))
+                    .child(TaskFolders::new("folders", props.clone()).on_wait(|_, _, _| {}))
+                    .into_any_element()
+            });
+            let clean = named(cx, Role::Button, "Clean up").is_some();
+            (clean, painted(cx))
+        };
+        let (clean, _) = shown(json!({
+            "wait": "smart",
+            "disk": { "total": 100, "used": 50 },
+            "goes": [{ "id": "t2", "title": "Old change", "kind": "merged", "when": "5d", "bytes": 20 }],
+            "held": [{
+                "id": "t1", "title": "Fix the login", "kind": "done", "when": "2d", "bytes": 10,
+                "why": "uncommitted", "count": 2
+            }],
+        }));
+        assert!(!clean);
+        let (_, said) = shown(json!({ "wait": "week", "disk": null, "listed": false }));
+        assert!(!said.contains("No finished tasks’ folders yet"), "{said}");
+        assert!(said.contains("Remove finished tasks’ folders"), "{said}");
+    }
+}

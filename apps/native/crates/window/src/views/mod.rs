@@ -77,6 +77,8 @@ pub enum Going {
         agent: String,
         account: Option<String>,
     },
+    /// Settings › Your account with its sign-in started, as the window's bar asks.
+    SignInToAlthar,
     /// An agent's page in Settings, where it is installed.
     OpenAgent(String),
     /// The plans' peek, from the finder.
