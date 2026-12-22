@@ -414,6 +414,22 @@ export const AtRest: Story = {
   },
 }
 
+/** Over the window's own words and colours: the panel is frosted, so they show through it blurred. */
+export const OverTheWindow: Story = {
+  decorators: [
+    (Story) => (
+      <div style={{ position: 'relative' }}>
+        <div style={{ position: 'absolute', top: 40, right: 0, width: 520, display: 'flex', flexDirection: 'column', gap: 24 }}>
+          {['var(--signal)', 'var(--t-1)', 'var(--danger)', 'var(--ok)', 'var(--t-1)', 'var(--live)'].map((colour, index) => (
+            <div key={index} style={{ height: 48, marginLeft: index * 40, background: colour }} />
+          ))}
+        </div>
+        {Story()}
+      </div>
+    ),
+  ],
+}
+
 /** At rest with co-author off: its face fades, and it says Off. */
 export const AtRestCoAuthorOff: Story = {
   render: (args) => <Settings credit={false} onOpenChange={args.onOpenChange} />,

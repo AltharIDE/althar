@@ -9,18 +9,18 @@ use crate::stacking::StackMark;
 use crate::taffy::TaffyLayoutEngine;
 use crate::{
     Action, AnyDrag, AnyElement, AnyImageCache, AnyTooltip, AnyView, App, AppContext, Arena, Asset,
-    AsyncWindowContext, AtlasKey, AtlasTextureId, AtlasTile, AvailableSpace, Background,
-    BorderStyle, Bounds, BoxShadow, Capslock, Context, Corners, CursorHideMode, CursorStyle,
-    Decorations, DevicePixels, DispatchActionListener, DispatchNodeId, DispatchTree, DisplayId,
-    Edges, Effect, Entity, EntityId, EventEmitter, FileDropEvent, FontId, Global, GlobalElementId,
-    GlyphId, GpuSpecs, Hsla, ImageId, InputHandler, InputPreference, IsZero, KeyBinding,
-    KeyContext, KeyDownEvent, KeyEvent, Keystroke, KeystrokeEvent, LayoutId, LetterSpacing,
-    LineLayoutIndex, LoopMotion, Modifiers, ModifiersChangedEvent, MonochromeSprite, MouseButton,
-    MouseEvent, MouseMoveEvent, MouseUpEvent, PaintedLoop, PaintedPath, Path, PathHash, Pixels,
-    PlatformAtlas, PlatformDisplay, PlatformInput, PlatformInputHandler, PlatformWindow, Point,
-    PolychromeSprite, Priority, PromptButton, PromptLevel, Quad, Radians, Render,
-    RenderGlyphParams, RenderImage, RenderImageParams, RenderSvgParams, Replay, ResizeEdge, Rgba,
-    RoundedClip, Rounding, SMOOTH_SVG_SCALE_FACTOR, SUBPIXEL_VARIANTS_X, SUBPIXEL_VARIANTS_Y,
+    AsyncWindowContext, AtlasKey, AtlasTextureId, AtlasTile, AvailableSpace, Backdrop,
+    BackdropFilter, Background, BorderStyle, Bounds, BoxShadow, Capslock, Context, Corners,
+    CursorHideMode, CursorStyle, Decorations, DevicePixels, DispatchActionListener, DispatchNodeId,
+    DispatchTree, DisplayId, Edges, Effect, Entity, EntityId, EventEmitter, FileDropEvent, FontId,
+    Global, GlobalElementId, GlyphId, GpuSpecs, Hsla, ImageId, InputHandler, InputPreference,
+    IsZero, KeyBinding, KeyContext, KeyDownEvent, KeyEvent, Keystroke, KeystrokeEvent, LayoutId,
+    LetterSpacing, LineLayoutIndex, LoopMotion, Modifiers, ModifiersChangedEvent, MonochromeSprite,
+    MouseButton, MouseEvent, MouseMoveEvent, MouseUpEvent, PaintedLoop, PaintedPath, Path,
+    PathHash, Pixels, PlatformAtlas, PlatformDisplay, PlatformInput, PlatformInputHandler,
+    PlatformWindow, Point, PolychromeSprite, Priority, PromptButton, PromptLevel, Quad, Radians,
+    Render, RenderGlyphParams, RenderImage, RenderImageParams, RenderSvgParams, Replay, ResizeEdge,
+    Rgba, RoundedClip, Rounding, SMOOTH_SVG_SCALE_FACTOR, SUBPIXEL_VARIANTS_X, SUBPIXEL_VARIANTS_Y,
     ScaledPixels, Scene, Shadow, SharedString, Size, SpriteAnimation, SpriteAnimationId,
     StrikethroughStyle, Style, SubpixelSprite, Subscription, SystemWindowTab,
     SystemWindowTabController, TabStopMap, Task, TextInputConfiguration, TextInputStateChange,
@@ -6173,6 +6173,37 @@ impl Window {
         }
     }
 
+    /// Shows what is painted under `bounds` so far blurred, within `corner_radii`, as CSS's
+    /// `backdrop-filter: blur() saturate()` does. What is painted there after shows over it.
+    ///
+    /// Each one costs the frames that show it a pass over the box and a few smaller ones, and textures kept while it
+    /// shows; a frame with none costs nothing. As a paint fade ([`Self::with_paint_fade`]) can't cut one, it is whole
+    /// there.
+    pub fn paint_backdrop(
+        &mut self,
+        bounds: Bounds<Pixels>,
+        corner_radii: Corners<Pixels>,
+        backdrop: BackdropFilter,
+    ) {
+        self.invalidator.debug_assert_paint();
+        let scale = self.painted_scale_factor();
+        let opacity = self.element_opacity();
+        if opacity <= 0. || backdrop.blur <= Pixels::ZERO {
+            return;
+        }
+        let primitive = Backdrop {
+            order: 0,
+            blur_radius: backdrop.blur.scale(scale),
+            bounds: self.painted_bounds(bounds),
+            content_mask: self.snapped_content_mask(),
+            corner_radii: corner_radii.scale(scale),
+            rounding: Rounding::default(),
+            saturation: backdrop.saturation,
+            opacity,
+        };
+        self.next_frame.scene.insert_primitive(primitive);
+    }
+
     /// Paint the inset shadows from `shadows` into the scene at the current z-index. Should
     /// be called after the element's background so the shadow layers on top of the fill.
     /// Drop shadows are skipped; paint those with [`Self::paint_drop_shadows`] before the background.
@@ -6696,7 +6727,7 @@ impl Window {
 
         let sprite = MonochromeSprite {
             order: 0,
-            animation: SpriteAnimationId::NONE,
+            animation: SpriteAnimationId::NONE.of_a_shape(),
             bounds: final_bounds,
             content_mask,
             color: color.opacity(element_opacity),

@@ -245,7 +245,7 @@ impl Selection {
     pub fn bounds(&self) -> Option<Bounds<Pixels>> {
         (self.marked.iter())
             .filter(|leaf| self.runs[leaf.run].drawn)
-            .flat_map(|leaf| self.runs[leaf.run].layout.bounds_of(leaf.range.clone()))
+            .flat_map(|leaf| self.runs[leaf.run].layout.letters_of(leaf.range.clone()))
             .reduce(|all, one| all.union(&one))
     }
 
@@ -643,7 +643,7 @@ impl Selectable {
         let view = window.current_view();
         let selection = self.selection.clone();
         window.on_next_frame(move |window, cx| {
-            if !selection.read(cx).dragging {
+            if !selection.read(cx).dragging || window.mouse_position() != pointer {
                 return;
             }
             let inside = Point {
@@ -656,8 +656,14 @@ impl Selectable {
                 ..Default::default()
             };
             window.dispatch_event(PlatformInput::Scroll(scrolled), cx);
-            let at = window.mouse_position();
-            selection.update(cx, |selection, cx| selection.drag(at, cx));
+            // The scroll was said to be inside, which the window then takes for where the pointer is: it is held where
+            // it was, past the edge, and selects to there.
+            let held = MouseMoveEvent {
+                position: pointer,
+                pressed_button: Some(MouseButton::Left),
+                modifiers: window.modifiers(),
+            };
+            window.dispatch_event(PlatformInput::MouseMove(held), cx);
             cx.notify(view);
         });
     }

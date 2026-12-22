@@ -288,7 +288,9 @@ impl RenderOnce for CoAuthor {
             let href = "https://github.com/AltharIDE/althar";
             let (root, pointer) = Pressable {
                 on_click: Some(Rc::new(
-                    move |_: &ClickEvent, _: &mut Window, cx: &mut App| cx.open_url(href),
+                    move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+                        althar_kit::links::open(href, cx)
+                    },
                 )),
                 ..Pressable::new(
                     sub(&id, "althar"),

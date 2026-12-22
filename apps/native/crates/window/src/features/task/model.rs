@@ -12,11 +12,11 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use althar_client::reads::{Watch, keys};
-use althar_client::{Failed, Workspace, command_id};
+use althar_client::{Failed, Workspace, command_id, refusal_of};
 use althar_contract::{
     AgentModels, AgentStatus, AlwaysScope, AttachPullRequestPayload, Attachment, BoardTask, Call,
-    ErrorCode, FileIssueDraftPayload, GetThreadPayload, SessionSummary, ShipRoute, ShipStop,
-    ShipUnderWay, Status, TaskAction, TaskIssue, TaskPhase, ThreadGoalSetBy, ThreadItem,
+    ErrorCode, FileIssueDraftPayload, GetThreadPayload, ProjectWorker, SessionSummary, ShipRoute,
+    ShipStop, ShipUnderWay, Status, TaskAction, TaskIssue, TaskPhase, ThreadGoalSetBy, ThreadItem,
     ThreadSnapshot, ThreadSnapshotTask, ThreadSnapshotTaskMovingSeen, ThreadSnapshotTaskPlacing,
     WorksIn, calls,
 };
@@ -129,6 +129,10 @@ pub struct TaskModel {
     ship_pressed: State<Option<ShipUnderWay>>,
     shown: Cell<bool>,
     seen: Cell<bool>,
+    /// It was ready as it was last read.
+    ready: Cell<bool>,
+    /// Its host was asked for news since it opened.
+    refreshed: Cell<bool>,
 }
 
 impl TaskModel {
@@ -212,6 +216,8 @@ impl TaskModel {
             ship_pressed: State::new(None, scope),
             shown: Cell::new(false),
             seen: Cell::new(false),
+            ready: Cell::new(false),
+            refreshed: Cell::new(false),
             thread_id: thread_id.to_owned(),
             workspace,
             scope: scope.clone(),
@@ -234,6 +240,7 @@ impl TaskModel {
         });
         if !shown {
             self.seen.set(false);
+            self.refreshed.set(false);
         }
     }
 
@@ -247,20 +254,40 @@ impl TaskModel {
             .is_some_and(|session| session.turn_running);
         let version = head.as_ref().and_then(|head| head.conversation_version);
         let moved = self.live.read(thread, running, version);
-        // Its screen open, the task is seen: when, kept.
         if self.shown.get()
-            && !self.seen.get()
             && let Some(head) = &head
         {
-            self.seen.set(true);
-            let seeing = self
-                .conversation
-                .call::<calls::SeeTask>(json!({ "taskId": head.task.id }));
-            self.scope.detach(async move {
-                let _ = seeing.await;
-            });
+            let ready = head.task.phase == Some(TaskPhase::Ready);
+            let opens = !self.seen.replace(true);
+            let task = json!({ "taskId": head.task.id });
+            // Its screen open, the task is seen: when, kept. And as it becomes ready in front of the person.
+            if opens || (ready && !self.ready.get()) {
+                self.tells(self.conversation.call::<calls::SeeTask>(task.clone()));
+            }
+            self.ready.set(ready);
+            // One with a pull request asks its host for news as it opens, rather than at the next turn of listening.
+            let changed = !head.task.changes.is_empty();
+            if changed && !self.refreshed.replace(true) {
+                self.tells(self.conversation.call::<calls::RefreshTask>(task));
+            }
         }
         moved
+    }
+
+    /// Tells the workspace something nobody waits on, whatever it answers.
+    fn tells(&self, call: impl Future<Output = Result<(), Failed>> + 'static) {
+        self.scope.detach(async move {
+            let _ = call.await;
+        });
+    }
+
+    /// Whether what went wrong is a code host or tracker that no longer takes Althar's sign-in: signing in to it again puts
+    /// it right.
+    pub fn host_signed_out(&self) -> bool {
+        self.conversation.failed().is_some_and(|failed| {
+            refusal_of(failed.error())
+                .is_some_and(|refused| refused.is("ConnectorFailed", &["unauthorized"]))
+        })
     }
 
     /// The cards its agent leaves for the person to press.
@@ -359,6 +386,26 @@ impl TaskModel {
         });
         workers.set_shown(self.shown.get());
         kept.insert(workers).clone()
+    }
+
+    /// The worker its lead runs on, for what it may run there. Assigned one, it runs there whether or not it is listed now:
+    /// one not listed yet, or gone, has said nothing, so only the lead's own agent is offered, never this workspace's models.
+    pub fn on_worker(&self, head: &ThreadSnapshot) -> Option<ProjectWorker> {
+        let id = head.task.worker_id.as_ref()?;
+        let listed = self.workers(&head.project.id).list();
+        let known = listed
+            .iter()
+            .flat_map(|workers| workers.iter())
+            .find(|one| one.worker_id == *id);
+        let lead = || {
+            let session = head.session.as_ref().map(|session| &session.agent_id);
+            session.or(head.task.lead.as_ref().map(|lead| &lead.agent_id))
+        };
+        Some(known.cloned().unwrap_or_else(|| ProjectWorker {
+            worker_id: id.clone(),
+            providers: lead().cloned().into_iter().collect(),
+            ..ProjectWorker::default()
+        }))
     }
 
     /// What it changed, over the window.

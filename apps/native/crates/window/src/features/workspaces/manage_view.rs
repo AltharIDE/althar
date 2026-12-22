@@ -473,14 +473,14 @@ impl ManageWorkspaces {
                         row.projects,
                         row.live == Liveness::Live,
                         false,
+                        opening,
                         {
-                            let close = close.clone();
-                            Rc::new(move |project| {
-                                let _ = &close;
-                                opening(project)
-                            })
+                            let (model, id) = (model.clone(), id.clone());
+                            Some(Rc::new(move |window: &mut Window, cx: &mut App| {
+                                close(window, cx);
+                                model.open_new(&id);
+                            }))
                         },
-                        None,
                     ),
                 }
             })

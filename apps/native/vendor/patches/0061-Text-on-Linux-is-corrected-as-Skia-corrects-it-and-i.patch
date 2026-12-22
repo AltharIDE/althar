@@ -1,0 +1,364 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 22 Dec 2026 15:25:39 +0000
+Subject: [PATCH 61/65] Text on Linux is corrected as Skia corrects it, and
+ icons aren't
+
+A glyph's coverage went through DirectWrite's contrast and gamma on every
+platform the wgpu renderer draws. On Linux it goes through Skia's tables now,
+as Chromium's text does, and an icon's coverage is drawn as it is.
+---
+ gpui/src/elements/svg.rs                     | 12 ++--
+ gpui/src/scene.rs                            | 36 ++++++++---
+ gpui/src/window.rs                           |  2 +-
+ gpui_renderer_wgpu/src/shaders.wgsl          | 56 ++++++++++++++++-
+ gpui_renderer_wgpu/src/shaders_subpixel.wgsl |  2 +-
+ gpui_renderer_wgpu/src/wgpu_renderer.rs      | 65 +++++++++++++++++++-
+ 6 files changed, 154 insertions(+), 19 deletions(-)
+
+diff --git a/gpui/src/elements/svg.rs b/gpui/src/elements/svg.rs
+index 88a550a..ab2532f 100644
+--- a/gpui/src/elements/svg.rs
++++ b/gpui/src/elements/svg.rs
+@@ -554,9 +554,8 @@ mod tests {
+     use std::{cell::Cell, f32::consts::FRAC_PI_2, rc::Rc, time::Duration};
+ 
+     use crate::{
+-        Context, Easing, IntoElement, Render, SpriteAnimationId, Styled, TestAppContext,
+-        TimedTransformation, Transformation, VisualTestContext, Window, div, prelude::*, px, red,
+-        size, svg,
++        Context, Easing, IntoElement, Render, Styled, TestAppContext, TimedTransformation,
++        Transformation, VisualTestContext, Window, div, prelude::*, px, red, size, svg,
+     };
+ 
+     const SQUARE_SVG: &[u8] =
+@@ -613,7 +612,7 @@ mod tests {
+                     .scene
+                     .monochrome_sprites
+                     .iter()
+-                    .find(|sprite| sprite.animation != SpriteAnimationId::NONE)
++                    .find(|sprite| sprite.animation.is_some())
+                     .expect("the SVG should be painted as an animated sprite");
+                 let center = sprite.bounds.center();
+                 let [[a, b], [c, d]] = sprite.transformation.rotation_scale;
+@@ -707,7 +706,10 @@ mod tests {
+         cx.run_until_parked();
+         cx.update(|window, _| {
+             assert_eq!(
+-                window.rendered_frame.scene.animation_frame_interval(gpui_scheduler::Instant::now()),
++                window
++                    .rendered_frame
++                    .scene
++                    .animation_frame_interval(gpui_scheduler::Instant::now()),
+                 Some(Duration::from_millis(50))
+             );
+         });
+diff --git a/gpui/src/scene.rs b/gpui/src/scene.rs
+index 01cce1f..103a764 100644
+--- a/gpui/src/scene.rs
++++ b/gpui/src/scene.rs
+@@ -247,7 +247,7 @@ impl Scene {
+         mut sprite: MonochromeSprite,
+         mut animation: SpriteAnimation,
+     ) {
+-        sprite.animation = SpriteAnimationId(self.animations.len() as u32);
++        sprite.animation = sprite.animation.with(self.animations.len() as u32);
+         animation.base_color = sprite.color;
+         if self.try_insert_primitive(sprite.into()) {
+             self.animations.push(animation);
+@@ -705,8 +705,7 @@ impl Scene {
+                 PaintOperation::Primitive(primitive) => {
+                     // Animation ids index the scene they were inserted into.
+                     if let Primitive::MonochromeSprite(sprite) = primitive
+-                        && let Some(animation) =
+-                            prev_scene.animations.get(sprite.animation.0 as usize)
++                        && let Some(animation) = prev_scene.animations.get(sprite.animation.index())
+                     {
+                         self.insert_animated_sprite(*sprite, *animation);
+                     } else {
+@@ -773,7 +772,7 @@ impl Scene {
+         // Sorting moved the sprites, so animations learn where theirs ended up.
+         if !self.animations.is_empty() {
+             for (index, sprite) in self.monochrome_sprites.iter().enumerate() {
+-                if let Some(animation) = self.animations.get_mut(sprite.animation.0 as usize) {
++                if let Some(animation) = self.animations.get_mut(sprite.animation.index()) {
+                     animation.sprite_index = index;
+                 }
+             }
+@@ -1926,14 +1925,37 @@ pub struct MonochromeSprite {
+ /// Refers to an animation of the scene a sprite is inserted into.
+ ///
+ /// A single `u32` so it fits the sprite's existing padding and leaves the
+-/// instance layout unchanged on every backend; renderers ignore it.
++/// instance layout unchanged on every backend. Its highest bit says what the
++/// sprite is of ([`Self::of_a_shape`]), which is all of it a renderer reads.
+ #[derive(Copy, Clone, Debug, PartialEq, Eq)]
+ #[repr(transparent)]
+ pub struct SpriteAnimationId(u32);
+ 
+ impl SpriteAnimationId {
+-    /// No animation.
+-    pub const NONE: Self = Self(u32::MAX);
++    /// No animation, of a glyph.
++    pub const NONE: Self = Self(u32::MAX >> 1);
++
++    const SHAPE: u32 = 1 << 31;
++
++    /// The same, of an icon's shape: its coverage is drawn as it is, where a renderer corrects a glyph's for its
++    /// colour.
++    pub const fn of_a_shape(self) -> Self {
++        Self(self.0 | Self::SHAPE)
++    }
++
++    /// Whether the sprite has an animation.
++    pub fn is_some(self) -> bool {
++        self.index() != Self::NONE.index()
++    }
++
++    /// Where its animation is among the scene's: past the last for none.
++    fn index(self) -> usize {
++        (self.0 & !Self::SHAPE) as usize
++    }
++
++    fn with(self, index: u32) -> Self {
++        Self(index | (self.0 & Self::SHAPE))
++    }
+ }
+ 
+ impl Default for SpriteAnimationId {
+diff --git a/gpui/src/window.rs b/gpui/src/window.rs
+index dec2e3e..01f4f1d 100644
+--- a/gpui/src/window.rs
++++ b/gpui/src/window.rs
+@@ -6727,7 +6727,7 @@ impl Window {
+ 
+         let sprite = MonochromeSprite {
+             order: 0,
+-            animation: SpriteAnimationId::NONE,
++            animation: SpriteAnimationId::NONE.of_a_shape(),
+             bounds: final_bounds,
+             content_mask,
+             color: color.opacity(element_opacity),
+diff --git a/gpui_renderer_wgpu/src/shaders.wgsl b/gpui_renderer_wgpu/src/shaders.wgsl
+index 24b6fbd..bce9fb4 100644
+--- a/gpui_renderer_wgpu/src/shaders.wgsl
++++ b/gpui_renderer_wgpu/src/shaders.wgsl
+@@ -77,6 +77,44 @@ fn apply_contrast_and_gamma_correction3(sample: vec3<f32>, color: vec3<f32>, enh
+     return apply_alpha_correction3(contrasted, color, gamma_ratios);
+ }
+ 
++// How much of a pixel `coverage` of it is drawn as in a colour this light, as Skia corrects text for a screen: its
++// contrast and its gamma, for the colour on its opposite (SkMaskGamma).
++fn skia_correction(coverage: f32, lightness: f32) -> f32 {
++    if (coverage <= 0.0) {
++        return 0.0;
++    }
++    let gamma = gamma_params.text_gamma;
++    // Skia keeps a table for each of eight.
++    let ink = floor(min(lightness * 255.0 + 0.5, 255.0) / 32.0) / 7.0;
++    let paper = 1.0 - ink;
++    let linear_ink = pow(ink, gamma);
++    let linear_paper = pow(paper, gamma);
++    let contrasted = coverage + (1.0 - coverage) * gamma_params.text_contrast * linear_paper * coverage;
++    let drawn = pow(mix(linear_paper, linear_ink, contrasted), 1.0 / gamma);
++    return saturate((drawn - paper) / (ink - paper));
++}
++
++// A glyph's coverage in this colour, corrected as the platform's browser corrects it.
++fn text_alpha(coverage: f32, color: vec3<f32>) -> f32 {
++    if (gamma_params.text_gamma <= 0.0) {
++        return apply_contrast_and_gamma_correction(coverage, color, gamma_params.grayscale_enhanced_contrast, gamma_params.gamma_ratios);
++    }
++    let gamma = gamma_params.text_gamma;
++    let luminance = dot(pow(color, vec3<f32>(gamma)), vec3<f32>(0.2126, 0.7152, 0.0722));
++    return skia_correction(coverage, pow(luminance, 1.0 / gamma));
++}
++
++fn text_alpha3(coverage: vec3<f32>, color: vec3<f32>) -> vec3<f32> {
++    if (gamma_params.text_gamma <= 0.0) {
++        return apply_contrast_and_gamma_correction3(coverage, color, gamma_params.subpixel_enhanced_contrast, gamma_params.gamma_ratios);
++    }
++    return vec3<f32>(
++        skia_correction(coverage.r, color.r),
++        skia_correction(coverage.g, color.g),
++        skia_correction(coverage.b, color.b),
++    );
++}
++
+ struct GlobalParams {
+     viewport_size: vec2<f32>,
+     path_paint_base: u32,
+@@ -92,7 +130,12 @@ struct GammaParams {
+     grayscale_enhanced_contrast: f32,
+     subpixel_enhanced_contrast: f32,
+     is_bgr: u32,
+-    pad: u32,
++    // Text corrected as Skia does, where this is over 0, and not as DirectWrite.
++    text_gamma: f32,
++    text_contrast: f32,
++    pad_x: u32,
++    pad_y: u32,
++    pad_z: u32,
+ }
+ 
+ @group(0) @binding(0) var<uniform> globals: GlobalParams;
+@@ -1294,7 +1337,8 @@ fn fs_underline(input: UnderlineVarying) -> @location(0) vec4<f32> {
+ 
+ struct MonochromeSprite {
+     order: u32,
+-    pad: u32,
++    // The highest bit says it is of a shape, not of a glyph.
++    kind: u32,
+     tile: AtlasTile,
+     bounds: Bounds,
+     content_mask: Bounds,
+@@ -1311,6 +1355,7 @@ struct MonoSpriteVarying {
+     // The sprite whose round clip cuts it, and one more; 0 for none.
+     @location(2) @interpolate(flat) rounded: u32,
+     @location(3) clip_distances: vec4<f32>,
++    @location(4) @interpolate(flat) is_shape: u32,
+ }
+ 
+ @vertex
+@@ -1325,6 +1370,7 @@ fn vs_mono_sprite(@builtin(vertex_index) vertex_id: u32, @builtin(instance_index
+     out.color = hsla_to_rgba(sprite.color);
+     out.clip_distances = distance_from_clip_rect_transformed(unit_vertex, sprite.bounds, sprite.content_mask, sprite.transformation);
+     out.rounded = select(0u, instance_id + 1u, is_rounded(sprite.rounding));
++    out.is_shape = sprite.kind >> 31u;
+     return out;
+ }
+ 
+@@ -1339,7 +1385,11 @@ fn mono_sprite_rounding(input: MonoSpriteVarying) -> f32 {
+ @fragment
+ fn fs_mono_sprite(input: MonoSpriteVarying) -> @location(0) vec4<f32> {
+     let sample = textureSample(t_sprite, s_sprite, input.tile_position).r;
+-    let alpha_corrected = apply_contrast_and_gamma_correction(sample, input.color.rgb, gamma_params.grayscale_enhanced_contrast, gamma_params.gamma_ratios);
++    // A shape is drawn as a path is, by its coverage alone.
++    var alpha_corrected = sample;
++    if (input.is_shape == 0u) {
++        alpha_corrected = text_alpha(sample, input.color.rgb);
++    }
+ 
+     // Alpha clip after using the derivatives.
+     if (any(input.clip_distances < vec4<f32>(0.0))) {
+diff --git a/gpui_renderer_wgpu/src/shaders_subpixel.wgsl b/gpui_renderer_wgpu/src/shaders_subpixel.wgsl
+index c75cf93..d84d9f4 100644
+--- a/gpui_renderer_wgpu/src/shaders_subpixel.wgsl
++++ b/gpui_renderer_wgpu/src/shaders_subpixel.wgsl
+@@ -13,7 +13,7 @@ fn fs_subpixel_sprite(input: MonoSpriteVarying) -> SubpixelSpriteFragmentOutput
+     if (gamma_params.is_bgr != 0u) {
+         sample = sample.bgr;
+     }
+-    let alpha_corrected = apply_contrast_and_gamma_correction3(sample, input.color.rgb, gamma_params.subpixel_enhanced_contrast, gamma_params.gamma_ratios);
++    let alpha_corrected = text_alpha3(sample, input.color.rgb);
+ 
+     // Alpha clip after using the derivatives.
+     if (any(input.clip_distances < vec4<f32>(0.0))) {
+diff --git a/gpui_renderer_wgpu/src/wgpu_renderer.rs b/gpui_renderer_wgpu/src/wgpu_renderer.rs
+index 4a41d45..3865b21 100644
+--- a/gpui_renderer_wgpu/src/wgpu_renderer.rs
++++ b/gpui_renderer_wgpu/src/wgpu_renderer.rs
+@@ -110,7 +110,9 @@ struct GammaParams {
+     grayscale_enhanced_contrast: f32,
+     subpixel_enhanced_contrast: f32,
+     is_bgr: u32,
+-    _pad: u32,
++    text_gamma: f32,
++    text_contrast: f32,
++    _pad: [u32; 3],
+ }
+ 
+ pub struct WgpuSurfaceConfig {
+@@ -1358,7 +1360,9 @@ impl WgpuRendererCore {
+             grayscale_enhanced_contrast: self.rendering_params.grayscale_enhanced_contrast,
+             subpixel_enhanced_contrast: self.rendering_params.subpixel_enhanced_contrast,
+             is_bgr: self.is_bgr as u32,
+-            _pad: 0,
++            text_gamma: self.rendering_params.text_gamma,
++            text_contrast: self.rendering_params.text_contrast,
++            _pad: [0; 3],
+         };
+         self.resources.queue.write_buffer(
+             &self.resources.globals_buffer,
+@@ -2903,6 +2907,9 @@ struct RenderingParameters {
+     gamma_ratios: [f32; 4],
+     grayscale_enhanced_contrast: f32,
+     subpixel_enhanced_contrast: f32,
++    /// Over 0 where text is corrected as Skia does.
++    text_gamma: f32,
++    text_contrast: f32,
+ }
+ 
+ impl RenderingParameters {
+@@ -2928,10 +2935,23 @@ impl RenderingParameters {
+             .unwrap_or(0.5_f32)
+             .max(0.0);
+ 
++        // Chromium's text on Linux is Skia's, with this gamma and contrast; asked for another, it's corrected as it was.
++        let asked = [
++            "GPUI_FONTS_GAMMA",
++            "GPUI_FONTS_GRAYSCALE_ENHANCED_CONTRAST",
++            "GPUI_FONTS_SUBPIXEL_ENHANCED_CONTRAST",
++        ]
++        .iter()
++        .any(|name| env::var_os(name).is_some());
++        let as_skia = cfg!(any(target_os = "linux", target_os = "freebsd")) && !asked;
++        let (text_gamma, text_contrast) = if as_skia { (1.2, 0.2) } else { (0., 0.) };
++
+         Self {
+             gamma_ratios,
+             grayscale_enhanced_contrast,
+             subpixel_enhanced_contrast,
++            text_gamma,
++            text_contrast,
+         }
+     }
+ }
+@@ -3250,6 +3270,47 @@ mod tests {
+         Ok(())
+     }
+ 
++    /// A glyph's coverage is corrected for its colour as Skia corrects it, whose table this checks two values of, and an
++    /// icon's is drawn as it is.
++    #[cfg(target_os = "linux")]
++    #[test]
++    fn a_glyph_is_corrected_as_skia_does_and_an_icon_is_not() -> anyhow::Result<()> {
++        let mut renderer = WgpuHeadlessRenderer::new()?;
++        let size = device_size(8, 8);
++        let key = gpui::AtlasKey::Svg(gpui::RenderSvgParams {
++            path: "half".into(),
++            size,
++        });
++        let tile = PlatformHeadlessRenderer::sprite_atlas(&renderer)
++            .get_or_insert_with(key, &mut || Ok(Some((size, vec![128_u8; 64].into()))))?
++            .context("the tile")?;
++        let glyph = gpui::SpriteAnimationId::NONE;
++        for (ink, paper, animation, drawn) in [
++            (gpui::white(), gpui::black(), glyph, 143),
++            (gpui::black(), gpui::white(), glyph, 131),
++            (gpui::white(), gpui::black(), glyph.of_a_shape(), 128),
++            (gpui::black(), gpui::white(), glyph.of_a_shape(), 127),
++        ] {
++            let mut scene = Scene::default();
++            let quad = solid_quad(0., 0., 8., 8., paper);
++            scene.insert_primitive(quad);
++            scene.insert_primitive(gpui::MonochromeSprite {
++                order: 0,
++                animation,
++                tile,
++                bounds: quad.bounds,
++                content_mask: quad.content_mask,
++                color: ink,
++                transformation: gpui::TransformationMatrix::unit(),
++                rounding: Rounding::default(),
++            });
++            scene.finish();
++            let image = renderer.render_scene_to_image(&scene, size)?;
++            assert_pixel(&image, 4, 4, [drawn, drawn, drawn, 255]);
++        }
++        Ok(())
++    }
++
+     #[cfg(target_os = "linux")]
+     fn backdrop(x: f32, y: f32, width: f32, height: f32, blur_radius: f32) -> gpui::Backdrop {
+         let quad = solid_quad(x, y, width, height, gpui::red());

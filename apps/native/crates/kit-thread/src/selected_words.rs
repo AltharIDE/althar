@@ -28,7 +28,9 @@ use althar_kit::{
     text::{Selection, selection::Said},
 };
 use althar_words::words;
-use gpui_kit::{App, ElementId, IntoElement, RenderOnce, SharedString, Window};
+use gpui_kit::{
+    App, ElementId, InteractiveElement as _, IntoElement, RenderOnce, SharedString, Window, div,
+};
 
 use crate::part::IntoEl;
 
@@ -766,9 +768,14 @@ impl IntoEl for SelectedWords {
         let t = words().kit.thread.selected_words;
         let id = self.id;
         let mut sheet = el(&STYLES, "sheet")
+            // Pressed, the selection stays until what it is pressed for takes the words, and the focus where it is.
+            .on(div()
+                .id((id.clone(), "keeps"))
+                .on_mouse_down(gpui_kit::MouseButton::Left, |_, window, _| {
+                    window.prevent_default()
+                }))
             .style("left", format!("{}px", self.at.0))
             .style("top", format!("{}px", self.at.1));
-        // Pressed, the selection stays until what it is pressed for takes the words: the buttons take no focus from it.
         if let Some(on) = self.on_quote {
             let said = self.words.clone();
             sheet = sheet.element(
@@ -778,6 +785,7 @@ impl IntoEl for SelectedWords {
                     .icon(IconName::Quote)
                     .kbd(QUOTE_KEY.to_uppercase().to_string())
                     .aria_label(t.quote)
+                    .aria_keyshortcuts(QUOTE_KEY.to_uppercase().to_string())
                     .on_click(move |_, window, cx| on(&said, window, cx)),
             );
         }

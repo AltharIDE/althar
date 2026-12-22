@@ -50,6 +50,8 @@ pub fn run(options: Options) -> Result<()> {
             .parse()
             .with_context(|| format!("the export's now, {now}"))?;
         clock::fix(now, jiff::tz::TimeZone::UTC);
+        // The browser the web's stories are drawn in writes its dates so.
+        althar_words::dates::write_in("en-US");
     }
     // As the web's capture draws: on a Mac, as Storybook is anywhere without the preload, with every loop (a running
     // project's arc, the light's drift) held at its start.
@@ -431,8 +433,43 @@ mod tests {
     use althar_kit::Appearance;
     use gpui_kit::{TestAppContext, TestDispatcher, accesskit, px, size};
 
-    use super::read_tree;
+    use super::{InTree, observe, open_in_tree, read_tree, settle};
     use crate::{case, data::Data, frame::frame_width, stories, tree::Frame};
+
+    /// A story whose states are forced knows what its own window drew in the frame before, whoever draws it: what takes
+    /// its picture begins no frames, and picked the parts another app's window of the same id had drawn.
+    #[test]
+    fn a_story_with_forced_states_reads_its_own_frame_before() {
+        let data = Data::new();
+        let story = stories::select(&data, &["setup-settingsnav--all-states".into()])
+            .unwrap()
+            .remove(0);
+        let text_system = gpui_kit::platform::current_platform(true).text_system();
+        let tree =
+            TestAppContext::build_with_text_system(TestDispatcher::new(0), None, text_system);
+        tree.update(althar_kit::init);
+        let viewport = size(px(900.), px(900.));
+        let frame = Frame {
+            width: frame_width(story.layout, viewport.width),
+            viewport,
+        };
+        let drawing = stories::drawing(&data, &story, frame, Appearance::Light).unwrap();
+        let (window, _) = open_in_tree(
+            &tree,
+            Rc::new(drawing),
+            &story,
+            Appearance::Light,
+            viewport,
+            1.,
+        )
+        .unwrap();
+        settle(&mut InTree { cx: &tree, window }).unwrap();
+        let before = window
+            .update(&mut tree.clone(), |_, window, _| observe::last_dom(window))
+            .unwrap();
+        tree.quit();
+        assert!(before.iter().any(|one| one.tag.as_ref() == "nav"));
+    }
 
     /// Each part with a role takes the lines painted inside it as it paints, so a case reads the frame's lines from
     /// the kit's record of them: each heading's words are among its texts.

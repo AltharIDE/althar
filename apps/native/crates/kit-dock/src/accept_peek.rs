@@ -185,7 +185,7 @@ impl RenderOnce for AcceptPeek {
                         .id((id.clone(), "host"))
                         .role(Role::Link)
                         .aria_label(open_on.clone())
-                        .on_click(move |_, _, cx| cx.open_url(&link)))
+                        .on_click(move |_, _, cx| althar_kit::links::open(&link, cx)))
                     .observed()
                     .element(Icon::new(IconName::External).size(11.));
                 pr.element(Tooltip::new(

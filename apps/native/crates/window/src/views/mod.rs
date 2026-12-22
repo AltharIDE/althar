@@ -230,6 +230,7 @@ impl gpui_kit::Global for KeptHost {}
 /// Keeps the app's host as a window has it for its parts, as the window is drawn, and as it is pressed: windows on
 /// other workspaces have less of this computer's, and several may show at once.
 pub(crate) fn keep_host(host: Hosted, cx: &mut gpui_kit::App) {
+    host.draws(cx);
     cx.set_global(KeptHost(host));
 }
 

@@ -58,11 +58,8 @@ const shoot = async (window: Win, name: string) => {
   await window.screenshot({ path: `test-results/${name}.png` })
 }
 
-test('a workspace’s window shows its lead’s pictures, and says why its host refused a push and what to do', async () => {
-  test.skip(
-    process.platform === 'win32' || !existsSync('/usr/sbin/sshd') || !existsSync('/usr/bin/ssh-keygen'),
-    'Needs an OpenSSH daemon to stand in for the workspace.',
-  )
+/** Althar on a project, `kestrel`, with a workspace over SSH, runner-1, open on it too: its window is in the place of this computer's. */
+const onTheWorkspace = async () => {
   const root = mkdtempSync(join(tmpdir(), 'althar-desktop-home-work-'))
   chmodSync(root, 0o700)
   const fixture = resolve('test-results/home-host.mjs')
@@ -98,6 +95,12 @@ test('a workspace’s window shows its lead’s pictures, and says why its host 
     await host.close()
     throw error
   })
+  const close = async () => {
+    await app.close()
+    daemon.kill('SIGTERM')
+    await ended
+    await host.close()
+  }
   try {
     await expect
       .poll(() => {
@@ -143,7 +146,20 @@ test('a workspace’s window shows its lead’s pictures, and says why its host 
       .getByRole('button', { name: /^kestrel/ })
       .click()
     await expect(remote.getByRole('heading', { name: 'kestrel', exact: true })).toBeVisible()
+    return { app, remote, profile, endpoint, close }
+  } catch (error) {
+    await close()
+    throw error
+  }
+}
 
+test('a workspace’s window shows its lead’s pictures, and says why its host refused a push and what to do', async () => {
+  test.skip(
+    process.platform === 'win32' || !existsSync('/usr/sbin/sshd') || !existsSync('/usr/bin/ssh-keygen'),
+    'Needs an OpenSSH daemon to stand in for the workspace.',
+  )
+  const { remote, profile, endpoint, close } = await onTheWorkspace()
+  try {
     // The workspace connects its code host: the check says at once that the token can't push to the project's repository.
     const card = remote.getByRole('region', { name: 'Before the first pull request' })
     await card.getByRole('button', { name: 'Connect', exact: true }).first().click()
@@ -201,9 +217,33 @@ test('a workspace’s window shows its lead’s pictures, and says why its host 
     await stuck.scrollIntoViewIfNeeded()
     await shoot(remote, 'workspace-work-stuck')
   } finally {
-    await app.close()
-    daemon.kill('SIGTERM')
-    await ended
-    await host.close()
+    await close()
+  }
+})
+
+test('a workspace’s notification says whose it is, and clicked, opens its task in that workspace’s window', async () => {
+  test.skip(
+    process.platform === 'win32' || !existsSync('/usr/sbin/sshd') || !existsSync('/usr/bin/ssh-keygen'),
+    'Needs an OpenSSH daemon to stand in for the workspace.',
+  )
+  const { app, remote, close } = await onTheWorkspace()
+  try {
+    const title = 'Add a retry to checkout'
+    await app.attention.catch()
+    await say(remote, `${title}. [coordinator:plan-no-review] [coordinator:plan] [lead:finish]`)
+    await expect(remote.getByRole('button', { name: 'Start now' })).toBeVisible()
+    await remote.getByRole('button', { name: 'Start now' }).click()
+    // This computer's window takes the workspace's place, and the person goes to another app.
+    await remote.openWorkspaces('local')
+    await expect.poll(async () => (await app.showing()).includes(await remote.name())).toBe(false)
+    await app.attention.away(true)
+
+    const said = `runner-1: ${title}`
+    await expect.poll(async () => (await app.attention.notifications()).map((one) => one.title)).toContain(said)
+    await app.attention.click(said)
+    await expect.poll(async () => (await app.showing()).includes(await remote.name())).toBe(true)
+    await expect(remote.getByRole('heading', { name: title, level: 1 })).toBeVisible()
+  } finally {
+    await close()
   }
 })

@@ -315,6 +315,6 @@ fn gone(owner: Option<&str>, address: &str, goes: Goes, cx: &mut App) -> Option<
 fn outside(host: Option<Rc<dyn PageHost>>, address: &str, cx: &mut App) {
     match host {
         Some(host) => host.outside(address, cx),
-        None => cx.open_url(address),
+        None => althar_kit::links::open(address, cx),
     }
 }
