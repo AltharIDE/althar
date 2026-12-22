@@ -9,7 +9,9 @@
 
 use std::rc::Rc;
 
-use althar_contract::{AnswerPayload, ApiError, Call, Client, Lane, calls};
+use althar_contract::{
+    AnswerPayload, ApiError, Call, Client, ClientRole, ConnectionInfo, Lane, ThreadGoalSetBy, calls,
+};
 use futures_lite::future::{BoxedLocal, FutureExt};
 use serde_json::Value;
 
@@ -121,6 +123,43 @@ impl Calls {
     /// lacks it. A screen leaves out what it can't do there rather than show it failing.
     pub fn can_call(&self, tag: &str) -> bool {
         self.port.can_call(tag)
+    }
+
+    /// Whether this window sets goals there ([`sets_goals`]).
+    pub fn sets_goals(&self) -> bool {
+        self.client().is_none_or(|client| sets_goals(client.info()))
+    }
+
+    /// Who a goal this window sets there is set by ([`goal_set_by`]).
+    pub fn goal_set_by(&self) -> ThreadGoalSetBy {
+        self.client()
+            .map_or(ThreadGoalSetBy::Person, |client| goal_set_by(client.info()))
+    }
+}
+
+/// Whether a window sets goals, as `/goal` and the goal's controls offer to (the renderer's `setsGoals`): any, on this
+/// computer's own runtime (`info` none); on another computer's workspace, only where it has the call and lists it for this
+/// connection. Every release before goals came to a socket lists it for one and refuses it, and none of them says what it
+/// `has`.
+pub fn sets_goals(info: Option<&ConnectionInfo>) -> bool {
+    info.is_none_or(|info| {
+        let named = |calls: &Option<Vec<String>>| {
+            (calls.as_ref()).map(|calls| calls.iter().any(|call| call == "SetThreadGoal"))
+        };
+        let has = named(&info.has);
+        named(&info.calls) == Some(true) && has.unwrap_or(info.identity.role != ClientRole::Socket)
+    })
+}
+
+/// Who a goal is set by once a window sets or changes it, as its home keeps it (the renderer's `goalsSetBy`): the person, on
+/// this computer's own runtime and on a workspace that took the window as its owner; another connection, through a
+/// workspace's socket.
+pub fn goal_set_by(info: Option<&ConnectionInfo>) -> ThreadGoalSetBy {
+    match info {
+        Some(info) if info.identity.role == ClientRole::Socket => {
+            ThreadGoalSetBy::AnotherConnection
+        }
+        _ => ThreadGoalSetBy::Person,
     }
 }
 
