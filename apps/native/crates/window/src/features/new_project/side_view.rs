@@ -34,6 +34,7 @@ use super::setup::{Away, Home, HomePicks, at_owner};
 use crate::features::connections::flow_view::connect_flow;
 use crate::features::connections::walk::Connect;
 use crate::features::connections::ways::{hosts_code, service_id, service_named};
+use crate::features::workspaces::folder_offer_view::folder_offer;
 use crate::shared::repositories::found::facts_of;
 use crate::shared::repositories::host_repositories as hosted;
 use crate::shared::words::Brand;
@@ -182,7 +183,18 @@ impl Side<'_> {
                         // web's is the grid's child itself, and this wrapper passes the room on.
                         Some(own) => El::new().style("display", "grid").element(own),
                         None if self.model.place().remote => self.there(),
-                        None => self.folders(),
+                        None => match self.model.offer() {
+                            Some(offer) => folder_offer(
+                                &offer,
+                                {
+                                    let model = self.model.clone();
+                                    Rc::new(move |url, _| model.open_page(url))
+                                },
+                                Rc::new(self.press(|model| model.choose_again())),
+                                Rc::new(self.press(|model| model.keep_here())),
+                            ),
+                            None => self.folders(),
+                        },
                     },
                     Way::New => self.fresh(),
                 }),

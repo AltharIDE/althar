@@ -10,6 +10,8 @@ use std::task::{Context, Poll};
 use futures_lite::{AsyncWrite, AsyncWriteExt as _};
 
 static HOLDING: AtomicBool = AtomicBool::new(false);
+/// The one call held, by its name; none, and all that is sent is.
+static ONLY: Mutex<Option<String>> = Mutex::new(None);
 /// Each connection's writer, to send what it held once let go.
 static WRITERS: Mutex<Vec<Weak<dyn LetsGo>>> = Mutex::new(Vec::new());
 
@@ -61,7 +63,7 @@ impl<W: AsyncWrite + Unpin> AsyncWrite for Holds<W> {
         bytes: &[u8],
     ) -> Poll<io::Result<usize>> {
         let mut kept = held(&self.0);
-        if HOLDING.load(Ordering::SeqCst) {
+        if HOLDING.load(Ordering::SeqCst) && held_back(bytes) {
             kept.held.extend_from_slice(bytes);
             return Poll::Ready(Ok(bytes.len()));
         }
@@ -75,8 +77,16 @@ impl<W: AsyncWrite + Unpin> AsyncWrite for Holds<W> {
     }
 }
 
-/// Holds what the window sends from now on.
-pub fn hold() {
+/// Whether what is written is held: all of it, or a message (a short one is written whole) that names the one call held.
+fn held_back(bytes: &[u8]) -> bool {
+    held(&ONLY)
+        .as_ref()
+        .is_none_or(|only| String::from_utf8_lossy(bytes).contains(&format!("\"{only}\"")))
+}
+
+/// Holds what the window sends from now on, or only its calls named `only`.
+pub fn hold(only: Option<String>) {
+    *held(&ONLY) = only;
     HOLDING.store(true, Ordering::SeqCst);
 }
 
@@ -125,12 +135,19 @@ mod tests {
         let mut holds = Holds::over(sink.clone());
         let said = |sink: &Sink| String::from_utf8(held(&sink.0).clone()).unwrap();
         async_io::block_on(holds.write_all(b"one ")).unwrap();
-        hold();
+        hold(None);
         async_io::block_on(holds.write_all(b"two ")).unwrap();
         async_io::block_on(holds.write_all(b"three ")).unwrap();
         assert_eq!(said(&sink), "one ");
         let_go().unwrap();
         async_io::block_on(holds.write_all(b"four")).unwrap();
         assert_eq!(said(&sink), "one two three four");
+        // One call alone: the rest goes on.
+        hold(Some("TryAgain".to_owned()));
+        async_io::block_on(holds.write_all(br#"["TryAgain"]"#)).unwrap();
+        async_io::block_on(holds.write_all(b" five ")).unwrap();
+        assert_eq!(said(&sink), "one two three four five ");
+        let_go().unwrap();
+        assert!(said(&sink).ends_with(r#"["TryAgain"]"#));
     }
 }

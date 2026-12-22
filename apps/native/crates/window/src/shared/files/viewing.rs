@@ -14,14 +14,14 @@ use althar_client::{Failed, Workspace};
 use althar_contract::{ErrorCode, ReadFilePiecePayload, calls};
 use althar_kit::css::El;
 use althar_kit::primitives::{Problem, Segmented, SegmentedOption, Skeleton, SkeletonShape};
+use althar_kit_files::{ImageView, bar};
 use althar_words::words;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use gpui_kit::{
     AnyElement, AnyView, App, AsyncApp, Context, ElementId, Image, ImageFormat,
-    InteractiveElement as _, IntoElement, ObjectFit, ParentElement as _, Render, Role,
-    SharedString, StatefulInteractiveElement as _, Styled as _, StyledImage as _, Task, WeakEntity,
-    Window, div, img, px,
+    InteractiveElement as _, IntoElement, ParentElement as _, Render, Role, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Task, WeakEntity, Window, div, px,
 };
 
 use super::address::FileAsked;
@@ -318,7 +318,7 @@ fn page(kept: Kept, name: &str, viewer: WeakEntity<Viewer>, cx: &mut App) -> Sta
 }
 
 impl Render for Viewer {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Viewer>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Viewer>) -> impl IntoElement {
         self.open(cx);
         let t = &words().kit.files.file_viewer;
         let mut viewer = div()
@@ -335,33 +335,31 @@ impl Render for Viewer {
                     ),
                 );
         }
-        if self.versions.file.is_some() && self.versions.before.is_some() {
+        let choice = (self.versions.file.is_some() && self.versions.before.is_some()).then(|| {
             let me = cx.weak_entity();
             let chosen = if self.before { "before" } else { "after" };
-            viewer = viewer.child(
-                div().flex_none().flex().px(px(14.)).py(px(8.)).child(
-                    Segmented::new(
-                        "versions",
-                        vec![
-                            SegmentedOption::new("before", t.before),
-                            SegmentedOption::new("after", t.after),
-                        ],
-                        Some(chosen.into()),
-                    )
-                    .label(t.versions)
-                    .on_change(move |value, _, cx| {
-                        let before = value.as_ref() == "before";
-                        let _ = me.update(cx, |this, cx| {
-                            this.before = before;
-                            cx.notify();
-                        });
-                    }),
-                ),
-            );
-        }
+            Segmented::new(
+                "versions",
+                vec![
+                    SegmentedOption::new("before", t.before),
+                    SegmentedOption::new("after", t.after),
+                ],
+                Some(chosen.into()),
+            )
+            .label(t.versions)
+            .on_change(move |value, _, cx| {
+                let before = value.as_ref() == "before";
+                let _ = me.update(cx, |this, cx| {
+                    this.before = before;
+                    cx.notify();
+                });
+            })
+            .into_any_element()
+        });
         let Some(opened) = &self.opened else {
-            return viewer.into_any_element();
+            return viewer.children(bar(choice, None)).into_any_element();
         };
+        let mut barred = None;
         let name = SharedString::from(named(&opened.asked));
         let body = match &opened.stage {
             Stage::Reading => El::new()
@@ -392,34 +390,26 @@ impl Render for Viewer {
                     )
                     .into_any_element()
             }
-            Stage::Picture(image) => El::new()
-                .on(div()
-                    .id("file-picture")
-                    .role(Role::Image)
-                    .aria_label(name)
-                    .size_full()
-                    .p(px(14.)))
-                .observed()
-                .element(
-                    img(image.clone())
-                        .size_full()
-                        .object_fit(ObjectFit::ScaleDown)
-                        .with_fallback(|| {
-                            let said = words().kit.files.file_viewer.trouble.damaged;
-                            Problem::new("file-damaged", SharedString::from(said))
-                                .into_any_element()
-                        }),
-                )
-                .into_any_element(),
+            Stage::Picture(image) => {
+                let shown = ImageView {
+                    id: "file-picture".into(),
+                    image: image.clone(),
+                    name: name.to_string(),
+                }
+                .view(window, cx);
+                barred = Some((shown.start, shown.end));
+                shown.body
+            }
             Stage::Page(view, _) => div().size_full().child(view.clone()).into_any_element(),
         };
         viewer
+            .children(bar(choice, barred))
             .child(
                 div()
                     .flex_1()
                     .min_h_0()
                     .relative()
-                    .child(div().absolute().inset_0().child(body)),
+                    .child(div().absolute().inset_0().flex().flex_col().child(body)),
             )
             .into_any_element()
     }

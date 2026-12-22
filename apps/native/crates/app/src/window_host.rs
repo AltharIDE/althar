@@ -3,12 +3,15 @@
 //! app's preferences a screen changes; and pages for the person's browser.
 
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::{Rc, Weak};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use althar_kit::theme::{Appearance, Theme};
+use althar_client::HERE;
+use althar_client::elsewhere::model::WslFolder;
+use althar_kit::theme::{Appearance, Laid, Theme};
 use althar_shell::attention::notify::Allowed;
 use althar_shell::edge;
 use althar_shell::places::attachments::{Refused, measure};
@@ -31,6 +34,8 @@ use althar_shell::system::open::open_external;
 use althar_shell::system::sounds::{SOUNDS, alert_sounds, play_sound};
 use althar_shell::windows::external::outside_address;
 use althar_shell::windows::scheme::Scheme;
+use althar_shell::workspaces::wsl::paths::{WslFolders, wsl_path_of};
+use althar_window::features::workspaces::connect::ConnectHost;
 use althar_window::host::{
     AddedFrom, AppIconChoice, ClonePlace, EdgePlace, EdgeRoom, Feature, FoundRepositories,
     FoundRepository, Host, ImageRefused, NotificationsShown, OpenedReport, PickFor, PictureKept,
@@ -43,6 +48,7 @@ use althar_window::shared::account::cloud_account::{
 use althar_window::shared::computers::worker_host::WorkersHost;
 use althar_window::shared::items::files::{Attached, Why};
 use althar_window::shared::items::images::{PictureType, ReadImage, picture_url};
+use althar_window::shared::window::accent::{Rgb, laid_accent};
 use althar_window::shared::window::preferences::Preferences;
 use althar_words::words;
 use base64::Engine as _;
@@ -50,6 +56,8 @@ use futures_lite::future::{BoxedLocal, FutureExt};
 use gpui_kit::{App, AsyncApp, PathPromptOptions, SharedString, Task};
 use serde_json::Value;
 
+use crate::chrome::Chrome;
+use crate::elsewhere::{AppWorkspaces, Elsewhere};
 use crate::pictures::Sent as SentPictures;
 use crate::task_folders::AppTaskFolders;
 use crate::updating::{Done, UpdateAsk};
@@ -82,6 +90,19 @@ pub fn show_appearance(chosen: &str, cx: &mut App) {
     Theme::set(shows, cx);
 }
 
+/// Lays the system's accent over Althar's while Settings › Appearance says so and it keeps contrast (`SystemAccent.tsx`):
+/// `system`, or Althar's own.
+pub fn show_accent(source: &str, accent: Option<Rgb>, cx: &mut App) {
+    let laid = laid_accent(source, accent).map(|tokens| Laid {
+        light: tokens.light.into_iter().collect(),
+        dark: tokens.dark.into_iter().collect(),
+    });
+    Theme::lay(laid, cx);
+}
+
+/// Shows a preference's value in every window.
+type Shows = Rc<dyn Fn(&str, &mut App)>;
+
 /// Shows the windows as the desktop's colour scheme says (Linux's portal): dark only where it prefers dark.
 pub fn show_scheme(scheme: Scheme, cx: &mut App) {
     let shows = match scheme {
@@ -99,11 +120,40 @@ pub struct Reaches {
     pub pictures: Arc<dyn gpui_kit::http_client::HttpClient>,
     pub flags: Arc<HeldFlags>,
     pub runtime: Arc<Runtime>,
+    /// The desktop's word on Althar's windows, the system's accent among it.
+    pub chrome: Rc<Chrome>,
     pub updates: async_channel::Sender<UpdateAsk>,
     /// Each time what a window shows of Althar's update changed.
     pub update_changes: async_channel::Receiver<()>,
     /// Accounts went off: workspaces reached through Althar's relay are dialed again at their own address alone.
     pub relays_off: Rc<dyn Fn()>,
+    /// The workspaces elsewhere: a folder in a WSL distro is offered as a project there.
+    pub elsewhere: Rc<Elsewhere>,
+}
+
+/// What grants the folders picked and dropped, one in a WSL distro known by its grant as the distro's (`folders.ts`).
+#[derive(Clone)]
+struct Granting {
+    services: Arc<Services>,
+    held: Arc<WslFolders>,
+    in_distros: Arc<Mutex<HashMap<String, WslFolder>>>,
+}
+
+impl Granting {
+    fn allow(&self, path: &Path) -> Option<String> {
+        let grant = self.services.allow_folder(path, GRANT_WAIT)?;
+        if let Some((distro, there)) = in_distro(path) {
+            let folder = self.held.hold(&distro, &there);
+            let mut known = self.in_distros.lock().unwrap_or_else(|p| p.into_inner());
+            known.insert(grant.clone(), folder);
+        }
+        Some(grant)
+    }
+}
+
+/// The distro and the path there of a folder Windows reaches through WSL's share.
+fn in_distro(path: &Path) -> Option<(String, String)> {
+    (path.to_str().filter(|_| cfg!(windows))).and_then(wsl_path_of)
 }
 
 /// The window a report is open for: Althar has one.
@@ -111,6 +161,7 @@ const REPORTS_FROM: u64 = 0;
 
 pub struct AppHost {
     services: Arc<Services>,
+    granting: Granting,
     reaches: Reaches,
     /// Where new tasks' folders go, chosen in Settings.
     task_root: Arc<Root>,
@@ -164,6 +215,11 @@ impl AppHost {
             edge,
             update_heard,
             _update,
+            granting: Granting {
+                services: services.clone(),
+                held: reaches.elsewhere.folders.clone(),
+                in_distros: Arc::default(),
+            },
             services,
             reaches,
             places,
@@ -342,14 +398,14 @@ impl Host for AppHost {
 
     fn pick_folders(&self) -> BoxedLocal<Vec<String>> {
         let picked = picking(words().main.app.folders.project_folders, true, &self.cx);
-        let (services, executor) = (self.services.clone(), self.cx.background_executor().clone());
+        let (granting, executor) = (self.granting.clone(), self.cx.background_executor().clone());
         async move {
             let paths = picked.await;
             executor
                 .spawn(async move {
                     paths
                         .iter()
-                        .filter_map(|path| services.allow_folder(path, GRANT_WAIT))
+                        .filter_map(|path| granting.allow(path))
                         .collect()
                 })
                 .await
@@ -402,13 +458,24 @@ impl Host for AppHost {
     }
 
     fn grant_dropped(&self, path: PathBuf) -> BoxedLocal<Option<String>> {
-        let services = self.services.clone();
-        // Only a folder on disk gets a grant.
+        let granting = self.granting.clone();
+        // Only a folder on disk gets a grant. A distro's folder is one as WSL has it: its file share isn't asked.
         self.behind(move || {
-            path.is_dir()
-                .then(|| services.allow_folder(&path, GRANT_WAIT))
+            (in_distro(&path).is_some() || path.is_dir())
+                .then(|| granting.allow(&path))
                 .flatten()
         })
+    }
+
+    fn wsl_folder(&self, grant: &str) -> Option<WslFolder> {
+        let known = self.granting.in_distros.lock();
+        known.unwrap_or_else(|p| p.into_inner()).get(grant).cloned()
+    }
+
+    fn distros(&self) -> Option<Rc<dyn ConnectHost>> {
+        let elsewhere = self.reaches.elsewhere.clone();
+        let owner = elsewhere.owner_of(HERE)?;
+        Some(Rc::new(AppWorkspaces { elsewhere, owner }))
     }
 
     fn read_image(
@@ -558,17 +625,28 @@ impl Host for AppHost {
     }
 
     fn set_preference(&self, key: &str, value: Value) -> BoxedLocal<Option<Preferences>> {
-        // Light or dark shows at once, as every change does; where it isn't kept, what was is put back below.
-        if key == "appearance" {
+        // Light or dark, and whose accent, show at once, as every change does; where it isn't kept, what was is put back
+        // below.
+        let shows: Option<Shows> = match key {
+            "appearance" => Some(Rc::new(show_appearance)),
+            "accent" => {
+                let chrome = self.reaches.chrome.clone();
+                Some(Rc::new(move |source, cx| {
+                    show_accent(source, chrome.accent(), cx)
+                }))
+            }
+            _ => None,
+        };
+        if let Some(shows) = shows.clone() {
             // A press holds the app while it is heard: shown as soon as it lets go, before the next frame.
             let wanted = value.as_str().unwrap_or_default().to_owned();
             let cx = self.cx.clone();
             (self.cx.foreground_executor())
-                .spawn(async move { cx.update(|cx| show_appearance(&wanted, cx)) })
+                .spawn(async move { cx.update(|cx| shows(&wanted, cx)) })
                 .detach();
         }
         let (services, key) = (self.services.clone(), key.to_owned());
-        let appearance = key == "appearance";
+        let accent = key == "accent";
         let keeping = self.behind(move || {
             let kept = services.preferences().set(&key, value);
             match kept {
@@ -585,13 +663,20 @@ impl Host for AppHost {
         let (services, cx) = (self.services.clone(), self.cx.clone());
         async move {
             let kept = keeping.await;
-            if appearance && kept.is_none() {
-                let was = as_the_window_reads(&services.preferences().now()).appearance;
-                cx.update(|cx| show_appearance(&was, cx));
+            if let Some(shows) = shows
+                && kept.is_none()
+            {
+                let was = as_the_window_reads(&services.preferences().now());
+                let was = if accent { was.accent } else { was.appearance };
+                cx.update(|cx| shows(&was, cx));
             }
             kept
         }
         .boxed_local()
+    }
+
+    fn system_accent(&self) -> Option<Rgb> {
+        self.reaches.chrome.accent()
     }
 
     fn languages(&self) -> Vec<String> {
@@ -630,12 +715,14 @@ impl Host for AppHost {
     }
 
     fn app_icon(&self) -> Option<String> {
-        icons::has_dock()
-            .then(|| icons::read_app_icon(&self.places.profile, jiff::Timestamp::now()).to_owned())
+        icons::has_dock().then(|| {
+            icons::read_app_icon(&self.places.profile, althar_kit::clock::now()).to_owned()
+        })
     }
 
     fn app_icons(&self) -> Vec<AppIconChoice> {
-        let now = jiff::Timestamp::now();
+        // By the window's clock, as Electron's page reads its own.
+        let now = althar_kit::clock::now();
         (icons::APP_ICONS.into_iter())
             .filter(|icon| icons::is_offered(icon, now))
             .filter_map(|id| {

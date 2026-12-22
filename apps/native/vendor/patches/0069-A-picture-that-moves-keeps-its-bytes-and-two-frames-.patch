@@ -1,0 +1,1110 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 22 Dec 2026 17:14:05 +0000
+Subject: [PATCH 69/72] A picture that moves keeps its bytes and two frames,
+ not all of them
+
+Every frame of a GIF or WebP was decoded at once: ten of them in a README
+were 1.73 GB. One is kept as a browser keeps it now: its bytes, the frame
+shown and the next, decoded off the window's thread as it is come to.
+---
+ gpui/src/animated_image.rs | 659 +++++++++++++++++++++++++++++++++++++
+ gpui/src/assets.rs         |  74 ++++-
+ gpui/src/elements/img.rs   |  23 +-
+ gpui/src/gpui.rs           |   1 +
+ gpui/src/platform.rs       |  96 +++---
+ gpui/src/window.rs         |  28 +-
+ 6 files changed, 793 insertions(+), 88 deletions(-)
+ create mode 100644 gpui/src/animated_image.rs
+
+diff --git a/gpui/src/animated_image.rs b/gpui/src/animated_image.rs
+new file mode 100644
+index 0000000..ec5dae0
+--- /dev/null
++++ b/gpui/src/animated_image.rs
+@@ -0,0 +1,659 @@
++//! A picture that moves, as a browser keeps one: its bytes as they came, the frame shown and the one after it.
++//!
++//! A GIF, a WebP or an APNG of a few megabytes is hundreds decoded, a frame at a time. Its frames are drawn one on
++//! another, so they are decoded in order, off the window's thread, each as the one before it is shown, and again from the
++//! bytes where the last round ends. What isn't in sight isn't decoded, and keeps only the frame it stands at.
++
++use crate::{App, BackgroundExecutor, DevicePixels, EntityId, Size, Task, Window, WindowId, size};
++use anyhow::{Context as _, Result};
++use futures::{FutureExt as _, channel::oneshot, future::Shared};
++use gpui_scheduler::Instant;
++use image::{
++    AnimationDecoder, Frame, Frames, ImageDecoder as _, ImageResult, Rgba,
++    codecs::{
++        gif::GifDecoder,
++        png::{ApngDecoder, PngDecoder},
++        webp::WebPDecoder,
++    },
++    metadata::LoopCount,
++};
++use parking_lot::Mutex;
++use std::{
++    collections::HashMap,
++    io::Cursor,
++    sync::{Arc, Weak},
++    time::Duration,
++};
++
++/// How long one that isn't seen keeps its place in its bytes, so one scrolled past and back goes on at once.
++const LINGER: Duration = Duration::from_secs(1);
++
++/// A frame that asks for less is shown this long, as browsers have it: such a delay was never meant.
++const LEAST_DELAY: Duration = Duration::from_millis(10);
++const UNSAID_DELAY: Duration = Duration::from_millis(100);
++
++type Bytes = Arc<[u8]>;
++
++/// A decoder part way through a round.
++struct Walk(Frames<'static>);
++
++// SAFETY: `open` alone makes one, of the decoders below reading `Bytes`. What `image` boxes of one is that decoder and the
++// pixels it draws on, which may go from thread to thread as the decoder may; the box alone doesn't say so.
++unsafe impl Send for Walk {}
++
++const _: () = {
++    const fn goes<T: Send>() {}
++    goes::<GifDecoder<Cursor<Bytes>>>();
++    goes::<WebPDecoder<Cursor<Bytes>>>();
++    goes::<ApngDecoder<Cursor<Bytes>>>();
++};
++
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub(crate) enum AnimatedFormat {
++    Gif,
++    WebP,
++    Png,
++}
++
++pub(crate) struct AnimatedImage {
++    bytes: Bytes,
++    format: AnimatedFormat,
++    /// How many rounds it plays before it stays at its last frame: for ever where there is no number.
++    rounds: Option<u32>,
++    size: Size<DevicePixels>,
++    state: Mutex<State>,
++}
++
++struct State {
++    shown: Arc<Frame>,
++    /// How many frames were shown before this one: what tells its tile in the atlas from the last one's.
++    count: usize,
++    /// When it was first shown, while it plays.
++    since: Option<Instant>,
++    /// When it was last drawn in sight.
++    seen: Option<Instant>,
++    next: Next,
++    /// Where the frame to decode next stands, and the decoder that is there, unless it was let go.
++    place: Place,
++    frames: Option<Walk>,
++    /// Who draws a view again when its next frame is due: one for each view that shows it.
++    wakes: HashMap<(WindowId, EntityId), (Instant, Task<()>)>,
++}
++
++enum Next {
++    /// To decode.
++    Unread,
++    Decoding(Shared<Task<()>>),
++    /// Decoded, and where it stands.
++    Ready(Arc<Frame>, Place),
++    /// It has played all its rounds.
++    Over,
++}
++
++#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
++struct Place {
++    round: u32,
++    /// How many frames of the round are before it.
++    at: usize,
++}
++
++struct Decoded {
++    frame: Option<Arc<Frame>>,
++    /// Where the frame was, and where the one after it is.
++    from: Place,
++    place: Place,
++    frames: Option<Walk>,
++}
++
++impl AnimatedImage {
++    /// The picture of these bytes, or `None` where it has one frame alone.
++    pub(crate) fn new(bytes: &[u8], format: AnimatedFormat) -> Result<Option<Arc<Self>>> {
++        let bytes = Bytes::from(bytes);
++        let Some((frames, rounds)) = open(&bytes, format)? else {
++            return Ok(None);
++        };
++        let first = decode(&bytes, format, rounds, Some(frames), Place::default());
++        let shown = first.frame.context("no frame could be decoded")?;
++        // A round that ends after one frame has nothing to move.
++        let second = decode(&bytes, format, Some(1), first.frames, first.place);
++        let Some(next) = second.frame else {
++            return Ok(None);
++        };
++        let (width, height) = shown.buffer().dimensions();
++        Ok(Some(Arc::new(Self {
++            bytes,
++            format,
++            rounds,
++            size: size(width.into(), height.into()),
++            state: Mutex::new(State {
++                shown,
++                count: 0,
++                since: None,
++                seen: None,
++                next: Next::Ready(next, second.from),
++                place: second.place,
++                frames: second.frames,
++                wakes: HashMap::default(),
++            }),
++        })))
++    }
++
++    pub(crate) fn size(&self) -> Size<DevicePixels> {
++        self.size
++    }
++
++    /// The frame it stands at, and how many were shown before it.
++    pub(crate) fn shown(&self) -> (Arc<Frame>, usize) {
++        let state = self.state.lock();
++        (state.shown.clone(), state.count)
++    }
++
++    /// Goes on to the next frame where it is due, as it is drawn in sight in the current view, and has that view drawn
++    /// again for the one after.
++    pub(crate) fn play(self: &Arc<Self>, window: &mut Window, cx: &mut App) {
++        let executor = cx.background_executor().clone();
++        let Some(due) = self.advance(executor.now(), &executor) else {
++            return;
++        };
++        let view = window.current_view();
++        let key = (window.window_handle().window_id(), view);
++        let mut state = self.state.lock();
++        if state.wakes.get(&key).is_some_and(|(at, _)| *at == due) {
++            return;
++        }
++        let decoding = match &state.next {
++            Next::Decoding(task) => Some(task.clone()),
++            _ => None,
++        };
++        let this = Arc::downgrade(self);
++        let task = window.spawn(cx, async move |cx| {
++            if let Some(decoding) = decoding {
++                decoding.await;
++            }
++            executor
++                .timer(due.saturating_duration_since(executor.now()))
++                .await;
++            // A window no one sees draws nothing: it goes on once one does.
++            let (shown, is_shown) = oneshot::channel();
++            let mut shown = Some(shown);
++            let waits = cx.update(|window, _| {
++                (!window.is_visible()).then(|| {
++                    window.observe_window_visibility(move |visibility, _, _| {
++                        if visibility.is_visible()
++                            && let Some(shown) = shown.take()
++                        {
++                            shown.send(()).ok();
++                        }
++                    })
++                })
++            });
++            if let Ok(Some(_waits)) = waits {
++                rest(&this, None);
++                is_shown.await.ok();
++            }
++            if cx.update(|_, cx| cx.notify(view)).is_err() {
++                return;
++            }
++            // Where it is still drawn in sight, that took this task's place: what is left is what no one sees.
++            executor.timer(LINGER).await;
++            rest(&this, Some(executor.now()));
++        });
++        state.wakes.insert(key, (due, task));
++    }
++
++    /// Leaves it at the frame it stands at.
++    pub(crate) fn stay(&self) {
++        let mut state = self.state.lock();
++        state.since = None;
++        state.wakes.clear();
++    }
++
++    /// Shows the next frame where this one's time is up and it is there, sees to the one after, and gives back when this
++    /// one's time is up: `None` where it is the last there is.
++    fn advance(self: &Arc<Self>, now: Instant, executor: &BackgroundExecutor) -> Option<Instant> {
++        let mut state = self.state.lock();
++        state.seen = Some(now);
++        let mut since = *state.since.get_or_insert(now);
++        let due = since + delay(&state.shown);
++        if now >= due {
++            match std::mem::replace(&mut state.next, Next::Unread) {
++                Next::Ready(frame, _) => {
++                    // Its time runs from when it was due, unless it is over already: then nothing is skipped.
++                    since = if now < due + delay(&frame) { due } else { now };
++                    state.shown = frame;
++                    state.count = state.count.wrapping_add(1);
++                    state.since = Some(since);
++                }
++                next => state.next = next,
++            }
++        }
++        match state.next {
++            Next::Unread => {
++                let (bytes, format, rounds) = (self.bytes.clone(), self.format, self.rounds);
++                let (frames, place) = (state.frames.take(), state.place);
++                let this = Arc::downgrade(self);
++                let task = executor.spawn(async move {
++                    let decoded = decode(&bytes, format, rounds, frames, place);
++                    if let Some(this) = this.upgrade() {
++                        this.state.lock().take(decoded);
++                    }
++                });
++                state.next = Next::Decoding(task.shared());
++            }
++            Next::Over => return None,
++            Next::Decoding(_) | Next::Ready(..) => {}
++        }
++        Some(since + delay(&state.shown))
++    }
++
++    /// How many frames it holds decoded, but what its decoder draws them on.
++    #[cfg(test)]
++    fn held(&self) -> (usize, bool) {
++        let state = self.state.lock();
++        let next = matches!(state.next, Next::Ready(..));
++        (1 + usize::from(next), state.frames.is_some())
++    }
++}
++
++/// Lets go of all but the frame it stands at, where it was last seen before `LINGER` ago, or now.
++fn rest(this: &Weak<AnimatedImage>, now: Option<Instant>) {
++    let Some(this) = this.upgrade() else { return };
++    let mut state = this.state.lock();
++    let seen = state.seen.zip(now);
++    if seen.is_some_and(|(seen, now)| now.saturating_duration_since(seen) < LINGER) {
++        return;
++    }
++    match std::mem::replace(&mut state.next, Next::Unread) {
++        Next::Ready(_, place) => state.place = place,
++        next => {
++            // What is being decoded comes back to it, and is shown once it is seen.
++            state.next = next;
++            return;
++        }
++    }
++    state.frames = None;
++    state.since = None;
++}
++
++impl State {
++    fn take(&mut self, decoded: Decoded) {
++        self.place = decoded.place;
++        self.frames = decoded.frames;
++        self.next = match decoded.frame {
++            Some(frame) => Next::Ready(frame, decoded.from),
++            None => Next::Over,
++        };
++    }
++}
++
++fn delay(frame: &Frame) -> Duration {
++    match Duration::from(frame.delay()) {
++        delay if delay <= LEAST_DELAY => UNSAID_DELAY,
++        delay => delay,
++    }
++}
++
++/// Its frames from the first, and how many rounds of them it plays; `None` for a picture its format says doesn't move.
++fn open(bytes: &Bytes, format: AnimatedFormat) -> Result<Option<(Walk, Option<u32>)>> {
++    fn of(decoder: impl AnimationDecoder<'static>) -> (Walk, Option<u32>) {
++        let rounds = match decoder.loop_count() {
++            LoopCount::Infinite => None,
++            LoopCount::Finite(rounds) => Some(rounds.get()),
++        };
++        (Walk(decoder.into_frames()), rounds)
++    }
++    let source = Cursor::new(bytes.clone());
++    Ok(match format {
++        AnimatedFormat::Gif => {
++            let (frames, _) = of(GifDecoder::new(source)?);
++            Some((frames, gif_rounds(bytes)))
++        }
++        AnimatedFormat::WebP => {
++            let mut decoder = WebPDecoder::new(source)?;
++            if !decoder.has_animation() {
++                return Ok(None);
++            }
++            let _ = decoder.set_background_color(Rgba([0, 0, 0, 0]));
++            Some(of(decoder))
++        }
++        AnimatedFormat::Png => {
++            let decoder = PngDecoder::new(source)?;
++            // One of 16 bits a channel can't be read a frame at a time.
++            if !decoder.is_apng()? || decoder.color_type().bytes_per_pixel() > 4 {
++                return Ok(None);
++            }
++            Some(of(decoder.apng()?))
++        }
++    })
++}
++
++/// How many rounds a GIF plays: one where it doesn't say, and one more than it says, as browsers have it; 0 is for ever.
++/// The decoder tells neither from the other.
++fn gif_rounds(bytes: &[u8]) -> Option<u32> {
++    const SAYS: &[u8] = b"\x21\xFF\x0BNETSCAPE2.0\x03\x01";
++    let said = bytes
++        .windows(SAYS.len() + 2)
++        .find(|window| window.starts_with(SAYS))
++        .map(|window| u16::from_le_bytes([window[SAYS.len()], window[SAYS.len() + 1]]));
++    match said {
++        None => Some(1),
++        Some(0) => None,
++        Some(again) => Some(u32::from(again) + 1),
++    }
++}
++
++/// The frame at `place`, from a decoder that stands there or from the bytes; none where its rounds are over.
++fn decode(
++    bytes: &Bytes,
++    format: AnimatedFormat,
++    rounds: Option<u32>,
++    mut frames: Option<Walk>,
++    mut place: Place,
++) -> Decoded {
++    loop {
++        let mut walk = match frames.take() {
++            Some(walk) => walk,
++            None => match open(bytes, format) {
++                Ok(Some((mut walk, _))) => {
++                    // Each is drawn on the ones before it.
++                    walk.0.by_ref().take(place.at).for_each(drop);
++                    walk
++                }
++                _ => return Decoded::over(place),
++            },
++        };
++        match walk.0.next() {
++            Some(Ok(mut frame)) => {
++                // GPUI draws BGRA.
++                for pixel in frame.buffer_mut().chunks_exact_mut(4) {
++                    pixel.swap(0, 2);
++                }
++                return Decoded {
++                    frame: Some(Arc::new(frame)),
++                    from: place,
++                    place: Place {
++                        at: place.at + 1,
++                        ..place
++                    },
++                    frames: Some(walk),
++                };
++            }
++            // One cut short plays what there is of it.
++            ended => {
++                log_error(ended);
++                if place.at == 0 || rounds.is_some_and(|rounds| place.round + 1 >= rounds) {
++                    return Decoded::over(place);
++                }
++                place = Place {
++                    round: place.round.wrapping_add(1),
++                    at: 0,
++                };
++            }
++        }
++    }
++}
++
++fn log_error(ended: Option<ImageResult<Frame>>) {
++    if let Some(Err(error)) = ended {
++        log::debug!("a frame that can't be decoded ends its round: {error}");
++    }
++}
++
++impl Decoded {
++    fn over(place: Place) -> Self {
++        Self {
++            frame: None,
++            from: place,
++            place,
++            frames: None,
++        }
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use crate::{
++        AnyWindowHandle, AppContext as _, Context, IntoElement, ParentElement as _, Pixels, Render,
++        RenderImage, Styled as _, TestAppContext, WindowVisibility, div, img, px,
++    };
++    use image::{
++        ImageBuffer,
++        codecs::gif::{GifEncoder, Repeat},
++    };
++
++    /// Three frames of one colour each, red, green and blue, 50 ms each, played twice.
++    #[rustfmt::skip]
++    const APNG: &[u8] = &[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,4,0,0,0,4,8,6,0,0,0,169,241,158,126,0,0,0,8,97,99,84,76,0,0,0,3,0,0,0,2,32,227,219,236,0,0,0,26,102,99,84,76,0,0,0,0,0,0,0,4,0,0,0,4,0,0,0,0,0,0,0,0,0,1,0,20,0,0,65,202,141,155,0,0,0,21,73,68,65,84,120,156,99,252,207,192,240,159,1,9,48,49,160,1,194,2,0,131,209,2,6,2,144,239,88,0,0,0,26,102,99,84,76,0,0,0,1,0,0,0,4,0,0,0,4,0,0,0,0,0,0,0,0,0,1,0,20,0,0,218,185,103,79,0,0,0,25,102,100,65,84,0,0,0,2,120,156,99,100,248,207,240,159,1,9,48,49,160,1,194,2,0,130,210,2,6,76,112,157,166,0,0,0,26,102,99,84,76,0,0,0,3,0,0,0,4,0,0,0,4,0,0,0,0,0,0,0,0,0,1,0,20,0,0,55,47,180,166,0,0,0,25,102,100,65,84,0,0,0,4,120,156,99,100,96,248,255,159,1,9,48,49,160,1,194,2,0,129,211,2,6,62,82,97,255,0,0,0,0,73,69,78,68,174,66,96,130];
++    #[rustfmt::skip]
++    const WEBP: &[u8] = &[82,73,70,70,180,0,0,0,87,69,66,80,86,80,56,88,10,0,0,0,2,0,0,0,3,0,0,3,0,0,65,78,73,77,6,0,0,0,0,0,0,0,2,0,65,78,77,70,40,0,0,0,0,0,0,0,0,0,3,0,0,3,0,0,50,0,0,2,86,80,56,76,15,0,0,0,47,3,192,0,0,7,16,253,143,254,7,34,162,255,1,0,65,78,77,70,40,0,0,0,0,0,0,0,0,0,3,0,0,3,0,0,50,0,0,0,86,80,56,76,15,0,0,0,47,3,192,0,0,7,208,255,136,254,7,34,162,255,1,0,65,78,77,70,40,0,0,0,0,0,0,0,0,0,3,0,0,3,0,0,50,0,0,0,86,80,56,76,15,0,0,0,47,3,192,0,0,7,16,209,255,254,7,34,162,255,1,0];
++
++    const DELAY: Duration = Duration::from_millis(40);
++
++    /// A GIF of a square crossing it on what is behind, clear at its edge.
++    fn gif(count: u32, repeat: Option<Repeat>) -> Vec<u8> {
++        let mut bytes = Vec::new();
++        {
++            let mut encoder = GifEncoder::new(&mut bytes);
++            if let Some(repeat) = repeat {
++                encoder.set_repeat(repeat).unwrap();
++            }
++            for at in 0..count {
++                let picture =
++                    ImageBuffer::from_fn(20, 10, |x, y| match (x + y * 20) % count == at {
++                        true => Rgba([255, 255, 255, 255]),
++                        false if x == 0 => Rgba([0, 0, 0, 0]),
++                        false => Rgba([(at * 2) as u8, 40, 90, 255]),
++                    });
++                let delay = image::Delay::from_saturating_duration(DELAY);
++                encoder
++                    .encode_frame(Frame::from_parts(picture, 0, 0, delay))
++                    .unwrap();
++            }
++        }
++        bytes
++    }
++
++    /// Every frame, decoded at once, as GPUI draws them.
++    fn full(bytes: &[u8]) -> Vec<Vec<u8>> {
++        let frames = GifDecoder::new(Cursor::new(bytes)).unwrap().into_frames();
++        frames
++            .map(|frame| {
++                let mut pixels = frame.unwrap().into_buffer().into_raw();
++                pixels
++                    .chunks_exact_mut(4)
++                    .for_each(|pixel| pixel.swap(0, 2));
++                pixels
++            })
++            .collect()
++    }
++
++    struct Shows {
++        image: Arc<RenderImage>,
++        left: Pixels,
++    }
++
++    impl Render for Shows {
++        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
++            div()
++                .size_full()
++                .relative()
++                .child(img(self.image.clone()).absolute().top_0().left(self.left))
++        }
++    }
++
++    fn picture(bytes: &[u8], format: AnimatedFormat) -> Arc<AnimatedImage> {
++        AnimatedImage::new(bytes, format)
++            .unwrap()
++            .expect("it moves")
++    }
++
++    fn open(
++        animation: &Arc<AnimatedImage>,
++        left: f32,
++        cx: &mut TestAppContext,
++    ) -> (crate::WindowHandle<Shows>, Arc<RenderImage>) {
++        let image = Arc::new(RenderImage::animated(animation.clone()));
++        let shows = image.clone();
++        let window = cx.add_window(move |_, _| Shows {
++            image: shows,
++            left: px(left),
++        });
++        cx.run_until_parked();
++        (window, image)
++    }
++
++    fn after(time: Duration, cx: &mut TestAppContext) {
++        cx.executor().advance_clock(time);
++        cx.run_until_parked();
++    }
++
++    fn drawn(window: AnyWindowHandle, image: &RenderImage, cx: &mut TestAppContext) -> Vec<usize> {
++        let id = image.id;
++        cx.update_window(window, |_, window, _| {
++            (0..1000)
++                .filter(|frame| window.has_image_frame_atlas_entry(id, *frame))
++                .collect()
++        })
++        .unwrap()
++    }
++
++    /// A picture of a hundred frames holds two at most, and each it draws is what decoding them all gives, round after
++    /// round; the atlas holds the one drawn alone.
++    #[gpui::test]
++    fn each_frame_is_a_full_decode_s_with_few_held(cx: &mut TestAppContext) {
++        let bytes = gif(100, Some(Repeat::Infinite));
++        let full = full(&bytes);
++        assert_eq!(full.len(), 100);
++        let animation = picture(&bytes, AnimatedFormat::Gif);
++        let (window, image) = open(&animation, 0., cx);
++        for step in 0..230 {
++            let (shown, count) = animation.shown();
++            assert_eq!(count, step);
++            assert!(shown.buffer().as_raw() == &full[step % 100], "frame {step}");
++            assert!(animation.held().0 <= 2);
++            assert_eq!(drawn(window.into(), &image, cx), [step]);
++            after(DELAY, cx);
++        }
++    }
++
++    /// Its rounds are what it says: one more than a GIF's number, one where it has none, and then its last frame stays.
++    #[gpui::test]
++    fn it_plays_the_rounds_it_says(cx: &mut TestAppContext) {
++        let gif = |repeat| (gif(3, repeat), AnimatedFormat::Gif);
++        for ((bytes, format), rounds) in [
++            (gif(None), 1),
++            (gif(Some(Repeat::Finite(1))), 2),
++            (gif(Some(Repeat::Finite(3))), 4),
++            ((APNG.to_vec(), AnimatedFormat::Png), 2),
++            ((WEBP.to_vec(), AnimatedFormat::WebP), 2),
++        ] {
++            let animation = picture(&bytes, format);
++            assert_eq!(animation.rounds, Some(rounds), "{format:?}");
++            open(&animation, 0., cx);
++            for _ in 0..rounds * 3 + 5 {
++                after(Duration::from_millis(60), cx);
++            }
++            assert_eq!(animation.shown().1 as u32, rounds * 3 - 1, "{format:?}");
++            assert_eq!(animation.held(), (1, false));
++        }
++    }
++
++    #[gpui::test]
++    fn the_other_formats_frames_are_theirs(cx: &mut TestAppContext) {
++        for (bytes, format) in [(APNG, AnimatedFormat::Png), (WEBP, AnimatedFormat::WebP)] {
++            let animation = picture(bytes, format);
++            open(&animation, 0., cx);
++            for bgra in [
++                [0, 0, 255, 255],
++                [0, 255, 0, 255],
++                [255, 0, 0, 255],
++                [0, 0, 255, 255],
++            ] {
++                let (shown, _) = animation.shown();
++                assert_eq!(shown.buffer().as_raw()[..4], bgra, "{format:?}");
++                after(Duration::from_millis(50), cx);
++            }
++        }
++    }
++
++    /// Out of the window's sight nothing is decoded, and a moment later its decoder and the frame after are let go; back in
++    /// it, it goes on from the frame it stood at.
++    #[gpui::test]
++    fn out_of_sight_it_stands_still_and_holds_one_frame(cx: &mut TestAppContext) {
++        let bytes = gif(100, Some(Repeat::Infinite));
++        let full = full(&bytes);
++        let animation = picture(&bytes, AnimatedFormat::Gif);
++        let (window, image) = open(&animation, 0., cx);
++        for _ in 0..7 {
++            after(DELAY, cx);
++        }
++        assert_eq!(animation.shown().1, 7);
++        let put = |left: f32, cx: &mut TestAppContext| {
++            window
++                .update(cx, |shows, _, cx| {
++                    shows.left = px(left);
++                    cx.notify();
++                })
++                .unwrap();
++            cx.run_until_parked();
++        };
++        put(-5000., cx);
++        assert!(drawn(window.into(), &image, cx).is_empty());
++        (0..60).for_each(|_| after(DELAY, cx));
++        assert_eq!((animation.shown().1, animation.held()), (7, (1, false)));
++        put(0., cx);
++        assert_eq!(animation.shown().1, 7);
++        for count in 8..12 {
++            after(DELAY, cx);
++            let (shown, at) = animation.shown();
++            assert_eq!(at, count);
++            assert!(shown.buffer().as_raw() == &full[count]);
++        }
++    }
++
++    #[gpui::test]
++    fn in_a_hidden_window_it_stands_still_until_it_shows(cx: &mut TestAppContext) {
++        let animation = picture(&gif(100, Some(Repeat::Infinite)), AnimatedFormat::Gif);
++        let (window, _) = open(&animation, 0., cx);
++        after(DELAY, cx);
++        assert_eq!(animation.shown().1, 1);
++        cx.simulate_window_visibility_change(window.into(), WindowVisibility::Hidden);
++        (0..60).for_each(|_| after(DELAY, cx));
++        assert_eq!((animation.shown().1, animation.held()), (1, (1, false)));
++        cx.simulate_window_visibility_change(window.into(), WindowVisibility::Visible);
++        cx.run_until_parked();
++        after(DELAY, cx);
++        after(DELAY, cx);
++        assert!(animation.shown().1 >= 2);
++    }
++
++    #[gpui::test]
++    fn under_reduced_motion_it_stays_at_its_first(cx: &mut TestAppContext) {
++        cx.update(|cx| cx.set_reduce_motion(true));
++        let animation = picture(&gif(100, Some(Repeat::Infinite)), AnimatedFormat::Gif);
++        open(&animation, 0., cx);
++        (0..20).for_each(|_| after(DELAY, cx));
++        assert_eq!(animation.shown().1, 0);
++    }
++
++    /// One cut short plays what there is of it, one of a single frame is still, and a delay no one meant is 100 ms.
++    #[test]
++    fn what_can_t_be_read_and_what_doesn_t_move() {
++        let bytes = gif(30, Some(Repeat::Infinite));
++        let cut = picture(&bytes[..bytes.len() / 2], AnimatedFormat::Gif);
++        assert_eq!(cut.size(), size(DevicePixels(20), DevicePixels(10)));
++        assert!(
++            AnimatedImage::new(&gif(1, None), AnimatedFormat::Gif)
++                .unwrap()
++                .is_none()
++        );
++        assert!(AnimatedImage::new(b"GIF89a", AnimatedFormat::Gif).is_err());
++        let timed = |ms: u32| {
++            let still = ImageBuffer::from_pixel(1, 1, Rgba([0, 0, 0, 255]));
++            let delay = image::Delay::from_numer_denom_ms(ms, 1);
++            super::delay(&Frame::from_parts(still, 0, 0, delay)).as_millis()
++        };
++        assert_eq!((timed(0), timed(10), timed(20)), (100, 100, 20));
++    }
++}
+diff --git a/gpui/src/assets.rs b/gpui/src/assets.rs
+index 6d36300..049c3ae 100644
+--- a/gpui/src/assets.rs
++++ b/gpui/src/assets.rs
+@@ -1,4 +1,7 @@
+-use crate::{DevicePixels, Pixels, Result, SharedString, Size, size};
++use crate::{
++    App, Bounds, DevicePixels, Pixels, Point, Result, SharedString, Size, Window,
++    animated_image::AnimatedImage, decode_image, size,
++};
+ use smallvec::SmallVec;
+ 
+ use image::{Delay, Frame};
+@@ -6,7 +9,10 @@ use std::{
+     borrow::Cow,
+     fmt,
+     hash::Hash,
+-    sync::atomic::{AtomicUsize, Ordering::SeqCst},
++    sync::{
++        Arc,
++        atomic::{AtomicUsize, Ordering::SeqCst},
++    },
+ };
+ 
+ /// A source of assets for this app to use.
+@@ -46,6 +52,8 @@ pub struct RenderImage {
+     /// The scale factor of this image on render.
+     pub(crate) scale_factor: f32,
+     data: SmallVec<[Frame; 1]>,
++    /// What plays one that moves, whose frames aren't in `data`: they are decoded as they are shown.
++    animated: Option<Arc<AnimatedImage>>,
+ }
+ 
+ impl PartialEq for RenderImage {
+@@ -65,18 +73,62 @@ impl RenderImage {
+             id: ImageId(NEXT_ID.fetch_add(1, SeqCst)),
+             scale_factor: 1.0,
+             data: data.into(),
++            animated: None,
++        }
++    }
++
++    pub(crate) fn animated(image: Arc<AnimatedImage>) -> Self {
++        Self {
++            animated: Some(image),
++            ..Self::new(SmallVec::new())
+         }
+     }
+ 
+-    /// Convert this image into a byte slice.
+-    pub fn as_bytes(&self, frame_index: usize) -> Option<&[u8]> {
++    pub(crate) fn animation(&self) -> Option<&Arc<AnimatedImage>> {
++        self.animated.as_ref()
++    }
++
++    /// Reads a picture in pixels, of any format GPUI reads: one that moves decodes its frames as it shows them. Not for the
++    /// thread that draws.
++    pub fn read(bytes: &[u8]) -> Result<Self> {
++        decode_image(bytes, image::guess_format(bytes)?)
++    }
++
++    /// Has one that moves go on to the frame due now, as it is about to be painted in `bounds` with
++    /// [`Window::paint_image`], and its view drawn again for the next. Returns whether it is to be painted: one that moves
++    /// isn't where none of it is in sight, so it is neither decoded nor held for it.
++    pub fn play(&self, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) -> bool {
++        let Some(animated) = &self.animated else {
++            return true;
++        };
++        let viewport = Bounds::new(Point::default(), window.viewport_size());
++        let sight = window.content_mask().bounds.intersect(&viewport);
++        if bounds.intersect(&sight).is_empty() {
++            return false;
++        }
++        match cx.reduce_motion() {
++            true => animated.stay(),
++            false => animated.play(window, cx),
++        }
++        true
++    }
++
++    /// Convert this image into a byte slice. One that moves has the frame it stands at, whichever is asked for.
++    pub fn as_bytes(&self, frame_index: usize) -> Option<Cow<'_, [u8]>> {
++        if let Some(animated) = &self.animated {
++            let (shown, _) = animated.shown();
++            return Some(Cow::Owned(shown.buffer().as_raw().clone()));
++        }
+         self.data
+             .get(frame_index)
+-            .map(|frame| frame.buffer().as_raw().as_slice())
++            .map(|frame| Cow::Borrowed(frame.buffer().as_raw().as_slice()))
+     }
+ 
+     /// Get the size of this image, in pixels.
+     pub fn size(&self, frame_index: usize) -> Size<DevicePixels> {
++        if let Some(animated) = &self.animated {
++            return animated.size();
++        }
+         self.data
+             .get(frame_index)
+             .map(|frame| {
+@@ -94,15 +146,21 @@ impl RenderImage {
+ 
+     /// Get the delay of this frame from the previous
+     pub fn delay(&self, frame_index: usize) -> Delay {
++        if let Some(animated) = &self.animated {
++            return animated.shown().0.delay();
++        }
+         self.data
+             .get(frame_index)
+             .map(|frame| frame.delay())
+             .unwrap_or(Delay::from_numer_denom_ms(100, 1))
+     }
+ 
+-    /// Get the number of frames for this image.
++    /// Get the number of frames for this image: one, for one that moves, whose frames aren't kept.
+     pub fn frame_count(&self) -> usize {
+-        self.data.len()
++        match self.animated {
++            Some(_) => 1,
++            None => self.data.len(),
++        }
+     }
+ }
+ 
+@@ -110,7 +168,7 @@ impl fmt::Debug for RenderImage {
+     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+         f.debug_struct("ImageData")
+             .field("id", &self.id)
+-            .field("size", &self.data.first().map(|f| f.buffer().dimensions()))
++            .field("size", &self.size(0))
+             .finish()
+     }
+ }
+diff --git a/gpui/src/elements/img.rs b/gpui/src/elements/img.rs
+index aaa547c..de94dc4 100644
+--- a/gpui/src/elements/img.rs
++++ b/gpui/src/elements/img.rs
+@@ -1,9 +1,8 @@
+ use crate::{
+-    AnyElement, AnyImageCache, App, Asset, AssetLogger, Bounds, Element, ElementId,
+-    Entity, GlobalElementId, Hitbox, Image, ImageCache, InspectorElementId, InteractiveElement,
++    AnyElement, AnyImageCache, App, Asset, AssetLogger, Bounds, Element, ElementId, Entity,
++    GlobalElementId, Hitbox, Image, ImageCache, InspectorElementId, InteractiveElement,
+     Interactivity, LayoutId, Length, ObjectFit, Pixels, RenderImage, Resource, SharedString,
+-    SharedUri, StyleRefinement, Styled, Task, Window, decode_gif_image, decode_static_image,
+-    decode_webp_image,
++    SharedUri, StyleRefinement, Styled, Task, Window, decode_image,
+ };
+ use anyhow::{Result, anyhow};
+ 
+@@ -14,7 +13,7 @@ use http_client::{
+     AsyncBody, HttpClient, HttpRequestExt as _, RedirectPolicy, Request,
+     http::header::CONTENT_LENGTH,
+ };
+-use image::{ImageError, ImageFormat};
++use image::ImageError;
+ use std::{
+     fs,
+     io::{self, Read as _},
+@@ -365,7 +364,8 @@ impl Element for Img {
+                             // As CSS sizes a replaced element: with neither width nor height set, its
+                             // natural width, its height following through its ratio, so a `max-width`
+                             // narrows both; with one set, the other follows through the ratio.
+-                            if let (Length::Auto, Length::Auto) = (style.size.width, style.size.height)
++                            if let (Length::Auto, Length::Auto) =
++                                (style.size.width, style.size.height)
+                             {
+                                 style.size.width = Length::Definite(image_size.width.into());
+                             }
+@@ -483,6 +483,9 @@ impl Element for Img {
+                         .object_fit
+                         .get_bounds(bounds, data.size(layout_state.frame_index));
+                     let corner_radii = style.corner_radii_in(bounds.size, window.rem_size());
++                    if !data.play(bounds.intersect(&new_bounds), window, cx) {
++                        return;
++                    }
+                     window
+                         .paint_image(
+                             bounds,
+@@ -631,13 +634,7 @@ impl Asset for ImageAssetLoader {
+             };
+ 
+             if let Ok(format) = image::guess_format(&bytes) {
+-                let data = match format {
+-                    ImageFormat::Gif => decode_gif_image(&bytes)?,
+-                    ImageFormat::WebP => decode_webp_image(&bytes)?,
+-                    _ => decode_static_image(&bytes, format)?,
+-                };
+-
+-                Ok(Arc::new(RenderImage::new(data)))
++                Ok(Arc::new(decode_image(&bytes, format)?))
+             } else {
+                 svg_renderer
+                     .render_single_frame(&bytes, 1.0)
+diff --git a/gpui/src/gpui.rs b/gpui/src/gpui.rs
+index e3d2c46..c48cd52 100644
+--- a/gpui/src/gpui.rs
++++ b/gpui/src/gpui.rs
+@@ -26,6 +26,7 @@ pub mod profiler;
+ 
+ #[macro_use]
+ mod action;
++mod animated_image;
+ mod app;
+ mod arena;
+ mod asset_cache;
+diff --git a/gpui/src/platform.rs b/gpui/src/platform.rs
+index 0bd4451..314658b 100644
+--- a/gpui/src/platform.rs
++++ b/gpui/src/platform.rs
+@@ -36,6 +36,7 @@ pub(crate) type PlatformScreenCaptureFrame = ();
+ pub(crate) type PlatformScreenCaptureFrame =
+     objc2_core_foundation::CFRetained<objc2_core_video::CVImageBuffer>;
+ 
++use crate::animated_image::{AnimatedFormat, AnimatedImage};
+ use crate::{
+     Action, AnyWindowHandle, App, AsyncWindowContext, BackgroundExecutor, Bounds, Corners,
+     DEFAULT_WINDOW_SIZE, DevicePixels, DispatchEventResult, Edges, ExternalDragPayload, Font,
+@@ -53,10 +54,14 @@ use futures::channel::oneshot;
+ use gpui_scheduler::Instant;
+ pub use gpui_scheduler::RunnableMeta;
+ use gpui_util::collections::FxHashMap;
+-#[cfg(any(test, feature = "test-support", feature = "bench-support", target_os = "macos"))]
++#[cfg(any(
++    test,
++    feature = "test-support",
++    feature = "bench-support",
++    target_os = "macos"
++))]
+ use image::RgbaImage;
+-use image::codecs::{gif::GifDecoder, webp::WebPDecoder};
+-use image::{DynamicImage, Frame, Rgba};
++use image::{DynamicImage, Frame};
+ use raw_window_handle::{HasDisplayHandle, HasWindowHandle};
+ use schemars::JsonSchema;
+ use seahash::SeaHasher;
+@@ -3636,48 +3641,23 @@ pub(crate) fn decode_static_image_from_decoder(
+     Ok(SmallVec::from_elem(Frame::new(data), 1))
+ }
+ 
+-fn decode_animated_frames<'a>(
+-    decoder: impl image::AnimationDecoder<'a>,
+-    format_name: &str,
+-) -> Result<SmallVec<[Frame; 1]>> {
+-    let mut frames = SmallVec::new();
+-
+-    for frame in decoder.into_frames() {
+-        match frame {
+-            Ok(mut frame) => {
+-                // Convert from RGBA to BGRA.
+-                for pixel in frame.buffer_mut().chunks_exact_mut(4) {
+-                    pixel.swap(0, 2);
+-                }
+-                frames.push(frame);
+-            }
+-            Err(err) => {
+-                log::debug!("Skipping {format_name} frame due to decode error: {err}");
+-            }
++/// The picture of these bytes: one that moves decodes its frames as it shows them.
++pub(crate) fn decode_image(bytes: &[u8], format: image::ImageFormat) -> Result<RenderImage> {
++    let animated = match format {
++        image::ImageFormat::Gif => Some(AnimatedFormat::Gif),
++        image::ImageFormat::WebP => Some(AnimatedFormat::WebP),
++        image::ImageFormat::Png => Some(AnimatedFormat::Png),
++        _ => None,
++    };
++    if let Some(animated) = animated {
++        match AnimatedImage::new(bytes, animated) {
++            Ok(Some(image)) => return Ok(RenderImage::animated(image)),
++            Ok(None) => {}
++            // Its first picture may be read where its animation can't.
++            Err(error) => log::debug!("an image that can't be animated: {error}"),
+         }
+     }
+-
+-    if frames.is_empty() {
+-        anyhow::bail!("{format_name} could not be decoded: all frames failed");
+-    }
+-
+-    Ok(frames)
+-}
+-
+-pub(crate) fn decode_gif_image(bytes: &[u8]) -> Result<SmallVec<[Frame; 1]>> {
+-    let decoder = GifDecoder::new(Cursor::new(bytes))?;
+-    decode_animated_frames(decoder, "GIF")
+-}
+-
+-pub(crate) fn decode_webp_image(bytes: &[u8]) -> Result<SmallVec<[Frame; 1]>> {
+-    let mut decoder = WebPDecoder::new(Cursor::new(bytes))?;
+-
+-    if decoder.has_animation() {
+-        let _ = decoder.set_background_color(Rgba([0, 0, 0, 0]));
+-        decode_animated_frames(decoder, "WebP")
+-    } else {
+-        decode_static_image_from_decoder(decoder)
+-    }
++    decode_static_image(bytes, format).map(RenderImage::new)
+ }
+ 
+ #[derive(Default)]
+@@ -3769,23 +3749,23 @@ impl Image {
+ 
+     /// Convert the clipboard image to an `ImageData` object.
+     pub fn to_image_data(&self, svg_renderer: SvgRenderer) -> Result<Arc<RenderImage>> {
+-        let frames = match self.format {
+-            ImageFormat::Gif => decode_gif_image(&self.bytes)?,
+-            ImageFormat::Png => decode_static_image(&self.bytes, image::ImageFormat::Png)?,
+-            ImageFormat::Jpeg => decode_static_image(&self.bytes, image::ImageFormat::Jpeg)?,
+-            ImageFormat::Webp => decode_webp_image(&self.bytes)?,
+-            ImageFormat::Bmp => decode_static_image(&self.bytes, image::ImageFormat::Bmp)?,
+-            ImageFormat::Tiff => decode_static_image(&self.bytes, image::ImageFormat::Tiff)?,
+-            ImageFormat::Ico => decode_static_image(&self.bytes, image::ImageFormat::Ico)?,
++        let format = match self.format {
++            ImageFormat::Gif => image::ImageFormat::Gif,
++            ImageFormat::Png => image::ImageFormat::Png,
++            ImageFormat::Jpeg => image::ImageFormat::Jpeg,
++            ImageFormat::Webp => image::ImageFormat::WebP,
++            ImageFormat::Bmp => image::ImageFormat::Bmp,
++            ImageFormat::Tiff => image::ImageFormat::Tiff,
++            ImageFormat::Ico => image::ImageFormat::Ico,
++            ImageFormat::Pnm => image::ImageFormat::Pnm,
+             ImageFormat::Svg => {
+                 return svg_renderer
+                     .render_single_frame(&self.bytes, 1.0)
+                     .map_err(Into::into);
+             }
+-            ImageFormat::Pnm => decode_static_image(&self.bytes, image::ImageFormat::Pnm)?,
+         };
+ 
+-        Ok(Arc::new(RenderImage::new(frames)))
++        decode_image(&self.bytes, format).map(Arc::new)
+     }
+ 
+     /// Get the format of the clipboard image
+@@ -3902,7 +3882,7 @@ mod image_tests {
+     }
+ 
+     #[test]
+-    fn test_animated_webp_image_to_image_data_decodes_frames() {
++    fn test_animated_webp_image_to_image_data_plays_its_frames() {
+         // 1x1 2-frame animated WebP (frame 0: red, frame 1: blue, 100ms delay each).
+         const ANIMATED_WEBP: &[u8] = &[
+             82, 73, 70, 70, 192, 0, 0, 0, 87, 69, 66, 80, 86, 80, 56, 88, 10, 0, 0, 0, 2, 0, 0, 0,
+@@ -3919,16 +3899,14 @@ mod image_tests {
+         let image = Image::from_bytes(ImageFormat::Webp, ANIMATED_WEBP.to_vec());
+         let render_image = image.to_image_data(SvgRenderer::new(Arc::new(()))).unwrap();
+ 
+-        assert_eq!(render_image.frame_count(), 2);
++        // Its frames are decoded as they are shown, not all kept.
++        assert!(render_image.animation().is_some());
++        assert_eq!(render_image.frame_count(), 1);
+         assert_eq!(render_image.size(0), size(1.into(), 1.into()));
+         assert_eq!(
+             Duration::from(render_image.delay(0)),
+             Duration::from_millis(100)
+         );
+-        assert_eq!(
+-            Duration::from(render_image.delay(1)),
+-            Duration::from_millis(100)
+-        );
+     }
+ }
+ 
+diff --git a/gpui/src/window.rs b/gpui/src/window.rs
+index e6f9e22..8eaf749 100644
+--- a/gpui/src/window.rs
++++ b/gpui/src/window.rs
+@@ -1308,8 +1308,8 @@ impl WindowImageAtlasCache {
+             .entry(data.id)
+             .or_insert_with(|| Arc::downgrade(data));
+         let frame_count = data.frame_count();
+-        let evict_when_inactive =
+-            frame_count > 1 && bytes.saturating_mul(frame_count) > self.max_inactive_bytes;
++        let evict_when_inactive = data.animation().is_some()
++            || frame_count > 1 && bytes.saturating_mul(frame_count) > self.max_inactive_bytes;
+         self.resident_tiles.insert(
+             params,
+             ResidentImageTile {
+@@ -1328,11 +1328,18 @@ impl WindowImageAtlasCache {
+         rendered_painted: &[RenderImageParams],
+         next_painted: &[RenderImageParams],
+     ) {
+-        for frame_index in 0..data.frame_count() {
+-            let params = RenderImageParams {
++        let mut frames: Vec<RenderImageParams> = (0..data.frame_count())
++            .map(|frame_index| RenderImageParams {
+                 image_id: data.id,
+                 frame_index,
+-            };
++            })
++            .collect();
++        // One that moves is drawn in the tile of whichever frame it stands at.
++        if data.animation().is_some() {
++            let tiles = self.resident_tiles.keys();
++            frames.extend(tiles.filter(|tile| tile.image_id == data.id));
++        }
++        for params in frames {
+             if rendered_painted.contains(&params) || next_painted.contains(&params) {
+                 if let Some(tile) = self.resident_tiles.get_mut(&params) {
+                     tile.evict_when_inactive = true;
+@@ -6773,6 +6780,9 @@ impl Window {
+             return Ok(());
+         }
+ 
++        // One that moves is drawn as it stands, in a tile that goes once the next frame's takes its place.
++        let shown = data.animation().map(|animation| animation.shown());
++        let frame_index = shown.as_ref().map_or(frame_index, |(_, count)| *count);
+         let params = RenderImageParams {
+             image_id: data.id,
+             frame_index,
+@@ -6787,10 +6797,12 @@ impl Window {
+             .get_or_insert_with(AtlasKey::from(params), &mut || {
+                 Ok(Some((
+                     frame_size,
+-                    Cow::Borrowed(
+-                        data.as_bytes(frame_index)
++                    match &shown {
++                        Some((frame, _)) => Cow::Borrowed(frame.buffer().as_raw().as_slice()),
++                        None => data
++                            .as_bytes(frame_index)
+                             .expect("It's the caller's job to pass a valid frame index"),
+-                    ),
++                    },
+                 )))
+             })?
+             .expect("Callback above only returns Some");

@@ -7,10 +7,12 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 
 import { docx, ipynb, pdf, pptx, svg, wav, xlsx } from '@althar/documents/testing'
-import { expect, test } from '@playwright/test'
+import { test } from '@playwright/test'
 
 import { author, repository } from '../tests/repository'
-import { launch, openFirstProject, say, sizeWindow, startTask, still, toConversation } from './support'
+import { expect } from './driver/driver'
+import { launchWithFiles } from './driver/files'
+import { openFirstProject, say, startTask, toConversation } from './driver/flows'
 
 /*
  * Files opened in the window's viewer, in the real app, with the engines that read them in their workers: a PDF, a Word
@@ -41,10 +43,11 @@ test('shows PDF, Office, notebook, picture and sound files wherever they open, a
   git(repo, 'add', '.')
   git(repo, 'commit', '-qm', 'Add a form and a logo')
   const { asked, server, url } = await listening()
-  const { electronApp, page } = await launch(home)
+  const { app, files } = await launchWithFiles(home)
+  const { window: page } = app
   try {
-    await openFirstProject(electronApp, page, repo)
-    await sizeWindow(electronApp, page, 1440, 900)
+    await openFirstProject(app, repo)
+    await page.setSize(1440, 900)
     await startTask(page, 'Write up the refunds')
     await expect(page.getByText('Ready', { exact: true })).toBeVisible()
     await page.getByRole('button', { name: /Open task/ }).click()
@@ -80,38 +83,48 @@ test('shows PDF, Office, notebook, picture and sound files wherever they open, a
     for (const [name, bytes] of Object.entries(made)) writeFileSync(join(path, name), bytes)
 
     const panel = (name: string) => page.getByRole('complementary', { name })
-    const view = async (name: string) => {
+    const open = async (name: string) => {
       const card = page.getByRole('article', { name, exact: true })
-      await card.getByRole('button', { name: 'View' }).click()
+      // Nine files' cards are more than the thread shows at once: scrolled to, down from its start.
+      const shows = card.getByRole('button', { name: 'View' })
+      for (let at = 0; at <= 6_000 && !(await shows.isVisible()); at += 300) {
+        await page.scrollTo(at)
+        await page.still()
+      }
+      await shows.click()
       await expect(panel(name)).toBeVisible()
       return panel(name)
     }
+    const view = async (name: string) => files.shownIn(await open(name))
     await say(page, `points at ${Object.keys(made).join('; ')}`)
+    await expect(page.getByRole('article', { name: 'broken.docx', exact: true })).toBeVisible()
 
     // A PDF: its picture and its words over it, found, followed and gone through.
     const report = await view('report.pdf')
     await expect(report.locator('canvas').first()).toBeVisible()
     await expect(report.getByText('Refund report')).toBeAttached()
     await report.getByRole('button', { name: 'Find', exact: true }).click()
-    await report.getByRole('textbox', { name: 'Find in this file' }).fill('refund')
+    const find = report.getByRole('textbox', { name: 'Find in this file' })
+    await find.fill('refund')
     await expect(report.getByText('1 of 2', { exact: true })).toBeVisible()
-    await page.keyboard.press('Enter')
+    await find.press('Enter')
     await expect(report.getByText('2 of 2', { exact: true })).toBeVisible()
-    await page.keyboard.press('Escape')
-    await report.getByRole('textbox', { name: 'Page' }).fill('1')
-    await page.keyboard.press('Enter')
-    await expect(report.getByRole('textbox', { name: 'Page' })).toHaveValue('1')
+    await find.press('Escape')
+    const at = report.getByRole('textbox', { name: 'Page' })
+    await at.fill('1')
+    await at.press('Enter')
+    await expect(at).toHaveValue('1')
     await report.locator('a[data-area]').first().click()
     await expect(report.getByRole('textbox', { name: 'Page' })).toHaveValue('2')
-    await still(page)
+    await page.still()
     await page.screenshot({ path: 'test-results/viewer-pdf.png' })
 
     const locked = await view('locked.pdf')
     await locked.getByLabel('Password').fill('open')
-    await page.keyboard.press('Enter')
+    await locked.getByLabel('Password').press('Enter')
     await expect(locked.getByText('That isn’t its password.')).toBeVisible()
     await locked.getByLabel('Password').fill('sesame')
-    await page.keyboard.press('Enter')
+    await locked.getByLabel('Password').press('Enter')
     await expect(locked.getByText('Only for Ada')).toBeAttached()
 
     const letter = await view('letter.docx')
@@ -133,7 +146,8 @@ test('shows PDF, Office, notebook, picture and sound files wherever they open, a
     await expect(notebook.getByRole('heading', { name: 'Refunds by day' })).toBeVisible()
     await expect(notebook.getByRole('cell', { name: 'Umbrella' })).toBeVisible()
 
-    const drawing = await view('outside.svg')
+    // A picture is drawn by the window itself.
+    const drawing = await open('outside.svg')
     await expect(drawing.getByRole('img', { name: 'outside.svg' })).toBeVisible()
     await expect(drawing.getByText('200 × 100')).toBeVisible()
 
@@ -148,24 +162,24 @@ test('shows PDF, Office, notebook, picture and sound files wherever they open, a
 
     // Published as an artifact, it opens beside the conversation in the same viewer.
     await say(page, 'Publish the form. [lead:canvas-file form.pdf]')
-    await expect(page.getByRole('complementary').locator('canvas').first()).toBeVisible()
-    await expect(page.getByRole('complementary').getByText('The old form')).toBeAttached()
+    const published = await files.shownIn(page.getByRole('complementary').last(), 'form.pdf')
+    await expect(published.locator('canvas').first()).toBeVisible()
+    await expect(published.getByText('The old form')).toBeAttached()
 
     // Sent with a message, it opens from its chip.
-    const form = page.locator('form').filter({ has: page.getByRole('textbox', { name: /^(Tell .* something|Add to the queue)/ }) })
     const brief = join(home, 'brief.pdf')
     writeFileSync(brief, pdf([{ lines: ['The brief'] }]))
     const mark = join(home, 'mark.svg')
     writeFileSync(mark, svg('#2f7d4f'))
-    await form.locator('input[type="file"]').setInputFiles([brief, mark])
+    await page.getByRole('textbox', { name: /^(Tell .* something|Add to the queue)/ }).dropFiles([brief, mark])
     await expect(page.getByRole('list', { name: '2 attachments to send' })).toBeVisible()
     await say(page, 'What does this say?')
     await page.getByRole('button', { name: 'Open brief.pdf' }).click()
-    await expect(panel('brief.pdf').getByText('The brief')).toBeAttached()
-    // Its address says what it is, or the browser wouldn't draw it.
+    await expect((await files.shownIn(panel('brief.pdf'))).getByText('The brief')).toBeAttached()
+    // It says its size once it is drawn: its address says what it is, or it wouldn't be.
     await page.getByRole('button', { name: 'Open mark.svg' }).click()
-    const drawn = panel('mark.svg').getByRole('img', { name: 'mark.svg' })
-    await expect.poll(() => drawn.evaluate((one: HTMLImageElement) => one.naturalWidth)).toBeGreaterThan(0)
+    await expect(panel('mark.svg').getByRole('img', { name: 'mark.svg' })).toBeVisible()
+    await expect(panel('mark.svg').getByText(/^\d+ × \d+$/)).toBeVisible()
 
     // Changed by the task, it shows as it was before and as it is after.
     writeFileSync(join(path, 'form.pdf'), pdf([{ lines: ['The new form'] }]))
@@ -178,22 +192,21 @@ test('shows PDF, Office, notebook, picture and sound files wherever they open, a
     await expect
       .poll(async () => {
         await page.keyboard.press('ControlOrMeta+d')
-        await still(page)
+        await page.still()
         return changes.isVisible()
       })
       .toBe(true)
     await changes.getByRole('button', { name: /form\.pdf/ }).click()
-    await expect(changes.getByText('The new form')).toBeAttached()
+    // Found again as it changes: each version of it may be drawn afresh.
+    const says = async (words: string) => (await files.shownIn(changes, 'form.pdf')).getByText(words).count()
+    await expect.poll(() => says('The new form')).toBeGreaterThan(0)
     await changes.getByRole('radio', { name: 'Before' }).click()
-    await expect(changes.getByText('The old form')).toBeAttached()
-    await changes.getByRole('button', { name: /logo\.svg/ }).click()
-    await expect(changes.getByRole('img', { name: 'logo.svg' })).toBeVisible()
-    await still(page)
-    await page.screenshot({ path: 'test-results/viewer-changes.png' })
-
+    await expect.poll(() => says('The old form')).toBeGreaterThan(0)
     // What reads them couldn't reach a server if it tried: the page's policy holds in a worker it starts.
-    const tried = await page.evaluate(
-      (to) =>
+    const tried = await (
+      await files.shownIn(changes, 'form.pdf')
+    ).evaluate(
+      (_, to) =>
         new Promise((resolve) => {
           const script = `fetch(${JSON.stringify(to)}, { mode: 'no-cors' }).then(() => postMessage('reached'), () => postMessage('refused'))`
           const worker = new Worker(URL.createObjectURL(new Blob([script], { type: 'text/javascript' })))
@@ -202,9 +215,16 @@ test('shows PDF, Office, notebook, picture and sound files wherever they open, a
       `${url}/worker`,
     )
     expect(tried).toBe('refused')
+
+    await changes.getByRole('button', { name: /logo\.svg/ }).click()
+    await expect(changes.getByRole('img', { name: 'logo.svg' })).toBeVisible()
+    await page.still()
+    await page.screenshot({ path: 'test-results/viewer-changes.png' })
+
     expect(asked).toEqual([])
   } finally {
-    await electronApp.close()
+    await files.close()
+    await app.close()
     server.close()
   }
 })

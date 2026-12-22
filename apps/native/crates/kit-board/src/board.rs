@@ -138,7 +138,12 @@ fn chose(folds: &BoardFolds, lane: BoardLane, collapse: bool) -> BoardFolds {
 struct Folding {
     rails: Vec<BoardLane>,
     fold: Fold,
+    /// What a lane tells as the pointer goes into it, where the caller asks.
+    point: Option<Point>,
 }
+
+/// What hears the lane the pointer is in: none once it is out of the board.
+type Point = Rc<dyn Fn(Option<BoardLane>, &mut Window, &mut App)>;
 
 /// What folds a lane, or opens it.
 type Fold = Rc<dyn Fn(BoardLane, bool, &mut Window, &mut App)>;
@@ -150,6 +155,8 @@ struct Kept {
     width: f32,
     rails: Option<Vec<BoardLane>>,
     ease: Option<ColumnsEase>,
+    /// The lane last said to have the pointer, so each crossing is said once.
+    pointed: Option<BoardLane>,
 }
 
 /// The columns on their way from what they were to what the rails make them (`transition: grid-template-columns
@@ -217,6 +224,7 @@ pub struct Board {
     default_folds: BoardFolds,
     on_folds_change: Option<OnFolds>,
     narrowest: f32,
+    on_pointer_lane: Option<Point>,
 }
 
 impl Board {
@@ -236,6 +244,7 @@ impl Board {
             default_folds: BoardFolds::default(),
             on_folds_change: None,
             narrowest: NARROWEST,
+            on_pointer_lane: None,
         }
     }
 
@@ -258,6 +267,15 @@ impl Board {
         self
     }
 
+    /// Each time the pointer goes into a lane, or out of the board (none).
+    pub fn on_pointer_lane(
+        mut self,
+        on: impl Fn(Option<BoardLane>, &mut Window, &mut App) + 'static,
+    ) -> Board {
+        self.on_pointer_lane = Some(Rc::new(on));
+        self
+    }
+
     /// A lane's narrowest, as its container's `--lane-min` sets it.
     pub fn narrowest(mut self, narrowest: f32) -> Board {
         self.narrowest = narrowest;
@@ -273,6 +291,7 @@ impl RenderOnce for Board {
             width: 0.,
             rails: None,
             ease: None,
+            pointed: None,
         });
         let (folds, width) = {
             let kept = kept.read(cx);
@@ -330,7 +349,19 @@ impl RenderOnce for Board {
                 .collect(),
         }
         .join(" ");
-        let folding = Rc::new(Folding { rails, fold });
+        let point: Option<Point> = self.on_pointer_lane.map(|on| {
+            let kept = kept.clone();
+            Rc::new(
+                move |lane: Option<BoardLane>, window: &mut Window, cx: &mut App| {
+                    if kept.read(cx).pointed != lane {
+                        kept.update(cx, |kept, _| kept.pointed = lane);
+                        on(lane, window, cx);
+                    }
+                },
+            ) as Point
+        });
+        let out = point.clone();
+        let folding = Rc::new(Folding { rails, fold, point });
         // Its width, measured as it is drawn: a new one draws it again where it changes its rails.
         let measure = {
             let kept = kept.clone();
@@ -356,7 +387,14 @@ impl RenderOnce for Board {
             .on(div()
                 .id(self.id.clone())
                 .role(Role::Region)
-                .aria_label(self.label))
+                .aria_label(self.label)
+                .when_some(out, |host, out| {
+                    host.on_hover(move |inside, window, cx| {
+                        if !inside {
+                            out(None, window, cx)
+                        }
+                    })
+                }))
             .observed()
             .children(self.children.into_iter().map(|child| {
                 El::new()
@@ -546,6 +584,7 @@ impl RenderOnce for BoardColumn {
                 .observed()
                 .text(name.clone())
         };
+        let point = folding.as_ref().and_then(|folding| folding.point.clone());
         let section = |classes: &'static str| {
             el(&BOARD, "column")
                 .maybe_class(&BOARD, lane_class(lane))
@@ -556,7 +595,10 @@ impl RenderOnce for BoardColumn {
                     .id(id.clone())
                     .role(Role::Region)
                     .aria_label(name.clone())
-                    .track_focus(&within))
+                    .track_focus(&within)
+                    .when_some(point.clone(), |host, point| {
+                        host.on_mouse_move(move |_, window, cx| point(Some(lane), window, cx))
+                    }))
                 .observed()
         };
         let count_class = if count == 0 { "count none" } else { "count" };

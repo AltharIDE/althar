@@ -18,8 +18,7 @@ use althar_kit::primitives::{IconButton, IconButtonSize, LinkButton, Problem};
 use althar_kit::text::Selection;
 use althar_kit_composer::behind::{Behind, BehindProps};
 use althar_kit_composer::composer::{Composer, ComposerHandlers, ComposerProps};
-use althar_kit_reads::shell::CanvasRef;
-use althar_kit_reads::shell::ThreadShellProvider;
+use althar_kit_reads::shell::{CanvasRef, ThreadShellProvider};
 use althar_kit_thread::asides::{Aside as KitAside, AsideMoves as KitMoves, AsidePill};
 use althar_kit_thread::clear_chat::{ClearChatDialog, ClearKind as KitClear, ClearedLine};
 use althar_kit_thread::not_brought_in::{Missed, NotBroughtIn, Tried};
@@ -91,11 +90,12 @@ use crate::shared::models::context_meter::{Compacting, Used, context_meter};
 use crate::shared::models::view::{OnChoice, model_choice};
 use crate::shared::tasks::running::{pill_of, run_id_of};
 use crate::shared::thread::artifact_view::newest_in_blocks;
-use crate::shared::thread::blocks::Block;
+use crate::shared::thread::blocks::{Block, held_by_failed};
 use crate::shared::thread::host_view::ThreadHost;
 use crate::shared::thread::view::{
     Answering, DrawAutomation, Draws, PartReads, ThreadAct, althar_mark, earlier_turns, ending_of,
 };
+use crate::shared::thread::r#virtual::{said_in, stop_in};
 use crate::shared::thread::workbench_view::{Benches, OverBoard};
 use crate::shared::ticks::Ticks;
 use crate::shared::window::preferences::{PreferenceStore, PreferencesModel};
@@ -797,8 +797,15 @@ impl TalkScreen {
     }
 
     /// Closes what is open beside the conversation: whether anything was.
-    pub fn close_opened(&self) -> bool {
-        self.opened.close()
+    pub fn close_opened(&mut self, cx: &mut Context<TalkScreen>) -> bool {
+        if self.opened.close() {
+            return true;
+        }
+        let was = self.canvas.is_some();
+        if was {
+            self.set_beside(None, cx);
+        }
+        was
     }
 
     pub fn beside(&self) -> Option<&AnyView> {
@@ -1137,7 +1144,7 @@ impl TalkScreen {
                 editor: false,
                 reads: self.parts.clone(),
                 previews: self.model.composing().previews.clone(),
-                pushing: false,
+                pushing: HashSet::new(),
                 opens_comments: false,
                 found: self.found.clone(),
                 here: None,
@@ -1154,13 +1161,15 @@ impl TalkScreen {
             key: "opening".into(),
             ..KitBlock::default()
         }];
-        keys.extend(made.blocks.iter().map(|block| KitBlock {
-            key: block.id().to_owned().into(),
-            stop: match block {
-                Block::You(you) => Some((you.text.clone().into(), SharedString::default())),
-                _ => None,
-            },
-            items: vec![block.id().to_owned().into()],
+        keys.extend((made.blocks.iter().enumerate()).map(|(at, block)| {
+            KitBlock {
+                key: block.id().to_owned().into(),
+                stop: stop_in(block, || {
+                    made.blocks.get(at + 1).map(said_in).unwrap_or_default()
+                })
+                .map(|stop| (stop.prompt.into(), stop.reply.into())),
+                items: vec![block.id().to_owned().into()],
+            }
         }));
         keys.push(KitBlock {
             key: "closing".into(),
@@ -1251,6 +1260,10 @@ impl Render for TalkScreen {
             .blocks
             .iter()
             .rposition(|block| matches!(block, Block::Turn(_) | Block::Waiting(_)));
+        let held = match head.retryable {
+            Some(true) => held_by_failed(&made.blocks),
+            _ => 0..0,
+        };
         let (me, drawn) = (cx.entity().downgrade(), made.clone());
         let roomed = placed.shown.is_empty();
         let unsent = self.unsent.clone();
@@ -1270,9 +1283,13 @@ impl Render for TalkScreen {
                 return opening;
             }
             match drawn.blocks.get(at - 1) {
-                Some(block) => drawn
-                    .draws
-                    .block(block, Some(at - 1) == last, false, window, cx),
+                Some(block) => drawn.draws.block(
+                    block,
+                    Some(at - 1) == last,
+                    held.contains(&(at - 1)),
+                    window,
+                    cx,
+                ),
                 None => {
                     let mut closing: Vec<Held> = unsent_bring_in(&unsent).into_iter().collect();
                     closing
@@ -1661,7 +1678,7 @@ impl TalkComposer {
         commands_of(vec![
             Some(aside_command_of(asides)),
             // A goal is said to it, for a task, where its home takes goals: one of an older release takes none.
-            (self.model.workspace().calls().can_call("SetThreadGoal")).then(|| {
+            (self.model.workspace().calls().sets_goals()).then(|| {
                 let (me, later) = (me.clone(), cx.to_async());
                 coordinator_goal_of(Rc::new(move |body: &str| {
                     let (me, body) = (me.clone(), body.to_owned());

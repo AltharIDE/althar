@@ -23,7 +23,7 @@ use crate::features::workspaces::menu_view::{Placed, Then, workspaces_menu};
 use crate::navigation::tabs::{self, TabPlace, beside, by_number};
 use crate::navigation::{At, Place, key_of};
 use crate::shared::thread::kit as thread_kit;
-use crate::views::{Bar, Going};
+use crate::views::{Bar, Going, NewStart};
 
 /// The settings' tab, as a stop between the home's and the projects'.
 const SETTINGS_STOP: &str = "settings";
@@ -82,6 +82,11 @@ impl WindowView {
         self.on_bar(Bar::NewProject(Vec::new()), cx);
     }
 
+    /// New project with a folder of its workspace's computer in it, by its path.
+    pub fn new_project_with(&mut self, path: String, cx: &mut Context<WindowView>) {
+        self.on_bar(Bar::NewFrom(NewStart::Folder(path)), cx);
+    }
+
     pub(super) fn on_bar(&mut self, bar: Bar, cx: &mut Context<WindowView>) {
         match bar {
             Bar::Select(Some(id)) if self.made_as(&id, cx) => {
@@ -97,6 +102,13 @@ impl WindowView {
                 self.go(Place::on(on.clone(), At::New), cx);
                 if let Some(new) = (self.new_projects.get(&on)).filter(|_| !folders.is_empty()) {
                     new.read(cx).drop_in(&folders);
+                }
+            }
+            Bar::NewFrom(from) => {
+                self.on_bar(Bar::NewProject(Vec::new()), cx);
+                let on = &self.navigator.asked().workspace;
+                if let Some(new) = self.new_projects.get(on) {
+                    new.read(cx).begin_from(&from);
                 }
             }
             Bar::CloseNew => self.close_new(cx),
@@ -321,7 +333,7 @@ impl WindowView {
         }
     }
 
-    pub(super) fn tabs(&self, window: &Window, cx: &App) -> impl IntoElement + use<> {
+    pub(super) fn tabs(&self, window: &mut Window, cx: &mut App) -> impl IntoElement + use<> {
         let asked = self.navigator.asked();
         let workspace = asked.workspace.clone();
         let projects = self.projects_of(&workspace, cx).unwrap_or_default();
@@ -442,7 +454,7 @@ impl WindowView {
             .on_select_althar(says(Going::Bar(Bar::Althar)))
             .on_close_althar(says(Going::Bar(Bar::CloseAlthar)))
             .when_some(
-                self.workspaces_placed(&workspace, cx),
+                self.workspaces_placed(&workspace, window, cx),
                 |bar, menu| match menu.leads {
                     true => bar.start(menu.drawn),
                     // Its place before the tabs stays, empty, with the bar's gap after it, as Electron's bar has it.
@@ -458,10 +470,10 @@ impl WindowView {
 
     /// The bar over the first screen, which is all page (`BareBar`), and over a workspace elsewhere as it opens: it drags the window, and has its buttons and the
     /// workspaces' menu.
-    pub(super) fn bar_over_start(&self, window: &Window, cx: &App) -> Div {
+    pub(super) fn bar_over_start(&self, window: &mut Window, cx: &mut App) -> Div {
         let (props, does) = self.chrome.bar_of(window);
         let bar = TitleBar::new("window-bar", props).window(does);
-        let bar = match self.workspaces_placed(&self.navigator.asked().workspace, cx) {
+        let bar = match self.workspaces_placed(&self.navigator.asked().workspace, window, cx) {
             Some(menu) if menu.leads => bar.child(menu.drawn),
             Some(menu) => bar.end(menu.drawn),
             None => bar,
@@ -475,7 +487,12 @@ impl WindowView {
     }
 
     /// The workspaces' menu for the workspace the bar is on, where the app gives one, and which end of the bar it is at.
-    fn workspaces_placed(&self, workspace: &str, cx: &App) -> Option<Placed> {
+    fn workspaces_placed(
+        &self,
+        workspace: &str,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<Placed> {
         let mut menu = self.workspaces_menu.as_ref()?(workspace, cx)?;
         let goes = self.goes.clone();
         // A phone pairs only where the workspace takes that from this window.
@@ -503,6 +520,8 @@ impl WindowView {
             menu,
             self.workspaces_open,
             Rc::new(move |open, _, cx| goes.tell(Going::Workspaces(open), cx)),
+            window,
+            cx,
         ))
     }
 }

@@ -104,6 +104,9 @@ pub enum ToHelper {
         /// The tunnels to runs on workers its requests may go to, as [`ToHelper::Ways`] says them after.
         #[serde(default)]
         ways: Vec<Way>,
+        /// For a canvas, the port of the one way out its pages have (`gate`).
+        #[serde(default)]
+        gate: Option<u16>,
     },
     /// A new size; where the frames outgrow their mapping, the window made a larger one at `frames`.
     Resize {
@@ -422,6 +425,7 @@ mod tests {
             listening: vec![4000],
             allowed: vec![],
             ways: vec![],
+            gate: None,
         };
         let text = line(&open);
         assert!(text.ends_with('\n'));

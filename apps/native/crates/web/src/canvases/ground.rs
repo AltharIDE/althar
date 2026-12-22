@@ -7,6 +7,7 @@
 //! over the view, so a picture of the canvas stood in for it; here the box is drawn over the page itself, and only the
 //! crop of what was pointed at is taken.
 
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -18,6 +19,7 @@ use serde_json::{Map, Value, json};
 use super::boards::{
     CanvasBoards, GroundChange, GroundDownload, GroundPart, GroundPin, ground_download_of,
 };
+use super::pan::Hold;
 use crate::picked::{BoxRect, CROP_MARGIN, CROP_TALLEST, PageSize, Picked, crop_of, picked_of};
 use crate::web::Devtools;
 
@@ -111,6 +113,8 @@ struct Held {
     /// How the window last had it show, kept to lay the boards out the same after a load.
     wanted: Mutex<Map<String, Value>>,
     pins: Mutex<Vec<GroundPin>>,
+    /// The middle button's drags the page hasn't heard yet.
+    moves: Mutex<VecDeque<Option<Hold>>>,
     chip: Mutex<Option<Chip>>,
     gone: AtomicBool,
     /// Which load is being heard, counted up as another comes: what an earlier one still says is let go.
@@ -348,6 +352,7 @@ impl Ground {
             world: Mutex::new(None),
             wanted: Mutex::default(),
             pins: Mutex::default(),
+            moves: Mutex::default(),
             chip,
             gone: AtomicBool::new(false),
             load: AtomicU64::new(0),
@@ -454,6 +459,26 @@ impl Ground {
                 ))
                 .filter(|part| part.is_object());
             found(at.and_then(|part| held.pointed(&part)));
+        });
+    }
+
+    /// Moves around by how far the middle button has dragged, or none as it is let go.
+    pub fn hold(&self, by: Option<Hold>) {
+        {
+            let mut moves = locked(&self.held.moves);
+            // One the page hasn't heard yet is passed over for a newer: each says how far it has gone in all.
+            if let (Some(Some(waiting)), Some(by)) = (moves.back_mut(), by) {
+                *waiting = by;
+                return;
+            }
+            moves.push_back(by);
+        }
+        self.asked(|held| {
+            let Some(by) = locked(&held.moves).pop_front() else {
+                return;
+            };
+            let by = by.map_or(Value::Null, |by| json!({ "x": by.x, "y": by.y }));
+            held.ask(&format!("globalThis.__altharGround.hold({by})"));
         });
     }
 

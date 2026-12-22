@@ -14,7 +14,7 @@
 //! - `thread end`: or there at once;
 //! - `page open <url>`, `page link <url>`: opens a page beside the conversation on show, whatever the setting, or as a link
 //!   pressed in it goes; `page state`, `page eval <script>`, `page close`: what it shows, what a script says in it, gone;
-//! - `web canvas`, `web eval <script>`, `web reload <script>`: the canvas drawn in a page of its own: its address and
+//! - `web canvas`, `web where`, `web eval <script>`, `web reload <script>`: the canvas drawn in a page of its own: its address and
 //!   profile, what a script comes to in it, and it loaded again with a script run before its own;
 //! - `canvas open <id> [version]`: opens a canvas beside the conversation on show, answered once it is drawn;
 //! - `canvas room <id>`: a canvas drawn as in its artifact's own room, its head's actions over it, answered once drawn;
@@ -49,11 +49,13 @@
 //!   for it: each observed part (its role, label, value, description, states, box and whether it shows), each line of
 //!   text painted (its words, box and whether it shows), and the window as `window` says it;
 //! - `blur`: takes the keys from whatever has them, as a page's `blur()`;
+//! - `hand …`: the person's hand, one movement at a time: a key held, the pointer pulled past the window's edge (hand.rs);
 //! - `window`: the window's inner size, its scale, the theme it shows and whether motion is reduced;
 //! - `appearance light|dark`: shows the kit's theme, as a page's `prefers-color-scheme` does Electron's;
 //! - `motion reduce|full`: reduces motion or lets it play, as a page's `prefers-reduced-motion` does;
 //! - `kept <key>`, `keep <key> <value>`: what the window keeps under a key between launches, as a page's `localStorage`;
 //! - `conversation [px]`: how far down the conversation on show is scrolled, a task's or a project's, or scrolls it there;
+//! - `conversation end`, `conversation by <px>`: brings it to its end, or scrolls it that far;
 //! - `put away`: has the windows count as put away until the app brings itself forward (GPUI hides none);
 //! - `windows`: Althar's windows, parked ones among them, each by the name a line starts with to act on it
 //!   (`@<name> tree`); `@tray` is the tray's sheet, or the island. A line that names none acts on the one on show, and
@@ -72,9 +74,12 @@
 //! - `menu`, `menu workspaces`: the app's menus, by their labels, and whether a bar shows them; or picks Workspaces;
 //! - `go <address>`: goes to an address as the window writes them (`state`'s `asked`);
 //! - `watch <label>`, `watched <label>`: whether a part by that label shows in any frame drawn from then on;
+//! - `timed <label>`, `took`: how long the last press took to show in the part by that label, in ms (timed.rs);
 //! - `memory`: what the app holds, in MB;
 //! - `computers`: the tasks that use the computer, or ask to;
-//! - `runtime`: its process; `runtime hold`, `runtime release`: holds what the window sends it, or sends it on (hold.rs);
+//! - `online true`, `online false`: the computer's connection, as if it were there or gone;
+//! - `runtime`: its process; `runtime hold`, `runtime release`: holds what the window sends it (`runtime hold TryAgain`,
+//!   that call alone), or sends it on (hold.rs);
 //! - `attention catch`, `attention away|back`, `attention`, `attention click`: catches notifications, the count and what
 //!   keeps this computer awake; has the person be in another app, or back; what was caught; clicks the last notification, or with a title after it, the last of that title;
 //! - `power battery|mains`: what powers this computer, once attention is caught;
@@ -91,10 +96,22 @@
 //! - `save into <path>`: the folder what is saved goes in from now on, under the name its dialog offers
 //!   (`dialog.showSaveDialog` replaced);
 //! - `save picture <address> <name>`: saves a picture of Althar's, by its address, as Download on it does;
-//! - `saves`: where each save was offered to go, in order.
+//! - `saves`: where each save was offered to go, in order;
+//! - `frames`: how many frames the window has drawn and presented;
+//! - `moving <x> <y> <width> <height> <ms>`: what keeps changing in that box of the window over `ms`;
+//! - `listen <card>`, `heard`: what animates in the conversation and which of its blocks move, but the card of that name;
+//! - `words watch <word>`, `words seen`: each line painted on any frame since that held the word;
+//! - `dock`: the picture last put on the Dock;
+//! - `grow cards`: each card of a task that isn't at work grows, as one does when a line comes under its title;
+//! - `panic <message>`: a panic on a thread of its own, as a bug in the app would be one.
+//!
+//! `ALTHAR_WINDOW_CLOCK` fixes the window's clock from its first screen (watch.rs).
 
 mod app;
+mod hand;
 mod hold;
+mod timed;
+mod watch;
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -132,6 +149,9 @@ use crate::edge::Edge;
 
 pub use app::came_forward;
 pub use hold::Holds;
+pub use watch::fix_clock;
+#[cfg(target_os = "macos")]
+pub use watch::put_on_dock;
 
 /// How long a command that waits waits, unless it says.
 const WAIT: Duration = Duration::from_secs(30);
@@ -362,8 +382,12 @@ fn on_window(
     session: &mut Session,
     cx: &mut AsyncApp,
 ) -> String {
+    if line.starts_with("click ") {
+        timed::pressed();
+    }
     match line {
         "tree" => said(tree(window, cx)),
+        _ if line.starts_with("hand ") => said(hand::answer(line, window, cx)),
         "window" => said(facts(window, cx)),
         "close" => said(
             cx.update(|cx| window.update(cx, |_, window, _| window.remove_window()))
@@ -522,9 +546,11 @@ async fn workspace_command(
             .map(|view| json!({ "id": name_of(&view) })),
         ["state", "workspace"] => {
             let state = controller.state(owner);
+            let device = (state.identity.as_ref()).map(|identity| identity.device_id.clone());
             Ok(json!({
                 "connection": state.connection,
                 "role": state.identity.map(|identity| identity.role),
+                "device": device,
             }))
         }
         ["apart", id] => controller
@@ -620,6 +646,33 @@ async fn run(
         return said(files(line.trim(), window, cx));
     }
     let answer = match words.as_slice() {
+        ["frames"] => cx
+            .update(|cx| window.update(cx, |_, window, _| window.frames_presented()))
+            .map(|presented| {
+                let drawn = althar_window::views::DRAWN.load(Ordering::Relaxed);
+                json!({ "drawn": drawn, "presented": presented })
+            })
+            .map_err(|why| why.to_string()),
+        ["moving", asked @ ..] => watch::moving(window, asked, cx).await,
+        ["listen", ..] => {
+            let card = line.trim().trim_start_matches("listen ").to_owned();
+            watch::listen(window, card, cx)
+        }
+        ["heard"] => watch::heard(),
+        ["words", "watch", word] => watch::watch_words(window, (*word).to_owned(), cx),
+        ["words", "seen"] => Ok(watch::words_seen()),
+        ["dock"] => Ok(watch::dock()),
+        ["grow", "cards"] => {
+            cx.update(|cx| {
+                cx.set_global(althar_kit_coordinator::GrownCards);
+                cx.refresh_windows();
+            });
+            Ok(json!({}))
+        }
+        ["panic", ..] => {
+            let message = line.trim().trim_start_matches("panic ").to_owned();
+            Ok(watch::panic(message))
+        }
         ["clipboard"] => Ok(json!({
             "text": cx.update(|cx| cx.read_from_clipboard().and_then(|held| held.text())),
         })),
@@ -646,6 +699,12 @@ async fn run(
             let _ = window.update(cx, |_, window, _| watch(label, window));
             Ok(json!({}))
         }
+        ["timed", ..] => {
+            let label = line.trim().trim_start_matches("timed ").to_owned();
+            let _ = window.update(cx, |_, window, _| timed::start(label, window));
+            Ok(json!({}))
+        }
+        ["took"] => Ok(timed::took()),
         ["watched", ..] => {
             let label = line.trim().trim_start_matches("watched ");
             let seen = WATCHED.lock().ok();
@@ -680,6 +739,11 @@ async fn run(
         },
         ["thread", "end"] => end(view, cx),
         ["conversation"] => conversation(view, cx),
+        ["conversation", "end"] => scroll(view, None, cx),
+        ["conversation", "by", by] => match by.parse::<f32>() {
+            Ok(by) => scroll(view, Some(by), cx),
+            Err(_) => Err(format!("a distance in px, not {by}")),
+        },
         ["conversation", at] => match at.parse::<f32>() {
             Ok(at) => cx.update(|cx| match view.read(cx).shown_list(cx) {
                 Some(list) => {
@@ -757,6 +821,7 @@ async fn run(
         ["page", "accessible"] => page_accessible(cx).await,
         ["page", "close"] => page_close(view, cx),
         ["web", "canvas"] => web_canvas(cx).await,
+        ["web", "where"] => Ok(json!({ "bounds": cx.update(|cx| canvas_laid_out(cx)) })),
         ["web", "eval", ..] => {
             let script = line.splitn(3, ' ').nth(2).unwrap_or("");
             web_eval(script, cx)
@@ -1730,6 +1795,12 @@ async fn web_canvas(cx: &mut AsyncApp) -> Result<Value, String> {
     Ok(json!({ "canvas": { "address": address, "profile": profile } }))
 }
 
+/// `web where`: where the canvas is laid out in the window.
+fn canvas_laid_out(cx: &App) -> Option<Value> {
+    let page = crate::pages::canvas_page(cx)?;
+    Some(bounds(page.read(cx).page()?.read(cx).laid_out_in()?))
+}
+
 /// `web eval <script>`: runs a JSON string of a script in the canvas's page, as a person's press would run one: what it
 /// comes to.
 async fn web_eval(script: &str, cx: &mut AsyncApp) -> Result<Value, String> {
@@ -1804,6 +1875,24 @@ fn end(view: &Entity<WindowView>, cx: &mut AsyncApp) -> Result<Value, String> {
         cx.notify();
     });
     Ok(cx.update(|cx| state(view, cx)))
+}
+
+/// `conversation end`, `conversation by <px>`: the conversation on show, a task's or a project's, brought to its end,
+/// or scrolled that far, as a wheel does.
+fn scroll(view: &Entity<WindowView>, by: Option<f32>, cx: &mut AsyncApp) -> Result<Value, String> {
+    cx.update(|cx| {
+        let list = view
+            .read(cx)
+            .shown_list(cx)
+            .ok_or("no conversation on show")?;
+        match by {
+            Some(by) => list.scroll_by(px(by)),
+            None => list.scroll_to_end(),
+        }
+        view.update(cx, |_, cx| cx.notify());
+        cx.refresh_windows();
+        Ok(json!({}))
+    })
 }
 
 /// How long what moves is waited for, once nothing else is awaited: longer than any motion that ends.

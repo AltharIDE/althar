@@ -120,6 +120,9 @@ pub struct Placement {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Extra {
     pub transitions: Option<Vec<Transition>>,
+    /// What rules of its classes that don't apply to it now would ease (`.settled .title { transition: color }`, before
+    /// the line has settled): one that comes with a new value eases from what this is.
+    pub awaited: Vec<Transition>,
     pub animations: Option<Vec<Animation>>,
     /// `transition-duration` and `animation-duration` set on their own, over every transition's and animation's:
     /// base.css's reduced-motion rule.
@@ -143,6 +146,10 @@ pub struct Extra {
     pub fade: Option<Vec<Fade>>,
     /// `translate`, the property.
     pub translate: Option<(Len, Len)>,
+    /// `filter: brightness()`, darker than it is.
+    pub brightness: Option<f32>,
+    /// `border-radius: inherit`.
+    pub radius_inherited: bool,
     /// `transform-origin`, each a share of the box (0.5 its middle).
     pub origin: Option<(f32, f32)>,
     /// `outline`: its width and colour; a width of 0 for `none`.

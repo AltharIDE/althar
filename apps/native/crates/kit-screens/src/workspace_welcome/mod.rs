@@ -8,18 +8,17 @@
 //!
 //! It only draws: the consumer reads the workspace and does what's pressed.
 //!
-//! - The web morphs a page's title and line into the next's by still copies of the page (`morph.ts`), which the engine has
-//!   no way to take: here the next page's words come in as they do on the first, and the card's paper still grows into the
-//!   window.
+//! - A page turns as the web's does, its words moving into the next's ([`turning`]); what the web copies of the page before
+//!   is drawn again here, still.
 
 mod arrival;
 mod pages;
+mod turning;
 
 use std::rc::Rc;
 use std::time::Duration;
 
 use althar_kit::{
-    ActiveTheme as _,
     aria::{Aria, AriaExt as _, Live},
     control::focus_handle,
     css::{El, Module, el},
@@ -27,42 +26,34 @@ use althar_kit::{
     foundations::{
         Brand, BrandMark, Icon, IconName, Light, ProjectInk, device::device, vocabulary::TaskStatus,
     },
-    motion::{Timing, reduced_motion},
-    observe::Observe as _,
+    motion::{now, reduced_motion},
+    observe::{Observe as _, still_copy},
     primitives::{Button, ButtonVariant, LinkButton, StepTrack, after_frame, track_of},
-    theme::colour,
 };
-use althar_tokens::{CubicBezier, Easing};
+use althar_tokens::CubicBezier;
 use althar_words::{types::WorkspaceWelcomeText, words};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    Animation, AnimationExt as _, AnyElement, App, ElementId, Entity, InteractiveElement as _,
-    IntoElement, KeyDownEvent, RenderOnce, Role, SharedString, StatefulInteractiveElement as _,
-    StyleRefinement, Styled, Window,
+    AnyElement, App, Bounds, ElementId, Entity, InteractiveElement as _, IntoElement, KeyDownEvent,
+    Pixels, RenderOnce, Role, SharedString, Size, StatefulInteractiveElement as _, StyleRefinement,
+    Styled, Window,
     base::{Transition, transition},
-    div, relative,
+    div,
 };
 use serde::Deserialize;
 
 use crate::account_door::{Press, nothing};
 use crate::update_workspace::WorkspaceUpdateOffer;
 use crate::whats_new::sub;
+use turning::{Copied, PAST, Piece, Stand, Stands, Still, Turning, What};
 
 static STYLES: Module = Module::new("screens/WorkspaceWelcome/WorkspaceWelcome.module.css");
 
 /// How long Copied says so on its button.
 const COPIED_FOR: Duration = Duration::from_millis(1600);
-/// The card opening into the window.
-const OPENING: Duration = Duration::from_millis(1300);
-const GROWING: Timing = Timing {
-    duration: Duration::from_millis(960),
-    easing: Easing::CubicBezier(CubicBezier::new(0.55, 0., 0.15, 1.)),
-};
-/// How tall the light stands on the card, of the stage, and how long it takes to rise.
+/// How tall the light stands on the card, of the stage, and how long it takes to stretch as the card opens.
 const LOW: f32 = 0.55;
 const RISING: Duration = Duration::from_millis(1400);
-/// `.touring`'s padding, round the card.
-const PADDING: f32 = 28.;
 
 /// The room on the disk projects go on, in bytes.
 #[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
@@ -241,6 +232,16 @@ pub struct WorkspaceWelcome {
     on_toured: Press,
     on_paste: Option<OnPaste>,
     style: StyleRefinement,
+    draws: Draws,
+}
+
+/// How its pages are drawn, as one turns into the next.
+#[derive(Clone, Default)]
+struct Draws {
+    /// Where its parts are kept as they stand; none for a copy of a page, whose parts have gone.
+    stands: Option<Stands>,
+    /// The pieces drawn by their copies, whose own places are held.
+    hides: Vec<Piece>,
 }
 
 impl WorkspaceWelcome {
@@ -262,6 +263,7 @@ impl WorkspaceWelcome {
             on_toured: nothing(),
             on_paste: None,
             style: StyleRefinement::default(),
+            draws: Draws::default(),
         }
     }
 
@@ -347,8 +349,11 @@ struct Kept {
     touring: bool,
     page: usize,
     ended: bool,
-    /// How many times the card opened into the window, so each opening plays.
-    opened: usize,
+    stands: Stands,
+    /// The last turn, which may have landed.
+    turning: Option<Turning>,
+    /// Whether the title is to be focused as the card lands open.
+    lands: bool,
     /// The need whose command was copied a moment ago, and which press it was.
     copied: Option<SharedString>,
     copies: usize,
@@ -444,17 +449,39 @@ impl WorkspaceWelcome {
                 return;
             }
             let ends = to == LAST && !kept.read(cx).ended;
+            let (now, still) = (now(cx), reduced_motion(cx));
             kept.update(cx, |kept, cx| {
                 kept.page = to;
                 kept.ended |= ends;
-                kept.opened += usize::from(to == LAST);
+                let stood = kept.stands.borrow();
+                // Turned again before it landed, the paper goes on from where it is.
+                let mid = (kept.turning).is_some_and(|turning| turning.runs(now));
+                let paper = match was == LAST {
+                    _ if mid => stood.paper,
+                    true => stood.card.dilate(PAST),
+                    false => stood.card,
+                };
+                let turning = Turning {
+                    from: was,
+                    to,
+                    since: now,
+                    card: stood.card,
+                    paper,
+                    head: stood.head,
+                };
+                drop(stood);
+                kept.turning = (!still).then_some(turning);
+                kept.lands = to == LAST && !still;
                 cx.notify();
             });
             if ends {
                 on_toured(window, cx);
             }
             // Opened, onto the arrival's title; on the card, onto Next, which stays put between pages.
-            if to == LAST || was == LAST {
+            if to == LAST && !still {
+                // Its title is held empty till its copy lands on it, and is focused then.
+                window.blur(cx);
+            } else if to == LAST || was == LAST {
                 let onto = if to == LAST { &title } else { &next }.clone();
                 after_frame(window, cx, move |window, cx| {
                     focus_quietly(&onto, None, window, cx);
@@ -465,7 +492,13 @@ impl WorkspaceWelcome {
     }
 
     /// The card's head: whose welcome it is, the track of its pages, and Skip, or Back once it is open.
-    fn head(&self, page: usize, turn: &Turn, t: &WorkspaceWelcomeText) -> El {
+    fn head(
+        &self,
+        page: usize,
+        gliding: Option<(Bounds<Pixels>, f32)>,
+        turn: &Turn,
+        t: &WorkspaceWelcomeText,
+    ) -> El {
         let name = self.props.name.clone();
         let pages = [&t.pages.workspace, &t.pages.ready, &t.pages.projects].map(String::as_str);
         let track = StepTrack::new(sub(&self.id, "track"), track_of(&pages, page, page, false))
@@ -481,8 +514,13 @@ impl WorkspaceWelcome {
         }
         .class(&STYLES, "skip")
         .on_click(move |_, window, cx| turn(if open { page - 1 } else { LAST }, window, cx));
-        el(&STYLES, "head")
-            .tag("header")
+        // Known by its id, whatever is drawn before it: the paper goes once it has melted.
+        let head = el(&STYLES, "head").tag("header").id(sub(&self.id, "head"));
+        let head = match self.draws.stands {
+            Some(_) => head.sampled("head", 3),
+            None => head,
+        };
+        self.stood(head, What::Head(gliding))
             .child(
                 el(&STYLES, "brand")
                     .tag("span")
@@ -515,7 +553,7 @@ impl WorkspaceWelcome {
         el(&STYLES, "foot")
             .tag("footer")
             .when_some(back, El::element)
-            .child(el(&STYLES, "grow").tag("span"))
+            .child(el(&STYLES, "grow").tag("span").id(sub(&self.id, "grow")))
             .element(
                 Button::new(sub(&self.id, "next"), says.clone())
                     .variant(ButtonVariant::Signal)
@@ -526,17 +564,26 @@ impl WorkspaceWelcome {
 
     /// The light at the foot, `height` of the stage tall.
     fn light(&self, height: f32) -> El {
-        let light = Light::new(sub(&self.id, "light")).height(height);
-        el(&STYLES, "light")
-            .attr("aria-hidden", "true")
-            // The engine draws what is under the page's words first, in the order it is given.
-            .style("z-index", "0")
-            .element(light)
+        veiled(fills().element(Light::new(sub(&self.id, "light")).height(height)))
     }
 
-    /// How tall the light stands on the card, rising as tall as the arrival's as the card opens (`.lift`).
+    /// The card's light, stretched from its foot to `lift` times as tall.
+    fn lifted(&self, lift: f32) -> El {
+        let above = format!("{}%", (1. - lift) * 100.);
+        let light = Light::new(sub(&self.id, "light")).height(LOW).stretch(lift);
+        veiled(
+            el(&STYLES, "lift")
+                .id(sub(&self.id, "lifted"))
+                // `scaleY`, which the engine doesn't draw: what fills it is as tall as it is.
+                .style("top", above)
+                .sampled("lift", 2)
+                .element(light),
+        )
+    }
+
+    /// How far the card's light is stretched, as tall as the arrival's once the card opens (`.lift`).
     fn lift(&self, open: bool, window: &mut Window, cx: &mut App) -> f32 {
-        let to = if open { LOW * 1.5 } else { LOW };
+        let to = if open { 1.5 } else { 1. };
         if reduced_motion(cx) {
             return to;
         }
@@ -545,45 +592,223 @@ impl WorkspaceWelcome {
         transition(sub(&self.id, "lift"), to, policy, window, cx)
     }
 
-    /// The card's paper; opening, it grows from the card to past the window's edges and melts into them.
-    fn paper(&self, open: bool, opened: usize, window: &Window, cx: &App) -> Option<AnyElement> {
-        if !open {
-            return Some(
-                el(&STYLES, "paper")
-                    .tag("span")
-                    .attr("aria-hidden", "true")
-                    .style("z-index", "0")
-                    .into_any_element(),
-            );
-        }
-        if opened == 0 || reduced_motion(cx) {
-            return None;
-        }
-        let paper = colour(cx.theme().tokens.paper);
-        // How much of the window is outside the card it opens from, on each side.
-        let around = |whole: gpui_kit::Pixels, card: f32| {
-            let whole = f32::from(whole).max(1.);
-            (whole - card.min(whole - 2. * PADDING)) / 2. / whole
-        };
-        let whole = window.viewport_size();
-        let (across, down) = (around(whole.width, 880.), around(whole.height, 600.));
-        let grows = div().absolute().bg(paper).with_animation(
-            ElementId::from((sub(&self.id, "opening"), format!("{opened}"))),
-            Animation::new(OPENING),
-            move |sheet, along| {
-                // Grown over its first 960 ms, then it stands while it goes.
-                let left = 1. - GROWING.progress(OPENING.mul_f32(along));
-                sheet
-                    .left(relative(left * across))
-                    .right(relative(left * across))
-                    .top(relative(left * down))
-                    .bottom(relative(left * down))
-                    .rounded(gpui_kit::px(20. * left))
-                    .opacity(1. - ((along - 0.4) / 0.6).clamp(0., 1.))
-            },
-        );
-        Some(grows.into_any_element())
+    /// The card's paper, where it lies still.
+    fn paper(&self) -> El {
+        el(&STYLES, "paper")
+            .tag("span")
+            .sampled("paper", 4)
+            .attr("aria-hidden", "true")
+            .style("z-index", "0")
     }
+
+    /// `part`, its place kept, for a turn to go from.
+    fn stood(&self, part: El, what: What) -> El {
+        let Some(stands) = self.draws.stands.clone() else {
+            return part;
+        };
+        part.around(move |child| {
+            let part = Stand {
+                stands,
+                what,
+                child,
+            };
+            part.into_any_element()
+        })
+    }
+
+    /// A page's piece, drawn on its page: kept where it stands, and held empty while its copies are on their way.
+    fn piece(&self, page: usize, piece: Piece, drawn: El) -> El {
+        let drawn = match self.draws.hides.contains(&piece) {
+            true => drawn.style("visibility", "hidden"),
+            false => drawn,
+        };
+        self.stood(drawn, What::Piece(page, piece))
+    }
+
+    /// The card's page `page`, and its foot where it has one.
+    fn page(
+        &self,
+        page: usize,
+        copied: Option<&SharedString>,
+        t: &WorkspaceWelcomeText,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> El {
+        let body = match page {
+            0 => self.facts(t),
+            LAST => self.arrival(copied, t, window, cx),
+            _ => self.what_it_has(copied, t),
+        };
+        body.id(ElementId::from((self.id.clone(), format!("page-{page}"))))
+    }
+
+    /// What is laid over the card as a page turns: the page before, still, clearing; and the pieces both pages have, each
+    /// from where it was into where it goes.
+    fn copies(
+        &self,
+        turning: Turning,
+        elapsed: Duration,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Vec<Still> {
+        let Some(stands) = self.draws.stands.clone() else {
+            return Vec::new();
+        };
+        let t = text();
+        let still = |copied| Still {
+            turning,
+            stands: stands.clone(),
+            elapsed,
+            copied,
+        };
+        let pieces = Piece::ALL.into_iter().filter(|one| turning.pairs(*one));
+        let mut copies = Vec::new();
+        let clears = turning.pace().out(elapsed);
+        let from = turning.from;
+        // Pressed, it does nothing.
+        let nowhere: Turn = Rc::new(|_, _, _| {});
+        let before = WorkspaceWelcome {
+            draws: Draws {
+                stands: None,
+                hides: pieces.clone().collect(),
+            },
+            ..WorkspaceWelcome::new(sub(&self.id, "before"), self.props.clone())
+        };
+        let mut card = copy(&turning.card.size, clears)
+            .class(&STYLES, "card")
+            // The second of its class, after the card.
+            .sampled("card#2", 1)
+            .id(sub(&before.id, "card"))
+            .when(from == LAST, |card| card.attr("data-open", "true"))
+            .child(before.head(from, None, &nowhere, &t));
+        // Cleared, only its layer is left.
+        if clears > 0. {
+            card = card.child(before.page(from, None, &t, window, cx));
+            if from != LAST {
+                let foot = before.foot(from, &nowhere, &t, window, cx);
+                // On the card its foot stays; opening, it goes with the rest.
+                card = card.child(match turning.opens() {
+                    true => foot,
+                    false => foot.style("visibility", "hidden"),
+                });
+            }
+        }
+        copies.push(still(Copied::Card(Some(still_copy(
+            card.into_any_element(),
+        )))));
+        for piece in pieces {
+            for (page, old) in [(turning.from, true), (turning.to, false)] {
+                let (props, t) = (self.props.clone(), t.clone());
+                let words = {
+                    let (props, t) = (self.props.clone(), t.clone());
+                    move |page: usize, font: f32| {
+                        let words = said(&props, page, piece, &t)
+                            .style("margin", "0")
+                            .style("font-size", format!("{font}px"));
+                        let layer = el(&STYLES, "ghost").style("position", "relative");
+                        still_copy(layer.child(words).into_any_element())
+                    }
+                };
+                let kept = 10 + piece as u64 * 2 + u64::from(!old);
+                let makes = move |shows: f32, at: Size<Pixels>, font: f32| {
+                    let words = said(&props, page, piece, &t)
+                        .style("margin", "0")
+                        .style("font-size", format!("{font}px"));
+                    let layer = copy(&at, shows).sampled("ghost", kept).child(
+                        words
+                            .style("width", format!("{}px", f32::from(at.width)))
+                            .style("height", format!("{}px", f32::from(at.height))),
+                    );
+                    let layer = match page {
+                        LAST => layer.style("text-align", "center"),
+                        _ => layer,
+                    };
+                    still_copy(layer.into_any_element())
+                };
+                copies.push(still(Copied::Piece {
+                    piece,
+                    old,
+                    words: Box::new(words),
+                    makes: Box::new(makes),
+                }));
+            }
+        }
+        copies
+    }
+}
+
+/// A still copy's layer, as large as what it copies, showing `shows`.
+fn copy(at: &Size<Pixels>, shows: f32) -> El {
+    el(&STYLES, "ghost")
+        .attr("aria-hidden", "true")
+        .style("position", "relative")
+        .style("width", format!("{}px", f32::from(at.width)))
+        .style("height", format!("{}px", f32::from(at.height)))
+        .style("opacity", shows.to_string())
+}
+
+/// What a page's piece says, dressed as it is there.
+fn said(props: &WorkspaceWelcomeProps, page: usize, piece: Piece, t: &WorkspaceWelcomeText) -> El {
+    let name = &props.name;
+    match (piece, page) {
+        (Piece::Eyebrow, LAST) => {
+            let at = match &props.machine {
+                None => props.at.clone(),
+                Some(machine) => format!("{} · {}", props.at, machine.system).into(),
+            };
+            el(&STYLES, "eyebrow").tag("span").text(at)
+        }
+        (Piece::Eyebrow, _) => el(&STYLES, "eyebrow")
+            .tag("span")
+            .child(el(&STYLES, "dot").tag("span").attr("aria-hidden", "true"))
+            .text(props.at.clone()),
+        (Piece::Title, 0) => el(&STYLES, "display")
+            .class(&STYLES, "title")
+            .class(&STYLES, "hello")
+            .tag("h1")
+            .child(El::new().tag("span").text(t.this_is("")))
+            .child(letters(name)),
+        (Piece::Title, LAST) => el(&STYLES, "display")
+            .class(&STYLES, "arrivalTitle")
+            .tag("h1")
+            .child(
+                el(&STYLES, "welcome")
+                    .tag("span")
+                    .text(t.welcome_to.clone()),
+            )
+            .child(letters(name)),
+        (Piece::Title, _) => el(&STYLES, "display")
+            .class(&STYLES, "title")
+            .tag("h1")
+            .text(t.ready_title(name)),
+        (Piece::Line, LAST) => el(&STYLES, "arrivalLine")
+            .tag("p")
+            .text(match &props.update {
+                None => t.arrival_line(name),
+                Some(update) => arrival::older_line(t, name, update),
+            }),
+        (Piece::Line, 0) => el(&STYLES, "line").tag("p").text(t.workspace_line.clone()),
+        (Piece::Line, _) => el(&STYLES, "line").tag("p").text(t.ready_line(name)),
+    }
+}
+
+/// A layer that fills what it is in.
+fn fills() -> El {
+    El::new().style("position", "absolute").style("inset", "0")
+}
+
+/// `light` on the stage, gone before it reaches the words. The web masks it as a whole; the engine fades each column
+/// on its own, so where they cross more shows. Over the stage's plain ground, the ground laid over it is the same mask.
+fn veiled(light: El) -> El {
+    const VEIL: &str = "linear-gradient(to top, transparent 0%, \
+        color-mix(in srgb, var(--n-2) 45%, transparent) 42%, var(--n-2) 82%)";
+    el(&STYLES, "light")
+        .attr("aria-hidden", "true")
+        // The engine draws what is under the page's words first, in the order it is given.
+        .style("z-index", "0")
+        .style("mask-image", "none")
+        .child(light)
+        .child(fills().style("background", VEIL))
 }
 
 /// Whether a key pressed is Paste, on this system.
@@ -605,7 +830,9 @@ impl RenderOnce for WorkspaceWelcome {
             touring,
             page: if touring { 0 } else { LAST },
             ended,
-            opened: 0,
+            stands: Stands::default(),
+            turning: None,
+            lands: false,
             copied: None,
             copies: 0,
         });
@@ -633,9 +860,10 @@ impl RenderOnce for WorkspaceWelcome {
                 window.refresh();
             })
         };
-        let (touring, page, opened, copied) = {
+        let (touring, page, last, copied) = {
             let kept = kept.read(cx);
-            (kept.touring, kept.page, kept.opened, kept.copied.clone())
+            self.draws.stands = Some(kept.stands.clone());
+            (kept.touring, kept.page, kept.turning, kept.copied.clone())
         };
         let open = page == LAST;
         let name = self.props.name.clone();
@@ -692,7 +920,34 @@ impl RenderOnce for WorkspaceWelcome {
             return stage.child(self.light(0.82)).child(arrival);
         }
         let lift = self.lift(open, window, cx);
-        let said = t.page((page + 1) as f64, (LAST + 1) as f64, &title);
+        let reads = t.page((page + 1) as f64, (LAST + 1) as f64, &title);
+        let now = now(cx);
+        let elapsed = last.map_or(Duration::MAX, |last| last.elapsed(now));
+        if last.is_some_and(|last| last.shows(now)) {
+            window.request_animation_frame();
+        }
+        let turning = last.filter(|last| last.runs(now));
+        if turning.is_none() && kept.read(cx).lands {
+            kept.update(cx, |kept, _| kept.lands = false);
+            let title = focus_handle(&sub(&id, "title"), window, cx);
+            after_frame(window, cx, move |window, cx| {
+                // Unless focus moved on meanwhile.
+                if window.focused(cx).is_none() {
+                    focus_quietly(&title, None, window, cx);
+                }
+            });
+        }
+        // Copied before the page is drawn, whose pieces are held empty under their copies.
+        let copies = turning.map(|turning| self.copies(turning, elapsed, window, cx));
+        if let Some(turning) = turning {
+            self.draws.hides = (Piece::ALL.into_iter())
+                .filter(|one| turning.pairs(*one))
+                .collect();
+        }
+        let whole = turning.filter(|turning| turning.opens() || turning.closes());
+        let gliding =
+            whole.map(|turning| (turning.head, 1. - turning.pace().glide.progress(elapsed)));
+        let comes = turning.map(|turning| turning.pace().comes(elapsed).to_string());
         let mut card = el(&STYLES, "card")
             .when(open, |card| card.attr("data-open", "true"))
             .tag("section")
@@ -701,22 +956,54 @@ impl RenderOnce for WorkspaceWelcome {
                 .role(Role::Region)
                 .aria_label(t.label.clone()))
             .observed();
-        if let Some(paper) = self.paper(open, opened, window, cx) {
-            card = card.element(paper);
-        }
-        card = card.child(self.head(page, &turn, &t));
-        card = if open {
-            card.child(self.arrival(copied.as_ref(), &t, window, cx))
-        } else {
-            let body = match page {
-                0 => self.facts(&t),
-                _ => self.what_it_has(copied.as_ref(), &t),
-            };
-            card.child(body.id(ElementId::from((id.clone(), format!("page-{page}")))))
-                .child(self.foot(page, &turn, &t, window, cx))
+        card = self.stood(card, What::Card);
+        // Opened, the paper goes on past the landing of the rest, as it melts.
+        let moves = last.filter(|last| match last.opens() {
+            true => last.shows(now),
+            false => last.closes() && last.runs(now),
+        });
+        let stands = self.draws.stands.clone().unwrap_or_default();
+        card = match moves {
+            Some(turning) => card.element(Still {
+                turning,
+                stands,
+                elapsed,
+                copied: Copied::Paper(Box::new(|shows, at, round| {
+                    let paper = el(&STYLES, "paper")
+                        .sampled("paper", 4)
+                        .style("position", "relative")
+                        .style("inset", "0")
+                        .style("width", format!("{}px", f32::from(at.width)))
+                        .style("height", format!("{}px", f32::from(at.height)))
+                        .style("border-radius", format!("{round}px"))
+                        .style("opacity", shows.to_string());
+                    paper.into_any_element()
+                })),
+            }),
+            None if open => card,
+            None => card.child(self.paper()),
         };
+        card = card.child(self.head(page, gliding, &turn, &t));
+        let mut body = self.page(page, copied.as_ref(), &t, window, cx);
+        // A page turned to stands as it will, coming in as a whole.
+        if last.is_some() {
+            body = body
+                .settled()
+                .sampled(if open { "arrival" } else { "body" }, 20 + page as u64);
+        }
+        if let Some(comes) = &comes {
+            body = body.style("opacity", comes.clone());
+        }
+        card = card.child(body);
+        if !open {
+            let foot = self.foot(page, &turn, &t, window, cx);
+            card = card.child(match comes.filter(|_| whole.is_some()) {
+                Some(comes) => foot.style("opacity", comes),
+                None => foot,
+            });
+        }
         stage
-            .child(self.light(lift))
+            .child(self.lifted(lift))
             .child(
                 el(&STYLES, "said")
                     .tag("output")
@@ -731,8 +1018,111 @@ impl RenderOnce for WorkspaceWelcome {
                         .observe()
                         .into_any_element()
                     })
-                    .text(said),
+                    .text(reads),
             )
             .child(card)
+            .map(|stage| (copies.into_iter().flatten()).fold(stage, El::element))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use althar_kit::{Appearance, Theme, observe};
+    use gpui_kit::{
+        AppContext as _, Context, Modifiers, ParentElement as _, Render, TestAppContext,
+        TestDispatcher, VisualTestContext,
+    };
+
+    use super::*;
+
+    struct Page;
+
+    impl Render for Page {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let props = WorkspaceWelcomeProps {
+                name: "runner-1".into(),
+                at: "althar@runner-1".into(),
+                ..WorkspaceWelcomeProps::default()
+            };
+            div()
+                .size_full()
+                .flex()
+                .child(WorkspaceWelcome::new("welcome", props))
+        }
+    }
+
+    fn after(ms: u64, cx: &mut VisualTestContext) {
+        cx.executor().advance_clock(Duration::from_millis(ms));
+        cx.run_until_parked();
+        for _ in 0..2 {
+            cx.update(|window, cx| {
+                observe::begin_frame(window);
+                window.refresh();
+                window.draw(cx).clear(cx);
+            });
+            cx.run_until_parked();
+        }
+    }
+
+    fn part(name: &str, cx: &mut VisualTestContext) -> Option<observe::Part> {
+        let parts = cx.update(|window, _| observe::parts(window));
+        parts.into_iter().find(|part| part.name == name)
+    }
+
+    fn press(name: &str, cx: &mut VisualTestContext) {
+        let nodes = cx.update(|window, _| observe::nodes(window));
+        let at = (nodes.iter())
+            .find(|node| node.node.label() == Some(name))
+            .unwrap_or_else(|| panic!("no {name}"));
+        cx.simulate_click(at.bounds.center(), Modifiers::none());
+        after(0, cx);
+    }
+
+    /// Back from the arrival, the paper comes down from past the window's edges onto the card, whole by halfway, and
+    /// the head from the window's top; and turned again on its way, it goes on from where it is.
+    #[test]
+    fn closes_back_into_the_card() {
+        let mut app = TestAppContext::build(TestDispatcher::new(0), None);
+        app.update(|cx| {
+            gpui_kit::base::init(cx);
+            althar_kit::fonts::load(cx);
+            Theme::set(Appearance::Light, cx);
+        });
+        let (_, cx) = app.add_window_view(|window, cx| {
+            let view = cx.new(|_| Page);
+            gpui_kit::base::Root::new(view, window, cx)
+        });
+        after(1000, cx);
+        let card = part("paper", cx).expect("the card's paper").bounds;
+        let skip = text().skip_label;
+        press(&skip, cx);
+        assert_eq!(part("paper", cx).expect("it opens").bounds, card);
+        after(700, cx);
+        let grown = part("paper", cx).expect("it grows").bounds;
+        assert!(grown.size.width > card.size.width);
+        after(1000, cx);
+        assert!(part("paper", cx).is_none());
+        let head = part("head", cx).expect("the head").bounds;
+
+        let back = text().back;
+        press(&back, cx);
+        let paper = part("paper", cx).expect("it comes back");
+        assert!(paper.bounds.size.width > grown.size.width);
+        assert_eq!(paper.opacity, 0.);
+        assert_eq!(
+            part("head", cx).expect("the head").bounds.origin,
+            head.origin
+        );
+        after(500, cx);
+        let halfway = part("paper", cx).expect("it shrinks");
+        assert_eq!(halfway.opacity, 1.);
+        // Skipped again, midway.
+        press(&skip, cx);
+        assert_eq!(part("paper", cx).expect("it turns").bounds, halfway.bounds);
+        after(1400, cx);
+        press(&back, cx);
+        after(1000, cx);
+        assert_eq!(part("paper", cx).expect("the card's paper").bounds, card);
+        assert!(part("ghost", cx).is_none());
     }
 }

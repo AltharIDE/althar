@@ -7,7 +7,7 @@
 //! the section's white panel, with how long they may be, quiet, and Save and Cancel at its foot.
 //!
 //! The field is the kit's `Field::area`, which keeps what is typed itself: given a new `value` that is not what it
-//! last said, it is drawn afresh with it (the way the app's own section does). It grows with its lines as the web's
+//! last said, it is given it, and whoever is in it stays in it. It grows with its lines as the web's
 //! layout effect grows the textarea (`scrollHeight + 2`), counting the lines the words break at; a long line that
 //! wraps isn't counted yet.
 
@@ -33,7 +33,7 @@ const NEAR: i64 = 200;
 type Then = Rc<dyn Fn(&mut Window, &mut App)>;
 type Changed = Rc<dyn Fn(SharedString, &mut Window, &mut App)>;
 
-/// What the field last said, and how many times it was drawn afresh.
+/// What the field last said, and how many times it was given another value.
 #[derive(Default)]
 struct Typed {
     said: SharedString,
@@ -135,7 +135,7 @@ impl RenderOnce for Instructions {
             said: SharedString::default(),
             generation: 0,
         });
-        // A value that is not what the field last said is drawn in it afresh.
+        // A value that is not what the field last said is given to it.
         if typed.read(cx).said != self.value {
             let value = self.value.clone();
             typed.update(cx, |typed, _| {
@@ -162,25 +162,25 @@ impl RenderOnce for Instructions {
             None => length.clone(),
             Some(error) => format!("{length} {error}"),
         };
-        let mut area = Field::area((
-            id.clone(),
-            SharedString::from(format!("field-{generation}")),
-        ))
-        .aria_label(text.field)
-        .description(describe)
-        .invalid(self.error.is_some())
-        .default_value(self.value.to_string())
-        .placeholder(text.placeholder)
-        .rows(5)
-        .on_change({
-            let (typed, on_change) = (typed.clone(), self.on_change.clone());
-            move |value, window, cx| {
-                typed.update(cx, |typed, _| typed.said = value.clone());
-                if let Some(on_change) = &on_change {
-                    on_change(value.clone(), window, cx);
+        let mut area = Field::area((id.clone(), "field"))
+            // The same field, so focus stays in it as Escape takes back what was typed.
+            .given_again_on(generation.to_string())
+            .aria_label(text.field)
+            .description(describe)
+            .invalid(self.error.is_some())
+            .default_value(self.value.to_string())
+            .placeholder(text.placeholder)
+            .rows(5)
+            .max_length(self.limit)
+            .on_change({
+                let (typed, on_change) = (typed.clone(), self.on_change.clone());
+                move |value, window, cx| {
+                    typed.update(cx, |typed, _| typed.said = value.clone());
+                    if let Some(on_change) = &on_change {
+                        on_change(value.clone(), window, cx);
+                    }
                 }
-            }
-        });
+            });
         if self.changed
             && let Some(save) = self.on_save.clone()
         {
@@ -283,5 +283,66 @@ impl RenderOnce for InstructionsShown {
             .id(self.id)
             .refine(&self.style)
             .text(self.body)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{cell::RefCell, rc::Rc};
+
+    use gpui_kit::{IntoElement as _, Role, SharedString, VisualTestContext};
+
+    use super::Instructions;
+    use crate::harness::{app, click, frame, nodes, open};
+
+    const KEPT: &str = "Write in British English.";
+
+    /// What the field says.
+    fn said(cx: &mut VisualTestContext) -> String {
+        nodes(cx)
+            .into_iter()
+            .find(|node| node.node.role() == Role::MultilineTextInput)
+            .and_then(|node| node.node.value().map(str::to_owned))
+            .expect("the field")
+    }
+
+    /// Escape takes back what was typed, and the person is still in the field: what they type next goes in it.
+    #[test]
+    fn escape_takes_back_what_was_typed_and_stays_in_the_field() {
+        let mut app = app();
+        app.update(gpui_kit::base::init);
+        let value = Rc::new(RefCell::new(SharedString::from(KEPT)));
+        let held = value.clone();
+        let cx = open(&mut app, move |_, _| {
+            let (typed, back) = (held.clone(), held.clone());
+            let now = held.borrow().clone();
+            let changed = now != KEPT;
+            Instructions::new("instructions", now, 4000)
+                .changed(changed)
+                .on_change(move |to, window, _| {
+                    *typed.borrow_mut() = to;
+                    window.refresh();
+                })
+                .on_cancel(move |window, _| {
+                    *back.borrow_mut() = KEPT.into();
+                    window.refresh();
+                })
+                .into_any_element()
+        });
+        let field = nodes(cx)
+            .into_iter()
+            .find(|node| node.node.role() == Role::MultilineTextInput)
+            .expect("the field");
+        click(field.bounds.center(), cx);
+        cx.simulate_input("Hm. ");
+        frame(cx);
+        assert_ne!(said(cx), KEPT);
+        cx.simulate_keystrokes("escape");
+        frame(cx);
+        frame(cx);
+        assert_eq!(said(cx), KEPT);
+        cx.simulate_input("Still here. ");
+        frame(cx);
+        assert!(said(cx).contains("Still here."), "{}", said(cx));
     }
 }

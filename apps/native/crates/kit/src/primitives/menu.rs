@@ -1176,7 +1176,7 @@ fn row(row: Row, window: &mut Window, cx: &mut App) -> AnyElement {
                     .text_size(px(11.))
                     .font_weight(gpui_kit::FontWeight::NORMAL)
                     // `.hint`'s `font-variant-numeric: tabular-nums`: a count's digits are each as wide.
-                    .font_features(crate::primitives::load_peek::tabular())
+                    .font_features(crate::fonts::features(true, true))
                     .text_color(colour(if disabled { theme.t_4 } else { theme.t_3 }))
                     .child(hint),
             )
@@ -1198,7 +1198,7 @@ fn row(row: Row, window: &mut Window, cx: &mut App) -> AnyElement {
     if !menu.closing {
         let (moving, leaving) = (menu.clone(), menu.clone());
         let focus_move = focus.clone();
-        // Heard with the pointer's own following: GPUI hears one hover per element.
+        // Heard with the pointer's own following.
         let left: SlotHandler<bool> = Rc::new({
             let focus = focus.clone();
             move |hovered: &bool, window: &mut Window, cx: &mut App| {

@@ -180,8 +180,8 @@ const crop = (shot: string, path: string, box: { x: number; y: number; width: nu
   execFileSync('convert', [shot, '-crop', `${width}x${height}+${x}+${y}`, '+repage', path])
 }
 
-/** The native app's X window, found by the process that made it, saved as a PNG: with xdotool and ImageMagick's `import`. */
-const xShot = (pid: number, path: string) => {
+/** The native app's X window, found by the process that made it, with xdotool. */
+const xWindow = (pid: number) => {
   const found = (args: ReadonlyArray<string>) => {
     try {
       return execFileSync('xdotool', ['search', ...args], { encoding: 'utf8' })
@@ -193,11 +193,20 @@ const xShot = (pid: number, path: string) => {
   }
   const id = found(['--onlyvisible', '--pid', String(pid)]) ?? found(['--onlyvisible', '--class', 'althar'])
   if (id === undefined) throw new Error('The native app’s window wasn’t found on the display (xdotool)')
-  execFileSync('import', ['-window', id.trim(), `png:${path}`])
+  return id.trim()
 }
 
+/** Its picture as the display has it, a PNG: with ImageMagick's `import`. */
+const xShot = (pid: number, path: string) => execFileSync('import', ['-window', xWindow(pid), `png:${path}`])
+
 /** What asks a native app's driver, for the little a spec reads past it (page.ts). */
+/** Each window's name in the app, as the driver asks after it: another window opened in its place takes it on, and its parts with it. */
+export const NAMED = new WeakMap<Win, { name: string }>()
+
 export const NATIVE = new WeakMap<App, (command: string) => Promise<Record<string, unknown>>>()
+
+/** Each app's environment besides the specs' own, which its next start is given (hooks.ts, `setClock`). */
+export const ENV = new WeakMap<App, Record<string, string>>()
 
 /** The native app on `home`, launched with the environment the specs give Electron's. */
 export const launchNative = async (home: string, env: Record<string, string>, options: LaunchOptions): Promise<App> => {
@@ -218,15 +227,19 @@ export const launchNative = async (home: string, env: Record<string, string>, op
   // folder the app fetched one into), its cache the spec's own.
   const engines = process.env.ALTHAR_NATIVE_WEB
   if (engines !== undefined) {
+    // Without its helper beside it the app draws no page, and a spec of one only waits for it.
+    if (!existsSync(join(dirname(program()), 'althar-web-helper')))
+      throw new Error('No althar-web-helper beside the native app, so no page draws: cargo build --release -p althar-web-helper')
     const web = join(home, 'profile', 'web')
     mkdirSync(web, { recursive: true })
     for (const name of readdirSync(engines))
       if (name.startsWith('cef-') && !existsSync(join(web, name))) symlinkSync(join(engines, name), join(web, name))
   }
+  const kept = { ...env }
   /** Starts the app on the home, until its first screen shows. */
   const start = async (link?: string) => {
     rmSync(socket, { force: true })
-    const given = appEnv(home, env)
+    const given = appEnv(home, kept)
     const child = spawn(program(), link === undefined ? [] : [link], {
       env: {
         ...given,
@@ -722,6 +735,9 @@ export const launchNative = async (home: string, env: Record<string, string>, op
             return [now.width, now.height]
           })
           .toEqual([width, height])
+        // Grown where it stood, it may hang off a small display, and its picture leaves out what does.
+        if (process.platform === 'linux' && child.pid !== undefined && process.env.DISPLAY !== undefined)
+          execFileSync('xdotool', ['windowmove', xWindow(child.pid), '0', '0'])
       },
       emulate: async ({ colorScheme, reducedMotion }) => {
         if (colorScheme !== undefined) await ask(`appearance ${colorScheme}`)
@@ -765,13 +781,17 @@ export const launchNative = async (home: string, env: Record<string, string>, op
       },
       scrolled: async () => Math.round(Number((await ask('conversation')).scrolled)),
       scrollTo: async (px) => void (await ask(`conversation ${px}`)),
-      holdRuntime: async () => {
-        await ask('runtime hold')
+      holdRuntime: async (only) => {
+        await ask(only === undefined ? 'runtime hold' : `runtime hold ${only}`)
         return async () => void (await ask('runtime release'))
       },
       connection: async () => {
-        const { connection, role } = await ask('state workspace')
-        return { state: connection as 'local', ...(typeof role === 'string' ? { role } : {}) }
+        const { connection, role, device } = await ask('state workspace')
+        return {
+          state: connection as 'local',
+          ...(typeof role === 'string' ? { role } : {}),
+          ...(typeof device === 'string' ? { device } : {}),
+        }
       },
       picksFolder: async () => (await ask('folder')).granted !== null,
       savedWorkspaces: async () => {
@@ -783,6 +803,19 @@ export const launchNative = async (home: string, env: Record<string, string>, op
         await ask(`watch ${label}`)
         return async () => (await ask(`watched ${label}`)).seen === true
       },
+      timed: async (label) => {
+        await ask(`timed ${label}`)
+        return async () => {
+          let ms: unknown = null
+          await expect
+            .poll(async () => {
+              ms = (await ask('took')).ms
+              return ms
+            })
+            .not.toBeNull()
+          return Math.round(Number(ms))
+        }
+      },
       address: async () => String((await ask('state')).asked),
       go: async (address) => void (await ask(`go ${address}`)),
       memory: async () => {
@@ -791,6 +824,7 @@ export const launchNative = async (home: string, env: Record<string, string>, op
       },
       openApart: async (id) => void (await ask(`apart ${id}`)),
     }
+    NAMED.set(window, named)
     return window
   }
 
@@ -921,6 +955,7 @@ export const launchNative = async (home: string, env: Record<string, string>, op
     shownFiles: async () => (await hooks.ask('shown')).shown as ReadonlyArray<string>,
     pressMenu: async (id) => void (await hooks.ask(id === 'quit' ? 'quit' : `menu ${id}`)),
     crashRuntime,
+    online: async (is) => void (await hooks.ask(`online ${String(is)}`)),
     // The connection is OpenSSH's here, a child of the app.
     dropConnection: async () => {
       const children = execFileSync('ps', ['-A', '-o', 'pid=,ppid=,args='], { encoding: 'utf8' }).split('\n')
@@ -949,5 +984,6 @@ export const launchNative = async (home: string, env: Record<string, string>, op
     },
   }
   NATIVE.set(made, (command) => hooks.ask(command))
+  ENV.set(made, kept)
   return made
 }

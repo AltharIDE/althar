@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use gpui_kit::{Bounds, Pixels, Point, point, px};
 
 use super::{
-    page::{Block, Page},
+    page::{Block, Line, Page},
     script::{By, Nearest, RoleStates, Scope, Target, Text, Walk},
 };
 
@@ -24,11 +24,13 @@ pub enum Element {
     Dom(DomAt),
 }
 
-/// An element of the CSS engine's, the same from frame to frame by its tag and classes and which of the same it is.
+/// An element of the CSS engine's, the same from frame to frame by what the engine keeps it by, where it does (a row
+/// takes `.lifted` as it is dragged), and by its tag and classes and which of the same it is.
 #[derive(Clone, Debug, PartialEq)]
 pub struct DomAt {
     pub key: String,
     pub nth: usize,
+    pub kept: Option<u64>,
 }
 
 fn dom_key(element: &althar_kit::observe::Dom) -> String {
@@ -165,7 +167,11 @@ fn dom_at(page: &Page, at: usize) -> DomAt {
         .iter()
         .filter(|element| dom_key(element) == key)
         .count();
-    DomAt { key, nth }
+    DomAt {
+        key,
+        nth,
+        kept: page.dom[at].kept,
+    }
 }
 
 /// The element of the CSS engine's an element found is, or is drawn as: itself where a selector or a walk found it;
@@ -216,12 +222,19 @@ pub fn dom_of(page: &Page, element: &Element) -> Option<usize> {
 
 /// Where an element of the CSS engine's is in the page now.
 pub fn dom_index(page: &Page, at: &DomAt) -> Option<usize> {
-    page.dom
-        .iter()
-        .enumerate()
-        .filter(|(_, element)| dom_key(element) == at.key)
-        .nth(at.nth)
-        .map(|(index, _)| index)
+    let kept = at.kept.and_then(|kept| {
+        page.dom
+            .iter()
+            .position(|element| element.kept == Some(kept))
+    });
+    kept.or_else(|| {
+        page.dom
+            .iter()
+            .enumerate()
+            .filter(|(_, element)| dom_key(element) == at.key)
+            .nth(at.nth)
+            .map(|(index, _)| index)
+    })
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -974,6 +987,24 @@ fn inside(outer: Bounds<Pixels>, inner: Bounds<Pixels>) -> bool {
         && inner.bottom() <= outer.bottom()
 }
 
+/// How far the words an element cuts short with "…" would run on whole. The frame painted only what shows, so it is by
+/// their letters: as wide each as those that show. `None` where it cuts none of its own on a line of their own: words
+/// clamped to a few lines wrap, and run no wider.
+pub fn cut_short(page: &Page, element: &Element) -> Option<Pixels> {
+    let own = &page.dom[dom_of(page, element)?];
+    let whole = super::script::collapse(&own.text).chars().count();
+    let block = (page.blocks.iter()).find(|block| {
+        block.cut
+            && block.lines.len() == 1
+            && block.lines.start >= own.lines.start
+            && block.lines.end <= own.lines.end
+    })?;
+    let shown = block.text.chars().count();
+    (whole > shown).then(|| {
+        block.bounds.left() + block.bounds.size.width * (whole as f32 / shown.max(1) as f32)
+    })
+}
+
 /// The box round everything an element holds, drawn or laid out out of sight: the nodes and the CSS engine's
 /// elements in it, and the lines painted in it. `None` where it holds nothing.
 pub fn extent(page: &Page, element: &Element) -> Option<Bounds<Pixels>> {
@@ -998,8 +1029,14 @@ pub fn extent(page: &Page, element: &Element) -> Option<Bounds<Pixels>> {
                     .filter(|&inner| inner != index && page.dom_holds(index, inner))
                     .map(|inner| page.dom[inner].bounds),
             );
+            // What something in it clips (words kept for a screen reader, in a box of a pixel) runs no further than that.
+            let clipped =
+                |line: &Line| match inside(outer.bounds, line.mask) && line.mask != outer.bounds {
+                    true => line.bounds.intersect(&line.mask),
+                    false => line.bounds,
+                };
             let lines = page.lines.get(outer.lines.clone()).unwrap_or_default();
-            boxes.extend(lines.iter().map(|line| line.bounds));
+            boxes.extend(lines.iter().map(clipped));
         }
         _ => return None,
     }
@@ -1140,9 +1177,25 @@ mod tests {
             found,
             super::Found::One(Some(Element::Dom(DomAt {
                 key: "span.".into(),
-                nth: 0
+                nth: 0,
+                kept: None,
             })))
         );
+    }
+
+    /// A row found before it was lifted is the same row once it is, not the next of those that aren't.
+    #[test]
+    fn an_element_is_the_same_one_as_its_classes_change() {
+        let row = |kept: u64, class: &'static str| {
+            let mut row = element("li", Bounds::default(), None);
+            (row.kept, row.classes) = (Some(kept), vec![class.into()]);
+            row
+        };
+        let mut page = Page::default();
+        page.dom = vec![row(1, "item"), row(2, "item")];
+        let first = super::dom_at(&page, 0);
+        page.dom = vec![row(1, "lifted"), row(2, "item")];
+        assert_eq!(super::dom_index(&page, &first), Some(0));
     }
 
     /// An element whose words are cut with "…" is found once, by its own words: the cut line painted is its own, not
@@ -1171,7 +1224,8 @@ mod tests {
             found,
             super::Found::One(Some(Element::Dom(DomAt {
                 key: "span.".into(),
-                nth: 0
+                nth: 0,
+                kept: None,
             })))
         );
     }
@@ -1202,7 +1256,8 @@ mod tests {
             found,
             super::Found::One(Some(Element::Dom(DomAt {
                 key: "div.".into(),
-                nth: 0
+                nth: 0,
+                kept: None,
             })))
         );
     }
@@ -1229,14 +1284,16 @@ mod tests {
             find("6c3783c"),
             super::Found::One(Some(Element::Dom(DomAt {
                 key: "code.".into(),
-                nth: 0
+                nth: 0,
+                kept: None,
             })))
         );
         assert_eq!(
             find("Fixed in"),
             super::Found::One(Some(Element::Dom(DomAt {
                 key: "p.".into(),
-                nth: 0
+                nth: 0,
+                kept: None,
             })))
         );
         assert_eq!(find("Fixed in 6c3783c"), super::Found::One(None));
@@ -1260,6 +1317,7 @@ mod tests {
             super::Found::One(Some(Element::Dom(DomAt {
                 key: key.into(),
                 nth: 0,
+                kept: None,
             })))
         };
         assert_eq!(
@@ -1301,12 +1359,14 @@ mod tests {
         let scroller = Element::Dom(DomAt {
             key: "div.".into(),
             nth: 0,
+            kept: None,
         });
         let runs = extent(&page, &scroller).expect("it holds the row");
         assert_eq!(runs.right() - px(10.), px(250.));
         let row = Element::Dom(DomAt {
             key: "span.".into(),
             nth: 0,
+            kept: None,
         });
         assert_eq!(extent(&page, &row), None);
     }

@@ -31,7 +31,7 @@ mod key_values;
 mod link_button;
 mod live_dot;
 mod load;
-mod load_peek;
+pub mod load_peek;
 mod looping;
 mod menu;
 mod merge_button;
@@ -96,7 +96,7 @@ pub use load::{
     WorkerAgents, WorkerState, fewer_of, fewer_words, frees_up_words, held_back_words, held_steps,
     percent, strained, worker_standing,
 };
-pub use load_peek::{LoadPeek, LoadReadings};
+pub use load_peek::LoadReadings;
 pub use menu::{
     Descriptions, ItemProps, Menu, MenuCheckboxItem, MenuGroup, MenuItem, MenuPick, MenuProps,
     MenuRadioGroup, MenuRadioItem, MenuSegment, MenuSegments, MenuSeparator, MenuSwitchItem,

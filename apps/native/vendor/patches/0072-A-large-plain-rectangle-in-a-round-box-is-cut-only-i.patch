@@ -1,0 +1,158 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 22 Dec 2026 19:13:08 +0000
+Subject: [PATCH 72/72] A large plain rectangle in a round box is cut only in
+ its corners' rows
+
+A window's background or a picture under round corners left the way drawn
+for one that nothing cuts: every pixel of it read its record and measured
+the corners, and an opaque one hid nothing under it. It is drawn as three
+now, and the one beside the corners is drawn as before.
+---
+ gpui/src/scene.rs | 105 ++++++++++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 105 insertions(+)
+
+diff --git a/gpui/src/scene.rs b/gpui/src/scene.rs
+index 143f483..4d6b181 100644
+--- a/gpui/src/scene.rs
++++ b/gpui/src/scene.rs
+@@ -11,6 +11,7 @@ use crate::{
+     Size, TimedTransformation,
+     bounds_tree::BoundsTree,
+     looped::{Cut, Looped, PaintedLoop, SceneLoop, covered, posed},
++    point, size,
+ };
+ use gpui_scheduler::Instant;
+ use smallvec::SmallVec;
+@@ -588,6 +589,17 @@ impl Scene {
+         if let Some(clip) = &self.clip
+             && clip.rounding.cuts(covered)
+         {
++            if primitive.is_plain()
++                && let Some(parts) = clip.rounding.beside_the_corners(covered)
++            {
++                let mut kept = false;
++                for bounds in parts {
++                    let mut part = primitive.clone();
++                    part.mask_to(bounds);
++                    kept |= self.insert_drawn(part);
++                }
++                return kept;
++            }
+             primitive.round(clip.rounding);
+         }
+         if let Some(order) = self.order_of(covered, primitive.kind()) {
+@@ -1186,6 +1198,32 @@ impl Primitive {
+         self
+     }
+ 
++    /// Whether the renderers draw it a cheaper way where no round corner cuts it: a rectangle of one colour, or a
++    /// picture as it is.
++    fn is_plain(&self) -> bool {
++        match self {
++            Primitive::Quad(quad) => {
++                quad.background.as_solid().is_some()
++                    && quad.corner_radii == Corners::default()
++                    && quad.border_widths == Edges::default()
++            }
++            Primitive::PolychromeSprite(sprite) => {
++                sprite.grayscale == PaddedBool32::from(false)
++                    && sprite.corner_radii == Corners::default()
++            }
++            _ => false,
++        }
++    }
++
++    /// Cuts a plain one ([`Self::is_plain`]) to `bounds`, which is in what shows of it.
++    fn mask_to(&mut self, bounds: Bounds<ScaledPixels>) {
++        match self {
++            Primitive::Quad(quad) => quad.content_mask.bounds = bounds,
++            Primitive::PolychromeSprite(sprite) => sprite.content_mask.bounds = bounds,
++            _ => {}
++        }
++    }
++
+     pub(crate) fn round(&mut self, rounding: Rounding) {
+         match self {
+             Primitive::Backdrop(backdrop) => backdrop.rounding = rounding,
+@@ -1599,6 +1637,36 @@ impl Rounding {
+             })
+     }
+ 
++    /// `bounds`, some of which is past a corner, as what is over the corners, what is beside them, which nothing cuts, and
++    /// what is under: `None` where what is beside them is too little to be worth it. They meet between two rows of pixels.
++    fn beside_the_corners(
++        &self,
++        bounds: Bounds<ScaledPixels>,
++    ) -> Option<impl Iterator<Item = Bounds<ScaledPixels>> + use<>> {
++        const WORTH_IT: f32 = 128. * 128.;
++        let radii = &self.corner_radii;
++        let over = self.bounds.top().0 + radii.top_left.0.max(radii.top_right.0);
++        let under = self.bounds.bottom().0 - radii.bottom_left.0.max(radii.bottom_right.0);
++        let (top, bottom) = (bounds.top().0, bounds.bottom().0);
++        let from = if over > top { over.ceil() } else { top };
++        let to = if under < bottom {
++            under.floor()
++        } else {
++            bottom
++        };
++        if (to - from).max(0.) * bounds.size.width.0 < WORTH_IT {
++            return None;
++        }
++        let part = move |(from, to): (f32, f32)| {
++            Bounds::new(
++                point(bounds.left(), ScaledPixels(from)),
++                size(bounds.size.width, ScaledPixels(to - from)),
++            )
++        };
++        let parts = [(top, from), (from, to), (to, bottom)];
++        Some(parts.into_iter().filter(|(from, to)| from < to).map(part))
++    }
++
+     /// This within `outer`, which clips it. A primitive carries one: this, and where the two share a corner, the rounder
+     /// of theirs. Another corner of `outer` that this box reaches isn't cut.
+     pub(crate) fn within(mut self, outer: &Rounding) -> Rounding {
+@@ -2428,6 +2496,43 @@ mod tests {
+         assert_eq!(kept, [clip, Rounding::default()]);
+     }
+ 
++    /// A large rectangle of one colour is drawn the cheaper way beside a round clip's corners, and cut in the rows they
++    /// are in; one with corners of its own is cut whole.
++    #[test]
++    fn a_large_plain_rectangle_is_cut_only_in_the_rows_of_the_corners() {
++        let clip = rounding(400., 10.5);
++        let all = clip.bounds;
++        let plain = Quad {
++            bounds: all,
++            content_mask: ContentMask { bounds: all },
++            background: crate::red().into(),
++            ..Quad::default()
++        };
++        let round = Quad {
++            corner_radii: Corners::all(ScaledPixels(4.)),
++            ..plain.clone()
++        };
++        let mut scene = Scene::default();
++        scene.clip = Some(RoundedClip {
++            rounding: clip,
++            depth: 0,
++        });
++        scene.insert_primitive(plain);
++        let rows: Vec<_> = (scene.quads.iter())
++            .map(|quad| {
++                let shown = quad.content_mask.bounds;
++                (shown.top().0, shown.bottom().0, quad.rounding == clip)
++            })
++            .collect();
++        assert_eq!(
++            rows,
++            [(0., 11., true), (11., 389., false), (389., 400., true)]
++        );
++        scene.insert_primitive(round);
++        assert_eq!(scene.quads.len(), 4);
++        assert_eq!(scene.quads[3].rounding, clip);
++    }
++
+     /// A box in another with round corners is cut by its own, and by the other's where they share a corner.
+     #[test]
+     fn a_round_clip_in_another_keeps_the_rounder_corner_they_share() {

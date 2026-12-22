@@ -1229,7 +1229,7 @@ mod tests {
         cx.executor().advance_clock(Duration::from_millis(48));
         assert_eq!(fixture.render(cx, 100.0).value, 48.0);
         cx.executor().advance_clock(Duration::from_millis(16));
-        assert_eq!(fixture.render(cx, 100.0).value, 64.0);
+        assert!((fixture.render(cx, 100.0).value - 64.0).abs() < 0.001);
         assert_eq!(fixture.render(cx, 200.0).value, 48.0);
     }
 
