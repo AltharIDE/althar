@@ -140,7 +140,7 @@ jobs:
       - if: ${{ !cancelled() }}
         continue-on-error: true
         working-directory: apps/desktop
-        run: bun run vp build --config vite.overlay.config.ts && ls -l dist/overlay
+        run: bun run vp build --config vite.overlay.config.ts && bun run vp build --config vite.ground.config.ts && ls -l dist/overlay
 
       # Linux: on X11, the session's own platform, under Xvfb, with Chromium's sandbox, which Ubuntu keeps from programs no
       # AppArmor profile names, as Althar's deb names its helper: allowed here for every program instead.
