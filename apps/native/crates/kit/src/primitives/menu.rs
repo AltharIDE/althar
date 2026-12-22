@@ -515,7 +515,8 @@ impl RenderOnce for Menu {
                 .role(Role::Menu)
                 .aria_label(props.label.clone())
                 .when_some(props.note.clone(), |menu, note| menu.aria_description(note))
-                .track_focus(&content)
+                // Going, it takes no pointer (`inert` below): nor its focus from a press through it.
+                .when(shown, |menu| menu.track_focus(&content))
                 .track_scroll(menu.reveal.scroll())
                 .root_type(cx.theme())
                 .flex()
