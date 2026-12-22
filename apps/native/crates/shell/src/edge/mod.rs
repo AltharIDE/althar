@@ -460,6 +460,65 @@ pub fn find_tray(platform: &str, ask: impl Fn(&[&str]) -> Result<String, ()>) ->
     }
 }
 
+/// Says whether the system shows a tray, now and as that changes, on a thread of its own for as long as the app runs: on
+/// Linux a panel may come or go, and nothing else says so; a Mac and Windows always have one.
+pub fn follow_tray(changed: impl Fn(bool) + Send + 'static) {
+    let _ = thread::Builder::new()
+        .name("althar-tray".into())
+        .spawn(move || {
+            let platform = crate::attention::notify::platform();
+            changed(find_tray(platform, gdbus));
+            #[cfg(target_os = "linux")]
+            {
+                let mut last = None;
+                let asks = || {
+                    let now = find_tray(platform, gdbus);
+                    if last.replace(now) != Some(now) {
+                        changed(now);
+                    }
+                };
+                // With no bus there is no tray to come.
+                let _ = zbus::block_on(tray_changes(asks));
+            }
+        });
+}
+
+/// Calls `asks` each time what holds the tray comes or goes, or a panel that shows it does.
+#[cfg(target_os = "linux")]
+async fn tray_changes(mut asks: impl FnMut()) -> zbus::Result<()> {
+    use futures_lite::StreamExt as _;
+    use zbus::message::Type;
+    use zbus::{Connection, MatchRule, MessageStream};
+
+    let bus = Connection::session().await?;
+    let signals = |rule: MatchRule<'static>| MessageStream::for_match_rule(rule, &bus, None);
+    let watcher = MatchRule::builder()
+        .msg_type(Type::Signal)
+        .interface("org.freedesktop.DBus")
+        .member("NameOwnerChanged")
+        .arg(0, WATCHER)
+        .build()?;
+    let panel = MatchRule::builder()
+        .msg_type(Type::Signal)
+        .interface(WATCHER)
+        .build()?;
+    // An icon that comes or goes is the watcher's to say too, and says nothing of whether there is a tray.
+    let panel = signals(panel).await?.filter(|said| {
+        said.as_ref().is_ok_and(|said| {
+            said.header()
+                .member()
+                .is_some_and(|name| name.as_str().starts_with("StatusNotifierHost"))
+        })
+    });
+    let mut changes = futures_lite::stream::or(signals(watcher).await?, panel);
+    // One that came or went as the listening started.
+    asks();
+    while changes.next().await.is_some() {
+        asks();
+    }
+    Ok(())
+}
+
 /// The mark's picture in resources/tray: a template on a Mac, light for a dark panel and dark for a light one elsewhere.
 pub fn mark_file(platform: &str, dark: bool, yours: bool) -> String {
     let ink = if dark { "Light" } else { "Dark" };
@@ -857,6 +916,47 @@ mod tests {
         assert!(!said_yes(
             "Error: GDBus.Error:org.freedesktop.DBus.Error.ServiceUnknown"
         ));
+    }
+
+    /// The watcher a panel's tray stands on.
+    #[cfg(target_os = "linux")]
+    struct Watcher(bool);
+
+    #[cfg(target_os = "linux")]
+    #[zbus::interface(name = "org.kde.StatusNotifierWatcher")]
+    impl Watcher {
+        #[zbus(property)]
+        fn is_status_notifier_host_registered(&self) -> bool {
+            self.0
+        }
+    }
+
+    /// On a session bus of its own, as `dbus-run-session -- cargo test -p althar-shell --lib a_tray -- --ignored` gives it.
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "needs a session bus with no desktop on it"]
+    fn a_tray_that_comes_or_goes_with_its_panel_is_said() {
+        let (say, said) = std::sync::mpsc::channel();
+        follow_tray(move |shows| {
+            let _ = say.send(shows);
+        });
+        let hears = |wanted| {
+            assert_eq!(said.recv_timeout(Duration::from_secs(10)), Ok(wanted));
+        };
+        hears(false);
+        // As the listening starts, it is asked again and says the same.
+        hears(false);
+        let panel = zbus::block_on(async {
+            zbus::connection::Builder::session()
+                .serve_at("/StatusNotifierWatcher", Watcher(true))
+                .name(WATCHER)
+                .build()
+                .await
+        })
+        .unwrap();
+        hears(true);
+        drop(panel);
+        hears(false);
     }
 
     #[test]

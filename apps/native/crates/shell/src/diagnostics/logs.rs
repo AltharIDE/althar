@@ -433,7 +433,7 @@ pub fn node_arch() -> &'static str {
     }
 }
 
-/// The system's release, as Node's `os.release()` says it: the kernel's on Linux and macOS.
+/// The system's release, as Node's `os.release()` says it: the kernel's on Linux and macOS, Windows' version.
 pub fn os_release() -> String {
     #[cfg(unix)]
     {
@@ -448,7 +448,22 @@ pub fn os_release() -> String {
         }
         String::new()
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    {
+        // Windows' own record of itself, `10.0.26100`: what it tells a program that asks is capped for older ones.
+        let own = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion";
+        let Ok(key) = windows_registry::LOCAL_MACHINE.open(own) else {
+            return String::new();
+        };
+        let number = |name: &str| key.get_u32(name).unwrap_or(0);
+        let build = key.get_string("CurrentBuildNumber").unwrap_or_default();
+        format!(
+            "{}.{}.{build}",
+            number("CurrentMajorVersionNumber"),
+            number("CurrentMinorVersionNumber")
+        )
+    }
+    #[cfg(not(any(unix, windows)))]
     {
         String::new()
     }

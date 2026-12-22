@@ -1,0 +1,80 @@
+//! What a report can say with no runtime to ask: when it hasn't started, has stopped, or can't open the store, as after
+//! an update that couldn't move it (apps/desktop/src/main/report/mainFacts.ts). The store's migrations and the names to
+//! hide, read from it read-only by the Node Althar ships, which has SQLite. The agents and their versions aren't read:
+//! only the runtime knows them here.
+
+use std::path::Path;
+use std::time::Duration;
+
+use super::facts::{RuntimeFacts, facts_in};
+use crate::runtime::find_node;
+use crate::workspaces::run::{Cancel, RunOptions, run_program};
+
+/// Reads the store of the profile it is given, and prints what it says as JSON.
+const READS: &str = include_str!("store.js");
+/// How long it has.
+const WITHIN: Duration = Duration::from_secs(10);
+
+/// What the profile's store says; none where it can't be read, or there is no Node to read it by.
+pub fn store_facts(profile: &Path) -> Option<RuntimeFacts> {
+    let arguments = [
+        "--no-warnings".to_owned(),
+        "-e".to_owned(),
+        READS.to_owned(),
+        "--".to_owned(),
+        profile.to_str()?.to_owned(),
+    ];
+    let ran = run_program(
+        &find_node(None).ok()?,
+        &arguments,
+        RunOptions::new(Cancel::new(), WITHIN),
+    );
+    if ran.code != Some(0) {
+        return None;
+    }
+    facts_in(&serde_json::from_str(&ran.stdout).ok()?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Runs a script on the Node the reading runs on, with the store's path.
+    fn node(script: &str, file: &Path) {
+        let ran = std::process::Command::new(find_node(None).unwrap())
+            .args(["--no-warnings", "-e", script, "--"])
+            .arg(file)
+            .output()
+            .unwrap();
+        assert!(ran.status.success(), "{ran:?}");
+    }
+
+    #[test]
+    fn reads_the_stores_migrations_and_every_name_to_hide_and_nothing_where_there_is_none() {
+        let profile = tempfile::tempdir().unwrap();
+        assert_eq!(store_facts(profile.path()), Some(RuntimeFacts::default()));
+        node(
+            "const db = new (require('node:sqlite').DatabaseSync)(process.argv[1])
+             db.exec(`CREATE TABLE schema_migrations (migration_id INTEGER, name TEXT);
+               INSERT INTO schema_migrations VALUES (2, 'second'), (1, 'first');
+               CREATE TABLE projects (name TEXT, slug TEXT, kind TEXT);
+               INSERT INTO projects VALUES ('This computer', 'computer', 'computer'), ('Kestrel', 'kestrel', NULL);
+               CREATE TABLE repository_bindings (slug TEXT, display_name TEXT, remote_fingerprints TEXT);
+               INSERT INTO repository_bindings VALUES ('api', 'Kestrel API', '[\"github.com/hawks/api.git\", 3]');
+               CREATE TABLE repository_locations (path TEXT, observed_remotes TEXT);
+               INSERT INTO repository_locations VALUES ('/home/ana/code/checkout', 'not json');`)",
+            &profile.path().join("althar.sqlite"),
+        );
+        let facts = store_facts(profile.path()).unwrap();
+        let migrations: Vec<i64> = facts.migrations.iter().map(|one| one.id).collect();
+        assert_eq!(migrations, [1, 2]);
+        assert_eq!(
+            facts.projects,
+            ["Kestrel", "kestrel", "This computer", "computer"]
+        );
+        assert_eq!(
+            facts.repositories,
+            ["api", "Kestrel API", "checkout", "hawks", "api"]
+        );
+    }
+}
