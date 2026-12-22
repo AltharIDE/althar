@@ -7,7 +7,6 @@
 //! A project's store and its terminals are one for every screen of it ([`Foot`]); each screen draws them in a [`FootView`]
 //! of its own. A run's address opens in the browser: the page beside a conversation comes with its screens.
 
-use std::collections::HashMap;
 use std::rc::{Rc, Weak};
 
 use althar_client::Workspace;
@@ -21,18 +20,19 @@ use althar_kit::primitives::{
 use althar_kit_chrome::status_line::{
     RunMark, RunPhase, RunWords, StatusDrawer, StatusItem, StatusLine, address_of,
 };
-use althar_kit_chrome::terminal_view::TerminalView;
+use althar_kit_chrome::terminal_view::{TerminalBackend as _, TerminalView};
 use althar_kit_thread::run_card::{RunConsole, RunOutput as KitOutput};
+use althar_terminal::Terminal;
 use althar_words::words;
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Context, ElementId, Entity, FocusHandle, Global, IntoElement,
-    Keystroke, ParentElement as _, Render, Styled as _, Subscription, Task, Window, div,
+    AnyElement, App, AppContext as _, Context, ElementId, Entity, Global, IntoElement, Keystroke,
+    ParentElement as _, Render, Styled as _, Subscription, Task, Window, div,
 };
 use jiff::Timestamp;
 
 use super::shown::FootShown;
 use super::store::{Choice, ChoiceKind, FootState, FootStore, FootTerminal, terminal_names};
-use super::terminal::{KeptTerminal, TerminalOn};
+use super::terminals::Terminals;
 use crate::features::project::worker_placement::worker_name_of;
 use crate::model::Scope;
 use crate::shared::cards::run_of::{RunOutput, RunOutputModel};
@@ -54,10 +54,7 @@ pub struct Foot {
     store: FootStore,
     workspace: Rc<Workspace>,
     scope: Scope,
-    /// Each terminal's screen, and which of its sessions it is.
-    terminals: HashMap<String, (u64, KeptTerminal)>,
-    /// Each terminal's focus, while the line has it.
-    focus: HashMap<String, FocusHandle>,
+    terminals: Terminals,
     shown: FootShown,
     _live: Hearing,
     _telling: Task<()>,
@@ -121,16 +118,15 @@ impl Foot {
         let _telling = cx.spawn(async move |this, cx| {
             while heard.recv().await.is_ok() {
                 while heard.try_recv().is_ok() {}
-                let told = this.update(cx, |this, cx| {
-                    this.flow(cx);
-                    cx.notify();
-                });
-                if told.is_err() {
+                if this.update(cx, |_, cx| cx.notify()).is_err() {
                     break;
                 }
             }
         });
         let store = FootStore::through(&scope, workspace.calls().clone(), saved, project_id);
+        let host = host(cx);
+        let terminals =
+            Terminals::new(store.clone(), Rc::new(move |url, _, _| host.open_page(url)));
         let hears = store.clone();
         let _live = workspace.live().listen(move |event| match event {
             HeardLiveLaneEvent::Launches(said) => hears.heard(&HeardEvent::Launches(said.clone())),
@@ -147,75 +143,23 @@ impl Foot {
             // The hold on the workspace is only its store's: it goes as the workspace does.
             workspace,
             scope,
-            terminals: HashMap::new(),
-            focus: HashMap::new(),
+            terminals,
             shown,
             _live,
             _telling,
         }
     }
 
-    /// Gives each terminal what its shell printed, and lets go of those closed.
-    fn flow(&mut self, cx: &mut App) {
-        self.terminals.retain(|id, _| self.store.has_session(id));
-        if !self.focus.is_empty() {
-            let there = self.store.get().terminals;
-            self.focus
-                .retain(|id, _| there.iter().any(|one| one.id == *id));
+    /// A terminal, made as it is first shown, and anew where its shell was attached afresh: with the keys, where the one
+    /// before it had them.
+    fn terminal(&self, id: &str, window: &mut Window, cx: &mut App) -> Terminal {
+        let before = self.terminals.kept(id);
+        let had = before.is_some_and(|before| before.focused(window, cx));
+        let now = self.terminals.terminal(id, cx);
+        if had && !now.focused(window, cx) {
+            now.focus(window, cx);
         }
-        for (id, (_, terminal)) in &self.terminals {
-            let printed = self.store.take_printed(id);
-            if !printed.is_empty() {
-                terminal
-                    .pane
-                    .update(cx, |pane, cx| pane.write(&printed, cx));
-            }
-        }
-    }
-
-    /// A terminal's screen, made as it is first shown, and anew where its shell was attached afresh.
-    fn terminal(&mut self, id: &str, name: &str, cx: &mut App) -> &KeptTerminal {
-        let session = self.store.session_of(id);
-        if self
-            .terminals
-            .get(id)
-            .is_none_or(|(was, _)| *was != session)
-        {
-            let host = host(cx);
-            let platform = host.platform();
-            let (types, sizes, sized) = (
-                self.store.clone(),
-                self.store.clone(),
-                std::cell::Cell::new(None),
-            );
-            let (typed_in, sized_in) = (id.to_owned(), id.to_owned());
-            let on = TerminalOn {
-                typed: Rc::new(move |data| types.typed(&typed_in, data)),
-                sized: Rc::new(move |size| {
-                    let before = sized.replace(Some(size));
-                    if before == Some(size) {
-                        return;
-                    }
-                    let (cols, rows) = (size.cols as i64, size.rows as i64);
-                    // First drawn, its shell starts at the size it was drawn at.
-                    if before.is_none() {
-                        sizes.drawn(&sized_in, cols, rows);
-                    }
-                    sizes.resized(&sized_in, cols, rows);
-                }),
-                link: Rc::new(move |url, _| host.open_page(url)),
-            };
-            // The keys are the terminal's however often its shell is attached afresh.
-            let focus = self
-                .focus
-                .entry(id.to_owned())
-                .or_insert_with(|| cx.focus_handle())
-                .clone();
-            let kept = KeptTerminal::new(name.to_owned().into(), on, platform, focus, cx);
-            self.terminals.insert(id.to_owned(), (session, kept));
-            self.flow(cx);
-        }
-        &self.terminals[id].1
+        now
     }
 }
 
@@ -418,12 +362,10 @@ impl FootView {
 
     /// A terminal raised has the keys, however many times it was before.
     fn take_keys(&self, id: &str, window: &mut Window, cx: &mut App) {
-        let focus = self.foot.update(cx, |foot, cx| {
-            let state = foot.store.get();
-            let name = names_of(&state).get(id).cloned().unwrap_or_default();
-            foot.terminal(id, &name, cx).focus.clone()
+        let foot = self.foot.clone();
+        foot.update(cx, |foot, cx| {
+            foot.terminal(id, window, cx).focus(window, cx)
         });
-        focus.focus(window, cx);
     }
 
     /// The run on show, its output read as it prints while it shows.
@@ -673,8 +615,9 @@ impl Render for FootView {
             }
             (None, Some(there)) => {
                 let name = names_of(&state).get(&there.id).cloned().unwrap_or_default();
-                let session = self.foot.update(cx, |foot, cx| {
-                    foot.terminal(&there.id, &name, cx).session.clone()
+                let foot = self.foot.clone();
+                let session = foot.update(cx, |foot, cx| {
+                    foot.terminal(&there.id, window, cx).session()
                 });
                 let beside = there.clone();
                 let opens = ways().element(

@@ -72,6 +72,8 @@ pub struct ServicesOptions {
     pub hooks: Option<Arc<dyn AttentionHooks>>,
     /// Told what a window shows of the update, as it changes.
     pub update_changed: Option<UpdateChanged>,
+    /// Told as the computer goes offline or comes back ([`Services::is_online`]).
+    pub online_changed: Option<Arc<dyn Fn() + Send + Sync>>,
 }
 
 impl ServicesOptions {
@@ -95,6 +97,7 @@ impl ServicesOptions {
             argv: std::env::args().collect(),
             hooks: None,
             update_changed: None,
+            online_changed: None,
         }
     }
 }
@@ -189,6 +192,9 @@ pub struct Services {
     sealing: OnceLock<Sealing>,
     window: PathBuf,
     online: Mutex<Option<crate::runtime_process::online::Watching>>,
+    /// Whether the computer is online, as last said.
+    is_online: Arc<AtomicBool>,
+    online_changed: Option<Arc<dyn Fn() + Send + Sync>>,
     /// Hearing what the running runtime says needs the person: one for each runtime that starts.
     watching: Arc<Mutex<Option<crate::runtime_process::attention::Watching>>>,
     quitting: Arc<AtomicBool>,
@@ -333,6 +339,8 @@ impl Services {
             sealing: OnceLock::new(),
             window: options.window,
             online: Mutex::new(None),
+            is_online: Arc::new(AtomicBool::new(true)),
+            online_changed: options.online_changed.clone(),
             watching: Arc::default(),
             quitting: Arc::default(),
         })
@@ -357,9 +365,15 @@ impl Services {
             ),
         }
         let log = self.log.clone();
+        let (now, changed) = (self.is_online.clone(), self.online_changed.clone());
         let watching = watch_online(
             is_online,
             move |online| {
+                if now.swap(online, Ordering::Relaxed) != online
+                    && let Some(changed) = &changed
+                {
+                    changed();
+                }
                 log.info(if online { "Online" } else { "Offline" }, &[]);
                 runtime.post(ToRuntime::Online { online });
             },
@@ -374,6 +388,11 @@ impl Services {
                 &[("error", error.to_string().into())],
             ),
         }
+    }
+
+    /// Whether the computer is online, as the runtime was last told: so before it is.
+    pub fn is_online(&self) -> bool {
+        self.is_online.load(Ordering::Relaxed)
     }
 
     fn runtime(&self) -> Option<&Arc<Runtime>> {
@@ -711,6 +730,7 @@ mod tests {
             argv: Vec::new(),
             hooks: None,
             update_changed: None,
+            online_changed: None,
         });
         // Without a runtime yet: a seal waits for none, and what it records goes nowhere.
         services.heard(&RuntimeEvent::Said(FromRuntime::Usage {

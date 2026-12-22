@@ -189,11 +189,6 @@ impl<T: 'static> State<T> {
         made
     }
 
-    /// Changes what the view doesn't show, and tells it nothing.
-    pub fn quietly<R>(&self, change: impl FnOnce(&mut T) -> R) -> R {
-        change(&mut self.inner.value.borrow_mut())
-    }
-
     /// Changes it where `change` says it did, telling the view only then.
     pub fn update_if(&self, change: impl FnOnce(&mut T) -> bool) -> bool {
         let changed = change(&mut self.inner.value.borrow_mut());

@@ -46,8 +46,8 @@ pub trait MenuDoes: 'static {
     fn check_for_updates(&self, cx: &mut App);
     /// Report a problem, in Althar's window, brought forward.
     fn report(&self, cx: &mut App);
-    /// Brings Althar's window forward, opened where none is.
-    fn bring_forward(&self, cx: &mut App);
+    /// Opens the workspaces' menu on Althar's window.
+    fn workspaces(&self, cx: &mut App);
     /// The window an item acts on: the one in front, else Althar's own (a desktop with no window manager, as a test's
     /// display, makes none active).
     fn in_front(&self, cx: &App) -> Option<gpui_kit::AnyWindowHandle>;
@@ -146,7 +146,7 @@ pub fn install(updates: bool, dev: bool, does: std::rc::Rc<dyn MenuDoes>, cx: &m
     cx.on_action(told::<CheckForUpdates>(&does, |does, cx| {
         does.check_for_updates(cx)
     }));
-    cx.on_action(told::<Workspaces>(&does, |does, cx| does.bring_forward(cx)));
+    cx.on_action(told::<Workspaces>(&does, |does, cx| does.workspaces(cx)));
     cx.on_action(told::<Report>(&does, |does, cx| does.report(cx)));
     cx.on_action(|_: &HideApp, cx| cx.hide());
     cx.on_action(|_: &HideOthers, cx| cx.hide_other_apps());
