@@ -1,27 +1,32 @@
-//! `coordinator/TaskCard`: a task, once it runs: where it is, who leads it, and a way in. There is one live card per
-//! task. When its status changes the coordinator posts a new card, and the old one folds into a `TaskMark`, which is
-//! still to port, as is `IssueRef` (`coordinator/Issue`): where a task came from is a slot until it is.
+//! `coordinator/TaskCard`: a task the coordinator has in its thread, where it stands: its status, its title, why it
+//! needs the person, its steps, who leads it, what it came from, and the way in. [`TaskMark`] is the line that marks
+//! where it changed, later in the thread.
 
 use std::rc::Rc;
 
 use althar_kit::{
     css::{El, Module, el},
     dom::Rhythm,
-    foundations::{Icon, IconName, TaskStatus, vocabulary_text},
-    primitives::{Model, ModelInfo, NextStep, NextSteps, StepTrack, TaskGlyph, track_of},
+    foundations::{Icon, IconName, vocabulary::TaskStatus, vocabulary_text::task_status_text},
+    primitives::{
+        ActionButton, ActionSize, Align, Flush, Model, ModelInfo, NextStep, NextSteps, StepTrack,
+        TaskGlyph, Tooltip, track_of,
+    },
 };
 use althar_words::words;
 use gpui_kit::{
     AnyElement, App, ElementId, InteractiveElement as _, IntoElement, ParentElement as _,
-    RenderOnce, Role, SharedString, StatefulInteractiveElement as _, StyleRefinement, Styled,
-    Window, div, prelude::FluentBuilder as _,
+    RenderOnce, Role, SharedString, StatefulInteractiveElement as _, Window, div,
+    prelude::FluentBuilder as _,
 };
 use serde::Deserialize;
 
+use crate::{IssueRef, IssueRefProps};
+
 static STYLES: Module = Module::new("coordinator/TaskCard/TaskCard.module.css");
 
-/// What a story's JSON gives the card, beside its slots and its handler.
-#[derive(Clone, Debug, Deserialize)]
+/// What a story's JSON gives a task's card beside its handlers and slots.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TaskCardProps {
     pub task: SharedString,
@@ -29,57 +34,57 @@ pub struct TaskCardProps {
     pub errands: Vec<SharedString>,
     pub title: SharedString,
     pub status: TaskStatus,
-    /// Its steps, by name, in order.
     #[serde(default)]
     pub steps: Vec<SharedString>,
-    /// The step it is on, from 0.
     #[serde(default)]
     pub at: usize,
-    /// The furthest step it had reached, if it was sent back.
     #[serde(default)]
     pub seen: Option<usize>,
-    /// What it is doing now, in a line.
     #[serde(default)]
     pub now: Option<SharedString>,
-    /// Why it stands where it does, under its title, where a word isn't enough: who stopped it, and why.
     #[serde(default)]
     pub why: Option<SharedString>,
-    /// When it started, short: 12m ago.
     #[serde(default)]
     pub started: SharedString,
     pub lead: ModelInfo,
-    /// How hard its lead thinks, in the picker's words (High); left out where it isn't known.
     #[serde(default)]
     pub effort: Option<SharedString>,
-    /// A question, not a change: its lead is who answered it.
     #[serde(default)]
     pub question: bool,
-    /// Whether its way in answers what it asks: so by default where it waits on the person. One that waits on them for
-    /// something else, as failing checks its lead brought to them, opens instead: nothing asks for an answer.
     #[serde(default)]
     pub asks: Option<bool>,
     #[serde(default)]
+    pub from: Option<IssueRefProps>,
+    #[serde(default)]
     pub pr: Option<SharedString>,
-    /// Just started: it lands, and its track fills in.
+    /// Just made: it lands.
     #[serde(default)]
     pub fresh: bool,
-    /// Just jumped to: it flashes once.
+    /// Found by a search: its edge flashes.
     #[serde(default)]
     pub found: bool,
+    /// Words given in place of the kit's.
+    #[serde(default)]
+    pub text: TaskCardWords,
 }
 
-type OnOpen = Rc<dyn Fn(&SharedString, &mut Window, &mut App)>;
+/// What a consumer says in place of the kit's words: here, a status's.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+pub struct TaskCardWords {
+    #[serde(default)]
+    pub status: std::collections::BTreeMap<String, SharedString>,
+}
 
-/// A task, once it runs.
+type OnOpen = Rc<dyn Fn(&str, &mut Window, &mut App)>;
+
+/// The card.
 #[derive(IntoElement)]
 pub struct TaskCard {
     id: ElementId,
     props: TaskCardProps,
-    from: Option<AnyElement>,
     meta: Option<AnyElement>,
     foot_note: Option<AnyElement>,
     on_open: Option<OnOpen>,
-    style: StyleRefinement,
 }
 
 impl TaskCard {
@@ -87,200 +92,275 @@ impl TaskCard {
         TaskCard {
             id: id.into(),
             props,
-            from: None,
             meta: None,
             foot_note: None,
             on_open: None,
-            style: StyleRefinement::default(),
         }
     }
 
-    /// Where it came from: its issue.
-    pub fn from(mut self, from: impl IntoElement) -> TaskCard {
-        self.from = Some(from.into_any_element());
-        self
-    }
-
-    /// Anything else for the foot, in a few words.
     pub fn meta(mut self, meta: impl IntoElement) -> TaskCard {
         self.meta = Some(meta.into_any_element());
         self
     }
 
-    /// Something offered about the task, quiet at the end of its foot's facts: keeping its parts as a preset.
     pub fn foot_note(mut self, note: impl IntoElement) -> TaskCard {
         self.foot_note = Some(note.into_any_element());
         self
     }
 
-    pub fn on_open(
-        mut self,
-        on: impl Fn(&SharedString, &mut Window, &mut App) + 'static,
-    ) -> TaskCard {
-        self.on_open = Some(Rc::new(on));
+    /// Opens the task.
+    pub fn on_open(mut self, open: impl Fn(&str, &mut Window, &mut App) + 'static) -> TaskCard {
+        self.on_open = Some(Rc::new(open));
         self
     }
 }
 
-impl Styled for TaskCard {
-    fn style(&mut self) -> &mut StyleRefinement {
-        &mut self.style
-    }
-}
-
-/// A task's status as this card says it: one the person stopped says who stopped it.
-fn status_words(status: TaskStatus) -> &'static str {
-    match status {
-        TaskStatus::Stopped => vocabulary_text::stopped_by_you(),
-        status => vocabulary_text::task_status_text(status),
-    }
-}
-
-/// The class a status gives the card (`s[status]`).
 fn status_class(status: TaskStatus) -> &'static str {
     match status {
         TaskStatus::Running => "running",
         TaskStatus::Yours => "you",
+        TaskStatus::Done => "done",
         TaskStatus::Paused => "paused",
+        TaskStatus::Queued => "queued",
         TaskStatus::Stopped => "stopped",
-        // The module has no class for the others.
-        _ => "",
     }
-}
-
-fn line(class: &'static str, words: SharedString) -> El {
-    el(&STYLES, class)
-        .tag("p")
-        .attr("title", words.clone())
-        .text(words)
 }
 
 impl RenderOnce for TaskCard {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        let t = words().kit.coordinator.task_card;
+        let text = &words().kit.coordinator.task_card;
         let id = self.id;
-        let sub = |name: &'static str| -> ElementId { (id.clone(), name).into() };
-        let p = self.props;
-        let yours = p.status == TaskStatus::Yours;
-        let answers = p.asks.unwrap_or(yours);
-        let crowd =
-            usize::from(self.from.is_some()) + usize::from(p.pr.is_some() || self.meta.is_some());
-
-        let mut top = el(&STYLES, "top").child(
-            el(&STYLES, "status")
-                .tag("span")
-                .element(TaskGlyph::new(sub("glyph"), p.status))
-                .text(status_words(p.status)),
-        );
-        if let Some(now) = p.now.filter(|now| !now.is_empty()) {
-            top = top.child(
-                el(&STYLES, "nowText")
-                    .tag("span")
-                    .attr("title", now.clone())
-                    .text(now),
-            );
-        }
-        if !p.started.is_empty() {
-            top = top.child(el(&STYLES, "at").tag("span").text(p.started));
-        }
-
-        let mut lead = el(&STYLES, "lead")
-            .tag("span")
-            .child(el(&STYLES, "leadLabel").tag("span").text(if p.question {
-                t.answered_by
-            } else {
-                t.lead
-            }))
+        let props = self.props;
+        let status = props.status;
+        let yours = status == TaskStatus::Yours;
+        let answers = props.asks.unwrap_or(yours);
+        let label: SharedString = props
+            .text
+            .status
+            .get(status_class(status))
+            .cloned()
+            .unwrap_or_else(|| {
+                match status {
+                    TaskStatus::Stopped => words().kit.foundations.stopped_by_you,
+                    _ => task_status_text(status),
+                }
+                .into()
+            });
+        let why = props.why.filter(|why| !why.is_empty());
+        let now = props.now.filter(|now| !now.is_empty());
+        let top = el(&STYLES, "top")
             .child(
-                Model::new(sub("lead"), p.lead)
+                el(&STYLES, "status")
+                    .tag("span")
+                    .child(
+                        El::new()
+                            .tag("span")
+                            .style("display", "contents")
+                            .element(TaskGlyph::new((id.clone(), "glyph"), status)),
+                    )
+                    .text(label),
+            )
+            .when_some(now, |top, now| {
+                top.child(
+                    el(&STYLES, "nowText")
+                        .tag("span")
+                        .attr("title", now.clone())
+                        .text(now),
+                )
+            })
+            .when(!props.started.is_empty(), |top| {
+                top.child(el(&STYLES, "at").tag("span").text(props.started.clone()))
+            });
+        let crowd = usize::from(props.from.is_some())
+            + usize::from(props.pr.is_some() || self.meta.is_some());
+        let lead = el(&STYLES, "lead")
+            .tag("span")
+            .child(
+                el(&STYLES, "leadLabel")
+                    .tag("span")
+                    .text(if props.question {
+                        text.answered_by
+                    } else {
+                        text.lead
+                    }),
+            )
+            .child(
+                Model::new((id.clone(), "lead"), props.lead)
                     .short(true)
                     .class(&STYLES, "leadModel")
                     .el(),
-            );
-        if let Some(effort) = p.effort {
-            lead = lead.child(el(&STYLES, "effort").tag("span").text(effort));
-        }
-        let mut facts = el(&STYLES, "facts")
+            )
+            .when_some(props.effort, |lead, effort| {
+                lead.child(el(&STYLES, "effort").tag("span").text(effort))
+            });
+        let facts = el(&STYLES, "facts")
             .attr("data-crowd", crowd.to_string())
-            .child(lead);
-        if let Some(meta) = self.meta {
-            facts = facts.child(el(&STYLES, "pr").tag("span").element(meta));
-        }
-        if let Some(from) = self.from {
-            facts = facts.element(from);
-        }
-        if let Some(pr) = p.pr {
-            facts = facts.child(
-                el(&STYLES, "pr")
-                    .tag("span")
-                    .attr("title", pr.clone())
-                    .child(
-                        El::new()
-                            .tag("svg")
-                            .styling(Icon::new(IconName::Pr).size(11.)),
+            .child(lead)
+            .when_some(self.meta, |facts, meta| {
+                facts.child(el(&STYLES, "pr").tag("span").element(meta))
+            })
+            .when_some(props.from, |facts, from| {
+                facts.child(IssueRef::new(from).el())
+            })
+            .when_some(props.pr, |facts, pr| {
+                facts.child(
+                    el(&STYLES, "pr")
+                        .tag("span")
+                        .child(
+                            El::new()
+                                .tag("svg")
+                                .styling(Icon::new(IconName::Pr).size(11.)),
+                        )
+                        .child(el(&STYLES, "prName").tag("span").text(pr)),
+                )
+            })
+            .when_some(self.foot_note, |facts, note| facts.element(note));
+        let open = self.on_open.map(|open| {
+            let task = props.task.clone();
+            el(&STYLES, "next").element(
+                NextSteps::new().child(
+                    NextStep::new(
+                        (id.clone(), "open"),
+                        if answers { text.answer } else { text.open },
                     )
-                    .child(el(&STYLES, "prName").tag("span").text(pr)),
-            );
-        }
-        if let Some(note) = self.foot_note {
-            facts = facts.element(note);
-        }
-        let mut foot = el(&STYLES, "foot").id(sub("foot")).child(facts);
-        if let Some(on_open) = self.on_open {
-            let task = p.task.clone();
-            foot = foot.child(
-                el(&STYLES, "next").styling(
-                    NextSteps::new().child(
-                        NextStep::new(sub("open"), if answers { t.answer } else { t.open })
-                            .signal(yours)
-                            .arrow(true)
-                            .on_press(move |window, cx| on_open(&task, window, cx)),
-                    ),
+                    .signal(yours)
+                    .arrow(true)
+                    .on_press(move |window, cx| open(&task, window, cx)),
                 ),
-            );
-        }
-
-        let mut card = el(&STYLES, "card").tag("article");
-        let status = status_class(p.status);
-        if !status.is_empty() {
-            card = card.class(&STYLES, status);
-        }
-        card.when(p.fresh, |card| card.class(&STYLES, "fresh"))
-            .when(p.found, |card| card.class(&STYLES, "found"))
-            .attr("data-task", p.task)
+            )
+        });
+        let steps: Vec<&str> = props.steps.iter().map(SharedString::as_ref).collect();
+        let track = (!steps.is_empty()).then(|| {
+            el(&STYLES, "track").element(
+                StepTrack::new(
+                    (id.clone(), "track"),
+                    track_of(
+                        &steps,
+                        props.at,
+                        props.seen.unwrap_or(props.at),
+                        status == TaskStatus::Done,
+                    ),
+                )
+                .status(status)
+                .labels(true)
+                .fresh(props.fresh),
+            )
+        });
+        el(&STYLES, "card")
+            .tag("article")
+            .class(&STYLES, status_class(status))
+            .when(props.fresh, |card| card.class(&STYLES, "fresh"))
+            .when(props.found, |card| card.class(&STYLES, "found"))
             .attr("data-rhythm", Rhythm::Card.name())
             .on(div()
                 .id(id.clone())
                 .role(Role::Article)
-                .aria_label(p.title.clone()))
+                .aria_label(props.title.clone()))
             .observed()
-            .refine(&self.style)
             .child(top)
-            .child(el(&STYLES, "title").tag("p").text(p.title))
-            .children(
-                p.why
-                    .filter(|why| !why.is_empty())
-                    .map(|why| line("why", why)),
-            )
-            .children(p.errands.into_iter().map(|errand| line("errand", errand)))
-            .when(!p.steps.is_empty(), |card| {
-                let names: Vec<&str> = p.steps.iter().map(|step| step.as_ref()).collect();
-                card.element(
-                    StepTrack::new(
-                        sub("track"),
-                        track_of(
-                            &names,
-                            p.at,
-                            p.seen.unwrap_or(p.at),
-                            p.status == TaskStatus::Done,
-                        ),
-                    )
-                    .status(p.status)
-                    .labels(true)
-                    .fresh(p.fresh)
-                    .class(&STYLES, "track"),
+            .child(el(&STYLES, "title").tag("p").text(props.title.clone()))
+            .when_some(why, |card, why| {
+                card.child(
+                    el(&STYLES, "why")
+                        .tag("p")
+                        .attr("title", why.clone())
+                        .text(why),
                 )
             })
-            .child(foot)
+            .children(props.errands.into_iter().map(|line| {
+                el(&STYLES, "errand")
+                    .tag("p")
+                    .attr("title", line.clone())
+                    .text(line)
+            }))
+            .when_some(track, |card, track| card.child(track))
+            .child(
+                el(&STYLES, "foot")
+                    .child(facts)
+                    .when_some(open, |foot, open| foot.child(open)),
+            )
+    }
+}
+
+/// What a story's JSON gives a task's mark beside its handler.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskMarkProps {
+    pub task: SharedString,
+    pub verb: SharedString,
+    #[serde(default)]
+    pub detail: Option<SharedString>,
+    pub at: SharedString,
+    pub steps: Vec<SharedString>,
+    pub step: usize,
+    #[serde(default)]
+    pub seen: Option<usize>,
+    pub now: SharedString,
+    #[serde(default)]
+    pub last: bool,
+}
+
+/// The line that marks where a task changed.
+#[derive(IntoElement)]
+pub struct TaskMark {
+    id: ElementId,
+    props: TaskMarkProps,
+    on_jump: Option<Rc<dyn Fn(&mut Window, &mut App)>>,
+}
+
+impl TaskMark {
+    pub fn new(id: impl Into<ElementId>, props: TaskMarkProps) -> TaskMark {
+        TaskMark {
+            id: id.into(),
+            props,
+            on_jump: None,
+        }
+    }
+
+    pub fn on_jump(mut self, jump: impl Fn(&mut Window, &mut App) + 'static) -> TaskMark {
+        self.on_jump = Some(Rc::new(jump));
+        self
+    }
+}
+
+impl RenderOnce for TaskMark {
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        let text = &words().kit.coordinator.task_mark;
+        let id = self.id;
+        let props = self.props;
+        let steps: Vec<&str> = props.steps.iter().map(SharedString::as_ref).collect();
+        let track = track_of(&steps, props.step, props.seen.unwrap_or(props.step), false);
+        let pips = el(&STYLES, "pips").tag("span").children(
+            track
+                .iter()
+                .map(|item| El::new().tag("i").class(&STYLES, item.state.as_str())),
+        );
+        let go = self.on_jump.map(|jump| {
+            let button = ActionButton::new((id.clone(), "go"), text.now(&props.now))
+                .size(ActionSize::Small)
+                .flush(Flush::End)
+                .trailing_icon(IconName::Down)
+                .on_click(move |_, window, cx| jump(window, cx));
+            el(&STYLES, "go").tag("span").element(
+                Tooltip::new((id.clone(), "jump"), button.into_any_element(), text.jump)
+                    .align(Align::End),
+            )
+        });
+        el(&STYLES, "mark")
+            .when(props.last, |mark| mark.class(&STYLES, "last"))
+            .attr("data-rhythm", Rhythm::Mark.name())
+            .child(pips)
+            .child(
+                el(&STYLES, "markLabel")
+                    .tag("span")
+                    .child(El::new().tag("b").text(text.task(&props.task)))
+                    .text(format!(" {}", props.verb)),
+            )
+            .when_some(props.detail, |mark, detail| {
+                mark.child(el(&STYLES, "detail").tag("span").text(detail))
+            })
+            .child(el(&STYLES, "rule").tag("span"))
+            .child(el(&STYLES, "markAt").tag("span").text(props.at))
+            .when_some(go, |mark, go| mark.child(go))
     }
 }
