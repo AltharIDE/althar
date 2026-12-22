@@ -98,11 +98,17 @@ fn serve(taken: Receiver<Command>, heard: Heard) {
             Command::Show(id, notice) => {
                 if !asked {
                     asked = true;
-                    let answered = RcBlock::new(|_: Bool, _: *mut NSError| {});
+                    // The centre turns away what comes before the person has answered: the first waits for it, and
+                    // those after it in the channel.
+                    let (answer, answered) = mpsc::channel();
+                    let answers = RcBlock::new(move |_: Bool, _: *mut NSError| {
+                        let _ = answer.send(());
+                    });
                     center.requestAuthorizationWithOptions_completionHandler(
                         UNAuthorizationOptions::Alert | UNAuthorizationOptions::Sound,
-                        &answered,
+                        &answers,
                     );
+                    let _ = answered.recv();
                 }
                 show(&center, launch, id, &notice, heard.clone());
             }

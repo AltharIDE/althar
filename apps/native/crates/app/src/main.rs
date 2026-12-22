@@ -74,6 +74,7 @@ use althar_shell::preferences::read_app_preferences;
 use althar_shell::quit::{LastClosed, QuitAnswer, QuitTesting, Quitting, last_closed_does};
 use althar_shell::runtime::{Runtime, RuntimeOptions, ToRuntime};
 use althar_shell::services::{Services, ServicesOptions, packaged};
+use althar_shell::windows::scheme::{Scheme, kept_scheme_in};
 use althar_shell::windows::{OPENS_AT, SMALLEST};
 use althar_window::features::report::words::About;
 use althar_window::features::tabs::link_drafts::{Drafted, Unread};
@@ -130,7 +131,7 @@ fn main() {
     // a problem (`althar_shell::services`).
     // What the services need of the window: what is in front, a notification clicked, what waits.
     let (told, telling) = async_channel::unbounded();
-    let window_hooks = Arc::new(WindowHooks::new(told));
+    let window_hooks = Arc::new(WindowHooks::new(told, places.profile.clone()));
     // An update that changes how it stands is drawn as it does.
     let (update_changed, update_changes) = async_channel::unbounded();
     let online_changed = update_changed.clone();
@@ -228,12 +229,12 @@ fn main() {
     let application = gpui_kit::application().with_quit_mode(gpui_kit::QuitMode::Explicit);
     // Quitting as Electron's main quits (althar_shell::quit): it asks while work runs, says once that Althar went to
     // the tray, and keeps the person's choice; what it asks of the window comes on `quit_telling`.
-    let in_tray = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let in_reach = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let (quit_told, quit_telling) = async_channel::unbounded();
     let app_quit = Arc::new(AppQuit::new(
         services.clone(),
         runtime.clone(),
-        in_tray.clone(),
+        in_reach.clone(),
         quit_told,
     ));
     let quit_testing = QuitTesting::from_env(cfg!(feature = "test-hooks"));
@@ -283,6 +284,14 @@ fn main() {
             Appearance::System => "system",
         };
         window_host::show_appearance(chosen, cx);
+        // On Linux the desktop says it a moment later: as it last said meanwhile, so the window never opens light on a
+        // dark desktop.
+        if cfg!(target_os = "linux")
+            && chosen == "system"
+            && let Some(scheme) = kept_scheme_in(&profile).read()
+        {
+            window_host::show_scheme(scheme, cx);
+        }
         let kept = Places::here();
         let data = window_host::DataPlaces {
             profile: kept.profile,
@@ -301,6 +310,7 @@ fn main() {
         pictures::serve(sent.clone(), store, workspaces.clone(), cx);
         let (update_asks, update_asked) = async_channel::unbounded();
         let told_edge = window_host::ToldEdge::default();
+        let relays = elsewhere.clone();
         let host: Hosted = Rc::new(window_host::AppHost::new(
             services.clone(),
             data,
@@ -310,6 +320,7 @@ fn main() {
                 runtime: runtime.clone(),
                 updates: update_asks,
                 update_changes,
+                relays_off: Rc::new(move || relays.connections.relays_off()),
             },
             task_root,
             told_edge.clone(),
@@ -330,6 +341,7 @@ fn main() {
             app_quit,
             quit_testing,
             waiting_ask: RefCell::new(None),
+            waiting: RefCell::default(),
             zoom: Rc::new(Cell::new(zoom::kept(&opened.saved))),
             stores,
             connecting: Cell::new(false),
@@ -342,7 +354,7 @@ fn main() {
             host,
         });
         menus::install(packaged(), !packaged(), Rc::new(Act(shell.clone())), cx);
-        let edge = Edge::start(Rc::new(Act(shell.clone())), in_tray, cx);
+        let edge = Edge::start(Rc::new(Act(shell.clone())), in_reach, cx);
         let _ = told_edge.set(Rc::downgrade(&edge));
         *shell.edge.borrow_mut() = Some(edge);
         {
@@ -481,6 +493,8 @@ pub(crate) struct Shell {
     zoom: Rc<Cell<f32>>,
     /// Quit's question, waiting for the window it is asked in to open.
     waiting_ask: RefCell<Option<WaitingAsk>>,
+    /// What waits for the window being opened, in the order it was asked: a thread, a link's draft, a report.
+    waiting: RefCell<Vec<WaitsForWindow>>,
     /// Connect a workspace is open: a setup under way is said there.
     connecting: Cell<bool>,
     /// What the window's stores run on.
@@ -536,6 +550,9 @@ impl LinkApp for SystemLinks {
     }
 }
 
+/// What is done once there is a window to do it in.
+type WaitsForWindow = Box<dyn FnOnce(&Rc<Shell>, &mut App)>;
+
 /// The shell, as the menus and the edge reach it.
 struct Act(Rc<Shell>);
 
@@ -547,10 +564,10 @@ impl MenuDoes for Act {
         self.0.check_for_updates(None, cx);
     }
     fn report(&self, cx: &mut App) {
-        self.0.forward(cx);
-        if let Some((_, view)) = self.0.shown(cx) {
+        // Only this computer's window reports a problem: it takes its place back where it is parked.
+        self.0.in_window(HERE, cx, |view, cx| {
             view.read(cx).report(About::Asked, cx);
-        }
+        });
     }
     fn workspaces(&self, cx: &mut App) {
         self.0.show_workspaces(cx);
@@ -591,6 +608,9 @@ impl EdgeDoes for Act {
     }
     fn quit(&self, cx: &mut App) {
         self.0.ask_quit(cx);
+    }
+    fn scheme_said(&self, scheme: Option<Scheme>, cx: &mut App) {
+        self.0.scheme_said(scheme, cx);
     }
 }
 
@@ -700,9 +720,9 @@ impl Shell {
             });
             let services = shell.services.clone();
             let asked = shell.clone();
-            // Which workspace is in front, for attention: this computer's while the window is active.
+            // Which workspace is in front, for attention: the one shown, while the window is active.
             let hooks = shell.window_hooks.clone();
-            hooks.focused(Some(ATTENTION_HERE.to_owned()));
+            hooks.focused(Some(attention_of(HERE)));
             view.update(cx, |view, cx| {
                 view.set_chrome(bar, cx);
                 // The runtime's background work and the first look for updates wait for it.
@@ -718,7 +738,7 @@ impl Shell {
             let frame = cx.new(|cx| {
                 cx.observe_window_activation(window, move |frame: &mut Frame, window, cx| {
                     let active = window.is_window_active();
-                    hooks.focused(active.then(|| ATTENTION_HERE.to_owned()));
+                    hooks.focused(active.then(|| attention_of(frame.shown_id())));
                     if active {
                         fronted.usage().window_opened();
                         frame.shown().read(cx).came_forward(cx);
@@ -730,6 +750,17 @@ impl Shell {
                             edge.front(active, cx);
                         }
                     });
+                })
+                .detach();
+                // The system switched to dark or light: the windows follow it where the person has them do so. On Linux
+                // the desktop's portal says it (`scheme_said`).
+                let preferences = shell.services.preferences().clone();
+                cx.observe_window_appearance(window, move |_, _, cx| {
+                    if !cfg!(target_os = "linux")
+                        && preferences.now().appearance == Appearance::System
+                    {
+                        window_host::show_appearance("system", cx);
+                    }
                 })
                 .detach();
                 Frame::new(HERE, view)
@@ -763,6 +794,12 @@ impl Shell {
                 if let Some((asked, answered)) = waiting {
                     cx.update(|cx| ask_quit_in(&view, &asked, answered, cx));
                 }
+                let waiting = shell.waiting.take();
+                cx.update(|cx| {
+                    for then in waiting {
+                        then(&shell, cx);
+                    }
+                });
                 // Links held until there was a window go to it now.
                 let held = shell.links.borrow_mut().windows_open();
                 cx.update(|cx| {
@@ -819,11 +856,7 @@ impl Shell {
             Ask::ShowBackup(_) => {}
             // Back to this computer's window, which a workspace elsewhere took the place of.
             Ask::GoBack(_) => {
-                if let Some(frame) = self.frame.borrow().clone() {
-                    frame.update(cx, |frame, cx| {
-                        frame.show(HERE, cx);
-                    });
-                }
+                self.show(HERE, cx);
             }
         }
     }
@@ -879,13 +912,64 @@ impl Shell {
     /// This computer's window, on New project.
     fn new_project_here(self: &Rc<Shell>, cx: &mut App) {
         self.manage(false, cx);
-        let Some(frame) = self.frame.borrow().clone() else {
-            return;
-        };
-        frame.update(cx, |frame, cx| frame.show(HERE, cx));
-        if let Some((_, view)) = self.shown(cx) {
+        if let Some(view) = self.show(HERE, cx) {
             view.update(cx, |view, cx| view.new_project(cx));
         }
+    }
+
+    /// Shows a workspace's window in the place of the one shown, where the OS window holds it: attention hears which
+    /// workspace is in front.
+    fn show(&self, id: &str, cx: &mut App) -> Option<Entity<WindowView>> {
+        let frame = self.frame.borrow().clone()?;
+        if !frame.update(cx, |frame, cx| frame.show(id, cx)) {
+            return None;
+        }
+        let window = self.window.borrow().as_ref().map(|(window, _)| *window);
+        if window.is_some() && cx.active_window() == window {
+            self.window_hooks.focused(Some(attention_of(id)));
+        }
+        Some(frame.read(cx).shown().clone())
+    }
+
+    /// Brings Althar's window forward on a workspace, a parked one taking its place back, and does `then` in it: now, or
+    /// once the window opened for it is there to hear it (Electron's `forwardTelling`).
+    fn in_window(
+        self: &Rc<Shell>,
+        id: &str,
+        cx: &mut App,
+        then: impl FnOnce(&Entity<WindowView>, &mut App) + 'static,
+    ) {
+        self.forward(cx);
+        let id = id.to_owned();
+        let does = move |shell: &Rc<Shell>, cx: &mut App| {
+            if let Some(view) = shell.show(&id, cx) {
+                then(&view, cx);
+            }
+        };
+        if self.frame.borrow().is_some() {
+            does(self, cx);
+        } else if self.opening.get() {
+            self.waiting.borrow_mut().push(Box::new(does));
+        }
+    }
+
+    /// The desktop said its colour scheme (Linux's portal): the windows follow it where the person has them do so, and
+    /// it is kept, so the next launch opens in it at once.
+    fn scheme_said(&self, scheme: Option<Scheme>, cx: &mut App) {
+        let Some(scheme) = scheme else { return };
+        if self.services.preferences().now().appearance == Appearance::System {
+            window_host::show_scheme(scheme, cx);
+        }
+        let kept = kept_scheme_in(Places::here().profile);
+        cx.background_executor()
+            .spawn(async move {
+                if kept.read() != Some(scheme)
+                    && let Err(error) = kept.write(scheme)
+                {
+                    eprintln!("the desktop's colour scheme wasn't kept: {error}");
+                }
+            })
+            .detach();
     }
 
     /// Claims saying that workspaces are experimental, once for the profile; kept off the window's thread.
@@ -1142,12 +1226,15 @@ impl Shell {
             });
             frame.update(cx, |frame, cx| frame.park(id.clone(), view, cx));
         }
-        frame.update(cx, |frame, cx| {
-            frame.show(&id, cx);
-        });
-        if let Some(project_id) = opening.project_id
-            && let Some((_, view)) = self.shown(cx)
-        {
+        // Manage workspaces, or the dialog it was connected in, was asked for it: over once its window shows.
+        self.manage(false, cx);
+        let Some(view) = self.show(&id, cx) else {
+            return;
+        };
+        if opening.fresh {
+            view.update(cx, |view, cx| view.new_project(cx));
+        }
+        if let Some(project_id) = opening.project_id {
             let place = Place::on(
                 id,
                 At::Project {
@@ -1195,15 +1282,17 @@ impl Shell {
     /// in its composer (Electron's `althar:draft-link`; the window's `features/tabs/link_drafts.rs`). Any other link, or none, brings the window
     /// forward as it was.
     fn link_does(self: &Rc<Shell>, does: LinkDoes, cx: &mut App) {
-        self.forward(cx);
         let LinkDoes::Open(link) = does else {
-            return;
+            return self.forward(cx);
         };
-        let window = self.window.borrow();
-        let Some((_, view)) = window.as_ref() else {
-            return;
-        };
-        view.update(cx, |view, cx| match link {
+        self.in_window(HERE, cx, move |view, cx| {
+            view.update(cx, |view, cx| Shell::follow(view, link, cx));
+        });
+    }
+
+    /// Follows a draft link in this computer's window.
+    fn follow(view: &mut WindowView, link: DraftLink, cx: &mut gpui_kit::Context<WindowView>) {
+        match link {
             DraftLink::Draft { project, text } => {
                 view.follow_link(Drafted { project, text }, cx);
             }
@@ -1217,32 +1306,36 @@ impl Shell {
                 };
                 view.link_unread(why, cx);
             }
-        });
+        }
     }
 
     /// What the services told the window's thread.
     fn told(self: &Rc<Shell>, told: Told, cx: &mut App) {
         match told {
-            // A notification clicked opens its thread in this computer's window, brought forward (Electron's
-            // `forwardTelling(althar:open-thread)`). Only this computer's workspace has a window yet.
+            // A notification clicked opens its thread in its workspace's window, brought forward (Electron's
+            // `openThread` and `openWorkspaceThread`); nothing where no window is on that workspace now.
             Told::OpenThread {
                 workspace,
                 thread_id,
-            } if workspace == ATTENTION_HERE => {
-                self.forward(cx);
-                if let Some((_, view)) = self.window.borrow().as_ref() {
-                    view.update(cx, |view, cx| {
-                        view.go(
-                            Place {
-                                workspace: HERE.to_owned(),
-                                at: At::Thread { thread_id },
-                            },
-                            cx,
-                        )
-                    });
+            } => {
+                let id = if workspace == ATTENTION_HERE {
+                    HERE.to_owned()
+                } else {
+                    workspace
+                };
+                let held = (self.frame.borrow().as_ref())
+                    .is_some_and(|frame| frame.read(cx).window(&id).is_some());
+                if id != HERE && !held {
+                    return;
                 }
+                let place = Place::on(id.clone(), At::Thread { thread_id });
+                self.in_window(&id, cx, move |view, cx| {
+                    view.update(cx, |view, cx| view.go(place, cx));
+                });
             }
-            Told::OpenThread { .. } => {}
+            Told::Forward => self.forward(cx),
+            // Settings reads both as it draws.
+            Told::SystemSaid => cx.refresh_windows(),
             Told::Waiting(count) => {
                 // The Dock's badge, while the count is on (a Mac's; Linux's launcher count is attention's own).
                 dock::badge(althar_shell::attention::notify::dock_count(
@@ -1326,6 +1419,8 @@ impl Shell {
         *self.window.borrow_mut() = None;
         // What it held goes with it: a question is asked in the window opened next, never in one gone.
         *self.frame.borrow_mut() = None;
+        // And every workspace elsewhere it held: none is followed, connected or heard with no window on it.
+        self.elsewhere.windows_closed();
         computer::stop(words().main.processes.computer.window_closed);
         self.window_hooks.focused(None);
         if let Some(edge) = self.edge.borrow().clone() {
@@ -1445,6 +1540,11 @@ fn ask_quit_in(
 
 /// This computer's workspace, as attention names it.
 const ATTENTION_HERE: &str = "local";
+
+/// A workspace's window, by its id in the OS window, as attention names its workspace.
+fn attention_of(id: &str) -> String {
+    if id == HERE { ATTENTION_HERE } else { id }.to_owned()
+}
 
 fn language(places: &Places) -> &'static str {
     let setting = saved_language(&places.profile);

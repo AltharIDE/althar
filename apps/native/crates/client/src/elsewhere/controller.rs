@@ -793,6 +793,12 @@ impl Controller {
         Ok(())
     }
 
+    /// A paired workspace's relay names, as it says them connecting: kept with it, to reach it from anywhere next time.
+    pub fn relayed(&self, id: &str, names: &[String]) -> Result<(), String> {
+        self.available()?;
+        self.options.store.relayed(id, names)
+    }
+
     /// Undo: a workspace this app forgot a moment ago, back where it was, as the app held it.
     pub fn restore(&self, owner: Owner, id: &Value) -> Result<(), String> {
         self.available()?;

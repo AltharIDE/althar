@@ -9,6 +9,7 @@ use althar_contract::{
     ThreadSnapshot,
 };
 use althar_kit::css::{El, Module, el};
+use althar_kit::dom::safe_href;
 use althar_kit::foundations::brands::Brand;
 use althar_kit::foundations::{Icon, IconName};
 use althar_kit::primitives::{LinkButton, Problem, Tooltip};
@@ -785,8 +786,10 @@ impl ComposerPane {
             });
         })
         .on_open_url(move |id, _, cx| {
-            if let Some((_, url)) = urls.iter().find(|(row, _)| row == id) {
-                cx.open_url(url);
+            if let Some((_, url)) = urls.iter().find(|(row, _)| row == id)
+                && let Some(url) = safe_href(Some(url))
+            {
+                cx.open_url(&url);
             }
         })
         .on_stop_listening(model(TaskModel::stop_listening))
