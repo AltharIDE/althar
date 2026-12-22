@@ -752,6 +752,28 @@ mod tests {
         assert!(panel(cx).is_none());
     }
 
+    /// It stays where the pointer reaches its panel as it still pops open, and presses a button in it.
+    #[test]
+    fn stays_where_a_button_in_its_panel_is_pressed_as_it_opens() {
+        let mut app = app();
+        let (cx, _) = page(
+            &mut app,
+            Given {
+                hover: true,
+                ..Given::default()
+            },
+        );
+        let at = trigger(cx);
+        point_at(at, cx);
+        after(HOVER_OPEN, cx);
+        let on_panel = panel(cx).expect("its panel");
+        cx.simulate_mouse_move(on_panel, None, Modifiers::none());
+        cx.simulate_click(on_panel, Modifiers::none());
+        after(HOVER_CLOSE * 2, cx);
+        after(SETTLE, cx);
+        assert!(panel(cx).is_some());
+    }
+
     /// It stays once its button is pressed while it shows from pointing, though the pointer then goes; pressed again,
     /// it closes as any popover.
     #[test]
