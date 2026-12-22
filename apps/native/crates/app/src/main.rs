@@ -1338,6 +1338,7 @@ impl Shell {
         self.services.launch().first_screen();
         // Quit's question went with it: a Cancel, which brings a window back where nothing else keeps Althar in reach.
         if !self.opening.get() {
+            pages::window_closed();
             self.app_quit
                 .windows
                 .store(0, std::sync::atomic::Ordering::SeqCst);
