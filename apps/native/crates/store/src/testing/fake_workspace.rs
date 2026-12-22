@@ -82,6 +82,7 @@ struct Task {
     title: String,
     created_at: String,
     settled_at: Option<String>,
+    scratch: bool,
     gone: bool,
     /// Each title it had, from the change that gave it.
     titles: Vec<(u64, String)>,
@@ -287,18 +288,19 @@ impl State {
         };
         match kind {
             "card" => match self.tasks.get(of) {
-                Some(task) if !task.gone => object(task_card(
-                    &task.project_id,
-                    at,
-                    board_task(BoardTask {
+                Some(task) if !task.gone => {
+                    let mut said = board_task(BoardTask {
                         id: of,
                         thread_id: &task.thread_id,
                         title: &task.title,
                         created_at: &task.created_at,
                         settled_at: task.settled_at.as_deref(),
-                    }),
-                    Vec::new(),
-                )),
+                    });
+                    if task.scratch {
+                        said["scratch"] = true.into();
+                    }
+                    object(task_card(&task.project_id, at, said, Vec::new()))
+                }
                 _ => gone(),
             },
             "item" => match self.items.get(of) {
@@ -850,6 +852,7 @@ impl FakeWorkspace {
                 title: title.to_owned(),
                 created_at,
                 settled_at: None,
+                scratch: false,
                 gone: false,
                 titles: Vec::new(),
             },
@@ -883,6 +886,13 @@ impl FakeWorkspace {
             .iter()
             .map(|(_, title)| title.clone())
             .collect()
+    }
+
+    /// Puts a task on Scratch, as a chat, or takes it off, as work.
+    pub fn set_scratch(&self, task_id: &str, scratch: bool, options: ChangeOptions) {
+        let mut state = self.state.borrow_mut();
+        state.task(task_id).scratch = scratch;
+        state.card_change(task_id, options);
     }
 
     pub fn settle(&self, task_id: &str, options: ChangeOptions) {

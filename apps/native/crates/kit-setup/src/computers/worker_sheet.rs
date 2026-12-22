@@ -2,6 +2,7 @@
 //! is; its agents, each signed in or not, and an agent's sign-in under way; taking it out apart at the foot, asked in a
 //! dialog first.
 
+use crate::setup_walk::as_code_shows;
 use std::rc::Rc;
 
 use althar_kit::{
@@ -718,7 +719,7 @@ fn sign_in_step(
                         .child(
                             el(&STYLES, "signInCommand")
                                 .tag("code")
-                                .text(command.clone()),
+                                .text(as_code_shows(command)),
                         )
                         .element(copy_ghost("copy-command", command))
                         .child(El::new().tag("span")),
