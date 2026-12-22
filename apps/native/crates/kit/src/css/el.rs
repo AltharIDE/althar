@@ -549,6 +549,8 @@ pub fn inline_run(pieces: Vec<Piece>, run: Run) -> AnyElement {
     // Words alone are GPUI's own text, which wraps in its block: nothing for a formatting context to place.
     if let [Piece::Text(text)] = pieces.as_slice()
         && run.wrap.is_none_or(|wrap| wrap == TextWrap::Auto)
+        // GPUI sets a centred line by its width with the space it wraps at, which hangs past it in a browser.
+        && matches!(run.align, None | Some(gpui_kit::TextAlign::Left))
         && run.indent == 0.
         && run.white_space.is_none_or(|white_space| {
             matches!(white_space, WhiteSpace::Normal | WhiteSpace::Nowrap)

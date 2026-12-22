@@ -65,11 +65,15 @@ impl Transform {
 }
 
 /// An angle (`90deg`, `-20deg`, `0.5turn`), in quarter turns clockwise.
-fn quarters(term: &Term) -> Option<f32> {
+fn quarters(term: &Term, reading: &Reading) -> Option<f32> {
     match term {
         Term::Number(zero) if *zero == 0. => Some(0.),
         Term::Dimension(degrees, unit) if unit == "deg" => Some(degrees / 90.),
         Term::Dimension(turns, unit) if unit == "turn" => Some(turns * 4.),
+        // Degrees by a number, as a fan turns each card by its place.
+        Term::Function(name, inner) if name == "calc" && inner.contains("deg") => {
+            Some(super::calc::calc_number(&inner.replace("deg", ""), reading)? / 90.)
+        }
         _ => None,
     }
 }
@@ -381,6 +385,7 @@ fn transform(terms: &[Term], reading: &Reading) -> Option<Transform> {
         (Len::Px(px), Len::Percent(share)) | (Len::Percent(share), Len::Px(px)) => {
             Some(Len::Calc { px, share })
         }
+        (Len::Calc { px, share }, Len::Px(by)) => Some(Len::Calc { px: px + by, share }),
         _ => None,
     };
     for term in terms {
@@ -398,9 +403,23 @@ fn transform(terms: &[Term], reading: &Reading) -> Option<Transform> {
                 found.scale *= number(&args[0])?
             }
             ("scalex", 1) if number(&args[0])? >= 0. => found.across *= number(&args[0])?,
-            // A move written after a turn is along the turned axes, which isn't read.
-            ("translate" | "translatex" | "translatey" | "translate3d", _) if found.turns != 0. => {
-                return None;
+            // A move written after a turn is along the turned axes: read in pixels, not in shares of its box.
+            ("translate" | "translatex" | "translatey" | "translate3d", count)
+                if found.turns != 0. =>
+            {
+                let along = |at: usize| match len(at)? {
+                    Len::Px(px) => Some(px),
+                    _ => None,
+                };
+                let (x, y) = match (name.as_str(), count) {
+                    ("translatey", 1) => (0., along(0)?),
+                    ("translate" | "translatex", 1) => (along(0)?, 0.),
+                    ("translate" | "translate3d", 2 | 3) => (along(0)?, along(1)?),
+                    _ => return None,
+                };
+                let (sin, cos) = (found.turns * std::f32::consts::FRAC_PI_2).sin_cos();
+                found.x = add(found.x, Len::Px(x * cos - y * sin))?;
+                found.y = add(found.y, Len::Px(x * sin + y * cos))?;
             }
             ("translate" | "translatex", 1) => found.x = add(found.x, len(0)?)?,
             ("translatey", 1) => found.y = add(found.y, len(0)?)?,
@@ -409,7 +428,7 @@ fn transform(terms: &[Term], reading: &Reading) -> Option<Transform> {
                 found.y = add(found.y, len(1)?)?;
             }
             ("translatez", 1) => {}
-            ("rotate" | "rotatez", 1) => found.turns += quarters(&args[0])?,
+            ("rotate" | "rotatez", 1) => found.turns += quarters(&args[0], reading)?,
             _ => return None,
         }
     }
@@ -691,7 +710,7 @@ impl Css {
                 &mut extra.rotate,
                 match ident {
                     Some("none") => Some(0.),
-                    _ => one.and_then(quarters),
+                    _ => one.and_then(|term| quarters(term, reading)),
                 },
             ),
             // `inset()` of lengths and shares of the box, with square corners; `round`, and any other shape, isn't
