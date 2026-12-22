@@ -333,6 +333,10 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
 63. **Windows' Basic Render Driver is software** (`gpui_renderer_d3d11`). Where a computer has no graphics driver it is the
    display's own adapter, and doesn't say so: `gpu_specs` knows it by its vendor and device, and what moves for ever goes
    at the pace of a window the processor draws (`althar_kit::foundations::loops::pace`).
+64. **Direct3D blurs what is behind a box** (`gpui_renderer_d3d11`). Patch 60's backdrops, as wgpu draws them, but for the
+   frame, which isn't drawn in a texture of its own: what is under a box is copied out of the render target. Opaque quads,
+   drawn ahead of the rest, are drawn a stretch at a time between the boxes. `crates/kit/tests/drawn.rs` reads what
+   Windows draws back from a real window, a blur among it.
 
 ### What the patches don't do yet
 
