@@ -8,8 +8,8 @@
 //! It is given, in its environment: `ALTHAR_CEF_DIR`, where CEF was unpacked ([`althar_web::install`]), and
 //! `ALTHAR_WEB_CACHE`, the root every page's profile goes under.
 //!
-//! Not here yet: a drag out of the page into another app, the cursor's custom images, accessibility through the helper,
-//! and the sandbox on macOS and Windows ([`sandbox`]).
+//! Not here yet: a drag out of the page into another app, the cursor's custom images, and the sandbox on macOS and
+//! Windows ([`sandbox`]).
 
 // On Windows the helper has no console, nor have the subprocesses Chromium starts from it: started by a window, a
 // console program would open one of its own. Its lines still go through the pipes it is started with.

@@ -947,6 +947,95 @@ fn the_runtime_s_page_calls_are_carried_out_on_its_owner_s_page() {
     web.stop();
 }
 
+/// What a page holds is said for assistive technology once something listens: its parts by role and name, where they show,
+/// what changes in them as it changes, and nothing once nothing listens.
+#[test]
+fn a_page_says_what_it_holds_for_assistive_technology() {
+    use althar_web::accessible::{Part, Tree};
+    fn find<'a>(part: &'a Part, role: &str) -> Option<&'a Part> {
+        if part.role == role {
+            return Some(part);
+        }
+        part.children.iter().find_map(|child| find(child, role))
+    }
+    let cache = tempfile::tempdir().unwrap();
+    let Some(web) = web_for("accessible", cache.path()) else {
+        eprintln!("skipped: ALTHAR_CEF_DIR doesn't hold CEF");
+        return;
+    };
+    let (tell, events) = mpsc::channel();
+    let page = web
+        .open(
+            Opening {
+                url: serve(
+                    "<!doctype html><title>Form</title><body style='margin:0'><h1>A form</h1>\
+                     <label>Name <input id=who value=Ada></label><button style='position:absolute;left:20px;top:1000px;width:80px;height:30px'>Send</button>",
+                ),
+                width: 300,
+                height: 200,
+                scale: 1.0,
+                purpose: Purpose::Beside,
+                profile: Some("task-accessible".into()),
+                listening: vec![],
+                allowed: vec![],
+            },
+            move |event| {
+                let _ = tell.send(event);
+            },
+        )
+        .unwrap();
+    web.send(ToHelper::Accessible { page, on: true });
+    let tree = std::cell::RefCell::new(Tree::default());
+    let until = |what: &str, there: &dyn Fn(&Part) -> bool| {
+        let by = Instant::now() + WAIT;
+        loop {
+            if tree.borrow().parts().as_ref().is_some_and(there) {
+                return;
+            }
+            match events.recv_timeout(by.saturating_duration_since(Instant::now())) {
+                Ok(PageEvent::Said(FromHelper::Accessible { places, said, .. })) => {
+                    if !places {
+                        tree.borrow_mut().changed(&said);
+                    } else if tree.borrow_mut().moved(&said) {
+                        // Scrolled: asked for afresh, as the window does.
+                        for on in [false, true] {
+                            web.send(ToHelper::Accessible { page, on });
+                        }
+                    }
+                }
+                Ok(_) => {}
+                Err(_) => panic!("never {what}: {:?}", tree.borrow().parts()),
+            }
+        }
+    };
+    until("said", &|page| {
+        page.name == "Form"
+            && find(page, "heading").is_some_and(|part| part.name == "A form")
+            && find(page, "textField")
+                .is_some_and(|part| part.name == "Name" && part.value == "Ada")
+            && find(page, "button").is_some_and(|part| (part.place.x, part.place.y) == (20., 1000.))
+    });
+    let devtools = web.devtools(page).unwrap();
+    let evaluate = |script: &str| {
+        devtools
+            .call("Runtime.evaluate", json!({ "expression": script }), WAIT)
+            .unwrap();
+    };
+    web.send(ToHelper::Focus {
+        page,
+        focused: true,
+    });
+    evaluate("who.value = 'Bob'; who.focus()");
+    until("changed", &|page| {
+        find(page, "textField").is_some_and(|part| part.value == "Bob" && part.focused)
+    });
+    evaluate("scrollTo(0, 500)");
+    until("scrolled", &|page| {
+        find(page, "button").is_some_and(|part| part.place.y == 500.)
+    });
+    web.stop();
+}
+
 /// A page drags what it has with the pointer the window passes on, its picture under it, and takes files dropped on it;
 /// words are selected by the button held; and what the page doesn't take opens nothing in its place.
 #[test]
@@ -1009,7 +1098,12 @@ fn a_page_drags_what_it_has_and_takes_files_dropped_on_it() {
             std::thread::sleep(Duration::from_millis(50));
         }
     };
-    until("loaded", "document.readyState", "complete");
+    // Its own document, not the blank one a page has before it goes anywhere, which is complete too.
+    until(
+        "loaded",
+        "document.readyState + ' ' + document.querySelectorAll('#card').length",
+        "complete 1",
+    );
     until_it_takes_a_press(&web, page, 150.0, 180.0);
     let mouse = |kind, x, y| {
         web.send(ToHelper::Mouse {

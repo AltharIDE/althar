@@ -5,6 +5,7 @@
 
 pub mod board;
 pub mod browser;
+pub mod canvases;
 pub mod edge;
 pub mod elsewhere;
 pub mod finder;

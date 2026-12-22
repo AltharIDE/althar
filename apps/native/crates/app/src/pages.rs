@@ -17,20 +17,35 @@ use althar_shell::runtime::{Answer, Runtime, ToRuntime};
 use althar_shell::services::packaged;
 use althar_shell::windows::external::thread_link_address;
 use althar_web::beside::Beside;
+use althar_web::canvases::boards::{GroundPart, GroundPin, boards_at};
+use althar_web::canvases::ground::{self, Laid};
+use althar_web::canvases::manifest::{artifact_path, file_in, manifest_at};
+use althar_web::canvases::shown::Canvases;
+use althar_web::canvases::tokens::canvas_tokens;
+use althar_web::canvases::views::CanvasTarget;
 use althar_web::cookies::owner_of_str;
 use althar_web::install::{CDN, Installer, State, this_pin, url_of};
 use althar_web::process::Launch;
 use althar_web::protocol::PageId;
 use althar_web::shots;
 use althar_web::web::Web;
-use althar_web_view::PagePane;
-use althar_window::features::browser::host::{PageHost, set_page_host};
+use althar_web_view::{CanvasPage, PagePane};
+use althar_window::features::browser::host::{
+    CanvasAt, CanvasHand, CanvasNews, CanvasPlace, CanvasPointed, HearsCanvas, PageHost,
+    set_page_host,
+};
 use althar_window::features::browser::opener::Links;
+use althar_window::features::canvases::model::{BoardPart, Pin};
 use althar_window::shared::cards::run_of::RunOpen;
+use althar_window::shared::composer::picked::{Picked, Rect};
 use althar_window::views::{ThreadScreen, WindowView};
-use gpui_kit::{App, AppContext, AsyncApp, Entity, Global, WeakEntity};
+use gpui_kit::{App, AppContext, AsyncApp, Entity, Global, Task, WeakEntity};
 
 use crate::control::PagesAsk;
+
+/// Althar's tokens, which a canvas may read at `/.althar/tokens.css`.
+const TOKENS: &str = include_str!("../../../../../packages/ui/src/styles/tokens.css");
+const NIGHT: &str = include_str!("../../../../../packages/ui/src/styles/dark.css");
 
 /// The app's web content, as the window reaches it.
 pub struct Pages {
@@ -49,6 +64,7 @@ struct Core {
     data: PathBuf,
     /// The agents' pages, where the in-page driver was found.
     beside: Option<Beside>,
+    canvases: Canvases,
     listening: Mutex<Vec<u16>>,
     /// Told as an agent's page opens or goes, for the window to show it.
     shown: Mutex<Option<async_channel::Sender<Shown>>>,
@@ -87,8 +103,14 @@ pub fn set_up(profile: &Path, cx: &mut App) {
                 }
             }));
         }
+        let canvases = Canvases::new(
+            web.clone(),
+            data.join("artifacts"),
+            canvas_tokens(TOKENS, NIGHT),
+        );
         Core {
             web,
+            canvases,
             data,
             beside,
             listening: Mutex::new(Vec::new()),
@@ -408,6 +430,164 @@ impl PageHost for Opening {
     fn outside(&self, address: &str, cx: &mut App) {
         if let Some(address) = thread_link_address(address) {
             cx.open_url(&address);
+        }
+    }
+
+    fn canvas(&self, at: CanvasAt, hears: HearsCanvas, cx: &mut App) -> Option<CanvasPlace> {
+        let core = CORE.get()?;
+        if !core.web.has_cef() && this_pin().is_none() {
+            return None;
+        }
+        let laid = match &at.boards {
+            // A canvas of boards whose boards can't be read has nothing to lay out.
+            Some(chip) => Some(Laid {
+                script: ground_script()?,
+                boards: boards_at(&core.data.join("artifacts"), &at.manifest)?,
+                locale: althar_words::locale().tag().to_owned(),
+                chip: Some(ground::Chip {
+                    title: chip.title.clone(),
+                    comment: chip.comment,
+                }),
+            }),
+            None => None,
+        };
+        let target = CanvasTarget {
+            project_id: at.project_id,
+            canvas_id: at.canvas_id,
+            version: at.version,
+            manifest: at.manifest,
+            boards: laid.is_some(),
+        };
+        let canvases = core.canvases.clone();
+        canvases.set_listening(
+            core.listening
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner())
+                .clone(),
+        );
+        let ready = cx
+            .background_executor()
+            .spawn(async move { ensure_cef(core) });
+        let page = cx.new(|cx| {
+            CanvasPage::new(
+                core.web.clone(),
+                canvases,
+                target,
+                laid,
+                ready,
+                Rc::new(move |news, cx| {
+                    if let Some(news) = said_of(news) {
+                        hears(news, cx);
+                    }
+                }),
+                cx,
+            )
+        });
+        Some(CanvasPlace {
+            view: page.clone().into(),
+            hand: Rc::new(Hand(page)),
+        })
+    }
+
+    fn canvas_file(&self, manifest: &str, path: &str, cx: &mut App) -> Task<Option<Vec<u8>>> {
+        let Some(core) = CORE.get() else {
+            return Task::ready(None);
+        };
+        let (store, manifest, path) = (
+            core.data.join("artifacts"),
+            manifest.to_owned(),
+            path.to_owned(),
+        );
+        cx.background_executor().spawn(async move {
+            let manifest = manifest_at(&store, &manifest)?;
+            std::fs::read(artifact_path(&store, &file_in(&manifest, &path)?.sha256)).ok()
+        })
+    }
+}
+
+/// The ground's script for a canvas of boards: the package's, else the desktop's build.
+fn ground_script() -> Option<String> {
+    std::fs::read_to_string(or_built("overlay/ground.js")).ok()
+}
+
+/// What a canvas's view says, as the window hears it. A board's download isn't here yet.
+fn said_of(news: ground::News) -> Option<CanvasNews> {
+    let rect = |at: althar_web::picked::BoxRect| Rect {
+        x: at.x,
+        y: at.y,
+        width: at.width,
+        height: at.height,
+    };
+    Some(match news {
+        ground::News::Drawn => CanvasNews::Drawn,
+        ground::News::Pin(n) => CanvasNews::Pin(n),
+        ground::News::Key(key) => CanvasNews::Key(key),
+        ground::News::Pointed(pointed) => {
+            let picked = pointed.picked;
+            CanvasNews::Pointed(Box::new(CanvasPointed {
+                part: BoardPart {
+                    page: pointed.page,
+                    board: pointed.board,
+                    selector: picked.selector.clone(),
+                },
+                at: rect(pointed.at),
+                crop: pointed.crop,
+                picked: Picked {
+                    selector: picked.selector,
+                    label: picked.label,
+                    text: picked.text,
+                    rect: rect(picked.rect),
+                    font: picked.font,
+                    colour: picked.colour,
+                    background: picked.background,
+                    page: (picked.page.width, picked.page.height),
+                },
+            }))
+        }
+        ground::News::State(_) | ground::News::Download(_) => return None,
+    })
+}
+
+/// What the window does to a canvas drawn here.
+struct Hand(Entity<CanvasPage>);
+
+impl CanvasHand for Hand {
+    fn reload(&self, cx: &mut App) {
+        self.0.read(cx).reload();
+    }
+
+    fn pins(&self, pins: &[Pin], cx: &mut App) {
+        let Some(ground) = self.0.read(cx).ground() else {
+            return;
+        };
+        ground.pins(
+            (pins.iter())
+                .map(|pin| GroundPin {
+                    n: pin.n.into(),
+                    page: pin.part.page.clone(),
+                    board: pin.part.board.clone(),
+                    selector: pin.part.selector.clone(),
+                    answered: pin.answered,
+                    draft: pin.draft,
+                })
+                .collect(),
+        );
+    }
+
+    fn find(&self, part: &BoardPart, cx: &mut App) {
+        if let Some(ground) = self.0.read(cx).ground() {
+            let part = GroundPart {
+                page: part.page.clone(),
+                board: part.board.clone(),
+                selector: part.selector.clone(),
+            };
+            ground.find(part, |_| ());
+        }
+    }
+
+    fn clear(&self, cx: &mut App) {
+        if let Some(ground) = self.0.read(cx).ground() {
+            ground.clear();
         }
     }
 }

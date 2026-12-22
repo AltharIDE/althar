@@ -204,12 +204,40 @@ fn css_cursor(kind: CursorType) -> &'static str {
     .map_or("default", |(_, name)| name)
 }
 
+wrap_accessibility_handler! {
+    struct PageAccessibility {
+        shared: Arc<Shared>,
+    }
+
+    impl AccessibilityHandler {
+        fn on_accessibility_tree_change(&self, value: Option<&mut Value>) {
+            say_accessible(self.shared.page, false, value);
+        }
+
+        fn on_accessibility_location_change(&self, value: Option<&mut Value>) {
+            say_accessible(self.shared.page, true, value);
+        }
+    }
+}
+
+/// Passes on what Chromium says of a page for assistive technology.
+fn say_accessible(page: PageId, places: bool, value: Option<&mut Value>) {
+    let said = CefString::from(&write_json(value, JsonWriterOptions::default())).to_string();
+    if !said.is_empty() {
+        say(&FromHelper::Accessible { page, places, said });
+    }
+}
+
 wrap_render_handler! {
     struct PageRender {
         shared: Arc<Shared>,
     }
 
     impl RenderHandler {
+        fn accessibility_handler(&self) -> Option<AccessibilityHandler> {
+            Some(PageAccessibility::new(self.shared.clone()))
+        }
+
         fn view_rect(&self, _browser: Option<&mut Browser>, rect: Option<&mut Rect>) {
             if let Some(rect) = rect {
                 let view = self.shared.view();

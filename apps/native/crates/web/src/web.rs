@@ -388,6 +388,7 @@ impl Web {
             | FromHelper::Devtools { page, .. }
             | FromHelper::Popup { page, .. }
             | FromHelper::Request { page, .. }
+            | FromHelper::Accessible { page, .. }
             | FromHelper::Refused { page, .. }
             | FromHelper::Caret { page, .. }
             | FromHelper::Choose { page, .. }
