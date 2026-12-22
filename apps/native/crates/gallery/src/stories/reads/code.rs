@@ -146,11 +146,16 @@ pub fn stateful(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement 
 
 /// What a story's fixture of code (`thread/code`) names `name`.
 pub fn fixture<T: DeserializeOwned>(name: &str) -> T {
+    fixture_of("thread/code", name)
+}
+
+/// What the fixture file `file` names `name`, its references followed.
+pub fn fixture_of<T: DeserializeOwned>(file: &str, name: &str) -> T {
     thread_local! {
         static DATA: Data = Data::new();
     }
     let read = DATA
-        .with(|data| data.fixture(&format!("thread/code#/{name}")))
+        .with(|data| data.fixture(&format!("{file}#/{name}")))
         .unwrap_or_else(|why| panic!("{name}: {why:#}"));
     T::deserialize(&read).unwrap_or_else(|why| panic!("{name}: {why}"))
 }

@@ -33,6 +33,7 @@ pub struct ElementSnapshot {
     numeric_value: Option<f64>,
     bounds: Bounds<Pixels>,
     visible: bool,
+    transparent: bool,
     focused: Option<bool>,
     focus_action: bool,
     disabled: Option<bool>,
@@ -109,6 +110,11 @@ impl ElementSnapshot {
     }
     pub fn visible(&self) -> bool {
         self.visible
+    }
+    /// Whether it would be visible but for its own opacity of 0, as a button
+    /// that appears once pointed at: it is there, and takes a press.
+    pub fn transparent(&self) -> bool {
+        self.transparent
     }
     /// Whether the tracked focus scope contains the current keyboard focus.
     /// For a component with an explicit semantic owner, this is the owner's
@@ -235,6 +241,7 @@ impl Registration {
             path: facts.path.clone(),
             bounds: facts.bounds,
             visible: facts.visible,
+            transparent: facts.transparent,
             role: semantics.role,
             checked: semantics.checked,
             indeterminate: semantics.indeterminate,
@@ -530,6 +537,7 @@ impl<E: Element<PrepaintState = Option<Hitbox>> + InteractiveElement> Element fo
             numeric_value: node.numeric_value(),
             bounds,
             visible: false,
+            transparent: false,
             // Read focus here as well as in `paint`: a hidden ancestor (for
             // example a close button revealed on hover) skips painting its
             // children, yet the element keeps its focus binding.
@@ -601,10 +609,12 @@ impl<E: Element<PrepaintState = Option<Hitbox>> + InteractiveElement> Element fo
             .intersect(&Bounds::new(Default::default(), window.viewport_size()));
         {
             let mut facts = paint.1.facts.borrow_mut();
-            facts.visible = style.visibility != Visibility::Hidden
-                && style.opacity.unwrap_or(1.) > 0.
+            let stands = style.visibility != Visibility::Hidden
                 && clipped.size.width > px(0.)
                 && clipped.size.height > px(0.);
+            let clear = style.opacity.unwrap_or(1.) <= 0.;
+            facts.visible = stands && !clear;
+            facts.transparent = stands && clear;
             facts.focused = self
                 .focus
                 .as_ref()

@@ -120,7 +120,15 @@ fn local(element: &Element, at: &Scope, window: &mut Window, cx: &mut App) -> An
                     .next()
                     .map(|node| div().flex().child(node).into_any_element()),
                 1 => nodes.into_iter().next().map(IntoElement::into_any_element),
-                _ => Some(div().flex().children(nodes).into_any_element()),
+                // Several, as a fragment: in a line where each is inline-level, else one under another, as a block
+                // has them.
+                _ => {
+                    let inline = nodes
+                        .iter()
+                        .all(|node| node.element().is_none_or(super::html::is_inline));
+                    let part = if inline { div().flex() } else { div() };
+                    Some(part.children(nodes).into_any_element())
+                }
             }
             .unwrap_or_else(|| div().into_any_element())
         }

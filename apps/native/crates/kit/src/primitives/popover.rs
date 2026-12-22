@@ -349,8 +349,7 @@ impl RenderOnce for Popover {
             }));
         }
 
-        let timed = kept.read(cx).timed;
-        let pop = Pop::sample_placed((id.clone(), "pop"), shown, timed, window, cx);
+        let pop = Pop::sample((id.clone(), "pop"), shown, window, cx);
         if shown || pop.shown {
             if shown && kept.read(cx).giving_back {
                 kept.update(cx, |kept, _| kept.giving_back = false);

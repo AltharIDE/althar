@@ -9,13 +9,13 @@ use std::rc::Rc;
 use althar_kit::primitives::{Edge, ResizeHandle, ResizeHandleProps};
 use althar_words::words;
 use gpui_kit::{
-    AnyElement, App, AppContext, Context, Entity, IntoElement, Render, Styled, Subscription, Task,
-    Window, div,
+    AnyElement, App, AppContext, Context, Entity, IntoElement, Keystroke, Render, Styled,
+    Subscription, Task, Window, div,
 };
 use jiff::Timestamp;
 
 use super::model::ProjectModel;
-use super::rooms::{HomeRoom, Room, home_of, shown_of, toggled};
+use super::rooms::{HomeRoom, Pane, Room, home_of, shown_of, toggled};
 use super::talk_view::TalkScreen;
 use super::view::{On, ProjectIntent, ProjectShown, project};
 use crate::features::board::lanes::{lanes_of, yours_of};
@@ -25,8 +25,8 @@ use crate::navigation::Place;
 use crate::shared::code::bench::{BenchWidth, TALK_BENCH};
 use crate::shared::composer::open_coordinator::{Coordinators, Showing};
 use crate::state::Saved;
-use crate::views::Goes;
 use crate::views::live::{Live, scope};
+use crate::views::{Goes, typing};
 
 /// Whether the conversation is on the right of the board, as the person last put it.
 const SWAPPED: &str = "althar.swapped";
@@ -191,6 +191,30 @@ impl ProjectScreen {
     /// Read, or said why it can't be: it draws as itself once its board does.
     pub fn ready(&self) -> bool {
         self.ready
+    }
+
+    /// Does what a key of the screen's does, wherever the focus is but where something is typed: whether it was one.
+    pub fn pressed(
+        &mut self,
+        keystroke: &Keystroke,
+        window: &mut Window,
+        cx: &mut Context<ProjectScreen>,
+    ) -> bool {
+        let modifiers = keystroke.modifiers;
+        if modifiers.control || modifiers.alt || modifiers.platform || typing(window) {
+            return false;
+        }
+        // The home's panes: away from it, there is no layout to change.
+        let pane = match keystroke.key.as_str() {
+            "c" => Pane::Talk,
+            "b" => Pane::Board,
+            _ => return false,
+        };
+        if home_of(self.room).is_none() {
+            return false;
+        }
+        self.asked(ProjectIntent::TogglePane(pane), cx);
+        true
     }
 
     /// The divider between the conversation and the board, which draws the conversation wider or narrower.
