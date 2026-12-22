@@ -98,6 +98,7 @@ pub struct Field {
     on_secondary_enter: Option<Then>,
     focus_when: Option<Rc<Cell<bool>>>,
     forced: Forced,
+    attrs: Vec<(SharedString, SharedString)>,
     /// What the consumer sets on the root, as a `className` or a `style` does.
     style: StyleRefinement,
 }
@@ -129,6 +130,7 @@ impl Field {
             on_change: None,
             on_secondary_enter: None,
             focus_when: None,
+            attrs: Vec::new(),
             forced: forced::take(Kind::new(if area { "textarea" } else { "input" })),
             style: StyleRefinement::default(),
         }
@@ -201,6 +203,12 @@ impl Field {
     /// The words that describe it, as `aria-describedby` points at them: why what's in it will not do.
     pub fn description(mut self, description: impl Into<SharedString>) -> Field {
         self.description = Some(description.into());
+        self
+    }
+
+    /// An attribute of the web's `<input>` a play reads (`data-own-escape`), which the tree doesn't say.
+    pub fn attr(mut self, name: &'static str, value: impl Into<SharedString>) -> Field {
+        self.attrs.push((name.into(), value.into()));
         self
     }
 
@@ -583,6 +591,12 @@ impl RenderOnce for Field {
         // which has no node of its own (and tracking it here too would make the field two tab stops).
         crate::observe::say(crate::observe::Said {
             focus: Some(kept.focus(cx)),
+            // What a play reads of the `<input>`: a secret one's `type`.
+            attrs: masked
+                .then(|| ("type".into(), "password".into()))
+                .into_iter()
+                .chain(self.attrs)
+                .collect(),
             ..Default::default()
         });
         field.observe()
