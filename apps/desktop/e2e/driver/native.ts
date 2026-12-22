@@ -593,9 +593,68 @@ export const launchNative = async (home: string, env: Record<string, string>, op
     await expect.poll(() => ![null, killed].includes(runtimePid())).toBe(true)
   }
 
+  const running = () => child.exitCode === null && child.signalCode === null
+  const windows = () =>
+    hooks.ask('windows') as Promise<{
+      readonly open?: boolean
+      readonly id?: string | null
+      readonly active?: boolean
+      readonly forwards?: number
+    }>
+  const quit = async () => void (await hooks.ask('quit'))
+  /** How many times Althar had asked for its window to come forward when it was put away. */
+  let askedBefore = 0
+
   return {
     kind: 'native',
     window,
+    quit,
+    quitAnyway: async () => {
+      if (running()) await quit()
+      // The app may have gone with the first, where nothing kept it.
+      const ended = expect.poll(running).toBe(false)
+      await Promise.race([ended, quit().catch(() => undefined)])
+      await ended
+    },
+    running,
+    ended: () => ended,
+    closeWindow: async ({ reopening } = {}) => {
+      const { id } = await windows()
+      await hooks.ask(reopening === undefined ? 'close' : `close reopening ${reopening}`)
+      // Gone, or another in its place; or the app with it.
+      await expect
+        .poll(async () => {
+          if (!running()) return true
+          const now = await windows()
+          return now.open !== true || now.id !== id
+        })
+        .toBe(true)
+    },
+    windowOpen: async () => (await windows()).open === true,
+    reopen: async () => void (await hooks.ask('reopen')),
+    windowAgain: async () => {
+      await expect.poll(async () => (await windows()).open).toBe(true)
+      await hooks.ask('ready')
+      return window
+    },
+    // GPUI can't hide a window. On Linux a window manager puts one away and brings it forward, and the specs' display has
+    // none: there, it is before the person again once Althar has asked for that.
+    putAway: async () => {
+      askedBefore = Number((await windows()).forwards)
+      if (process.platform === 'linux') return
+      await hooks.ask('minimise')
+      await expect.poll(async () => (await windows()).active).toBe(false)
+    },
+    inFront: async () => {
+      const { active, forwards } = await windows()
+      return process.platform === 'linux' ? Number(forwards) > askedBefore : active === true
+    },
+    launchAgain: () =>
+      new Promise((done, fail) => {
+        const second = spawn(program(), [], { env: appEnv(home, env), stdio: 'ignore' })
+        second.on('error', fail)
+        second.on('exit', done)
+      }),
     features: async () => {
       const { accounts, changes } = await hooks.ask('features')
       return { accounts: accounts === true, changes: changes === true }

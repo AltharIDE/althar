@@ -204,8 +204,22 @@ pub enum ImageRefused {
     Unsupported,
 }
 
+/// How far a first run's welcome came (`WelcomeMilestone`): never what the person wrote or chose by name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WelcomeMilestone {
+    /// A step shown, by its name.
+    Step(&'static str),
+    /// The first project tried, by the way its code comes in, and whether it was made.
+    Project { way: &'static str, created: bool },
+    /// Its last step opened the project.
+    Completed,
+}
+
 /// What the window asks of the shell.
 pub trait Host {
+    /// Says how far a first run's welcome came, for the usage data the person leaves on (`host.welcomeUsage`).
+    fn welcome_usage(&self, _milestone: WelcomeMilestone) {}
+
     /// The system the app runs on (`host.platform`).
     fn platform(&self) -> Platform {
         Platform::current()
