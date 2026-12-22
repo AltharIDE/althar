@@ -625,8 +625,8 @@ pub struct SetupHostKey {
     kicker: SharedString,
     what: SharedString,
     fingerprint: SharedString,
-    /// Where the machine prints it, to compare.
-    note: Option<AnyElement>,
+    /// Where the machine prints it, to compare: its words flow and wrap in the note, a command among them.
+    note: Option<El>,
 }
 
 impl SetupHostKey {
@@ -645,8 +645,8 @@ impl SetupHostKey {
         }
     }
 
-    pub fn note(mut self, note: impl IntoElement) -> SetupHostKey {
-        self.note = Some(note.into_any_element());
+    pub fn note(mut self, note: El) -> SetupHostKey {
+        self.note = Some(note);
         self
     }
 }
@@ -665,8 +665,54 @@ impl RenderOnce for SetupHostKey {
             )
             .when_some(self.note, |card, note| {
                 // The card's own line, which the note's words stand on: a span among a block's children.
-                card.child(El::new().child(el(&STYLES, "note").tag("span").element(note)))
+                card.child(El::new().child(el(&STYLES, "note").tag("span").child(note)))
             });
         el(&STYLES, "ask").styling(card)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use althar_kit::{observe, primitives::Code};
+    use gpui_kit::{ParentElement as _, Styled as _, div, px};
+
+    use super::*;
+    use crate::harness::{app, frame, open};
+
+    #[test]
+    fn a_keys_note_wraps_inside_its_card() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            let note = El::new()
+                .tag("span")
+                .text("On the server, ")
+                .inline(Code::new().child("ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub"))
+                .text(" prints it. Your provider’s console shows it too.");
+            div()
+                .w(px(420.))
+                .flex()
+                .flex_col()
+                .child(
+                    SetupHostKey::new("key", "First time", "Is this its key?", "SHA256:x")
+                        .note(note),
+                )
+                .child("Look it over")
+                .into_any_element()
+        });
+        cx.update(|window, _| window.keep_painted_text(true));
+        frame(cx);
+        let lines = cx.update(|window, _| observe::painted_text(window));
+        let after = lines
+            .iter()
+            .find(|line| line.text.contains("Look it over"))
+            .expect("what follows");
+        let last = lines
+            .iter()
+            .find(|line| line.text.contains("shows it too"))
+            .expect("the note");
+        assert!(
+            last.bounds.bottom() <= after.bounds.top(),
+            "{last:?} runs over {after:?}"
+        );
     }
 }

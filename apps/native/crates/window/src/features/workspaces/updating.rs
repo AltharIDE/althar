@@ -28,6 +28,8 @@ use futures_lite::future::BoxedLocal;
 
 use crate::model::{Scope, State};
 
+/// The newest host release whose window can't make projects there.
+pub const LAST_WITHOUT_MAKING_PROJECTS: &str = "0.1.0";
 /// The newest host release whose window can't set it up: sign its agents in or connect its code hosts from here. A
 /// workspace on it, or older, is offered its update for that once a release past it is out, as for each below.
 pub const LAST_WITHOUT_SETTING_UP: &str = "0.2.0";
