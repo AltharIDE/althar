@@ -249,6 +249,13 @@ fn permission_words(asked: &str) -> &str {
     }
 }
 
+/// That the page of a run on a worker is still loading, with how many files have come; none of any other, or before enough
+/// have to say so.
+fn loading_words(state: &PageState) -> Option<String> {
+    let files = (state.preview_files).filter(|&files| state.loading && files >= 10)?;
+    Some(words().app.projects.page_view.preview_loading(files as f64))
+}
+
 /// The line under the bar, in words: its icon, what it says, and whether the person can take it away.
 pub fn line_words(line: &Line) -> (IconName, String, bool) {
     let said = &words().app.projects.page_view;
@@ -671,8 +678,7 @@ impl PagePane {
         let state = state?;
         let Some(line) = &state.line else {
             // A run on a worker can serve hundreds of files before its app draws anything.
-            if let Some(files) = state.preview_files.filter(|&n| state.loading && n >= 10) {
-                let loading = said.preview_loading(files as f64);
+            if let Some(loading) = loading_words(&state) {
                 return Some(PageLine::new("page-line", IconName::Reload, loading));
             }
             return state.working.then(|| {
@@ -931,6 +937,19 @@ mod tests {
         let (shown, full) = bar_address(Some(&state));
         assert_eq!(shown, shown_address("https://www.example.com/a?b=1"));
         assert_eq!(full, "https://www.example.com/a?b=1");
+        // A run's on a worker counts its files as it loads, once there are enough to say so.
+        let loading = |loading, files| {
+            loading_words(&PageState {
+                loading,
+                preview_files: files,
+                ..state.clone()
+            })
+        };
+        let said = words().app.projects.page_view.preview_loading(120.0);
+        assert_eq!(loading(true, Some(120)), Some(said));
+        assert_eq!(loading(true, Some(9)), None);
+        assert_eq!(loading(false, Some(120)), None);
+        assert_eq!(loading(true, None), None);
     }
 
     #[test]
