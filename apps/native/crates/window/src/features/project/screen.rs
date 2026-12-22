@@ -61,8 +61,6 @@ pub struct Rooms {
     pub preferences: Rc<PreferenceStore>,
     /// The window's tabs, which keep the view each project was last on.
     pub tabs: Tabs,
-    /// What the person set for this computer.
-    pub preferences: Rc<PreferenceStore>,
 }
 
 pub struct ProjectScreen {
