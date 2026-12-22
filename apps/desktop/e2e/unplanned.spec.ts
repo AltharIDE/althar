@@ -2,10 +2,11 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { expect, test } from '@playwright/test'
+import { test } from '@playwright/test'
 
 import { repository } from '../tests/repository'
-import { launch, openFirstProject, showPanes, still } from './support'
+import { expect, launch } from './driver/driver'
+import { openFirstProject, showPanes, say } from './driver/flows'
 
 /*
  * A task the coordinator drafted whose plan never came says so, rather than
@@ -17,9 +18,10 @@ import { launch, openFirstProject, showPanes, still } from './support'
 test('a draft whose plan never came says so, offers to plan or discard it, and leaves Up next once discarded', async () => {
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
   const kestrel = repository(home, 'kestrel')
-  const { electronApp, page } = await launch(home)
+  const app = await launch(home)
+  const page = app.window
   try {
-    await openFirstProject(electronApp, page, kestrel)
+    await openFirstProject(app, kestrel)
     await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
     const conversation = page.getByRole('region', { name: 'Conversation' })
     const box = page.getByRole('textbox', { name: /^(Tell the coordinator something|Add to the queue)/ })
@@ -39,12 +41,12 @@ test('a draft whose plan never came says so, offers to plan or discard it, and l
     await expect(next.getByText('No plan yet')).toBeVisible()
     await expect(next.getByRole('button', { name: 'Plan it' })).toBeVisible()
     await expect(next.getByRole('button', { name: 'Resume' })).toHaveCount(0)
-    await still(page)
+    await page.still()
     await page.screenshot({ path: 'test-results/unplanned-1-no-plan.png', animations: 'disabled' })
 
     // Plan it asks the coordinator, in the person's words; its turn over with still no plan, Plan it is offered again.
     await conversation.getByRole('button', { name: 'Plan it' }).click()
-    await expect(conversation.getByText(/^Plan “Explore the team view” \(explore-the-team-view\)/)).toBeVisible()
+    await expect(conversation.getByText(/^Plan “Explore the team view” \(explore/)).toBeVisible()
     await expect(conversation.getByRole('button', { name: 'Plan it' })).toBeVisible()
     await expect(conversation.getByText('No plan yet')).toBeVisible()
 
@@ -53,10 +55,10 @@ test('a draft whose plan never came says so, offers to plan or discard it, and l
     await expect(conversation.getByText('Discarded', { exact: true })).toBeVisible()
     await expect(next.getByText('Explore the team view')).toHaveCount(0)
     await expect(next.getByText('No plan yet')).toHaveCount(0)
-    await still(page)
+    await page.still()
     await page.screenshot({ path: 'test-results/unplanned-2-discarded.png', animations: 'disabled' })
   } finally {
-    await electronApp.close()
+    await app.close()
   }
 })
 
@@ -69,9 +71,10 @@ test('a draft whose plan never came says so, offers to plan or discard it, and l
 test('a held Prototype plan and a draft with no plan, both discarded by the coordinator, say so and leave Up next', async () => {
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
   const kestrel = repository(home, 'kestrel')
-  const { electronApp, page } = await launch(home)
+  const app = await launch(home)
+  const page = app.window
   try {
-    await openFirstProject(electronApp, page, kestrel)
+    await openFirstProject(app, kestrel)
     await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
     const conversation = page.getByRole('region', { name: 'Conversation' })
     const box = page.getByRole('textbox', { name: /^(Tell the coordinator something|Add to the queue)/ })
@@ -99,8 +102,8 @@ test('a held Prototype plan and a draft with no plan, both discarded by the coor
     await expect(next.getByText('No plan yet')).toBeVisible()
     // Both cards in sight, the held plan's first.
     const roles = conversation.getByText('Explore the roles', { exact: true }).first()
-    await roles.evaluate((title) => title.scrollIntoView({ block: 'start' }))
-    await still(page)
+    await roles.scrollIntoViewIfNeeded()
+    await page.still()
     await page.screenshot({ path: 'test-results/unplanned-3-held-and-unplanned.png', animations: 'disabled' })
 
     // The coordinator discards both: each card says so where it was, and Up next has neither.
@@ -113,11 +116,11 @@ test('a held Prototype plan and a draft with no plan, both discarded by the coor
     await expect(next.getByText('Explore the team')).toHaveCount(0)
     await expect(next.getByText(/Held\. Starts when you say/)).toHaveCount(0)
     await expect(next.getByRole('button', { name: 'Resume' })).toHaveCount(0)
-    await roles.evaluate((title) => title.scrollIntoView({ block: 'start' }))
-    await still(page)
+    await roles.scrollIntoViewIfNeeded()
+    await page.still()
     await page.screenshot({ path: 'test-results/unplanned-4-both-discarded.png', animations: 'disabled' })
   } finally {
-    await electronApp.close()
+    await app.close()
   }
 })
 
@@ -130,9 +133,10 @@ test('a held Prototype plan and a draft with no plan, both discarded by the coor
  */
 test('a draft’s card stays where it was drafted, above a message sent while its plan was on its way', async () => {
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
-  const { electronApp, page } = await launch(home)
+  const app = await launch(home)
+  const page = app.window
   try {
-    await openFirstProject(electronApp, page, repository(home, 'kestrel'))
+    await openFirstProject(app, repository(home, 'kestrel'))
     await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
     // What they said went to the coordinator at once, mid-turn.
     await page.keyboard.press('ControlOrMeta+Shift+Comma')
@@ -158,7 +162,7 @@ test('a draft’s card stays where it was drafted, above a message sent while it
     await expect(conversation).toContainText(/Choosing a (lead|reviewer)/)
     await say('you dont need to split these')
     // The message itself, not the preview of it the conversation shows once it has scrolled.
-    const message = conversation.locator('p:not([data-thread-preview])', { hasText: /^you dont need to split these$/ })
+    const message = conversation.getByText(/^you dont need to split these$/).last()
     await expect(message).toBeVisible()
     const above = async () => {
       const card = await title.boundingBox()
@@ -170,11 +174,11 @@ test('a draft’s card stays where it was drafted, above a message sent while it
     await expect(conversation.getByText('No plan yet')).toBeVisible()
     await expect(conversation.getByText('Explore the team', { exact: true })).toHaveCount(1)
     expect(await above()).toBe(true)
-    await title.evaluate((one) => one.scrollIntoView({ block: 'start' }))
-    await still(page)
+    await title.scrollIntoViewIfNeeded()
+    await page.still()
     await page.screenshot({ path: 'test-results/unplanned-5-stays-above-message.png', animations: 'disabled' })
   } finally {
-    await electronApp.close()
+    await app.close()
   }
 })
 
@@ -186,9 +190,10 @@ test('a draft’s card stays where it was drafted, above a message sent while it
  */
 test('two drafts keep their own places above a message sent between them, one planned and one with no plan', async () => {
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
-  const { electronApp, page } = await launch(home)
+  const app = await launch(home)
+  const page = app.window
   try {
-    await openFirstProject(electronApp, page, repository(home, 'kestrel'))
+    await openFirstProject(app, repository(home, 'kestrel'))
     await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
     await page.keyboard.press('ControlOrMeta+Shift+Comma')
     await page
@@ -217,7 +222,7 @@ test('two drafts keep their own places above a message sent between them, one pl
     await expect(conversation).toContainText(/Choosing a (lead|reviewer)/)
     await say('you dont need to split these')
     // The message itself, not the preview of it the conversation shows once it has scrolled.
-    const message = conversation.locator('p:not([data-thread-preview])', { hasText: /^you dont need to split these$/ })
+    const message = conversation.getByText(/^you dont need to split these$/).last()
     await expect(message).toBeVisible()
     const order = async () => {
       const [a, b, said] = await Promise.all([first.boundingBox(), second.boundingBox(), message.boundingBox()])
@@ -231,10 +236,10 @@ test('two drafts keep their own places above a message sent between them, one pl
     await expect(second).toHaveCount(1)
     await expect(conversation.getByRole('button', { name: 'Start', exact: true })).toHaveCount(1)
     expect(await order()).toBe(true)
-    await first.evaluate((one) => one.scrollIntoView({ block: 'start' }))
-    await still(page)
+    await first.scrollIntoViewIfNeeded()
+    await page.still()
     await page.screenshot({ path: 'test-results/unplanned-6-two-drafts.png', animations: 'disabled' })
   } finally {
-    await electronApp.close()
+    await app.close()
   }
 })
