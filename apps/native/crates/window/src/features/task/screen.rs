@@ -22,6 +22,7 @@ use althar_kit::motion::typed_title::typed_title;
 use althar_kit::primitives::{
     Align, Button, ButtonSize, Menu, MenuItem, SegmentedOption, SplitButton,
 };
+use althar_kit::text::Selection;
 use althar_kit_board::{Place as WaysPlace, SettleWays, SettleWaysProps, Way};
 use althar_kit_chrome::abandon_task::{
     AbandonChange, AbandonTask, AbandonTaskProps, Merged as AbandonMerged,
@@ -47,7 +48,6 @@ use althar_kit_thread::thread::ThreadMeasure;
 use althar_kit_thread::thread_skeleton::ThreadSkeleton;
 use althar_kit_thread::undo_turn::{ErrorKind, UndoTurnDialog};
 use althar_kit_thread::virtual_blocks::{Block as KitBlock, Blocks, Ending, VirtualBlocks};
-use althar_kit_thread::workbench::Workbench;
 use althar_store::screens::{Board, Thread};
 use althar_store::wire::CollectionKey;
 use althar_words::words;
@@ -91,6 +91,7 @@ use super::turn_undo::{Asked, RefusedFor};
 use crate::data::merges::merge_standing_of;
 use crate::features::browser::host::{hide, open_run, opens, reopen, toggle};
 use crate::features::browser::opener::{ConversationRuns, PageRun, is_local_address, run_cards_of};
+use crate::features::canvases::arrivals::Arrivals;
 use crate::features::canvases::model::OpenCanvas;
 use crate::features::canvases::opening::ask_to_open;
 use crate::features::canvases::view::{CanvasDraft, CanvasScreen};
@@ -105,7 +106,7 @@ use crate::features::runs::model::{RunsModel, with_ask};
 use crate::features::runs::running::{Have, Running, RunsFor};
 use crate::features::runs::running_view::{RunsDrawn, RunsView};
 use crate::features::team::{ChangeTeam, can_hold, team_change_of, view::team_dialog};
-use crate::host::Hosted;
+use crate::host::{Hosted, WorkerCopies};
 use crate::model::{Scope, State};
 use crate::models::{Earlier, task_of_thread};
 use crate::navigation::ProjectSearch;
@@ -115,16 +116,15 @@ use crate::shared::cards::put_on_host::{
     HostConnection, PutOnHost, host_choices, service_of_product, thing_on,
 };
 use crate::shared::cards::run_of::{RunOpen, fix_of, printed_by};
-use crate::shared::code::bench::{BENCH, BenchWidth};
 use crate::shared::code::open_in::{
     At, Editor, EditorChoice, EditorKept, Editors, WorkspaceEditors, text_in, text_more,
 };
-use crate::shared::code::page_bench::PageBench;
 use crate::shared::code::picture_view::pictures;
 use crate::shared::code::view::{CodeBeside, editors_elsewhere};
 use crate::shared::composer::comments::CommentOn;
 use crate::shared::composer::drafts::{Drafts, draft_key};
 use crate::shared::conversation::Conversation;
+use crate::shared::conversation::quote_selected::quote_selected;
 use crate::shared::models::browser::{Browse, ModelsBrowser};
 use crate::shared::models::catalog::{Keeping, ModelPrefs, catalog_of};
 use crate::shared::models::view::worker_choice;
@@ -137,6 +137,7 @@ use crate::shared::thread::rounds::RoundBlock;
 use crate::shared::thread::view::{
     Answering, DrawSmall, Draws, PartReads, ThreadAct, earlier_turns,
 };
+use crate::shared::thread::workbench_view::{Benches, OverBoard};
 use crate::shared::ticks::Ticks;
 use crate::shared::window::preferences::{PreferenceStore, PreferencesModel};
 use crate::shared::words::{MINUTE, SECOND, clock, short_folder, workspace_name};
@@ -214,6 +215,8 @@ impl RunsFor for TaskRuns {
 }
 
 pub struct TaskScreen {
+    /// Its worker's files being copied here.
+    copying: Option<Task<()>>,
     /// What it built, run with no agent; none until its task is read, and for a review, which runs nothing of what it
     /// reads.
     runs: Option<RunsView>,
@@ -234,6 +237,8 @@ pub struct TaskScreen {
     shown: bool,
     views_made: u64,
     blocks: Blocks,
+    /// The words selected in its thread.
+    selection: Entity<Selection>,
     rounds: Option<Rc<Rounds>>,
     made_of: Option<MadeOf>,
     /// Told how often anything it hears moved.
@@ -241,9 +246,10 @@ pub struct TaskScreen {
     parts: PartReads,
     /// The code its lead names, and the file open beside its thread.
     opened: ThreadHost,
-    /// The width of what is open beside it.
-    bench: BenchWidth,
-    page_bench: PageBench,
+    /// What is open beside it, and how wide.
+    benches: Benches,
+    /// The canvases it was known to hold, for one its lead opens as it arrives.
+    arrivals: Arrivals,
     /// The face shown: the one the task's state opened on, read once, so it never moves under the person; then theirs.
     face: Option<Face>,
     asking: Option<String>,
@@ -380,8 +386,7 @@ impl TaskScreen {
             .reads()
             .watch(&keys::projects(), true, move || told.changed());
         let own_scope = scope.clone();
-        let bench = BenchWidth::new(saved.clone(), BENCH, 1280., &scope);
-        let page_bench = PageBench::new(saved.clone(), &scope);
+        let benches = Benches::new(&saved, &scope);
         let ticks = Ticks::new(&scope);
         // The screen's own scope hears the task; what is written is told to the composer alone.
         let composer = {
@@ -497,6 +502,7 @@ impl TaskScreen {
             on_wanted(move || told.changed())
         };
         let mut screen = TaskScreen {
+            copying: None,
             runs: None,
             workspace: workspace.id.clone(),
             holds: Holds::new(workspace),
@@ -512,13 +518,14 @@ impl TaskScreen {
             shown: false,
             views_made: 0,
             blocks,
+            selection: cx.new(|_| Selection::new()),
             rounds: None,
             made_of: None,
             heard: 0,
             parts,
             opened,
-            page_bench,
-            bench,
+            benches,
+            arrivals: Arrivals::default(),
             face: None,
             asking: None,
             permitting: false,
@@ -593,6 +600,9 @@ impl TaskScreen {
 
     /// It shows, or no longer does: it holds its thread while it shows, and lets it go as it hides, kept as it was.
     pub fn set_shown(&mut self, shown: bool, cx: &mut Context<TaskScreen>) {
+        if shown && !self.shown {
+            self.arrivals.restart();
+        }
         self.shown = shown;
         self.model.set_shown(shown);
         self.connections.set_shown(shown);
@@ -678,11 +688,15 @@ impl TaskScreen {
             key: self.model.draft().to_owned(),
         };
         let (live, me) = (self.live.clone(), cx.weak_entity());
+        let (goes, workspace, artifact) = (self.goes.clone(), self.workspace.clone(), id.clone());
+        let project = self.project.clone().unwrap_or_default();
         let screen = cx.new(|cx| {
             let close = move |_: &mut Window, cx: &mut App| {
                 let _ = me.update(cx, |this, cx| this.set_beside(None, cx));
             };
-            CanvasScreen::new(live, open, Some(draft), close, cx)
+            CanvasScreen::new(live, open, Some(draft), close, cx).on_artifact(move |_, cx| {
+                opens_artifact(&goes, &workspace, project.clone(), &artifact, cx)
+            })
         });
         self.set_beside(Some(screen.clone().into()), cx);
         self.canvas = Some(id);
@@ -881,6 +895,11 @@ impl TaskScreen {
         }
     }
 
+    /// Shown beside its project's board, which what opens beside it lies over.
+    pub fn over_board(&mut self, board: OverBoard) {
+        self.benches.over(board);
+    }
+
     /// Opens a canvas its conversation names: beside it, or in its artifact's room.
     fn go_to_canvas(&mut self, open: OpenCanvas, cx: &mut Context<TaskScreen>) {
         match &self.room {
@@ -1031,8 +1050,7 @@ impl TaskScreen {
                 project_id,
                 artifact,
             } => {
-                ask_to_open(&self.workspace, &project_id, &artifact);
-                open_artifacts(&self.goes, &self.workspace, project_id, cx);
+                opens_artifact(&self.goes, &self.workspace, project_id, &artifact, cx);
             }
         }
         cx.notify();
@@ -1595,39 +1613,6 @@ impl TaskScreen {
     }
 
     /// What is open beside the thread, on its workbench: as wide as the person drew it.
-    fn workbench(
-        &self,
-        width: f32,
-        panel: gpui_kit::AnyElement,
-        me: &WeakEntity<TaskScreen>,
-    ) -> Workbench {
-        let hears = |then: fn(&BenchWidth, f64)| {
-            let me = me.clone();
-            move |width: f32, _: &mut Window, cx: &mut App| {
-                let _ = me.update(cx, |this, cx| {
-                    then(&this.bench, f64::from(width));
-                    cx.notify();
-                });
-            }
-        };
-        let resets = me.clone();
-        Workbench::new(
-            "task-workbench",
-            width,
-            self.bench.min() as f32,
-            self.bench.max(None) as f32,
-        )
-        .held([Held::Any(panel)])
-        .on_width(hears(|bench, width| bench.set(width)))
-        .on_commit(hears(|bench, width| bench.keep(width)))
-        .on_reset(move |_, cx| {
-            let _ = resets.update(cx, |this, cx| {
-                this.bench.reset();
-                cx.notify();
-            });
-        })
-    }
-
     fn conversation_face(
         &mut self,
         head: &Rc<ThreadSnapshot>,
@@ -1719,9 +1704,17 @@ impl TaskScreen {
         let list = VirtualBlocks::new(&self.blocks, render)
             .ending(ending)
             .label(words().app.task.view.thread);
-        let mut face = TaskFace::new("task-face")
+        let face = TaskFace::new("task-face")
             .under(self.within)
             .blocks(&self.blocks, list)
+            .selecting({
+                let model = self.model.clone();
+                quote_selected(
+                    &self.selection,
+                    self.composer.read(cx).voice(),
+                    move |words| model.composer().quote(words),
+                )
+            })
             .composer(self.composer.clone());
         // Code opened since takes a canvas's place, as a canvas opened takes its.
         if self.canvas.is_some() && self.opened.is_open() {
@@ -1733,21 +1726,14 @@ impl TaskScreen {
             self.beside = None;
             hide(&head.task.id, cx);
         }
-        if let Some(beside) = &self.beside {
-            let (width, drawn) = (self.page_bench).drawn("task-page", beside, window);
-            face = face.panel_width(width).panel(drawn);
-        } else {
-            self.bench
-                .resized(f64::from(f32::from(window.viewport_size().width)));
-            let width = self.bench.width(None) as f32;
-            let versions = rounds_drawn.versions.clone();
-            let panel = (self.opened).panel(width, now, &ran_last(items), &*versions, window, cx);
-            if let Some(panel) = panel {
-                face = face
-                    .panel_width(width)
-                    .panel(self.workbench(width, panel, &me_too).into_any_element());
-            }
-        }
+        let (beside, opened) = (self.beside.clone(), self.opened.clone());
+        let page = beside.is_some() || opened.is_page();
+        let versions = rounds_drawn.versions.clone();
+        let ran = ran_last(items);
+        let face = (self.benches).lay(face, page, window, cx, |width, window, cx| match beside {
+            Some(beside) => Some(div().size_full().child(beside).into_any_element()),
+            None => opened.panel(width, now, &ran, &*versions, window, cx),
+        });
         // What the lead names opens beside the thread, from any part of it.
         let mut shell = self.opened.shell(true);
         let opened = match &self.room {
@@ -2305,6 +2291,27 @@ impl TaskScreen {
         TaskMenu::new("task-menu", props).handlers(handlers)
     }
 
+    /// Copies its worker's files to a folder here: shown at once as copying, until they are there or the app has said why
+    /// not. Pressed again meanwhile, that is the one.
+    fn copy_worker(&mut self, copies: Rc<dyn WorkerCopies>, cx: &mut Context<TaskScreen>) {
+        let Some(head) = self.model.head() else {
+            return;
+        };
+        if self.copying.is_some() {
+            return;
+        }
+        let calls = self.live.read(cx).workspace().calls().clone();
+        let saving = copies.save(calls, &head.project.id, &head.task.id);
+        self.copying = Some(cx.spawn(async move |this, cx| {
+            saving.await;
+            let _ = this.update(cx, |this, cx| {
+                this.copying = None;
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
     /// What its parts do that is the screen's: what they open, and what they say to its lead.
     fn parts_actions(
         &self,
@@ -2330,6 +2337,14 @@ impl TaskScreen {
                     let _ = opens.update(cx, |this, _| this.open_file(None));
                 });
                 (editor.name, open)
+            }),
+            copy_worker: crate::views::host(cx).worker_copies().map(|copies| {
+                let copier = me.clone();
+                let copy: Act = Rc::new(move |_, cx| {
+                    let copies = copies.clone();
+                    let _ = copier.update(cx, |this, cx| this.copy_worker(copies, cx));
+                });
+                (self.copying.is_some(), copy)
             }),
             open_run: Rc::new({
                 let me = me.clone();
@@ -3136,6 +3151,13 @@ impl Render for TaskScreen {
         }
         self.ticks.shown(self.shown, self.model.moves(&head));
         let items = self.model.items();
+        // A canvas its lead publishes or opens beside the conversation opens as it arrives.
+        if self.shown
+            && self.thread.as_ref().is_some_and(|thread| thread.held.read)
+            && let Some(open) = self.arrivals.heard(&items)
+        {
+            self.go_to_canvas(open, cx);
+        }
         self.look_at_files(&head);
         self.outcomes.look(&head.task.id, &items);
         self.limits
@@ -3271,6 +3293,18 @@ pub fn open_artifacts(goes: &Goes, workspace: &str, project_id: String, cx: &mut
         },
     );
     goes.go(place, cx);
+}
+
+/// Opens an artifact as itself, in its project's artifacts.
+pub fn opens_artifact(
+    goes: &Goes,
+    workspace: &str,
+    project_id: String,
+    artifact: &str,
+    cx: &mut App,
+) {
+    ask_to_open(workspace, &project_id, artifact);
+    open_artifacts(goes, workspace, project_id, cx);
 }
 
 /// The task's window: its bar, the face under it, and what is open over both.

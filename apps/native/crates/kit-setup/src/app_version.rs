@@ -82,7 +82,9 @@ impl RenderOnce for AppVersion {
                 let (root, pointer) = Pressable {
                     on_click: Some(Rc::new({
                         let href = href.clone();
-                        move |_: &ClickEvent, _: &mut Window, cx: &mut App| cx.open_url(&href)
+                        move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+                            althar_kit::links::open(&href, cx)
+                        }
                     })),
                     ..Pressable::new(
                         (id.clone(), "notes").into(),

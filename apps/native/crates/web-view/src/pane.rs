@@ -28,9 +28,9 @@ use althar_web::cookies::{CookieKeep, OwnerKind};
 use althar_web::devices::{Rect, VIEWPORTS, Viewport, device_of, placed};
 use althar_words::words;
 use gpui_kit::{
-    App, AppContext, Bounds, Context, Entity, Focusable as _, InteractiveElement as _, IntoElement,
-    KeyDownEvent, Keystroke, ParentElement, Pixels, Render, SharedString, Styled, Subscription,
-    Task, Window, canvas, div, px,
+    App, AppContext, Bounds, Context, Entity, Focusable as _, IntoElement, Keystroke,
+    ParentElement, Pixels, Render, SharedString, Styled, Subscription, Task, Window, canvas, div,
+    px,
 };
 
 use crate::PageView;
@@ -145,8 +145,6 @@ pub struct PagePane {
     /// The page as drawn; none while it opens, and once it closed.
     page: Option<Entity<PageView>>,
     _watching: Option<Subscription>,
-    /// How long the owner's pages keep what they keep, as the person set it.
-    keep: CookieKeep,
     /// How much of the browser engine has come, the first time a page opens.
     fetching: Option<f32>,
     /// The frame's size, as last laid out.
@@ -162,6 +160,8 @@ pub struct PagePane {
     writing: Option<Writing>,
     /// Whether the address has the keys as it is next drawn.
     asks_address: Rc<Cell<bool>>,
+    /// Hears the keys pressed while the page has them, before a shortcut of the app's menu would take one.
+    _keys: Subscription,
     /// The pins last drawn: the page they are on, once loaded, and each by its number and element.
     drawn: Option<(String, Vec<PagePin>)>,
     _heard: Option<(Box<dyn std::any::Any>, Task<()>)>,
@@ -279,13 +279,23 @@ pub fn line_words(line: &Line) -> (IconName, String, bool) {
 impl PagePane {
     /// The pane for `owner`'s page (a task's or a project's), which shows as soon as there is one.
     pub fn new(beside: Beside, owner: String, kind: OwnerKind, cx: &mut Context<Self>) -> Self {
+        let me = cx.weak_entity();
+        let keys = cx.intercept_keystrokes(move |event, window, cx| {
+            let taken = me.update(cx, |pane, cx| {
+                let page = pane.page.as_ref();
+                page.is_some_and(|page| page.focus_handle(cx).is_focused(window))
+                    && pane.key(&event.keystroke, cx)
+            });
+            if taken.unwrap_or(false) {
+                cx.stop_propagation();
+            }
+        });
         let mut pane = Self {
             beside,
             owner,
             kind,
             page: None,
             _watching: None,
-            keep: CookieKeep::Task,
             fetching: None,
             room: None,
             told: None,
@@ -297,6 +307,7 @@ impl PagePane {
             comments: None,
             writing: None,
             asks_address: Rc::default(),
+            _keys: keys,
             drawn: None,
             _heard: None,
         };
@@ -515,11 +526,6 @@ impl PagePane {
     /// How the owner's page stands, as the bar shows it.
     pub fn state(&self) -> Option<PageState> {
         self.beside.state(&self.owner)
-    }
-
-    pub fn set_keep(&mut self, keep: CookieKeep, cx: &mut Context<Self>) {
-        self.keep = keep;
-        cx.notify();
     }
 
     /// How much of the browser engine has come, while it is fetched the first time a page opens; `None` once it is.
@@ -749,7 +755,7 @@ impl Render for PagePane {
                 loading: state.as_ref().is_some_and(|state| state.loading),
                 can_back: state.as_ref().is_some_and(|state| state.back),
                 can_forward: state.as_ref().is_some_and(|state| state.forward),
-                keep: keep_words(self.keep, self.kind).into(),
+                keep: keep_words(self.beside.keeps(), self.kind).into(),
                 viewport: viewport.as_str().into(),
                 viewports: viewport_options(),
                 pointing: state.as_ref().is_some_and(|state| state.pointing),
@@ -759,6 +765,20 @@ impl Render for PagePane {
                     match self.kind {
                         OwnerKind::Task => said.task_session,
                         OwnerKind::Project => said.project_session,
+                    }
+                    .into(),
+                ),
+                session_apart: Some(
+                    match self.kind {
+                        OwnerKind::Task => said.task_apart,
+                        OwnerKind::Project => said.project_apart,
+                    }
+                    .into(),
+                ),
+                beside_label: Some(
+                    match self.kind {
+                        OwnerKind::Task => said.beside_task,
+                        OwnerKind::Project => said.beside_project,
                     }
                     .into(),
                 ),
@@ -842,11 +862,6 @@ impl Render for PagePane {
                     .h(px(at.height)),
                 None => place.inset_0(),
             }
-            .capture_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
-                if this.key(&event.keystroke, cx) {
-                    cx.stop_propagation();
-                }
-            }))
             .child(page)
         });
         let writing = self.writing(device.map_or((0., 0.), |(at, _)| (at.x, at.y)), cx);

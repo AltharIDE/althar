@@ -1452,6 +1452,19 @@ impl App {
         }))
     }
 
+    /// Invokes `callback` when the system asks the app to end: a Mac's Dock, a logout, a shutdown. The system then waits
+    /// for [`App::quit`], or for [`App::stay`]; without this, the app ends at once. `reason` is what Windows says the
+    /// app is waited for. The app may be borrowed as it is invoked, so it isn't given it.
+    pub fn on_end_asked(&self, reason: impl Into<SharedString>, callback: impl FnMut() + 'static) {
+        self.platform
+            .on_end_asked(reason.into(), Box::new(callback));
+    }
+
+    /// Tells a system that asked the app to end that it goes on; nothing where none did.
+    pub fn stay(&self) {
+        self.platform.stay();
+    }
+
     /// Gracefully quit the application via the platform's standard routine.
     pub fn quit(&self) {
         self.platform.quit();

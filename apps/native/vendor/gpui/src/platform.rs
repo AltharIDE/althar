@@ -497,6 +497,12 @@ pub trait Platform: 'static {
 
     fn on_quit(&self, callback: Box<dyn FnMut() -> bool>);
     fn on_reopen(&self, callback: Box<dyn FnMut()>);
+    /// Registers the callback invoked when the system asks the app to end: a Mac's Dock, a logout, a shutdown. The
+    /// system then waits for [`Platform::quit`], or for [`Platform::stay`]; with no callback, the app ends at once.
+    /// `reason` is what Windows says the app is waited for.
+    fn on_end_asked(&self, _reason: SharedString, _callback: Box<dyn FnMut()>) {}
+    /// Tells a system that asked the app to end that it goes on.
+    fn stay(&self) {}
     /// Registers the callback invoked when the system is about to sleep.
     fn on_system_sleep(&self, callback: Box<dyn FnMut()>);
     /// Registers the callback invoked when the system resumes from sleep.

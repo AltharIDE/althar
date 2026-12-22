@@ -49,6 +49,7 @@ mod path_winding;
 mod platform;
 mod platform_scheduler;
 mod scene;
+mod stacking;
 mod shared_uri;
 mod spring;
 mod style;
