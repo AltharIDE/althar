@@ -885,6 +885,50 @@ mod tests {
         }
     }
 
+    /// A text area's rows run to its padding's edge, as a browser's do, and its placeholder wraps as its text would.
+    #[test]
+    fn an_areas_rows_run_to_its_edge() {
+        const WORDS: &str = "one more word";
+        let mut app = app();
+        let held = Rc::new(RefCell::new(SharedString::default()));
+        let given = held.clone();
+        let wide = Rc::new(Cell::new(1000.));
+        let width = wide.clone();
+        let cx = open(&mut app, move |_, _| {
+            // One of its own for each value, which it takes when it is first drawn.
+            let words = given.borrow().clone();
+            div()
+                .w(px(width.get()))
+                .child(
+                    Field::area(words.clone())
+                        .aria_label("Words")
+                        .default_value(words)
+                        .placeholder(WORDS),
+                )
+                .into_any_element()
+        });
+        cx.update(|window, _| window.keep_painted_text(true));
+        let rows = |cx: &mut gpui_kit::VisualTestContext| {
+            cx.update(|window, _| window.refresh());
+            frame(cx);
+            cx.update(|window, _| crate::observe::painted_text(window))
+                .iter()
+                .map(|line| (line.text.to_string(), f32::from(line.bounds.size.width)))
+                .collect::<Vec<_>>()
+        };
+        for words in [WORDS, ""] {
+            *held.borrow_mut() = words.into();
+            wide.set(1000.);
+            let whole = rows(cx);
+            assert_eq!(whole.len(), 1, "{whole:?}");
+            // Its hairline and its 9px padding, either side.
+            wide.set(whole[0].1.ceil() + 20.);
+            assert_eq!(rows(cx).len(), 1, "{words:?}");
+            wide.set(whole[0].1.floor() + 19.);
+            assert_eq!(rows(cx).len(), 2, "{words:?}");
+        }
+    }
+
     /// The line a parent asks for is the one the field draws: what it puts there shows, first drawn or later, and the
     /// placeholder the field says shows where it holds nothing.
     #[test]

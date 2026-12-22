@@ -11,10 +11,10 @@ use gpui::{
 };
 use gpui::{
     HighlightStyle, Hitbox, HitboxBehavior, Hsla, InteractiveElement, IntoElement, LayoutId,
-    LongPressEvent, MouseButton, MouseMoveEvent, MouseUpEvent, PaintQuad, ParentElement as _, Path,
-    Pixels, Point, Position, ShapedLine, SharedString, Size, StrikethroughStyle, Style,
-    Styled as _, TextAlign, TextRun, TextStyle, TouchDragEvent, TouchPhase, UnderlineStyle, Window,
-    fill, point, px, relative, size,
+    LineFragment, LongPressEvent, MouseButton, MouseMoveEvent, MouseUpEvent, PaintQuad,
+    ParentElement as _, Path, Pixels, Point, Position, ShapedLine, SharedString, Size,
+    StrikethroughStyle, Style, Styled as _, TextAlign, TextRun, TextStyle, TouchDragEvent,
+    TouchPhase, UnderlineStyle, Window, fill, point, px, relative, size,
 };
 use ropey::Rope;
 use smallvec::SmallVec;
@@ -1570,7 +1570,7 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
                 if (selection_changed || reveal_on_resize) && !is_selected_all {
                     if selection_changed {
                         let safety_margin = match last_layout.text_align {
-                            TextAlign::Left => RIGHT_MARGIN,
+                            TextAlign::Left => state.end_margin().max(CURSOR_WIDTH),
                             TextAlign::Right => px(0.),
                             TextAlign::Center => CURSOR_WIDTH,
                         };
@@ -2095,7 +2095,7 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
     /// The width the text wraps at in a text column `text_width` wide; `None`
     /// when it doesn't wrap.
     fn wrap_width(state: &InputBaseState<M>, text_width: Pixels) -> Option<Pixels> {
-        (state.is_multi_line() && state.soft_wrap).then(|| text_width - RIGHT_MARGIN)
+        (state.is_multi_line() && state.soft_wrap).then(|| text_width - state.end_margin())
     }
 
     /// Layout shaped lines for whitespace indicators (space and tab).
@@ -3354,15 +3354,35 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
             let mut placeholder_lines = SmallVec::new();
             let mut line_has_background = false;
 
+            let font = window.text_style().font();
             for (line, line_runs) in placeholder_line_runs(&placeholder_text, runs) {
-                let shaped_line = window.text_system().shape_line(
-                    line.to_string().into(),
-                    font_size,
-                    &line_runs,
-                    None,
-                );
-                line_has_background |= has_background(&line_runs);
-                placeholder_lines.push(shaped_line);
+                // It wraps as the text typed over it will.
+                let breaks: Vec<usize> = match last_layout.wrap_width {
+                    Some(width) => window
+                        .text_system()
+                        .line_wrapper(font.clone(), font_size)
+                        .wrap_line(
+                            &[LineFragment::text(line)],
+                            width,
+                            gpui::IndentAdjustment::NoIndent,
+                        )
+                        .map(|boundary| boundary.ix)
+                        .collect(),
+                    None => Vec::new(),
+                };
+                let starts = std::iter::once(0).chain(breaks.iter().copied());
+                let ends = breaks.iter().copied().chain([line.len()]);
+                for row in starts.zip(ends).map(|(start, end)| start..end) {
+                    let row_runs = runs_for_range(&line_runs, 0, &row);
+                    let shaped_line = window.text_system().shape_line(
+                        line[row].to_string().into(),
+                        font_size,
+                        &row_runs,
+                        None,
+                    );
+                    line_has_background |= has_background(&row_runs);
+                    placeholder_lines.push(shaped_line);
+                }
             }
 
             // Keep placeholder lines in a single layout to stay parallel with visible_* metadata.
@@ -4189,6 +4209,7 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
 
         let mut bounds = bounds;
         let wrap_width = Self::wrap_width(&state, text_width);
+        let end_margin = state.end_margin();
 
         let wrapping_indent = state.wrapping_indent;
         let wrap_width_changed = state
@@ -4212,7 +4233,7 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
 
         let line_height = window.line_height();
         let token_elements = self.measure_tokens(
-            (text_width - RIGHT_MARGIN).max(px(1.)),
+            (text_width - end_margin).max(px(1.)),
             line_height,
             bounds.size.height,
             window,
@@ -4540,9 +4561,15 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
                 f64::from(f32::from(bounds.size.height)),
             )
         };
+        // A wrapped row fills the field without making it scroll sideways; one that runs past it leaves room for the
+        // caret after its end.
+        let scroll_margin = match wrap_width {
+            Some(_) => state.end_margin(),
+            None => state.end_margin().max(CURSOR_WIDTH),
+        };
         let mut scroll_size = size(
-            if longest_line_width + reserved_width + RIGHT_MARGIN > bounds.size.width {
-                longest_line_width + reserved_width + RIGHT_MARGIN
+            if longest_line_width + reserved_width + scroll_margin > bounds.size.width {
+                longest_line_width + reserved_width + scroll_margin
             } else {
                 longest_line_width
             },
