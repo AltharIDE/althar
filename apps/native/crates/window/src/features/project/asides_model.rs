@@ -205,20 +205,20 @@ where
 
 /// A start under way: its thread once it lands, or none where it couldn't start.
 #[derive(Default)]
-struct Start {
+pub(crate) struct Start {
     landed: RefCell<Option<Option<String>>>,
     waiting: RefCell<Vec<Waker>>,
 }
 
 impl Start {
-    fn land(&self, thread: Option<String>) {
+    pub(crate) fn land(&self, thread: Option<String>) {
         *self.landed.borrow_mut() = Some(thread);
         for waker in self.waiting.take() {
             waker.wake();
         }
     }
 
-    async fn thread(&self) -> Option<String> {
+    pub(crate) async fn thread(&self) -> Option<String> {
         poll_fn(|context| match &*self.landed.borrow() {
             Some(thread) => Poll::Ready(thread.clone()),
             None => {
