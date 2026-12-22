@@ -186,6 +186,8 @@ pub struct Beside {
     keep: Arc<OnceLock<Keep>>,
     /// The owners whose page is in a tab of its own.
     tabbed: Arc<Mutex<HashSet<String>>>,
+    /// How many times each owner's page was opened: what a page kept is thrown away only where none was opened since.
+    opens: Arc<Mutex<HashMap<String, u64>>>,
 }
 
 pub(crate) fn locked<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -207,6 +209,7 @@ impl Beside {
             windowless: Arc::default(),
             keep: Arc::default(),
             tabbed: Arc::default(),
+            opens: Arc::default(),
         }
     }
 
@@ -819,13 +822,16 @@ impl Beside {
             if clears_at(self.keeps(), Moment::Closed) {
                 // Kept only until it closes: what it kept goes first, which only a page of its can do.
                 let (beside, owner) = (self.clone(), owner.to_owned());
+                let opened = locked(&self.opens).get(&owner).copied();
                 std::thread::spawn(move || {
                     let _ = beside.forgets(held.page, &held.desk);
                     beside.web.close(held.page);
                     // And what an earlier launch's pages kept, unless it was opened again meanwhile.
                     let folder = beside.folder_of(&owner);
                     std::thread::sleep(Duration::from_secs(2));
-                    if let (Some(folder), None) = (folder, beside.page_of(&owner)) {
+                    // Held as it goes, so a page opened then opens on what is left of it: nothing.
+                    let opens = locked(&beside.opens);
+                    if let Some(folder) = folder.filter(|_| opens.get(&owner).copied() == opened) {
                         let _ = std::fs::remove_dir_all(folder);
                     }
                 });
@@ -885,6 +891,7 @@ impl Beside {
         owner: &Owner,
         url: &str,
     ) -> Result<(PageId, Arc<Mutex<Standing>>), String> {
+        *locked(&self.opens).entry(owner.id.clone()).or_default() += 1;
         let standing = Arc::new(Mutex::new(Standing {
             url: url.to_owned(),
             loading: url != BLANK,
