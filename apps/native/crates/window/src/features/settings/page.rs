@@ -74,6 +74,7 @@ use crate::shared::window::update::UpdateModel;
 use crate::shared::words::workspace_name;
 use crate::state::Saved;
 use crate::views::live::{Live, scope};
+use crate::views::parts::part;
 use crate::views::{Goes, Going};
 
 static STYLES: Module = Module::new("renderer/features/settings/setting/Settings.module.css");
@@ -939,8 +940,9 @@ impl Drop for SettingsScreen {
     }
 }
 
-impl Render for SettingsScreen {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<SettingsScreen>) -> impl IntoElement {
+impl SettingsScreen {
+    /// The page: its side, and the section open.
+    fn page(&mut self, cx: &mut Context<SettingsScreen>) -> SettingsLayout {
         let side = self.side(cx);
         // As the page's `.body` sets its sections apart.
         let state = self.state.read(cx);
@@ -973,9 +975,20 @@ impl Render for SettingsScreen {
         if let Some(banner) = banner {
             layout = layout.banner(banner);
         }
+        layout
+    }
+}
+
+impl Render for SettingsScreen {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<SettingsScreen>) -> impl IntoElement {
+        // The models open over the page are drawn apart from it: the pointer over one draws none of the page.
+        let page = part("page", cx, |this, _, cx| this.page(cx));
+        let models = part("models", cx, |this, _, _| {
+            div().children(this.browsing.over("settings-models"))
+        });
         div()
             .size_full()
-            .child(layout)
-            .children(self.browsing.over("settings-models"))
+            .child(page)
+            .children(self.browsing.is_open().then_some(models))
     }
 }

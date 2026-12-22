@@ -26,10 +26,10 @@ use althar_words::words;
 use futures_lite::future::{BoxedLocal, FutureExt};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
-    AnyView, App, AppContext, Context, Div, Entity, FontWeight, InteractiveElement, IntoElement,
-    KeyDownEvent, KeyUpEvent, Keystroke, KeystrokeEvent, ModifiersChangedEvent, ParentElement,
-    Render, Role, SharedString, Stateful, StatefulInteractiveElement, Styled, Subscription, Task,
-    TestSupportExt, Window, WindowId, div, px,
+    AnyElement, AnyView, App, AppContext, Context, Div, Entity, FontWeight, InteractiveElement,
+    IntoElement, KeyDownEvent, KeyUpEvent, Keystroke, KeystrokeEvent, ModifiersChangedEvent,
+    ParentElement, Render, Role, SharedString, Stateful, StatefulInteractiveElement, Styled,
+    Subscription, Task, TestSupportExt, Window, WindowId, div, px,
 };
 
 use althar_kit_screens::Launch;
@@ -45,6 +45,7 @@ use super::{
     Goes, Going, HomeScreen, Live, NewProjectScreen, ProjectScreen, SettingsScreen, SettingsState,
     TaskScreen,
 };
+use super::{parts, settling};
 use crate::features::automations::view::AutomationsScreen;
 use crate::features::browser::host as browser;
 use crate::features::browser::pages::Pages;
@@ -159,6 +160,19 @@ impl Screen {
             Screen::News(news) => news.clone().into(),
         }
     }
+
+    /// It drawn, again only as it changes (`views::parts`).
+    fn drawn(&self) -> AnyElement {
+        match self {
+            Screen::Home(home) => parts::view(home).into_any_element(),
+            Screen::Board(board) => parts::view(board).into_any_element(),
+            Screen::Thread(thread) => parts::view(thread).into_any_element(),
+            Screen::Settings(settings) => parts::view(settings).into_any_element(),
+            Screen::New(new) => parts::view(new).into_any_element(),
+            Screen::Page(page) => parts::view(page).into_any_element(),
+            Screen::News(news) => parts::view(news).into_any_element(),
+        }
+    }
 }
 
 /// Which of the person's ways of reaching for a place: each rests apart, so one moving on leaves the other's.
@@ -265,6 +279,8 @@ pub struct WindowView {
     parked: bool,
     /// The OS window it was last drawn in: the keys heard there are its own.
     drawn_in: Option<WindowId>,
+    /// The whole frame drawn once the person's hand rests.
+    settling: Option<Task<()>>,
     _hearing: Task<()>,
     _keys: Subscription,
 }
@@ -348,6 +364,7 @@ impl WindowView {
             hearing,
             parked: false,
             drawn_in: None,
+            settling: None,
             _keys: cx.observe_keystrokes(Self::heard_key),
             _hearing,
         };
@@ -1707,6 +1724,7 @@ impl WindowView {
         window: &mut Window,
         cx: &mut Context<WindowView>,
     ) {
+        self.settling = Some(settling::once_at_rest(window, cx));
         // Parked behind another in the same OS window, it isn't the one the person is pressing keys in.
         if event.action.is_some()
             || self.parked
@@ -1971,7 +1989,7 @@ impl WindowView {
         let theme = theme();
         // What is pressed or dropped anywhere in it asks its own host, whatever is open over it.
         let presses = {
-            let host = self.host.clone();
+            let (host, me) = (self.host.clone(), cx.entity().downgrade());
             gpui_kit::canvas(
                 |_, _, _| {},
                 move |_, _, window, _| {
@@ -1981,9 +1999,12 @@ impl WindowView {
                             super::keep_host(down.clone(), cx);
                         }
                     });
-                    window.on_mouse_event(move |_: &gpui_kit::MouseUpEvent, phase, _, cx| {
+                    window.on_mouse_event(move |_: &gpui_kit::MouseUpEvent, phase, window, cx| {
                         if phase.capture() {
                             super::keep_host(up.clone(), cx);
+                            let _ = me.update(cx, |this, cx| {
+                                this.settling = Some(settling::once_at_rest(window, cx));
+                            });
                         }
                     });
                 },
@@ -2068,7 +2089,7 @@ impl WindowView {
                 .navigator
                 .shown()
                 .and_then(|key| self.screens.get(key))
-                .map(|screen| screen.view().into_any_element())
+                .map(Screen::drawn)
                 .unwrap_or_else(|| div().into_any_element()),
         };
         if let Some(over) = &self.dictation {
@@ -2076,7 +2097,8 @@ impl WindowView {
             let at = project.and_then(|id| Some((self.workspaces.workspace(&workspace)?, id)));
             (over.read(cx)).about(at.as_ref().map(|(workspace, id)| (workspace, id.as_str())));
         }
-        root.child(self.tabs(window, cx))
+        let bar = parts::part("bar", cx, |this, window, cx| this.tabs(window, cx));
+        root.child(bar)
             .when(reconnecting, |root| {
                 // Its screens stay as they were, saying so, until it is back.
                 root.child(
@@ -2115,22 +2137,22 @@ impl WindowView {
             })
             .child(div().flex_1().min_h_0().child(body))
             // Over the window, out of its flow: the box and its scrim take no room among the screens.
-            .children(
-                self.finder_over(&workspace)
-                    .map(|finder| div().absolute().top_0().left_0().size_full().child(finder)),
-            )
-            .children(self.phones.clone())
+            .children(self.finder_over(&workspace).map(|finder| {
+                let over = div().absolute().top_0().left_0().size_full();
+                over.child(parts::view(&finder))
+            }))
+            .children(self.phones.as_ref().map(parts::view))
             .children(self.link_refused(cx))
-            .children(self.dictation.clone())
+            .children(self.dictation.as_ref().map(parts::view))
             .children(
                 (self.placing.as_ref())
                     .filter(|(on, _)| *on == workspace)
                     .map(|(_, finder)| {
                         let over = div().absolute().top_0().left_0().size_full();
-                        over.child(finder.clone())
+                        over.child(parts::view(finder))
                     }),
             )
-            .child(around)
+            .child(parts::view(&around))
     }
 }
 
