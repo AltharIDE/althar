@@ -52,6 +52,8 @@ fn task_launch(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
         data.preset = now.preset.clone();
     }
     if let (Some(value), Some(runs_on)) = (&now.runs_on, &mut data.runs_on) {
+        // The harness reads `Date.now()` again as it renders the choice, a moment after the card's clock last did.
+        data.starts_at = data.starts_at.map(|at| at + 1);
         runs_on.value = value.clone();
         // `WorkerTaken`: back on this Mac, there is nothing wrong and it can start.
         if value.as_ref() == "workspace" {
@@ -188,6 +190,7 @@ fn seat(
         k,
         owner,
         skip,
+        on_open_change,
     } = pick;
     let list = models();
     let find = |id: &str| {
@@ -278,6 +281,7 @@ fn seat(
         });
         window.refresh();
     });
+    element = element.on_open_change(move |open, window, cx| on_open_change(open, window, cx));
     // A step with several agents can go down to one; one that can be skipped is skipped from here.
     if step.agents.len() > 1 {
         let (removed, id, remove_steps) = (kept, step.id.clone(), steps);

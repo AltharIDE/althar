@@ -69,6 +69,7 @@ use crate::shared::tasks::TITLE;
 use crate::shared::tasks::TaskStatus;
 use crate::shared::tasks::standing::{NextThing, doing_words, done_here, label_words, next_words};
 use crate::shared::tasks::waiting::kind_words;
+use crate::shared::window::preferences::PreferenceStore;
 use crate::shared::words::short_folder;
 use crate::state::Saved;
 use crate::styles;
@@ -133,6 +134,7 @@ pub struct HomeScreen {
     workspace: String,
     live: Entity<Live>,
     saved: Saved,
+    preferences: Rc<PreferenceStore>,
     model: HomeModel,
     /// This computer, which says where the person's chats on no project go.
     machine: Option<Watch<Machine>>,
@@ -173,6 +175,7 @@ impl HomeScreen {
         live: Entity<Live>,
         goes: Goes,
         saved: Saved,
+        preferences: &Rc<PreferenceStore>,
         coordinators: Coordinators,
         cx: &mut Context<HomeScreen>,
     ) -> HomeScreen {
@@ -215,6 +218,7 @@ impl HomeScreen {
             machine,
             chats: None,
             coordinators,
+            preferences: preferences.clone(),
             opens,
             chat: None,
             conversation: None,
@@ -1046,8 +1050,9 @@ impl HomeScreen {
                     let (live, goes, saved) =
                         (self.live.clone(), self.goes.clone(), self.saved.clone());
                     let (id, shows) = (thread_id.clone(), self.model.shown());
+                    let preferences = self.preferences.clone();
                     let chat = cx.new(|cx| {
-                        let mut chat = TaskScreen::aside(id, live, goes, saved, cx);
+                        let mut chat = TaskScreen::aside(id, live, goes, saved, &preferences, cx);
                         chat.set_shown(shows, cx);
                         chat.take_keys(cx);
                         chat

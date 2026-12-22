@@ -123,7 +123,11 @@ impl<'a, C: Cdp> Agent<'a, C> {
     }
 
     fn cdp(&self, method: &str, params: Value) -> Result<Value, String> {
-        self.cdp.call(method, params, ms(PACE.script))
+        self.cdp_for(method, params, ms(PACE.script))
+    }
+
+    fn cdp_for(&self, method: &str, params: Value, within: Duration) -> Result<Value, String> {
+        self.cdp.call(method, params, within)
     }
 
     /// A fresh isolated world in the page's main frame: a world lasts as long as its document.
@@ -143,7 +147,17 @@ impl<'a, C: Cdp> Agent<'a, C> {
     }
 
     fn evaluate_in(&self, context: i64, expression: &str, gesture: bool) -> Result<Value, String> {
-        let answer = self.cdp(
+        self.evaluate_for(context, expression, gesture, ms(PACE.script))
+    }
+
+    fn evaluate_for(
+        &self,
+        context: i64,
+        expression: &str,
+        gesture: bool,
+        within: Duration,
+    ) -> Result<Value, String> {
+        let answer = self.cdp_for(
             "Runtime.evaluate",
             json!({
                 "expression": expression,
@@ -152,6 +166,7 @@ impl<'a, C: Cdp> Agent<'a, C> {
                 "awaitPromise": true,
                 "userGesture": gesture,
             }),
+            within,
         )?;
         if let Some(thrown) = answer.get("exceptionDetails") {
             let words = thrown["exception"]["description"]
@@ -188,6 +203,11 @@ impl<'a, C: Cdp> Agent<'a, C> {
 
     /// Asks the in-page driver: its world made and its script run where the document has none yet.
     pub fn ask(&self, method: &str, args: &[Value]) -> Result<Value, String> {
+        self.ask_for(method, args, ms(PACE.script))
+    }
+
+    /// The same, waiting so long for its answer: the person's own, as they point.
+    pub fn ask_for(&self, method: &str, args: &[Value], within: Duration) -> Result<Value, String> {
         let context = self.rooted_world()?;
         let installed = self.evaluate_in(
             context,
@@ -198,10 +218,11 @@ impl<'a, C: Cdp> Agent<'a, C> {
             self.evaluate_in(context, &format!("{}\n;true", self.overlay), false)?;
         }
         let args: Vec<String> = args.iter().map(Value::to_string).collect();
-        self.evaluate_in(
+        self.evaluate_for(
             context,
             &format!("globalThis.__altharDriver.{method}({})", args.join(", ")),
             false,
+            within,
         )
     }
 

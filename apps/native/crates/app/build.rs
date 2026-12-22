@@ -1,11 +1,30 @@
 //! On Windows the app's program carries Althar's icon, which the desktop, the taskbar and its own window show, and what
 //! its Properties say of it; Electron's package writes both into its own. The icon is made here from the picture the
 //! packages use (apps/desktop/resources/icons/cobalt.png), at the sizes Windows asks for. Its manifest is GPUI's own.
+//!
+//! Everywhere, the version the app says it is: the package's (`ALTHAR_APP_VERSION`, scripts/package), else the desktop's,
+//! as Electron says its own.
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rustc-env=ALTHAR_VERSION={}", version());
     #[cfg(windows)]
     windows::resources();
+}
+
+fn version() -> String {
+    println!("cargo:rerun-if-env-changed=ALTHAR_APP_VERSION");
+    let packaged = std::env::var("ALTHAR_APP_VERSION").ok();
+    if let Some(version) = packaged.filter(|version| !version.is_empty()) {
+        return version;
+    }
+    let desktop = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../desktop/package.json");
+    println!("cargo:rerun-if-changed={desktop}");
+    let package = std::fs::read_to_string(desktop).expect("the desktop's package.json");
+    let version = package
+        .split_once("\"version\": \"")
+        .and_then(|(_, rest)| rest.split('"').next());
+    version.expect("the desktop's version").to_owned()
 }
 
 #[cfg(windows)]
@@ -18,7 +37,6 @@ mod windows {
     const SIZES: [u32; 7] = [16, 24, 32, 48, 64, 128, 256];
 
     pub fn resources() {
-        println!("cargo:rerun-if-env-changed=ALTHAR_APP_VERSION");
         let out = std::env::var("OUT_DIR").expect("Cargo says where a build script writes");
         let picture = Path::new(&std::env::var("CARGO_MANIFEST_DIR").expect("Cargo says"))
             .join("../../../desktop/resources/icons/cobalt.png");
@@ -34,10 +52,7 @@ mod windows {
             .encode_images(&frames)
             .expect("the icon");
 
-        let version = std::env::var("ALTHAR_APP_VERSION")
-            .ok()
-            .filter(|version| !version.is_empty())
-            .unwrap_or_else(|| std::env::var("CARGO_PKG_VERSION").expect("Cargo says"));
+        let version = super::version();
         // Four numbers, as Windows keeps a version: a prerelease's name isn't among them.
         let mut numbers = version
             .split(['-', '+'])

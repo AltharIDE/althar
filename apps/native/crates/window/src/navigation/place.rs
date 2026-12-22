@@ -39,6 +39,8 @@ pub enum At {
     },
     Settings {
         section: String,
+        /// A computer opened out in Computers: the workspace, or a worker by its id.
+        worker: Option<String>,
     },
     Page {
         owner: String,
@@ -175,6 +177,7 @@ impl Place {
             },
             ["settings", section] => At::Settings {
                 section: one(section)?,
+                worker: param("worker"),
             },
             ["pages", owner] => At::Page { owner: one(owner)? },
             ["althar"] => At::Althar,
@@ -201,10 +204,25 @@ impl Place {
                 address
             }
             At::Thread { thread_id } => format!("#/threads/{}", encode(thread_id)),
-            At::Settings { section } => format!("#/settings/{}", encode(section)),
+            At::Settings { section, worker } => {
+                let search = (worker.as_ref())
+                    .map_or_else(String::new, |id| format!("?worker={}", encode(id)));
+                format!("#/settings/{}{search}", encode(section))
+            }
             At::Page { owner } => format!("#/pages/{}", encode(owner)),
             At::Althar => "#/althar".into(),
         }
+    }
+
+    /// Althar's settings on a section.
+    pub fn settings(section: impl Into<String>) -> Place {
+        Place::on(
+            HERE,
+            At::Settings {
+                section: section.into(),
+                worker: None,
+            },
+        )
     }
 
     /// The project it is, where it is one.
@@ -310,7 +328,8 @@ mod tests {
             Some(Place::on(
                 HERE,
                 At::Settings {
-                    section: "agents".into()
+                    section: "agents".into(),
+                    worker: None,
                 }
             ))
         );
@@ -371,6 +390,14 @@ mod tests {
                 HERE,
                 At::Settings {
                     section: "this-mac".into(),
+                    worker: None,
+                },
+            ),
+            Place::on(
+                HERE,
+                At::Settings {
+                    section: "computers".into(),
+                    worker: Some("wrk_1".into()),
                 },
             ),
             Place::on(

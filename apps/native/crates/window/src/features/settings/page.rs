@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use althar_client::{HERE, Workspace};
 use althar_contract::{Product, SignIn};
-use althar_kit::css::El;
+use althar_kit::css::{El, Module, el};
 use althar_kit::foundations::{IconName, mod_key};
 use althar_kit_setup::{
     SettingsGroup, SettingsLayout, SettingsNav, SettingsNavProps, SettingsNavText, SettingsSection,
@@ -17,28 +17,54 @@ use gpui_kit::{
     Styled, Subscription, Task, Window, div,
 };
 
-use super::agent_tools::Tool;
+use super::agent_catalog::AgentCatalogModel;
+use super::agent_tools::{AgentToolsModel, Tool};
 use super::agents_view::Agents;
+use super::app_icon::AppIconModel;
+use super::appearance_view::{app_icon, in_other_apps};
+use super::changed_by::ChangedBy;
+use super::changed_by_view::changed_by;
 use super::choices::Choices;
 use super::code_hosts_view::{OnWalk, code_hosts, walking};
+use super::computers_view::{Around, ComputersSection, fewer_now};
+use super::dictation_settings::DictationSettingsModel;
+use super::dictation_view::dictation_section;
+use super::differing::DifferingProjects;
+use super::edge_place::EdgePlaceModel;
 use super::presets::PresetsModel;
 use super::presets_view::PresetsShown;
 use super::quick_view::quick_cards;
 use super::sections::{groups_for, section_title};
 use super::sections_view as draws;
 use super::storage::StorageModel;
+use super::task_folder_place::TaskFolderPlaceModel;
+use super::task_folders::TaskFoldersModel;
+use super::task_folders_view::task_folders;
 use super::tools_view::ToolsSection;
+use crate::behind;
 use crate::data::models::{Models, Watching};
 use crate::features::accounts::removal::AccountRemoval;
 use crate::features::accounts::sign_in::AccountSignIn;
 use crate::features::connections::model::ConnectionsModel;
 use crate::features::connections::walk::{Connect, Opens};
 use crate::features::connections::ways::connections_of;
+use crate::features::edge::model::EdgeModel;
+use crate::features::edge::view::glance_of;
 use crate::features::start::model::StartModel;
-use crate::host::Hosted;
+use crate::features::workspaces::behind_view::Behind;
+use crate::features::workspaces::holds_view::{Holds, Part, Unshown, held};
+use crate::features::workspaces::updating::{
+    LAST_WITHOUT_HOME_SETTINGS, LAST_WITHOUT_INSTRUCTIONS, LAST_WITHOUT_PROJECT_SETTINGS,
+    LAST_WITHOUT_SETTING_UP,
+};
+use crate::features::workspaces::window_workspace::Away;
+use crate::host::{Hosted, ToolsHere};
 use crate::model::{Scope, State};
 use crate::navigation::tabs::{FIRST_SECTION, settings_section_of};
-use crate::shared::code::open_in::{EditorChoice, EditorList};
+use crate::shared::code::open_in::{EditorKept, EditorList};
+use crate::shared::code::view::editors_elsewhere;
+use crate::shared::computers::places::PlacesModel;
+use crate::shared::dictation::dictation;
 use crate::shared::instructions::view::InstructionsSection;
 use crate::shared::models::agents::can_pick;
 use crate::shared::window::preferences::{PreferenceStore, PreferencesModel};
@@ -47,6 +73,8 @@ use crate::shared::words::workspace_name;
 use crate::state::Saved;
 use crate::views::live::{Live, scope};
 use crate::views::{Goes, Going};
+
+static STYLES: Module = Module::new("renderer/features/settings/setting/Settings.module.css");
 
 /// What the settings hold from one section to another, while their tab is open: a sign-in under way, what the person is
 /// writing of their instructions, a choice still being kept.
@@ -66,7 +94,13 @@ pub struct SettingsState {
     saved: Saved,
     instructions: Entity<InstructionsSection>,
     /// The workspace, by name, where the window is on another computer's.
-    elsewhere: Option<String>,
+    elsewhere: Option<Away>,
+    /// This computer's own MCP servers and skills, where the workspace is another computer's.
+    tools_here: Option<Rc<dyn ToolsHere>>,
+    /// Add a worker was asked for from elsewhere in the window, until Computers opens it.
+    adding: RefCell<bool>,
+    /// Sent to the task folders to free space, from About: their row comes into view and lights as it opens.
+    freeing: RefCell<bool>,
     /// The sign-in asked for from elsewhere in the window, until it starts.
     asked: RefCell<Option<AskedIn>>,
     /// The agent Agents opens on next: the one asked about.
@@ -81,26 +115,14 @@ struct AskedIn {
     at: u64,
 }
 
-/// The editor files open in, as the preferences keep it.
-struct EditorKept(PreferencesModel);
-
-impl EditorChoice for EditorKept {
-    fn editor(&self) -> Option<String> {
-        self.0.now().editor
-    }
-
-    fn set_editor(&self, editor: &str) {
-        self.0.set("editor", editor);
-    }
-}
-
 impl SettingsState {
     pub fn new(
         live: &Entity<Live>,
         host: Hosted,
         store: &Rc<PreferenceStore>,
         saved: Saved,
-        elsewhere: Option<String>,
+        elsewhere: Option<Away>,
+        tools_here: Option<Rc<dyn ToolsHere>>,
         cx: &mut Context<SettingsState>,
     ) -> SettingsState {
         let workspace = live.read(cx).workspace().clone();
@@ -122,7 +144,7 @@ impl SettingsState {
             start,
             editors: Rc::new(EditorList::new(
                 workspace.clone(),
-                None,
+                editors_elsewhere(&workspace.id, cx),
                 Rc::new(EditorKept(preferences.clone())),
                 &scope,
             )),
@@ -132,10 +154,18 @@ impl SettingsState {
             workspace,
             host,
             elsewhere,
+            tools_here,
+            adding: RefCell::default(),
+            freeing: RefCell::default(),
             asked: RefCell::default(),
             to_open: RefCell::default(),
             _telling,
         }
+    }
+
+    /// Asked to open an agent's page, where it is installed.
+    pub fn open_agent(&self, agent_id: String) {
+        *self.to_open.borrow_mut() = Some(agent_id);
     }
 
     /// Asked to sign an agent in again: its page opens with its sign-in started, the account's where one is named, once
@@ -195,7 +225,14 @@ impl SettingsState {
     }
 
     fn name(&self) -> String {
-        workspace_name(self.remote(), self.elsewhere.as_deref()).name
+        let away = self.elsewhere.as_ref().map(|away| away.name.as_str());
+        workspace_name(self.remote(), away).name
+    }
+
+    /// Asked to add a worker: Computers opens it as it shows.
+    pub fn add_worker(&self, cx: &mut Context<SettingsState>) {
+        *self.adding.borrow_mut() = true;
+        cx.notify();
     }
 
     /// A section where something waits on the person has a dot: an account to sign in again, a service signed out of.
@@ -244,6 +281,35 @@ struct Own {
     /// A test notification was sent from here, or the last couldn't be.
     sent: bool,
     untested: bool,
+    /// The task folders' row is lit: the person was sent there to free space.
+    lit: bool,
+}
+
+/// How Althar looks outside its window: where it shows in other apps, what waits there now, and its icon.
+struct Looks {
+    edge: Rc<EdgePlaceModel>,
+    home: RefCell<EdgeModel>,
+    icon: Option<Rc<AppIconModel>>,
+}
+
+impl Looks {
+    fn new(workspace: Rc<Workspace>, host: &Hosted, scope: &Scope) -> Looks {
+        let mut home = EdgeModel::new(workspace, scope);
+        home.follow(true);
+        Looks {
+            edge: EdgePlaceModel::new(host.clone(), scope),
+            home: RefCell::new(home),
+            icon: AppIconModel::new(host.clone(), scope),
+        }
+    }
+
+    /// Asked where it shows again as it comes back, since a screen with a notch comes and goes.
+    fn set_shown(&self, shown: bool) {
+        self.home.borrow_mut().follow(shown);
+        if shown {
+            self.edge.look();
+        }
+    }
 }
 
 /// The settings, on a section.
@@ -257,10 +323,49 @@ pub struct SettingsScreen {
     removal: Rc<AccountRemoval>,
     /// The MCP servers, or the skills, where that is the section.
     tools: Option<Rc<ToolsSection>>,
+    /// The workspace's computers, where that is the section.
+    computers: Option<ComputersSection>,
+    /// What agents changed of the section.
+    changed: Rc<ChangedBy>,
+    /// The projects whose own rules are another than the template's, where the section is Tasks.
+    differing: Option<Rc<DifferingProjects>>,
+    /// The agents the person connects themselves, where Agents is the section.
+    catalog: Option<Rc<AgentCatalogModel>>,
+    /// What of the person's own setup is loaded, once an agent is open.
+    setup: RefCell<Option<Rc<AgentToolsModel>>>,
+    /// Where Althar shows in other apps and its icon, where Appearance is the section.
+    looks: Option<Looks>,
+    /// Dictation's settings, where that is the section and the window can dictate.
+    dictation: Option<Rc<DictationSettingsModel>>,
+    /// Finished tasks' folders on this computer, where that is the section.
+    folders: Option<Rc<TaskFoldersModel>>,
+    /// How many agents may start now, beside how many the person lets.
+    places: Option<PlacesModel>,
+    /// Where new ones go, chosen beside them.
+    place: Option<Rc<TaskFolderPlaceModel>>,
     /// The switch of a whole agent the runtime didn't take.
     not_turned: State<Option<(String, bool)>>,
     _hearing: Subscription,
     _telling: Task<()>,
+}
+
+/// A workspace's own settings, as it has them; where it doesn't take a change from this window yet, as they stand there,
+/// under one strip that offers its update (`WorkspaceSettings.tsx`).
+pub(super) fn held_settings(
+    holds: &Holds,
+    id: &'static str,
+    parts: Vec<AnyElement>,
+) -> Vec<AnyElement> {
+    if holds.can("SetPlansAndReviews") {
+        return parts;
+    }
+    let line = behind!(settings, holds.name(), LAST_WITHOUT_HOME_SETTINGS);
+    vec![
+        el(&STYLES, "heldPage")
+            .element(holds.update(line))
+            .element(held(id, parts))
+            .into_any_element(),
+    ]
 }
 
 impl SettingsScreen {
@@ -290,7 +395,52 @@ impl SettingsScreen {
         // This computer's storage is measured by its own runtime, which another workspace's window doesn't reach.
         let storage = (section == "about" && !remote)
             .then(|| Rc::new(StorageModel::new(workspace, host, &scope)));
+        let folders = (section == "this-mac" && !remote)
+            .then(|| TaskFoldersModel::new(state.read(cx).workspace.clone(), &scope));
+        let looks = (section == "appearance").then(|| {
+            let state = state.read(cx);
+            Looks::new(state.workspace.clone(), &state.host, &scope)
+        });
+        let dictation = (section == "this-mac")
+            .then(|| dictation(cx))
+            .flatten()
+            .map(|host| DictationSettingsModel::new(host, state.read(cx).saved.clone(), &scope));
+        let places = (section == "this-mac" && !remote).then(|| {
+            let places = PlacesModel::new(state.read(cx).workspace.clone(), &scope);
+            places.set_shown(true);
+            places
+        });
+        let place = (section == "this-mac" && !remote)
+            .then(|| TaskFolderPlaceModel::new(&state.read(cx).host, &scope))
+            .flatten();
+        let computers = (section == "computers").then(|| {
+            let state = state.read(cx);
+            ComputersSection::new(
+                state.workspace.clone(),
+                state.elsewhere.clone(),
+                state.host.clone(),
+                &goes,
+                &scope,
+                cx,
+            )
+        });
+        let settings = state.read(cx).workspace.clone();
+        let changed = ChangedBy::new(&settings, None, &scope);
+        let differing =
+            (section == "tasks").then(|| Rc::new(DifferingProjects::new(settings, &scope)));
         SettingsScreen {
+            computers,
+            changed: Rc::new(changed),
+            differing,
+            catalog: (section == "agents")
+                .then(|| AgentCatalogModel::new(start.clone(), &scope))
+                .flatten(),
+            setup: RefCell::default(),
+            looks,
+            dictation,
+            places,
+            folders,
+            place,
             _hearing: cx.observe(&state, |_, _, cx| cx.notify()),
             own: State::new(
                 Own {
@@ -304,7 +454,10 @@ impl SettingsScreen {
                 "skills" => Some(Tool::Skill),
                 _ => None,
             }
-            .map(|kind| ToolsSection::new(kind, start.clone(), elsewhere, &scope)),
+            .map(|kind| {
+                let tools_here = state.read(cx).tools_here.clone();
+                ToolsSection::new(kind, start.clone(), elsewhere, tools_here, &scope)
+            }),
             removal: AccountRemoval::new(start, &scope),
             not_turned: State::new(None, &scope),
             section,
@@ -320,7 +473,37 @@ impl SettingsScreen {
         &self.section
     }
 
+    /// Opens a computer out in Computers, as its address says: the workspace, or a worker by its id; none for all.
+    pub fn set_computer(&mut self, id: Option<String>, cx: &mut Context<SettingsScreen>) {
+        if let Some(computers) = &self.computers {
+            computers.open(id);
+            cx.notify();
+        }
+    }
+
     pub fn set_shown(&mut self, shown: bool, cx: &mut Context<SettingsScreen>) {
+        if let Some(computers) = &self.computers {
+            computers.set_shown(shown);
+        }
+        if let Some(folders) = &self.folders {
+            folders.set_shown(shown);
+        }
+        self.changed.set_shown(shown);
+        if let Some(places) = &self.places {
+            places.set_shown(shown);
+        }
+        if let Some(looks) = &self.looks {
+            looks.set_shown(shown);
+        }
+        if let Some(catalog) = &self.catalog {
+            catalog.set_shown(shown);
+        }
+        if let Some(differing) = &self.differing {
+            differing.set_shown(shown);
+        }
+        if !shown {
+            self.own.quietly(|own| own.lit = false);
+        }
         if self.section == "instructions" {
             let instructions = self.state.read(cx).instructions.clone();
             instructions.read(cx).set_shown(shown);
@@ -340,6 +523,79 @@ impl SettingsScreen {
         let walk = self.own.read(|own| own.walk.clone());
         if let Some((_, walk)) = walk {
             walk.came_forward();
+        }
+        // A drive taken out or put back shows.
+        if let Some(place) = &self.place {
+            place.read();
+        }
+        if let Some(dictation) = &self.dictation {
+            dictation.read();
+        }
+    }
+
+    /// What of the person's own setup is loaded, read as an agent opens, where the workspace reads their agents' tools.
+    fn setup(&self, state: &SettingsState) -> Option<Rc<AgentToolsModel>> {
+        let opened = self.own.read(|own| own.opened.is_some());
+        let reads = opened && state.workspace.calls().can_call("GetAgentTools");
+        reads.then(|| {
+            (self.setup.borrow_mut())
+                .get_or_insert_with(|| {
+                    AgentToolsModel::new(state.workspace.clone(), false, &self.scope)
+                })
+                .clone()
+        })
+    }
+
+    /// The section, as another computer's workspace lets this window have it: its own settings as they stand there where
+    /// it takes no change from here, and its update in place of what an older one can't do yet.
+    fn held(&self, holds: &Holds, editors: &EditorList, parts: Vec<AnyElement>) -> Vec<AnyElement> {
+        let name = holds.name();
+        let older = |tag: &str, line: Behind| (!holds.can(tag)).then(|| vec![holds.update(line)]);
+        match self.section.as_str() {
+            "agents" if !holds.can("StartAccountSignIn") => {
+                let mut held = vec![holds.update(behind!(agents, name, LAST_WITHOUT_SETTING_UP))];
+                held.extend(parts);
+                held
+            }
+            "mcp-servers" => older(
+                "GetAgentTools",
+                behind!(servers, name, LAST_WITHOUT_HOME_SETTINGS),
+            )
+            .unwrap_or(parts),
+            "skills" => older(
+                "ListSkills",
+                behind!(skills, name, LAST_WITHOUT_HOME_SETTINGS),
+            )
+            .unwrap_or(parts),
+            "code-hosts" => older(
+                "ConnectToken",
+                behind!(hosts, name, LAST_WITHOUT_SETTING_UP),
+            )
+            .unwrap_or(parts),
+            "tasks" | "pull-requests" => held_settings(holds, "held-settings", parts),
+            "instructions" => {
+                let t = &words().app.settings.instructions_elsewhere;
+                let part = Part {
+                    id: "held-instructions",
+                    reads: &["GetInstructions"],
+                    changes: &["SetInstructions"],
+                    unshown: Unshown {
+                        icon: IconName::Pencil,
+                        title: t.title(name),
+                        line: t.line(&words().app.connections.workspace_holds.far("them")),
+                    },
+                    behind: behind!(instructions, name, LAST_WITHOUT_INSTRUCTIONS),
+                };
+                holds.part(part, || parts)
+            }
+            // The browser is this computer's; its editor needs the workspace to place a task's files here.
+            "editor-and-browser" if !holds.can("PlaceInTask") => {
+                let mut held =
+                    vec![holds.update(behind!(editor, name, LAST_WITHOUT_PROJECT_SETTINGS))];
+                held.extend(parts.into_iter().skip(usize::from(!editors.loading())));
+                held
+            }
+            _ => parts,
         }
     }
 
@@ -425,7 +681,20 @@ impl SettingsScreen {
     }
 
     /// The section open.
-    fn body(&self, cx: &App) -> Vec<AnyElement> {
+    fn body(&self, cx: &mut Context<SettingsScreen>) -> Vec<AnyElement> {
+        if let Some(computers) = &self.computers {
+            let state = self.state.read(cx);
+            let (choices, start) = (state.choices.clone(), state.start.clone());
+            let around = Around {
+                choices: &choices,
+                start: &start,
+                goes: &self.goes,
+            };
+            if state.adding.take() {
+                computers.add_worker();
+            }
+            return computers.draw(&around, cx);
+        }
         let state = self.state.read(cx);
         let model = &state.preferences;
         match self.section.as_str() {
@@ -439,6 +708,8 @@ impl SettingsScreen {
                     not_turned: &self.not_turned,
                     host: &state.host,
                     place: state.name(),
+                    setup: self.setup(state),
+                    catalog: self.catalog.as_ref(),
                     opened: self.own.read(|own| own.opened.clone()),
                     on_open: Rc::new(move |agent| own.update(|own| own.opened = agent)),
                 }
@@ -458,7 +729,12 @@ impl SettingsScreen {
                 }
             }
             "tasks" => {
-                let mut parts = draws::tasks(&state.choices, state.remote(), &mod_key("Enter"));
+                let mut parts = draws::tasks(
+                    &state.choices,
+                    self.differing.as_ref(),
+                    state.remote(),
+                    &mod_key("Enter"),
+                );
                 let agents: Vec<_> = (state.start.agents().into_iter().flatten())
                     .filter(can_pick)
                     .collect();
@@ -473,13 +749,31 @@ impl SettingsScreen {
                 parts
             }
             "pull-requests" => draws::pull_requests(&state.choices, state.author()),
-            "this-mac" => draws::this_mac(
-                model,
-                &state.choices,
-                &state.host,
-                state.remote(),
-                &state.name(),
-            ),
+            "this-mac" => {
+                if state.freeing.take() {
+                    self.own.quietly(|own| own.lit = true);
+                }
+                let lit = self.own.read(|own| own.lit);
+                let folders = (self.folders.as_ref())
+                    .and_then(|model| task_folders(model, lit, &self.goes, &state.workspace.id));
+                let mut parts = draws::this_mac(
+                    model,
+                    &state.choices,
+                    &state.host,
+                    state.remote(),
+                    &state.name(),
+                    draws::OnThisComputer {
+                        fewer: self.places.as_ref().and_then(fewer_now),
+                        place: self.place.as_ref(),
+                        folders,
+                    },
+                );
+                parts.push(dictation_section(
+                    self.dictation.as_ref(),
+                    state.host.platform(),
+                ));
+                parts
+            }
             "notifications" => {
                 let (own, host) = (self.own.clone(), state.host.clone());
                 let (sent, untested) = self.own.read(|own| (own.sent, own.untested));
@@ -488,10 +782,20 @@ impl SettingsScreen {
                     own.update(|own| (own.sent, own.untested) = (went, !went));
                 })
             }
-            "appearance" => draws::appearance(model, &state.host),
+            "appearance" => {
+                let mut parts = draws::appearance(model, &state.host);
+                if let Some(looks) = &self.looks {
+                    let mut home = looks.home.borrow_mut();
+                    home.refresh();
+                    let glance = home.home().is_some().then(|| glance_of(&home).edge);
+                    parts.extend(in_other_apps(&looks.edge, glance));
+                    parts.extend(looks.icon.as_ref().and_then(app_icon));
+                }
+                parts
+            }
             "editor-and-browser" => draws::editor_and_browser(model, &state.editors),
             "about" => {
-                let goes = self.goes.clone();
+                let (goes, frees) = (self.goes.clone(), self.state.clone());
                 draws::about(
                     model,
                     &state.update,
@@ -499,6 +803,7 @@ impl SettingsScreen {
                     &state.host,
                     self.storage.as_ref(),
                     move |_, cx| {
+                        *frees.read(cx).freeing.borrow_mut() = true;
                         goes.tell(Going::OpenSettings(Some("this-mac".into())), cx);
                     },
                 )
@@ -559,7 +864,17 @@ impl Render for SettingsScreen {
         {
             self.own.update(|own| own.opened = Some(agent));
         }
-        let body = self.body(cx).into_iter().fold(
+        let changed = changed_by(&self.changed, &format!("althar/{}", self.section));
+        let (holds, editors) = {
+            let state = self.state.read(cx);
+            let holds = Holds::of(&state.workspace, state.name());
+            (holds, state.editors.clone())
+        };
+        let parts = self.body(cx);
+        let body = (changed
+            .into_iter()
+            .chain(self.held(&holds, &editors, parts)))
+        .fold(
             El::new().style("display", "grid").style("gap", "30px"),
             El::element,
         );

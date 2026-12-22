@@ -3,14 +3,14 @@
 //! for servers, those often added, each a press from the form filled in, and a repository's own in a section of its own. A
 //! module's switch gives it to every role or none; pressed, it opens in place of the page.
 //!
-//! Not ported: on a workspace elsewhere, adding what this computer has that it hasn't (`FromThisComputer`), and focus
-//! coming back to the module that was opened (`useBackFocus`).
+//! On a workspace elsewhere, what this computer has that it hasn't heads the section ([`super::from_this_computer`]).
 
+use std::collections::HashSet;
 use std::rc::Rc;
 
 use althar_client::reads::{Again, Watch, keys};
 use althar_contract::{
-    AgentStatus, AgentTools, Lane, ServerDetail, SyncView, ToolFailure, ToolRow, calls,
+    AgentStatus, AgentTools, Lane, ServerDetail, SyncView, SyncedAgent, ToolFailure, ToolRow, calls,
 };
 use althar_kit::css::{El, Module, el};
 use althar_kit::foundations::brands::Brand;
@@ -28,14 +28,19 @@ use althar_kit_setup::{
     SettingNote, SettingRow, SettingSwitch, SkillReviewModel, SkillsFound,
 };
 use althar_words::words;
-use gpui_kit::{AnyElement, App, ElementId, IntoElement, ParentElement, SharedString, Window};
+use gpui_kit::{
+    AnyElement, App, ElementId, FocusHandle, IntoElement, ParentElement, SharedString, Window,
+};
 use jiff::Timestamp;
 use serde_json::{Value, json};
 
 use super::agent_tools::{AgentToolsModel, Tool};
 use super::choices::alike;
+use super::from_this_computer::FromThisComputer;
+use super::from_this_computer_view;
 use super::skills::{SkillsModel, installs_over};
 use crate::features::start::model::StartModel;
+use crate::host::ToolsHere;
 use crate::model::{Scope, State};
 use crate::shared::calls::server_brand;
 use crate::views::brands::service_mark;
@@ -48,6 +53,13 @@ const SYNCED: [(&str, &str, &str, Brand); 3] = [
     ("codex", "codex", "Codex", Brand::Codex),
     ("opencode", "opencode", "OpenCode", Brand::OpenCode),
 ];
+
+/// What the tools call an agent, by its id; none for one whose setup isn't kept in step.
+pub(super) fn synced_as(agent_id: &str) -> Option<&'static str> {
+    (SYNCED.into_iter())
+        .find(|(_, agent, _, _)| *agent == agent_id)
+        .map(|(id, _, _, _)| id)
+}
 
 /// What is open in place of the page.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -67,6 +79,8 @@ enum Asking {
 #[derive(Default)]
 struct Inner {
     open: Option<Open>,
+    /// The module last come back from, by its key, with its name's focus, which opened it.
+    back: Option<(String, FocusHandle)>,
     /// The form to add a server, filled in from one often added.
     adding: Option<Option<ServerStarter>>,
     add_error: Option<String>,
@@ -87,6 +101,8 @@ pub struct ToolsSection {
     start: Rc<StartModel>,
     /// The workspace, by name, where it is another computer's.
     elsewhere: Option<String>,
+    /// What this computer has that the workspace hasn't, where it is another computer's.
+    here: Option<Rc<FromThisComputer>>,
     inner: State<Inner>,
 }
 
@@ -300,15 +316,19 @@ impl ToolsSection {
         kind: Tool,
         start: Rc<StartModel>,
         elsewhere: Option<String>,
+        tools_here: Option<Rc<dyn ToolsHere>>,
         scope: &Scope,
     ) -> Rc<ToolsSection> {
         let workspace = start.workspace().clone();
+        let here = (elsewhere.clone().zip(tools_here))
+            .map(|(home, host)| FromThisComputer::new(kind, workspace.clone(), host, home, scope));
         Rc::new(ToolsSection {
             model: AgentToolsModel::new(workspace.clone(), kind == Tool::Server, scope),
             skills: (kind == Tool::Skill).then(|| SkillsModel::new(workspace, scope)),
             kind,
             start,
             elsewhere,
+            here,
             inner: State::new(Inner::default(), scope),
         })
     }
@@ -337,6 +357,21 @@ impl ToolsSection {
             inner.detail = detail;
             inner.remove_error = None;
         });
+    }
+
+    /// Back from one opened: focus goes to the module it came from, to its name, which opened it.
+    fn back(self: &Rc<Self>) -> impl Fn(&mut Window, &mut App) + 'static {
+        let me = self.clone();
+        move |window, cx| {
+            let from = me.inner.get().open.clone();
+            me.open(None);
+            if let Some(Open::One(id)) = from {
+                let focus = cx.focus_handle();
+                me.inner
+                    .update(|inner| inner.back = Some((id, focus.clone())));
+                window.focus(&focus, cx);
+            }
+        }
     }
 
     fn act(
@@ -417,6 +452,7 @@ impl ToolsSection {
             (!skills.reviewing()).then(|| skills.error()).flatten()
         });
         parts.extend(said.map(|said| Problem::new("tools-failed", said).into_any_element()));
+        parts.extend(self.from_here(tools.as_ref(), &agents));
         let unread = self
             .skills
             .as_ref()
@@ -454,6 +490,45 @@ impl ToolsSection {
         parts
     }
 
+    /// What this computer has that the workspace hasn't, once the workspace has said what it has.
+    fn from_here(
+        self: &Rc<Self>,
+        tools: Option<&Rc<AgentTools>>,
+        agents: &[ToolAgentView],
+    ) -> Option<AnyElement> {
+        let here = self.here.clone()?;
+        let line = here.line(&self.own(tools?))?;
+        let signed_in: Vec<SyncedAgent> = (agents.iter())
+            .filter(|agent| agent.signed_in == Some(true))
+            .filter_map(|agent| serde_json::from_value(json!(agent.id.as_ref())).ok())
+            .collect();
+        let me = self.clone();
+        Some(from_this_computer_view::line(line, move |_| {
+            let Some(tools) = me.model.tools() else {
+                return;
+            };
+            let reads = me.clone();
+            here.add(&me.own(&tools), signed_in.clone(), move || {
+                reads.model.reload();
+                if let Some(skills) = &reads.skills {
+                    skills.reload();
+                }
+            });
+        }))
+    }
+
+    /// The person's own there, by name: one of a project's repositories of the same name isn't the same.
+    fn own<'a>(&self, tools: &'a AgentTools) -> HashSet<&'a str> {
+        let rows = match self.kind {
+            Tool::Server => &tools.servers,
+            Tool::Skill => &tools.skills,
+        };
+        (rows.iter())
+            .filter(|row| row.repository.is_none())
+            .map(|row| row.name.as_str())
+            .collect()
+    }
+
     /// A module, with its switch, Remove… on hover where it is the person's own, and the way in.
     fn item(self: &Rc<Self>, item: Item, agents: &[ToolAgentView]) -> SettingItem {
         let t = &words().app.settings.tool_item;
@@ -478,6 +553,11 @@ impl ToolsSection {
                     }),
             )
             .on_open(self.act(move |me| me.open(Some(Open::One(opened.clone())))));
+        if let Some((id, focus)) = &self.inner.get().back
+            && *id == item.id.as_ref()
+        {
+            drawn = drawn.focus(focus);
+        }
         if let Some(aside) = aside {
             drawn = drawn.aside(aside);
         }
@@ -785,7 +865,7 @@ impl ToolsSection {
                 .and_then(|detail| detail.tools)
                 .and_then(|tools| u32::try_from(tools).ok()),
         )
-        .on_back(self.act(|me| me.open(None)))
+        .on_back(self.back())
         .on_roles(move |roles, _, _| {
             let roles: Vec<&str> = roles.iter().map(|role| role.name()).collect();
             me.model
@@ -1139,7 +1219,7 @@ impl ToolsSection {
             SettingItems::new("changes").label(t.changed).items(rows),
         )
         .aside(standing.to_string())
-        .on_back(self.act(|me| me.open(None)))
+        .on_back(self.back())
         .takes_focus()
         .into_any_element()
     }

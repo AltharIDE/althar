@@ -9,16 +9,18 @@
 
 use std::rc::Rc;
 
+use althar_kit::css::{El, Module, el};
 use althar_tokens as tokens;
-use gpui_kit::{
-    AnyElement, App, IntoElement, ParentElement, Styled, Window, div, prelude::FluentBuilder as _,
-    px,
-};
+use gpui_kit::{AnyElement, App, IntoElement, Window};
+#[cfg(not(feature = "thread"))]
+use gpui_kit::{ParentElement as _, div};
 
 use crate::{
     data::Value,
     tree::{Node, Props},
 };
+
+static FRAME: Module = Module::new("storybook/ThreadFrame.module.css");
 
 /// `<ThreadFrame term?>{children}</ThreadFrame>`.
 pub fn build(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
@@ -45,35 +47,20 @@ pub fn build(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
         .var("--measure")
         .and_then(|measure| props.css_px(&measure))
         .unwrap_or(tokens::MEASURE);
-    // `.frame`: one column, `minmax(0, 1fr)`, its item centred across it; at least 120px tall.
-    let frame = div()
-        .flex()
-        .flex_col()
-        .items_center()
-        .min_h(px(120.))
-        .child(
-            // `.column`: the reading width, `padding: 8px 0 24px`.
-            div()
-                .w_full()
-                .when(!states, |column| column.max_w(px(measure)))
-                .pt(px(8.))
-                .pb(px(24.))
-                .map(|column| {
-                    // The thread's parts stand in one block as elements of its tree, so what CSS says of one
-                    // against the next (`.tool + .tool`) holds as it does under the web's `.column`.
-                    #[cfg(feature = "thread")]
-                    {
-                        // Made as it is laid out, inside the shell below, which its parts read as they are made.
-                        column.child(althar_kit_thread::part::lazy(move |window, cx| {
-                            crate::stories::thread::flow::column(nodes, window, cx)
-                        }))
-                    }
-                    #[cfg(not(feature = "thread"))]
-                    {
-                        column.children(nodes)
-                    }
-                }),
-        );
+    // The thread's parts stand in one block as elements of its tree, so what CSS says of one against the next
+    // (`.tool + .tool`) holds as it does under the web's `.column`. They are made as they are laid out, inside the shell
+    // below, which its parts read as they are made.
+    #[cfg(feature = "thread")]
+    let inside = althar_kit_thread::part::lazy(move |window, cx| {
+        crate::stories::thread::flow::column(nodes, window, cx)
+    });
+    #[cfg(not(feature = "thread"))]
+    let inside = div().children(nodes);
+    let max = match states {
+        true => "none".to_owned(),
+        false => format!("{measure}px"),
+    };
+    let frame = el(&FRAME, "column").style("max-width", max).element(inside);
     #[cfg(feature = "thread")]
     {
         working(props, frame, window, cx)
@@ -88,17 +75,13 @@ pub fn build(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
 /// `.frame`, a container (`container-type: inline-size`): what is wider than the words, a lead's screenshots,
 /// measures the room the thread has (`100cqw`). With a panel open it is two columns (`.withPanel`), the thread's and
 /// the panel's.
-fn room(column: impl IntoElement, panel: Option<AnyElement>) -> althar_kit::css::El {
-    use althar_kit::css::{El, Module, el};
-    static FRAME: Module = Module::new("storybook/ThreadFrame.module.css");
+fn room(column: El, panel: Option<AnyElement>) -> El {
+    let frame = el(&FRAME, "frame").id("thread-frame");
     match panel {
-        None => El::new()
-            .id("thread-frame")
-            .style("container-type", "inline-size")
-            .element(column),
-        Some(panel) => el(&FRAME, "frame withPanel")
-            .id("thread-frame")
-            .element(column)
+        None => frame.child(column),
+        Some(panel) => frame
+            .class(&FRAME, "withPanel")
+            .child(column)
             .element(panel),
     }
 }
@@ -114,12 +97,7 @@ struct Opened {
 /// The frame inside the thread's working shell, as the web's: a document opens in the side panel, a table too, and
 /// an image in the lightbox. A step's thread is noted on the web, under the column; here it opens nothing yet.
 #[cfg(feature = "thread")]
-fn working(
-    props: &Props,
-    frame: impl IntoElement,
-    window: &mut Window,
-    cx: &mut App,
-) -> AnyElement {
+fn working(props: &Props, frame: El, window: &mut Window, cx: &mut App) -> AnyElement {
     use althar_kit_reads::{
         code::CodeRead,
         lightbox::Lightbox,
