@@ -25,7 +25,7 @@ use althar_kit::foundations::{
 use althar_kit::primitives::{LinkButton, Problem, ProblemWords, Provide};
 use althar_kit_outputs::{CommentExcerpt, ShownComment};
 use althar_kit_reads::markdown::Markdown;
-use althar_kit_reads::shell::{CanvasKind, CanvasRef, TableRef};
+use althar_kit_reads::shell::{CanvasKind, CanvasRef, ShownFile, TableRef};
 use althar_kit_thread::althar_line::{AltharLine, Tone};
 use althar_kit_thread::arrived::Arrived;
 use althar_kit_thread::canvas_line::{CanvasAction, CanvasLine, CanvasLineProps};
@@ -557,6 +557,15 @@ pub(crate) fn canvas_kind(kind: &str, entry: Option<&str>) -> CanvasKind {
 }
 
 use super::table_document::{no_table, table_of};
+
+/// A file sent with a message, as the thread's host opens it: by its copy, which its chip's id names.
+fn sent_file(chip: &althar_kit_thread::you::MessageAttachment) -> ShownFile {
+    ShownFile {
+        path: chip.name.clone(),
+        source: (chip.id.rsplit_once(':')).map(|(copy, _)| copy.to_owned().into()),
+        sent: true,
+    }
+}
 
 impl Draws {
     /// A handler that says `act`.
@@ -1356,9 +1365,11 @@ impl Draws {
             you = you.on_send_again(self.act(ThreadAct::TryAgain));
         }
         let mut attached = self.previews.borrow().sent_attachments(&block.pictures);
-        attached.extend(file_attachments(&block.files, |_| false));
+        attached.extend(file_attachments(&block.files, shows_file));
         if !attached.is_empty() {
-            you = you.attach(attached.into_iter().map(kit::attachment).collect());
+            you = you
+                .attach(attached.into_iter().map(kit::attachment).collect())
+                .file_of(sent_file);
         }
         if !block.links.is_empty() {
             let links = (block.links.iter().enumerate()).filter_map(|(at, link)| {
