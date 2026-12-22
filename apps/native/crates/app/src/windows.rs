@@ -258,8 +258,18 @@ impl Shell {
     /// What every window needs of the app, set as each opens.
     fn set_up_windows(self: &Rc<Shell>, cx: &mut App) {
         dictation::set_up(&Places::here().profile, cx);
-        let opens = Act(self.clone());
-        computer::set_up(move |thread, cx| opens.open_thread(thread, cx), cx);
+        let opens = self.clone();
+        computer::set_up(
+            move |thread, cx| {
+                let thread = thread.to_owned();
+                opens.forward_here(cx);
+                opens.on_here(
+                    move |view, cx| view.update(cx, |view, cx| view.go_to_asking(&thread, cx)),
+                    cx,
+                );
+            },
+            cx,
+        );
         let (elsewhere, workspaces) = (self.elsewhere.clone(), self.workspaces.clone());
         let async_cx = cx.to_async();
         let editors = move |id: &str| {
