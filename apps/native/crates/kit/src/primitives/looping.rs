@@ -5,7 +5,7 @@
 
 use std::time::Duration;
 
-use gpui_kit::{App, ElementId, Window};
+use gpui_kit::{App, ElementId, LoopPose, Window, point};
 
 use crate::foundations::loops;
 
@@ -21,6 +21,20 @@ pub(crate) fn looping(
     }
     // Held at its start while the gallery captures, as the web's capture leaves an infinite animation.
     Some(loops::phase(id.clone(), period, window, cx))
+}
+
+/// A loop scaled and faded about its middle, `at` giving both at a share of a round, as the scene moves it.
+pub(crate) fn posed(
+    at: impl Fn(f32) -> (f32, f32) + 'static,
+) -> impl Fn(f32) -> LoopPose + 'static {
+    move |share| {
+        let (scale, opacity) = at(share);
+        LoopPose {
+            scale: point(scale, scale),
+            opacity,
+            ..LoopPose::default()
+        }
+    }
 }
 
 /// A keyframe's value at `at` (0 to 1) between keyframes at the offsets given, each stretch eased by `ease` as CSS's

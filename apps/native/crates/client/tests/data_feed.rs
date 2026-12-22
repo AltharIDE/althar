@@ -929,3 +929,32 @@ fn reads_everything_again_and_says_each_screen_missed_something_as_the_workspace
     // What shows is read again; what doesn't is marked.
     assert_eq!(bed.count("projects"), 2);
 }
+
+#[test]
+fn a_polled_read_tells_only_of_an_answer_that_says_something_else() {
+    let bed = bed();
+    let answers = Rc::new(Cell::new(1));
+    let read = {
+        let answers = answers.clone();
+        Read::new(key("load", &[]), move |_, _| {
+            let answer = answers.get();
+            async move { Ok(answer) }.boxed_local()
+        })
+        .polled()
+    };
+    let told = Rc::new(Cell::new(0));
+    let into = told.clone();
+    let watch = bed
+        .reads
+        .watch(&read, true, move || into.set(into.get() + 1));
+    bed.settle();
+    let first = told.replace(0);
+    assert!(first > 0 && watch.data().as_deref() == Some(&1));
+    bed.reads.refetch(&read.key, Lane::Background);
+    bed.settle();
+    assert_eq!(told.get(), 0);
+    answers.set(2);
+    bed.reads.refetch(&read.key, Lane::Background);
+    bed.settle();
+    assert_eq!((told.get(), watch.data().as_deref()), (1, Some(&2)));
+}

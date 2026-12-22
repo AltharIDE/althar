@@ -179,6 +179,13 @@ impl Element for Picture {
         window: &mut Window,
         cx: &mut App,
     ) {
+        self.draw(bounds, window, cx);
+    }
+}
+
+impl Picture {
+    /// Draws it in `bounds`, while something is painted.
+    pub(super) fn draw(&self, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
         // The box snapped to device pixels as Chromium snaps an `<svg>`'s (`PixelSnappedIntRect`: each edge to the
         // nearest, a half going up), so the picture is drawn one pixel for one where a browser draws it. A canvas's
         // picture is stretched to its box unsnapped, as a browser stretches one.
