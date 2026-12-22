@@ -2,10 +2,11 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { expect, type Page, test } from '@playwright/test'
+import { test } from '@playwright/test'
 
 import { repository } from '../tests/repository'
-import { launch, openFirstProject, projectSettings } from './support'
+import { expect, launch, type Win } from './driver/driver'
+import { openFirstProject, projectSettings } from './driver/flows'
 
 /*
  * What an explicitly configured review after a merge brings back, in a real window: the project's Tasks settings show it under While
@@ -17,19 +18,18 @@ import { launch, openFirstProject, projectSettings } from './support'
 const ROW = 'A review after it merges'
 const DEFAULT_ROW = 'When a review is set after merge'
 
-const shoot = (page: Page, region: string, name: string) =>
-  page
-    .getByRole('region', { name: region })
-    .screenshot({ path: `test-results/after-merge-${name}.png`, scale: 'css', animations: 'disabled' })
+const shoot = (page: Win, region: string, name: string) =>
+  page.getByRole('region', { name: region }).screenshot({ path: `test-results/after-merge-${name}.png`, animations: 'disabled' })
 
 test('an explicit review after merge follows a project rule with a default for new projects, in light and dark', async () => {
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
   mkdirSync(join(home, 'profile'), { recursive: true })
   writeFileSync(join(home, 'profile', 'desktop.json'), JSON.stringify({ appearance: 'light' }))
-  const { electronApp, page } = await launch(home, {}, { scheme: 'system' })
+  const app = await launch(home, {}, { scheme: 'system' })
+  const page = app.window
   try {
-    await page.setViewportSize({ width: 1180, height: 900 })
-    await openFirstProject(electronApp, page, repository(home))
+    await page.setSize(1180, 900)
+    await openFirstProject(app, repository(home))
     await projectSettings(page, 'Tasks')
     const go = page.getByRole('region', { name: 'While they work' })
     const select = go.getByRole('combobox', { name: ROW })
@@ -40,7 +40,7 @@ test('an explicit review after merge follows a project rule with a default for n
     await select.click()
     await page.getByRole('option', { name: 'Don’t review it' }).click()
     await expect(go.getByText('A review configured before Ship is unaffected')).toBeVisible()
-    await page.getByRole('option').first().waitFor({ state: 'detached' })
+    await expect(page.getByRole('option')).toHaveCount(0)
     await shoot(page, 'While they work', 'project-none-light')
 
     // Althar's own: what new projects start with, Major only, and this project shown as another.
@@ -56,7 +56,7 @@ test('an explicit review after merge follows a project rule with a default for n
     // Dark.
     await page.getByRole('navigation', { name: 'Settings' }).getByRole('button', { name: 'Appearance' }).click()
     await page.getByRole('main').getByRole('radiogroup', { name: 'Light or dark' }).getByRole('radio', { name: 'Dark' }).click()
-    await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
+    await expect.poll(() => page.appearance()).toBe('dark')
     await page
       .getByRole('navigation', { name: 'Settings' })
       .getByRole('button', { name: /^Tasks/ })
@@ -70,6 +70,6 @@ test('an explicit review after merge follows a project rule with a default for n
     await expect(page.getByRole('region', { name: 'While they work' }).getByRole('combobox', { name: ROW })).toHaveText('Don’t review it')
     await shoot(page, 'While they work', 'project-dark')
   } finally {
-    await electronApp.close()
+    await app.close()
   }
 })
