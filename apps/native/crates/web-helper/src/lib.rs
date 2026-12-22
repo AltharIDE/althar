@@ -68,6 +68,10 @@ wrap_app! {
             ] {
                 command_line.append_switch(Some(&CefString::from(switch)));
             }
+            // Chromium's own camera and microphone, there on any machine, for a spec that asks a page for one.
+            if std::env::var_os("ALTHAR_WEB_FAKE_MEDIA").is_some() {
+                command_line.append_switch(Some(&CefString::from("use-fake-device-for-media-stream")));
+            }
             // Chromium's platform on Linux: the session's own where it has one, so what a page copies is on the
             // system's clipboard and what another app copied pastes in (the headless platform keeps a clipboard of its
             // own); headless only where there is no display at all (a server, CI). Pages draw windowless either way.

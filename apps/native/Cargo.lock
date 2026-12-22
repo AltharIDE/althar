@@ -443,6 +443,7 @@ dependencies = [
  "gpui-kit",
  "jiff 1.1.1",
  "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -518,7 +519,6 @@ version = "0.0.0"
 dependencies = [
  "althar-kit",
  "althar-kit-board",
- "althar-kit-browser",
  "althar-kit-chrome",
  "althar-kit-composer",
  "althar-kit-coordinator",

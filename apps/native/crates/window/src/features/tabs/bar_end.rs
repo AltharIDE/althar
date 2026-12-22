@@ -11,7 +11,7 @@ use althar_client::reads::keys;
 use althar_client::{HERE, Workspace};
 use althar_contract::{ErrorCode, Status, WorkspaceWorkers};
 use althar_kit_chrome::offline::Offline;
-use gpui_kit::{AnyElement, Context, Entity, IntoElement, Task};
+use gpui_kit::{AnyElement, Context, Entity, IntoElement, Subscription, Task};
 use jiff::Timestamp;
 
 use crate::features::settings::choices::Choices;
@@ -22,6 +22,7 @@ use crate::features::updates::model::UpdatesModel;
 use crate::features::updates::view::bar_updates;
 use crate::features::usage::model::PlanModel;
 use crate::features::usage::view::{OnSignIn, plan_bar, sign_in_ending};
+use crate::features::workspaces::behind_view::{Updating, updating_of};
 use crate::host::Hosted;
 use crate::model::State;
 use crate::shared::account::signed_out::SignedOut;
@@ -48,6 +49,9 @@ pub struct BarEnd {
     signs_in: OnSignIn,
     /// The person's Althar account, in this computer's own window.
     signed_out: Option<Rc<SignedOut>>,
+    /// The update of the workspace, where it's another computer's, heard as it changes.
+    behind: Option<(Entity<Updating>, Subscription)>,
+    _connecting: Option<Subscription>,
     _telling: Task<()>,
 }
 
@@ -66,6 +70,15 @@ impl BarEnd {
         let signing = goes.clone();
         let signed_out =
             (workspace.id == HERE).then(|| Rc::new(SignedOut::new(workspace.clone(), &scope)));
+        // Another computer's workspace says its release as it connects, and another one once it is updated.
+        let _connecting = (workspace.id != HERE).then(|| {
+            // It may have connected before its bar was drawn.
+            let me = cx.weak_entity();
+            cx.defer(move |cx| {
+                let _ = me.update(cx, |this, cx| this.look_behind(cx));
+            });
+            cx.observe(live, |this: &mut BarEnd, _, cx| this.look_behind(cx))
+        });
         BarEnd {
             workers: Polled::new(workspace.clone(), keys::workers, &scope),
             updates: Rc::new(UpdatesModel::new(
@@ -102,8 +115,28 @@ impl BarEnd {
                 );
             }),
             signed_out,
+            behind: None,
+            _connecting,
             workspace,
             _telling,
+        }
+    }
+
+    /// Whether the workspace, another computer's, is behind the newest release: its update is offered in the bar.
+    fn look_behind(&mut self, cx: &mut Context<BarEnd>) {
+        let Some(updating) = updating_of(&self.workspace, cx) else {
+            return;
+        };
+        if (self.behind.as_ref()).is_none_or(|(known, _)| *known != updating) {
+            let hearing = cx.observe(&updating, |this, _, cx| {
+                this.look_behind(cx);
+                cx.notify();
+            });
+            self.behind = Some((updating.clone(), hearing));
+        }
+        let now = updating.read(cx);
+        if let Some(release) = &now.release {
+            self.updates.look_home(&now.model, release);
         }
     }
 

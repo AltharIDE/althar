@@ -504,6 +504,10 @@ impl Css {
             }
             "border-style" => self.border_line = None,
             "border-width" => self.border = [None; 4],
+            "border-top-width" => self.border[0] = None,
+            "border-right-width" => self.border[1] = None,
+            "border-bottom-width" => self.border[2] = None,
+            "border-left-width" => self.border[3] = None,
             "border-color" => self.border_colour = None,
             "border-radius" => self.radius = [None; 4],
             "background" | "background-color" => {
@@ -849,6 +853,18 @@ impl Css {
                     return false;
                 };
                 self.border = sides.map(|len| len.px(13.));
+            }
+            "border-top-width" | "border-right-width" | "border-bottom-width" | "border-left-width" => {
+                let Some(width) = one().and_then(|term| length(term, reading)) else {
+                    return false;
+                };
+                let side = match name {
+                    "border-top-width" => 0,
+                    "border-right-width" => 1,
+                    "border-bottom-width" => 2,
+                    _ => 3,
+                };
+                self.border[side] = width.px(13.);
             }
             // One colour for every side, as the engine draws borders: a side's own colour is the border's.
             "border-color" | "border-top-color" | "border-right-color" | "border-bottom-color"
@@ -2640,6 +2656,16 @@ mod tests {
     }
 
     /// `text-wrap` sets the mode beside the style: `wrap` unless it says `nowrap`, whatever it says of the style.
+    /// A side's own width is that side's alone, over what its shorthand said.
+    #[test]
+    fn a_border_side_takes_its_own_width() {
+        let css = read(&[
+            ("border-bottom", "1px solid red"),
+            ("border-bottom-width", "1.5px"),
+        ]);
+        assert_eq!(css.border, [None, None, Some(1.5), None]);
+    }
+
     #[test]
     fn text_wrap_sets_its_mode() {
         let stable = read(&[("white-space", "nowrap"), ("text-wrap", "stable")]);

@@ -75,7 +75,9 @@ fn clone_into(
     .on_cancel(on(|panel| panel.put_away()));
     if let Some(walk) = panel.connecting() {
         let ending = panel.clone();
-        clone = clone.connecting(walk_in_place(&walk, move || ending.end_connect()));
+        clone = clone.connecting(walk_in_place(&walk, device().this, move || {
+            ending.end_connect()
+        }));
     }
     clone.into_any_element()
 }

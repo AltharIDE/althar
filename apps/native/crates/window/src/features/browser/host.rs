@@ -3,7 +3,7 @@
 
 use std::rc::Rc;
 
-use gpui_kit::{AnyView, App, Global, Task};
+use gpui_kit::{AnyView, App, Global, Task, Window};
 
 use super::opener::{ConversationRuns, Goes, Links, PageRun, link_goes, run_goes};
 use crate::features::canvases::actions::DownloadFormat;
@@ -27,6 +27,9 @@ pub trait PageHost {
     }
     /// Opens a comment made on the owner's page again, on its element.
     fn reopen(&self, _: &str, _: &str, _: &mut App) {}
+    /// Points at a page to comment on it, or stops: the one in `tab`'s tab where one is on show, else the one beside the
+    /// conversation on show.
+    fn comment(&self, _tab: Option<&str>, _: &mut Window, _: &mut App) {}
     /// The owner's page as its own tab draws it; none where the app has none.
     fn tab(&self, _: &str, _: &mut App) -> Option<AnyView> {
         None
@@ -35,6 +38,12 @@ pub trait PageHost {
     fn title(&self, _: &str) -> Option<String> {
         None
     }
+    /// Puts the owner's page beside its conversation, on show, or takes it away again, still there: whether it has one.
+    fn toggle(&self, _: &str, _: &mut App) -> bool {
+        false
+    }
+    /// Takes the owner's page away from beside its conversation, still there, as something else opens in its place.
+    fn hide(&self, _: &str, _: &mut App) {}
     /// Closes the owner's page.
     fn close(&self, _: &str, _: &mut App) {}
     /// Opens a conversation's link in the person's browser: plain http to the web too, as a thread's link may.
@@ -220,9 +229,41 @@ pub fn opens(
     }
 }
 
+/// What a key that puts the owner's page beside its conversation, and takes it away again, does once its press is over;
+/// `first` where it has none yet.
+pub(crate) fn toggle(owner: &str, first: impl FnOnce(&mut App) + 'static, cx: &mut App) {
+    let owner = owner.to_owned();
+    cx.defer(move |cx| {
+        if !host(cx).is_some_and(|host| host.toggle(&owner, cx)) {
+            first(cx);
+        }
+    });
+}
+
+/// Takes the owner's page away from beside its conversation, still there, once what is drawing is drawn.
+pub(crate) fn hide(owner: &str, cx: &mut App) {
+    let owner = owner.to_owned();
+    cx.defer(move |cx| {
+        if let Some(host) = host(cx) {
+            host.hide(&owner, cx);
+        }
+    });
+}
+
 /// What opens a comment on `owner`'s page again, from its chip in the composer.
 pub fn reopens(owner: String) -> Reopens {
     Rc::new(move |id, _, cx| reopen(&owner, id, cx))
+}
+
+/// Points at the page on show to comment on it, or stops, once the key that says so is over. Whether pages show here.
+pub(crate) fn comment(tab: Option<&str>, window: &mut Window, cx: &mut App) -> bool {
+    let (Some(host), tab) = (host(cx), tab.map(str::to_owned)) else {
+        return false;
+    };
+    window.defer(cx, move |window, cx| {
+        host.comment(tab.as_deref(), window, cx);
+    });
+    true
 }
 
 /// Opens a comment on `owner`'s page again.

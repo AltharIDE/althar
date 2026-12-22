@@ -302,19 +302,35 @@ impl Picture {
         // The box snapped to device pixels as Chromium snaps an `<svg>`'s (`PixelSnappedIntRect`: each edge to the
         // nearest, a half going up), so the picture is drawn one pixel for one where a browser draws it. A canvas's
         // picture is stretched to its box unsnapped, as a browser stretches one.
+        // Under a `transform: scale()` it is drawn as large as it shows, as a browser draws an `<svg>` again at its scale;
+        // near its own size, as what pops open passes through, one drawing stretched does.
+        let scaled = window.paint_scale();
+        let near = (0.9..=1.1).contains(&scaled.scale);
+        let shown = match near {
+            true => bounds,
+            false => scaled.map_bounds(bounds),
+        };
         let scale = window.scale_factor();
         let edge = |logical: Pixels| (f32::from(logical) * scale + 0.5).floor();
+        let given = bounds;
+        let bounds = shown;
         let (left, top) = (edge(bounds.left()), edge(bounds.top()));
         let (right, bottom) = (edge(bounds.right()), edge(bounds.bottom()));
         let (width, height) = self
             .pixels
             .unwrap_or(((right - left) as i32, (bottom - top) as i32));
         let bounds = match self.pixels {
-            Some(_) => bounds,
-            None => Bounds::from_corners(
-                point(px(left / scale), px(top / scale)),
-                point(px(right / scale), px(bottom / scale)),
-            ),
+            Some(_) => given,
+            None => {
+                let snapped = [(left, top), (right, bottom)].map(|(x, y)| {
+                    let corner = point(px(x / scale), px(y / scale));
+                    match near {
+                        true => corner,
+                        false => scaled.unmap_point(corner),
+                    }
+                });
+                Bounds::from_corners(snapped[0], snapped[1])
+            }
         };
         if width <= 0
             || height <= 0

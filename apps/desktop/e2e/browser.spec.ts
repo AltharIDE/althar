@@ -3,10 +3,13 @@ import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { type ElectronApplication, expect, type Locator, type Page, test } from '@playwright/test'
+import { test } from '@playwright/test'
+import sharp from 'sharp'
 
 import { repository } from '../tests/repository'
-import { launch, openFirstProject, say, shown, startTask, still, toConversation, expectPanes, showPanes } from './support'
+import { expect, type Loc } from './driver/driver'
+import { expectPanes, openFirstProject, say, showPanes, shown, startTask, toConversation } from './driver/flows'
+import { type Inside, launchWithPage } from './driver/page'
 
 /*
  * The browser beside the conversation (ADR-100), in a real window: a task's
@@ -49,160 +52,33 @@ require('node:http').createServer((_, res) => { res.setHeader('content-type', 't
 })
 `
 
-/** The page beside the conversation: its view's bounds, and a picture of it as it is drawn. */
-interface Drawn {
-  readonly bounds: { readonly x: number; readonly y: number; readonly width: number; readonly height: number }
-  readonly picture: string
-}
-
-/** Runs a script in the page's own world, as the page's scripts run, and gives back what it gives. */
-const inPage = <T>(electronApp: ElectronApplication, code: string) =>
-  electronApp.evaluate(async ({ BrowserWindow }, script) => {
-    const window = BrowserWindow.getAllWindows().find((one) => one.webContents.getURL().includes('/renderer/index.html'))
-    const view = window?.contentView.children.find((child) => 'webContents' in child)
-    if (view === undefined || !('webContents' in view)) throw new Error('No page beside the conversation.')
-    return (await (view as Electron.WebContentsView).webContents.executeJavaScript(script, true)) as unknown
-  }, code) as Promise<T>
-
 /** Waits for the page beside the conversation to have loaded afresh after what is done: a mark left on its document goes with it. */
-const pageReloading = async (electronApp: ElectronApplication, act: () => Promise<unknown>) => {
-  await inPage(electronApp, 'window.beforeReload = true')
+const pageReloading = async (inside: Inside, act: () => Promise<unknown>) => {
+  await inside.run('window.beforeReload = true')
   await act()
   // Asked mid-reload, the page may have no document to answer from: still reloading.
   await expect
-    .poll(() => inPage<string>(electronApp, "'beforeReload' in window ? 'before' : document.readyState").catch(() => 'reloading'))
+    .poll(() => inside.run<string>("'beforeReload' in window ? 'before' : document.readyState").catch(() => 'reloading'))
     .toBe('complete')
 }
 
-/** Presses on an element of the page, as the person's pointer does: moved over it, then pressed. */
-const pressInPage = async (electronApp: ElectronApplication, selector: string) => {
-  const box = await inPage<{ x: number; y: number }>(
-    electronApp,
-    `(() => { const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 } })()`,
-  )
-  await electronApp.evaluate(
-    async ({ BrowserWindow }, { x, y }) => {
-      const window = BrowserWindow.getAllWindows().find((one) => one.webContents.getURL().includes('/renderer/index.html'))
-      const view = window?.contentView.children.find((child) => 'webContents' in child) as Electron.WebContentsView | undefined
-      if (view === undefined) throw new Error('No page beside the conversation.')
-      const contents = view.webContents
-      contents.sendInputEvent({ type: 'mouseMove', x: Math.round(x), y: Math.round(y) })
-      contents.sendInputEvent({ type: 'mouseDown', x: Math.round(x), y: Math.round(y), button: 'left', clickCount: 1 })
-      contents.sendInputEvent({ type: 'mouseUp', x: Math.round(x), y: Math.round(y), button: 'left', clickCount: 1 })
-    },
-    { x: box.x, y: box.y },
-  )
-}
-
-/** The page's view, where it shows: its bounds, and a picture of it. */
-const drawn = (electronApp: ElectronApplication) =>
-  electronApp.evaluate(async ({ BrowserWindow }) => {
-    const window = BrowserWindow.getAllWindows().find((one) => one.webContents.getURL().includes('/renderer/index.html'))
-    const views = (window?.contentView.children ?? []).filter(
-      (child): child is Electron.WebContentsView => 'webContents' in child && child.getVisible(),
-    )
-    return Promise.all(
-      views.map(async (view) => ({ bounds: view.getBounds(), picture: (await view.webContents.capturePage()).toDataURL() })),
-    )
-  }) as Promise<ReadonlyArray<Drawn>>
-
-/**
- * A screenshot of the window as the person sees it: the page beside the
- * conversation is a view of its own over the window's page, which the
- * window's own screenshot leaves out, so its picture is laid where it is
- * first, inside the app's root, where nothing watches for what opens over
- * the page.
- */
-const shoot = async (page: Page, electronApp: ElectronApplication, path: string, of?: Locator) => {
-  const views = await drawn(electronApp)
-  await page.evaluate((all) => {
-    for (const view of all) {
-      const picture = document.createElement('img')
-      picture.src = view.picture
-      picture.dataset.drawn = ''
-      Object.assign(picture.style, {
-        position: 'fixed',
-        left: `${view.bounds.x}px`,
-        top: `${view.bounds.y}px`,
-        width: `${view.bounds.width}px`,
-        height: `${view.bounds.height}px`,
-        pointerEvents: 'none',
-        zIndex: '2147483647',
-      })
-      document.getElementById('root')?.append(picture)
-    }
-  }, views)
-  await page.waitForFunction(() => [...document.querySelectorAll<HTMLImageElement>('img[data-drawn]')].every((one) => one.complete))
-  await (of ?? page).screenshot({ path, animations: 'disabled', scale: 'css' })
-  await page.evaluate(() => {
-    for (const one of document.querySelectorAll('img[data-drawn]')) one.remove()
-  })
-}
-
 /** Whether the page is laid exactly where its panel keeps its place: under its bar and line, across the panel inside its edge. */
-const onItsPlace = async (electronApp: ElectronApplication, panel: Locator) => {
-  const [view] = await drawn(electronApp)
-  const box = await panel.boundingBox()
-  if (view === undefined || box === null) return false
-  return Math.abs(view.bounds.x - box.x) <= 1 && Math.abs(view.bounds.x + view.bounds.width - (box.x + box.width)) <= 1
+const onItsPlace = async (inside: Inside, panel: Loc) => {
+  const [view, box] = [await inside.drawn(), await panel.boundingBox()]
+  if (view === null || box === null) return false
+  return Math.abs(view.x - box.x) <= 1 && Math.abs(view.x + view.width - (box.x + box.width)) <= 1
 }
 
-/**
- * How many times main gave the window's own contents the keyboard, from
- * here on: the window under test is never the system's active one, so
- * which contents has the keyboard can't be read from it.
- */
-const windowFocuses = (electronApp: ElectronApplication) =>
-  electronApp.evaluate(({ BrowserWindow }) => {
-    const kept = globalThis as unknown as { focuses?: number }
-    const window = BrowserWindow.getAllWindows().find((one) => one.webContents.getURL().includes('/renderer/index.html'))
-    if (window !== undefined && kept.focuses === undefined) {
-      kept.focuses = 0
-      const focus = window.webContents.focus.bind(window.webContents)
-      window.webContents.focus = () => {
-        kept.focuses = (kept.focuses ?? 0) + 1
-        focus()
-      }
-    }
-    return kept.focuses ?? 0
-  })
-
-/** Gives the page the keyboard, and presses ⌘L (Ctrl+L off a Mac) in it, as the person would there. */
-const pressAddressKeyInPage = (electronApp: ElectronApplication) =>
-  electronApp.evaluate(({ BrowserWindow }, mac) => {
-    const window = BrowserWindow.getAllWindows().find((one) => one.webContents.getURL().includes('/renderer/index.html'))
-    const view = window?.contentView.children.find((child) => 'webContents' in child) as Electron.WebContentsView | undefined
-    if (view === undefined) throw new Error('No page beside the conversation.')
-    const modifiers: Array<'meta' | 'control'> = [mac ? 'meta' : 'control']
-    view.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'L', modifiers })
-    view.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'L', modifiers })
-  }, process.platform === 'darwin')
-
-/** The runtime's process, while one runs. */
-const runtimePid = (electronApp: ElectronApplication) =>
-  electronApp.evaluate(
-    ({ app }) => app.getAppMetrics().find((metric) => metric.type === 'Utility' && metric.name === 'Althar runtime')?.pid ?? null,
-  )
-
-/** Waits for the window to have loaded again: a mark left on its document goes with it. */
-const reloading = async (page: Page, reload: () => Promise<unknown>) => {
-  await page.evaluate(() => Object.assign(window, { beforeReload: true }))
-  await reload()
-  // Asked mid-reload, the document has no context to answer from: still reloading.
-  await expect.poll(() => page.evaluate(() => 'beforeReload' in window).catch(() => true)).toBe(false)
+/** Whether a comment's chip shows its crop: some of it is the banner's own red, which nothing of Althar's is. */
+const showsCrop = async (chip: Loc) => {
+  const path = join(mkdtempSync(join(tmpdir(), 'althar-chip-')), 'chip.png')
+  await chip.screenshot({ path })
+  const { data } = await sharp(path).removeAlpha().raw().toBuffer({ resolveWithObject: true })
+  const banner = [0xf6, 0xe3, 0xe1]
+  let red = 0
+  for (let at = 0; at < data.length; at += 3) if (banner.every((ink, channel) => Math.abs(data[at + channel]! - ink) <= 4)) red += 1
+  return red > 50
 }
-
-/** Reloads the window's own document, as the person's ⌘R would. */
-const reloadWindow = (electronApp: ElectronApplication) =>
-  electronApp.evaluate(({ BrowserWindow }) =>
-    BrowserWindow.getAllWindows()
-      .find((one) => one.webContents.getURL().includes('/renderer/index.html'))
-      ?.webContents.reload(),
-  )
-
-/** What the main process opened in the person's browser, as it would. */
-const openedOutside = (electronApp: ElectronApplication) =>
-  electronApp.evaluate(() => (globalThis as unknown as { opened?: Array<string> }).opened ?? [])
 
 test('a task’s run opens beside its thread, isolated; a comment pointed on it reaches the lead with its crop; Viewport, refusals and permissions', async () => {
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
@@ -221,16 +97,11 @@ test('a task’s run opens beside its thread, isolated; a comment pointed on it 
   execFileSync('git', ['commit', '-q', '-m', 'Serve'], { cwd: repo, env })
   // Chromium's own camera, there on any machine: without one, as on CI's, a page asking for it is told there is none, and
   // the session's permission handler, which the camera's step below is about, is never asked.
-  const { electronApp, page } = await launch(home, {}, { switches: ['--use-fake-device-for-media-stream'] })
+  const { app, inside } = await launchWithPage(home, { camera: true })
+  let { window: page } = app
   try {
-    // Nothing goes to the person's real browser: what would is kept to look at.
-    await electronApp.evaluate(({ shell }) => {
-      const opened: Array<string> = []
-      ;(globalThis as unknown as { opened: Array<string> }).opened = opened
-      shell.openExternal = async (url: string) => void opened.push(url)
-    })
-    await electronApp.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setSize(1440, 900))
-    await openFirstProject(electronApp, page, repo)
+    await page.setSize(1440, 900)
+    await openFirstProject(app, repo)
     await startTask(page, 'Fix the refunds banner')
     await expect(page.getByText('Ready', { exact: true })).toBeVisible()
     await page.getByRole('button', { name: /Open task/ }).click()
@@ -246,17 +117,16 @@ test('a task’s run opens beside its thread, isolated; a comment pointed on it 
     await open.click()
     const panel = page.getByRole('complementary', { name: 'Page' })
     await expect(panel.getByRole('textbox', { name: 'Address' })).toHaveValue(address)
-    await expect.poll(() => inPage<string>(electronApp, 'document.title')).toBe('Refunds')
+    await expect.poll(() => inside.run<string>('document.title')).toBe('Refunds')
     // The thread and its composer stay beside it, and the page is laid on its panel's place.
     await expect(page.getByRole('textbox', { name: /^Tell .* something/ })).toBeVisible()
-    await expect.poll(() => onItsPlace(electronApp, panel)).toBe(true)
-    await still(page)
-    await shoot(page, electronApp, 'test-results/browser-beside.png')
+    await expect.poll(() => onItsPlace(inside, panel)).toBe(true)
+    await page.still()
+    await inside.screenshot('test-results/browser-beside.png')
 
     // The page reaches nothing of Althar's: no bridge, no Node, no pictures of Althar's own.
     expect(
-      await inPage(
-        electronApp,
+      await inside.run<object>(
         `(async () => ({
           bridge: typeof window.althar,
           node: typeof require + ' ' + typeof process,
@@ -266,7 +136,7 @@ test('a task’s run opens beside its thread, isolated; a comment pointed on it 
     ).toEqual({ bridge: 'undefined', node: 'undefined undefined', picture: 'refused' })
 
     // p takes the page away, and brings it back as it was.
-    await page.getByRole('textbox', { name: /^Tell .* something/ }).blur()
+    await page.blur()
     await page.keyboard.press('p')
     await expect(panel).toHaveCount(0)
     await page.keyboard.press('p')
@@ -276,77 +146,75 @@ test('a task’s run opens beside its thread, isolated; a comment pointed on it 
     await expect(page.getByRole('radio', { name: /Graph/ })).toBeVisible()
     await page.keyboard.press('o')
     await expect(panel).toHaveCount(0)
-    await expect.poll(async () => (await drawn(electronApp)).length).toBe(0)
+    await expect.poll(() => inside.drawn()).toBeNull()
     await page.keyboard.press('g')
     await expect(panel).toHaveCount(0)
-    await expect.poll(async () => (await drawn(electronApp)).length).toBe(0)
+    await expect.poll(() => inside.drawn()).toBeNull()
     await page.keyboard.press('c')
     await expect(panel.getByRole('textbox', { name: 'Address' })).toHaveValue(address)
-    await expect.poll(async () => (await drawn(electronApp)).length).toBe(1)
-    expect(await inPage(electronApp, 'location.href')).toBe(`http://${address}/`)
+    await expect.poll(() => inside.drawn()).not.toBeNull()
+    expect(await inside.run<string>('location.href')).toBe(`http://${address}/`)
 
     // Comment points at the page; a press on the banner opens the comment box over a picture of it.
     await panel.getByRole('button', { name: 'Comment' }).click()
     await expect(panel.getByRole('button', { name: 'Comment' })).toHaveAttribute('aria-pressed', 'true')
-    await pressInPage(electronApp, '.banner')
+    await inside.press('.banner')
     const box = page.getByRole('textbox', { name: 'Comment on div.banner' })
     await expect(box).toBeFocused()
     await box.fill('Say what happened: too many refunds at once.')
-    await still(page)
-    await panel.screenshot({ path: 'test-results/browser-commenting.png', scale: 'css', animations: 'disabled' })
+    await page.still()
+    await panel.screenshot({ path: 'test-results/browser-commenting.png', animations: 'disabled' })
     await box.press('Enter')
     // It waits in the composer with its crop and number; pointed at, its card says what the lead will get.
     const chip = page.getByRole('button', { name: 'Comment 1: Say what happened: too many refunds at once.' })
     await expect(chip).toBeVisible()
-    await expect(chip.locator('img')).toBeVisible()
-    await expect.poll(() => inPage<number>(electronApp, 'document.querySelectorAll("althar-overlay").length')).toBe(1)
+    await expect.poll(() => showsCrop(chip)).toBe(true)
+    await expect.poll(() => inside.run<number>('document.querySelectorAll("althar-overlay").length')).toBe(1)
     await chip.hover()
     await expect(shown(page, 'div[data-testid="error"]').first()).toBeVisible()
-    await still(page)
-    await shoot(page, electronApp, 'test-results/browser-comment-card.png')
+    await page.still()
+    await inside.screenshot('test-results/browser-comment-card.png')
     await page.mouse.move(10, 10)
 
     // Reloading the renderer brings back the chip and its crop before anything is sent.
-    await reloading(page, () => reloadWindow(electronApp))
+    page = await inside.windowAgain()
     await expect(chip).toBeVisible()
-    await expect(chip.locator('img')).toBeVisible()
-    await chip.screenshot({ path: 'test-results/browser-comment-restored.png', scale: 'css' })
+    await expect.poll(() => showsCrop(chip)).toBe(true)
+    await chip.screenshot({ path: 'test-results/browser-comment-restored.png' })
 
     // Sent, the person's words go first, then the comment, with its crop as a picture: the lead gets them all.
     await say(page, 'Two things on the refunds page.')
     await expect(shown(page, /saw images: image\/png \d+ B/).last()).toBeVisible()
-    // What the lead says back is what it was sent, its paragraphs as the message's.
-    // Streaming can wrap the words in a fading span. Find the paragraph first so its parent is always the whole message.
-    const echo = shown(page, 'echo: Two things on the refunds page.', { exact: true })
-      .last()
-      .locator('xpath=ancestor-or-self::p')
-      .locator('xpath=..')
-    await expect(echo).toContainText('Say what happened: too many refunds at once.')
-    await expect(echo).toContainText('div[data-testid="error"]')
-    await expect(echo).toContainText(`Page: http://${address}/`)
-    await expect(echo).toContainText(/ at \d+ × \d+/)
-    await expect(echo).toContainText('Picture 1 of those attached.')
+    // What the lead says back is what it was sent, its paragraphs as the message's, which no one else says.
+    await expect(shown(page, 'echo: Two things on the refunds page.', { exact: true }).last()).toBeVisible()
+    for (const sent of [
+      'Say what happened: too many refunds at once.',
+      'div[data-testid="error"]',
+      `Page: http://${address}/`,
+      / at \d+ × \d+/,
+      'Picture 1 of those attached.',
+    ])
+      await expect(shown(page, sent).last()).toBeVisible()
     await expect(page.getByRole('button', { name: /^Comment 1/ })).toHaveCount(0)
 
     // Viewport: a phone's size, laid out as one, with touch and a mobile browser's agent, drawn whole beside the thread.
     // A site reads the agent as it serves the page, so the page loads afresh as one.
     await panel.getByRole('button', { name: 'Viewport' }).click()
-    await pageReloading(electronApp, () => page.getByRole('menuitemradio', { name: /Phone/ }).click())
+    await pageReloading(inside, () => page.getByRole('menuitemradio', { name: /Phone/ }).click())
     await expect(panel.getByRole('button', { name: 'Viewport: Phone' })).toBeVisible()
     await expect
       .poll(() =>
-        inPage(
-          electronApp,
+        inside.run(
           '({ width: innerWidth, screen: screen.width, touch: navigator.maxTouchPoints > 0, mobile: /Mobile/.test(navigator.userAgent) })',
         ),
       )
       .toEqual({ width: 390, screen: 390, touch: true, mobile: true })
-    await still(page)
-    await shoot(page, electronApp, 'test-results/browser-phone.png')
+    await page.still()
+    await inside.screenshot('test-results/browser-phone.png')
     // Back to the panel's own size: a computer's agent again, the page loaded afresh for it.
     await panel.getByRole('button', { name: 'Viewport: Phone' }).click()
-    await pageReloading(electronApp, () => page.getByRole('menuitemradio', { name: /Fit the panel/ }).click())
-    expect(await inPage(electronApp, 'navigator.maxTouchPoints')).toBe(0)
+    await pageReloading(inside, () => page.getByRole('menuitemradio', { name: /Fit the panel/ }).click())
+    expect(await inside.run<number>('navigator.maxTouchPoints')).toBe(0)
     // The menu gives focus back to its button once it has gone, as the person sees it go before typing elsewhere.
     await expect(panel.getByRole('button', { name: 'Viewport' })).toBeFocused()
 
@@ -358,36 +226,35 @@ test('a task’s run opens beside its thread, isolated; a comment pointed on it 
     await field.fill('javascript:alert(1)')
     await field.press('Enter')
     await expect(panel.getByText('Only web pages open here.')).toBeVisible()
-    await pressInPage(electronApp, '#file')
+    await inside.press('#file')
     await expect(panel.getByText('Files on this computer don’t open here.')).toBeVisible()
-    await pressInPage(electronApp, '#other')
+    await inside.press('#other')
     await expect(panel.getByText('Only web pages open here.')).toBeVisible()
-    await pressInPage(electronApp, '#popup')
+    await inside.press('#popup')
     await expect(panel.getByText('Only web pages open here.')).toBeVisible()
-    expect(await inPage(electronApp, 'location.href')).toBe(`http://${address}/`)
-    expect(await openedOutside(electronApp)).toEqual([])
+    expect(await inside.run<string>('location.href')).toBe(`http://${address}/`)
+    expect(await inside.outside()).toEqual([])
 
     // The camera, asked for: refused, and said.
-    await pressInPage(electronApp, '#camera')
-    await expect.poll(() => inPage(electronApp, 'document.title')).toBe('camera: NotAllowedError')
+    await inside.press('#camera')
+    await expect.poll(() => inside.run('document.title')).toBe('camera: NotAllowedError')
     await expect(panel.getByText(`${address} asked for the camera, which pages here don’t get.`)).toBeVisible()
 
     // A sign-in to one of Althar's services opens in the person's browser, and the page stays.
     await field.fill('https://github.com/login')
     await field.press('Enter')
     await expect(panel.getByText('GitHub’s sign-in opened in your browser.')).toBeVisible()
-    expect(await openedOutside(electronApp)).toEqual(['https://github.com/login'])
+    expect(await inside.outside()).toEqual(['https://github.com/login'])
     // Open in your browser hands it the page's own address.
     await panel.getByRole('button', { name: 'Open in your browser' }).click()
-    await expect.poll(() => openedOutside(electronApp)).toEqual(['https://github.com/login', `http://${address}/`])
+    await expect.poll(() => inside.outside()).toEqual(['https://github.com/login', `http://${address}/`])
 
     // ⌘L pressed in the page gives the keyboard to the window, and its address field: what is typed next goes there, not to the page.
     await page.getByRole('textbox', { name: /^Tell .* something/ }).focus()
-    const focuses = await windowFocuses(electronApp)
-    await pressAddressKeyInPage(electronApp)
+    await inside.key('ControlOrMeta+l')
     await expect(field).toBeFocused()
-    expect(await windowFocuses(electronApp)).toBe(focuses + 1)
-    await field.blur()
+    expect(await inside.hasKeys()).toBe(false)
+    await page.blur()
 
     // Open as a tab: the page takes a tab of its own after the projects', where it was, and Back beside the task returns it.
     await panel.getByRole('button', { name: 'Open as a tab' }).click()
@@ -396,24 +263,24 @@ test('a task’s run opens beside its thread, isolated; a comment pointed on it 
     await expect(tab).toHaveAttribute('aria-current', 'page')
     const tabbed = page.getByRole('complementary', { name: 'Page' })
     await expect(tabbed.getByRole('textbox', { name: 'Address' })).toHaveValue(address)
-    await expect.poll(async () => (await drawn(electronApp))[0]?.bounds.width ?? 0).toBeGreaterThan(1200)
-    await expect.poll(() => onItsPlace(electronApp, tabbed)).toBe(true)
-    expect(await inPage(electronApp, 'location.href')).toBe(`http://${address}/`)
-    await still(page)
-    await shoot(page, electronApp, 'test-results/browser-tab.png')
+    await expect.poll(async () => (await inside.drawn())?.width ?? 0).toBeGreaterThan(1200)
+    await expect.poll(() => onItsPlace(inside, tabbed)).toBe(true)
+    expect(await inside.run<string>('location.href')).toBe(`http://${address}/`)
+    await page.still()
+    await inside.screenshot('test-results/browser-tab.png')
     await tabbed.getByRole('button', { name: 'Back beside the task' }).click()
     await expect(page.getByRole('list', { name: 'Pages' })).toHaveCount(0)
     await expect(panel.getByRole('textbox', { name: 'Address' })).toHaveValue(address)
-    await expect.poll(async () => (await drawn(electronApp))[0]?.bounds.width ?? 9999).toBeLessThan(800)
+    await expect.poll(async () => (await inside.drawn())?.width ?? 9999).toBeLessThan(800)
 
-    // The session's facts, over the page: the page steps aside for a picture of it while they show.
+    // The session's facts, over the page: nothing of it covers them.
     await panel.getByRole('button', { name: 'Its own session' }).click()
     await expect(page.getByText('Cookies kept until the task is done.')).toBeVisible()
-    await expect.poll(async () => (await drawn(electronApp)).length).toBe(0)
-    await still(page)
-    await page.screenshot({ path: 'test-results/browser-session.png', animations: 'disabled', scale: 'css' })
+    await expect.poll(() => inside.covers(page.getByText('Cookies kept until the task is done.'))).toBe(false)
+    await page.still()
+    await page.screenshot({ path: 'test-results/browser-session.png', animations: 'disabled' })
     await page.keyboard.press('Escape')
-    await expect.poll(async () => (await drawn(electronApp)).length).toBe(1)
+    await expect.poll(() => inside.drawn()).not.toBeNull()
 
     // Settings › Browser, from Change: where links open, how long cookies are kept, and clearing them all.
     await panel.getByRole('button', { name: 'Its own session' }).click()
@@ -422,10 +289,10 @@ test('a task’s run opens beside its thread, isolated; a comment pointed on it 
     await expect(page.getByRole('radio', { name: 'Local only' })).toBeChecked()
     await expect(page.getByRole('radio', { name: 'All beside' })).not.toBeChecked()
     await expect(page.getByRole('radio', { name: 'All in your browser' })).not.toBeChecked()
-    await still(page)
-    await page.screenshot({ path: 'test-results/browser-settings.png', animations: 'disabled', scale: 'css' })
+    await page.still()
+    await page.screenshot({ path: 'test-results/browser-settings.png', animations: 'disabled' })
   } finally {
-    await electronApp.close()
+    await app.close()
   }
 })
 
@@ -444,10 +311,11 @@ test('from the coordinator, the project’s run opens beside its conversation, t
   }
   execFileSync('git', ['add', '.'], { cwd: repo, env })
   execFileSync('git', ['commit', '-q', '-m', 'Serve'], { cwd: repo, env })
-  const { electronApp, page } = await launch(home)
+  const { app, inside } = await launchWithPage(home)
+  let { window: page } = app
   try {
-    await electronApp.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setSize(1440, 900))
-    await openFirstProject(electronApp, page, repo)
+    await page.setSize(1440, 900)
+    await openFirstProject(app, repo)
     // The board is beside the conversation as the project opens, on its Home view.
     await expect(page.getByRole('radio', { name: 'Tasks', checked: true })).toBeVisible()
     await page.getByRole('button', { name: 'Run', exact: true }).click()
@@ -461,55 +329,55 @@ test('from the coordinator, the project’s run opens beside its conversation, t
     const panel = page.getByRole('complementary', { name: 'Page' })
     await expect(panel.getByRole('textbox', { name: 'Address' })).toHaveValue(address)
     await expectPanes(page, { conversation: true, board: false })
-    await expect.poll(() => inPage<string>(electronApp, 'document.title')).toBe('Refunds')
-    await expect.poll(() => onItsPlace(electronApp, panel)).toBe(true)
-    await still(page)
-    await shoot(page, electronApp, 'test-results/browser-coordinator.png')
+    await expect.poll(() => inside.run<string>('document.title')).toBe('Refunds')
+    await expect.poll(() => onItsPlace(inside, panel)).toBe(true)
+    await page.still()
+    await inside.screenshot('test-results/browser-coordinator.png')
     // Its session is the project's, kept until the project is removed where the person keeps cookies until a task is done.
     await panel.getByRole('button', { name: 'Its own session' }).click()
     await expect(page.getByText('The project’s own session')).toBeVisible()
     await expect(page.getByText('Cookies kept until the project is removed.')).toBeVisible()
     await page.keyboard.press('Escape')
-    await expect.poll(async () => (await drawn(electronApp)).length).toBe(1)
+    await expect.poll(() => inside.drawn()).not.toBeNull()
 
     // A window reloaded that doesn't know where the page showed has none drawn over it: main hid it as the document went.
-    await page.evaluate(() => window.localStorage.removeItem('althar.pages'))
-    await reloading(page, () => reloadWindow(electronApp))
-    await expectPanes(page, { conversation: true, board: false })
+    // Only Electron's can forget what the app still has: in the native app, which draws the page itself, the person closes it.
+    if (app.kind === 'electron') {
+      await page.keep('althar.pages', '{}')
+      page = await inside.windowAgain()
+      await expectPanes(page, { conversation: true, board: false })
+      await expect.poll(() => inside.drawn()).toBeNull()
+    } else await panel.getByRole('button', { name: 'Close' }).click()
     await expect(panel).toHaveCount(0)
-    await expect.poll(async () => (await drawn(electronApp)).length).toBe(0)
     // Opened again, it is where it was.
     await showPanes(page, { conversation: true, board: true })
     await open.click()
     await expect(panel.getByRole('textbox', { name: 'Address' })).toHaveValue(address)
-    await expect.poll(() => onItsPlace(electronApp, panel)).toBe(true)
+    await expect.poll(() => onItsPlace(inside, panel)).toBe(true)
 
     // The runtime stops and starts again (its run with it), and the window reloads: the page shows again beside the conversation, where it was.
-    const stopped = await runtimePid(electronApp)
-    expect(stopped).not.toBeNull()
-    await reloading(page, () => electronApp.evaluate((_electron, pid) => process.kill(pid, 'SIGKILL'), stopped ?? 0))
-    await expect.poll(() => runtimePid(electronApp)).not.toBe(stopped)
+    await app.crashRuntime()
     await expectPanes(page, { conversation: true, board: false })
     await expect(panel.getByRole('textbox', { name: 'Address' })).toHaveValue(address)
-    await expect.poll(() => onItsPlace(electronApp, panel)).toBe(true)
-    await expect.poll(async () => (await drawn(electronApp)).length).toBe(1)
+    await expect.poll(() => onItsPlace(inside, panel)).toBe(true)
+    await expect.poll(() => inside.drawn()).not.toBeNull()
 
     // In a tab of its own, it is there again as the window reloads on it; the bar's Close closes it and goes back to the conversation it came from.
     // ⋯ closed by Escape leaves its button focused, its tooltip over the page's bar under it: off it, the tooltip goes.
-    await page.getByRole('button', { name: 'More', exact: true }).blur()
+    await page.blur()
     await panel.getByRole('button', { name: 'Open as a tab' }).click()
     const tab = page.getByRole('list', { name: 'Pages' }).getByRole('button', { name: 'Refunds', exact: true })
     await expect(tab).toHaveAttribute('aria-current', 'page')
-    await reloading(page, () => reloadWindow(electronApp))
+    page = await inside.windowAgain()
     await expect(tab).toHaveAttribute('aria-current', 'page')
     await expect(panel.getByRole('textbox', { name: 'Address' })).toHaveValue(address)
-    await expect.poll(() => onItsPlace(electronApp, panel)).toBe(true)
+    await expect.poll(() => onItsPlace(inside, panel)).toBe(true)
     await page.getByRole('complementary', { name: 'Page' }).getByRole('button', { name: 'Close' }).click()
     await expect(page.getByRole('list', { name: 'Pages' })).toHaveCount(0)
     await expectPanes(page, { conversation: true, board: false })
     await expect(page.getByRole('complementary', { name: 'Page' })).toHaveCount(0)
-    await expect.poll(async () => (await drawn(electronApp)).length).toBe(0)
+    await expect.poll(() => inside.drawn()).toBeNull()
   } finally {
-    await electronApp.close()
+    await app.close()
   }
 })

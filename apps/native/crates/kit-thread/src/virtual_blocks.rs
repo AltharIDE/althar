@@ -293,12 +293,13 @@ fn stand_in(ending: Ending) -> El {
     before
 }
 
-/// One block in the thread's column: `.measure > .thread`, after the stand-in for the block before it.
-fn block(at: usize, held: Vec<Held>, before: Option<Ending>, wide: bool) -> AnyElement {
+/// One block in the thread's column: `.measure > .thread`, after the stand-in for the block before it, named by
+/// its `key`, which stays with it as blocks come before it.
+fn block(key: &SharedString, held: Vec<Held>, before: Option<Ending>, wide: bool) -> AnyElement {
     let mut thread = el(&STYLES, "thread")
         .attr("data-arrivals", "")
         .attr("data-thread-column", "")
-        .id(SharedString::from(format!("block-{at}")));
+        .id(SharedString::from(format!("block-{key}")));
     if let Some(before) = before {
         thread = thread.child(stand_in(before));
     }
@@ -315,9 +316,11 @@ fn block(at: usize, held: Vec<Held>, before: Option<Ending>, wide: bool) -> AnyE
 impl RenderOnce for VirtualBlocks {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         let (render, ending, wide) = (self.render, self.ending, self.wide);
+        let blocks = self.blocks.clone();
         let drawn = list(self.blocks.0.list.clone(), move |at, window, cx| {
             let before = at.checked_sub(1).map(|before| ending(before));
-            block(at, render(at, window, cx), before, wide)
+            let key = blocks.0.blocks.borrow()[at].key.clone();
+            block(&key, render(at, window, cx), before, wide)
         })
         .size_full()
         .pt(px(self.top));
@@ -337,7 +340,11 @@ impl RenderOnce for VirtualBlocks {
 
 #[cfg(test)]
 mod tests {
-    use std::time::{Duration, Instant};
+    use std::{
+        cell::RefCell,
+        rc::Rc,
+        time::{Duration, Instant},
+    };
 
     use althar_kit::{
         dom::{Rhythm, virtual_thread::VirtualThread as _},
@@ -560,6 +567,130 @@ mod tests {
         frame(cx);
         let top = cx.update(|_, cx| thread.top_of("b10", cx));
         assert!(top.is_some_and(|top| top.abs() < 1.), "b10 at {top:?}");
+    }
+
+    /// Plain blocks as tall as a test says, in an 800px view.
+    #[derive(Clone, Default)]
+    struct Column {
+        thread: Blocks,
+        /// Each block's key and how tall it is.
+        list: Rc<RefCell<Vec<(String, f32)>>>,
+    }
+
+    impl Column {
+        /// The blocks from `from` up to `to`, each 100px tall.
+        fn new(from: usize, to: usize) -> Column {
+            let column = Column::default();
+            column.set((from..to).map(|at| (format!("b{at}"), 100.)).collect());
+            column
+        }
+
+        fn set(&self, list: Vec<(String, f32)>) {
+            let blocks = list.iter().map(|(key, _)| Block {
+                key: key.clone().into(),
+                items: vec![format!("item-{key}").into()],
+                ..Block::default()
+            });
+            self.thread.set(blocks.collect());
+            *self.list.borrow_mut() = list;
+        }
+
+        fn grow(&self, key: &str, tall: f32) {
+            let mut list = self.list.borrow_mut();
+            (list.iter_mut().find(|one| one.0 == key).unwrap()).1 = tall;
+        }
+
+        fn show<'a>(
+            &self,
+            app: &'a mut gpui_kit::TestAppContext,
+        ) -> &'a mut gpui_kit::VisualTestContext {
+            let column = self.clone();
+            open(app, move |_, _| {
+                let list = column.list.clone();
+                let blocks = VirtualBlocks::new(&column.thread, move |at, _, _| {
+                    vec![Held::any(div().w_full().h(px(list.borrow()[at].1)))]
+                });
+                div()
+                    .w(px(600.))
+                    .h(px(800.))
+                    .child(blocks)
+                    .into_any_element()
+            })
+        }
+
+        /// Where a block is, from the view's top.
+        fn top(&self, key: &str, cx: &mut gpui_kit::VisualTestContext) -> f32 {
+            (cx.update(|_, cx| self.thread.top_of(key, cx)))
+                .unwrap_or_else(|| panic!("{key} drawn"))
+        }
+    }
+
+    #[test]
+    fn it_follows_the_bottom_as_blocks_arrive_until_the_person_scrolls_up_from_it() {
+        let mut app = app();
+        let column = Column::new(0, 300);
+        let cx = column.show(&mut app);
+        assert_eq!(column.top("b299", cx), 700.);
+        let mut more = column.list.borrow().clone();
+        more.push(("b300".into(), 240.));
+        column.set(more.clone());
+        frame(cx);
+        assert_eq!(column.top("b300", cx), 560.);
+        column.thread.scroll_by(-500.);
+        frame(cx);
+        let was = column.top("b290", cx);
+        more.push(("b301".into(), 100.));
+        column.set(more);
+        frame(cx);
+        assert_eq!(column.top("b290", cx), was);
+        assert!(!column.thread.follows());
+    }
+
+    /// A trackpad's scroll is a few px at a time: each stands, though the bottom is still near, and though the last
+    /// block grows in the same frame.
+    #[test]
+    fn it_leaves_the_bottom_a_little_at_a_time_without_being_pulled_back() {
+        let mut app = app();
+        let column = Column::new(0, 300);
+        let cx = column.show(&mut app);
+        let was = column.top("b295", cx);
+        for step in 1..=3 {
+            column.thread.scroll_by(-3.);
+            column.grow("b299", 100. + step as f32 * 20.);
+            frame(cx);
+            assert_eq!(column.top("b295", cx), was + step as f32 * 3.);
+        }
+        assert!(!column.thread.follows());
+    }
+
+    #[test]
+    fn it_keeps_the_block_in_view_where_it_was_as_earlier_blocks_come_before_it() {
+        let mut app = app();
+        let column = Column::new(100, 400);
+        let cx = column.show(&mut app);
+        cx.update(|_, cx| column.thread.bring("b150", 40., cx));
+        frame(cx);
+        assert_eq!(column.top("b150", cx), 40.);
+        let mut all: Vec<_> = (0..100).map(|at| (format!("b{at}"), 100.)).collect();
+        all.extend(column.list.borrow().iter().cloned());
+        column.set(all);
+        frame(cx);
+        assert_eq!(column.top("b150", cx), 40.);
+    }
+
+    #[test]
+    fn it_keeps_the_block_in_view_where_it_was_as_a_block_above_it_grows() {
+        let mut app = app();
+        let column = Column::new(0, 300);
+        let cx = column.show(&mut app);
+        cx.update(|_, cx| column.thread.bring("b150", 0., cx));
+        frame(cx);
+        frame(cx);
+        column.grow("b148", 400.);
+        frame(cx);
+        assert_eq!(column.top("b150", cx), 0.);
+        frame(cx);
+        assert_eq!(column.top("b150", cx), 0.);
     }
 
     /// How long a thread of two thousand blocks takes to lay out and to scroll (DEV-57), printed for whoever runs it:
