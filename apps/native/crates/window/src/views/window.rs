@@ -56,6 +56,7 @@ use crate::features::project_settings::page::ProjectSettingsScreen;
 use crate::features::quit::{QuitAsked, QuitSaid};
 use crate::features::report::words::About;
 use crate::features::start::screen::StartScreen;
+use crate::features::start::workspace_view::WorkspaceStart;
 use crate::features::tabs::bar_end::BarEnd;
 use crate::features::tabs::link_drafts::Links;
 use crate::features::workspaces::window_workspace::Away;
@@ -171,6 +172,12 @@ type Then = Box<dyn FnOnce(&mut App)>;
 /// Who does what the person asks of a workspace.
 type Asks = Rc<dyn Fn(Ask, &mut App)>;
 
+/// A workspace elsewhere with no projects: the person's chats there, which keep it the home, and its welcome.
+struct Welcomed {
+    chats: (Entity<KeptChats>, Subscription),
+    screen: Option<Entity<WorkspaceStart>>,
+}
+
 pub struct WindowView {
     workspaces: Rc<Workspaces>,
     /// The window's own buttons in its bar, as the desktop has them.
@@ -212,6 +219,8 @@ pub struct WindowView {
     kept_chats: Option<(Entity<KeptChats>, Subscription)>,
     /// The workspaces it was made in, or where its tab closed: its page stays until the next one shows, then goes.
     leaving_new: HashSet<String>,
+    /// The welcome of each workspace elsewhere with no projects yet, and whether the person has chats there.
+    welcomes: HashMap<String, Welcomed>,
     /// What stands at the bar's end, for each workspace whose store is open, heard as it changes.
     bar_ends: HashMap<String, (Entity<BarEnd>, Subscription)>,
     /// Each workspace's finder, once it was opened: drawn over the window, closed or not, so what it says shows.
@@ -302,6 +311,7 @@ impl WindowView {
             new_projects: HashMap::new(),
             kept_chats: None,
             leaving_new: HashSet::new(),
+            welcomes: HashMap::new(),
             host,
             news,
             start: None,
@@ -927,6 +937,7 @@ impl WindowView {
 
     /// The first screen, made once this computer's projects are read and there is none, and let go once it is over.
     fn begin(&mut self, cx: &mut Context<WindowView>) {
+        self.begin_elsewhere(cx);
         if let Some((start, _)) = &self.start {
             if start.read(cx).ended() {
                 self.start = None;
@@ -961,6 +972,53 @@ impl WindowView {
         cx.notify();
     }
 
+    /// The welcome of the workspace elsewhere the window is on, made once its projects are read and there is none, nor a
+    /// chat of the person's there, and let go once there is one.
+    fn begin_elsewhere(&mut self, cx: &mut Context<WindowView>) {
+        let on = self.navigator.asked().workspace.clone();
+        if on == HERE {
+            return;
+        }
+        let (Some(projects), Some(live)) = (self.projects_of(&on, cx), self.live_of(&on).cloned())
+        else {
+            return;
+        };
+        if !projects.is_empty() {
+            self.welcomes.remove(&on);
+            return;
+        }
+        let welcomed = self.welcomes.entry(on.clone()).or_insert_with(|| {
+            let chats = KeptChats::new(live.clone(), cx);
+            let observing = cx.observe(&chats, |this: &mut WindowView, _, cx| this.moved(cx));
+            Welcomed {
+                chats: (chats, observing),
+                screen: None,
+            }
+        });
+        if welcomed.chats.0.update(cx, |chats, cx| chats.kept(cx)) != Some(false) {
+            welcomed.screen = None;
+            return;
+        }
+        if welcomed.screen.is_some() {
+            return;
+        }
+        let Some(saved_as) = self.elsewhere.as_ref().and_then(|elsewhere| elsewhere(&on)) else {
+            return;
+        };
+        let (host, goes, saved) = (self.host.clone(), self.goes.clone(), self.saved.clone());
+        welcomed.screen =
+            Some(cx.new(|cx| WorkspaceStart::new(live, saved_as, host, goes, saved, cx)));
+        cx.notify();
+    }
+
+    /// The welcome on show: the home of a workspace elsewhere with no projects yet.
+    fn welcoming(&self) -> Option<&Entity<WorkspaceStart>> {
+        let asked = self.navigator.asked();
+        matches!(asked.at, At::Home { chat: None })
+            .then(|| self.welcomes.get(&asked.workspace)?.screen.as_ref())
+            .flatten()
+    }
+
     /// The first screen, where the window is on it: this computer's home, before there is a project.
     pub fn starting(&self) -> Option<&Entity<StartScreen>> {
         let asked = self.navigator.asked();
@@ -983,6 +1041,9 @@ impl WindowView {
         }
         if let Some(Screen::Thread(thread)) = self.asked_screen() {
             thread.read(cx).came_forward();
+        }
+        if let Some(welcome) = self.welcoming() {
+            welcome.read(cx).came_forward();
         }
         for new in self.new_projects.values() {
             new.read(cx).came_forward();
@@ -1766,8 +1827,9 @@ impl Render for WindowView {
                 Ask::TryAgain(workspace.clone()),
             )
         });
-        let body = match self.shows {
-            Shows::Outline => self.outline().into_any_element(),
+        let body = match (self.welcoming(), self.shows) {
+            (Some(welcome), _) => welcome.clone().into_any_element(),
+            (None, Shows::Outline) => self.outline().into_any_element(),
             _ => self
                 .navigator
                 .shown()

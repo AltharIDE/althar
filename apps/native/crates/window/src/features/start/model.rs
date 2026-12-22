@@ -142,6 +142,11 @@ impl StartModel {
         &self.workspace
     }
 
+    /// The agents, as last read; none until read.
+    pub fn status(&self) -> Option<Rc<Status>> {
+        self.status.data()
+    }
+
     /// The agents as they stand, with what was pressed and isn't read yet; none until read.
     pub fn agents(&self) -> Option<Vec<AgentStatus>> {
         let status = self.status.data()?;

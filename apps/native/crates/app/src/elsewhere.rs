@@ -287,6 +287,20 @@ impl Elsewhere {
         self.connections.controller()
     }
 
+    /// A workspace elsewhere by its id here, as saved; one forgotten while its window is still open, as that window has it,
+    /// so the window never passes for this computer's.
+    pub fn saved_of(&self, id: &str) -> Option<althar_client::elsewhere::model::RemoteWorkspace> {
+        if id == HERE {
+            return None;
+        }
+        let saved = (self.controller().list().ok())
+            .and_then(|all| all.into_iter().find(|one| one.id == id));
+        saved.or_else(|| {
+            let state = self.controller().state(self.owner_of(id)?);
+            state.current.workspace().cloned()
+        })
+    }
+
     /// The window by its id in the OS window, as its owner.
     pub fn owner_of(&self, id: &str) -> Option<Owner> {
         self.owners.borrow().get(id).copied()
