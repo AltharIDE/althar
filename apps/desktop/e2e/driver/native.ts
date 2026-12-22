@@ -195,12 +195,9 @@ export const launchNative = async (home: string, env: Record<string, string>, op
     if (child.exitCode !== null || child.signalCode !== null || child.pid === undefined) return
     const group = -child.pid
     const running = child
-    try {
-      process.kill(group, 'SIGTERM')
-    } catch {
-      // Gone already.
-    }
-    // Its runtime stopped as Quit stops it, or, where it doesn't end in time, the whole group at once.
+    // The app alone is asked: it stops its runtime as Quit does, which a signal to the runtime too would cut short.
+    child.kill('SIGTERM')
+    // Where it doesn't end in time, the whole group at once.
     await expect
       .poll(() => running.exitCode !== null || running.signalCode !== null, { timeout: budget.small })
       .toBe(true)
@@ -558,9 +555,26 @@ export const launchNative = async (home: string, env: Record<string, string>, op
     },
   }
 
+  /** The runtime's process: the app's child that runs its bundle. */
+  const runtimePid = () => {
+    const children = execFileSync('ps', ['-A', '-o', 'pid=,ppid=,args='], { encoding: 'utf8' }).split('\n')
+    for (const line of children) {
+      const [, pid, parent, args] = /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(line) ?? []
+      if (Number(parent) === child.pid && args?.includes('runtime.js')) return Number(pid)
+    }
+    return null
+  }
+  const crashRuntime = async () => {
+    const killed = runtimePid()
+    if (killed === null) throw new Error('No runtime runs')
+    process.kill(killed, 'SIGKILL')
+    await expect.poll(() => ![null, killed].includes(runtimePid())).toBe(true)
+  }
+
   return {
     kind: 'native',
     window,
+    crashRuntime,
     chooseFolder: async (path) => void (await hooks.ask(`choose folder ${JSON.stringify(typeof path === 'string' ? [path] : path)}`)),
     close: async () => {
       await stop()
