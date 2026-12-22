@@ -571,6 +571,7 @@ dependencies = [
  "althar-kit-chrome",
  "althar-kit-home",
  "althar-kit-reads",
+ "althar-kit-thread",
  "althar-shell",
  "althar-store",
  "althar-tokens",

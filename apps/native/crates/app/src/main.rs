@@ -18,6 +18,8 @@ mod chrome;
 mod computer;
 mod control;
 mod conversation;
+#[cfg(feature = "test-hooks")]
+mod cpu;
 mod dictation;
 mod dock;
 mod edge;
