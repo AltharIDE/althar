@@ -83,10 +83,11 @@ pub fn session_of(session: Option<&SessionSummary>) -> Option<Session<'_>> {
     })
 }
 
-/// A thread's items as the contract has them, each read once for its object.
+/// A thread's items as the contract has them, each read once for its object: `made` says of which it was, and where it
+/// is among `all`, none where it couldn't be read.
 #[derive(Default)]
 struct Items {
-    made: HashMap<String, (Kept, Option<ThreadItem>)>,
+    made: HashMap<String, (Kept, Option<usize>)>,
     of: Option<Arc<Thread>>,
     all: Rc<Vec<ThreadItem>>,
 }
@@ -96,20 +97,28 @@ impl Items {
         if self.of.as_ref().is_some_and(|was| Arc::ptr_eq(was, thread)) {
             return false;
         }
+        // Moved where no one holds those read before still, so a long thread is never kept twice.
+        let (mut held, shown) = match Rc::try_unwrap(std::mem::take(&mut self.all)) {
+            Ok(items) => (
+                items.into_iter().map(Some).collect::<Vec<_>>(),
+                Rc::default(),
+            ),
+            Err(items) => (Vec::new(), items),
+        };
         let mut made = HashMap::with_capacity(thread.items.len());
-        let mut all = Vec::with_capacity(thread.items.len());
+        let mut all: Vec<ThreadItem> = Vec::with_capacity(thread.items.len());
         for object in &thread.items {
-            let kept = match self.made.remove(object.id()) {
-                Some(kept) if Arc::ptr_eq(&kept.0, object) => kept,
-                _ => {
-                    let item = object
-                        .item()
-                        .and_then(|item| serde_json::from_value(item.clone()).ok());
-                    (object.clone(), item)
-                }
+            let item = match self.made.remove(object.id()) {
+                Some((of, at)) if Arc::ptr_eq(&of, object) => at.and_then(|at| {
+                    (held.get_mut(at).and_then(Option::take)).or_else(|| shown.get(at).cloned())
+                }),
+                _ => object
+                    .item()
+                    .and_then(|item| serde_json::from_value(item.clone()).ok()),
             };
-            all.extend(kept.1.clone());
-            made.insert(object.id().to_owned(), kept);
+            let at = item.is_some().then_some(all.len());
+            all.extend(item);
+            made.insert(object.id().to_owned(), (object.clone(), at));
         }
         self.made = made;
         self.all = Rc::new(all);
