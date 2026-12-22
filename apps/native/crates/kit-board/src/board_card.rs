@@ -121,6 +121,8 @@ pub struct BoardCardProps {
 /// A task on the board.
 #[derive(IntoElement)]
 pub struct BoardCard {
+    /// Its task's key among the board's cards (`data-move`).
+    moves: Option<SharedString>,
     id: ElementId,
     props: BoardCardProps,
     object: Option<AnyElement>,
@@ -136,6 +138,7 @@ impl BoardCard {
     pub fn new(id: impl Into<ElementId>, props: BoardCardProps) -> BoardCard {
         BoardCard {
             id: id.into(),
+            moves: None,
             props,
             object: None,
             foot: None,
@@ -168,6 +171,12 @@ impl BoardCard {
     /// What can be done to it without opening it, in its top corner, shown as the card is hovered or has the focus.
     pub fn corner(mut self, corner: impl IntoElement) -> BoardCard {
         self.corner = Some(corner.into_any_element());
+        self
+    }
+
+    /// Its task's key among the board's cards, as the web's `data-move`.
+    pub fn moves(mut self, key: impl Into<SharedString>) -> BoardCard {
+        self.moves = Some(key.into());
         self
     }
 
@@ -305,6 +314,7 @@ impl RenderOnce for BoardCard {
         let shell = card(&id, Shape::Card, props.current, self.on_open.clone())
             .class(&STYLES, "card")
             .maybe_class(&STYLES, status_class(status))
+            .when_some(self.moves, |card, key| card.attr("data-move", key))
             .refine(&self.style);
         let top = el(&BOARD, "top")
             .class(&STYLES, "top")
