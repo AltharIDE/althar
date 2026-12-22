@@ -536,7 +536,8 @@ through a tunnel, a canvas of boards on its ground with each board's download.
 Pages run in Chromium's sandbox on all three; on Windows that takes CEF's
 starter with the helper as its DLL, and leave for the sandbox to read both and
 CEF's folder. A thread's mermaid diagrams are drawn in the helper too, in a
-page that reaches nothing. The shell hears the microphone and writes speech
+page that reaches nothing, and a canvas that is a file (PDF, Office, a
+notebook, a table) in the desktop's own viewer, which the package carries. The shell hears the microphone and writes speech
 down with the desktop's own speech process, over pipes, and the window writes
 it down as the person speaks (`shared/dictation`): in a task's and the
 coordinator's composers, and from anywhere, placed after.

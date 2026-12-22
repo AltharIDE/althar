@@ -33,22 +33,25 @@ use althar_web::install::{CDN, Installer, State, this_pin, url_of};
 use althar_web::process::Launch;
 use althar_web::protocol::PageId;
 use althar_web::shots;
+use althar_web::viewer::Viewed;
 use althar_web::web::Web;
-use althar_web_view::{CanvasPage, PagePane};
+use althar_web_view::{CanvasPage, FilePage, PagePane};
 use althar_window::features::browser::host::{
-    CanvasAt, CanvasHand, CanvasNews, CanvasPlace, CanvasPointed, HearsCanvas, PageHost,
+    CanvasAt, CanvasHand, CanvasNews, CanvasPlace, CanvasPointed, FileAt, HearsCanvas, PageHost,
     set_page_host,
 };
 use althar_window::features::browser::opener::Links;
 use althar_window::features::canvases::model::{BoardPart, Pin};
 use althar_window::shared::cards::run_of::RunOpen;
 use althar_window::shared::composer::picked::{Picked, Rect};
+use althar_window::shared::files::shown::name_of;
 use althar_window::shared::items::images::{PictureType, ReadImage};
 use althar_window::views::{TaskScreen, WindowView};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use gpui_kit::{
-    App, AppContext, AsyncApp, Entity, Global, PathPromptOptions, SharedString, Task, WeakEntity,
+    AnyView, App, AppContext, AsyncApp, Entity, Global, PathPromptOptions, SharedString, Task,
+    WeakEntity,
 };
 use sha2::{Digest as _, Sha256};
 
@@ -590,6 +593,36 @@ impl PageHost for Opening {
             view: page.clone().into(),
             hand: Rc::new(Hand(page)),
         })
+    }
+
+    fn viewer(&self, at: FileAt, drawn: Rc<dyn Fn(&mut App)>, cx: &mut App) -> Option<AnyView> {
+        let core = CORE.get()?;
+        let bundle = or_built("viewer");
+        if !core.web.has_cef() && this_pin().is_none() || !bundle.join("index.html").is_file() {
+            return None;
+        }
+        let store = core.data.join("artifacts");
+        let found = cx.background_executor().spawn(async move {
+            Some(match at {
+                FileAt::Path { name, path } => Viewed { name, at: path },
+                FileAt::Artifact { manifest, path } => {
+                    let manifest = manifest_at(&store, &manifest)?;
+                    let file = file_in(&manifest, &path)?;
+                    Viewed {
+                        name: name_of(&file.path).to_owned(),
+                        at: artifact_path(&store, &file.sha256),
+                    }
+                }
+            })
+        });
+        let ready = cx
+            .background_executor()
+            .spawn(async move { ensure_cef(core) });
+        let web = core.web.clone();
+        Some(
+            cx.new(|cx| FilePage::new(web, bundle, found, ready, drawn, cx))
+                .into(),
+        )
     }
 
     fn canvas_file(&self, manifest: &str, path: &str, cx: &mut App) -> Task<Option<Vec<u8>>> {

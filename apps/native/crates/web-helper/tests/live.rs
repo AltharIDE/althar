@@ -1459,6 +1459,99 @@ fn a_diagram_is_drawn_as_shapes_and_words_and_its_page_goes_when_idle() {
     web.stop();
 }
 
+/// The desktop's viewer in a page of the helper's: each kind of file read and shown by its own words, a part of it at a
+/// time where it is read so, in the language and the theme it was opened in; and nothing but the file reached.
+#[test]
+fn a_file_is_shown_in_the_viewer_by_its_kind() {
+    use althar_web::viewer::{Look, Viewed, open, set_dark};
+
+    let cache = tempfile::tempdir().unwrap();
+    let Some(web) = web_for("viewer", cache.path()) else {
+        eprintln!("skipped: ALTHAR_CEF_DIR doesn't hold CEF");
+        return;
+    };
+    let here = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let bundle = here.join("../../../desktop/dist/viewer");
+    if !bundle.join("index.html").exists() {
+        eprintln!("skipped: no {}", bundle.display());
+        return;
+    }
+    let shots = std::env::var_os("ALTHAR_WEB_SHOTS").map(PathBuf::from);
+    for (name, format, words) in [
+        ("paper.pdf", "pdf", "Refunds on paper"),
+        ("letter.docx", "word", "Refunds in a letter"),
+        ("deck.pptx", "slides", "Refunds on a slide"),
+        ("book.xlsx", "sheet", "Refunds"),
+        ("notes.ipynb", "notebook", "Refunds in a notebook"),
+        ("table.csv", "table", "Refunds in a table"),
+        ("tone.wav", "audio", ""),
+    ] {
+        // Kept as the artifact store keeps a file, under no name of its own.
+        let at = cache.path().join(format!("kept-{format}"));
+        std::fs::copy(here.join("tests/files").join(name), &at).unwrap();
+        let (tell, events) = mpsc::channel();
+        let viewed = Viewed {
+            name: name.into(),
+            at,
+        };
+        let look = Look {
+            dark: true,
+            locale: "en",
+        };
+        let hear = move |event| {
+            let _ = tell.send(event);
+        };
+        let page = open(&web, bundle.clone(), viewed, look, (700, 500), hear).unwrap();
+        wait_for(
+            &events,
+            "the viewer's page",
+            |event| matches!(event, PageEvent::Said(FromHelper::Address { loading: false, url, .. }) if url.contains("viewer")),
+        );
+        let devtools = web.devtools(page).unwrap();
+        let evaluate = |expression: &str| {
+            let asked =
+                json!({ "expression": expression, "returnByValue": true, "awaitPromise": true });
+            devtools.call("Runtime.evaluate", asked, WAIT).unwrap()["result"]["value"].clone()
+        };
+        let by = Instant::now() + WAIT;
+        loop {
+            let ready = evaluate(&format!(
+                "document.querySelector('[data-file-viewer={format}]') !== null && document.body.innerText.includes({}) && \
+                 document.querySelector('[role=status]') === null",
+                json!(words)
+            ));
+            if ready == json!(true) {
+                break;
+            }
+            assert!(
+                Instant::now() < by,
+                "{name} didn't show: {}",
+                evaluate("document.body.innerText")
+            );
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        assert_eq!(evaluate("document.documentElement.dataset.theme"), "dark");
+        set_dark(&devtools, false);
+        assert_eq!(evaluate("document.documentElement.dataset.theme"), "light");
+        assert_eq!(
+            evaluate("fetch('https://example.com/').then(() => 'reached', () => 'kept out')"),
+            "kept out"
+        );
+        if let Some(out) = &shots {
+            std::thread::sleep(Duration::from_millis(500));
+            let shot = devtools
+                .call("Page.captureScreenshot", json!({}), WAIT)
+                .unwrap();
+            let png = base64::engine::general_purpose::STANDARD
+                .decode(shot["data"].as_str().unwrap())
+                .unwrap();
+            std::fs::write(out.join(format!("viewer-{format}.png")), png).unwrap();
+        }
+        web.close(page);
+    }
+    web.stop();
+}
+
 /// What a WebSocket's server answers its page's key with (RFC 6455).
 fn accept_of(key: &str) -> String {
     let bytes = sha1(format!("{key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11").as_bytes());

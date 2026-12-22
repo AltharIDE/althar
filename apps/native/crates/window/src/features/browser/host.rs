@@ -24,10 +24,27 @@ pub trait PageHost {
     fn canvas(&self, _: CanvasAt, _: HearsCanvas, _: &mut App) -> Option<CanvasPlace> {
         None
     }
+    /// Shows a file in the viewer, `drawn` told once it is there to be looked at; none where this computer can draw no
+    /// page.
+    fn viewer(&self, _: FileAt, _: Rc<dyn Fn(&mut App)>, _: &mut App) -> Option<AnyView> {
+        None
+    }
     /// A file of a version of a canvas, read from the artifact store where it is on this computer.
     fn canvas_file(&self, _: &str, _: &str, _: &mut App) -> Task<Option<Vec<u8>>> {
         Task::ready(None)
     }
+}
+
+/// A file on this computer for the viewer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FileAt {
+    /// A version's of an artifact, in the artifact store: the file its manifest has at a path.
+    Artifact { manifest: String, path: String },
+    /// Anywhere else, by its name, which says what it is shown as, where its path doesn't.
+    Path {
+        name: String,
+        path: std::path::PathBuf,
+    },
 }
 
 /// A version of a canvas to draw.
