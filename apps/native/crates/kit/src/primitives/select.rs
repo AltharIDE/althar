@@ -23,6 +23,7 @@ use serde::Deserialize;
 use crate::primitives::handlers::{Asks, On};
 use crate::primitives::reveal::{Reveal, Revealed};
 use crate::primitives::tabbing::Tabbing as _;
+use crate::slot::SlotHandler;
 use crate::{
     ActiveTheme,
     aria::{Aria, AriaExt as _},
@@ -1115,14 +1116,6 @@ impl Item {
                         target.focus(window, cx);
                     }
                 })
-                .on_hover({
-                    let content = content.clone();
-                    move |hovered, window, cx| {
-                        if !*hovered && focus.is_focused(window) {
-                            content.focus(window, cx);
-                        }
-                    }
-                })
                 .on_mouse_up(MouseButton::Left, move |_, window, cx| {
                     if !window.default_prevented() {
                         up.choose(index, window, cx);
@@ -1140,7 +1133,15 @@ impl Item {
                     }
                 })
             });
-        let item = Pointer::track(&id, item, window, cx)
+        // The pointer gone from it, the list has the keys again.
+        let left = live.then(|| {
+            Rc::new(move |hovered: &bool, window: &mut Window, cx: &mut App| {
+                if !*hovered && focus.is_focused(window) {
+                    content.focus(window, cx);
+                }
+            }) as SlotHandler<bool>
+        });
+        let item = Pointer::track_hearing(&id, item, left, window, cx)
             .aria(Aria {
                 disabled,
                 ..Aria::default()

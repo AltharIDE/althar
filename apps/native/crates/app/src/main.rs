@@ -377,6 +377,7 @@ fn main() {
                 updates: update_asks,
                 update_changes,
                 relays_off: Rc::new(move || relays.connections.relays_off()),
+                elsewhere: elsewhere.clone(),
             },
             task_root,
             told_edge.clone(),

@@ -29,6 +29,7 @@ use std::time::Duration;
 
 use althar_tokens::{Rgba as TokenRgba, Theme};
 use althar_web::accessible::{Part, Tree};
+use althar_web::canvases::pan::{self, Hold, Panning};
 use althar_web::install::{Installer, State};
 use althar_web::protocol::{
     Button, DragKind, FromHelper, KeyKind, MouseKind, PageId, Purpose, ToHelper,
@@ -37,7 +38,7 @@ use althar_web::tunnels::Way;
 use althar_web::web::{Opening, PageEvent, Web};
 use althar_words::words;
 use gpui_kit::{
-    App, Bounds, Context, Corners, CursorStyle, DragMoveEvent, ElementInputHandler,
+    App, Bounds, Context, Corners, CursorStyle, DispatchPhase, DragMoveEvent, ElementInputHandler,
     EntityInputHandler, ExternalPaths, FocusHandle, Focusable, Hsla, InteractiveElement,
     IntoElement, KeyDownEvent, KeyUpEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
     MouseUpEvent, ParentElement, PathPromptOptions, Pixels, Point, Render, RenderImage, Rgba, Role,
@@ -56,6 +57,9 @@ pub enum Standing {
     /// It closed, or the helper went.
     Gone,
 }
+
+/// Hears how far the middle button has dragged, and none once it is let go.
+pub type Pans = Box<dyn Fn(Option<Hold>)>;
 
 /// A page, drawn.
 pub struct PageView {
@@ -84,8 +88,10 @@ pub struct PageView {
     again: Option<Task<()>>,
     /// Files are dragged over the page.
     files_over: bool,
-    /// The left button went down on the page and hasn't come up.
-    pressed: bool,
+    /// The left button or the middle one went down on the page and hasn't come up.
+    pressed: Option<MouseButton>,
+    /// What the middle button does on a canvas of boards: moves around, and is heard by none of its pages.
+    pan: Option<(Panning, Pans)>,
     /// The dialog the page shows, until it is answered: its kind, words and a prompt's own answer.
     dialog: Option<(String, String, String)>,
     standing: Standing,
@@ -159,7 +165,8 @@ impl PageView {
             saying: false,
             asked_to_say: false,
             again: None,
-            pressed: false,
+            pressed: None,
+            pan: None,
             dialog: None,
             standing,
             frame: None,
@@ -180,6 +187,12 @@ impl PageView {
             .collect();
         self.confined = Some((ways, origins));
         self
+    }
+
+    /// Has the middle button move around it, as on a canvas of boards: `pans` is told how far it has dragged, and none once
+    /// it is let go. The page hears no press of it.
+    pub fn panned_by(&mut self, pans: Pans) {
+        self.pan = Some((Panning::new(), pans));
     }
 
     /// Shows a page someone else holds (an agent's, `althar_web::beside`), from what it says: laid out at the size this
@@ -217,7 +230,8 @@ impl PageView {
             saying: false,
             asked_to_say: false,
             again: None,
-            pressed: false,
+            pressed: None,
+            pan: None,
             dialog: None,
             standing: Standing::Open,
             frame: None,
@@ -301,6 +315,11 @@ impl PageView {
 
     pub fn title(&self) -> &str {
         &self.title
+    }
+
+    /// The page as it was last painted, laid out in the window; none before it is.
+    pub fn picture(&self) -> Option<Arc<RenderImage>> {
+        self.frame.clone().filter(|_| self.bounds.is_some())
     }
 
     /// How many frames it has drawn.
@@ -553,7 +572,7 @@ impl PageView {
     }
 
     fn mouse(
-        &self,
+        &mut self,
         kind: MouseKind,
         at: Point<Pixels>,
         button: Option<MouseButton>,
@@ -562,6 +581,17 @@ impl PageView {
     ) {
         let Some(page) = self.page else { return };
         let (x, y) = self.inside(at);
+        if let Some((panning, pans)) = &mut self.pan {
+            let does = panning.event(&heard(kind, button, x, y), 1.0);
+            if let Some(hold) = does.hold {
+                pans(hold);
+            }
+            if does.take {
+                return;
+            }
+        }
+        // What a move has held is the helper's to know.
+        let button = button.filter(|_| kind != MouseKind::Move);
         let button = button.and_then(|button| match button {
             MouseButton::Left => Some(Button::Left),
             MouseButton::Middle => Some(Button::Middle),
@@ -577,6 +607,56 @@ impl PageView {
             clicks: clicks as u32,
             modifiers,
         });
+    }
+
+    /// A press of the left button or the middle one, which gives the page the keys.
+    fn held(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&self.focus, cx);
+        if let Some(page) = self.page {
+            self.web.send(ToHelper::Focus {
+                page,
+                focused: true,
+            });
+        }
+        self.pressed = Some(event.button);
+        self.mouse(
+            MouseKind::Down,
+            event.position,
+            Some(event.button),
+            event.click_count,
+            keys::flags(&event.modifiers),
+        );
+    }
+
+    fn let_go(&mut self, event: &MouseUpEvent, _: &mut Window, _: &mut Context<Self>) {
+        self.pressed = None;
+        self.mouse(
+            MouseKind::Up,
+            event.position,
+            Some(event.button),
+            event.click_count,
+            keys::flags(&event.modifiers),
+        );
+    }
+
+    /// Let go off the page, where it was pressed on it.
+    fn let_go_off(&mut self, event: &MouseUpEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.pressed == Some(event.button) {
+            self.let_go(event, window, cx);
+        }
+    }
+
+    /// Moved off the page with a button pressed on it: the page hears it, as a drag goes on past its edge.
+    fn dragged_off(&mut self, event: &MouseMoveEvent) {
+        if self.pressed.is_some() && self.pressed == event.pressed_button {
+            self.mouse(
+                MouseKind::Move,
+                event.position,
+                event.pressed_button,
+                0,
+                keys::flags(&event.modifiers),
+            );
+        }
     }
 
     /// Has the page say what it holds for assistive technology, or stop, as something begins or ceases to listen.
@@ -666,6 +746,28 @@ impl PageView {
                 modifiers,
             });
         }
+    }
+}
+
+/// A mouse event as a pan reads it. Its place in the page tells how far it has gone, as the page stays where it is.
+fn heard(kind: MouseKind, button: Option<MouseButton>, x: f32, y: f32) -> pan::Mouse {
+    pan::Mouse {
+        kind: match kind {
+            MouseKind::Down => pan::MouseKind::Down,
+            MouseKind::Up => pan::MouseKind::Up,
+            MouseKind::Move => pan::MouseKind::Move,
+            MouseKind::Leave => pan::MouseKind::Other,
+        },
+        button: match button {
+            Some(MouseButton::Left) => Some(pan::Button::Left),
+            Some(MouseButton::Middle) => Some(pan::Button::Middle),
+            Some(MouseButton::Right) => Some(pan::Button::Right),
+            _ => None,
+        },
+        x: f64::from(x),
+        y: f64::from(y),
+        global_x: None,
+        global_y: None,
     }
 }
 
@@ -870,6 +972,7 @@ impl Render for PageView {
         });
         let entity = cx.entity().downgrade();
         let input = cx.entity();
+        let off = cx.entity().downgrade();
         let focus = self.focus.clone();
         let frame = self.frame.clone();
         let surface = canvas(
@@ -883,6 +986,11 @@ impl Render for PageView {
                 if let Some(frame) = frame {
                     let _ = window.paint_image(bounds, bounds, Corners::default(), frame, 0, false);
                 }
+                window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+                    if phase == DispatchPhase::Capture && !bounds.contains(&event.position) {
+                        let _ = off.update(cx, |this, _| this.dragged_off(event));
+                    }
+                });
                 // An input method's composition and commits come to the page while it has the window's focus.
                 window.handle_input(&focus, ElementInputHandler::new(bounds, input), cx);
             },
@@ -902,26 +1010,8 @@ impl Render for PageView {
                     .bg(gpui_kit::white())
                     .track_focus(&self.focus)
                     .cursor(self.cursor)
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, event: &MouseDownEvent, window, cx| {
-                            window.focus(&this.focus, cx);
-                            if let Some(page) = this.page {
-                                this.web.send(ToHelper::Focus {
-                                    page,
-                                    focused: true,
-                                });
-                            }
-                            this.pressed = true;
-                            this.mouse(
-                                MouseKind::Down,
-                                event.position,
-                                Some(event.button),
-                                event.click_count,
-                                keys::flags(&event.modifiers),
-                            );
-                        }),
-                    )
+                    .on_mouse_down(MouseButton::Left, cx.listener(Self::held))
+                    .on_mouse_down(MouseButton::Middle, cx.listener(Self::held))
                     .on_mouse_down(
                         MouseButton::Right,
                         cx.listener(|this, event: &MouseDownEvent, _, _| {
@@ -934,38 +1024,15 @@ impl Render for PageView {
                             );
                         }),
                     )
-                    .on_mouse_up(
-                        MouseButton::Left,
-                        cx.listener(|this, event: &MouseUpEvent, _, _| {
-                            this.pressed = false;
-                            this.mouse(
-                                MouseKind::Up,
-                                event.position,
-                                Some(event.button),
-                                event.click_count,
-                                keys::flags(&event.modifiers),
-                            );
-                        }),
-                    )
+                    .on_mouse_up(MouseButton::Left, cx.listener(Self::let_go))
+                    .on_mouse_up(MouseButton::Middle, cx.listener(Self::let_go))
                     // Let go off the page, where a selection or a drag was pulled past its edge: the page hears it, or it
                     // would hold on.
-                    .on_mouse_up_out(
-                        MouseButton::Left,
-                        cx.listener(|this, event: &MouseUpEvent, _, _| {
-                            if std::mem::take(&mut this.pressed) {
-                                this.mouse(
-                                    MouseKind::Up,
-                                    event.position,
-                                    Some(event.button),
-                                    event.click_count,
-                                    keys::flags(&event.modifiers),
-                                );
-                            }
-                        }),
-                    )
+                    .on_mouse_up_out(MouseButton::Left, cx.listener(Self::let_go_off))
+                    .on_mouse_up_out(MouseButton::Middle, cx.listener(Self::let_go_off))
                     // Off the page, nothing of it is under the pointer.
                     .on_hover(cx.listener(|this, over: &bool, window, _| {
-                        if !over && !this.pressed {
+                        if !over && this.pressed.is_none() {
                             this.mouse(MouseKind::Leave, window.mouse_position(), None, 0, 0);
                         }
                     }))
@@ -1001,7 +1068,7 @@ impl Render for PageView {
                         this.mouse(
                             MouseKind::Move,
                             event.position,
-                            None,
+                            event.pressed_button,
                             0,
                             keys::flags(&event.modifiers),
                         );

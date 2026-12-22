@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { test } from '@playwright/test'
+import sharp from 'sharp'
 
 import { repository } from '../tests/repository'
 import { expect, type Win } from './driver/driver'
@@ -96,14 +97,22 @@ test('a lead opens the page beside its task, reads it, types and clicks, and its
     expect(await inside.run<string>('document.getElementById("status").textContent')).toBe('Approved: Refund approved')
     expect(await inside.run<string>('document.getElementById("note").value')).toBe('Refund approved')
 
-    // Its screenshot is the page as it shows beside the thread, at 1×.
-    expect(await inside.drawn()).not.toBeNull()
-    expect(await apart(readFileSync(shot), await inside.picture())).toBeLessThan(0.01)
-    await leadSaid(page, /as drawn beside the conversation/)
-
     // From here, as a tool of the runtime's would, through the main process's bridge, for the task's own page.
     const owner = await inside.owner()
     expect(owner).toMatch(/^task_[0-9a-f]{32}$/)
+
+    // Its screenshot is the page as it shows beside the thread, at 1×: taken with the line that says the lead is at work
+    // over it, which goes a moment after its last call and leaves the page taller, so the lead reads the page again first.
+    const taken = readFileSync(shot)
+    const { height } = await sharp(taken).metadata()
+    await expect
+      .poll(async () => {
+        expect((await inside.drive(owner, { op: 'snapshot', target: null })).error).toBeUndefined()
+        return Math.round((await inside.drawn())?.height ?? 0)
+      })
+      .toBe(height)
+    expect(await apart(taken, await inside.picture())).toBeLessThan(0.01)
+    await leadSaid(page, /as drawn beside the conversation/)
 
     // The person sees the lead at work: the element it acts on outlined, and a line under the bar, which goes once it is done.
     await expect(panel.getByText(/The lead is at work on this page/)).toHaveCount(0)

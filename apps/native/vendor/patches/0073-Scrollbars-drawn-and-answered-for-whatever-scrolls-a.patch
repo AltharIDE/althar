@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Tue, 22 Dec 2026 19:09:20 +0000
-Subject: [PATCH 71/71] Scrollbars, drawn and answered for whatever scrolls, as
+Subject: [PATCH 73/73] Scrollbars, drawn and answered for whatever scrolls, as
  Chromium has them
 
 ---
@@ -182,7 +182,7 @@ index ad3576a..cda99c0 100644
      pub fn restart(&mut self) {
          self.restart_observers
 diff --git a/gpui/src/elements/div.rs b/gpui/src/elements/div.rs
-index f0b1bf6..6e73bee 100644
+index e5f37d6..dac29a7 100644
 --- a/gpui/src/elements/div.rs
 +++ b/gpui/src/elements/div.rs
 @@ -17,7 +17,7 @@
@@ -202,7 +202,7 @@ index f0b1bf6..6e73bee 100644
  use gpui_util::{ResultExt, collections::FxHashMap};
  use refineable::Refineable;
  use smallvec::SmallVec;
-@@ -2238,10 +2239,27 @@ pub(crate) struct AriaProperties {
+@@ -2242,10 +2243,27 @@ pub(crate) struct AriaProperties {
      pub(crate) column_count: Option<usize>,
  }
  
@@ -230,7 +230,7 @@ index f0b1bf6..6e73bee 100644
      /// The element ID of the element. In id is required to support a stateful subset of the interactivity such as on_click.
      pub element_id: Option<ElementId>,
      /// Whether the element was clicked. This will only be present after layout.
-@@ -2411,11 +2429,27 @@ impl Interactivity {
+@@ -2415,11 +2433,27 @@ impl Interactivity {
  
                  let style = self.compute_style_internal(None, element_state.as_mut(), window, cx);
                  let layout_id = f(style, window, cx);
@@ -258,7 +258,7 @@ index f0b1bf6..6e73bee 100644
      /// Commit the bounds of this element according to this interactivity state's configured styles.
      pub fn prepaint<R>(
          &mut self,
-@@ -2538,10 +2572,33 @@ impl Interactivity {
+@@ -2542,10 +2576,33 @@ impl Interactivity {
                                      .set(hitbox.bounds.intersect(&hitbox.content_mask.bounds));
                              }
  
@@ -296,7 +296,7 @@ index f0b1bf6..6e73bee 100644
                              });
                              (result, element_state)
                          },
-@@ -2583,6 +2640,7 @@ impl Interactivity {
+@@ -2587,6 +2644,7 @@ impl Interactivity {
          &self,
          bounds: Bounds<Pixels>,
          style: &Style,
@@ -304,7 +304,7 @@ index f0b1bf6..6e73bee 100644
          window: &mut Window,
          _cx: &mut App,
      ) -> Point<Pixels> {
-@@ -2626,7 +2684,11 @@ impl Interactivity {
+@@ -2630,7 +2688,11 @@ impl Interactivity {
              // 0.00000x pixels. As we generally don't benefit from a precision that
              // high for the maximum scroll, we round the scroll max to 2 decimal
              // places here.
@@ -317,7 +317,7 @@ index f0b1bf6..6e73bee 100644
              let scroll_max = Point::from(padded_content_size - bounds.size)
                  .map(round_to_two_decimals)
                  .max(&Default::default());
-@@ -2645,6 +2707,10 @@ impl Interactivity {
+@@ -2649,6 +2711,10 @@ impl Interactivity {
                  scroll_handle_state.max_offset = scroll_max;
                  scroll_handle_state.bounds = bounds;
              }
@@ -328,7 +328,7 @@ index f0b1bf6..6e73bee 100644
  
              *scroll_offset
          } else {
-@@ -2770,7 +2836,14 @@ impl Interactivity {
+@@ -2774,7 +2840,14 @@ impl Interactivity {
                                          }
  
                                          window.stack_content();
@@ -344,7 +344,7 @@ index f0b1bf6..6e73bee 100644
  
                                          if let Some(_hitbox) = hitbox {
                                              #[cfg(any(feature = "inspector", debug_assertions))]
-@@ -3796,6 +3869,7 @@ pub struct InteractiveElementState {
+@@ -3800,6 +3873,7 @@ pub struct InteractiveElementState {
      pub(crate) pending_keyboard_down: Option<Rc<RefCell<Option<u64>>>>,
      pub(crate) scroll_offset: Option<Rc<RefCell<Point<Pixels>>>>,
      ongoing_scroll: Option<Rc<RefCell<OngoingScroll>>>,

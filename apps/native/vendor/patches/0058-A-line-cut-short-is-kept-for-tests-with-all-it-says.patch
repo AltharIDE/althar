@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Tue, 22 Dec 2026 11:08:27 +0000
-Subject: [PATCH 58/71] A line cut short is kept for tests with all it says
+Subject: [PATCH 58/73] A line cut short is kept for tests with all it says
 
 ---
  gpui/src/elements/text.rs    | 68 ++++++++++++++++++++++++++++++++++++

@@ -366,7 +366,15 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     window's scale, each pixel the mean of those it covers, and made again where it is drawn larger, or at under half. Its
     size is known before. `RenderImage::play`, before `Window::paint_image`, says how large it is drawn and has it drawn
     again once it is there: what paints one without it paints nothing. `as_bytes` decodes all of it for whoever asks.
-71. **Scrollbars for whatever scrolls** (`gpui`, `taffy`, `gpui-base`). GPUI scrolled and drew nothing for it. An app
+71. **An element hears its hover by every handler bound to it** (`gpui`). A second `on_hover` took the first's place in a
+    release, and stopped a debug build. Each is called now, in the order bound, so a component's own is heard beside the
+    one the kit's CSS engine follows the pointer by.
+
+72. **A large plain rectangle in a round box is cut only in its corners' rows** (`gpui`). A window's background, or a
+    picture, that came to a round corner (patch 55) had every pixel read its record and measure the corners, and an
+    opaque one hid nothing under it, which the software renderer pays for. `Scene` draws it as three now, and only the
+    rows the corners are in are cut.
+73. **Scrollbars for whatever scrolls** (`gpui`, `taffy`, `gpui-base`). GPUI scrolled and drew nothing for it. An app
     that calls `App::set_scrollbars` has one on every scrolling div and list of every window (`elements/scrollbars.rs`),
     as Chromium draws it and answers the pointer: on Windows and Linux with its arrows, beside the content; on a Mac the
     system's, over it while it scrolls or beside it always, as the person has set. One beside the content takes its room

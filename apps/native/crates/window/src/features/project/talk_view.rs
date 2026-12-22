@@ -95,6 +95,7 @@ use crate::shared::thread::host_view::ThreadHost;
 use crate::shared::thread::view::{
     Answering, DrawAutomation, Draws, PartReads, ThreadAct, althar_mark, earlier_turns, ending_of,
 };
+use crate::shared::thread::r#virtual::{said_in, stop_in};
 use crate::shared::thread::workbench_view::{Benches, OverBoard};
 use crate::shared::ticks::Ticks;
 use crate::shared::window::preferences::{PreferenceStore, PreferencesModel};
@@ -1143,7 +1144,7 @@ impl TalkScreen {
                 editor: false,
                 reads: self.parts.clone(),
                 previews: self.model.composing().previews.clone(),
-                pushing: false,
+                pushing: HashSet::new(),
                 opens_comments: false,
                 found: self.found.clone(),
                 here: None,
@@ -1160,13 +1161,15 @@ impl TalkScreen {
             key: "opening".into(),
             ..KitBlock::default()
         }];
-        keys.extend(made.blocks.iter().map(|block| KitBlock {
-            key: block.id().to_owned().into(),
-            stop: match block {
-                Block::You(you) => Some((you.text.clone().into(), SharedString::default())),
-                _ => None,
-            },
-            items: vec![block.id().to_owned().into()],
+        keys.extend((made.blocks.iter().enumerate()).map(|(at, block)| {
+            KitBlock {
+                key: block.id().to_owned().into(),
+                stop: stop_in(block, || {
+                    made.blocks.get(at + 1).map(said_in).unwrap_or_default()
+                })
+                .map(|stop| (stop.prompt.into(), stop.reply.into())),
+                items: vec![block.id().to_owned().into()],
+            }
         }));
         keys.push(KitBlock {
             key: "closing".into(),
@@ -1675,7 +1678,7 @@ impl TalkComposer {
         commands_of(vec![
             Some(aside_command_of(asides)),
             // A goal is said to it, for a task, where its home takes goals: one of an older release takes none.
-            (self.model.workspace().calls().can_call("SetThreadGoal")).then(|| {
+            (self.model.workspace().calls().sets_goals()).then(|| {
                 let (me, later) = (me.clone(), cx.to_async());
                 coordinator_goal_of(Rc::new(move |body: &str| {
                     let (me, body) = (me.clone(), body.to_owned());
