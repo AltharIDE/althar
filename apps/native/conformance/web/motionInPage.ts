@@ -231,6 +231,11 @@ export const virtualClock = (plan: MotionPlan) => {
   const loads = new MutationObserver((records) => {
     for (const record of records) {
       for (const node of record.addedNodes) {
+        // A picture takes longer than a frame to load for a person, and none at all here, where it is part of the page:
+        // its style is read as it was put there, so what its load eases (`[data-state='loading']`) always eases.
+        if (node instanceof Element) {
+          for (const image of node.matches('img') ? [node] : node.querySelectorAll('img')) void getComputedStyle(image).opacity
+        }
         if (!(node instanceof HTMLLinkElement || node instanceof HTMLScriptElement)) continue
         if (node instanceof HTMLScriptElement && !node.src) continue
         if (node instanceof HTMLLinkElement && !['stylesheet', 'modulepreload', 'preload'].includes(node.rel)) continue
@@ -243,13 +248,14 @@ export const virtualClock = (plan: MotionPlan) => {
   })
   loads.observe(document, { childList: true, subtree: true })
   /** What the page is still waiting on, in real time; nothing when it can go on. */
+  const pictures = () => [...document.images].some((image) => !image.complete && image.loading !== 'lazy')
   const waitingOn = () => {
     const why: string[] = []
     if (fetching > 0) why.push('a fetch')
     for (const element of loading) if (!element.isConnected) loading.delete(element)
     if (loading.size > 0) why.push('a stylesheet or script')
     if (document.fonts.status === 'loading') why.push('a font')
-    if ([...document.images].some((image) => !image.complete && image.loading !== 'lazy')) why.push('a picture')
+    if (pictures()) why.push('a picture')
     return why
   }
 
@@ -579,7 +585,9 @@ export const virtualClock = (plan: MotionPlan) => {
     const began = real.now()
     for (;;) {
       if (phase === 'before' && drawn && start === null) {
-        // The trigger: the first frame after the story is drawn, at the time it was drawn.
+        // The trigger: the first frame after the story is drawn, at the time it was drawn, its pictures loaded, however
+        // long they take.
+        for (const since = real.now(); pictures() && real.now() - since < plan.patience;) await realSleep(10)
         await realIdle()
         start = now
         phase = 'window'

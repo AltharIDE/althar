@@ -1,14 +1,14 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Tue, 22 Dec 2026 00:29:48 +0000
-Subject: [PATCH 36/36] When what is drawn shows, for a motion a test steps
+Subject: [PATCH 36/39] When what is drawn shows, for a motion a test steps
 
 ---
- gpui/src/executor.rs | 51 +++++++++++++++++++++++++++++++++++++++++++-
- 1 file changed, 50 insertions(+), 1 deletion(-)
+ gpui/src/executor.rs | 56 ++++++++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 56 insertions(+)
 
 diff --git a/gpui/src/executor.rs b/gpui/src/executor.rs
-index 7b45d27..aa88c3e 100644
+index 7b45d27..a48c33c 100644
 --- a/gpui/src/executor.rs
 +++ b/gpui/src/executor.rs
 @@ -13,6 +13,16 @@ pub use gpui_scheduler::{
@@ -28,11 +28,10 @@ index 7b45d27..aa88c3e 100644
  /// A pointer to the executor that is currently running,
  /// for spawning background tasks.
  #[derive(Clone)]
-@@ -190,7 +200,20 @@ impl BackgroundExecutor {
+@@ -190,9 +200,28 @@ impl BackgroundExecutor {
      /// Calling this instead of `std::time::Instant::now` allows the use
      /// of fake timers in tests.
      pub fn now(&self) -> Instant {
--        self.inner.scheduler().clock().now()
 +        let now = self.inner.scheduler().clock().now();
 +        #[cfg(any(test, feature = "test-support"))]
 +        if let Some(drawn_at) = DRAWN_AT.with_borrow(Clone::clone) {
@@ -41,16 +40,24 @@ index 7b45d27..aa88c3e 100644
 +        now
 +    }
 +
++    /// The time on the clock timers run on, whatever [`Self::now`] says of what is drawn: when an event was heard,
++    /// for what goes on a while after it.
++    pub fn clock_now(&self) -> Instant {
+         self.inner.scheduler().clock().now()
+     }
+ 
 +    /// In tests, has [`Self::now`] read, on this thread, when what is drawn at a time shows, where the clock timers run
 +    /// on is left as it is: a test draws what an event or a timer changes at once, and a person's window at the
 +    /// display's next frame, which is where a motion it starts begins. `None` reads the clock itself again.
 +    #[cfg(any(test, feature = "test-support"))]
 +    pub fn draw_at(shows: Option<DrawnAt>) {
 +        DRAWN_AT.set(shows);
-     }
- 
++    }
++
      /// Returns a task that will complete after the given duration.
-@@ -579,6 +602,32 @@ mod test {
+     /// Depending on other concurrent tasks the elapsed duration may be longer
+     /// than requested.
+@@ -579,6 +608,33 @@ mod test {
          (dispatcher, background_executor, app)
      }
  
@@ -63,6 +70,7 @@ index 7b45d27..aa88c3e 100644
 +        let ahead = Duration::from_millis(16);
 +        BackgroundExecutor::draw_at(Some(Rc::new(move |now| now + ahead)));
 +        assert_eq!(executor.now() - start, ahead);
++        assert_eq!(executor.clock_now(), start);
 +        let rung = Rc::new(std::cell::Cell::new(false));
 +        let (timer, heard) = (executor.timer(Duration::from_millis(10)), rung.clone());
 +        app.foreground_executor()

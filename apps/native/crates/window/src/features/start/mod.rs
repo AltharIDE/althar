@@ -2,8 +2,7 @@
 //! while the runtime doesn't answer: the welcome.
 //!
 //! Not ported yet: the door before it (the person's Althar account, behind its feature flag), a workspace elsewhere with
-//! no projects (`useWorkspaceWelcome`), and making the first project of a clone or a new repository, which wait for New
-//! project's draft (`features/newProject`).
+//! no projects (`useWorkspaceWelcome`).
 
 pub mod first_project;
 pub mod model;

@@ -17,9 +17,9 @@ use althar_store::store::Shown as Kept;
 
 use super::model::{Conversation, Head};
 use crate::model::Scope;
-use crate::shared::composer::comments::Comments;
+use crate::shared::composer::comments::{Comments, Hearing as HearsComments};
 use crate::shared::composer::crops::MemoryCrops;
-use crate::shared::composer::drafts::Drafts;
+use crate::shared::composer::drafts::{Drafts, Listening};
 use crate::shared::items::handed::OutputSoFar;
 use crate::shared::items::images::Previews;
 use crate::shared::items::model::{
@@ -41,15 +41,35 @@ pub struct Composing {
 }
 
 impl Composing {
-    pub fn new(saved: &Saved, scope: &Scope) -> Composing {
-        let drafts = Drafts::new(saved, scope);
-        Composing {
-            comments: Comments::new(saved, &drafts, MemoryCrops::new(), scope),
-            drafts,
-            previews: Rc::default(),
-            sendings: Rc::default(),
+    /// The window's, over what it keeps: the same for every conversation, as the renderer's modules hold it, so what one
+    /// screen writes another shows, and a message refused after its screen was let go is there to come back to.
+    pub fn of(saved: &Saved, scope: &Scope) -> Composing {
+        let scope = Scope::new(scope.runtime().clone(), || {});
+        saved.once(|| {
+            let drafts = Drafts::of(saved, &scope);
+            Composing {
+                comments: Comments::new(saved, &drafts, MemoryCrops::new(), &scope),
+                drafts,
+                previews: Rc::default(),
+                sendings: Rc::default(),
+            }
+        })
+    }
+
+    /// Tells `scope`, the composer's own, as the draft or the comments kept by `key` change.
+    pub fn hear(&self, key: &str, scope: &Scope) -> Hears {
+        let (words, comments) = (scope.clone(), scope.clone());
+        Hears {
+            _drafts: self.drafts.subscribe(key, move || words.changed()),
+            _comments: self.comments.subscribe(key, move || comments.changed()),
         }
     }
+}
+
+/// What tells a composer to draw again as its draft or its comments change, wherever they do, until it is dropped.
+pub struct Hears {
+    _drafts: Listening,
+    _comments: HearsComments,
 }
 
 /// A session, as what reads a thread's turns takes it.

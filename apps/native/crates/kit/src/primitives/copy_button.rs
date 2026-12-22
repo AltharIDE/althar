@@ -10,9 +10,10 @@ use gpui_kit::{
 use serde::Deserialize;
 
 use crate::{
+    control::focus_handle,
     css::Module,
     foundations::IconName,
-    primitives::{ActionButton, ActionTone},
+    primitives::{ActionButton, ActionTone, Tooltip},
     slot::{Slottable, Slotted},
 };
 
@@ -97,8 +98,6 @@ pub struct CopyButton {
     props: CopyButtonProps,
     write: Option<Write>,
     on_copy: Option<OnCopy>,
-    /// What wraps a ghost to say what it is: the kit's tooltip, once it's drawn round it.
-    tooltip: Option<Box<dyn FnOnce(AnyElement, SharedString) -> AnyElement>>,
     /// What a part wrapping it puts on its button (`...rest`), as [`Slottable`].
     slot: Slotted,
 }
@@ -113,7 +112,6 @@ impl CopyButton {
             },
             write: None,
             on_copy: None,
-            tooltip: None,
             slot: Slotted::default(),
         }
     }
@@ -160,15 +158,6 @@ impl CopyButton {
         on_copy: impl Fn(&str, &mut Window, &mut App) + 'static,
     ) -> CopyButton {
         self.on_copy = Some(Rc::new(on_copy));
-        self
-    }
-
-    /// Draws a ghost's tooltip round it: what the kit's `Tooltip` makes of the button and its name.
-    pub fn with_tooltip(
-        mut self,
-        wrap: impl FnOnce(AnyElement, SharedString) -> AnyElement + 'static,
-    ) -> CopyButton {
-        self.tooltip = Some(Box::new(wrap));
         self
     }
 }
@@ -220,7 +209,10 @@ impl RenderOnce for CopyButton {
         };
         let value = self.props.value.clone();
         let (write, on_copy) = (self.write, self.on_copy);
+        let tip: ElementId = (id, "tip").into();
+        let focus = focus_handle(&(tip.clone(), "button").into(), window, cx);
         let button = button
+            .track_focus(&focus)
             .icon(icon)
             .disabled(self.props.disabled)
             .tone(match self.props.tone {
@@ -253,9 +245,12 @@ impl RenderOnce for CopyButton {
             })
             .slotted(self.slot)
             .0;
-        match (self.props.ghost, self.tooltip) {
-            (true, Some(wrap)) => wrap(button, copy),
-            _ => button,
+        // A ghost shows only its glyph, so it names itself in a tooltip.
+        match self.props.ghost {
+            true => Tooltip::new(tip, button, copy)
+                .focus(&focus)
+                .into_any_element(),
+            false => button,
         }
     }
 }

@@ -13,6 +13,7 @@ use super::model::{PlanState, ToolKind, ToolState};
 use crate::shared::items::handed::{Shot, ShotStatus};
 use crate::shared::items::images::{AttachmentKind, MessageAttachment};
 use crate::shared::models::catalog::ModelInfo;
+use crate::shared::models::usage::UsageLine;
 
 /// A kit name by the name data gives it.
 pub fn named<T: DeserializeOwned>(name: &str) -> Option<T> {
@@ -83,6 +84,31 @@ pub fn model(model: &ModelInfo) -> KitModel {
         via: shared(&model.via),
         route: shared(&model.route),
         efforts: model.efforts.iter().cloned().map(Into::into).collect(),
+    }
+}
+
+/// What a task used of an account, as the kit lists it.
+pub fn usage_line(line: UsageLine) -> kit::usage::UsageLine {
+    kit::usage::UsageLine {
+        id: line.id.into(),
+        name: line.name.into(),
+        mark: line.mark.and_then(|mark| brand(&format!("{mark:?}"))),
+        // On a plan its share, read or not; paid per use, its dollars.
+        took: line.by_plan.then_some(line.took),
+        spent: line.spent,
+        estimated: line.estimated,
+        models: line.models.into_iter().map(Into::into).collect(),
+        tokens: line.tokens,
+        by_model: line.by_model.map(|models| {
+            models
+                .into_iter()
+                .map(|(name, tokens)| kit::usage::ModelTokens {
+                    name: name.into(),
+                    tokens,
+                })
+                .collect()
+        }),
+        why: line.why.map(Into::into),
     }
 }
 

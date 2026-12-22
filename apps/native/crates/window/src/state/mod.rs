@@ -7,5 +7,5 @@ pub mod disk;
 pub mod electron;
 pub mod saved;
 
-pub use disk::{Opened, open};
+pub use disk::{Opened, Written, open};
 pub use saved::{Saved, Writer};
