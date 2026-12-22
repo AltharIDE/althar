@@ -337,6 +337,21 @@ pub enum FromHelper {
         url: String,
         why: String,
     },
+    /// A request of a page beside a conversation ended: said of each that failed, and of each to a run on a worker.
+    Fetched {
+        page: PageId,
+        method: String,
+        url: String,
+        /// Why it failed, as it ended or as it was answered; none where it was answered well.
+        #[serde(default)]
+        failed: Option<String>,
+        /// A script or a stylesheet, which the page doesn't draw without.
+        #[serde(default)]
+        needed: bool,
+        /// It went through a tunnel to a run on a worker.
+        #[serde(default)]
+        run: bool,
+    },
     /// The page shows a dialog (`alert`, `confirm`, `prompt`), which holds everything in it until it is answered.
     Dialog {
         page: PageId,

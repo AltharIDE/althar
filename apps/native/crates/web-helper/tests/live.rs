@@ -1162,7 +1162,7 @@ fn the_runtime_s_page_calls_are_carried_out_on_its_owner_s_page() {
 /// nothing of it; and it closes with the page.
 #[test]
 fn a_page_reaches_a_run_on_a_worker_through_a_tunnel_of_its_own() {
-    use althar_web::beside::{Beside, PageMove};
+    use althar_web::beside::{Beside, Line, PageMove};
     use althar_web::tunnels::Tunnels;
     use althar_web::tunnels::loopback::{OpenFailed, Whole, Worker, WorkerSocket};
     use std::io::{Read, Write};
@@ -1243,6 +1243,16 @@ fn a_page_reaches_a_run_on_a_worker_through_a_tunnel_of_its_own() {
                             "text/javascript",
                             "document.title='ran';new WebSocket(location.origin.replace('http','ws')+'/hmr').onmessage=e=>document.title+=' and heard '+e.data",
                         ),
+                        "/missing.js" => {
+                            let _ = stream
+                                .write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n");
+                            continue;
+                        }
+                        "/many" => (
+                            "text/html",
+                            "<title>Many</title><script>for(let n=0;n<12;n++)document.write(`<script src=/part${n}.js><\\/script>`)</script><script src=/missing.js></script>",
+                        ),
+                        path if path.starts_with("/part") => ("text/javascript", "0"),
                         _ => (
                             "text/html",
                             "<title>App</title><script type=module src=/app.js></script>",
@@ -1312,6 +1322,29 @@ fn a_page_reaches_a_run_on_a_worker_through_a_tunnel_of_its_own() {
     beside.person_move(owner, PageMove::Reload);
     std::thread::sleep(Duration::from_millis(300));
     until("again", &|_, title| title == "ran and heard ok");
+    let state = beside.state(owner).unwrap();
+    assert_eq!((state.line, state.preview_files.is_some()), (None, true));
+
+    // An app of many files is counted as they come, and a script it needs that fails is said, to the lead too.
+    beside
+        .person_open(owner, &format!("{tunnel}/many"))
+        .unwrap();
+    until("many", &|_, title| title == "Many");
+    let by = Instant::now() + WAIT;
+    while beside.state(owner).unwrap().line != Some(Line::Preview) {
+        assert!(Instant::now() < by, "{:?}", beside.state(owner));
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let files = beside.state(owner).unwrap().preview_files.unwrap();
+    assert!((12..=14).contains(&files), "{files}");
+    let missing = format!("GET {tunnel}/missing.js answered 404");
+    let logs = beside
+        .call(
+            &json!(owner),
+            &json!({ "op": "logs", "since": 0, "kind": "network" }),
+        )
+        .unwrap();
+    assert!(logs["text"].as_str().unwrap().contains(&missing), "{logs}");
 
     beside.close(owner);
     let host = tunnel.trim_start_matches("http://").to_owned();
