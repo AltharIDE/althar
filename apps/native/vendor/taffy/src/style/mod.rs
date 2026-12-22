@@ -731,6 +731,9 @@ pub struct Style<S: CheapCloneStr = DefaultCheapStr> {
     pub overflow: Point<Overflow>,
     /// How much space (in points) should be reserved for the scrollbars of `Overflow::Scroll` and `Overflow::Auto` nodes.
     pub scrollbar_width: f32,
+    /// Which ways a scrollbar takes its space only where the content overflows, as `overflow: auto` has it: while the
+    /// node is laid out its `overflow` that way is `Scroll` where it does and `Hidden` where it doesn't.
+    pub auto_scrollbars: Point<bool>,
     /// The layout-affecting parts of the CSS `contain` property
     pub contain: Contain,
 
@@ -883,6 +886,7 @@ impl<S: CheapCloneStr> Style<S> {
         direction: Direction::Ltr,
         overflow: Point { x: Overflow::Visible, y: Overflow::Visible },
         scrollbar_width: 0.0,
+        auto_scrollbars: Point { x: false, y: false },
         contain: Contain::NONE,
         #[cfg(feature = "float_layout")]
         float: Float::None,
@@ -1646,6 +1650,7 @@ mod tests {
             direction: Default::default(),
             overflow: Default::default(),
             scrollbar_width: 0.0,
+            auto_scrollbars: Default::default(),
             contain: Default::default(),
             position: Default::default(),
             #[cfg(feature = "flexbox")]

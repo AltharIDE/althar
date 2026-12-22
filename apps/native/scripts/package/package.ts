@@ -8,6 +8,7 @@ import { macBuild, wrongArchs } from '../../../desktop/scripts/archs.ts'
 import { joinFeeds, refresh } from '../../../desktop/scripts/feed.ts'
 import { NOT_NOTARIZING, notarize, notaryAuth } from '../../../desktop/scripts/notarize.ts'
 import { layOut, signApp } from './mac.ts'
+import { buildProgram, PROFILE } from './program.ts'
 import { assertResources, buildBundles, description, desktop, productName, stageResources, version } from './stage.ts'
 import { windowsHelper } from './windowsHelper.ts'
 
@@ -53,8 +54,6 @@ if (mac && ci && !unsigned && auth === null) throw new Error(NOT_NOTARIZING)
 const RUST: Readonly<Record<string, string>> = { arm64: 'aarch64-apple-darwin', x64: 'x86_64-apple-darwin' }
 const target = process.env.CARGO_TARGET_DIR ?? join(native, 'target')
 
-/** How cargo builds what ships (Cargo.toml). */
-const PROFILE = 'dist'
 const env = { ...process.env, ALTHAR_APP_VERSION: version }
 
 /** Builds the app and its web helper for a processor; the folder they are in. Windows' helper is put together after (windowsHelper.ts). */
@@ -62,20 +61,14 @@ const buildPrograms = (arch: string) => {
   const cross = arch !== process.arch
   const triple = RUST[arch]
   if (cross && triple === undefined) throw new Error(`A Mac's build is for arm64 or x64, not ${arch}.`)
-  execFileSync(
-    'cargo',
-    [
-      'build',
-      '--locked',
-      '--profile',
-      PROFILE,
-      '-p',
-      'althar-native',
-      ...(windows ? [] : ['-p', 'althar-web-helper']),
-      ...(cross ? ['--target', triple ?? ''] : []),
-    ],
-    { cwd: native, stdio: 'inherit', env },
-  )
+  const processor = cross ? ['--target', triple ?? ''] : []
+  buildProgram(processor, env)
+  if (!windows)
+    execFileSync('cargo', ['build', '--locked', '--profile', PROFILE, '-p', 'althar-web-helper', ...processor], {
+      cwd: native,
+      stdio: 'inherit',
+      env,
+    })
   return join(target, ...(cross ? [triple ?? ''] : []), PROFILE)
 }
 

@@ -99,6 +99,7 @@ pub mod install;
 mod lean;
 pub mod lifetime;
 pub mod mac_keys;
+pub mod pac;
 pub mod picked;
 pub mod process;
 pub mod protocol;

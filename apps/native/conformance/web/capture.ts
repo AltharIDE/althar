@@ -757,9 +757,16 @@ const findChromium = (): BrowserType => {
   return fail(`no Playwright here has its Chromium installed (looked for ${tried.join(', ') || 'Playwright itself'})`)
 }
 
+/** The stories about scrollbars, taken with them shown: headless Chromium hides every other story's. */
+const SCROLLBARS_SHOWN = 'foundations-scrollbars--'
+
 const chromium = findChromium()
 const started = performance.now()
-const browser = await chromium.launch()
+const isShown = (story: string) => story.startsWith(SCROLLBARS_SHOWN)
+const parts = [
+  { stories: stories.filter((story) => !isShown(story)), launch: {} },
+  { stories: stories.filter(isShown), launch: { ignoreDefaultArgs: ['--hide-scrollbars'] } },
+].filter((part) => part.stories.length > 0)
 const tally = { captured: 0, errors: 0, unsettled: 0, looping: 0, moving: 0, still: 0, motionFailed: 0 }
 let motionSeconds = 0
 const failed: string[] = []
@@ -793,61 +800,64 @@ const open = async (context: BrowserContext, variants: readonly string[], clock 
 }
 
 try {
-  for (const scale of options.scales) {
-    for (const variants of options.variants) {
-      // One context for each scale and variant: the pixel ratio, the width and reduced motion are the context's.
-      const context = await browser.newContext({
-        viewport: { width: widthOf(variants), height: options.viewport.height },
-        deviceScaleFactor: scale,
-        reducedMotion: variants.includes('reduced') ? 'reduce' : 'no-preference',
-      })
-      const queue: Wanted[] = stories.flatMap((story) => options.themes.map((theme) => ({ story, theme, scale, variants })))
-      const worker = async () => {
-        let tab = await open(context, variants)
-        // The motion clock's page, opened the first time a story moves, and again if one takes it down.
-        const clock: { tab: Tab | null } = { tab: null }
-        const motionTab = async () => {
-          if (!clock.tab || clock.tab.page.isClosed()) clock.tab = await open(context, variants, true)
-          return clock.tab
-        }
-        for (let wanted = queue.shift(); wanted; wanted = queue.shift()) {
-          const outcome = await Promise.race([
-            capture(tab.page, tab.cdp, wanted, motionTab),
-            sleep(options.timeout * 3 + (options.motion ? motionPlan.cap * 4 : 0)).then(() => ({ kind: 'stuck' }) as const),
-          ])
-          if (outcome.kind === 'stuck' || tab.page.isClosed()) {
-            const folder = join(options.out, keyOf(wanted))
-            mkdirSync(folder, { recursive: true })
-            writeFileSync(join(folder, 'error.txt'), 'the page stopped answering while the story was captured\n')
-            await tab.page.close().catch(() => undefined)
-            await clock.tab?.page.close().catch(() => undefined)
-            clock.tab = null
-            tab = await open(context, variants)
+  for (const part of parts) {
+    const browser = await chromium.launch(part.launch)
+    for (const scale of options.scales) {
+      for (const variants of options.variants) {
+        // One context for each scale and variant: the pixel ratio, the width and reduced motion are the context's.
+        const context = await browser.newContext({
+          viewport: { width: widthOf(variants), height: options.viewport.height },
+          deviceScaleFactor: scale,
+          reducedMotion: variants.includes('reduced') ? 'reduce' : 'no-preference',
+        })
+        const queue: Wanted[] = part.stories.flatMap((story) => options.themes.map((theme) => ({ story, theme, scale, variants })))
+        const worker = async () => {
+          let tab = await open(context, variants)
+          // The motion clock's page, opened the first time a story moves, and again if one takes it down.
+          const clock: { tab: Tab | null } = { tab: null }
+          const motionTab = async () => {
+            if (!clock.tab || clock.tab.page.isClosed()) clock.tab = await open(context, variants, true)
+            return clock.tab
           }
-          if (outcome.kind === 'captured') {
-            tally.captured += 1
-            if (!outcome.settled) tally.unsettled += 1
-            if (outcome.looping) tally.looping += 1
-            if (outcome.motion === 'moving') tally.moving += 1
-            if (outcome.motion === 'still') tally.still += 1
-            if (outcome.motion === 'failed') tally.motionFailed += 1
-          } else {
-            tally.errors += 1
-            failed.push(keyOf(wanted))
+          for (let wanted = queue.shift(); wanted; wanted = queue.shift()) {
+            const outcome = await Promise.race([
+              capture(tab.page, tab.cdp, wanted, motionTab),
+              sleep(options.timeout * 3 + (options.motion ? motionPlan.cap * 4 : 0)).then(() => ({ kind: 'stuck' }) as const),
+            ])
+            if (outcome.kind === 'stuck' || tab.page.isClosed()) {
+              const folder = join(options.out, keyOf(wanted))
+              mkdirSync(folder, { recursive: true })
+              writeFileSync(join(folder, 'error.txt'), 'the page stopped answering while the story was captured\n')
+              await tab.page.close().catch(() => undefined)
+              await clock.tab?.page.close().catch(() => undefined)
+              clock.tab = null
+              tab = await open(context, variants)
+            }
+            if (outcome.kind === 'captured') {
+              tally.captured += 1
+              if (!outcome.settled) tally.unsettled += 1
+              if (outcome.looping) tally.looping += 1
+              if (outcome.motion === 'moving') tally.moving += 1
+              if (outcome.motion === 'still') tally.still += 1
+              if (outcome.motion === 'failed') tally.motionFailed += 1
+            } else {
+              tally.errors += 1
+              failed.push(keyOf(wanted))
+            }
+            done += 1
+            if (process.stdout.isTTY) process.stdout.write(`\r${done}/${total}`)
+            else if (done % 100 === 0) process.stdout.write(`${done}/${total}\n`)
           }
-          done += 1
-          if (process.stdout.isTTY) process.stdout.write(`\r${done}/${total}`)
-          else if (done % 100 === 0) process.stdout.write(`${done}/${total}\n`)
+          await tab.page.close().catch(() => undefined)
+          await clock.tab?.page.close().catch(() => undefined)
         }
-        await tab.page.close().catch(() => undefined)
-        await clock.tab?.page.close().catch(() => undefined)
+        await Promise.all(Array.from({ length: Math.min(options.pages, queue.length) }, worker))
+        await context.close()
       }
-      await Promise.all(Array.from({ length: Math.min(options.pages, queue.length) }, worker))
-      await context.close()
     }
+    await browser.close()
   }
 } finally {
-  await browser.close()
   await server.stop(true)
 }
 
