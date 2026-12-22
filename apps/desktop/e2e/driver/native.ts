@@ -180,8 +180,8 @@ const crop = (shot: string, path: string, box: { x: number; y: number; width: nu
   execFileSync('convert', [shot, '-crop', `${width}x${height}+${x}+${y}`, '+repage', path])
 }
 
-/** The native app's X window, found by the process that made it, saved as a PNG: with xdotool and ImageMagick's `import`. */
-const xShot = (pid: number, path: string) => {
+/** The native app's X window, found by the process that made it, with xdotool. */
+const xWindow = (pid: number) => {
   const found = (args: ReadonlyArray<string>) => {
     try {
       return execFileSync('xdotool', ['search', ...args], { encoding: 'utf8' })
@@ -193,8 +193,11 @@ const xShot = (pid: number, path: string) => {
   }
   const id = found(['--onlyvisible', '--pid', String(pid)]) ?? found(['--onlyvisible', '--class', 'althar'])
   if (id === undefined) throw new Error('The native app’s window wasn’t found on the display (xdotool)')
-  execFileSync('import', ['-window', id.trim(), `png:${path}`])
+  return id.trim()
 }
+
+/** Its picture as the display has it, a PNG: with ImageMagick's `import`. */
+const xShot = (pid: number, path: string) => execFileSync('import', ['-window', xWindow(pid), `png:${path}`])
 
 /** What asks a native app's driver, for the little a spec reads past it (page.ts). */
 /** Each window's name in the app, as the driver asks after it: another window opened in its place takes it on, and its parts with it. */
@@ -732,6 +735,9 @@ export const launchNative = async (home: string, env: Record<string, string>, op
             return [now.width, now.height]
           })
           .toEqual([width, height])
+        // Grown where it stood, it may hang off a small display, and its picture leaves out what does.
+        if (process.platform === 'linux' && child.pid !== undefined && process.env.DISPLAY !== undefined)
+          execFileSync('xdotool', ['windowmove', xWindow(child.pid), '0', '0'])
       },
       emulate: async ({ colorScheme, reducedMotion }) => {
         if (colorScheme !== undefined) await ask(`appearance ${colorScheme}`)
