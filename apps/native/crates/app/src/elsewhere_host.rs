@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
 
+use althar_client::elsewhere::model::WorkspaceProject;
 use althar_shell::windows::external::remote_external_url;
 use althar_window::host::*;
 use althar_window::shared::account::cloud_account::Picture;
@@ -18,6 +19,7 @@ use gpui_kit::App;
 use gpui_kit::http_client::HttpClient;
 use serde_json::Value;
 
+use crate::elsewhere::Elsewhere;
 use crate::previews::Previews;
 use crate::workers::OutOfReach;
 
@@ -32,6 +34,8 @@ pub struct ElsewhereHost {
     /// What reads that workspace's pictures.
     pub pictures: Arc<dyn HttpClient>,
     pub previews: Rc<Previews>,
+    /// What the app knows of every workspace: this computer's projects among it.
+    pub elsewhere: Rc<Elsewhere>,
 }
 
 impl Host for ElsewhereHost {
@@ -212,6 +216,11 @@ impl Host for ElsewhereHost {
 
     fn set_app_icon(&self, icon: &str) -> BoxedLocal<bool> {
         self.here.set_app_icon(icon)
+    }
+
+    fn projects_here(&self) -> Vec<WorkspaceProject> {
+        let told = self.elsewhere.controller().projects_of("local");
+        told.map(|told| told.list).unwrap_or_default()
     }
 
     fn shows_pages(&self) -> bool {

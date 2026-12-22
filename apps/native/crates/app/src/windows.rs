@@ -339,6 +339,7 @@ impl Shell {
                     over_ssh: saved.is_some_and(|one| one.ssh().is_some()),
                     pictures: (self.pictures).of(saved.map(|one| one.workspace_id.clone())),
                     previews: self.previews.clone(),
+                    elsewhere: self.elsewhere.clone(),
                 })
             }
         };
