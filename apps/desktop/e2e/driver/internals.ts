@@ -3,7 +3,7 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import type { App, Loc } from './app'
+import type { App, Loc, Scope } from './app'
 import { expect } from './driver'
 import { ELECTRON } from './electron'
 
@@ -308,3 +308,7 @@ export const fitsItsCard = async (app: App): Promise<void> => {
     }),
   ).toEqual([])
 }
+
+/** What a terminal in `within` has the keys by: the web's hidden field over its canvas, the native app's terminal itself. */
+export const terminalKeys = (app: App, within: Scope): Loc =>
+  app.kind === 'native' ? within.getByLabel('Terminal', { exact: true }) : within.getByRole('textbox', { name: 'Terminal input' })
