@@ -66,6 +66,10 @@ pub enum Going {
     Bar(Bar),
     /// Althar's settings, on a section or the one their tab was last on.
     OpenSettings(Option<String>),
+    /// Settings › Computers with one opened out: the workspace, or a worker by its id; none for all of them.
+    OpenComputer(Option<String>),
+    /// Settings › Computers with Add a worker open.
+    AddWorker,
     /// An agent's page in Settings with its sign-in started: the account's, where one is named.
     SignIn {
         agent: String,
@@ -79,6 +83,8 @@ pub enum Going {
     Load,
     /// The workspaces' menu opened or shut.
     Workspaces(bool),
+    /// Why the window couldn't go to a workspace: said in the menu, opened again.
+    WorkspacesProblem(String),
     /// Pair a phone with the window's workspace.
     PairPhone,
     /// Report a problem, about what asks for it.

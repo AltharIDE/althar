@@ -99,6 +99,10 @@ struct Kept {
 pub struct AgentsAtOnce {
     id: ElementId,
     props: AgentsAtOnceProps,
+    /// The machine it is about, as its lines name it: this computer, or the workspace's.
+    machine: SharedString,
+    /// What its line says of a number, where that isn't the kit's.
+    note: Option<Rc<dyn Fn(u32) -> String>>,
     on_change: Option<Change>,
 }
 
@@ -107,8 +111,22 @@ impl AgentsAtOnce {
         AgentsAtOnce {
             id: id.into(),
             props,
+            machine: device().this.into(),
+            note: None,
             on_change: None,
         }
+    }
+
+    /// What its line says of a number, in place of the kit's.
+    pub fn note(mut self, note: impl Fn(u32) -> String + 'static) -> AgentsAtOnce {
+        self.note = Some(Rc::new(note));
+        self
+    }
+
+    /// About another machine than this computer: a workspace's, by its name.
+    pub fn about(mut self, machine: impl Into<SharedString>) -> AgentsAtOnce {
+        self.machine = machine.into();
+        self
     }
 
     /// A number of their own; `None` goes back to the default, as does the default's own number.
@@ -134,7 +152,7 @@ fn js(number: f64) -> String {
 
 impl AgentsAtOnce {
     fn row(self, window: &mut Window, cx: &mut App) -> SettingRow {
-        let t = words().kit.setup.agents_at_once(device().this);
+        let t = words().kit.setup.agents_at_once(&self.machine);
         let id = self.id;
         let AgentsAtOnceProps {
             count,
@@ -145,7 +163,7 @@ impl AgentsAtOnce {
             compact,
             disabled,
         } = self.props;
-        let on_change = self.on_change;
+        let (on_change, own_note) = (self.on_change, self.note);
         let kept = window.use_keyed_state((id.clone(), "slider"), cx, |_, _| Kept::default());
         let (held, clicks, track) = {
             let kept = kept.read(cx);
@@ -228,7 +246,10 @@ impl AgentsAtOnce {
         let heat_style = js(heat);
         let said = now.unwrap_or_else(|| match compact {
             true => t.short.clone(),
-            false => t.note(f64::from(n), &words_machine),
+            false => match &own_note {
+                Some(note) => note(n),
+                None => t.note(f64::from(n), &words_machine),
+            },
         });
         let note = match own && held.is_none() && !disabled {
             false => Said::Words(said.into()),
