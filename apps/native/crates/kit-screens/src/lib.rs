@@ -4,6 +4,7 @@
 //! Each component keeps its React counterpart's name, in a module named after its folder; `crates/kit/PORTING.md`
 //! says how one is ported and shown to match.
 
+pub mod artifacts;
 pub mod automations;
 pub mod coming_next;
 pub mod home;
@@ -14,6 +15,10 @@ pub mod project_task_rules;
 pub mod welcome;
 pub mod whats_new;
 
+pub use artifacts::{
+    ArtifactRow, ArtifactSaved, Artifacts, ArtifactsFilter, ArtifactsLayout, ArtifactsProps,
+    SaveState,
+};
 pub use automations::{AutomationPage, AutomationPageProps, Automations, AutomationsProps};
 pub use coming_next::{ComingNext, RoadmapItem, RoadmapPicture, RoadmapStage};
 pub use home::{ChatBar, ChatBarProject, Home, HomeEvent, HomeNeed, HomeOpenChat};
