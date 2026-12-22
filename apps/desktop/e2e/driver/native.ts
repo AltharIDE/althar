@@ -24,6 +24,7 @@ import type {
   Scope,
   TextOptions,
   Wait,
+  Tray,
   Win,
 } from './app'
 import {
@@ -38,6 +39,7 @@ import {
   type Step,
   textOf,
   type Tree,
+  past,
   visibleOf,
 } from './nativeTree'
 
@@ -316,33 +318,43 @@ export const launchNative = async (home: string, env: Record<string, string>, op
       return only === undefined ? 'absent' : visibleOf(only) ? 'visible' : 'hidden'
     }
 
-    /** Whether a part is laid out past the window's top or bottom, to be scrolled to. */
-    const past = (now: Tree, found: Found) => {
-      const box = boundsOf(found)
-      return (box.y >= now.height || box.y + box.height <= 0) && box.width > 0 && box.height > 0
-    }
-
     /** What a part is seen through: the list that scrolls it, or the window, where it is past the window's own edge. */
     const seenThrough = (now: Tree, found: Found): Box => {
       const window = { x: 0, y: 0, width: now.width, height: now.height }
-      const clip = 'element' in found ? found.element.clip : undefined
+      const { clip } = 'element' in found ? found.element : found.line
       const { y, height } = boundsOf(found)
       return clip === undefined || clip.height <= 0 || y >= now.height || y + height <= 0 ? window : clip
     }
     /** Whether a part is laid out past the top or the bottom of what it is seen through. */
     const scrolledOut = (now: Tree, found: Found) => {
-      const [box, view] = [boundsOf(found), seenThrough(now, found)]
-      return (box.y >= view.y + view.height || box.y + box.height <= view.y) && box.width > 0 && box.height > 0
+      const { clip } = 'element' in found ? found.element : found.line
+      const box = boundsOf(found)
+      // What clips it is empty where a card's own corners, scrolled away with it, clip it too: it starts where that ends.
+      const past = (view: Pick<Box, 'y' | 'height'>) => box.y >= view.y + view.height || box.y + box.height <= view.y
+      return (past({ y: 0, height: now.height }) || (clip !== undefined && past(clip))) && box.width > 0 && box.height > 0
     }
 
     /** Wheels over what the part is seen through, a part of its height at a time, until it shows whole. */
+    const inView = (now: Tree, found: Found) => {
+      const [box, view] = [boundsOf(found), seenThrough(now, found)]
+      const middle = view.y + view.height / 2
+      // One taller than what it is seen through is in view across its middle.
+      if (box.height > view.height) return box.y <= middle && box.y + box.height >= middle
+      return box.y >= 0 && box.y + box.height <= now.height && middleShows(now, found)
+    }
+    /** Whether a part's middle, where it is pressed, is inside what it is seen through. */
+    const middleShows = (now: Tree, found: Found) => {
+      const [box, view] = [boundsOf(found), seenThrough(now, found)]
+      const middle = box.y + box.height / 2
+      return middle >= view.y && middle <= view.y + view.height
+    }
     const toView = async (steps: ReadonlyArray<Step>) => {
       const by = performance.now() + budget.medium
       for (;;) {
         const { found, tree: now } = await one(steps, false)
         const box = boundsOf(found)
         const view = seenThrough(now, found)
-        if (visibleOf(found) && box.y >= 0 && box.y + Math.min(box.height, now.height) <= now.height) return
+        if (visibleOf(found) && inView(now, found)) return
         if (performance.now() > by) throw new Error(`${described(steps)} didn’t scroll into view; ${shows(now)}`)
         const middle = view.y + view.height / 2
         const away = box.y + box.height / 2 - middle
@@ -416,7 +428,8 @@ export const launchNative = async (home: string, env: Record<string, string>, op
         // Scrolled to where what scrolls it hides it, as Playwright scrolls to what it presses.
         const laid = await tree()
         const [there, ...others] = resolve(laid, steps)
-        if (there !== undefined && others.length === 0 && !visibleOf(there) && scrolledOut(laid, there)) await toView(steps)
+        if (there !== undefined && others.length === 0 && (visibleOf(there) ? !middleShows(laid, there) : scrolledOut(laid, there)))
+          await toView(steps)
         const seen = async () => boundsOf((await one(steps, true, timeout)).found)
         let box = await seen()
         for (let looks = 0, kept = 0; looks < STILL_LOOKS && kept < STILL_FOR; looks++) {
@@ -434,19 +447,20 @@ export const launchNative = async (home: string, env: Record<string, string>, op
         pointer = at
         await answered(`click ${pointer.x} ${pointer.y}`)
       }
+      // Focus asks only that the part is there, as Playwright's does: a button clipped away until it is focused takes it.
       /** Has the part take keys: a field by a click on it, where it hasn't focus already. */
       const has = async () => {
-        const { found } = await one(steps, true)
+        const { found } = await one(steps, false)
         return 'element' in found && found.element.focused === true
       }
       /** A field that doesn't say whether it has focus: pressed, as a person's click gives it. */
       const unsaid = async () => {
-        const { found } = await one(steps, true)
+        const { found } = await one(steps, false)
         return 'element' in found && found.element.focused === undefined && /input/.test(found.element.role ?? '')
       }
       /** A field outside the dialog open over the window. */
       const behind = async () => {
-        const { found, tree: now } = await one(steps, true)
+        const { found, tree: now } = await one(steps, false)
         const box = boundsOf(found)
         const outside = (dialog: Box) =>
           box.x + box.width <= dialog.x ||
@@ -465,7 +479,7 @@ export const launchNative = async (home: string, env: Record<string, string>, op
         // Behind a dialog that keeps Tab to itself, as a picker left open: pressed, which shuts the dialog, as a person would.
         if (await behind()) await click()
         // A menu's items are one Tab stop: the arrows move among them, and Tab would leave the menu.
-        const { found } = await one(steps, true)
+        const { found } = await one(steps, false)
         const key = 'element' in found && /menu.?item/i.test(found.element.role ?? '') ? 'down' : 'tab'
         for (let stop = 0; stop < STOPS; stop++) {
           if (await has()) return
@@ -494,12 +508,12 @@ export const launchNative = async (home: string, env: Record<string, string>, op
       const state = (read: (element: Element) => boolean | undefined) => async () =>
         String(await now((_, found) => ('element' in found ? (read(found.element) ?? false) : false)))
       const stands = () => standing(steps)
-      /** As Playwright has it, a part scrolled out of the window is visible still: it is laid out, to be scrolled to. */
+      /** As Playwright has it, a part scrolled out of what it is seen through is visible still: it is laid out, to be scrolled to. */
       const laidOut = async () => {
         const now = await tree()
         const [only, ...others] = resolve(now, steps)
         if (only === undefined || others.length > 0 || visibleOf(only)) return stands()
-        return past(now, only) ? 'visible' : stands()
+        return scrolledOut(now, only) ? 'visible' : stands()
       }
       const counted = async () => String(resolve(await tree(), steps).length)
       /** That each part found reads as wanted, in order. */
@@ -591,12 +605,18 @@ export const launchNative = async (home: string, env: Record<string, string>, op
           await focus()
           await ask(`type ${JSON.stringify(words)}`)
         },
+        dropFiles: async (paths) => (await made.dragFiles(paths))(),
         waitFor: async (options) => void (await one(steps, true, options?.timeout)),
-        dropFiles: async (paths) => {
-          const { x, y } = await middle()
-          await ask(`drop ${x} ${y} ${JSON.stringify(paths)}`)
-        },
         scrollIntoViewIfNeeded: () => toView(steps),
+        pickFiles: async (paths) => {
+          await ask(`pick files ${JSON.stringify(paths)}`)
+          await click()
+        },
+        dragFiles: async (paths) => {
+          const at = await middle()
+          await ask(`drag files ${at.x} ${at.y} ${JSON.stringify(paths)}`)
+          return async () => void (await ask(`drop files ${at.x} ${at.y}`))
+        },
         boundingBox: async () => boundsOf((await one(steps, false)).found),
         // Its screen's own view, by which it is made: another would be another part.
         held: async () => {
@@ -704,7 +724,6 @@ export const launchNative = async (home: string, env: Record<string, string>, op
         await ask('runtime hold')
         return async () => void (await ask('runtime release'))
       },
-      computerUses: async () => (await hooks.ask('computers')).states as ReadonlyArray<string>,
       connection: async () => {
         const { connection, role } = await ask('state workspace')
         return { state: connection as 'local', ...(typeof role === 'string' ? { role } : {}) }
@@ -746,10 +765,46 @@ export const launchNative = async (home: string, env: Record<string, string>, op
     await expect.poll(async () => [undefined, killed].includes(await runtimePid())).toBe(false)
     await expect.poll(async () => (await hooks.ask('state')).standing, { timeout: budget.medium }).toBe('Connected')
   }
+  const tray: Tray = {
+    click: async () => {
+      await say('tray click')
+      await expect.poll(async () => (await hooks.ask('tray state')).sheetOpen).toBe(true)
+      return windowOn({ name: 'tray' })
+    },
+    notch: async () => (await hooks.ask('tray state')).notch === true,
+    // The edge's window is the sheet's or the island's, which never show together.
+    island: async () => {
+      const { island } = await hooks.ask('tray state')
+      return island === null ? undefined : windowOn({ name: 'tray' })
+    },
+  }
+  const showing = async () =>
+    (await windows())
+      .filter((one) => one.shown)
+      .map((one) => one.id)
+      .toSorted()
+  /** The window the app has open now, the first that shows. */
+  const current = async () => windowOn({ name: await first() })
   return {
     kind: 'native',
     window: opened,
-    main: async () => windowOn({ name: await first() }),
+    windowAgain: current,
+    closeWindow: async ({ reopening } = {}) => {
+      const window = await current()
+      await (reopening === undefined ? window.close() : window.closeActivated(reopening))
+    },
+    windowOpen: async () => (await windows()).length > 0,
+    inFront: async () => (await showing()).length > 0,
+    openFromTray: async () => {
+      const sheet = await tray.click()
+      await sheet.getByRole('button', { name: 'Open Althar' }).click()
+    },
+    sheetMade: async () => (await hooks.ask('tray state')).sheetOpen === true,
+    saidInTray: async () => {
+      const { said } = (await hooks.ask('tray said')) as { readonly said?: ReadonlyArray<readonly [string, string]> }
+      return (said ?? []).map(([title, body]) => ({ title, body }))
+    },
+    usingComputer: async () => Number((await hooks.ask('computers')).states),
     opening: async (act) => {
       const before = new Set((await windows()).map((one) => one.id))
       await act()
@@ -768,11 +823,7 @@ export const launchNative = async (home: string, env: Record<string, string>, op
     putAway: () => say('put away'),
     launchAgain: () => endOf(spawn(program(), [], { env: appEnv(home, env), stdio: 'ignore' })),
     windows: async () => (await windows()).map((one) => one.id).toSorted(),
-    showing: async () =>
-      (await windows())
-        .filter((one) => one.shown)
-        .map((one) => one.id)
-        .toSorted(),
+    showing,
     chooseFolder: (path) => say(`choose folder ${JSON.stringify(typeof path === 'string' ? [path] : path)}`),
     saveInto: (into) => say(`save into ${into}`),
     savesOffered: async () => (await hooks.ask('saves')).offered as ReadonlyArray<string>,
@@ -797,29 +848,15 @@ export const launchNative = async (home: string, env: Record<string, string>, op
     menu: {
       labels: async () => (await hooks.ask('menu')).menus as ReadonlyArray<string>,
       bar: async () => (await hooks.ask('menu')).bar === true,
-      pick: (item) => say(item === 'quit' ? 'quit' : `menu ${item}`),
     },
-    tray: {
-      click: async () => {
-        await say('tray click')
-        await expect.poll(async () => (await hooks.ask('tray state')).sheetOpen).toBe(true)
-        return windowOn({ name: 'tray' })
-      },
-      open: async () => (await hooks.ask('tray state')).sheetOpen === true,
-      notch: async () => (await hooks.ask('tray state')).notch === true,
-      // The edge's window is the sheet's or the island's, which never show together.
-      island: async () => {
-        const { island } = await hooks.ask('tray state')
-        return island === null ? undefined : windowOn({ name: 'tray' })
-      },
-    },
+    tray,
     runtimePid,
     features: async () => {
       const { accounts, changes } = await hooks.ask('features')
       return { accounts: accounts === true, changes: changes === true }
     },
     shownFiles: async () => (await hooks.ask('shown')).shown as ReadonlyArray<string>,
-    pressMenu: async (id) => void (await hooks.ask(`menu ${id}`)),
+    pressMenu: async (id) => void (await hooks.ask(id === 'quit' ? 'quit' : `menu ${id}`)),
     crashRuntime,
     // The connection is OpenSSH's here, a child of the app.
     dropConnection: async () => {
@@ -830,13 +867,18 @@ export const launchNative = async (home: string, env: Record<string, string>, op
       if (ssh === undefined) throw new Error('No ssh connects a workspace')
       process.kill(Number(ssh[1]), 'SIGTERM')
     },
-    activate: () => say('reopen'),
+    reopen: () => say('reopen'),
     // The app hears nothing of it, as Electron's main doesn't.
     power: async () => {},
     quit: () => say('quit'),
     quitAnyway: stop,
     running,
-    exited: () => ended,
+    ended: () => ended,
+    pasteFile: async (field, path) => {
+      await hooks.ask(`copy files ${JSON.stringify([path])}`)
+      await field.press('ControlOrMeta+v')
+    },
+    clipboardText: async () => ((await hooks.ask('clipboard')) as { readonly text: string | null }).text ?? '',
     close: async () => {
       await stop()
       rmSync(folder, { recursive: true, force: true })

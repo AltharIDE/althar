@@ -33,6 +33,11 @@ pub fn in_settings_page() -> bool {
     provided::<InSettingsPage>().is_some()
 }
 
+/// What scrolls the settings page what is drawn is on, to bring a part into view. Read as a part renders.
+pub fn page_scroll() -> Option<ScrollHandle> {
+    provided::<InSettingsPage>().and_then(|page| page.scroll.clone())
+}
+
 /// Back to the settings page's top, where what is drawn is on one.
 pub(super) fn to_the_top() {
     if let Some(scroll) = provided::<InSettingsPage>().and_then(|page| page.scroll.clone()) {

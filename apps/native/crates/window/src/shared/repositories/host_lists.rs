@@ -10,6 +10,7 @@ use althar_contract::{ConnectionList, HostReach, HostRepository, Lane};
 use jiff::Timestamp;
 use std::rc::Rc;
 
+use super::folders::Folders;
 use super::host_repositories::{
     Found, HostRepositories, Listed, Reads, SetupLimited, host_repositories, ready_hosts,
 };
@@ -32,6 +33,7 @@ struct Host {
 pub struct HostLists {
     workspace: Rc<Workspace>,
     host: Hosted,
+    folders: Folders,
     scope: Scope,
     hosts: RefCell<Vec<Host>>,
     look: State<Look>,
@@ -42,21 +44,33 @@ pub struct HostLists {
 impl HostLists {
     pub fn new(workspace: Rc<Workspace>, host: Hosted, scope: &Scope) -> HostLists {
         let look = State::new(Look::Looking, scope);
-        let (looking, found) = (look.downgrade(), host.find_repositories());
-        scope.detach(async move {
-            let found = found.await;
-            if let Some(look) = looking.upgrade() {
-                look.set(found.map_or(Look::Failed, Look::Found));
-            }
-        });
-        HostLists {
+        let lists = HostLists {
+            folders: Folders::of(&workspace, host.clone()),
             workspace,
             host,
             scope: scope.clone(),
             hosts: RefCell::default(),
             look,
             widened: Cell::new(false),
-        }
+        };
+        lists.find();
+        lists
+    }
+
+    fn find(&self) {
+        let (looking, found) = (self.look.downgrade(), self.folders.find());
+        self.scope.detach(async move {
+            let found = found.await;
+            if let Some(look) = looking.upgrade() {
+                look.set(found.map_or(Look::Failed, Look::Found));
+            }
+        });
+    }
+
+    /// Looks again, where it couldn't.
+    pub fn look_again(&self) {
+        self.look.set(Look::Looking);
+        self.find();
     }
 
     /// The repositories found where people keep code.

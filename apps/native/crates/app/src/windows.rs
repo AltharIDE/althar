@@ -214,6 +214,7 @@ impl Shell {
                 cx.observe_window_activation(window, move |frame: &mut Frame, window, cx| {
                     let active = window.is_window_active();
                     if active {
+                        activated.services.usage().window_opened();
                         frame.shown().read(cx).came_forward(cx);
                     }
                     let (shell, id) = (activated.clone(), window.window_handle().window_id());
@@ -356,6 +357,7 @@ impl Shell {
     /// An OS window has opened on a workspace: what waited for it is done.
     fn os_window_opened(self: &Rc<Shell>, window: OsWindow, id: &str, cx: &mut App) {
         self.windows.open.borrow_mut().push(window.clone());
+        self.services.usage().window_opened();
         self.count_windows();
         self.refocus(cx);
         let view = window.frame.read(cx).shown().clone();
@@ -698,6 +700,9 @@ impl Shell {
         }
         // Counted before a question asked in it is a cancel: with no window left, one may come back.
         self.count_windows();
+        // With Quit's question in the last one, that is a Cancel, which brings a window back where nothing else keeps
+        // Althar in reach.
+        let asked = self.windows.open.borrow().is_empty() && self.quit_state.window_closed();
         let quitting = self.quitting.get();
         for window in &gone {
             if self.windows.active.get() == Some(window.handle.window_id()) {
@@ -725,6 +730,10 @@ impl Shell {
         computer::stop(words().main.processes.computer.window_closed);
         // With no window left to draw, the background work starts all the same (Electron's `window-all-closed`).
         self.services.launch().first_screen();
+        // Another is on its way, asked for as this one went: Althar isn't left without one.
+        if asked || !self.windows.opening.borrow().is_empty() {
+            return;
+        }
         if !self.quit_testing.without_asking {
             self.quit_state.last_closed();
             return;

@@ -107,7 +107,7 @@ test('leads the bar with this computer once a workspace is saved, and Manage wor
     await manage.getByRole('button', { name: 'Done', exact: true }).click()
 
     // A host that can't be reached: its problem at the field, and the form as it was.
-    await app.menu.pick('workspaces')
+    await app.pressMenu('workspaces')
     await app.window.getByRole('menuitem', { name: 'Connect a workspace…' }).click()
     const connect = app.window.getByRole('dialog', { name: 'Connect a workspace' })
     await connect.getByRole('radio', { name: 'SSH', exact: true }).click()

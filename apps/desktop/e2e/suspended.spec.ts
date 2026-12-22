@@ -44,7 +44,7 @@ const restarts = (home: string) =>
 /** Quits as the person does, and waits for the app to go. */
 const quit = async (app: App) => {
   await app.quit()
-  await app.exited()
+  await app.ended()
 }
 
 /**

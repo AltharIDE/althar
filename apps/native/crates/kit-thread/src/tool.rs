@@ -228,6 +228,12 @@ impl IntoEl for Tool {
         // The row's look follows it open, so the state is held here and handed to the disclosure.
         let default_open = self.default_open;
         let own = window.use_keyed_state((id.clone(), "tool-open"), cx, move |_, _| default_open);
+        // Drawn before what opens it by itself came, as a command before its first line: it opens as that comes, unless
+        // the person has opened or shut it.
+        let touched = window.use_keyed_state((id.clone(), "tool-touched"), cx, |_, _| false);
+        if default_open && !*own.read(cx) && !*touched.read(cx) {
+            own.update(cx, |own, _| *own = true);
+        }
         let open = self.open.unwrap_or(*own.read(cx));
         let opens = self.children.is_some();
         let run = self.kind == ToolKind::Run;
@@ -437,6 +443,7 @@ impl IntoEl for Tool {
                 .on_open_change(move |next, window, cx| {
                     if controlled.is_none() {
                         own.update(cx, |own, _| *own = next);
+                        touched.update(cx, |touched, _| *touched = true);
                     }
                     if let Some(on) = &on {
                         on(next, window, cx);
@@ -657,6 +664,43 @@ mod window_tests {
         assert!(names(Role::Button, cx).is_empty());
         assert!(says("src/charges/limit.ts", cx));
         assert!(says("42 lines", cx));
+    }
+
+    #[test]
+    fn a_command_drawn_before_its_first_line_opens_as_that_comes_unless_the_person_shut_it() {
+        let mut app = app();
+        let prints = std::rc::Rc::new(std::cell::Cell::new(false));
+        let printing = prints.clone();
+        let cx = open(&mut app, move |window, cx| {
+            div()
+                .w(px(600.))
+                .child(
+                    Tool::new("tool", ToolKind::Run, "Running", "npm run dev")
+                        .state(ToolState::Running)
+                        .default_open(printing.get())
+                        .output(prose(false).text("ready in 1 ms"))
+                        .into_el(window, cx),
+                )
+                .into_any_element()
+        });
+        let row = |cx: &mut gpui_kit::VisualTestContext| {
+            let name = names(Role::Button, cx).remove(0);
+            (
+                named(Role::Button, &name, cx)
+                    .expect("its row")
+                    .node
+                    .is_expanded(),
+                name,
+            )
+        };
+        assert_eq!(row(cx).0, Some(false));
+        prints.set(true);
+        crate::flow_test::frame(cx);
+        assert_eq!(row(cx).0, Some(true));
+        let name = row(cx).1;
+        press(Role::Button, &name, cx);
+        crate::flow_test::frame(cx);
+        assert_eq!(row(cx).0, Some(false));
     }
 
     #[test]

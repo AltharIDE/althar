@@ -11,7 +11,7 @@ mod setting_item;
 mod setting_more;
 mod setting_note;
 
-pub use in_settings_page::{InSettingsPage, in_settings_page};
+pub use in_settings_page::{InSettingsPage, in_settings_page, page_scroll};
 pub use setting_drill::SettingDrill;
 pub use setting_figures::{SettingFigure, SettingFigures, SettingFiguresProps};
 pub use setting_info::{CutNote, SettingInfo, cut_note};

@@ -100,6 +100,10 @@ export interface Loc extends Scope {
   /** Until it shows. */
   waitFor(options?: Wait): Promise<void>
   scrollIntoViewIfNeeded(): Promise<void>
+  /** Presses it, and picks `paths`, files on disk, in the file picker it opens. */
+  pickFiles(paths: ReadonlyArray<string>): Promise<void>
+  /** Holds `paths`, files on disk, over it as from the file manager, until what it gives back is called: then they are let go there. */
+  dragFiles(paths: ReadonlyArray<string>): Promise<() => Promise<void>>
   boundingBox(): Promise<Box | null>
   /** The part it finds now, kept in hand: whether that very part, not one made again in its place, is still there and shows. */
   held(): Promise<() => Promise<boolean>>
@@ -202,8 +206,6 @@ export interface Win extends Scope {
    * called; what the runtime sends still arrives.
    */
   holdRuntime(): Promise<() => Promise<void>>
-  /** What uses the computer, or asks to, now: an entry a task. */
-  computerUses(): Promise<ReadonlyArray<string>>
   /** How the window's workspace is connected, and as what the workspace has it; this computer's is `local`. */
   connection(): Promise<{ readonly state: 'local' | 'connecting' | 'connected' | 'disconnected'; readonly role?: string }>
   /** Picks a folder as its parts do, answered as `App.chooseFolder` says: whether the window may have one of this computer's. */
@@ -263,16 +265,12 @@ export interface AppMenu {
   labels(): Promise<ReadonlyArray<string>>
   /** Whether a window shows a bar of them. */
   bar(): Promise<boolean>
-  /** Picks Quit, or Workspaces, as the person does. */
-  pick(item: 'quit' | 'workspaces'): Promise<void>
 }
 
 /** Althar's mark in the menu bar or the tray (`ALTHAR_FAKE_TRAY` stands in for a desktop's). */
 export interface Tray {
   /** Clicks the mark, and gives the sheet it opens once it shows. */
   click(): Promise<Win>
-  /** Whether its sheet shows, or is made. */
-  open(): Promise<boolean>
   /** Whether a screen of this computer has a notch, which the island goes round. */
   notch(): Promise<boolean>
   /** The island, where it is made. */
@@ -284,14 +282,8 @@ export interface App {
   readonly kind: 'electron' | 'native'
   /** The window it opened on. */
   readonly window: Win
-  /** Althar's window once one is open: the one it opened on, or one opened since that closed. */
-  main(): Promise<Win>
   /** The window that opens as `act` is done: a workspace's, which may take another's place. */
   opening(act: () => Promise<void>): Promise<Win>
-  /** Hides Althar's windows, as the person puts them away: none shows until the app comes forward. */
-  putAway(): Promise<void>
-  /** Althar started again by the person on the same profile while it runs: what that launch exits with. */
-  launchAgain(): Promise<number | null>
   /** The names of Althar's windows, those parked behind another among them, sorted. */
   windows(): Promise<ReadonlyArray<string>>
   /** The names of the windows that show, sorted: a workspace's window parked behind another's isn't one. */
@@ -312,18 +304,8 @@ export interface App {
   runtimePid(): Promise<number | undefined>
   /** Ends what connects this computer to a workspace elsewhere, as a network that drops does. */
   dropConnection(): Promise<void>
-  /** A click on Althar's icon on the Dock, as a Mac says it: with no window open, one opens. */
-  activate(): Promise<void>
   /** The computer goes to sleep, or wakes, as the system says it. */
   power(phase: 'suspend' | 'resume'): Promise<void>
-  /** Quits as the system asks, and doesn't wait for it: with work running it asks first, where the spec has it ask. */
-  quit(): Promise<void>
-  /** Quits with work running, however far quitting has come, and waits until the app is gone. */
-  quitAnyway(): Promise<void>
-  /** Whether the app runs still. */
-  running(): boolean
-  /** Once the app is gone. */
-  exited(): Promise<void>
   /** Answers its save dialogs from now on with the name each offers, in `folder`. */
   saveInto(folder: string): Promise<void>
   /** The path each save dialog has offered since, in order. */
@@ -336,9 +318,46 @@ export interface App {
   shownFiles(): Promise<ReadonlyArray<string>>
   /** Leaves an error in the window's page that nothing catches; only Electron's window is a page. */
   readonly leaveError?: (message: string) => Promise<void>
-  /** Presses an item of the app's menu, by its id: a Mac's Help › Report a problem. */
-  pressMenu(id: 'report'): Promise<void>
+  /** Presses an item of the app's menu: a Mac's Help › Report a problem, or Quit, whose key is Ctrl+Q off one; or Workspaces. */
+  pressMenu(id: 'report' | 'quit' | 'workspaces'): Promise<void>
   /** Kills Althar's runtime as a crash would, and waits until another runs and the window has come back on it. */
   crashRuntime(): Promise<void>
+  /** Asks Althar to quit, as its menu does: answered at once, whatever it then asks. */
+  quit(): Promise<void>
+  /** Quits with work running, as a second Quit does: it says yes to the question the first asks. Until it has ended. */
+  quitAnyway(): Promise<void>
+  /** Whether its process runs. */
+  running(): boolean
+  /** Once its process has ended. */
+  ended(): Promise<void>
+  /**
+   * Closes its window as the window's own button does, until it is gone; `reopening` with the Dock's icon pressed as the
+   * window goes, or once it is gone.
+   */
+  closeWindow(options?: { readonly reopening?: 'closing' | 'destroyed' }): Promise<void>
+  /** Whether a window of its is open. */
+  windowOpen(): Promise<boolean>
+  /** Opens its window from the tray: a click on Althar's mark, then its sheet's Open Althar. */
+  openFromTray(): Promise<void>
+  /** Whether the tray's sheet is made. */
+  sheetMade(): Promise<boolean>
+  /** The notifications that said Althar is in the tray, since this was first asked. */
+  saidInTray(): Promise<ReadonlyArray<{ readonly title: string; readonly body: string }>>
+  /** How many turns ask for this computer, or use it. */
+  usingComputer(): Promise<number>
+  /** Presses the Dock's icon. */
+  reopen(): Promise<void>
+  /** Althar's window once one is open: the one it opened on, or one opened since that closed, which drives the app from then on. */
+  windowAgain(): Promise<Win>
+  /** Puts its windows out of the person's way, as another app in front of it does. */
+  putAway(): Promise<void>
+  /** Whether a window of its is before the person. */
+  inFront(): Promise<boolean>
+  /** Starts the app again on the same profile, as a person does, and answers the code it ends with. */
+  launchAgain(): Promise<number | null>
+  /** Pastes a file or a folder on disk into `field`, as copied in the file manager. */
+  pasteFile(field: Loc, path: string): Promise<void>
+  /** The words on the system's clipboard. */
+  clipboardText(): Promise<string>
   close(): Promise<void>
 }

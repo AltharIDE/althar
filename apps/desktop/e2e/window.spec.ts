@@ -58,7 +58,7 @@ test('draws the window’s own chrome off a Mac, and its buttons reach the windo
 
     // The close really closes: it is the last window, so the app goes with it.
     const closed = app.window.closed()
-    const exited = app.exited()
+    const exited = app.ended()
     await app.window.getByRole('button', { name: 'Close the window' }).click()
     await closed
     await exited
@@ -114,7 +114,7 @@ test('closes from the first screen, before any project', async () => {
   try {
     // The close really closes: it is the last window and there is no project yet, so the app goes with it.
     const closed = app.window.closed()
-    const exited = app.exited()
+    const exited = app.ended()
     // The launch's veil is decoration over the first screen until the launch has opened, then lets the pointer through.
     // Waiting for that is waiting for the window to be usable, as a person waits for the launch to open.
     await app.window.still()

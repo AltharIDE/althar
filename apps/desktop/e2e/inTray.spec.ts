@@ -40,25 +40,23 @@ test('Closing the last window with a lead at work leaves Althar in the tray, say
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
   const app = await launch(home, IN_TRAY)
   try {
-    await app.attention.catch()
+    const { window } = app
+    expect(await app.saidInTray()).toEqual([])
     await openFirstProject(app, repository(home))
-    await expect(app.window.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
-    await workingLead(app.window, home)
+    await expect(window.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
+    await workingLead(window, home)
 
     // Closed, the window goes and Althar stays, with its work, and says where it went.
-    await app.window.close()
-    await expect
-      .poll(() => app.attention.notifications())
-      .toEqual([{ title: 'Althar is still working', body: 'It’s in the system tray.', silent: true }])
+    await app.closeWindow()
+    await expect.poll(() => app.saidInTray()).toEqual([{ title: 'Althar is still working', body: 'It’s in the system tray.' }])
     expect(app.running()).toBe(true)
     expect(turns(home)).toContainEqual({ state: 'delivered', n: 1 })
     // The tray's sheet isn't made until it is wanted: no page of it, and its own process, sits hidden while Althar works.
-    expect(await app.tray.open()).toBe(false)
+    expect(await app.sheetMade()).toBe(false)
 
     // Opened again from the tray: the lead is still at work, and nothing asks.
-    const sheet = await app.tray.click()
-    await sheet.getByRole('button', { name: 'Open Althar' }).click()
-    const again = await app.main()
+    await app.openFromTray()
+    const again = await app.windowAgain()
     await expect(
       again.getByRole('complementary', { name: 'Projects' }).getByRole('button', { name: /^kestrel.*1 task in progress/ }),
     ).toBeVisible()
@@ -67,32 +65,31 @@ test('Closing the last window with a lead at work leaves Althar in the tray, say
     await again.screenshot({ path: 'test-results/in-tray-reopened.png' })
 
     // Closed again: still in the tray, and nothing said a second time; the profile keeps that it was said.
-    await again.close()
+    await app.closeWindow()
     expect(app.running()).toBe(true)
     expect(turns(home)).toContainEqual({ state: 'delivered', n: 1 })
-    expect(await app.attention.notifications()).toHaveLength(1)
+    expect(await app.saidInTray()).toHaveLength(1)
     await expect.poll(() => JSON.parse(readFileSync(join(home, 'profile', 'desktop.json'), 'utf8'))).toMatchObject({ inTraySaid: true })
 
     // Quit Althar, as the tray's menu says it: with the lead at work it asks in a window, offering to keep working in the
     // tray. The window that asks closed is a Cancel, and Althar stays in the tray with no window brought back.
     await app.quit()
-    const asking = await app.main()
+    const asking = await app.windowAgain()
     const dialog = asking.getByRole('dialog', { name: 'Quit Althar?' })
     await expect(dialog).toContainText('Quitting stops 1 lead at work.')
     await expect(dialog.getByRole('button', { name: 'Keep working in the background' })).toBeVisible()
     await asking.still()
     await dialog.screenshot({ path: 'test-results/in-tray-quit.png' })
-    await asking.close()
-    // Gone, and what its Cancel does is done: no window of Althar's own is open again, only the tray's sheet.
-    expect(await app.showing()).toEqual([])
+    await app.closeWindow()
+    // Gone, and no window of Althar's own is open again, only the tray's sheet.
+    expect(await app.windowOpen()).toBe(false)
     expect(app.running()).toBe(true)
 
     // Asked again, Quit anyway quits.
     await app.quit()
-    const final = await app.main()
-    const exited = app.exited()
+    const final = await app.windowAgain()
     await final.getByRole('dialog', { name: 'Quit Althar?' }).getByRole('button', { name: 'Quit anyway' }).click()
-    await exited
+    await app.ended()
     expect(turns(home)).toContainEqual({ state: 'interrupted', n: 1 })
   } finally {
     await app.quitAnyway()
@@ -103,11 +100,11 @@ test('Quit from the app menu, as Ctrl+Q is, still quits where Althar has a tray'
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
   const app = await launch(home, IN_TRAY)
   try {
-    await pastTheTour(app.window)
-    const exited = app.exited()
+    const { window } = app
+    await pastTheTour(window)
     // The menu's Quit, whose key is Ctrl+Q: nothing at work, so Althar quits without asking.
-    await app.menu.pick('quit')
-    await exited
+    await app.pressMenu('quit')
+    await app.ended()
   } finally {
     await app.quitAnyway()
   }
@@ -117,26 +114,24 @@ test('Closing the last window into the tray stops computer use, as it does where
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
   const app = await launch(home, { ...IN_TRAY, ALTHAR_TEST_COMPUTER: '1' })
   try {
+    const { window } = app
     await openFirstProject(app, repository(home))
-    await startTask(app.window, 'Read my planner')
-    await expect(app.window.getByText('Ready', { exact: true })).toBeVisible()
-    await app.window.getByRole('button', { name: /Open task/ }).click()
-    await toConversation(app.window)
-    await say(app.window, '[lead:computer-launch] What’s on my Planner today?')
+    await startTask(window, 'Read my planner')
+    await expect(window.getByText('Ready', { exact: true })).toBeVisible()
+    await window.getByRole('button', { name: /Open task/ }).click()
+    await toConversation(window)
+    await say(window, '[lead:computer-launch] What’s on my Planner today?')
     // The lead asks to use the computer, and the window closes before the person answers.
-    await expect(
-      app.window.getByRole('region', { name: 'Computer use' }).getByRole('button', { name: 'Allow for this turn' }),
-    ).toBeVisible()
-    await app.window.close()
-    await expect.poll(() => app.showing()).toEqual([])
+    await expect(window.getByRole('region', { name: 'Computer use' }).getByRole('button', { name: 'Allow for this turn' })).toBeVisible()
+    await app.closeWindow()
+    expect(await app.windowOpen()).toBe(false)
     expect(app.running()).toBe(true)
 
     // Its ask ended as the window went: opened again from the tray, nothing is asking for the computer or using it, where
     // left alone the ask would wait minutes for an answer no one could see to give.
-    const sheet = await app.tray.click()
-    await sheet.getByRole('button', { name: 'Open Althar' }).click()
-    const again = await app.main()
-    await expect.poll(() => again.computerUses()).toEqual([])
+    await app.openFromTray()
+    await app.windowAgain()
+    await expect.poll(() => app.usingComputer()).toBe(0)
   } finally {
     await app.quitAnyway()
   }

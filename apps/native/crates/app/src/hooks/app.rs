@@ -76,7 +76,8 @@ pub fn answer(line: &str, shell: &Rc<Shell>, cx: &mut AsyncApp) -> Option<Result
             cx.update(|cx| cx.dispatch_action(&crate::menus::Workspaces));
             done()
         }
-        ["computers"] => Ok(json!({ "states": crate::computer::sessions() })),
+        ["tray", "said"] => Ok(json!({ "said": super::said_so_far() })),
+        ["computers"] => Ok(json!({ "states": crate::computer::under_way() })),
         ["runtime"] => Ok(json!({ "pid": shell.here.runtime().pid() })),
         ["runtime", "hold"] => {
             hold::hold();
