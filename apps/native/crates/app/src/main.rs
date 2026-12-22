@@ -590,7 +590,10 @@ impl Shell {
                 *shell.window.borrow_mut() = Some((window, view.clone()));
                 // The frame the shell shows its workspaces in is the one the zoom draws.
                 *shell.frame.borrow_mut() = Some(cx.update(|cx| frame.read(cx).frame.clone()));
-                cx.update(|cx| pages::show_beside(view.clone(), cx));
+                cx.update(|cx| {
+                    pages::show_beside(view.clone(), cx);
+                    pages::open_from(&view, shell.services.preferences().clone(), cx);
+                });
                 shell
                     .app_quit
                     .windows

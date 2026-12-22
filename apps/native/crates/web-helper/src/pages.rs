@@ -3,6 +3,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use althar_web::frames::Frames;
@@ -10,6 +11,7 @@ use althar_web::protocol::{Button, FromHelper, KeyKind, MouseKind, PageId, Purpo
 use cef::*;
 
 use crate::cef_page::{self, Shared, View};
+use crate::dragging;
 use crate::say;
 
 /// A page as the UI thread holds it.
@@ -93,6 +95,18 @@ fn host(page: PageId, act: impl FnOnce(&BrowserHost)) {
             act(&host);
         }
     });
+}
+
+/// Escape's Windows key code.
+const ESCAPE: i32 = 0x1b;
+
+/// A mouse button held, as CEF's flags say it (`EVENTFLAG_LEFT_MOUSE_BUTTON` and its kin).
+const fn flag(button: Button) -> u32 {
+    match button {
+        Button::Left => 1 << 4,
+        Button::Middle => 1 << 5,
+        Button::Right => 1 << 6,
+    }
 }
 
 fn text(value: &str) -> CefString {
@@ -215,6 +229,7 @@ fn page_in(message: &ToHelper) -> Option<PageId> {
         | ToHelper::Navigate { page, .. }
         | ToHelper::Move { page, .. }
         | ToHelper::Mouse { page, .. }
+        | ToHelper::Drag { page, .. }
         | ToHelper::Wheel { page, .. }
         | ToHelper::Key { page, .. }
         | ToHelper::Compose { page, .. }
@@ -281,9 +296,13 @@ fn handle(message: ToHelper) {
                     slot: 0,
                     last: None,
                     popup: None,
+                    dragged: None,
                 }),
                 dialog: Mutex::new(None),
                 choosing: Mutex::new(None),
+                buttons: AtomicU32::new(0),
+                drag: Mutex::new(None),
+                fell: Mutex::new(None),
             });
             context_for(purpose, profile.as_deref(), Making { page, url, shared });
         }
@@ -335,30 +354,56 @@ fn handle(message: ToHelper) {
             button,
             clicks,
             modifiers,
-        } => host(page, |host| {
+        } => with_page(page, |browser, shared| {
+            let Some(host) = browser.host() else { return };
+            let button = button.unwrap_or(Button::Left);
+            // The buttons held, which a page reads as the pointer moves: without them, nothing is selected or dragged.
+            let held = match kind {
+                MouseKind::Down => shared.buttons.fetch_or(flag(button), Relaxed) | flag(button),
+                MouseKind::Up => shared.buttons.fetch_and(!flag(button), Relaxed) & !flag(button),
+                MouseKind::Move | MouseKind::Leave => shared.buttons.load(Relaxed),
+            };
             let event = MouseEvent {
                 x: x.round() as i32,
                 y: y.round() as i32,
-                modifiers,
+                modifiers: modifiers | held,
             };
+            if dragging::mouse(shared, &host, kind, &event) {
+                return;
+            }
             match kind {
                 MouseKind::Move => host.send_mouse_move_event(Some(&event), 0),
                 MouseKind::Leave => host.send_mouse_move_event(Some(&event), 1),
                 MouseKind::Down | MouseKind::Up => {
-                    let button = match button.unwrap_or(Button::Left) {
+                    let button = match button {
                         Button::Left => MouseButtonType::LEFT,
                         Button::Middle => MouseButtonType::MIDDLE,
                         Button::Right => MouseButtonType::RIGHT,
                     };
-                    let up = i32::from(kind == MouseKind::Up);
                     host.send_mouse_click_event(
                         Some(&event),
                         button,
-                        up,
+                        i32::from(kind == MouseKind::Up),
                         clicks.clamp(1, 3) as i32,
                     );
                 }
             }
+        }),
+        ToHelper::Drag {
+            page,
+            kind,
+            x,
+            y,
+            files,
+            modifiers,
+        } => with_page(page, |browser, shared| {
+            let Some(host) = browser.host() else { return };
+            let event = MouseEvent {
+                x: x.round() as i32,
+                y: y.round() as i32,
+                modifiers: modifiers | flag(Button::Left),
+            };
+            dragging::files(shared, &host, kind, &files, &event);
         }),
         ToHelper::Wheel {
             page,
@@ -382,7 +427,12 @@ fn handle(message: ToHelper) {
             native,
             character,
             modifiers,
-        } => host(page, |host| {
+        } => with_page(page, |browser, shared| {
+            let Some(host) = browser.host() else { return };
+            // Escape gives up what the page drags, and is the drag's alone.
+            if key_code == ESCAPE && kind == KeyKind::Down && dragging::give_up(shared, &host) {
+                return;
+            }
             let unit = character.map(|c| {
                 let mut units = [0u16; 2];
                 c.encode_utf16(&mut units);

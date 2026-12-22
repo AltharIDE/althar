@@ -43,7 +43,7 @@ use crate::shared::thread::turn_time::{duration, line_of};
 use crate::shared::thread::view::{Draws, ThreadAct, ending_of, id_of};
 use crate::styles;
 
-static STYLES: Module = styles::module("features/task/thread/TaskThread.module.css");
+static STYLES: Module = styles::module("renderer/features/task/thread/TaskThread.module.css");
 
 /// A review running now, by who and for how long.
 #[derive(Clone)]

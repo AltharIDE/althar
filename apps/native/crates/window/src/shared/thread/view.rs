@@ -14,13 +14,15 @@ use althar_client::{Workspace, reads::keys};
 use althar_contract::{
     ArrivalItemContentKind, ArrivalItemContentVerdict, CanvasItemContentAction, CheckLogShown,
     ClientIdentity, DocumentText, FieldAnswer, NoticeItemContentSeverity, OutputText,
-    QuestionItemContent, QuestionItemContentState, SessionSummary, ToolCallItemContentWeb, Unfurl,
-    UnfurlChangeState,
+    QuestionItemContent, QuestionItemContentState, SessionSummary, TaskCard,
+    ToolCallItemContentWeb, Unfurl, UnfurlChangeState,
 };
 use althar_kit::css::{El, Module, el};
 use althar_kit::dom::Rhythm;
-use althar_kit::foundations::{AllowedBy as KitAllowedBy, IconName};
-use althar_kit::primitives::{LinkButton, Problem, ProblemWords};
+use althar_kit::foundations::{
+    AllowedBy as KitAllowedBy, HalftoneMark, HalftoneMarkProps, IconName,
+};
+use althar_kit::primitives::{LinkButton, Problem, ProblemWords, Provide};
 use althar_kit_reads::markdown::Markdown;
 use althar_kit_reads::shell::{CanvasKind, CanvasRef};
 use althar_kit_thread::althar_line::{AltharLine, Tone};
@@ -73,6 +75,7 @@ use crate::shared::calls::server_brand;
 use crate::shared::calls::{
     QuestionAnswer, QuestionPick as Pick, answers_of, parts_of, picked_of, question_text,
 };
+use crate::shared::code::view::SaidIn;
 use crate::shared::items::files::file_attachments;
 use crate::shared::items::handed::{Handed, HandedFile, Ran, bytes_text, lines_of};
 use crate::shared::items::images::Previews;
@@ -82,8 +85,8 @@ use crate::shared::words::clock;
 use crate::shared::words::{product_brand, product_name};
 use crate::styles;
 
-static STYLES: Module = styles::module("shared/thread/ThreadBlocks.module.css");
-static LINES: Module = styles::module("shared/thread/lines/Lines.module.css");
+static STYLES: Module = styles::module("renderer/shared/thread/ThreadBlocks.module.css");
+static LINES: Module = styles::module("renderer/shared/thread/lines/Lines.module.css");
 
 /// How long a command can be before its row, at the thread's width, clips it.
 const LONG_COMMAND: usize = 72;
@@ -194,6 +197,9 @@ impl PartReads {
     }
 }
 
+/// Draws a task's card, by its item's id.
+pub type DrawCard = Rc<dyn Fn(&str, &TaskCard, &mut Window, &mut App) -> Option<Held>>;
+
 /// What every block of a thread is drawn with.
 pub struct Draws {
     pub thread_id: String,
@@ -205,6 +211,8 @@ pub struct Draws {
     pub names: Rc<ModelNames>,
     /// Who signs its turns in place of their model: the coordinator, in its conversation and in its asides.
     pub signed: Option<SharedString>,
+    /// Draws a task's card where the coordinator planned it: the coordinator's conversation alone has them.
+    pub card: Option<DrawCard>,
     /// Its agent's last turn failed, and can be tried again now.
     pub retryable: bool,
     /// The ways out of a failed turn are offered: no step of the task waits on the person, whose call has them.
@@ -225,6 +233,23 @@ pub struct Draws {
     /// What each document was last changed by, so it is read again after an edit.
     pub versions: Rc<dyn Fn(&str) -> String>,
     pub on: OnAct,
+}
+
+/// What opens a thread, over its blocks: its earlier turns as they are read, or why they couldn't be, to `retry`.
+pub fn earlier_turns(
+    earlier: &(bool, Option<String>),
+    retry: impl Fn(&mut App) + 'static,
+) -> Vec<Held> {
+    let text = &words().app.conversation.earlier_turns;
+    let line =
+        |id: &str, said: String| ThreadDivider::said(id_of("earlier", id), IconName::Up, said);
+    match earlier {
+        (_, Some(failed)) => vec![Held::any(
+            line("failed", failed.clone()).action(text.retry, move |_, cx| retry(cx)),
+        )],
+        (true, None) => vec![Held::any(line("reading", text.loading.to_owned()))],
+        (false, None) => Vec::new(),
+    }
 }
 
 /// An id of a part of the thread's.
@@ -455,7 +480,17 @@ impl Draws {
         match &self.signed {
             Some(voice) => Speaker::Voice {
                 voice: voice.clone(),
-                mark: None,
+                // Althar's mark.
+                mark: Some(
+                    HalftoneMark::from_props(
+                        "signed",
+                        HalftoneMarkProps {
+                            size: 15.,
+                            rise: false,
+                        },
+                    )
+                    .into_any_element(),
+                ),
             },
             None => Speaker::Model(kit::model(&self.model_of(agent_id, model))),
         }
@@ -487,9 +522,9 @@ impl Draws {
     }
 
     pub fn markdown(&self, message: &MessagePart) -> Held {
-        Held::any(
-            Markdown::new(id_of("said", &message.id), message.text.clone()).streaming(message.live),
-        )
+        let said =
+            Markdown::new(id_of("said", &message.id), message.text.clone()).streaming(message.live);
+        Held::any(Provide::new(Rc::new(SaidIn(message.id.clone())), said))
     }
 
     /// A failed turn: the problem, its way out beside it, and the agent's words under it where they say more. The ways
@@ -1683,8 +1718,13 @@ impl Draws {
             // A step's report is a task's, and its thread draws it in its rounds. The rest are cards of the coordinator's
             // area, which the kit doesn't have yet.
             // kit: coordinator/{TaskCard,IssueDraft,IssueChanges,Automation,TaskAsk,SettingChange} once ported
+            Block::Card { id, card } => self
+                .card
+                .as_ref()
+                .and_then(|draw| draw(id, card, window, cx))
+                .into_iter()
+                .collect(),
             Block::Step(_)
-            | Block::Card { .. }
             | Block::Draft { .. }
             | Block::Changes { .. }
             | Block::Review { .. }
