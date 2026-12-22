@@ -13,6 +13,7 @@ import {
 import { createConnection, type Socket } from 'node:net'
 import { tmpdir } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
+import type { Readable, Writable } from 'node:stream'
 import { setTimeout as sleep } from 'node:timers/promises'
 
 import { budget } from '@althar/testing/budget'
@@ -69,6 +70,9 @@ const program = (build?: string) =>
 
 const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
+/** Whether the driver speaks on the app's stdin and stdout: on Windows, where it serves no socket. */
+const PIPED = process.platform === 'win32'
+
 /** How often a wait looks again at the window, in ms. */
 const LOOK = 100
 
@@ -101,8 +105,15 @@ interface Hooks {
   readonly close: () => void
 }
 
+/** The driver's line to the app: what it answers, what it is asked on, and its end. */
+interface Wire {
+  readonly answers: Readable
+  readonly asks: Writable
+  readonly close: () => void
+}
+
 /** Connects to the driver on `path` once the app serves it. */
-const hooksOn = async (path: string, child: ChildProcess, log: string): Promise<Hooks> => {
+const socketOn = async (path: string, child: ChildProcess, log: string): Promise<Wire> => {
   const by = performance.now() + budget.medium
   while (!existsSync(path)) {
     if (child.exitCode !== null || child.signalCode !== null) throw new Error(`The native app ended as it started; its output is in ${log}`)
@@ -114,21 +125,33 @@ const hooksOn = async (path: string, child: ChildProcess, log: string): Promise<
     const one = createConnection(path, () => resolve(one))
     one.once('error', reject)
   })
+  return { answers: socket, asks: socket, close: () => socket.destroy() }
+}
+
+/** The driver on the app's own stdin and stdout, on Windows, where it serves no socket. */
+const pipesOf = ({ stdin, stdout }: ChildProcess): Wire => {
+  if (stdin === null || stdout === null) throw new Error('The native app was started without its pipes')
+  return { answers: stdout, asks: stdin, close: () => stdin.end() }
+}
+
+/** The driver's commands over `wire`. */
+const hooksOn = ({ answers, asks, close }: Wire, log: string): Hooks => {
   let heard = ''
   const waiting: Array<{ readonly heard: (line: string) => void; readonly gone: () => void }> = []
   let open = true
-  socket.on('error', () => {})
+  asks.on('error', () => {})
   // The app went: what it was asked is never answered.
-  socket.on('close', () => {
+  answers.on('close', () => {
     open = false
     for (const one of waiting.splice(0)) one.gone()
   })
-  socket.on('data', (chunk) => {
+  answers.on('data', (chunk: Buffer) => {
     heard += chunk.toString()
     for (let end = heard.indexOf('\n'); end !== -1; end = heard.indexOf('\n')) {
       const line = heard.slice(0, end)
       heard = heard.slice(end + 1)
-      waiting.shift()?.heard(line)
+      // On its stdout the app says other things too: every answer is an object.
+      if (line.startsWith('{')) waiting.shift()?.heard(line)
     }
   })
   // One at a time, as the driver reads them. A command the app never answers is the test's to time out, as an action
@@ -149,13 +172,13 @@ const hooksOn = async (path: string, child: ChildProcess, log: string): Promise<
             },
             gone,
           })
-          socket.write(`${command}\n`)
+          asks.write(`${command}\n`)
         }),
     )
     last = asked.catch(() => undefined)
     return asked
   }
-  return { ask, close: () => socket.destroy() }
+  return { ask, close }
 }
 
 /** A locator as Playwright writes it, for what a failure says. */
@@ -180,7 +203,8 @@ const described = (steps: ReadonlyArray<Step>): string =>
 /** Where the window was shot, cropped to `box` (logical px, at the window's `scale`). */
 const crop = (shot: string, path: string, box: { x: number; y: number; width: number; height: number }, scale: number) => {
   const [x, y, width, height] = [box.x, box.y, box.width, box.height].map((one) => Math.round(one * scale))
-  execFileSync('convert', [shot, '-crop', `${width}x${height}+${x}+${y}`, '+repage', path])
+  // ImageMagick by its own name off Linux: `convert` is another program on Windows.
+  execFileSync(process.platform === 'linux' ? 'convert' : 'magick', [shot, '-crop', `${width}x${height}+${x}+${y}`, '+repage', path])
 }
 
 /** The native app's X window, found by the process that made it, with xdotool. */
@@ -248,21 +272,21 @@ export const launchNative = async (home: string, env: Record<string, string>, op
         ...given,
         PATH: `${opener}${delimiter}${given.PATH ?? ''}`,
         ...(options.voice === undefined ? {} : { ALTHAR_FAKE_VOICE: options.voice }),
-        ALTHAR_DRIVER: `socket:${socket}`,
+        ALTHAR_DRIVER: PIPED ? 'stdin' : `socket:${socket}`,
       },
-      stdio: ['ignore', 'pipe', 'pipe'],
-      // A group of its own, so what it starts (its runtime) ends with it.
-      detached: true,
+      stdio: [PIPED ? 'pipe' : 'ignore', 'pipe', 'pipe'],
+      // A group of its own, so what it starts (its runtime) ends with it. Windows has none, and would open it a console.
+      detached: !PIPED,
     })
     const output = createWriteStream(log, { flags: 'a' })
-    child.stdout.pipe(output)
-    child.stderr.pipe(output)
+    child.stdout?.pipe(output)
+    child.stderr?.pipe(output)
     await new Promise<void>((done, fail) => {
       child.once('spawn', done)
       child.once('error', (error) => fail(new Error(`The native app didn’t start (${program(options.build)}): ${error.message}`)))
     })
     const ended = new Promise<void>((done) => child.once('exit', () => done()))
-    const hooks = await hooksOn(socket, child, log)
+    const hooks = hooksOn(PIPED ? pipesOf(child) : await socketOn(socket, child, log), log)
     // Its first screen as itself, as Electron's launch veil goes.
     await hooks.ask('ready')
     // Playwright has Electron's page say light unless the spec leaves it to the profile.
@@ -271,18 +295,27 @@ export const launchNative = async (home: string, env: Record<string, string>, op
   }
   let { child, hooks, ended } = await start(options.link)
   const stop = async () => {
-    hooks.close()
-    if (child.exitCode !== null || child.signalCode !== null || child.pid === undefined) return
-    const group = -child.pid
     const running = child
+    const { pid } = child
+    if (child.exitCode !== null || child.signalCode !== null || pid === undefined) return hooks.close()
     // The app alone is asked: it stops its runtime as Quit does, which a signal to the runtime too would cut short.
-    child.kill('SIGTERM')
+    // Windows has no signal to ask by, only one that ends it at once: there the driver asks, twice,
+    // as the second goes past what the first may ask the person (quit.spec.ts).
+    if (PIPED) for (const _ of [1, 2]) void hooks.ask('quit').catch(() => undefined)
+    else {
+      hooks.close()
+      child.kill('SIGTERM')
+    }
     // Where it doesn't end in time, the whole group at once.
     await expect
       .poll(() => running.exitCode !== null || running.signalCode !== null, { timeout: budget.small })
       .toBe(true)
-      .catch(() => process.kill(group, 'SIGKILL'))
+      .catch(() => {
+        if (PIPED) execFileSync('taskkill', ['/PID', String(pid), '/T', '/F'])
+        else process.kill(-pid, 'SIGKILL')
+      })
     await ended
+    hooks.close()
   }
 
   const running = () => child.exitCode === null && child.signalCode === null
