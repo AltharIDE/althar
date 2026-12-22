@@ -22,6 +22,8 @@ struct Harness {
 
 impl Render for Harness {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // A draw that changes what it drew from is followed by another before `frame` returns: the last is the one read.
+        althar_kit::observe::begin_frame(window);
         let theme = *cx.theme();
         div()
             .size_full()

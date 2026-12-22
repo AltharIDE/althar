@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use althar_client::{Hearing, Workspace};
+use althar_client::{Calls, Hearing, Workspace};
 use althar_contract::{
     HeardEventStreamingKind, HeardLiveLaneEvent, ReadOutputPayload, SessionSummary, ThreadItem,
     calls,
@@ -17,9 +17,9 @@ use althar_store::store::Shown as Kept;
 
 use super::model::{Conversation, Head};
 use crate::model::Scope;
-use crate::shared::composer::comments::Comments;
+use crate::shared::composer::comments::{Comments, Hearing as HearsComments};
 use crate::shared::composer::crops::MemoryCrops;
-use crate::shared::composer::drafts::Drafts;
+use crate::shared::composer::drafts::{Drafts, Listening};
 use crate::shared::items::handed::OutputSoFar;
 use crate::shared::items::images::Previews;
 use crate::shared::items::model::{
@@ -41,15 +41,35 @@ pub struct Composing {
 }
 
 impl Composing {
-    pub fn new(saved: &Saved, scope: &Scope) -> Composing {
-        let drafts = Drafts::new(saved, scope);
-        Composing {
-            comments: Comments::new(saved, &drafts, MemoryCrops::new(), scope),
-            drafts,
-            previews: Rc::default(),
-            sendings: Rc::default(),
+    /// The window's, over what it keeps: the same for every conversation, as the renderer's modules hold it, so what one
+    /// screen writes another shows, and a message refused after its screen was let go is there to come back to.
+    pub fn of(saved: &Saved, scope: &Scope) -> Composing {
+        let scope = Scope::new(scope.runtime().clone(), || {});
+        saved.once(|| {
+            let drafts = Drafts::of(saved, &scope);
+            Composing {
+                comments: Comments::new(saved, &drafts, MemoryCrops::new(), &scope),
+                drafts,
+                previews: Rc::default(),
+                sendings: Rc::default(),
+            }
+        })
+    }
+
+    /// Tells `scope`, the composer's own, as the draft or the comments kept by `key` change.
+    pub fn hear(&self, key: &str, scope: &Scope) -> Hears {
+        let (words, comments) = (scope.clone(), scope.clone());
+        Hears {
+            _drafts: self.drafts.subscribe(key, move || words.changed()),
+            _comments: self.comments.subscribe(key, move || comments.changed()),
         }
     }
+}
+
+/// What tells a composer to draw again as its draft or its comments change, wherever they do, until it is dropped.
+pub struct Hears {
+    _drafts: Listening,
+    _comments: HearsComments,
 }
 
 /// A session, as what reads a thread's turns takes it.
@@ -102,6 +122,7 @@ struct Heard {
     outputs: RefCell<Outputs>,
     /// Its commands running, as last read.
     running: Cell<bool>,
+    shown: Cell<bool>,
 }
 
 /// A thread's items, and what is heard of it now.
@@ -111,7 +132,8 @@ pub struct LiveThread {
     scope: Scope,
     items: RefCell<Items>,
     heard: Rc<Heard>,
-    _live: Hearing,
+    /// Listened to while it shows alone.
+    live: RefCell<Option<Hearing>>,
     rewatched: u64,
 }
 
@@ -127,10 +149,50 @@ impl LiveThread {
             streamed: RefCell::new(StreamedWords::new()),
             outputs: RefCell::new(Outputs::new()),
             running: Cell::new(false),
+            shown: Cell::new(false),
         });
-        let live = {
-            let (heard, scope, thread) = (heard.clone(), scope.clone(), thread_id.to_owned());
-            workspace.live().listen(move |event| match event {
+        // A watch that broke may have missed the rest of a message, and what a command printed.
+        let rewatched = {
+            let (heard, scope, calls) = (heard.clone(), scope.clone(), workspace.calls().clone());
+            workspace.feed().rewatched(move || {
+                heard.streamed.borrow().forget();
+                if heard.shown.get() {
+                    let reads = heard.outputs.borrow_mut().rewatched();
+                    read_outputs(&calls, &heard, &scope, reads);
+                    scope.changed();
+                }
+            })
+        };
+        LiveThread {
+            thread_id: thread_id.to_owned(),
+            scope: scope.clone(),
+            items: RefCell::default(),
+            heard,
+            live: RefCell::new(None),
+            rewatched,
+            workspace,
+        }
+    }
+
+    /// It shows, or no longer does. Hidden it hears nothing, so nothing said there draws a screen nobody sees, and it lets
+    /// go of what streamed, as it misses the rest; shown again, its running commands are read for what they printed
+    /// meanwhile.
+    pub fn set_shown(&self, shown: bool) {
+        if self.heard.shown.replace(shown) == shown {
+            return;
+        }
+        if !shown {
+            *self.live.borrow_mut() = None;
+            self.heard.streamed.borrow().forget();
+            return;
+        }
+        let listening = {
+            let (heard, scope, thread) = (
+                self.heard.clone(),
+                self.scope.clone(),
+                self.thread_id.clone(),
+            );
+            self.workspace.live().listen(move |event| match event {
                 HeardLiveLaneEvent::Streaming(event) if event.thread_id == thread => {
                     let kind = match event.kind {
                         HeardEventStreamingKind::AgentMessage => StreamedKind::AgentMessage,
@@ -164,28 +226,9 @@ impl LiveThread {
                 _ => {}
             })
         };
-        // A watch that broke may have missed the rest of a message, and what a command printed.
-        let rewatched = {
-            let (heard, scope) = (heard.clone(), scope.clone());
-            workspace.feed().rewatched(move || {
-                heard.streamed.borrow().forget();
-                scope.changed();
-            })
-        };
-        LiveThread {
-            thread_id: thread_id.to_owned(),
-            scope: scope.clone(),
-            items: RefCell::default(),
-            heard,
-            _live: live,
-            rewatched,
-            workspace,
-        }
-    }
-
-    /// Lets go of what it heard: hidden, it may miss the rest.
-    pub fn forget(&self) {
-        self.heard.streamed.borrow().forget();
+        *self.live.borrow_mut() = Some(listening);
+        let reads = self.heard.outputs.borrow_mut().rewatched();
+        self.read_outputs(reads);
     }
 
     /// Reads the thread's items as the store has them now: whether they moved. What streams is caught up with them, and a
@@ -210,28 +253,7 @@ impl LiveThread {
     }
 
     fn read_outputs(&self, reads: Vec<OutputRead>) {
-        for read in reads {
-            let calls = self.workspace.calls().clone();
-            let (heard, scope) = (self.heard.clone(), self.scope.clone());
-            self.scope.detach(async move {
-                let answer = calls
-                    .call::<calls::ReadOutput>(ReadOutputPayload {
-                        thread_id: read.thread_id.clone(),
-                        item_id: read.item_id.clone(),
-                        ..ReadOutputPayload::default()
-                    })
-                    .await;
-                // Nothing to read yet, or the call ended meanwhile: what streams, or what was kept, shows it.
-                if let Ok(output) = answer {
-                    heard.outputs.borrow_mut().read_landed(
-                        &read,
-                        &output.text,
-                        output.dropped.get(),
-                    );
-                    scope.changed();
-                }
-            });
-        }
+        read_outputs(self.workspace.calls(), &self.heard, &self.scope, reads);
     }
 
     /// Its items, oldest first, as the store holds them.
@@ -294,5 +316,30 @@ impl LiveThread {
     /// The sequence of its last item, which what the person says is shown after.
     pub fn last_sequence(&self) -> f64 {
         self.items.borrow().all.last().map_or(0.0, sequence_of)
+    }
+}
+
+/// Reads what each command printed so far, heard as it lands.
+fn read_outputs(calls: &Calls, heard: &Rc<Heard>, scope: &Scope, reads: Vec<OutputRead>) {
+    for read in reads {
+        let calls = calls.clone();
+        let (heard, telling) = (heard.clone(), scope.clone());
+        scope.detach(async move {
+            let answer = calls
+                .call::<calls::ReadOutput>(ReadOutputPayload {
+                    thread_id: read.thread_id.clone(),
+                    item_id: read.item_id.clone(),
+                    ..ReadOutputPayload::default()
+                })
+                .await;
+            // Nothing to read yet, or the call ended meanwhile: what streams, or what was kept, shows it.
+            if let Ok(output) = answer {
+                heard
+                    .outputs
+                    .borrow_mut()
+                    .read_landed(&read, &output.text, output.dropped.get());
+                telling.changed();
+            }
+        });
     }
 }

@@ -38,7 +38,7 @@ use crate::shared::words::workspace_name;
 use crate::state::Saved;
 use crate::views::brands::service_mark;
 use crate::views::live::{Live, scope};
-use crate::views::{Goes, Going};
+use crate::views::{Bar, Goes, Going};
 
 static STYLES: Module = Module::new("renderer/features/newProject/NewProject.module.css");
 
@@ -221,7 +221,7 @@ impl NewProjectScreen {
                         bringing.await;
                     }));
                 }
-                this.goes.tell(Going::Made(made.id), cx);
+                this.goes.tell(Going::Bar(Bar::Made(made.id)), cx);
             });
         })
         .detach();
@@ -397,7 +397,7 @@ impl NewProjectScreen {
             .on_create(move |_, cx| {
                 let _ = creating.update(cx, |this, cx| this.create(cx));
             })
-            .on_cancel(move |_, cx| closing.tell(Going::CloseNew, cx))
+            .on_cancel(move |_, cx| closing.tell(Going::Bar(Bar::CloseNew), cx))
     }
 }
 

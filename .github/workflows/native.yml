@@ -187,5 +187,6 @@ jobs:
           wsl.exe --install "$ALTHAR_WSL_DISTRO" --no-launch --web-download --version 1 || wsl.exe --install "$ALTHAR_WSL_DISTRO" --no-launch
           wsl.exe --list --verbose || true
           # Its first run makes no user where it is given root: a fresh one's default, as Althar meets it.
-          wsl.exe --distribution "$ALTHAR_WSL_DISTRO" --user root --exec /bin/true
+          # Named without its folder, which Git's bash would make a Windows path of.
+          wsl.exe --distribution "$ALTHAR_WSL_DISTRO" --user root --exec true
       - run: cargo test --locked --release -p althar-shell --test wsl_live -- --ignored --nocapture

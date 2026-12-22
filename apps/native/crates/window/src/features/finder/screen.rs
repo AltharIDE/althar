@@ -8,13 +8,14 @@ use gpui_kit::{App, Context, Entity, IntoElement, Render, Subscription, Task, Wi
 use jiff::Timestamp;
 
 use super::entries::Borrowed;
-use super::finder::{FinderModel, FinderOpen, Opens};
+use super::finder::{FinderFrom, FinderModel, FinderOpen, Opens};
 use super::view::{FinderIntent, FinderShown, On, finder};
+use crate::models::thread::project_of_thread;
 use crate::navigation::{At, Place};
 use crate::shared::composer::drafts::Drafts;
 use crate::state::Saved;
 use crate::views::live::{Live, scope};
-use crate::views::{Goes, Going};
+use crate::views::{Bar, Goes, Going};
 
 pub struct FinderOverlay {
     workspace: String,
@@ -36,11 +37,7 @@ impl FinderOverlay {
         let workspace = live.read(cx).workspace().clone();
         let (scope, telling) = scope(&workspace, cx);
         let open = FinderOpen {
-            project_id: at.project_id().map(str::to_owned),
-            thread: match &at.at {
-                At::Thread { thread_id } => Some(thread_id.clone()),
-                _ => None,
-            },
+            from: from(at, &live, cx),
             placing: false,
             remote: false,
             https_answers: false,
@@ -48,7 +45,7 @@ impl FinderOverlay {
             // The settings' sections and the window's keys, once Settings and the window's shortcuts are ported.
             borrowed: Borrowed::default(),
             now: Rc::new(|| Timestamp::now().as_millisecond() as f64),
-            drafts: Drafts::new(&saved, &scope),
+            drafts: Drafts::of(&saved, &scope),
         };
         FinderOverlay {
             workspace: workspace.id.clone(),
@@ -68,10 +65,10 @@ impl FinderOverlay {
         self.model.closed()
     }
 
-    /// Opens it again, or closes it where it is open: ⌘K pressed.
-    pub fn toggle(&mut self, cx: &mut Context<FinderOverlay>) {
+    /// Opens it again, over where the person is now (`at`), or closes it where it is open: ⌘K pressed.
+    pub fn toggle(&mut self, at: &Place, live: &Entity<Live>, cx: &mut Context<FinderOverlay>) {
         if self.model.closed() {
-            self.model.reopen();
+            self.model.reopen(from(at, live, cx));
         } else {
             self.model.close();
         }
@@ -92,7 +89,7 @@ impl FinderOverlay {
                 Opens::Settings { section } => Place::on(String::new(), At::Settings { section }),
                 // On this computer, wherever the finder is open.
                 Opens::NewProject { .. } => {
-                    self.goes.tell(Going::NewProject, cx);
+                    self.goes.tell(Going::Bar(Bar::NewProject), cx);
                     continue;
                 }
                 // A link, what is copied, a file in the editor, usage and dictation are the shell's and
@@ -147,4 +144,17 @@ impl Render for FinderOverlay {
             on,
         )
     }
+}
+
+/// Where the person is, as the box takes it: the project whose tab has the window, a task's its own, and the task.
+fn from(at: &Place, live: &Entity<Live>, cx: &App) -> FinderFrom {
+    let thread = match &at.at {
+        At::Thread { thread_id } => Some(thread_id.clone()),
+        _ => None,
+    };
+    let project_id = at.project_id().map(str::to_owned).or_else(|| {
+        let snapshot = live.read(cx).workspace().synced().snapshot();
+        project_of_thread(thread.as_deref()?, &snapshot)
+    });
+    FinderFrom { project_id, thread }
 }

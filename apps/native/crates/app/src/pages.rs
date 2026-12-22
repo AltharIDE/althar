@@ -7,6 +7,7 @@
 //! screenshot offscreen ([`shots`]), the ports no canvas may reach, and the pages of tasks settled. A page an agent
 //! opens shows beside its conversation whenever that conversation is on show.
 
+use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -17,20 +18,40 @@ use althar_shell::runtime::{Answer, Runtime, ToRuntime};
 use althar_shell::services::packaged;
 use althar_shell::windows::external::thread_link_address;
 use althar_web::beside::Beside;
+use althar_web::canvases::boards::{GroundDownload, GroundPart, GroundPin, boards_at};
+use althar_web::canvases::drawn::{Download, Saves};
+use althar_web::canvases::ground::{self, Laid};
+use althar_web::canvases::manifest::{artifact_path, file_in, manifest_at};
+use althar_web::canvases::shown::Canvases;
+use althar_web::canvases::tokens::canvas_tokens;
+use althar_web::canvases::views::CanvasTarget;
 use althar_web::cookies::owner_of_str;
 use althar_web::install::{CDN, Installer, State, this_pin, url_of};
 use althar_web::process::Launch;
 use althar_web::protocol::PageId;
 use althar_web::shots;
 use althar_web::web::Web;
-use althar_web_view::PagePane;
-use althar_window::features::browser::host::{PageHost, set_page_host};
+use althar_web_view::{CanvasPage, PagePane};
+use althar_window::features::browser::host::{
+    CanvasAt, CanvasHand, CanvasNews, CanvasPlace, CanvasPointed, HearsCanvas, PageHost,
+    set_page_host,
+};
 use althar_window::features::browser::opener::Links;
+use althar_window::features::canvases::model::{BoardPart, Pin};
 use althar_window::shared::cards::run_of::RunOpen;
+use althar_window::shared::composer::picked::{Picked, Rect};
+use althar_window::shared::items::images::{PictureType, ReadImage};
 use althar_window::views::{TaskScreen, WindowView};
-use gpui_kit::{App, AppContext, AsyncApp, Entity, Global, WeakEntity};
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
+use gpui_kit::{App, AppContext, AsyncApp, Entity, Global, PathPromptOptions, Task, WeakEntity};
+use sha2::{Digest as _, Sha256};
 
 use crate::control::PagesAsk;
+
+/// Althar's tokens, which a canvas may read at `/.althar/tokens.css`.
+const TOKENS: &str = include_str!("../../../../../packages/ui/src/styles/tokens.css");
+const NIGHT: &str = include_str!("../../../../../packages/ui/src/styles/dark.css");
 
 /// The app's web content, as the window reaches it.
 pub struct Pages {
@@ -49,6 +70,7 @@ struct Core {
     data: PathBuf,
     /// The agents' pages, where the in-page driver was found.
     beside: Option<Beside>,
+    canvases: Canvases,
     listening: Mutex<Vec<u16>>,
     /// Told as an agent's page opens or goes, for the window to show it.
     shown: Mutex<Option<async_channel::Sender<Shown>>>,
@@ -87,8 +109,14 @@ pub fn set_up(profile: &Path, cx: &mut App) {
                 }
             }));
         }
+        let canvases = Canvases::new(
+            web.clone(),
+            data.join("artifacts"),
+            canvas_tokens(TOKENS, NIGHT),
+        );
         Core {
             web,
+            canvases,
             data,
             beside,
             listening: Mutex::new(Vec::new()),
@@ -98,6 +126,13 @@ pub fn set_up(profile: &Path, cx: &mut App) {
     cx.set_global(Pages {
         web: core.web.clone(),
     });
+}
+
+/// Has pages reach runs on workers through this computer's runtime.
+pub fn reach_through(runtime: Arc<Runtime>) {
+    if let Some(beside) = CORE.get().and_then(|core| core.beside.as_ref()) {
+        beside.set_tunnels(crate::tunnels::tunnels(runtime));
+    }
 }
 
 /// What fetches CEF into `data`, where this platform has one.
@@ -404,6 +439,268 @@ impl PageHost for Opening {
     fn outside(&self, address: &str, cx: &mut App) {
         if let Some(address) = thread_link_address(address) {
             cx.open_url(&address);
+        }
+    }
+
+    fn canvas(&self, at: CanvasAt, hears: HearsCanvas, cx: &mut App) -> Option<CanvasPlace> {
+        let core = CORE.get()?;
+        if !core.web.has_cef() && this_pin().is_none() {
+            return None;
+        }
+        let laid = match &at.boards {
+            // A canvas of boards whose boards can't be read has nothing to lay out.
+            Some(chip) => Some(Laid {
+                script: ground_script()?,
+                boards: boards_at(&core.data.join("artifacts"), &at.manifest)?,
+                locale: althar_words::locale().tag().to_owned(),
+                chip: Some(ground::Chip {
+                    title: chip.title.clone(),
+                    comment: chip.comment,
+                }),
+            }),
+            None => None,
+        };
+        let target = CanvasTarget {
+            project_id: at.project_id,
+            canvas_id: at.canvas_id,
+            version: at.version,
+            manifest: at.manifest,
+            boards: laid.is_some(),
+        };
+        let canvases = core.canvases.clone();
+        canvases.set_listening(
+            core.listening
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner())
+                .clone(),
+        );
+        let ready = cx
+            .background_executor()
+            .spawn(async move { ensure_cef(core) });
+        // The page's own, for the board whose Download is pressed in it: known once it is made.
+        let drawn: Rc<RefCell<Option<WeakEntity<CanvasPage>>>> = Rc::default();
+        let (pressed, downloading) = (drawn.clone(), (canvases.clone(), target.clone()));
+        let page = cx.new(|cx| {
+            CanvasPage::new(
+                core.web.clone(),
+                canvases,
+                target,
+                laid,
+                ready,
+                Rc::new(move |news, cx| {
+                    if let ground::News::Download(board) = &news {
+                        let (canvases, target) = downloading.clone();
+                        if let Some(page) = pressed.borrow().clone() {
+                            download_board(page, canvases, target, *board, cx);
+                        }
+                    }
+                    if let Some(news) = said_of(news) {
+                        hears(news, cx);
+                    }
+                }),
+                cx,
+            )
+        });
+        *drawn.borrow_mut() = Some(page.downgrade());
+        Some(CanvasPlace {
+            view: page.clone().into(),
+            hand: Rc::new(Hand(page)),
+        })
+    }
+
+    fn canvas_file(&self, manifest: &str, path: &str, cx: &mut App) -> Task<Option<Vec<u8>>> {
+        let Some(core) = CORE.get() else {
+            return Task::ready(None);
+        };
+        let (store, manifest, path) = (
+            core.data.join("artifacts"),
+            manifest.to_owned(),
+            path.to_owned(),
+        );
+        cx.background_executor().spawn(async move {
+            let manifest = manifest_at(&store, &manifest)?;
+            std::fs::read(artifact_path(&store, &file_in(&manifest, &path)?.sha256)).ok()
+        })
+    }
+}
+
+/// The ground's script for a canvas of boards: the package's, else the desktop's build.
+fn ground_script() -> Option<String> {
+    std::fs::read_to_string(or_built("overlay/ground.js")).ok()
+}
+
+/// Downloads the board whose button was pressed: asks where to save it, draws it there, and tells its ground how that
+/// went, which its button says.
+fn download_board(
+    page: WeakEntity<CanvasPage>,
+    canvases: Canvases,
+    target: CanvasTarget,
+    board: GroundDownload,
+    cx: &mut App,
+) {
+    cx.spawn(async move |cx: &mut AsyncApp| {
+        let checking = (canvases.clone(), target.clone());
+        let checked = cx
+            .background_executor()
+            .spawn(async move { checking.0.board_download(&checking.1, &board) })
+            .await;
+        let done = match checked {
+            Ok(download) => save_download(canvases, download, cx).await.map(|_| ()),
+            Err(why) => Err(why),
+        };
+        let _ = page.update(cx, |page, _| {
+            if let Some(ground) = page.ground() {
+                let why = done.as_ref().err().map(String::as_str);
+                ground.downloaded(board.page, board.board, why);
+            }
+        });
+    })
+    .detach();
+}
+
+/// Asks the person where a download goes, and makes it there: what was saved, or nothing where they called it off.
+async fn save_download(
+    canvases: Canvases,
+    download: Download,
+    cx: &mut AsyncApp,
+) -> Result<Option<PathBuf>, String> {
+    let folder = althar_shell::system::open::downloads();
+    let chosen = match &download.saves {
+        Saves::File { name, extension } => {
+            let name = format!("{name}.{extension}");
+            let asked = cx.update(|cx| cx.prompt_for_new_path(&folder, Some(&name)));
+            asked.await.ok().and_then(Result::ok).flatten()
+        }
+        Saves::Folder => {
+            let asked = cx.update(|cx| {
+                cx.prompt_for_paths(PathPromptOptions {
+                    files: false,
+                    directories: true,
+                    multiple: false,
+                    prompt: None,
+                })
+            });
+            let folders = asked.await.ok().and_then(Result::ok).flatten();
+            folders.and_then(|folders| folders.into_iter().next())
+        }
+    };
+    let Some(at) = chosen else { return Ok(None) };
+    cx.background_executor()
+        .spawn(async move { canvases.save(&download, &at) })
+        .await
+        .map(Some)
+}
+
+/// What a canvas's view says, as the window hears it; a board's download is the app's own ([`download_board`]).
+fn said_of(news: ground::News) -> Option<CanvasNews> {
+    Some(match news {
+        ground::News::Drawn => CanvasNews::Drawn,
+        ground::News::Pin(n) => CanvasNews::Pin(n),
+        ground::News::Key(key) => CanvasNews::Key(key),
+        ground::News::Pointed(pointed) => CanvasNews::Pointed(Box::new(pointed_of(*pointed))),
+        ground::News::State(_) | ground::News::Download(_) => return None,
+    })
+}
+
+/// A part of a board pointed at, as the window has it.
+fn pointed_of(pointed: ground::Pointed) -> CanvasPointed {
+    let rect = |at: althar_web::picked::BoxRect| Rect {
+        x: at.x,
+        y: at.y,
+        width: at.width,
+        height: at.height,
+    };
+    let picked = pointed.picked;
+    CanvasPointed {
+        part: BoardPart {
+            page: pointed.page,
+            board: pointed.board,
+            selector: picked.selector.clone(),
+        },
+        at: rect(pointed.at),
+        crop: pointed.crop.as_deref().map(crop_of),
+        picked: Picked {
+            selector: picked.selector,
+            label: picked.label,
+            text: picked.text,
+            rect: rect(picked.rect),
+            font: picked.font,
+            colour: picked.colour,
+            background: picked.background,
+            page: (picked.page.width, picked.page.height),
+        },
+    }
+}
+
+/// A picture of what a comment is on, a PNG, as an image waiting to be sent.
+fn crop_of(png: &[u8]) -> ReadImage {
+    let data = STANDARD.encode(png);
+    // Its size is in its head, after the signature and the chunk's length and name.
+    let side = |at: usize| {
+        let bytes: Option<[u8; 4]> = png.get(at..at + 4).and_then(|side| side.try_into().ok());
+        bytes.map(|side| f64::from(u32::from_be_bytes(side)))
+    };
+    ReadImage {
+        name: "comment.png".into(),
+        media_type: PictureType::Png,
+        digest: Sha256::digest(png)
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect(),
+        bytes: png.len(),
+        width: side(16),
+        height: side(20),
+        src: format!("data:image/png;base64,{data}"),
+        data,
+    }
+}
+
+/// What the window does to a canvas drawn here.
+struct Hand(Entity<CanvasPage>);
+
+impl CanvasHand for Hand {
+    fn reload(&self, cx: &mut App) {
+        self.0.read(cx).reload();
+    }
+
+    fn pins(&self, pins: &[Pin], cx: &mut App) {
+        let Some(ground) = self.0.read(cx).ground() else {
+            return;
+        };
+        ground.pins(
+            (pins.iter())
+                .map(|pin| GroundPin {
+                    n: pin.n.into(),
+                    page: pin.part.page.clone(),
+                    board: pin.part.board.clone(),
+                    selector: pin.part.selector.clone(),
+                    answered: pin.answered,
+                    draft: pin.draft,
+                })
+                .collect(),
+        );
+    }
+
+    fn find(&self, part: &BoardPart, cx: &mut App) -> Task<Option<Box<CanvasPointed>>> {
+        let Some(ground) = self.0.read(cx).ground() else {
+            return Task::ready(None);
+        };
+        let part = GroundPart {
+            page: part.page.clone(),
+            board: part.board.clone(),
+            selector: part.selector.clone(),
+        };
+        let (tell, told) = async_channel::bounded(1);
+        ground.find(part, move |found| {
+            let _ = tell.send_blocking(found.map(|found| Box::new(pointed_of(found))));
+        });
+        cx.background_executor()
+            .spawn(async move { told.recv().await.ok().flatten() })
+    }
+
+    fn clear(&self, cx: &mut App) {
+        if let Some(ground) = self.0.read(cx).ground() {
+            ground.clear();
         }
     }
 }

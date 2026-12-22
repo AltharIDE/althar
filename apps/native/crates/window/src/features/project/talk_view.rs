@@ -1,6 +1,7 @@
 //! The coordinator's conversation as the project's screen shows it (the renderer's `ProjectView`'s talk column): its
 //! thread, drawn in part, with the plans it proposed as cards, over the composer that tells it something.
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -26,9 +27,10 @@ use gpui_kit::{
 };
 use jiff::Timestamp;
 
+use super::card_view::{CardAct, Cards, card, drafting};
 use super::clear_chat::{ClearKind, cleared_line_shown, command};
+use super::drafting_card::Placed;
 use super::talk::TalkModel;
-use crate::model::Task as Work;
 use crate::models::Earlier;
 use crate::navigation::{At, Place, place::ProjectSearch};
 use crate::shared::code::view::CodeBeside;
@@ -37,19 +39,21 @@ use crate::shared::composer::composer_commands::{
     ComposerCommand, commands_of, compact_command_of, interrupt_command_of, press_of,
 };
 use crate::shared::composer::kit;
-use crate::shared::conversation::Composing;
+use crate::shared::composer::plan_it::{AskSession, PlansAsked, plan_it};
 use crate::shared::conversation::composer::Sending;
+use crate::shared::conversation::{Composing, Hears};
 use crate::shared::models::view::model_choice;
 use crate::shared::thread::blocks::Block;
 use crate::shared::thread::kit as thread_kit;
 use crate::shared::thread::view::{
     Answering, Draws, PartReads, ThreadAct, earlier_turns, ending_of,
 };
+use crate::shared::ticks::Ticks;
 use crate::shared::words::{MINUTE, SECOND};
 use crate::state::Saved;
 use crate::styles;
-use crate::views::Goes;
 use crate::views::live::{Holds, Live, scope};
+use crate::views::{Goes, host};
 
 static STYLES: Module = styles::module("renderer/features/project/Project.module.css");
 
@@ -66,8 +70,14 @@ struct MadeOf {
 /// The coordinator's blocks, and what each is drawn with.
 struct Made {
     blocks: Vec<Block>,
+    cards: Rc<Cards>,
     draws: Rc<Draws>,
 }
+
+/// The person said something to the coordinator.
+pub struct Said;
+
+impl gpui_kit::EventEmitter<Said> for TalkScreen {}
 
 /// The coordinator's conversation: its thread over its composer.
 pub struct TalkScreen {
@@ -86,12 +96,14 @@ pub struct TalkScreen {
     parts: PartReads,
     code: CodeBeside,
     answers: BTreeMap<String, Answering>,
+    /// The drafts whose plan the person asked for.
+    asked: Rc<RefCell<PlansAsked>>,
+    saved: Saved,
     earlier: Earlier,
     at_top: bool,
-    moving: Rc<std::cell::Cell<bool>>,
+    ticks: Ticks,
     _observing: [Subscription; 2],
     _telling: Task<()>,
-    _ticking: Work,
 }
 
 impl TalkScreen {
@@ -105,23 +117,9 @@ impl TalkScreen {
         cx: &mut Context<TalkScreen>,
     ) -> TalkScreen {
         let workspace = live.read(cx).workspace().clone();
+        let kept = saved.clone();
         let (scope, telling) = scope(&workspace, cx);
-        let moving = Rc::new(std::cell::Cell::new(false));
-        let ticking = {
-            let (ticks, moves) = (scope.clone(), moving.clone());
-            scope.spawn(async move {
-                // Each second while something of it moves by itself, else each minute, for how long ago each was said.
-                let mut still = 0;
-                loop {
-                    ticks.sleep(SECOND as u64).await;
-                    still += SECOND;
-                    if moves.get() || still >= MINUTE {
-                        still = 0;
-                        ticks.changed();
-                    }
-                }
-            })
-        };
+        let ticks = Ticks::new(&scope);
         let composer = {
             let (at, project, thread) = (
                 workspace.clone(),
@@ -132,22 +130,25 @@ impl TalkScreen {
             let scope = scope.clone();
             cx.new(|cx| {
                 let (own, telling) = self::scope(&workspace, cx);
-                let composing = Composing::new(&saved, &own);
+                let composing = Composing::of(&saved, &own);
+                let model = Rc::new(TalkModel::new(
+                    at,
+                    &project,
+                    &thread,
+                    conversation,
+                    &composing,
+                    &scope,
+                ));
                 TalkComposer {
-                    model: Rc::new(TalkModel::new(
-                        at,
-                        &project,
-                        &thread,
-                        conversation,
-                        &composing,
-                        &scope,
-                    )),
+                    _hears: composing.hear(model.draft(), &own),
+                    model,
                     saved: saved.clone(),
                     asking: None,
                     sent: Rc::new(move |cx: &mut App| {
                         let _ = me.update(cx, |this: &mut TalkScreen, cx| {
                             this.blocks.to_bottom();
                             this.refresh(cx);
+                            cx.emit(Said);
                             cx.notify();
                         });
                     }),
@@ -189,12 +190,13 @@ impl TalkScreen {
             made_of: None,
             heard: 0,
             answers: BTreeMap::new(),
+            asked: Rc::default(),
+            saved: kept,
             earlier: Earlier::default(),
             at_top: false,
-            moving,
+            ticks,
             _observing: observing,
             _telling: telling,
-            _ticking: ticking,
         };
         screen.refresh(cx);
         screen
@@ -202,6 +204,11 @@ impl TalkScreen {
 
     pub fn model(&self) -> &Rc<TalkModel> {
         &self.model
+    }
+
+    /// Its composer, which shows under the board where the conversation is hidden.
+    pub fn composer(&self) -> &Entity<TalkComposer> {
+        &self.composer
     }
 
     fn key(&self) -> CollectionKey {
@@ -215,10 +222,16 @@ impl TalkScreen {
         }
         self.shown = shown;
         self.model.set_shown(shown);
+        self.ticks.shown(shown, false);
         self.holds
             .set(if shown { vec![self.key()] } else { Vec::new() });
         self.refresh(cx);
         cx.notify();
+    }
+
+    /// Whether its conversation is read, so what is said goes after what it holds.
+    pub fn read_whole(&self) -> bool {
+        self.model.head().is_some() && self.thread.as_ref().is_some_and(|thread| thread.held.read)
     }
 
     /// Puts the person in its composer.
@@ -347,9 +360,7 @@ impl TalkScreen {
                 .detach();
             }
             ThreadAct::StopRun(id) => model.conversation().stop_launch(&id),
-            ThreadAct::RunAgain(runnable) => {
-                model.run_project(&self.project_id, runnable.as_deref())
-            }
+            ThreadAct::RunAgain(runnable) => model.run_project(runnable.as_deref()),
             ThreadAct::OpenUrl(url) => cx.open_url(&url),
             // A task's own: none of these is in the coordinator's thread.
             ThreadAct::TrustBot(_)
@@ -362,14 +373,77 @@ impl TalkScreen {
         cx.notify();
     }
 
+    /// What the cards of the coordinator's tasks are drawn from.
+    fn cards(&self, placed: &Rc<Placed>, cx: &mut Context<TalkScreen>) -> Rc<Cards> {
+        let me = cx.entity().downgrade();
+        Rc::new(Cards {
+            drafting: self.model.drafting().clone(),
+            placed: placed.clone(),
+            project: self
+                .model
+                .head()
+                .map(|head| head.project.name.clone())
+                .unwrap_or_default(),
+            names: Rc::new(self.model.names()),
+            agents: Rc::new(self.model.agents().unwrap_or_default()),
+            models: self.model.models(),
+            saved: self.saved.clone(),
+            plans: self.model.plans().clone(),
+            asked: {
+                let session = self.model.head().and_then(|head| {
+                    head.session.as_ref().map(|session| AskSession {
+                        turn_running: session.turn_running,
+                        turn_ended_at: session.turn_ended_at.clone(),
+                    })
+                });
+                let (asked, items) = (self.asked.clone(), self.model.items());
+                asked.borrow_mut().see(&items, session.as_ref());
+                Rc::new(move |task| asked.borrow().asked(&items, session.as_ref(), task))
+            },
+            now: Timestamp::now(),
+            on: Rc::new(move |act, _, cx| {
+                let _ = me.update(cx, |this, cx| this.on_card(act, cx));
+            }),
+        })
+    }
+
+    fn on_card(&mut self, act: CardAct, cx: &mut Context<TalkScreen>) {
+        match act {
+            CardAct::Open(thread) => self.goes.go(
+                Place::thread(thread).in_workspace(self.model.workspace().id.clone()),
+                cx,
+            ),
+            // The coordinator is asked for it in the person's words, which show in the thread at once.
+            CardAct::PlanDraft { task, title, slug } => {
+                let now = Timestamp::now().as_millisecond() as f64;
+                self.asked
+                    .borrow_mut()
+                    .ask(&self.model.items(), &task, &title, &slug, now);
+                let sending = self
+                    .model
+                    .say(&plan_it(&title, &slug), false, &Default::default());
+                let asked = self.asked.clone();
+                cx.spawn(async move |this, cx| {
+                    if !sending.await {
+                        asked.borrow_mut().unask(&task);
+                        let _ = this.update(cx, |_, cx| cx.notify());
+                    }
+                })
+                .detach();
+            }
+        }
+        cx.notify();
+    }
+
     /// Its blocks as of now: the ones it has, where nothing they are made of moved.
     fn made(
         &mut self,
         head: &Rc<CoordinatorSnapshot>,
-        items: &Rc<Vec<ThreadItem>>,
+        placed: &Rc<Placed>,
         now: Timestamp,
         cx: &mut Context<TalkScreen>,
     ) -> Rc<Made> {
+        let items = &placed.items;
         let pace = if self.model.moves(head) {
             SECOND
         } else {
@@ -393,6 +467,7 @@ impl TalkScreen {
             .as_ref()
             .is_some_and(|session| session.turn_running);
         let blocks = self.model.blocks(head, items, now);
+        let cards = self.cards(placed, cx);
         let made = Rc::new(Made {
             draws: Rc::new(Draws {
                 thread_id: self.model.thread_id().to_owned(),
@@ -401,7 +476,11 @@ impl TalkScreen {
                 session: head.session.clone(),
                 names: Rc::new(self.model.names()),
                 signed: Some(words().app.conversation.signed.coordinator.into()),
-                card: None,
+                card: Some({
+                    let cards = cards.clone();
+                    Rc::new(move |id, task, _, _| Some(card(id, task, &cards)))
+                }),
+                cards: self.model.cards().clone(),
                 retryable: head.retryable == Some(true),
                 ways_out: !busy,
                 undoable: HashSet::new(),
@@ -417,6 +496,7 @@ impl TalkScreen {
                     let _ = me.update(cx, |this, cx| this.act(act, cx));
                 }),
             }),
+            cards,
             blocks,
         });
         let mut keys = vec![KitBlock {
@@ -458,9 +538,10 @@ impl Render for TalkScreen {
             }
             .into_any_element();
         };
-        self.moving.set(self.shown && self.model.moves(&head));
-        let items = self.model.items();
-        let made = self.made(&head, &items, Timestamp::now(), cx);
+        self.ticks.shown(self.shown, self.model.moves(&head));
+        // With a stand-in for each draft that is a task, its card not read yet, where it will be.
+        let placed = self.model.drafting().placed(&self.model.items());
+        let made = self.made(&head, &placed, Timestamp::now(), cx);
         let count = made.blocks.len();
         let earlier = (
             self.earlier.reading(),
@@ -489,7 +570,15 @@ impl Render for TalkScreen {
                 Some(block) => drawn
                     .draws
                     .block(block, Some(at - 1) == last, false, window, cx),
-                None => vec![Held::El(clear())],
+                None => {
+                    let mut closing: Vec<Held> = placed
+                        .shown
+                        .iter()
+                        .map(|draft| drafting(draft, &drawn.cards))
+                        .collect();
+                    closing.push(Held::El(clear()));
+                    closing
+                }
             }
         })
         .ending(move |at| {
@@ -533,6 +622,7 @@ pub struct TalkComposer {
     asking: Option<ClearKind>,
     sent: Rc<dyn Fn(&mut App)>,
     _telling: Task<()>,
+    _hears: Hears,
 }
 
 impl TalkComposer {
@@ -582,6 +672,7 @@ impl TalkComposer {
             now,
             Sending {
                 receiver: self.receiver(&head),
+                after: self.model.last_sequence(),
                 deliver: Box::new(move |words, now, outgoing| model.say(&words, now, &outgoing)),
                 taken: None,
                 lines_kept: None,
@@ -785,12 +876,21 @@ impl Render for TalkComposer {
             on_unqueue: Some(with(Rc::new(|model, id| {
                 model.conversation().take_back(id, || {});
             }))),
+            on_add_files: Some({
+                let (adds, receiver) = (model.clone(), receiver.clone());
+                Rc::new(move |files, _, _: &mut Window, cx: &mut App| {
+                    adds.images().add(kit::added(files), &receiver, &host(cx));
+                })
+            }),
             on_remove_image: Some(with(Rc::new(|model, id| model.images().remove_image(id)))),
             on_remove_file: Some(with(Rc::new(|model, id| model.images().remove_file(id)))),
             ..ComposerHandlers::default()
         };
+        let asks = model.clone();
         let mut composer = Composer::new("coordinator-composer", props)
+            .takes_focus(move || asks.composing().drafts.take_focus(asks.draft()))
             .handlers(handlers)
+            .history(kit::history(&drafts.history(&draft)))
             .commands(
                 self.commands(&head, &me, cx)
                     .iter()

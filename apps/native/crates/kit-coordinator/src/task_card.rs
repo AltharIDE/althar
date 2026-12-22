@@ -75,7 +75,6 @@ pub struct TaskCardWords {
     pub status: std::collections::BTreeMap<String, SharedString>,
 }
 
-type OnJump = Rc<dyn Fn(&mut Window, &mut App)>;
 type OnOpen = Rc<dyn Fn(&str, &mut Window, &mut App)>;
 
 /// The card.
@@ -301,6 +300,17 @@ pub struct TaskMarkProps {
     #[serde(default)]
     pub last: bool,
 }
+
+impl TaskCardWords {
+    /// The status in another word than the kit's: Ready, where the board says it so.
+    pub fn status(status: TaskStatus, word: impl Into<SharedString>) -> TaskCardWords {
+        TaskCardWords {
+            status: [(status_class(status).to_owned(), word.into())].into(),
+        }
+    }
+}
+
+type OnJump = Rc<dyn Fn(&mut Window, &mut App)>;
 
 /// The line that marks where a task changed.
 #[derive(IntoElement)]

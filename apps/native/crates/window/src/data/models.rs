@@ -159,7 +159,29 @@ fn key_of(agent_id: &str, model: &str, kind: &str) -> String {
     serde_json::json!([agent_id, model, kind]).to_string()
 }
 
+thread_local! {
+    /// The one [`Models`] of each workspace open (the renderer's `stores`, by client).
+    static SHARED: RefCell<Vec<(std::rc::Weak<Workspace>, Models)>> = const { RefCell::new(Vec::new()) };
+}
+
 impl Models {
+    /// A workspace's models, the same for everything in the window that reads them.
+    pub fn of(workspace: &Rc<Workspace>) -> Models {
+        SHARED.with(|shared| {
+            let mut shared = shared.borrow_mut();
+            shared.retain(|(of, _)| of.strong_count() > 0);
+            if let Some((_, models)) = shared
+                .iter()
+                .find(|(of, _)| of.upgrade().is_some_and(|of| Rc::ptr_eq(&of, workspace)))
+            {
+                return models.clone();
+            }
+            let models = Models::new(workspace);
+            shared.push((Rc::downgrade(workspace), models.clone()));
+            models
+        })
+    }
+
     pub fn new(workspace: &Workspace) -> Models {
         Models {
             store: Rc::new(RefCell::new(Store {

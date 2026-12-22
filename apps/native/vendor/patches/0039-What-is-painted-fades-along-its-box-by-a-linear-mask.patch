@@ -1,0 +1,268 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 22 Dec 2026 02:00:18 +0000
+Subject: [PATCH 39/40] What is painted fades along its box by a linear mask
+
+---
+ gpui/src/scene.rs  | 165 ++++++++++++++++++++++++++++++++++++++++++++-
+ gpui/src/window.rs |  28 ++++++++
+ 2 files changed, 192 insertions(+), 1 deletion(-)
+
+diff --git a/gpui/src/scene.rs b/gpui/src/scene.rs
+index 6733033..2dba170 100644
+--- a/gpui/src/scene.rs
++++ b/gpui/src/scene.rs
+@@ -68,6 +68,68 @@ pub struct Scene {
+     /// Quarter turns about a point, in device pixels, that each primitive inserted now is
+     /// drawn through ([`crate::Window::with_paint_turn`]).
+     pub(crate) turn: Option<TransformationMatrix>,
++    /// What each primitive inserted now fades through ([`crate::Window::with_paint_fade`]), the outermost first.
++    pub(crate) fades: Vec<Fade>,
++}
++
++/// How opaque what is painted is along one axis of the window, in device pixels: a linear mask.
++#[derive(Clone, Debug)]
++pub(crate) struct Fade {
++    /// Down the window, else across it.
++    pub(crate) down: bool,
++    /// Where each stop is, in order, and how opaque what is painted there is, from 0 to 1.
++    pub(crate) stops: SmallVec<[(f32, f32); 4]>,
++}
++
++impl Fade {
++    /// How far opacity runs in one strip before the next starts: too little to see a step in.
++    const STEP: f32 = 1. / 64.;
++
++    fn at(&self, place: f32) -> f32 {
++        let next = self.stops.partition_point(|(at, _)| *at <= place);
++        match (next.checked_sub(1).map(|at| self.stops[at]), self.stops.get(next)) {
++            (Some((from, one)), Some((to, two))) => one + (two - one) * (place - from) / (to - from),
++            (Some((_, last)), None) => last,
++            (None, Some((_, first))) => *first,
++            (None, None) => 1.,
++        }
++    }
++
++    /// `bounds` cut in strips a whole number of device pixels wide, each with the opacity at its middle. A strip none
++    /// of which shows is left out.
++    fn strips(&self, bounds: Bounds<ScaledPixels>) -> Vec<(Bounds<ScaledPixels>, f32)> {
++        let (start, end) = match self.down {
++            true => (bounds.top().0, bounds.bottom().0),
++            false => (bounds.left().0, bounds.right().0),
++        };
++        let mut strips = Vec::new();
++        let mut from = start;
++        while from < end {
++            // `to` is a pixel's edge until the end, so its middle is half a pixel on.
++            let first = self.at(from.floor() + 0.5);
++            let mut to = (from.floor() + 1.).min(end);
++            while to < end && (self.at(to + 0.5) - first).abs() < Self::STEP {
++                to = (to + 1.).min(end);
++            }
++            let opacity = self.at((from + to) / 2.);
++            if opacity > 0. {
++                let mut strip = bounds;
++                match self.down {
++                    true => {
++                        strip.origin.y = ScaledPixels(from);
++                        strip.size.height = ScaledPixels(to - from);
++                    }
++                    false => {
++                        strip.origin.x = ScaledPixels(from);
++                        strip.size.width = ScaledPixels(to - from);
++                    }
++                }
++                strips.push((strip, opacity));
++            }
++            from = to;
++        }
++        strips
++    }
+ }
+ 
+ #[expect(missing_docs)]
+@@ -88,6 +150,7 @@ impl Scene {
+         self.native_views.clear();
+         self.animations.clear();
+         self.turn = None;
++        self.fades.clear();
+     }
+ 
+     /// Inserts a sprite that [`Self::advance_animations`] keeps moving. The
+@@ -231,6 +294,28 @@ impl Scene {
+             Some(turn) => primitive.turned(turn),
+             None => primitive,
+         };
++        if self.fades.is_empty() {
++            return self.insert_drawn(primitive);
++        }
++        // Each strip of it as opaque as it is there: the same primitive, cut to the strip.
++        let mut strips = vec![(primitive.clipped_bounds(), 1.)];
++        for fade in &self.fades {
++            strips = strips
++                .into_iter()
++                .flat_map(|(bounds, around)| {
++                    let inside = fade.strips(bounds).into_iter();
++                    inside.map(move |(bounds, opacity)| (bounds, opacity * around))
++                })
++                .collect();
++        }
++        let mut kept = false;
++        for (bounds, opacity) in strips {
++            kept |= self.insert_drawn(primitive.clone().faded(bounds, opacity));
++        }
++        kept
++    }
++
++    fn insert_drawn(&mut self, primitive: Primitive) -> bool {
+         let clipped_bounds = primitive.clipped_bounds();
+         if clipped_bounds.is_empty() {
+             return false;
+@@ -292,10 +377,12 @@ impl Scene {
+     }
+ 
+     pub fn replay(&mut self, range: Range<usize>, prev_scene: &Scene) {
+-        // What is replayed was kept as it was drawn: already turned, where it was.
++        // What is replayed was kept as it was drawn: already turned and faded, where it was.
+         let turn = self.turn.take();
++        let fades = std::mem::take(&mut self.fades);
+         self.replay_operations(range, prev_scene);
+         self.turn = turn;
++        self.fades = fades;
+     }
+ 
+     fn replay_operations(&mut self, range: Range<usize>, prev_scene: &Scene) {
+@@ -640,6 +727,45 @@ impl Primitive {
+         }
+     }
+ 
++    /// The primitive cut to `bounds`, `opacity` as opaque. A surface and a native view are cut alone.
++    fn faded(mut self, bounds: Bounds<ScaledPixels>, opacity: f32) -> Primitive {
++        let mask = ContentMask { bounds };
++        match &mut self {
++            Primitive::Shadow(shadow) => {
++                shadow.content_mask = mask;
++                shadow.color = shadow.color.opacity(opacity);
++            }
++            Primitive::Quad(quad) => {
++                quad.content_mask = mask;
++                quad.background = quad.background.opacity(opacity);
++                quad.border_color = quad.border_color.opacity(opacity);
++            }
++            Primitive::Path(path) => {
++                path.paint.content_mask = mask;
++                path.paint.color = path.paint.color.opacity(opacity);
++            }
++            Primitive::Underline(underline) => {
++                underline.content_mask = mask;
++                underline.color = underline.color.opacity(opacity);
++            }
++            Primitive::MonochromeSprite(sprite) => {
++                sprite.content_mask = mask;
++                sprite.color = sprite.color.opacity(opacity);
++            }
++            Primitive::SubpixelSprite(sprite) => {
++                sprite.content_mask = mask;
++                sprite.color = sprite.color.opacity(opacity);
++            }
++            Primitive::PolychromeSprite(sprite) => {
++                sprite.content_mask = mask;
++                sprite.opacity *= opacity;
++            }
++            Primitive::Surface(surface) => surface.content_mask = mask,
++            Primitive::NativeView(native_view) => native_view.content_mask = mask,
++        }
++        self
++    }
++
+     pub fn content_mask(&self) -> &ContentMask<ScaledPixels> {
+         match self {
+             Primitive::Shadow(shadow) => &shadow.content_mask,
+@@ -1587,4 +1713,41 @@ mod tests {
+         scene.pop_layer();
+         assert_eq!(batch_labels(&mut scene), ["underlines (1)", "quads (1)"]);
+     }
++
++    #[test]
++    fn what_is_painted_fades_in_strips() {
++        let mut scene = Scene::default();
++        // Nothing at its left edge, all of it from 4 on: `linear-gradient(to right, transparent, #000 4px)`.
++        scene.fades.push(Fade {
++            down: false,
++            stops: smallvec::smallvec![(0., 0.), (4., 1.)],
++        });
++        scene.insert_primitive(Quad {
++            background: crate::black().into(),
++            ..quad(0.)
++        });
++        let strips: Vec<_> = scene
++            .quads
++            .iter()
++            .map(|quad| {
++                let mask = quad.content_mask.bounds;
++                (
++                    mask.left().0,
++                    mask.right().0,
++                    quad.background.as_solid().unwrap().a,
++                )
++            })
++            .collect();
++        assert_eq!(
++            strips,
++            [
++                (0., 1., 0.125),
++                (1., 2., 0.375),
++                (2., 3., 0.625),
++                (3., 4., 0.875),
++                (4., 10., 1.)
++            ]
++        );
++        assert!(scene.quads.iter().all(|quad| quad.bounds == square(0.)));
++    }
+ }
+diff --git a/gpui/src/window.rs b/gpui/src/window.rs
+index 33674df..2548ddf 100644
+--- a/gpui/src/window.rs
++++ b/gpui/src/window.rs
+@@ -7,6 +7,7 @@ use crate::profiler;
+ use crate::subscription::SingleSubscriberSet;
+ use crate::taffy::TaffyLayoutEngine;
+ use crate::{
++    scene::Fade,
+     Action, AnyDrag, AnyElement, AnyImageCache, AnyTooltip, AnyView, App, AppContext, Arena, Asset,
+     AsyncWindowContext, AtlasKey, AtlasTextureId, AtlasTile, AvailableSpace, Background,
+     BorderStyle, Bounds, BoxShadow, Capslock, Context, Corners, CursorHideMode, CursorStyle,
+@@ -5337,6 +5338,33 @@ impl Window {
+         result
+     }
+ 
++    /// Fades what `f` paints along `bounds` (in the current element space), down it or across it, as CSS's
++    /// `mask-image: linear-gradient()` does: `stops` are shares of that side, in order, each with how opaque what is
++    /// painted there is. Each thing painted fades on its own, so where two overlap in a part half faded, the lower
++    /// shows through the upper. A sprite [`Self::paint_svg`]'s animations move isn't faded as it moves.
++    pub fn with_paint_fade<R>(
++        &mut self,
++        bounds: Bounds<Pixels>,
++        down: bool,
++        stops: impl IntoIterator<Item = (f32, f32)>,
++        f: impl FnOnce(&mut Self) -> R,
++    ) -> R {
++        self.invalidator.debug_assert_paint();
++        let drawn = self.paint_scale.map_bounds(bounds).scale(self.scale_factor());
++        let (start, length) = match down {
++            true => (drawn.origin.y.0, drawn.size.height.0),
++            false => (drawn.origin.x.0, drawn.size.width.0),
++        };
++        let stops = stops
++            .into_iter()
++            .map(|(share, opacity)| (start + length * share, opacity))
++            .collect();
++        self.next_frame.scene.fades.push(Fade { down, stops });
++        let result = f(self);
++        self.next_frame.scene.fades.pop();
++        result
++    }
++
+     /// Rotates the glyphs and SVGs `f` paints by `angle`, clockwise about `pivot` (in the current element space), as
+     /// CSS's `transform: rotate()` does by any angle: an icon as it turns. A box has no such turn, nor an image or a
+     /// path: turned by quarters ([`Self::with_paint_turn`]), they are drawn at the nearest.

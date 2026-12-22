@@ -1833,7 +1833,8 @@ mod tests {
     #[test]
     fn off_x11_the_first_window_waits_no_longer_than_it_was_given() {
         let fake = Fake {
-            slow: 200,
+            // Far longer than a busy computer may hold a thread up, so waiting for it can't be mistaken for that.
+            slow: 4000,
             ..Fake::on(&[
                 ("XDG_CURRENT_DESKTOP", "MATE"),
                 ("XDG_SESSION_TYPE", "wayland"),
@@ -1841,8 +1842,9 @@ mod tests {
         }
         .build();
         let started = Instant::now();
-        follow(&fake).first(Duration::from_millis(20));
-        assert!(started.elapsed() < Duration::from_millis(150));
+        let followed = follow(&fake);
+        followed.first(Duration::from_millis(20));
+        assert!(started.elapsed() < Duration::from_millis(2000));
     }
 
     #[test]

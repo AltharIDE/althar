@@ -1,0 +1,97 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 22 Dec 2026 01:14:55 +0000
+Subject: [PATCH 38/40] Glyphs and SVGs rotated by any angle at paint time
+
+---
+ gpui/src/window.rs | 35 +++++++++++++++++++++++++++++++----
+ 1 file changed, 31 insertions(+), 4 deletions(-)
+
+diff --git a/gpui/src/window.rs b/gpui/src/window.rs
+index 9bb604e..33674df 100644
+--- a/gpui/src/window.rs
++++ b/gpui/src/window.rs
+@@ -17,7 +17,7 @@ use crate::{
+     LineLayoutIndex, Modifiers, ModifiersChangedEvent, MonochromeSprite, MouseButton, MouseEvent,
+     MouseMoveEvent, MouseUpEvent, PaintedPath, Path, PathHash, Pixels, PlatformAtlas,
+     PlatformDisplay, PlatformInput, PlatformInputHandler, PlatformWindow, Point, PolychromeSprite,
+-    Priority, PromptButton, PromptLevel, Quad, Render, RenderGlyphParams, RenderImage,
++    Priority, PromptButton, PromptLevel, Quad, Radians, Render, RenderGlyphParams, RenderImage,
+     RenderImageParams, RenderSvgParams, Replay, ResizeEdge, SMOOTH_SVG_SCALE_FACTOR,
+     SUBPIXEL_VARIANTS_X, SUBPIXEL_VARIANTS_Y, ScaledPixels, Scene, Shadow, SharedString, Size,
+     SpriteAnimation, SpriteAnimationId, StrikethroughStyle, Style, SubpixelSprite, Subscription,
+@@ -1555,6 +1555,8 @@ pub struct Window {
+     pub(crate) element_offset_stack: Vec<Point<Pixels>>,
+     pub(crate) element_opacity: f32,
+     pub(crate) paint_scale: PaintScale,
++    /// How the glyphs and SVGs painted now are rotated ([`Self::with_paint_rotation`]).
++    sprite_rotation: TransformationMatrix,
+     /// The first baseline the leaf being measured reported ([`Window::report_first_baseline`]),
+     /// until layout takes it.
+     pub(crate) reported_first_baseline: Option<Pixels>,
+@@ -2944,6 +2946,7 @@ impl Window {
+             content_mask_stack: Vec::new(),
+             element_opacity: 1.0,
+             paint_scale: PaintScale::default(),
++            sprite_rotation: TransformationMatrix::unit(),
+             reported_first_baseline: None,
+             #[cfg(any(test, feature = "test-support"))]
+             painted_text: None,
+@@ -5334,6 +5337,30 @@ impl Window {
+         result
+     }
+ 
++    /// Rotates the glyphs and SVGs `f` paints by `angle`, clockwise about `pivot` (in the current element space), as
++    /// CSS's `transform: rotate()` does by any angle: an icon as it turns. A box has no such turn, nor an image or a
++    /// path: turned by quarters ([`Self::with_paint_turn`]), they are drawn at the nearest.
++    ///
++    /// Call it around an element's paint alone: hitboxes aren't rotated.
++    pub fn with_paint_rotation<R>(
++        &mut self,
++        angle: Radians,
++        pivot: Point<Pixels>,
++        f: impl FnOnce(&mut Self) -> R,
++    ) -> R {
++        self.invalidator.debug_assert_paint();
++        let pivot = self.paint_scale.map_point(pivot).scale(self.scale_factor());
++        let about = TransformationMatrix::unit()
++            .translate(pivot)
++            .rotate(angle)
++            .translate(point(-pivot.x, -pivot.y));
++        let outer = self.sprite_rotation;
++        self.sprite_rotation = outer.compose(about);
++        let result = f(self);
++        self.sprite_rotation = outer;
++        result
++    }
++
+     /// Bounds as they're drawn, in device pixels: snapped to them as Chromium snaps a box it
+     /// paints ([`Self::snap_bounds`]), unless they're scaled, when they're drawn where the
+     /// scale puts them, edges antialiased, as Chromium draws a transformed layer.
+@@ -6196,7 +6223,7 @@ impl Window {
+                     content_mask,
+                     color: color.opacity(element_opacity),
+                     tile,
+-                    transformation: TransformationMatrix::unit(),
++                    transformation: self.sprite_rotation,
+                 });
+             } else {
+                 self.next_frame.scene.insert_primitive(MonochromeSprite {
+@@ -6206,7 +6233,7 @@ impl Window {
+                     content_mask,
+                     color: color.opacity(element_opacity),
+                     tile,
+-                    transformation: TransformationMatrix::unit(),
++                    transformation: self.sprite_rotation,
+                 });
+             }
+         }
+@@ -6365,7 +6392,7 @@ impl Window {
+             content_mask,
+             color: color.opacity(element_opacity),
+             tile,
+-            transformation,
++            transformation: self.sprite_rotation.compose(transformation),
+         };
+         match animation {
+             Some(animation) => self

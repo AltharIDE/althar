@@ -310,7 +310,7 @@ mod tests {
         fn new() -> Home {
             let path = std::env::temp_dir().join(format!("althar-found-{}", uuid::Uuid::new_v4()));
             fs::create_dir_all(&path).unwrap();
-            Home(fs::canonicalize(path).unwrap())
+            Home(real_path(&path).unwrap())
         }
 
         fn repository(&self, at: &str, branch: &str) -> PathBuf {

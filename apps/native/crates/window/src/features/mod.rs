@@ -6,6 +6,7 @@
 pub mod accounts;
 pub mod board;
 pub mod browser;
+pub mod canvases;
 pub mod connections;
 pub mod edge;
 pub mod elsewhere;

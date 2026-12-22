@@ -268,3 +268,23 @@ fn a_drafts_composer_takes_the_focus_once_asked_with_its_caret_where_it_is_asked
     drafts.focus_draft(&key, None);
     assert_eq!(drafts.take_focus(&key), Some(None));
 }
+
+#[test]
+fn one_store_serves_every_screen_and_outlives_the_one_that_wrote() {
+    let runtime = TestRuntime::new();
+    let saved = Saved::in_memory();
+    let (scope, _) = Scope::counted(runtime.runtime());
+    let key = draft_key::coordinator("p1");
+    let open = Drafts::of(&saved, &scope);
+    let heard = Rc::new(Cell::new(0));
+    let hears = heard.clone();
+    let _listening = open.subscribe(&key, move || hears.set(hears.get() + 1));
+    // A link's words, or a message refused after its screen went: written through another hold on it, let go at once.
+    Drafts::of(&saved, &scope).set_text(&key, |_| "Look at this".into());
+    assert_eq!(heard.get(), 1);
+    assert_eq!(open.text(&key), "Look at this");
+    // What is left to write is written as the app quits.
+    assert_eq!(kept(&saved).get(&key), None);
+    Drafts::of(&saved, &scope).write();
+    assert_eq!(kept(&saved)[&key], "Look at this");
+}

@@ -306,14 +306,14 @@ export const launchNative = async (home: string, env: Record<string, string>, op
     // As the keyboard gives it: a click would press it, and put a field's caret where it landed.
     const focus = async () => {
       if (await unsaid()) return click()
+      // A menu's items are one Tab stop: the arrows move among them, and Tab would leave the menu.
       const { found } = await one(steps, true)
-      // A menu's items take the arrows, not Tab, which leaves the menu.
-      const step = 'element' in found && /^menuitem/i.test(found.element.role ?? '') ? 'down' : 'tab'
+      const key = 'element' in found && /menu.?item/i.test(found.element.role ?? '') ? 'down' : 'tab'
       for (let stop = 0; stop < STOPS; stop++) {
         if (await has()) return
-        await hooks.ask(`key ${step}`)
+        await hooks.ask(`key ${key}`)
       }
-      throw new Error(`Tab doesn’t reach ${what()} in ${STOPS} stops; ${shows(await tree())}`)
+      throw new Error(`${key === 'tab' ? 'Tab' : 'Down'} doesn’t reach ${what()} in ${STOPS} stops; ${shows(await tree())}`)
     }
     const wait = (options?: { readonly timeout?: number }) => ({ timeout: budget.medium, ...options, message: what() })
     const said = (wanted: string | RegExp, read: () => Promise<string>, not: boolean, options?: Wait) => {

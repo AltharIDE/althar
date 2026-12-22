@@ -1566,9 +1566,11 @@ impl Runnables {
 }
 
 impl RenderOnce for Runnables {
-    fn render(mut self, _: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let t: RunnablesText = words().kit.setup.runnables;
         let id = self.id;
+        // Focus goes to Done as it opens, not to a grip, whose tooltip would open over the list.
+        let done_focus = althar_kit::control::focus_handle(&sub(&id, "done"), window, cx);
         let on_close = self.on_close;
         let close = move |window: &mut Window, cx: &mut App| {
             if let Some(on) = &on_close {
@@ -1587,6 +1589,7 @@ impl RenderOnce for Runnables {
             });
         let done = Button::new(sub(&id, "done"), t.done)
             .variant(ButtonVariant::Ink)
+            .track_focus(&done_focus)
             .on_click({
                 let close = close.clone();
                 move |_, window, cx| close(window, cx)
@@ -1599,6 +1602,7 @@ impl RenderOnce for Runnables {
         Dialog::new(id.clone(), t.title(&self.project), close)
             .description(t.description)
             .width(640.)
+            .auto_focus(&done_focus)
             .actions([add.into_any_element(), done.into_any_element()])
             .child(list)
     }
