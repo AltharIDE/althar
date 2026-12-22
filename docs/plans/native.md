@@ -566,3 +566,26 @@ component sets, and inheritance. Components keep calling `el(&STYLES,
 "class")`, and the runtime engine stays as the reference: a test holds the
 generated styles to it on every story. Measure the engine's cost first, to
 know what it buys.
+
+Noted for when it is taken up (22 December), on whether the kit should keep
+CSS or move to GPUI's own styles in Rust, given that agents write much of it:
+
+- GPUI's styling reads much like Tailwind, chained in Rust. For ordinary
+  layout agents do fine with it, and the compiler catches an invented name,
+  where CSS fails silently.
+- The kit's CSS isn't quite CSS: the engine supports a subset, with gaps such
+  as blur, so an agent can write valid CSS that does nothing in the app. Some
+  of the fluency agents have in CSS misleads them here.
+- Examples close much of the gap: with a few hundred components in the
+  repository, agents copy the patterns around them. Custom drawing, text and
+  animation need knowledge of GPUI either way.
+- What styles are written in and what runs in the app are separate choices.
+  Resolved when the app is built, styles stay CSS for agents and designers
+  while much of the work leaves the running app, and the generator can refuse
+  CSS the engine doesn't support, with a clear error, which ends the silent
+  failures.
+
+So the lean is towards the build-time generator over rewriting the kit in
+Rust styles. A cheap test would settle much of it first: agents build the same
+few components both ways, compared by the time taken, the mistakes made and
+how closely each matches the design.
