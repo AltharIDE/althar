@@ -78,6 +78,9 @@ pub(crate) fn after(by: Duration, cx: &mut VisualTestContext) {
 pub(crate) fn click(at: Point<Pixels>, cx: &mut VisualTestContext) {
     cx.simulate_click(at, Modifiers::none());
     frame(cx);
+    // What the press showed for the first time may ask for a frame of its own as it is made (a control's tooltip starts
+    // following its button), drawn before the record begins again: read the one after, with nothing left to make.
+    frame(cx);
 }
 
 /// Keys pressed and let go, as `"tab"`, `"enter space"`, each with the frame after it. GPUI's own
