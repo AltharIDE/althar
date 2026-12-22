@@ -65,7 +65,7 @@ jobs:
       - if: runner.os == 'Windows'
         run: command -v ninja || choco install ninja -y --no-progress
       - run: rustup show
-      - run: cargo build --locked --release -p althar-native --features test-hooks
+      - run: cargo build --locked --profile dist -p althar-native --features test-hooks
       - run: bun run build
         working-directory: apps/desktop
       # The driver reads the store with `node:sqlite`, which the Bun the repository is pinned to lacks.
