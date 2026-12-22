@@ -30,6 +30,7 @@ use althar_kit_thread::work_step::{Tone, WorkStep as StepRow};
 use althar_words::{Part as WordPart, words};
 use gpui_kit::{App, IntoElement, SharedString, Window};
 
+use super::helper_work::{HelperWork, LineKind, Shows};
 use crate::shared::items::handed::{Handed, PartHanded, handed_by};
 use crate::shared::thread::blocks::Block;
 use crate::shared::thread::evidence::{EvidencePiece, Form, GalleryShot, pieces_of, shots_of};
@@ -44,6 +45,7 @@ use crate::shared::thread::view::{Draws, OnAct, ThreadAct, ending_of, id_of};
 use crate::styles;
 
 static STYLES: Module = styles::module("renderer/features/task/thread/TaskThread.module.css");
+static HELPER: Module = styles::module("renderer/features/task/thread/HelperWork.module.css");
 
 /// A review running now, by who and for how long.
 #[derive(Clone)]
@@ -108,6 +110,9 @@ impl Rounds {
         settled_steps: HashSet<String>,
         shipped: HashSet<String>,
         over: bool,
+        /// The helpers whose work is open under their rows.
+        helpers: HelperWork,
+        helpers: HelperWork,
     ) -> Rounds {
         let last_at = blocks.iter().rposition(|block| {
             matches!(
@@ -170,6 +175,7 @@ impl Rounds {
             settled_steps,
             shipped,
             over,
+            helpers,
             retakes,
             on_failed,
         }
@@ -252,7 +258,13 @@ impl Rounds {
                 window,
                 cx,
             )],
-            RoundBlock::WorkStep { id, step } => vec![self.work_step(id, step, window, cx)],
+            RoundBlock::WorkStep { id, step } => {
+                let helper = step.thread.as_deref().filter(|_| is_helper(step));
+                let work = helper.and_then(|thread| self.helpers.shows(thread));
+                let mut held = vec![self.work_step(id, step, window, cx)];
+                held.extend(work.map(|work| Held::El(helper_work(id, &work))));
+                held
+            }
             RoundBlock::Verdict(verdict) => vec![self.verdict(verdict)],
             RoundBlock::Published { result, id, .. } => {
                 vec![Held::El(published(id, result, &self.draws.on, window, cx))]
@@ -639,6 +651,15 @@ impl Rounds {
         if let Some((label, act)) = act {
             drawn = drawn.action(label, false, self.draws.act(act));
         }
+        if let Some(thread) = step.thread.clone().filter(|_| is_helper(step)) {
+            let label = if self.helpers.shows(&thread).is_some() {
+                text.hide_work
+            } else {
+                text.see_work
+            };
+            let helpers = self.helpers.clone();
+            drawn = drawn.action(label, false, move |_, _| helpers.toggle(&thread));
+        }
         Held::part(drawn, window, cx)
     }
 
@@ -687,6 +708,7 @@ impl Rounds {
                 settled_steps: HashSet::new(),
                 shipped: HashSet::new(),
                 over: true,
+                helpers: self.helpers.clone(),
                 retakes: self
                     .retakes
                     .get(&settle.id)
@@ -706,6 +728,36 @@ impl Rounds {
             );
         }
         Held::any(ReviewLine::new(id_of("review", &block.id), props).children(within))
+    }
+}
+
+fn is_helper(step: &NoticeItemContentStep) -> bool {
+    step.kind == NoticeItemContentStepKind::Helper
+}
+
+/// A helper's work, under its row: quiet lines, set in.
+fn helper_work(id: &str, work: &Shows) -> El {
+    let quiet = el(&HELPER, "work").id(id_of("helper-work", id));
+    match work {
+        Shows::Line(words) => quiet.tag("p").text(*words),
+        Shows::Work(lines) => lines.iter().fold(
+            quiet
+                .tag("ol")
+                .attr("aria-label", words().app.task.helper_work.label),
+            |list, line| {
+                let class = match line.kind {
+                    LineKind::Spoke => "spoke",
+                    LineKind::Ran => "ran",
+                    LineKind::Said => "said",
+                };
+                list.child(
+                    el(&HELPER, class)
+                        .tag("li")
+                        .id(id_of("helper-line", &line.id))
+                        .text(line.words.clone()),
+                )
+            },
+        ),
     }
 }
 

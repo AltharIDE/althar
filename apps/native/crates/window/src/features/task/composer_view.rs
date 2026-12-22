@@ -39,7 +39,7 @@ use crate::shared::composer::attachments::{Receiver, takes_images};
 use crate::shared::composer::comments::GatheredComment;
 use crate::shared::composer::composer_commands::{
     ComposerCommand, GoalCommand, commands_of, compact_command_of, goal_command, goal_command_of,
-    interrupt_command_of, press_of, rename_command_of, run_command_of,
+    interrupt_command_of, model_command_of, press_of, rename_command_of, run_command_of,
 };
 use crate::shared::composer::kit;
 use crate::shared::conversation::Hears;
@@ -450,6 +450,19 @@ impl ComposerPane {
         let runs = model.clone();
         commands_of(vec![
             Some(goal_command_of(task.goal.as_ref(), goal)),
+            model_command_of(
+                &model.models().unwrap_or_default(),
+                words().app.task.view.lead_noun,
+                &model.agents().unwrap_or_default(),
+                model.choice(head, &model.items()).as_ref(),
+                {
+                    let picks = model.clone();
+                    Rc::new(move |choice| {
+                        let session = picks.conversation().session();
+                        picks.lead().choose(session.as_ref(), choice);
+                    })
+                },
+            ),
             compact_command_of(
                 head.session.as_ref(),
                 does(|model| model.conversation().compact()),

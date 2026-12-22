@@ -64,6 +64,7 @@ use super::chosen_faces::{choose_face, chosen_face};
 use super::composer_view::{ComposerPane, Ways, lead_name};
 use super::graph::task_graph_of;
 use super::graph_view;
+use super::helper_work::HelperWork;
 use super::issues::waiting_issues;
 use super::model::{TaskModel, ToClose, doing, presses};
 use super::moving;
@@ -209,6 +210,7 @@ pub struct TaskScreen {
     /// Its team, while its dialog is open.
     team: Option<ChangeTeam>,
     attaching: Option<Attaching>,
+    helpers: HelperWork,
     /// Its one repository, only on this computer, being put on a host.
     putting: State<Option<Rc<PutOnHost>>>,
     connections: Watch<ConnectionList>,
@@ -350,6 +352,7 @@ impl TaskScreen {
                 }
             }),
         ];
+        let helpers = HelperWork::new(workspace.clone(), &own_scope);
         let connections = {
             let told = own_scope.clone();
             workspace
@@ -389,6 +392,7 @@ impl TaskScreen {
             graph_open: None,
             team: None,
             attaching: None,
+            helpers,
             putting: State::new(None, &own_scope),
             connections,
             browsing: None,
@@ -1018,6 +1022,7 @@ impl TaskScreen {
             settled,
             shipped,
             head.task.phase == Some(TaskPhase::Settled),
+            self.helpers.clone(),
         ));
         let mut keys = vec![KitBlock {
             key: "opening".into(),
