@@ -221,6 +221,26 @@ struct Does {
     guide: ById,
 }
 
+impl Does {
+    /// The same presses, doing nothing: what a page offers is there by what can be done with it.
+    fn idle(&self) -> Does {
+        let press = |does: &Option<Press>| does.as_ref().map(|_| nothing());
+        let by_id = |does: &Option<ById>| -> Option<ById> {
+            does.as_ref().map(|_| -> ById { Rc::new(|_, _, _| {}) })
+        };
+        Does {
+            update: press(&self.update),
+            cancel_update: press(&self.cancel_update),
+            check_again: press(&self.check_again),
+            sign_in: by_id(&self.sign_in),
+            connect: by_id(&self.connect),
+            door: Rc::new(|_, _, _| {}),
+            copy: Rc::new(|_, _, _, _| {}),
+            guide: Rc::new(|_, _, _| {}),
+        }
+    }
+}
+
 type OnPaste = Rc<dyn Fn(&str, &mut Window, &mut App) -> bool>;
 
 #[derive(IntoElement)]
@@ -354,6 +374,8 @@ struct Kept {
     turning: Option<Turning>,
     /// Whether the title is to be focused as the card lands open.
     lands: bool,
+    /// Whether the page turned to is still to be drawn, which stands as it will: what comes to it later clears in.
+    settles: bool,
     /// The need whose command was copied a moment ago, and which press it was.
     copied: Option<SharedString>,
     copies: usize,
@@ -472,6 +494,7 @@ impl WorkspaceWelcome {
                 drop(stood);
                 kept.turning = (!still).then_some(turning);
                 kept.lands = to == LAST && !still;
+                kept.settles = !still;
                 cx.notify();
             });
             if ends {
@@ -665,13 +688,14 @@ impl WorkspaceWelcome {
         let mut copies = Vec::new();
         let clears = turning.pace().out(elapsed);
         let from = turning.from;
-        // Pressed, it does nothing.
+        // Offering what it offered; pressed, it does nothing.
         let nowhere: Turn = Rc::new(|_, _, _| {});
         let before = WorkspaceWelcome {
             draws: Draws {
                 stands: None,
                 hides: pieces.clone().collect(),
             },
+            does: self.does.idle(),
             ..WorkspaceWelcome::new(sub(&self.id, "before"), self.props.clone())
         };
         let mut card = copy(&turning.card.size, clears)
@@ -833,6 +857,7 @@ impl RenderOnce for WorkspaceWelcome {
             stands: Stands::default(),
             turning: None,
             lands: false,
+            settles: false,
             copied: None,
             copies: 0,
         });
@@ -985,11 +1010,12 @@ impl RenderOnce for WorkspaceWelcome {
         };
         card = card.child(self.head(page, gliding, &turn, &t));
         let mut body = self.page(page, copied.as_ref(), &t, window, cx);
-        // A page turned to stands as it will, coming in as a whole.
         if last.is_some() {
-            body = body
-                .settled()
-                .sampled(if open { "arrival" } else { "body" }, 20 + page as u64);
+            body = body.sampled(if open { "arrival" } else { "body" }, 20 + page as u64);
+        }
+        // A page turned to stands as it will, coming in as a whole.
+        if kept.update(cx, |kept, _| std::mem::take(&mut kept.settles)) {
+            body = body.settled();
         }
         if let Some(comes) = &comes {
             body = body.style("opacity", comes.clone());
@@ -1042,12 +1068,20 @@ mod tests {
             let props = WorkspaceWelcomeProps {
                 name: "runner-1".into(),
                 at: "althar@runner-1".into(),
+                needs: Some(vec![WelcomeNeed {
+                    id: "github".into(),
+                    name: "GitHub".into(),
+                    brand: None,
+                    icon: None,
+                    note: None,
+                    state: NeedState::Connect,
+                }]),
                 ..WorkspaceWelcomeProps::default()
             };
             div()
                 .size_full()
                 .flex()
-                .child(WorkspaceWelcome::new("welcome", props))
+                .child(WorkspaceWelcome::new("welcome", props).on_connect(|_, _, _| {}))
         }
     }
 
@@ -1078,11 +1112,8 @@ mod tests {
         after(0, cx);
     }
 
-    /// Back from the arrival, the paper comes down from past the window's edges onto the card, whole by halfway, and
-    /// the head from the window's top; and turned again on its way, it goes on from where it is.
-    #[test]
-    fn closes_back_into_the_card() {
-        let mut app = TestAppContext::build(TestDispatcher::new(0), None);
+    /// A window on the welcome, its first page come in.
+    fn shown(app: &mut TestAppContext) -> &mut VisualTestContext {
         app.update(|cx| {
             gpui_kit::base::init(cx);
             althar_kit::fonts::load(cx);
@@ -1093,6 +1124,15 @@ mod tests {
             gpui_kit::base::Root::new(view, window, cx)
         });
         after(1000, cx);
+        cx
+    }
+
+    /// Back from the arrival, the paper comes down from past the window's edges onto the card, whole by halfway, and
+    /// the head from the window's top; and turned again on its way, it goes on from where it is.
+    #[test]
+    fn closes_back_into_the_card() {
+        let mut app = TestAppContext::build(TestDispatcher::new(0), None);
+        let cx = shown(&mut app);
         let card = part("paper", cx).expect("the card's paper").bounds;
         let skip = text().skip_label;
         press(&skip, cx);
@@ -1124,5 +1164,29 @@ mod tests {
         after(1000, cx);
         assert_eq!(part("paper", cx).expect("the card's paper").bounds, card);
         assert!(part("ghost", cx).is_none());
+    }
+
+    /// The page before goes with all it offered: a host to connect, whose row is there only where it can be.
+    #[test]
+    fn the_page_before_keeps_its_rows_as_it_clears() {
+        let mut app = TestAppContext::build(TestDispatcher::new(0), None);
+        let cx = shown(&mut app);
+        let hosts = |cx: &mut VisualTestContext| {
+            cx.update(|window, _| window.keep_painted_text(true));
+            after(0, cx);
+            let lines = cx.update(|window, _| observe::painted_text(window));
+            lines
+                .iter()
+                .filter(|line| line.text.as_ref() == "GitHub")
+                .count()
+        };
+        press(&text().next, cx);
+        after(1000, cx);
+        assert_eq!(hosts(cx), 1);
+        // Turned back, the page it leaves still has it, and the one it comes to has none.
+        press(&text().back, cx);
+        assert_eq!(hosts(cx), 1);
+        after(1000, cx);
+        assert_eq!(hosts(cx), 0);
     }
 }

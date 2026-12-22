@@ -7,6 +7,10 @@ rust-version.workspace = true
 license.workspace = true
 description = "Every word the native app shows, generated from @althar/words (apps/native/scripts/words.ts)."
 
+[features]
+# The pseudo-locale, for a build with the tests' hooks.
+pseudo = []
+
 [dependencies]
 # A number as JavaScript writes it (Number::toString): of two shortest decimals, the nearer, where Rust's takes either.
 ryu-js = "=1.0.4"

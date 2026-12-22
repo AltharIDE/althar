@@ -160,12 +160,9 @@ fn drawn(
     };
     let devtools = web.devtools(page).ok_or("the page closed")?;
     // Loaded: the main frame done loading, or why not.
-    let mut strayed = None;
     loop {
         if Instant::now() >= by {
-            return Err(strayed
-                .map(|url: String| stray_words(&url, shot.canvas))
-                .unwrap_or_else(late));
+            return Err(late());
         }
         match heard.recv_timeout(Duration::from_millis(50)) {
             Ok(PageEvent::Said(FromHelper::Failed { words, code, .. })) => {
@@ -176,7 +173,11 @@ fn drawn(
                 };
                 return Err(load_failure(&words));
             }
-            Ok(PageEvent::Said(FromHelper::Refused { url, .. })) => strayed = Some(url),
+            // Held where it is: the shot ends there. A request of its own that was refused leaves it drawn without what it
+            // asked for.
+            Ok(PageEvent::Said(FromHelper::Refused {
+                url, going: true, ..
+            })) => return Err(stray_words(&url, shot.canvas)),
             Ok(PageEvent::Said(FromHelper::Address {
                 loading: false,
                 url,
@@ -185,9 +186,6 @@ fn drawn(
             Ok(PageEvent::Gone) => return Err("the page's helper stopped".into()),
             _ => {}
         }
-    }
-    if let Some(url) = strayed {
-        return Err(stray_words(&url, shot.canvas));
     }
     evaluate(&devtools, SETTLED, by)?;
     let mut height = shot.height;

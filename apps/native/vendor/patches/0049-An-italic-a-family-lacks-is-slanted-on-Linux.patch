@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Tue, 22 Dec 2026 09:12:13 +0000
-Subject: [PATCH 49/73] An italic a family lacks is slanted on Linux
+Subject: [PATCH 49/75] An italic a family lacks is slanted on Linux
 
 Chromium slants a face whose family has no italic; GPUI's Linux text system
 drew it upright. A font asked for in italics whose face is upright is another

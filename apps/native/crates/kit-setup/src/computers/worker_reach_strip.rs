@@ -148,7 +148,7 @@ impl RenderOnce for WorkerReachList {
                 .child(
                     el(&STYLES, "triedMark")
                         .tag("span")
-                        .element(Icon::new(mark).size(11.)),
+                        .glyph(Icon::new(mark).size(11.)),
                 )
                 .child(el(&STYLES, "triedAddress").tag("span").text(one.address))
                 .child(el(&STYLES, "triedVia").tag("span").text(one.via))
@@ -204,7 +204,7 @@ impl RenderOnce for WorkerReachStrip {
                 .tag("span")
                 .element(Spinner::new(sub(&id, "checking")).size(SpinnerSize::Small))
         } else {
-            el(&STYLES, "reachTile").tag("span").element(
+            el(&STYLES, "reachTile").tag("span").glyph(
                 Icon::new(if waiting {
                     IconName::Clock
                 } else {
