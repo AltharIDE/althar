@@ -324,6 +324,10 @@ impl Shell {
             view.on_tools_here(move |id| shell.tools_here(id, &async_cx));
             view.go(Place::on(id.to_owned(), At::Home { chat: None }), cx);
         });
+        // What it reads of its workspace's projects is told as it changes.
+        let (shell, on) = (self.clone(), id.to_owned());
+        cx.observe(&view, move |view, cx| shell.report_of(&on, &view, cx))
+            .detach();
         Ok(view)
     }
 
@@ -699,6 +703,7 @@ impl Shell {
             for (id, view) in window.views(cx) {
                 self.windows.places.borrow_mut().gone(&id);
                 view.read(cx).gone(cx);
+                self.reported.borrow_mut().remove(&id);
                 if !quitting {
                     self.elsewhere.closed(&id);
                 }

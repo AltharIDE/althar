@@ -817,9 +817,11 @@ impl Controller {
             None => return Ok(()),
         };
         match &self.options.glances {
-            Some(glances) => glances.report(owner, &key, projects),
-            None => Ok(()),
+            Some(glances) => glances.report(owner, &key, projects)?,
+            None => return Ok(()),
         }
+        (self.options.overview_changed)();
+        Ok(())
     }
 
     /// A window's connection begins again: its next attempt.

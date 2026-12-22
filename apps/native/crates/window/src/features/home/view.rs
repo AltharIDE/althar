@@ -5,8 +5,8 @@
 //! which says what it waits for.
 //!
 //! Drawn on the kit's `Home`: its middle the place to ask, or the chat open there ([`chat_view`](super::chat_view)); its
-//! side the projects and the person's chats on no project. What waits in their other workspaces (`elsewhere`) isn't here
-//! yet.
+//! side the projects and the person's chats on no project, then what waits in their other workspaces, each a press away
+//! in this window's place.
 
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -56,6 +56,8 @@ use crate::data::models::{Models, Watching};
 use crate::features::board::work_actions::{Action, ActionFailure};
 use crate::features::task::calls_view::{answer_of, request_of};
 use crate::features::task::screen::TaskScreen;
+use crate::features::workspaces::menu::others_of;
+use crate::features::workspaces::menu_view::WorkspacesMenu;
 use crate::model::State;
 use crate::navigation::{At, Place, place::ProjectSearch};
 use crate::shared::calls::{Glance, Reply, reply_of};
@@ -75,6 +77,7 @@ use crate::state::Saved;
 use crate::styles;
 use crate::views::live::{Live, scope};
 use crate::views::{Bar, Goes, Going};
+use althar_kit_home::other_workspaces::{OtherWorkspace, OtherWorkspaces};
 
 static STYLES: Module = styles::module("renderer/features/home/Home.module.css");
 
@@ -161,6 +164,8 @@ pub struct HomeScreen {
     /// Ready changes merged from their lines here: each stays its line while its merge is under way, its Merge
     /// answering the press.
     merged_here: HashSet<String>,
+    /// The person's other workspaces, as the app knows them; none in a window whose app has none.
+    others: Option<Others>,
     scope: crate::model::Scope,
     _telling: Task<()>,
     _opening: Task<()>,
@@ -170,7 +175,46 @@ pub struct HomeScreen {
     _reading: Subscription,
 }
 
+/// What the app knows of the person's workspaces, and what goes to one, as the window's own menu has them.
+pub type Others = Rc<dyn Fn(&App) -> Option<WorkspacesMenu>>;
+
 impl HomeScreen {
+    /// Draws the person's other workspaces where something waits on them.
+    pub fn others(mut self, others: Option<Others>) -> HomeScreen {
+        self.others = others;
+        self
+    }
+
+    /// Those, as the line at the home's side says them.
+    fn elsewhere(&self, cx: &App) -> Option<OtherWorkspaces> {
+        let menu = (self.others.as_ref()?)(cx)?;
+        let own = menu
+            .remote
+            .as_ref()
+            .map_or("local", |remote| remote.workspace_id.as_str());
+        let others = others_of(own, menu.overview.as_ref())
+            .into_iter()
+            .map(|other| OtherWorkspace {
+                id: other.id.into(),
+                name: other.name.into(),
+                icon: if other.local {
+                    IconName::Computer
+                } else {
+                    IconName::Home
+                },
+                yours: other.yours,
+            })
+            .collect();
+        let go = menu.go.clone();
+        Some(
+            OtherWorkspaces::new("elsewhere", others).on_open(move |id, window, cx| {
+                if let Err(why) = go(id, false, window, cx) {
+                    eprintln!("a workspace didn't open: {why}");
+                }
+            }),
+        )
+    }
+
     pub fn new(
         live: Entity<Live>,
         goes: Goes,
@@ -238,6 +282,7 @@ impl HomeScreen {
             goes,
             answered: Vec::new(),
             merged_here: HashSet::new(),
+            others: None,
             scope,
             _telling: telling,
             _opening: opening,
@@ -1245,6 +1290,9 @@ impl Render for HomeScreen {
         let failed = self.model.actions().failed();
         let mut home =
             Home::new("home-screen", self.project_list(&shown, &me, cx)).chats(self.chat_list(&me));
+        if let Some(elsewhere) = self.elsewhere(cx) {
+            home = home.elsewhere(elsewhere);
+        }
         match self.open_chat(&shown, &me, cx) {
             Some((open, chat)) => {
                 let back = me.clone();

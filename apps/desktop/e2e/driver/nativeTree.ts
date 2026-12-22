@@ -61,7 +61,20 @@ export interface Line {
   readonly runs?: ReadonlyArray<{ readonly text: string; readonly bounds: Box }>
 }
 
+/** An element of the kit's own, as the page's: what it is marked by, or the picture it draws, where it has no role. */
+export interface Mark {
+  readonly tag: string
+  readonly attrs: Readonly<Record<string, string>>
+  readonly bounds: Box
+  readonly visible: boolean
+  readonly from: number
+}
+
+/** What a marked element says of itself besides: nothing. Its path is no element's, so what is in it is told by where it is. */
+const UNSAID = { path: [], role: null, label: null, value: null, description: null, placeholder: null }
+
 export interface Tree {
+  readonly marks: ReadonlyArray<Mark>
   readonly width: number
   readonly height: number
   readonly scale: number
@@ -233,6 +246,8 @@ const inside = (outer: Found | undefined, inner: Found): boolean => {
   if ('line' in outer) return false
   if ('line' in inner) return paintedIn(outer.element, inner.line)
   const { path } = outer.element
+  if (path.length === 0 || inner.element.path.length === 0)
+    return outer.element !== inner.element && holds(outer.element.bounds, centre(inner.element.bounds))
   return inner.element.path.length > path.length && path.every((id, index) => inner.element.path[index] === id)
 }
 
@@ -330,9 +345,9 @@ const candidatesOf = (
       .map((line) => ({ line }))
   }
   if (step.by === 'marked')
-    return tree.elements
-      .filter(({ attrs }) => attrs?.[step.name] !== undefined && (step.value === undefined || attrs[step.name] === step.value))
-      .map((element) => ({ element }))
+    return tree.marks
+      .filter(({ attrs }) => attrs[step.name] !== undefined && (step.value === undefined || attrs[step.name] === step.value))
+      .map((mark) => ({ element: { ...UNSAID, ...mark } }))
   // A field's label is its name; a placeholder is kept apart from it.
   return tree.elements
     .filter((element) => {

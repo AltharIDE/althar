@@ -147,6 +147,7 @@ impl Elsewhere {
         runtime: Runtime,
         services: Arc<Services>,
         flags: Arc<HeldFlags>,
+        overview_changed: async_channel::Sender<()>,
         cx: &App,
     ) -> (Rc<Elsewhere>, async_channel::Receiver<Opening>) {
         let threaded = ThreadedKeys::start(profile.to_owned(), window.to_owned());
@@ -197,6 +198,10 @@ impl Elsewhere {
                 let _ = open.try_send(opening);
             }),
         );
+        // Said once however much changes before it is heard.
+        options.overview_changed = Rc::new(move || {
+            let _ = overview_changed.try_send(());
+        });
         let transports: Rc<dyn Transports> = Rc::new(ShellTransports::new(ssh_tools()));
         let checking = transports.clone();
         options.inspect = Rc::new(move |target, cancel| {
