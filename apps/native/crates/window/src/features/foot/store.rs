@@ -12,7 +12,7 @@
 //!   `HeardEvent` by whoever wires the workspace's watch; the feed's `Heard` carries no list, so it isn't the feed's.
 //! - A terminal's session (`TerminalSession`, the widget xterm draws) is the view's. The store keeps what the session
 //!   needs of it: a number for each session made ([`FootStore::session_of`], new each time the terminal is attached
-//!   afresh), what the shell printed ([`FootStore::printed`]), the keys typed to it ([`FootStore::typed`]), the size it
+//!   afresh), what the shell printed until something draws it ([`FootStore::printed`], [`FootStore::draw_on`]), the keys typed to it ([`FootStore::typed`]), the size it
 //!   was drawn at ([`FootStore::drawn`], [`FootStore::resized`]). Not ported: a link or a paste in a terminal
 //!   (`links`, the host's `paste`/`pathOfFile`), which belong to the widget.
 //! - A terminal's output is attached through an [`Attach`], so a test says what a shell prints; [`attach_through`] is the
@@ -116,6 +116,9 @@ pub struct FootState {
 /// (dropped, it stops).
 pub type Attach = Rc<dyn Fn(String, Rc<dyn Fn(TerminalChunk)>) -> Box<dyn Any>>;
 
+/// What draws a terminal's text as its shell prints it.
+pub type Draws = Rc<dyn Fn(&str)>;
+
 /// The app's [`Attach`]: the connection's `AttachTerminal` stream, what the terminal printed so far and then on as it
 /// prints. Where no connection is open it attaches to nothing.
 pub fn attach_through(calls: Calls, scope: Scope) -> Attach {
@@ -182,6 +185,8 @@ struct Attached {
     cols: i64,
     rows: i64,
     printed: String,
+    /// What draws what it prints, where it is drawn: `printed` holds only what came before.
+    draws: Option<Draws>,
     drawn: Rc<Drawn>,
     /// What keeps its output attached.
     listening: Option<Box<dyn Any>>,
@@ -444,6 +449,7 @@ impl FootStore {
                     cols: 80,
                     rows: 24,
                     printed: String::new(),
+                    draws: None,
                     drawn: Rc::new(Drawn::default()),
                     listening: None,
                 },
@@ -469,6 +475,19 @@ impl FootStore {
                 .map(|one| one.printed.clone())
                 .unwrap_or_default()
         })
+    }
+
+    /// Has what the terminal's shell prints go to what draws it: what it printed so far first, then each piece as it
+    /// comes, kept here no longer.
+    pub fn draw_on(&self, id: &str, draws: Draws) {
+        let so_far = self.core.held.update(|held| {
+            let one = held.attached.get_mut(id)?;
+            one.draws = Some(draws.clone());
+            Some(std::mem::take(&mut one.printed))
+        });
+        if let Some(so_far) = so_far.filter(|text| !text.is_empty()) {
+            draws(&so_far);
+        }
     }
 
     /// What is typed in the terminal: kept for its shell, sent in order, one write at a time, once it has started.
@@ -852,11 +871,15 @@ impl FootStore {
                     format!("\r\n\x1b[2m[exited {}]\x1b[0m\r\n", exit.code.get())
                 }
             };
-            core.held.update(|held| {
-                if let Some(one) = held.attached.get_mut(&into) {
-                    one.printed.push_str(&text);
-                }
-            });
+            let draws = (core.held).read(|held| held.attached.get(&into)?.draws.clone());
+            match draws {
+                Some(draws) => draws(&text),
+                None => core.held.update(|held| {
+                    if let Some(one) = held.attached.get_mut(&into) {
+                        one.printed.push_str(&text);
+                    }
+                }),
+            }
         });
         let guard = (self.core.attach)(id.to_owned(), on);
         self.core.held.update(|held| {
