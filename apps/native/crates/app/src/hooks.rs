@@ -55,6 +55,9 @@
 //!   one whose window is closed, or parked behind another, is answered with which (`gone`);
 //! - `close`: closes the window, as its close button does; `close closing`, `close destroyed`: with a click on Althar's
 //!   icon on the Dock arriving as it starts to close, or once it is gone;
+//! - `remake`: makes a workspace elsewhere's window again from what it kept, as a page's reload: its name now;
+//! - `state workspace`: how the window's workspace is connected, and as what (`ClientIdentity`'s role);
+//! - `folder`: picks a folder as the window's parts do: what it was granted, or none where it isn't this computer's;
 //! - `apart <saved id>`: opens a workspace in a window of its own, beside this one;
 //! - `reopen`: a click on Althar's icon on the Dock, which opens a window where none is;
 //! - `quit`: quits as the menu's Quit does, answered before the app goes;
@@ -430,6 +433,16 @@ async fn workspace_command(
             cx.update(|cx| shell.manage(shown, false, cx));
             Ok(json!({}))
         }
+        ["remake"] => cx
+            .update(|cx| shell.remake(shown, cx))
+            .map(|view| json!({ "id": name_of(&view) })),
+        ["state", "workspace"] => {
+            let state = controller.state(owner);
+            Ok(json!({
+                "connection": state.connection,
+                "role": state.identity.map(|identity| identity.role),
+            }))
+        }
         ["apart", id] => controller
             .open(owner, &json!(id), None, None, Some(&json!(true)), None)
             .map(|()| json!({})),
@@ -513,6 +526,14 @@ async fn run(
         ["finder"] => {
             view.update(cx, |window, cx| window.toggle_finder(cx));
             Ok(cx.update(|cx| state(view, cx)))
+        }
+        ["folder"] => {
+            let host = cx.update(|cx| {
+                view.update(cx, |view, cx| view.keep_host(cx));
+                althar_window::views::host(cx)
+            });
+            let picked = host.pick_folder(althar_window::host::PickFor::Project);
+            Ok(json!({ "granted": picked.await }))
         }
         ["thread", "first"] => first(view, cx).await,
         ["thread", "through"] => through(view, window, 40.0, cx).await,

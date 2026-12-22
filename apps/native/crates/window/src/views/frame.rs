@@ -80,6 +80,15 @@ impl Frame {
         true
     }
 
+    /// Puts `view` in the place of the window by `id`, shown where it was, as a page read again takes its own's.
+    #[cfg(feature = "test-hooks")]
+    pub fn replace(&mut self, id: &str, view: Entity<WindowView>, cx: &mut Context<Frame>) {
+        if let Some((_, held)) = self.windows.iter_mut().find(|(one, _)| one == id) {
+            *held = view;
+            cx.notify();
+        }
+    }
+
     /// Draws a window it holds parked, for a spec to read what it would show, until it is given back the one it had: the
     /// window stays parked, and so does what it does.
     #[cfg(feature = "test-hooks")]

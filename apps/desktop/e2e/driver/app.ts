@@ -52,6 +52,14 @@ export interface Scope {
   /** A field by its label. */
   getByLabel(text: string | RegExp, options?: TextOptions): Loc
   getByPlaceholder(text: string | RegExp, options?: TextOptions): Loc
+  /** Parts with no role of their own, by the mark the kit gives them (`data-review`), and what it says where `value` is given. */
+  marked(name: `data-${string}`, value?: string): Loc
+}
+
+/** A picture as it is drawn: where it is read from, and how wide it is in itself. */
+export interface PictureDrawn {
+  readonly address: string
+  readonly width: number
 }
 
 /** Where a part is, in the window's logical pixels. */
@@ -73,7 +81,8 @@ export interface Loc extends Scope {
   filter(options: { readonly hasText?: string | RegExp; readonly has?: Loc; readonly visible?: boolean }): Loc
   /** These or those, in the order the window has them. */
   or(other: Loc): Loc
-  click(options?: Wait): Promise<void>
+  /** Presses it; `trial`: only waits until it could be. */
+  click(options?: Wait & { readonly trial?: boolean }): Promise<void>
   /** Points at it, pressing nothing. */
   hover(): Promise<void>
   /** Gives it the keys without pressing it. */
@@ -95,6 +104,8 @@ export interface Loc extends Scope {
   isChecked(): Promise<boolean>
   textContent(): Promise<string | null>
   getAttribute(name: AriaAttribute): Promise<string | null>
+  /** The picture it is, once it is drawn; none while it isn't. */
+  picture(): Promise<PictureDrawn | null>
   screenshot(options: ShotOptions): Promise<void>
   /** What `expect(loc)` checks, waiting as Playwright's assertions wait. */
   readonly expected: Expected
@@ -185,6 +196,10 @@ export interface Win extends Scope {
   holdRuntime(): Promise<() => Promise<void>>
   /** What uses the computer, or asks to, now: an entry a task. */
   computerUses(): Promise<ReadonlyArray<string>>
+  /** How the window's workspace is connected, and as what the workspace has it; this computer's is `local`. */
+  connection(): Promise<{ readonly state: 'local' | 'connecting' | 'connected' | 'disconnected'; readonly role?: string }>
+  /** Picks a folder as its parts do, answered as `App.chooseFolder` says: whether the window may have one of this computer's. */
+  picksFolder(): Promise<boolean>
   /** The workspaces saved, as this window's Manage workspaces lists them. */
   savedWorkspaces(): Promise<ReadonlyArray<{ readonly id: string; readonly name: string }>>
   /** Opens workspaces (`local`, or a saved one's id) in this window's place, each asked for before the one before it has drawn. */
@@ -276,6 +291,8 @@ export interface App {
   readonly tray: Tray
   /** The runtime's process; none while none runs. */
   runtimePid(): Promise<number | undefined>
+  /** Ends what connects this computer to a workspace elsewhere, as a network that drops does. */
+  dropConnection(): Promise<void>
   /** A click on Althar's icon on the Dock, as a Mac says it: with no window open, one opens. */
   activate(): Promise<void>
   /** The computer goes to sleep, or wakes, as the system says it. */

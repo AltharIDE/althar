@@ -30,6 +30,7 @@ use gpui_kit::{
 };
 
 use crate::edge::EdgeDoes as _;
+use crate::elsewhere_host::ElsewhereHost;
 #[cfg(feature = "test-hooks")]
 use crate::hooks;
 use crate::places::Places;
@@ -38,6 +39,7 @@ use crate::{
     elsewhere, pages, window_icon, window_size, workspace_updates, zoom,
 };
 use althar_shell::quit::{LastClosed, last_closed_does};
+use althar_window::host::Hosted;
 
 /// One of Althar's OS windows.
 #[derive(Clone)]
@@ -278,14 +280,24 @@ impl Shell {
         workspace: WindowWorkspace,
         cx: &mut App,
     ) -> Result<Entity<WindowView>, String> {
+        // What a workspace elsewhere's window keeps is its own (its tabs, its drafts).
+        let saved = match workspace.workspace() {
+            Some(elsewhere) => self.saved.of_workspace(&elsewhere.workspace_id),
+            None => self.saved.clone(),
+        };
+        let host: Hosted = match id {
+            HERE => self.host.clone(),
+            _ => Rc::new(ElsewhereHost(self.host.clone())),
+        };
         if self.elsewhere.owner_of(id).is_none() {
             self.elsewhere.made(id, workspace)?;
         }
         let view = cx.new(|cx| {
             WindowView::new(
+                id,
                 self.workspaces.clone(),
-                self.saved.clone(),
-                self.host.clone(),
+                saved,
+                host,
                 self.stores.clone(),
                 cx,
             )
@@ -312,6 +324,25 @@ impl Shell {
             view.on_tools_here(move |id| shell.tools_here(id, &async_cx));
             view.go(Place::on(id.to_owned(), At::Home { chat: None }), cx);
         });
+        Ok(view)
+    }
+
+    /// Makes a workspace elsewhere's window again from what it kept, where it was, as a page's reload does.
+    #[cfg(feature = "test-hooks")]
+    pub(crate) fn remake(
+        self: &Rc<Shell>,
+        id: &str,
+        cx: &mut App,
+    ) -> Result<Entity<WindowView>, String> {
+        let window = self.holding(id, cx).ok_or("no window is on it")?;
+        let saved = (self.elsewhere.controller().list()?.into_iter()).find(|one| one.id == id);
+        let saved = saved.ok_or("this computer's window is made again as the app starts")?;
+        let view = self.window_on(id, WindowWorkspace::of(saved), cx)?;
+        let at = (self.view_of(id, cx)).map(|before| before.read(cx).navigator().asked().clone());
+        if let Some(at) = at {
+            view.update(cx, |view, cx| view.go(at, cx));
+        }
+        (window.frame).update(cx, |frame, cx| frame.replace(id, view.clone(), cx));
         Ok(view)
     }
 

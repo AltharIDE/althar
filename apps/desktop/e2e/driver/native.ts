@@ -153,6 +153,7 @@ const described = (steps: ReadonlyArray<Step>): string =>
       if (step.by === 'text') return `getByText(${said(step.text)})`
       if (step.by === 'label') return `getByLabel(${said(step.text)})`
       if (step.by === 'placeholder') return `getByPlaceholder(${said(step.text)})`
+      if (step.by === 'marked') return `marked(${step.name}${step.value === undefined ? '' : `=${step.value}`})`
       if (step.by === 'nth') return `nth(${step.index})`
       if (step.by === 'filter') return `filter(${step.hasText === undefined ? '' : said(step.hasText)})`
       // `a.or(b)` is kept as two steps, each `or` one of them.
@@ -234,7 +235,11 @@ export const launchNative = async (home: string, env: Record<string, string>, op
   /** Althar's windows, each by its name for the driver, and whether it shows. */
   const windows = async () => {
     try {
-      return (await hooks.ask('windows')).windows as ReadonlyArray<{ readonly id: string; readonly shown: boolean }>
+      return (await hooks.ask('windows')).windows as ReadonlyArray<{
+        readonly id: string
+        readonly shown: boolean
+        readonly workspace: string
+      }>
     } catch (error) {
       if (error instanceof Gone) return []
       throw error
@@ -360,6 +365,7 @@ export const launchNative = async (home: string, env: Record<string, string>, op
       getByText: (text, options: TextOptions = {}) => loc([...before, { by: 'text', text, options }]),
       getByLabel: (text, options: TextOptions = {}) => loc([...before, { by: 'label', text, options }]),
       getByPlaceholder: (text, options: TextOptions = {}) => loc([...before, { by: 'placeholder', text, options }]),
+      marked: (name, value) => loc([...before, { by: 'marked', name, value }]),
     })
 
     const STEPS = new WeakMap<Loc, ReadonlyArray<Step>>()
@@ -419,8 +425,10 @@ export const launchNative = async (home: string, env: Record<string, string>, op
         }
         return { x: box.x + box.width / 2, y: box.y + box.height / 2 }
       }
-      const click = async (options?: { readonly timeout?: number }) => {
-        pointer = await middle(options?.timeout)
+      const click = async (options?: { readonly timeout?: number; readonly trial?: boolean }) => {
+        const at = await middle(options?.timeout)
+        if (options?.trial === true) return
+        pointer = at
         await answered(`click ${pointer.x} ${pointer.y}`)
       }
       /** Has the part take keys: a field by a click on it, where it hasn't focus already. */
@@ -570,6 +578,11 @@ export const launchNative = async (home: string, env: Record<string, string>, op
         },
         textContent: text,
         getAttribute: attribute,
+        picture: async () => {
+          const { found } = await one(steps, false)
+          const picture = 'element' in found ? found.element.picture : undefined
+          return picture ?? null
+        },
         screenshot: async ({ path }) => shoot(path, boundsOf((await one(steps, true)).found)),
         expected,
       }
@@ -621,6 +634,12 @@ export const launchNative = async (home: string, env: Record<string, string>, op
       // The window keeps nothing a page would read again but in the app itself: Althar quits and starts again on its home,
       // back where it was, at its size, so what shows is what was kept.
       reload: async () => {
+        const mine = (await windows()).find((one) => one.id === named.name)
+        // A workspace elsewhere's is made again beside the app's own, which a launch wouldn't open on it.
+        if (mine !== undefined && mine.workspace !== 'here') {
+          named.name = String((await ask('remake')).id)
+          return
+        }
         const [{ asked }, { width, height }] = [await ask('state'), await ask('window')]
         await stop()
         ;({ child, hooks, ended } = await start())
@@ -650,6 +669,11 @@ export const launchNative = async (home: string, env: Record<string, string>, op
         return async () => void (await ask('runtime release'))
       },
       computerUses: async () => (await hooks.ask('computers')).states as ReadonlyArray<string>,
+      connection: async () => {
+        const { connection, role } = await ask('state workspace')
+        return { state: connection as 'local', ...(typeof role === 'string' ? { role } : {}) }
+      },
+      picksFolder: async () => (await ask('folder')).granted !== null,
       savedWorkspaces: async () => {
         const { saved } = await ask('workspaces')
         return (saved as ReadonlyArray<{ readonly id: string; readonly name: string }>).map(({ id, name }) => ({ id, name }))
@@ -732,6 +756,15 @@ export const launchNative = async (home: string, env: Record<string, string>, op
     },
     runtimePid,
     crashRuntime,
+    // The connection is OpenSSH's here, a child of the app.
+    dropConnection: async () => {
+      const children = execFileSync('ps', ['-A', '-o', 'pid=,ppid=,args='], { encoding: 'utf8' }).split('\n')
+      const ssh = children
+        .map((line) => /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(line) ?? [])
+        .find(([, , parent, args]) => Number(parent) === child.pid && /^\S*ssh\s/.test(args ?? ''))
+      if (ssh === undefined) throw new Error('No ssh connects a workspace')
+      process.kill(Number(ssh[1]), 'SIGTERM')
+    },
     activate: () => say('reopen'),
     // The app hears nothing of it, as Electron's main doesn't.
     power: async () => {},
