@@ -23,7 +23,7 @@ use althar_words::words;
 use gpui_kit::{
     AnyElement, App, ElementId, InteractiveElement as _, IntoElement, ParentElement as _,
     RenderOnce, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
-    prelude::FluentBuilder as _, px,
+    prelude::FluentBuilder as _,
 };
 
 use crate::part::{IntoEl, lazy};
@@ -209,15 +209,11 @@ impl IntoEl for Reasoning {
         let row_id: ElementId = (id.clone(), "row").into();
         let mut body = el(&STYLES, "body");
         body = match self.source {
-            // `.body .words`: its ink through what the markdown reads, its size as its own.
-            Some(source) => body
-                .style("--t-1", "var(--t-3)")
-                .style("--t-2", "var(--t-3)")
-                .element(
-                    Markdown::new((id.clone(), "words"), source)
-                        .streaming(live)
-                        .text_size(px(12.5)),
-                ),
+            Some(source) => body.element(
+                Markdown::new((id.clone(), "words"), source)
+                    .streaming(live)
+                    .class(&STYLES, "words"),
+            ),
             None => self
                 .children
                 .into_iter()

@@ -17,6 +17,7 @@ on:
       - 'apps/native/crates/web/**'
       - 'apps/native/crates/web-helper/**'
       - 'apps/native/crates/web-view/**'
+      - 'apps/native/scripts/diagrams/**'
       - 'apps/native/Cargo.lock'
       - '.github/workflows/native-web.yml'
 
@@ -141,6 +142,9 @@ jobs:
         continue-on-error: true
         working-directory: apps/desktop
         run: bun run vp build --config vite.overlay.config.ts && bun run vp build --config vite.ground.config.ts && ls -l dist/overlay
+      # What draws the app's mermaid diagrams in the helper.
+      - if: ${{ !cancelled() }}
+        run: bun run diagrams:script
 
       # Linux: on X11, the session's own platform, under Xvfb, with Chromium's sandbox, which Ubuntu keeps from programs no
       # AppArmor profile names, as Althar's deb names its helper: allowed here for every program instead.
@@ -156,17 +160,17 @@ jobs:
           xvfb-run -a $LIVE 2>&1 | tee live.log
           if grep -q 'skipped: ALTHAR_CEF_DIR' live.log; then echo 'the live tests were skipped'; exit 1; fi
 
-      # Windows: the helper in a folder that holds no CEF, as a package has it, so `libcef.dll` is found through PATH
-      # where the download unpacked it (cargo's build leaves a copy of CEF beside the binary it built).
-      - name: Live on Windows, CEF found through PATH
+      # Windows: the helper as a package has it, CEF's starter with the helper as its DLL, which alone gives a page Chromium's
+      # sandbox; in a folder that holds no more of CEF, so `libcef.dll` is found through PATH where the download unpacked it.
+      - name: Live on Windows, as packaged
         if: ${{ !cancelled() && runner.os == 'Windows' }}
-        timeout-minutes: 20
+        timeout-minutes: 30
         env:
           ALTHAR_CEF_DIR: ${{ steps.cef.outputs.dir }}
+          ALTHAR_WEB_SANDBOX: '1'
         run: |
           packaged="${RUNNER_TEMP//\\//}/packaged"
-          mkdir -p "$packaged"
-          cp target/release/althar-web-helper.exe "$packaged/"
+          bun scripts/package/windowsHelper.ts "$packaged"
           ls "$packaged"
           ALTHAR_WEB_HELPER="$packaged/althar-web-helper.exe" $LIVE 2>&1 | tee live.log
           if grep -q 'skipped: ALTHAR_CEF_DIR' live.log; then echo 'the live tests were skipped'; exit 1; fi

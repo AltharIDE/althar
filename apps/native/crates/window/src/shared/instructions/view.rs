@@ -3,31 +3,30 @@
 //! its own, to read, as the agents are given them first.
 //!
 //! The model is the page's ([`InstructionsModel`]), so what the person writes stays as they look at another section;
-//! this draws it on the kit's field and buttons.
+//! this draws it on the kit's own parts.
 
 use std::rc::Rc;
 
 use althar_client::Workspace;
-use althar_kit::primitives::{Button, ButtonVariant, Field};
+use althar_kit::css::El;
+use althar_kit::primitives::{HeadingLevel, LinkButton};
+use althar_kit_setup::{Instructions, InstructionsShown, SettingGroup};
 use althar_words::words;
-use gpui_kit::{
-    AnyElement, Context, FontWeight, IntoElement, ParentElement, Render, SharedString, Styled,
-    Task, Window, div, px,
-};
+use gpui_kit::{App, Context, IntoElement, ParentElement, Render, Task, Window};
 
 use super::model::{INSTRUCTIONS_LENGTH, InstructionsModel};
 use crate::views::live::scope;
-use crate::views::style::{self, GAP, colour, theme};
+
+/// Goes to Settings.
+type Goes = Rc<dyn Fn(&mut Window, &mut App)>;
 
 /// The section, on its model.
 pub struct InstructionsSection {
     model: InstructionsModel,
     /// A project's own: those for every project stand under them, to read.
     project: bool,
-    /// What the field was last given, and how many times the model gave it anew (a save, a cancel): the kit's field
-    /// keeps what is typed, so a value the model puts back is a field made anew.
-    given: String,
-    generation: u64,
+    /// Settings, where those for every project are changed.
+    on_everywhere: Option<Goes>,
     _telling: Task<()>,
 }
 
@@ -41,12 +40,20 @@ impl InstructionsSection {
         let project = project_id.is_some();
         let model = InstructionsModel::new(workspace, project_id, &scope, true);
         InstructionsSection {
-            given: model.value(),
             model,
             project,
-            generation: 0,
+            on_everywhere: None,
             _telling: telling,
         }
+    }
+
+    /// The way to Settings, where those for every project are changed.
+    pub fn on_everywhere(
+        mut self,
+        on: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> InstructionsSection {
+        self.on_everywhere = Some(Rc::new(on));
+        self
     }
 
     pub fn model(&self) -> &InstructionsModel {
@@ -55,30 +62,6 @@ impl InstructionsSection {
 
     pub fn set_shown(&self, shown: bool) {
         self.model.set_shown(shown);
-    }
-
-    // kit: settings/SettingGroup once ported
-    fn group(title: &'static str, note: &'static str, body: AnyElement) -> AnyElement {
-        let theme = theme();
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(GAP / 2.))
-            .child(
-                div()
-                    .text_size(style::lede())
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(colour(theme.t_1))
-                    .child(title),
-            )
-            .child(
-                div()
-                    .text_size(style::text())
-                    .text_color(colour(theme.t_2))
-                    .child(note),
-            )
-            .child(body)
-            .into_any_element()
     }
 }
 
@@ -89,101 +72,60 @@ impl Render for InstructionsSection {
         cx: &mut Context<InstructionsSection>,
     ) -> impl IntoElement {
         let said = &words().app.conversation.instructions_section;
-        let theme = theme();
-        // kit: settings/PartPending once ported
+        // The parts of a section, as far apart as the page sets them.
+        let parts = El::new().style("display", "grid").style("gap", "30px");
         if self.model.kept().is_none() {
-            return div()
-                .text_size(style::text())
-                .text_color(colour(theme.t_3))
-                .child(words().app.shared.pending.page)
-                .into_any_element();
+            return parts;
         }
-        let value = self.model.value();
-        if value != self.given {
-            self.given = value.clone();
-            self.generation += 1;
-        }
-        let (title, note) = if self.project {
-            (said.project.title, said.project.note)
+        let (title, note, level) = if self.project {
+            (said.project.title, said.project.note, HeadingLevel::H3)
         } else {
-            (said.everywhere.title, said.everywhere.note)
+            (
+                said.everywhere.title,
+                said.everywhere.note,
+                HeadingLevel::H2,
+            )
+        };
+        let does = |does: fn(&InstructionsModel)| {
+            let me = cx.entity().downgrade();
+            move |_: &mut Window, cx: &mut App| {
+                let _ = me.update(cx, |this, _| does(&this.model));
+            }
         };
         let typed = cx.entity().downgrade();
-        let field = Field::area(SharedString::from(format!(
-            "instructions-{}",
-            self.generation
-        )))
-        .aria_label(title)
-        .default_value(value.clone())
-        .rows(8)
-        .invalid(value.chars().count() > INSTRUCTIONS_LENGTH)
-        .on_change(move |text, _, cx| {
-            let _ = typed.update(cx, |this, _| {
-                this.given = text.to_string();
-                this.model.write(text);
-            });
-        });
-        let changed = self.model.changed();
-        let saving = cx.entity().downgrade();
-        let cancelling = cx.entity().downgrade();
-        let buttons = div()
-            .flex()
-            .gap(px(GAP / 2.))
-            .child(
-                Button::new("instructions-save", words().kit.setup.instructions.save)
-                    .variant(ButtonVariant::Ink)
-                    .disabled(!changed)
-                    .on_click(move |_, _, cx| {
-                        let _ = saving.update(cx, |this, _| this.model.save());
-                    }),
-            )
-            .child(
-                Button::new("instructions-cancel", words().kit.setup.instructions.cancel)
-                    .variant(ButtonVariant::Quiet)
-                    .disabled(!changed)
-                    .on_click(move |_, _, cx| {
-                        let _ = cancelling.update(cx, |this, _| this.model.cancel());
-                    }),
-            );
-        let failed = self.model.failed().map(|why| {
-            div()
-                .text_size(style::text())
-                .text_color(colour(theme.danger))
-                .child(SharedString::from(why))
-        });
-        let own = Self::group(
-            title,
-            note,
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(GAP / 2.))
-                .child(field)
-                .children(failed)
-                .child(buttons)
-                .into_any_element(),
+        let mut field = Instructions::new("instructions", self.model.value(), INSTRUCTIONS_LENGTH)
+            .changed(self.model.changed())
+            .on_change(move |text, _, cx| {
+                let _ = typed.update(cx, |this, _| this.model.write(&text));
+            })
+            .on_save(does(InstructionsModel::save))
+            .on_cancel(does(InstructionsModel::cancel));
+        if let Some(why) = self.model.failed() {
+            field = field.error(why);
+        }
+        let own = parts.element(
+            SettingGroup::new("instructions-own", title)
+                .note(note)
+                .heading_level(level)
+                .child(field),
         );
         let everywhere = self
             .model
             .everywhere()
-            .filter(|everywhere| self.project && !everywhere.is_empty())
-            .map(|everywhere| {
-                Self::group(
-                    said.others.title,
-                    said.others.note,
-                    div()
-                        .text_size(style::text())
-                        .text_color(colour(theme.t_1))
-                        .child(SharedString::from(everywhere))
-                        .into_any_element(),
-                )
-            });
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(GAP * 2.))
-            .child(own)
-            .children(everywhere)
-            .into_any_element()
+            .filter(|everywhere| self.project && !everywhere.is_empty());
+        let Some(everywhere) = everywhere else {
+            return own;
+        };
+        let mut group = SettingGroup::new("instructions-everywhere", said.others.title)
+            .note(said.others.note)
+            .heading_level(level)
+            .child(InstructionsShown::new("instructions-shown", everywhere));
+        if let Some(on) = self.on_everywhere.clone() {
+            group = group.action(
+                LinkButton::new("instructions-edit", said.others.edit)
+                    .on_click(move |_, window, cx| on(window, cx)),
+            );
+        }
+        own.element(group)
     }
 }

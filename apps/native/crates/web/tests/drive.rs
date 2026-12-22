@@ -623,6 +623,10 @@ fn says_what_the_pages_guards_did_line_by_line() {
         }),
         "localhost:5173 didn’t answer."
     );
+    assert_eq!(
+        said(PageLine::Preview),
+        "A worker preview file failed to load. Check page_logs and reload the page."
+    );
     assert!(said(PageLine::Gone).contains("page_move with reload"));
 }
 

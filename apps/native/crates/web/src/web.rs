@@ -21,6 +21,7 @@ use crate::install::{Installer, State};
 use crate::lifetime::{Act, Lifetime};
 use crate::process::{Launch, Process};
 use crate::protocol::{FromHelper, PageId, Purpose, ToHelper};
+use crate::tunnels::Way;
 
 /// What a page's opener hears of it.
 #[derive(Clone, Debug, PartialEq)]
@@ -215,6 +216,16 @@ impl Web {
         opening: Opening,
         hear: impl Fn(PageEvent) + Send + Sync + 'static,
     ) -> Result<PageId, OpenError> {
+        self.open_through(opening, Vec::new(), hear)
+    }
+
+    /// Opens a page whose requests to these tunnels carry their secrets, its first among them.
+    pub fn open_through(
+        &self,
+        opening: Opening,
+        ways: Vec<Way>,
+        hear: impl Fn(PageEvent) + Send + Sync + 'static,
+    ) -> Result<PageId, OpenError> {
         if !self.has_cef() {
             return Err(OpenError::NoCef);
         }
@@ -262,6 +273,7 @@ impl Web {
             profile,
             listening: opening.listening,
             allowed: opening.allowed,
+            ways,
         });
         // A page beside a conversation asks the window for its file pickers: a file input pressed is said over
         // DevTools (`Page.fileChooserOpened`), where the window shows the system's picker and answers the input
@@ -388,7 +400,9 @@ impl Web {
             | FromHelper::Devtools { page, .. }
             | FromHelper::Popup { page, .. }
             | FromHelper::Request { page, .. }
+            | FromHelper::Accessible { page, .. }
             | FromHelper::Refused { page, .. }
+            | FromHelper::Fetched { page, .. }
             | FromHelper::Caret { page, .. }
             | FromHelper::Choose { page, .. }
             | FromHelper::Asked { page, .. }

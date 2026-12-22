@@ -199,24 +199,24 @@ impl SetupRepositories {
         }
     }
 
-    /// The hosts that list fewer than their account has.
+    /// The hosts whose repositories couldn't be read, by id.
+    pub fn failed(mut self, failed: Vec<SharedString>) -> SetupRepositories {
+        self.failed = failed;
+        self
+    }
+
+    /// The hosts that list fewer than their account has: said under the list, with where each is let reach more.
     pub fn limited(mut self, limited: Vec<SetupLimited>) -> SetupRepositories {
         self.limited = limited;
         self
     }
 
-    /// Where a host is let reach more was asked for.
+    /// Where a host is let reach more was asked for: its page opens, and its list is read again.
     pub fn on_widen(
         mut self,
         on: impl Fn(&SetupLimited, &mut Window, &mut App) + 'static,
     ) -> SetupRepositories {
         self.on_widen = Some(Rc::new(on));
-        self
-    }
-
-    /// The hosts whose repositories couldn't be read, by id.
-    pub fn failed(mut self, failed: Vec<SharedString>) -> SetupRepositories {
-        self.failed = failed;
         self
     }
 
@@ -357,6 +357,13 @@ impl RenderOnce for SetupRepositories {
                 .placeholder(find_words.clone())
                 .default_value(self.query.clone())
         });
+        // What it finds changes as a host connects.
+        let asks = window.use_keyed_state((id.clone(), "asks"), cx, |_, _| find_words.clone());
+        if *asks.read(cx) != find_words {
+            asks.update(cx, |asks, _| *asks = find_words.clone());
+            let words = find_words.clone();
+            find.update(cx, |input, cx| input.set_placeholder(words, window, cx));
+        }
         find.update(cx, |input, _| {
             input.set_editor_style(InputEditorStyle {
                 foreground: colour(theme.t_1),

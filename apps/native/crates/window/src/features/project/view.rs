@@ -18,8 +18,8 @@ use althar_kit_chrome::project_header::{ProjectHeader, ProjectHeaderProps};
 use althar_kit_chrome::work_status::WorkNeed as KitNeed;
 use althar_words::words;
 use gpui_kit::{
-    AnyElement, App, ElementId, InteractiveElement as _, IntoElement, ParentElement as _, Role,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, px,
+    AnyElement, App, ElementId, InteractiveElement as _, IntoElement, ParentElement as _,
+    SharedString, Styled as _, Window, div, px,
 };
 
 use super::rooms::{Pane, Room, Shown};
@@ -57,8 +57,12 @@ pub struct ProjectShown<'a> {
     pub divider: Option<AnyElement>,
     /// Drawn by the screen; this places it.
     pub conversation: AnyElement,
+    /// The conversation's composer, under the board while the conversation is hidden.
+    pub docked: Option<AnyElement>,
     /// [`board`](crate::features::board::view::board), drawn by the screen; this places it.
     pub board: AnyElement,
+    /// A view that stands in place of the panes (settings), drawn by the screen; this places it.
+    pub instead: Option<AnyElement>,
 }
 
 /// What a press on the project screen asks of its screen.
@@ -173,7 +177,8 @@ fn header(shown: &ProjectShown<'_>, on: &On) -> ProjectHeader {
         .on_room(move |room, window, cx| tell(ProjectIntent::Room(room_from(room)), window, cx));
     // Home's layout, from ⋯: each pane a check, then which side the conversation is on.
     let (toggle, swap) = (on.clone(), on.clone());
-    let mut layout = PaneLayoutGroup::new(PaneLayoutProps {
+    // Away from it, a pane picked goes back to it, showing.
+    let layout = PaneLayoutGroup::new(PaneLayoutProps {
         shown: KitShown {
             talk: shown.panes.talk,
             board: shown.panes.board,
@@ -197,10 +202,6 @@ fn header(shown: &ProjectShown<'_>, on: &On) -> ProjectHeader {
         )
     })
     .on_swap(move |window, cx| swap(ProjectIntent::SwapPanes, window, cx));
-    if !(shown.panes.talk || shown.panes.board) {
-        // Away from the home, there is no layout to change.
-        layout = layout.on_toggle(|_, _, _| {});
-    }
     header.panes(layout)
 }
 
@@ -238,10 +239,7 @@ pub fn project(shown: ProjectShown<'_>, on: On) -> AnyElement {
     };
     let mut rooms = el(&STYLES, classes).on(div().id(id_of("rooms")));
     if shown.panes.talk {
-        let mut talk = el(&STYLES, "talk").on(div()
-            .id(id_of("talk"))
-            .role(Role::Region)
-            .aria_label(words().app.projects.project_view.conversation));
+        let mut talk = el(&STYLES, "talk");
         if both {
             talk = talk.style("width", format!("{}px", shown.talk_width));
         }
@@ -253,7 +251,12 @@ pub fn project(shown: ProjectShown<'_>, on: On) -> AnyElement {
     }
     // The board names its own region.
     if shown.panes.board {
-        rooms = rooms.child(el(&STYLES, "board").element(shown.board));
+        let mut board = el(&STYLES, "board").element(shown.board);
+        // The conversation hidden, its composer stays under the board.
+        if let Some(composer) = shown.docked {
+            board = board.child(el(&STYLES, "dock").element(composer));
+        }
+        rooms = rooms.child(board);
     }
     let mut window = el(&STYLES, "window")
         .on(div().id(id_of("window")).size_full())
@@ -261,5 +264,8 @@ pub fn project(shown: ProjectShown<'_>, on: On) -> AnyElement {
     if let Some(error) = shown.error {
         window = window.element(failure(error, &on));
     }
-    window.child(rooms).into_any_element()
+    match shown.instead {
+        Some(instead) => window.element(instead).into_any_element(),
+        None => window.child(rooms).into_any_element(),
+    }
 }

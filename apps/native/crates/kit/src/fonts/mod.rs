@@ -11,6 +11,13 @@ use std::borrow::Cow;
 use althar_tokens as tokens;
 use gpui_kit::{App, FontFallbacks, FontFeatures, SharedString};
 
+/// The file of a family (as its CSS names it) at a weight the kit sets, for what draws words outside the window.
+pub fn file(family: &str, weight: u16) -> Option<&'static [u8]> {
+    (files::FILES.iter())
+        .find(|(name, at, _)| *name == family && *at == weight)
+        .map(|(_, _, bytes)| *bytes)
+}
+
 /// Loads every file into the app's text system, and into its SVG renderer, which sets a document's `<text>` from
 /// fonts of its own and otherwise knows only the system's: there a family the kit names is found at the weight
 /// asked (by the hundred, which is all usvg reads of a `font-weight`), and a name the system has no font by is

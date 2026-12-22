@@ -5,7 +5,6 @@
 //! Its rounds are made again only as what they are made of moves: its items, its head, a word streamed, or the minute
 //! (the second, while its clock runs). Hidden, it reads nothing and makes nothing.
 
-use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -30,7 +29,8 @@ use althar_kit_chrome::task_menu::{
     TaskMenuHandlers, TaskMenuProps,
 };
 use althar_kit_chrome::title_bar::{Lights, TitleBar, TitleBarProps};
-use althar_kit_reads::shell::ThreadShellProvider;
+use althar_kit_outputs::{NoOutputs, NoOutputsProps};
+use althar_kit_reads::shell::{CanvasRef, ThreadShellProvider};
 use althar_kit_thread::part::Held;
 use althar_kit_thread::task_face::{TaskFace, clear};
 use althar_kit_thread::thread::ThreadMeasure;
@@ -42,22 +42,26 @@ use althar_store::wire::CollectionKey;
 use althar_words::words;
 use futures_lite::future::BoxedLocal;
 use gpui_kit::{
-    AnyElement, AnyView, App, Context, Entity, FocusHandle, InteractiveElement, IntoElement,
-    KeyDownEvent, Keystroke, ListOffset, ListScrollEvent, ListState, ParentElement, Render,
-    SharedString, Styled, Subscription, Task, WeakEntity, Window, div, px,
+    AnyElement, AnyView, App, AppContext as _, Context, Entity, FocusHandle, InteractiveElement,
+    IntoElement, KeyDownEvent, Keystroke, ListOffset, ListScrollEvent, ListState, ParentElement,
+    Render, SharedString, Styled, Subscription, Task, WeakEntity, Window, div, px,
 };
 use jiff::Timestamp;
 
 use super::calls_view::{CallAct, OnCall, calls};
 use super::composer_view::{ComposerPane, Ways, lead_name};
 use super::model::{TaskModel, ToClose, doing, presses};
+use super::no_outputs::{looked_of, nothing_of};
+use super::outputs::has_outputs;
+use super::outputs_view::{Shown, outputs};
 use super::rounds_view::{Reviewing, Rounds, reviewing_line};
 use super::standing::{
     Face, StandingBy, StepStands, calls_of, elapsed_of, opening_face, status_of, steps_of, took_of,
     waits_as_read,
 };
 use super::stuck_view::StuckBy;
-use crate::model::Task as Work;
+use crate::features::canvases::model::OpenCanvas;
+use crate::features::canvases::view::{CanvasDraft, CanvasScreen};
 use crate::models::{Earlier, task_of_thread};
 use crate::navigation::Place;
 use crate::shared::calls::reply_of;
@@ -68,13 +72,14 @@ use crate::shared::models::catalog::ModelPrefs;
 use crate::shared::tasks::TaskStatus;
 use crate::shared::thread::kit;
 use crate::shared::thread::view::{Answering, Draws, PartReads, ThreadAct, earlier_turns};
-use crate::shared::words::{MINUTE, SECOND, clock, short_folder};
+use crate::shared::ticks::Ticks;
+use crate::shared::words::{MINUTE, SECOND, clock, short_folder, workspace_name};
 use crate::state::Saved;
 use crate::styles;
 use crate::views::live::{Holds, Live, scope};
-use crate::views::{Goes, Going, typing};
+use crate::views::{Goes, Going, taken};
 
-static STYLES: Module = styles::module("renderer/features/task/Task.module.css");
+pub(super) static STYLES: Module = styles::module("renderer/features/task/Task.module.css");
 
 /// How long a title may be, as the runtime keeps it.
 const TITLE_LENGTH: usize = 60;
@@ -137,12 +142,13 @@ pub struct TaskScreen {
     earlier: Earlier,
     at_top: bool,
     beside: Option<AnyView>,
+    /// The canvas shown there, by its id, where it is one.
+    canvas: Option<String>,
     focus: FocusHandle,
     _observing: [Subscription; 2],
     _telling: Task<()>,
     /// Something of it moves by itself, as it was last drawn: its clock runs each second.
-    moving: Rc<Cell<bool>>,
-    _ticking: Work,
+    ticks: Ticks,
 }
 
 fn kit_status(status: TaskStatus) -> KitStatus {
@@ -169,23 +175,8 @@ impl TaskScreen {
         let parts = PartReads::new(workspace.clone(), &scope);
         let code = CodeBeside::new(workspace.clone(), &thread_id, &scope);
         let bench = BenchWidth::new(saved.clone(), BENCH, 1280., &scope);
-        let moving = Rc::new(Cell::new(false));
+        let ticks = Ticks::new(&scope);
         // The screen's own scope hears the task; what is written is told to the composer alone.
-        let ticking = {
-            let (ticks, moves) = (scope.clone(), moving.clone());
-            scope.spawn(async move {
-                // Each second while something of it moves by itself, else each minute, for how long ago each was said.
-                let mut still = 0;
-                loop {
-                    ticks.sleep(SECOND as u64).await;
-                    still += SECOND;
-                    if moves.get() || still >= MINUTE {
-                        still = 0;
-                        ticks.changed();
-                    }
-                }
-            })
-        };
         let composer = {
             let (at, id) = (workspace.clone(), thread_id.clone());
             let me = cx.entity().downgrade();
@@ -254,12 +245,12 @@ impl TaskScreen {
             earlier: Earlier::default(),
             at_top: false,
             beside: None,
+            canvas: None,
             focus: cx.focus_handle(),
             thread_id,
             _observing: observing,
             _telling: telling,
-            moving,
-            _ticking: ticking,
+            ticks,
         };
         screen.refresh(cx);
         screen
@@ -290,6 +281,7 @@ impl TaskScreen {
     pub fn set_shown(&mut self, shown: bool, cx: &mut Context<TaskScreen>) {
         self.shown = shown;
         self.model.set_shown(shown);
+        self.ticks.shown(shown, false);
         self.holds
             .set(if shown { vec![self.key()] } else { Vec::new() });
         self.refresh(cx);
@@ -299,7 +291,32 @@ impl TaskScreen {
     /// Shows `view` beside the conversation, or nothing.
     pub fn set_beside(&mut self, view: Option<AnyView>, cx: &mut Context<TaskScreen>) {
         self.beside = view;
+        self.canvas = None;
         cx.notify();
+    }
+
+    /// Opens a canvas beside the conversation, in place of what is there: comments on it wait in the conversation's draft.
+    pub fn open_canvas(
+        &mut self,
+        open: OpenCanvas,
+        cx: &mut Context<TaskScreen>,
+    ) -> Entity<CanvasScreen> {
+        self.code.close();
+        let id = open.canvas_id.clone();
+        let draft = CanvasDraft {
+            comments: self.model.composing().comments.clone(),
+            key: self.model.draft().to_owned(),
+        };
+        let (live, me) = (self.live.clone(), cx.weak_entity());
+        let screen = cx.new(|cx| {
+            let close = move |_: &mut Window, cx: &mut App| {
+                let _ = me.update(cx, |this, cx| this.set_beside(None, cx));
+            };
+            CanvasScreen::new(live, open, Some(draft), close, cx)
+        });
+        self.set_beside(Some(screen.clone().into()), cx);
+        self.canvas = Some(id);
+        screen
     }
 
     pub fn beside(&self) -> Option<&AnyView> {
@@ -622,6 +639,7 @@ impl TaskScreen {
             names: Rc::new(self.model.names()),
             signed: None,
             card: None,
+            cards: self.model.cards().clone(),
             retryable: head.retryable == Some(true),
             ways_out: !busy && !stuck,
             undoable: if undoing {
@@ -802,6 +820,11 @@ impl TaskScreen {
         let mut face = TaskFace::new("task-face")
             .blocks(&self.blocks, list)
             .composer(self.composer.clone());
+        // Code opened since takes a canvas's place, as a canvas opened takes its.
+        if self.canvas.is_some() && self.code.is_open() {
+            self.canvas = None;
+            self.beside = None;
+        }
         if let Some(beside) = &self.beside {
             face = face.panel(div().size_full().child(beside.clone()).into_any_element());
         } else {
@@ -815,8 +838,20 @@ impl TaskScreen {
             }
         }
         // What the lead names opens beside the thread, from any part of it.
+        let mut shell = self.code.shell();
+        shell.opened_canvas = self.canvas.clone().map(Into::into);
+        shell.open_canvas = Some(Rc::new(move |canvas: CanvasRef, _, cx| {
+            let open = OpenCanvas {
+                canvas_id: canvas.canvas_id.to_string(),
+                version: canvas.version,
+                follow: false,
+            };
+            let _ = me_too.update(cx, |this, cx| {
+                this.open_canvas(open, cx);
+            });
+        }));
         el(&STYLES, "face")
-            .element(ThreadShellProvider::new(self.code.shell(), face))
+            .element(ThreadShellProvider::new(shell, face))
             .into_any_element()
     }
 
@@ -1174,6 +1209,68 @@ impl TaskScreen {
         }
     }
 
+    /// What it made: its change and what it can do with it, or, before it made anything, what is true of it.
+    fn outputs_face(
+        &self,
+        head: &ThreadSnapshot,
+        items: &[ThreadItem],
+        cx: &mut Context<TaskScreen>,
+    ) -> AnyElement {
+        let face = el(&STYLES, "outputsFace");
+        let names = self.model.names();
+        if !has_outputs(&head.task) && head.usage.as_deref().unwrap_or_default().is_empty() {
+            let lead = head.session.as_ref().map_or_else(
+                || words().app.task.view.lead.to_owned(),
+                |session| {
+                    let model = self.model.lead_model(session);
+                    names
+                        .model(Some(&session.agent_id), model.as_deref(), None)
+                        .name
+                },
+            );
+            let nothing = nothing_of(head, &lead);
+            let looked = looked_of(head.task.worktree.as_deref(), items);
+            return face
+                .element(NoOutputs::new(
+                    "no-outputs",
+                    NoOutputsProps {
+                        title: nothing.title.into(),
+                        note: Some(nothing.note.into()),
+                        working: nothing.working,
+                        looked: looked.into_iter().map(Into::into).collect(),
+                        heading_level: None,
+                    },
+                ))
+                .into_any_element();
+        }
+        let me = cx.entity().downgrade();
+        let tell = Rc::new(move |words: String, _: &mut Window, cx: &mut App| {
+            let _ = me.update(cx, |this, cx| {
+                let sending = this.model.send(&words, false, None, Default::default());
+                this.model.scope().detach(async move {
+                    sending.await;
+                });
+                cx.notify();
+            });
+        });
+        let goes = self.goes.clone();
+        let place = workspace_name(self.workspace != althar_client::HERE, None).name;
+        face.element(outputs(&Shown {
+            head,
+            items,
+            model: &self.model,
+            names: &names,
+            saved: &self.saved,
+            place: &place,
+            on_file: None,
+            tell,
+            on_connect: Rc::new(move |_, cx| {
+                goes.tell(Going::OpenSettings(Some("connections".into())), cx)
+            }),
+        }))
+        .into_any_element()
+    }
+
     /// Abandoning it asks first, saying what happens to its worktree and branch, and offering to close its pull requests.
     fn abandon_dialog(
         &self,
@@ -1338,7 +1435,10 @@ impl TaskScreen {
             return false;
         }
         // Never while something is typed, or with something else open.
-        if self.abandoning.is_some() || self.attaching.is_some() || self.renaming || typing(window)
+        if self.abandoning.is_some()
+            || self.attaching.is_some()
+            || self.renaming
+            || taken(window, cx)
         {
             return false;
         }
@@ -1351,7 +1451,8 @@ impl TaskScreen {
         match keystroke.key.as_str() {
             // What is open beside it closes first.
             "escape" if self.code.close() => {}
-            "escape" => self.back(cx),
+            // Back to the project with nothing focused: a button that has the keys keeps the person here.
+            "escape" if window.focused(cx).is_none() => self.back(cx),
             "c" => self.set_face(Face::Talk, cx),
             "o" => self.set_face(Face::Out, cx),
             "g" if graph => self.set_face(Face::Graph, cx),
@@ -1409,13 +1510,14 @@ impl Render for TaskScreen {
         };
         self.project = Some(head.project.id.clone());
         self.open(&head);
-        self.moving.set(self.shown && self.model.moves(&head));
+        self.ticks.shown(self.shown, self.model.moves(&head));
         let items = self.model.items();
         let bar = self.bar(&head, &items, now, cx);
         let face = match self.shown_face(&head) {
             Face::Talk => self.conversation_face(&head, &items, now, window, cx),
-            // What it made (`Outputs.tsx`) and its steps (`GraphFace.tsx`) are drawn next.
-            Face::Out | Face::Graph => el(&STYLES, "outputsFace").into_any_element(),
+            Face::Out => self.outputs_face(&head, &items, cx),
+            // Its steps (`GraphFace.tsx`) are drawn next.
+            Face::Graph => el(&STYLES, "outputsFace").into_any_element(),
         };
         let mut over: Vec<AnyElement> = Vec::new();
         over.extend(

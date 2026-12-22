@@ -12,6 +12,7 @@
 //! - [`api`]: any call a screen makes beside the store's own ([`Calls`]); [`reads`]: what it reads beside the store,
 //!   each by its key, kept current by the feed ([`Reads`]); [`pressing`]: a press on what isn't the store's
 //!   ([`Presses`]).
+//! - [`dictation`]: dictation on this computer, a port the shell answers.
 //!
 //! Data flows one way: the workspace's feed moves the store, the store says it moved, whoever reads it reads its
 //! selectors; a press goes back through the store, which shows it at once and holds it until the change that names
@@ -20,6 +21,7 @@
 pub mod api;
 pub mod calls;
 pub mod connected;
+pub mod dictation;
 pub mod elsewhere;
 pub mod errors;
 pub mod live;
@@ -36,7 +38,7 @@ pub use calls::{Commands, ContractCalls};
 pub use connected::Connected;
 pub use errors::{Failed, code_words, error_words, refusal_of};
 pub use live::{Hearing, LiveLane};
-pub use press::{Press, command_id};
+pub use press::{Press, command_id, new_project_id};
 pub use pressing::{PressOrder, Pressed, Presses};
 pub use reads::{Read, ReadKey, Reads};
 pub use workspace::{Listener, Sender, Synced, Workspace};

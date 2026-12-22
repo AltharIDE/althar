@@ -29,15 +29,18 @@ import { productName, version } from './stage.ts'
  * - installed: Windows' installer run silently, and what it leaves checked (the person's own folder, Start menu, Apps list and
  *   althar:// links); a Mac's app out of its zip, its signature checked; Linux's AppImage as it is;
  * - its own Node runs, and loads the speech engine, the computer's driver and a terminal's shell from its packages; no agent's own
- *   program ships;
- * - Althar opens on a profile of its own, with no Node on its PATH, until its first screen is drawn from its runtime;
+ *   program ships; its speech process answers over the pipes the app asks it by;
+ * - Althar opens on a profile of its own, with no Node on its PATH, until its first screen is drawn from its runtime,
+ *   and `althar` on the command line reaches it there;
  * - a newer version on a feed on this computer is found, downloaded, checked and in place once Althar quits;
  * - uninstalled, on Windows, it leaves nothing it put there.
  *
- * It needs a display (`xvfb-run` on Linux). It says nothing of signing in, a task or dictation. `--no-update` leaves out the update.
+ * It needs a display (`xvfb-run` on Linux). It says nothing of signing in, a task, or what dictation writes down. `--no-update` leaves out the update.
  */
 
 const dist = join(import.meta.dirname, '..', '..', 'out', 'dist')
+/** `althar` on the command line, built by `bun run build` in apps/cli. */
+const commandLine = join(import.meta.dirname, '..', '..', '..', 'cli', 'dist', 'althar.js')
 const mac = process.platform === 'darwin'
 const windows = process.platform === 'win32'
 const updating = !process.argv.includes('--no-update')
@@ -161,14 +164,35 @@ const start = (program: string, profile: string, feed?: string) => {
 
 type Started = ReturnType<typeof start>
 
-/** Quits it as the system asks an app to: its window closed on Windows, a signal elsewhere. Whether it said it quit. */
+/** Asks the window of a process that hears Windows end the session to close, as a program that wants the app gone does. */
+const closeSession = (pid: number) => `
+$user = Add-Type -PassThru -Name User -Namespace Althar -MemberDefinition @'
+[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string name, IntPtr title);
+[DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
+[DllImport("user32.dll")] public static extern bool PostMessage(IntPtr window, uint message, IntPtr w, IntPtr l);
+'@
+$window = [IntPtr]::Zero
+while ($true) {
+  $window = $user::FindWindowEx([IntPtr]::Zero, $window, 'AltharSession', [IntPtr]::Zero)
+  if ($window -eq [IntPtr]::Zero) { Write-Error 'No window of Althar hears the session end'; exit 1 }
+  $process = 0
+  [void]$user::GetWindowThreadProcessId($window, [ref]$process)
+  if ($process -eq ${pid}) { break }
+}
+# WM_CLOSE
+if (-not $user::PostMessage($window, 0x10, [IntPtr]::Zero, [IntPtr]::Zero)) { exit 1 }
+exit 0
+`
+
+/** Quits it as the system asks an app to: the window that hears it on Windows, a signal elsewhere. Whether it said it quit. */
 const quit = async ({ child, main }: Started) => {
   // The AppImage's own process runs the app as its child: the signal is the app's, by the pid its log names.
   const pid = /message="Althar started".* pid=(\d+)/.exec(read(main))?.[1]
-  // Its main window, as the taskbar closes it: `taskkill` asks a window of its own choosing.
+  // Closing its window would leave it in the tray: Windows, an installer or a task manager asks this one, which nobody
+  // sees (crates/app/src/signals.rs).
   if (windows) {
-    const close = `if (-not (Get-Process -Id ${pid ?? child.pid}).CloseMainWindow()) { exit 1 }`
-    const asked = spawnSync('powershell', ['-NoProfile', '-Command', close], { stdio: 'inherit' })
+    const script = Buffer.from(closeSession(Number(pid ?? child.pid)), 'utf16le').toString('base64')
+    const asked = spawnSync('powershell', ['-NoProfile', '-EncodedCommand', script], { stdio: 'inherit' })
     if (asked.status !== 0) return false
   } else process.kill(Number(pid ?? child.pid), 'SIGTERM')
   return until(() => read(main).includes('message="Althar quit"') && (child.exitCode !== null || child.signalCode !== null), 60)
@@ -237,6 +261,27 @@ tries("a terminal's shell starts", () =>
     join(modules, 'node-pty'),
   ),
 )
+/** What the packaged speech process answers over its pipes, as the app speaks to it (crates/shell/src/dictation/speech.rs). */
+const speechSays = async (question: Record<string, unknown>) => {
+  const env = { ...process.env, ALTHAR_SPEECH: join(home, 'speech') }
+  const child = spawn(node, [join(resources, 'speech', 'speech.js')], { cwd: resources, env, stdio: ['pipe', 'pipe', 'inherit'] })
+  let said = ''
+  child.stdout.setEncoding('utf8').on('data', (data: string) => (said += data))
+  child.stdin.write(`${JSON.stringify({ id: '1', ...question })}\n`)
+  await until(() => said.includes('\n') || child.exitCode !== null, 60)
+  // It goes with its input, as the app's end of it closes.
+  child.stdin.end()
+  const gone = await until(() => child.exitCode === 0, 30)
+  if (!gone) child.kill()
+  return { said: said.trim(), gone }
+}
+// Nothing it knows, which it says without the model, 670 MB no smoke brings down.
+const answered = await speechSays({ type: 'hello' })
+check(
+  'the speech process answers over its pipes',
+  answered.said === `{"type":"answer","id":"1","error":"The speech process doesn't know hello."}`,
+)
+check('and goes as they close', answered.gone)
 check("no agent's own program ships", agentProgramsIn(resources).length === 0)
 
 const drawn = (started: Started) => until(() => read(started.main).includes('stage=first-screen-drawn'), 150)
@@ -244,6 +289,16 @@ const first = start(installed.program, join(home, 'profile'))
 const opened = await drawn(first)
 check('Althar opens, its first screen drawn from its runtime', opened)
 check(`it is a packaged ${version}`, read(first.main).includes(`version=${version} `) && read(first.main).includes('packaged=true'))
+/** What `althar` on the command line says of the workspace open in the app, over the runtime's private socket. */
+const inspected = spawnSync(node, [commandLine, 'inspect', '--profile', join(home, 'profile')], {
+  encoding: 'utf8',
+  timeout: 60_000,
+})
+check(
+  '`althar` on the command line reaches it',
+  inspected.status === 0 && /home_[0-9a-f]{32}/.test(inspected.stdout),
+  `${inspected.stdout}${inspected.stderr}${inspected.error?.message ?? ''}`,
+)
 check('it quits when asked, its runtime stopped', await quit(first))
 if (failed > 0) logs(first)
 
@@ -260,10 +315,8 @@ if (updating && opened) {
       : join(home, 'cache', 'althar-updater')
   const pending = join(cache, 'pending', 'update-info.json')
   check('the newer version is found and downloaded', await until(() => read(pending).includes(feed.name), 120))
-  // On a Mac the app in the zip is unpacked and its signature checked before it is ready.
-  if (mac)
-    await until(() => existsSync(join(cache, 'pending', feed.name.replace('.zip', ''), 'Althar.app', 'Contents', 'MacOS', 'Althar')), 60)
-  await sleep(mac ? 10_000 : 1000)
+  // On a Mac the app in the zip is unpacked and its signature checked before it is ready, which takes a slow disk a while.
+  check('and is ready to go in', await until(() => read(second.main).includes('message="Update ready"'), 180))
   check('Althar quits with it', await quit(second))
   const replaced = () => {
     if (!mac) return existsSync(installed.program) && statSync(installed.program).ctimeMs !== before

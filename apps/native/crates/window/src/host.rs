@@ -12,10 +12,13 @@
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use futures_lite::future::{BoxedLocal, FutureExt};
 use serde_json::Value;
 
+use crate::shared::items::files::Attached;
+use crate::shared::items::images::{PictureType, ReadImage, picture_url};
 use crate::shared::window::preferences::Preferences;
 
 /// A repository found where people keep code: known by the shell's id and where it is, never by its path.
@@ -35,6 +38,13 @@ pub struct FoundRepository {
 pub struct FoundRepositories {
     pub looked_in: Vec<String>,
     pub repositories: Vec<FoundRepository>,
+}
+
+/// Where a clone goes: a grant for the folder, and where it is, as the person knows the place.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ClonePlace {
+    pub grant: String,
+    pub place: String,
 }
 
 /// What a folder is chosen for: an account's is often hidden, as ~/.codex-work is, and those show too.
@@ -107,6 +117,21 @@ impl StoragePlace {
     }
 }
 
+/// Where what is added to a message is: a path on this computer, or, pasted with no file behind it, its bytes.
+#[derive(Clone, Debug)]
+pub enum AddedFrom {
+    Path(PathBuf),
+    Bytes(Arc<[u8]>),
+}
+
+/// Why a picture can't go as an image.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ImageRefused {
+    TooLarge,
+    Unreadable,
+    Unsupported,
+}
+
 /// What the window asks of the shell.
 pub trait Host {
     /// The system the app runs on (`host.platform`).
@@ -130,8 +155,49 @@ pub trait Host {
         async { None }.boxed_local()
     }
 
+    /// Asks for folders for a new project, several at once (`host.pickFolders`): a grant for each, in the order chosen;
+    /// none where the person cancels.
+    fn pick_folders(&self) -> BoxedLocal<Vec<String>> {
+        async { Vec::new() }.boxed_local()
+    }
+
+    /// Asks where a new repository named `name` goes (`host.pickPlace`): a grant for the folder it is made in; none where
+    /// the person cancels.
+    fn pick_place(&self, _name: &str) -> BoxedLocal<Option<String>> {
+        async { None }.boxed_local()
+    }
+
+    /// Where a clone goes unless the person chooses (`host.clonePlace`); none where there is nowhere usual.
+    fn clone_place(&self) -> BoxedLocal<Option<ClonePlace>> {
+        async { None }.boxed_local()
+    }
+
+    /// Asks for another place for a clone (`host.pickClonePlace`); none where the person cancels.
+    fn pick_clone_place(&self) -> BoxedLocal<Option<ClonePlace>> {
+        async { None }.boxed_local()
+    }
+
+    /// Opens where the person lets Althar into a folder a Mac keeps closed (`host.openFolderAccess`).
+    fn open_folder_access(&self) {}
+
     /// The grant of a folder dropped on the window (`host.grantDropped`); none for what isn't a folder.
     fn grant_dropped(&self, _path: PathBuf) -> BoxedLocal<Option<String>> {
+        async { None }.boxed_local()
+    }
+
+    /// Reads a picture added to a message, drawn smaller where it is large (the renderer's `readImage`), off the thread
+    /// that answers the person.
+    fn read_image(
+        &self,
+        _name: &str,
+        _from: AddedFrom,
+    ) -> BoxedLocal<Result<ReadImage, ImageRefused>> {
+        async { Err(ImageRefused::Unreadable) }.boxed_local()
+    }
+
+    /// Measures and grants a file or folder added to a message (`host.attach`): what the window is told of it, never its
+    /// path; none where it couldn't be asked.
+    fn attach(&self, _path: PathBuf) -> BoxedLocal<Option<Attached>> {
         async { None }.boxed_local()
     }
 
@@ -223,6 +289,13 @@ pub struct FakeHost {
     pub app_version: Option<String>,
     /// The grant of the folder the person picks next.
     pub picks: Option<String>,
+    /// The grants of the folders picked next for a new project, one press after another: none is a cancel.
+    pub picks_several: Rc<RefCell<Vec<Vec<String>>>>,
+    /// The grant of the folder a new repository is put in.
+    pub place: Option<String>,
+    /// Where a clone goes unless the person chooses, and where they choose.
+    pub clone_place: Option<ClonePlace>,
+    pub other_place: Option<ClonePlace>,
     /// What is found where people keep code; none where the look fails.
     pub found: Option<FoundRepositories>,
     /// The token on the clipboard.
@@ -248,6 +321,31 @@ impl Host for FakeHost {
     fn pick_folder(&self, _purpose: PickFor) -> BoxedLocal<Option<String>> {
         let picks = self.picks.clone();
         async { picks }.boxed_local()
+    }
+
+    fn pick_folders(&self) -> BoxedLocal<Vec<String>> {
+        let mut presses = self.picks_several.borrow_mut();
+        let picks = if presses.is_empty() {
+            Vec::new()
+        } else {
+            presses.remove(0)
+        };
+        async { picks }.boxed_local()
+    }
+
+    fn pick_place(&self, _name: &str) -> BoxedLocal<Option<String>> {
+        let place = self.place.clone();
+        async { place }.boxed_local()
+    }
+
+    fn clone_place(&self) -> BoxedLocal<Option<ClonePlace>> {
+        let place = self.clone_place.clone();
+        async { place }.boxed_local()
+    }
+
+    fn pick_clone_place(&self) -> BoxedLocal<Option<ClonePlace>> {
+        let place = self.other_place.clone();
+        async { place }.boxed_local()
     }
 
     /// A folder is a path with no dot in its name, granted as `dropped:<its name>`.
@@ -284,6 +382,48 @@ impl Host for FakeHost {
     fn find_repositories(&self) -> BoxedLocal<Option<FoundRepositories>> {
         let found = self.found.clone();
         async { found }.boxed_local()
+    }
+
+    /// A picture's bytes as they are, by its name: one named "large…" is too large, "broken…" unreadable.
+    fn read_image(
+        &self,
+        name: &str,
+        _from: AddedFrom,
+    ) -> BoxedLocal<Result<ReadImage, ImageRefused>> {
+        let read = if name.starts_with("large") {
+            Err(ImageRefused::TooLarge)
+        } else if name.starts_with("broken") {
+            Err(ImageRefused::Unreadable)
+        } else {
+            let digest = format!("digest of {name}");
+            Ok(ReadImage {
+                name: name.to_owned(),
+                media_type: PictureType::Png,
+                data: "AAAA".to_owned(),
+                src: picture_url(&digest, true),
+                digest,
+                bytes: 3,
+                width: None,
+                height: None,
+            })
+        };
+        async { read }.boxed_local()
+    }
+
+    /// Granted as `attached:<its name>`: a folder is a path with no dot in its name.
+    fn attach(&self, path: PathBuf) -> BoxedLocal<Option<Attached>> {
+        let attached = path.file_name().map(|name| {
+            let name = name.to_string_lossy().into_owned();
+            let folder = !name.contains('.');
+            Attached::Ok {
+                grant: format!("attached:{name}"),
+                name,
+                folder,
+                bytes: 12.0,
+                entries: folder.then_some(2.0),
+            }
+        });
+        async { attached }.boxed_local()
     }
 
     /// Those it found, granted as `found:<id>`.

@@ -57,9 +57,9 @@ impl BoardScreen {
     ) -> BoardScreen {
         let workspace = live.read(cx).workspace().clone();
         let (scope, telling) = scope(&workspace, cx);
-        // The window's merges and what arrived in Settled: until the window keeps one of each for every screen, the
-        // board's own, over what the window keeps on disk.
-        let merges = Merges::new(&scope);
+        // What arrived in Settled: until the window keeps one for every screen, the board's own, over what the window keeps
+        // on disk.
+        let merges = Merges::of(&workspace, &scope);
         let arrived = Rc::new(Arrived::new(saved.clone()));
         let model = BoardModel::new(workspace.clone(), &project_id, merges, arrived, &scope);
         let told = {

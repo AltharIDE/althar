@@ -57,7 +57,7 @@ pub struct Placement {
 }
 
 /// A model by the name people know it by, from its agent's id and its own.
-pub type ModelName = dyn Fn(&str, &str) -> String;
+pub type ModelName<'a> = dyn Fn(&str, &str) -> String + 'a;
 
 /// What `placement_of` reads.
 #[derive(Clone)]
@@ -77,7 +77,7 @@ pub struct PlacementInput<'a> {
     pub workspace: Option<String>,
     pub agent_name: &'a dyn Fn(&str) -> String,
     /// A model by the name people know it by: claude-opus-5-5 Claude Opus 5.5. None names it as it is.
-    pub model_name: Option<&'a ModelName>,
+    pub model_name: Option<&'a ModelName<'a>>,
 }
 
 fn free_of(worker: &ProjectWorker) -> AppProjectsRunsOnFreeWorker {

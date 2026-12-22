@@ -11,6 +11,7 @@ use althar_web::addresses::FrameKind;
 use althar_web::guards::{self, Verdict};
 use althar_web::protocol::{FromHelper, PageId, Purpose};
 use althar_web::rules;
+use althar_web::tunnels;
 use base64::Engine;
 use cef::*;
 
@@ -225,7 +226,7 @@ wrap_resource_request_handler! {
         fn on_before_resource_load(
             &self,
             _browser: Option<&mut Browser>,
-            _frame: Option<&mut Frame>,
+            frame: Option<&mut Frame>,
             request: Option<&mut Request>,
             _callback: Option<&mut Callback>,
         ) -> ReturnValue {
@@ -243,8 +244,109 @@ wrap_resource_request_handler! {
                     say(&FromHelper::Refused { page: self.shared.page, url, why: why.into() });
                     ReturnValue::CANCEL
                 }
-                None => ReturnValue::CONTINUE,
+                None => {
+                    self.carry(&url, frame, request);
+                    ReturnValue::CONTINUE
+                }
             }
+        }
+
+        fn on_resource_load_complete(
+            &self,
+            _browser: Option<&mut Browser>,
+            _frame: Option<&mut Frame>,
+            request: Option<&mut Request>,
+            response: Option<&mut Response>,
+            status: UrlrequestStatus,
+            _received_content_length: i64,
+        ) {
+            let Some(request) = request else { return };
+            // A load called off isn't a failure.
+            if self.shared.purpose != Purpose::Beside || status == UrlrequestStatus::CANCELED {
+                return;
+            }
+            if response.as_ref().is_some_and(|response| response.error() == Errorcode::ABORTED) {
+                return;
+            }
+            let kind = request.resource_type();
+            let failed = failure_of(status, response);
+            // A page that didn't load at all is said as itself (`FromHelper::Failed`).
+            if kind == ResourceType::MAIN_FRAME && status != UrlrequestStatus::SUCCESS {
+                return;
+            }
+            let url = CefString::from(&request.url()).to_string();
+            let run = {
+                let ways = (self.shared.ways.lock()).unwrap_or_else(|poison| poison.into_inner());
+                !ways.is_empty()
+                    && tunnels::host_of(&url).is_some_and(|host| ways.iter().any(|way| way.host == host))
+            };
+            if failed.is_none() && !run {
+                return;
+            }
+            say(&FromHelper::Fetched {
+                page: self.shared.page,
+                method: CefString::from(&request.method()).to_string(),
+                url,
+                failed,
+                needed: matches!(kind, ResourceType::SCRIPT | ResourceType::STYLESHEET),
+                run,
+            });
+        }
+    }
+}
+
+/// An error as Chromium names it, `net::ERR_CONNECTION_REFUSED`.
+fn error_name(error: Errorcode) -> String {
+    let code: sys::cef_errorcode_t = error.into();
+    format!("net::{code:?}")
+}
+
+/// Why a request failed, as the lead reads it in the page's logs: how it ended, or a status of 400 or more, with
+/// the server's words for it where CEF has them.
+fn failure_of(status: UrlrequestStatus, response: Option<&mut Response>) -> Option<String> {
+    let (code, text, error) = response.map_or((0, String::new(), Errorcode::NONE), |response| {
+        (
+            response.status(),
+            CefString::from(&response.status_text()).to_string(),
+            response.error(),
+        )
+    });
+    if status != UrlrequestStatus::SUCCESS {
+        return Some(format!("failed: {}", error_name(error)));
+    }
+    let said = if text.trim().is_empty() {
+        code.to_string()
+    } else {
+        format!("{code} {}", text.trim())
+    };
+    (code >= 400).then(|| format!("answered {said}"))
+}
+
+impl PageRequests {
+    /// A request to a tunnel the page opened carries its secret, where it is the tunnel's own page that asks or Althar
+    /// that sent it there.
+    fn carry(&self, url: &str, frame: Option<&mut Frame>, request: &mut Request) {
+        let ways = (self.shared.ways.lock()).unwrap_or_else(|poison| poison.into_inner());
+        if ways.is_empty() {
+            return;
+        }
+        let main = frame.as_ref().is_none_or(|frame| frame.is_main() != 0);
+        let frame = frame.map(|frame| CefString::from(&frame.url()).to_string());
+        let referrer = CefString::from(&request.referrer_url()).to_string();
+        let sent = (self.shared.sent.lock()).unwrap_or_else(|poison| poison.into_inner());
+        let asked = tunnels::Asked {
+            url,
+            main_frame: self.navigation && main,
+            frame: frame.as_deref().filter(|url| !url.is_empty()),
+            referrer: Some(referrer.as_str()).filter(|url| !url.is_empty()),
+            sent: sent.as_deref(),
+        };
+        if let Some(secret) = tunnels::carries(&ways, &asked) {
+            request.set_header_by_name(
+                Some(&CefString::from(tunnels::loopback::PREVIEW_HEADER)),
+                Some(&CefString::from(secret)),
+                1,
+            );
         }
     }
 }
@@ -270,7 +372,16 @@ wrap_request_handler! {
             if self.shared.purpose == Purpose::Beside {
                 // What the app asked for itself (an agent's `page_open`, the address bar) loads as asked; what the page
                 // does, a link, a form, a script or a redirect, goes through the guards (`guards.ts`'s `navigation`).
-                let source = request.transition_type().get_raw() & TransitionType::SOURCE_MASK.get_raw();
+                let transition = request.transition_type().get_raw();
+                let source = transition & TransitionType::SOURCE_MASK.get_raw();
+                if main && is_redirect == 0 {
+                    // An address asked for or typed, or a move of the bar's; what a document starts itself never goes
+                    // as Althar's.
+                    let sent = source == TransitionType::EXPLICIT.get_raw()
+                        || source == TransitionType::RELOAD.get_raw()
+                        || transition & TransitionType::FORWARD_BACK_FLAG.get_raw() != 0;
+                    self.shared.send_to(sent.then(|| tunnels::host_of(&url)).flatten());
+                }
                 if is_redirect == 0 && source == TransitionType::EXPLICIT.get_raw() {
                     return 0;
                 }

@@ -312,10 +312,11 @@ impl ProjectRoom {
         plan_id: &str,
         steps: Value,
         end: Option<Value>,
+        works_in: Option<Value>,
         toward: Option<Value>,
     ) -> BoxedLocal<Result<(), Failed>> {
         let mut payload = json!({ "planId": plan_id, "steps": steps });
-        for (name, value) in [("end", end), ("toward", toward)] {
+        for (name, value) in [("end", end), ("worksIn", works_in), ("toward", toward)] {
             if let Some(value) = value {
                 payload[name] = value;
             }
@@ -323,15 +324,21 @@ impl ProjectRoom {
         self.call::<calls::ChangePlan>(payload)
     }
 
-    /// Changes a plan's steps, and where it ends and goes toward, before it starts.
+    /// Changes a plan's steps, and where it ends, works and goes toward, before it starts.
     pub fn change_plan(
         &self,
         plan_id: &str,
         steps: Value,
         end: Option<Value>,
+        works_in: Option<Value>,
         toward: Option<Value>,
     ) -> BoxedLocal<bool> {
-        self.act(self.change_plan_call(plan_id, steps, end, toward))
+        self.act(self.change_plan_call(plan_id, steps, end, works_in, toward))
+    }
+
+    /// Picks another preset for a plan before it starts, by name: its parts change to match.
+    pub fn apply_preset(&self, plan_id: &str, preset: &str) -> BoxedLocal<bool> {
+        self.act(self.call::<calls::ApplyPreset>(json!({ "planId": plan_id, "preset": preset })))
     }
 
     /// Holds the plan, makes a branch the remote doesn't have from the default branch, then points the plan at it
@@ -359,7 +366,7 @@ impl ProjectRoom {
                 "projectId": room.0.project_id, "repositoryId": repository_id, "branch": branch,
             }))?;
             let made = calls.call::<calls::CreateBranch>(payload).await?;
-            room.change_plan_call(&plan_id, steps, end, Some(json!(made)))
+            room.change_plan_call(&plan_id, steps, end, None, Some(json!(made)))
                 .await
         })
     }

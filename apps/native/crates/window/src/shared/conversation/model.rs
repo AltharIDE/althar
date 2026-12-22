@@ -20,7 +20,8 @@ use althar_client::reads::{Heard, Read, Watch};
 use althar_client::{Failed, Hearing, Press, Workspace, command_id};
 use althar_contract::{
     Call, ContextUse, CoordinatorSnapshot, CoordinatorSnapshotAccepting, FieldAnswer,
-    HeardLiveLaneEvent, Lane, SendPayload, SessionSummary, ThreadSnapshot, calls,
+    HeardLiveLaneEvent, Lane, SendPayload, SessionSummary, SwitchAgentPayload, ThreadSnapshot,
+    calls,
 };
 use futures_lite::future::{BoxedLocal, FutureExt};
 use serde::de::DeserializeOwned;
@@ -491,7 +492,7 @@ impl<S: Head> Conversation<S> {
         let press = Press::<calls::Send>::new(
             move |command_id| SendPayload {
                 command_id: command_id.to_owned(),
-                ..payload.clone()
+                ..payload
             },
             move |command_id| {
                 message_on_its_way(&thread, command_id, &words, after + 1.0, &sent)
@@ -499,6 +500,18 @@ impl<S: Head> Conversation<S> {
                     .collect()
             },
         );
+        self.on_its_way(press, outgoing, first, then)
+    }
+
+    /// Sends a press that shows a message, under way until its answer is shown: whether Althar has the message, once
+    /// `first` went.
+    fn on_its_way<C: Call>(
+        &self,
+        press: Press<C>,
+        outgoing: &Outgoing,
+        first: Option<BoxedLocal<Result<(), Failed>>>,
+        then: Option<BoxedLocal<Result<(), Failed>>>,
+    ) -> BoxedLocal<bool> {
         let sending = press.command_id().to_owned();
         self.inner.talking.update(|talking| {
             talking.sending.insert(sending.clone());
@@ -567,13 +580,15 @@ impl<S: Head> Conversation<S> {
         true
     }
 
-    /// Sends a message waiting its turn now, interrupting the agent: taken back first, so one the agent already read is
-    /// never said twice; where Althar didn't take it after, `unsent` puts it back to send again.
+    /// Sends a message waiting its turn now, interrupting the agent, with what it went with (`outgoing`): out of the queue
+    /// and said again at once, taken back first, so one the agent already read is never said twice and stays where it was.
+    /// Where Althar didn't take it after, `unsent` puts it back to send again.
     pub fn send_queued_now(
         &self,
         item_id: &str,
         body: &str,
         after: f64,
+        outgoing: &Outgoing,
         unsent: impl FnOnce() + 'static,
     ) {
         if self.is_sending(item_id) || self.thread_id().is_none() {
@@ -584,30 +599,69 @@ impl<S: Head> Conversation<S> {
             talking.withdrawn.insert(item_id.to_owned());
         });
         let taking = self.call::<calls::TakeBack>(json!({ "itemId": item_id }));
-        let conversation = self.clone();
-        let item = item_id.to_owned();
-        let body = body.to_owned();
-        self.inner.talking.scope().detach(async move {
-            if let Err(failed) = taking.await {
-                conversation.inner.talking.update(|talking| {
-                    talking.withdrawn.remove(&item);
-                });
-                conversation.fail(&failed);
-                return;
+        let taken = Rc::new(Cell::new(false));
+        let first = {
+            let (conversation, item, taken) = (self.clone(), item_id.to_owned(), taken.clone());
+            async move {
+                let went = taking.await;
+                if went.is_ok() {
+                    taken.set(true);
+                } else {
+                    conversation.inner.talking.update(|talking| {
+                        talking.withdrawn.remove(&item);
+                    });
+                }
+                went
             }
-            if !conversation.say(&body, true, after).await {
+            .boxed_local()
+        };
+        let saying = self.say_with(body, true, after, outgoing, Some(first), None);
+        self.inner.talking.scope().detach(async move {
+            if !saying.await && taken.get() {
                 unsent();
             }
         });
     }
 
-    /// Hands the conversation to another agent with what the person says: its first turn, after its brief.
-    pub fn hand_over(&self, choice: &Choice, body: &str) -> BoxedLocal<bool> {
+    /// Hands the conversation to another agent with what the person says and what goes with it (`outgoing`): its first
+    /// turn, after its brief, shown at once after `after` as a send is, never in the queue.
+    pub fn hand_over(
+        &self,
+        choice: &Choice,
+        body: &str,
+        after: f64,
+        outgoing: &Outgoing,
+    ) -> BoxedLocal<bool> {
         let Some(thread_id) = self.thread_id() else {
             return async { false }.boxed_local();
         };
-        let call = self.call::<calls::SwitchAgent>(start_of(&thread_id, choice, Some(body)));
-        self.act(SEND, call)
+        let made = command::<calls::SwitchAgent>(with_outgoing(
+            start_of(&thread_id, choice, Some(body)),
+            outgoing,
+        ));
+        let Ok(payload) = made else {
+            return async { false }.boxed_local();
+        };
+        let words = body.to_owned();
+        let sent = OnItsWay {
+            queued: false,
+            interrupting: false,
+            pictures: outgoing.pictures.clone(),
+            files: outgoing.attached.clone(),
+            at: jiff::Timestamp::now().to_string(),
+        };
+        let press = Press::<calls::SwitchAgent>::new(
+            move |command_id| SwitchAgentPayload {
+                command_id: command_id.to_owned(),
+                ..payload
+            },
+            move |command_id| {
+                message_on_its_way(&thread_id, command_id, &words, after + 1.0, &sent)
+                    .into_iter()
+                    .collect()
+            },
+        );
+        self.on_its_way(press, outgoing, None, None)
     }
 
     /// Tries the agent's last turn again, where it failed: what the person said in it goes again. On its way as a send
@@ -760,11 +814,18 @@ impl<S: Head> Conversation<S> {
         }));
     }
 
-    pub fn change_issue_draft(&self, draft_id: &str, title: &str, body: &str, labels: &[String]) {
+    /// Changes an issue drafted: done once the runtime has it, or said why not.
+    pub fn change_issue_draft(
+        &self,
+        draft_id: &str,
+        title: &str,
+        body: &str,
+        labels: &[String],
+    ) -> BoxedLocal<bool> {
         let call = self.call::<calls::ChangeIssueDraft>(
             json!({ "draftId": draft_id, "title": title, "body": body, "labels": labels }),
         );
-        self.go(self.act(PRESS, call));
+        self.act(PRESS, call)
     }
 
     pub fn discard_issue_draft(&self, draft_id: &str) {

@@ -23,6 +23,9 @@ serde_json = "=1.0.157"
 aes = "=0.9.4"
 sha1_smol = "=1.0.1"
 base64 = "=0.22.1"
+# A picture sent with a message, drawn smaller where it is large (places/pictures.rs): in the lock, with these kinds, as
+# GPUI's.
+image = { version = "=0.25.10", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
 # Local times as the person's computer has them: when a season's icon ends, a report's name.
 jiff.workspace = true
 # Random ids, as Electron's main makes them with randomUUID: an install's, a request's, a keyring's new password; v7, as
@@ -61,8 +64,14 @@ libc = "=0.2.192"
 # The session bus, for the Secret Service, notifications, keeping the computer awake and the launcher's count: zbus and
 # oo7 with the features GPUI's Linux platform builds them with, so the app builds each once.
 [target.'cfg(target_os = "linux")'.dependencies]
+# PulseAudio's libraries, opened as someone dictates, so the app is built and starts without them.
+libloading = "=0.8.9"
 oo7 = { version = "=0.7.3", default-features = false, features = ["async-std", "native_crypto"] }
 zbus = "=6.8.0"
+
+# The microphone, while someone dictates: Core Audio and WASAPI. Not on Linux, where it would need ALSA to build.
+[target.'cfg(any(target_os = "macos", windows))'.dependencies]
+cpal = "=0.18.2"
 
 # The Keychain, for sealing the runtime's secrets on a Mac; and Objective-C, for its login item and its notification
 # centre (in the lock as GPUI's Mac platform has them).
@@ -87,7 +96,13 @@ security-framework = "=3.7.0"
 # and the runtime's launch, its control channel a named pipe on the C runtime's fd 3 (runtime/launch/windows.rs).
 [target.'cfg(windows)'.dependencies]
 # Its notifications (attention/toasts.rs), in the lock as GPUI's Windows platform has it.
-windows = { version = "=0.62.2", features = ["Data_Xml_Dom", "Foundation", "UI_Notifications", "Win32_System_WinRT"] }
+windows = { version = "=0.62.2", features = [
+  "Data_Xml_Dom",
+  "Devices_Enumeration",
+  "Foundation",
+  "UI_Notifications",
+  "Win32_System_WinRT",
+] }
 windows-registry = "=0.6.1"
 windows-sys = { version = "=0.61.2", features = [
   "Win32_Foundation",

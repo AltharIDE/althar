@@ -1,6 +1,9 @@
 //! The renderer's `shared/thread`, being ported (PORTING.md).
 
 pub mod blocks;
+pub mod cards;
+#[cfg(feature = "views")]
+pub mod cards_view;
 pub mod evidence;
 #[cfg(feature = "views")]
 pub mod kit;

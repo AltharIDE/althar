@@ -8,14 +8,17 @@
 //! were, saying so; and where it couldn't open or stopped, why, with what the person can do (`Ask`), which the app
 //! does.
 
+use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use althar_client::{HERE, NotMoved, Standing, Stop, Workspaces};
 use althar_contract::ProjectSummary;
 use althar_kit::text::Typed as _;
 use althar_kit::theme::ActiveTheme as _;
+use althar_store::store::{CollectionView, ShownById};
 use althar_store::wire::CollectionKey;
 use althar_words::words;
 use futures_lite::future::{BoxedLocal, FutureExt};
@@ -27,15 +30,19 @@ use gpui_kit::{
     px,
 };
 
+mod bar;
+
 use super::style::{self, EDGE, GAP, colour, theme};
 use super::{
-    Goes, Going, HomeScreen, Live, ProjectScreen, SettingsScreen, SettingsState, TaskScreen,
+    Goes, Going, HomeScreen, Live, NewProjectScreen, ProjectScreen, SettingsScreen, SettingsState,
+    TaskScreen,
 };
 use crate::features::finder::screen::FinderOverlay;
+use crate::features::project::screen::MakesSettings;
+use crate::features::project_settings::page::ProjectSettingsScreen;
 use crate::features::start::screen::StartScreen;
 use crate::host::Hosted;
 use crate::model::Scope;
-use crate::models::home::name_of;
 use crate::navigation::tabs::{self, TabPlace, Tabs};
 use crate::navigation::{At, Navigator, Place, REST, Resting, Shows, key_of};
 use crate::shared::composer::open_coordinator::Coordinators;
@@ -56,6 +63,13 @@ pub enum Ask {
 /// A saved workspace elsewhere, by the id the app keeps it by: what its window shows while it opens.
 pub type Elsewhere = Rc<dyn Fn(&str) -> Option<althar_client::elsewhere::model::RemoteWorkspace>>;
 
+/// A workspace's projects, and the store's objects they were read from.
+struct ProjectsRead {
+    listed: Arc<CollectionView>,
+    objects: Arc<ShownById>,
+    projects: Rc<Vec<ProjectSummary>>,
+}
+
 /// The workspaces' menu at the end of the bar, for the workspace the window is on, where the app gives one.
 pub type MenuOf =
     Rc<dyn Fn(&str, &App) -> Option<crate::features::workspaces::menu_view::WorkspacesMenu>>;
@@ -68,6 +82,7 @@ pub enum Screen {
     Board(Entity<ProjectScreen>),
     Thread(Entity<TaskScreen>),
     Settings(Entity<SettingsScreen>),
+    New(Entity<NewProjectScreen>),
 }
 
 impl Screen {
@@ -77,6 +92,7 @@ impl Screen {
             Screen::Board(board) => board.read(cx).ready(),
             Screen::Thread(thread) => thread.read(cx).ready(),
             Screen::Settings(settings) => settings.read(cx).ready(),
+            Screen::New(new) => new.read(cx).ready(),
         }
     }
 
@@ -88,6 +104,8 @@ impl Screen {
             Screen::Settings(settings) => {
                 settings.update(cx, |settings, cx| settings.set_shown(shown, cx))
             }
+            // What it holds is the person's, read on whether it shows or not.
+            Screen::New(_) => {}
         }
     }
 
@@ -97,6 +115,7 @@ impl Screen {
             Screen::Board(board) => board.clone().into(),
             Screen::Thread(thread) => thread.clone().into(),
             Screen::Settings(settings) => settings.clone().into(),
+            Screen::New(new) => new.clone().into(),
         }
     }
 }
@@ -125,6 +144,8 @@ pub struct WindowView {
     tabs: Tabs,
     /// What the window keeps on disk, for the screens that keep the person's habits (the board's lanes and order).
     saved: Saved,
+    /// Each workspace's projects as last read ([`WindowView::projects_of`]).
+    projects_read: RefCell<HashMap<String, ProjectsRead>>,
     /// What the screens ask of the app itself.
     host: Hosted,
     /// The first screen, while this computer has no project yet, and over the one made on its way until it opens it.
@@ -136,6 +157,10 @@ pub struct WindowView {
     preferences: Rc<PreferenceStore>,
     /// What the settings hold from one section to another, in each workspace, while their tab is open.
     settings: HashMap<String, Entity<SettingsState>>,
+    /// The project being made, one a window, while its tab is open: the same whichever tab the person went to meanwhile.
+    new_project: Option<Entity<NewProjectScreen>>,
+    /// It was made, or its tab closed: its page stays until the next one shows, then goes.
+    leaving_new: bool,
     /// Each workspace's finder, once it was opened: drawn over the window, closed or not, so what it says shows.
     finders: HashMap<String, Entity<FinderOverlay>>,
     /// The screens made, by their key: those kept, the one opening, and the one read ahead.
@@ -174,6 +199,7 @@ impl WindowView {
         host: Hosted,
         cx: &mut Context<WindowView>,
     ) -> WindowView {
+        super::keep_host(host.clone(), cx);
         let me = cx.entity().downgrade();
         let goes = Goes::new(move |going, cx| {
             let _ = me.update(cx, |this, cx| this.going(going, cx));
@@ -199,9 +225,12 @@ impl WindowView {
             lives: HashMap::new(),
             navigator: Navigator::new(),
             tabs: Tabs::new(saved.clone()),
+            projects_read: RefCell::default(),
             saved,
             preferences: PreferenceStore::new(host.clone()),
             settings: HashMap::new(),
+            new_project: None,
+            leaving_new: false,
             host,
             start: None,
             coordinators: HashMap::new(),
@@ -302,7 +331,7 @@ impl WindowView {
     pub fn go(&mut self, place: Place, cx: &mut Context<WindowView>) {
         let place = self.not_home(place);
         let Some(key) = key_of(&place) else {
-            // Settings, a new project, a page and Althar's own tab are wave 2's and later screens.
+            // A page and Althar's own tab are later screens.
             return;
         };
         let ready = match self.screen(&key, &place, cx) {
@@ -378,70 +407,8 @@ impl WindowView {
             }
             Going::LeaveHomeChat(workspace) => self.navigator.leave_home_chat(&workspace),
             Going::CloseTab(tab) => self.close_tab(tab, cx),
-            Going::OpenHome(place) => {
-                self.tabs.change(tabs::home_opened);
-                self.go(place, cx);
-            }
-            Going::CloseHome => self.close_home(cx),
-            Going::OpenSettings(section) => {
-                let section = section
-                    .or_else(|| self.tabs.kept()?.settings)
-                    .unwrap_or_else(|| tabs::FIRST_SECTION.to_owned());
-                self.go(Place::on(HERE, At::Settings { section }), cx);
-            }
-            Going::CloseSettings => {
-                self.tabs.change(tabs::settings_closed);
-                self.settings.remove(HERE);
-                if matches!(self.navigator.asked().at, At::Settings { .. }) {
-                    let next = self.first_tab().unwrap_or_else(Self::bare_home);
-                    self.go(next, cx);
-                }
-                cx.notify();
-            }
-        }
-    }
-
-    /// This computer's Home, with nothing asked of it.
-    fn bare_home() -> Place {
-        Place::on(HERE, At::Home { chat: None })
-    }
-
-    /// The first project's tab here, as it opens; none where no project has one.
-    fn first_tab(&self) -> Option<Place> {
-        self.navigator
-            .tabs()
-            .iter()
-            .find(|tab| tab.workspace == HERE)
-            .cloned()
-    }
-
-    /// Home's tab closes, where another is left to have the window: the first project's, else the settings'.
-    fn close_home(&mut self, cx: &mut Context<WindowView>) {
-        let next = self.first_tab().or_else(|| {
-            let section = self.tabs.kept()?.settings?;
-            Some(Place::on(HERE, At::Settings { section }))
-        });
-        let Some(next) = next else { return };
-        self.tabs.change(tabs::home_dismissed);
-        let asked = self.navigator.asked();
-        if asked.workspace == HERE && matches!(asked.at, At::Home { .. }) {
-            self.go(next, cx);
-        }
-        cx.notify();
-    }
-
-    /// Where this computer's Home is dismissed, the window never rests on it while a project has a tab: a launch starts
-    /// there, and so does what goes home on its own.
-    fn not_home(&self, place: Place) -> Place {
-        let dismissed = place.workspace == HERE
-            && matches!(place.at, At::Home { .. })
-            && self
-                .tabs
-                .kept()
-                .is_some_and(|kept| kept.home == Some(false));
-        match self.first_tab().filter(|_| dismissed) {
-            Some(first) => first,
-            None => place,
+            Going::Bar(bar) => self.on_bar(bar, cx),
+            Going::OpenSettings(section) => self.open_settings(section, cx),
         }
     }
 
@@ -453,15 +420,7 @@ impl WindowView {
         };
         let next = self.navigator.after_closing(&tab);
         // The last project's tab gone, the window falls back to Home, shown again rather than still dismissed.
-        if self.first_tab().as_ref() == Some(&tab)
-            && self
-                .navigator
-                .tabs()
-                .iter()
-                .filter(|one| one.workspace == HERE)
-                .count()
-                == 1
-        {
+        if self.open_tabs() == [project_id.clone()] {
             self.tabs.change(tabs::home_opened);
         }
         if let Some(next) = next {
@@ -582,15 +541,22 @@ impl WindowView {
         );
     }
 
-    /// A workspace's projects, once its store has read them whole.
-    pub fn projects_of(&self, workspace: &str, cx: &App) -> Option<Vec<ProjectSummary>> {
+    /// A workspace's projects, once its store has read them whole: read from the store's objects again only as they
+    /// change, since this is asked as anything in the window moves, each streamed word among it.
+    pub fn projects_of(&self, workspace: &str, cx: &App) -> Option<Rc<Vec<ProjectSummary>>> {
         let (live, _) = self.lives.get(workspace)?;
         let snapshot = live.read(cx).workspace().synced().snapshot();
         let listed = snapshot.collections.get(&CollectionKey::Projects.name())?;
         if !(listed.read && listed.whole) {
             return None;
         }
-        Some(
+        if let Some(read) = self.projects_read.borrow().get(workspace)
+            && Arc::ptr_eq(&read.listed, listed)
+            && Arc::ptr_eq(&read.objects, &snapshot.projects)
+        {
+            return Some(read.projects.clone());
+        }
+        let projects: Rc<Vec<ProjectSummary>> = Rc::new(
             listed
                 .members
                 .iter()
@@ -599,7 +565,16 @@ impl WindowView {
                     serde_json::from_value(project.field("project")?.clone()).ok()
                 })
                 .collect(),
-        )
+        );
+        self.projects_read.borrow_mut().insert(
+            workspace.to_owned(),
+            ProjectsRead {
+                listed: listed.clone(),
+                objects: snapshot.projects.clone(),
+                projects: projects.clone(),
+            },
+        );
+        Some(projects)
     }
 
     /// Once this computer's projects are read: the tabs a window opens with where it kept none (the busy projects, else
@@ -710,6 +685,12 @@ impl WindowView {
         if let Some(Screen::Settings(settings)) = self.asked_screen() {
             settings.read(cx).came_forward(cx);
         }
+        if let Some(Screen::Board(board)) = self.asked_screen() {
+            board.read(cx).came_forward(cx);
+        }
+        if let Some(new) = &self.new_project {
+            new.read(cx).came_forward();
+        }
     }
 
     fn look(&mut self, cx: &mut Context<WindowView>) {
@@ -760,6 +741,14 @@ impl WindowView {
             .clone()
     }
 
+    /// Another computer's workspace, by name.
+    fn name_of(&self, workspace: &str) -> Option<String> {
+        self.elsewhere
+            .as_ref()
+            .and_then(|elsewhere| elsewhere(workspace))
+            .map(|one| one.name)
+    }
+
     /// What a workspace's settings hold, made the first time they are opened, and let go as their tab closes.
     fn settings_state(
         &mut self,
@@ -770,11 +759,7 @@ impl WindowView {
         if let Some(state) = self.settings.get(workspace) {
             return state.clone();
         }
-        let elsewhere = self
-            .elsewhere
-            .as_ref()
-            .and_then(|elsewhere| elsewhere(workspace))
-            .map(|one| one.name);
+        let elsewhere = self.name_of(workspace);
         let (host, preferences) = (self.host.clone(), self.preferences.clone());
         let state = cx.new(|cx| SettingsState::new(live, host, &preferences, elsewhere, cx));
         self.settings.insert(workspace.to_owned(), state.clone());
@@ -788,30 +773,46 @@ impl WindowView {
         }
         let live = self.live_of(&place.workspace)?.clone();
         let goes = self.goes.clone();
-        let screen =
-            match &place.at {
-                At::Project { project_id, .. } => {
-                    let project_id = project_id.clone();
-                    let (saved, coordinators) =
-                        (self.saved.clone(), self.coordinators_of(place, &live, cx));
-                    Screen::Board(cx.new(|cx| {
-                        ProjectScreen::new(project_id, live, goes, saved, coordinators, cx)
-                    }))
-                }
-                At::Thread { thread_id } => {
-                    let (thread_id, saved) = (thread_id.clone(), self.saved.clone());
-                    Screen::Thread(cx.new(|cx| TaskScreen::new(thread_id, live, goes, saved, cx)))
-                }
-                At::Settings { section } => {
-                    let state = self.settings_state(&place.workspace, &live, cx);
-                    Screen::Settings(cx.new(|cx| SettingsScreen::new(section, state, goes, cx)))
-                }
-                _ => {
-                    let (saved, coordinators) =
-                        (self.saved.clone(), self.coordinators_of(place, &live, cx));
-                    Screen::Home(cx.new(|cx| HomeScreen::new(live, goes, saved, coordinators, cx)))
-                }
-            };
+        let screen = match &place.at {
+            At::Project { project_id, .. } => {
+                let project_id = project_id.clone();
+                let (saved, coordinators) =
+                    (self.saved.clone(), self.coordinators_of(place, &live, cx));
+                let elsewhere = self.name_of(&place.workspace);
+                let (host, of, went) = (self.host.clone(), live.clone(), goes.clone());
+                let settings: MakesSettings = Rc::new(move |project_id, board, cx| {
+                    let (host, went) = (host.clone(), went.clone());
+                    cx.new(|cx| {
+                        let elsewhere = elsewhere.as_deref();
+                        ProjectSettingsScreen::new(
+                            project_id, &of, board, host, elsewhere, went, cx,
+                        )
+                    })
+                });
+                Screen::Board(cx.new(|cx| {
+                    ProjectScreen::new(project_id, live, goes, saved, coordinators, settings, cx)
+                }))
+            }
+            At::Thread { thread_id } => {
+                let (thread_id, saved) = (thread_id.clone(), self.saved.clone());
+                Screen::Thread(cx.new(|cx| TaskScreen::new(thread_id, live, goes, saved, cx)))
+            }
+            At::Settings { section } => {
+                let state = self.settings_state(&place.workspace, &live, cx);
+                Screen::Settings(cx.new(|cx| SettingsScreen::new(section, state, goes, cx)))
+            }
+            At::New => {
+                let (host, saved) = (self.host.clone(), self.saved.clone());
+                let new = cx.new(|cx| NewProjectScreen::new(live, host, goes, saved, cx));
+                self.new_project = Some(new.clone());
+                Screen::New(new)
+            }
+            _ => {
+                let (saved, coordinators) =
+                    (self.saved.clone(), self.coordinators_of(place, &live, cx));
+                Screen::Home(cx.new(|cx| HomeScreen::new(live, goes, saved, coordinators, cx)))
+            }
+        };
         let observing = match &screen {
             Screen::Home(home) => cx.observe(home, |this: &mut WindowView, _, cx| this.moved(cx)),
             Screen::Board(board) => {
@@ -823,6 +824,8 @@ impl WindowView {
             Screen::Settings(settings) => {
                 cx.observe(settings, |this: &mut WindowView, _, cx| this.moved(cx))
             }
+            // Its tab is named and coloured as it is.
+            Screen::New(new) => cx.observe(new, |_: &mut WindowView, _, cx| cx.notify()),
         };
         self.screens.insert(key.to_owned(), screen.clone());
         self.shown.insert(key.to_owned(), false);
@@ -833,6 +836,10 @@ impl WindowView {
     /// Makes the screens kept, opening and read ahead whose workspace is open, lets go of the others, and tells each
     /// whether it shows: the one on show, and the one opening, which reads what it shows meanwhile.
     fn sync(&mut self, cx: &mut Context<WindowView>) {
+        let new = key_of(&Place::on(HERE, At::New));
+        if self.navigator.asked().at != At::New && self.navigator.shown() != new.as_deref() {
+            self.let_new_go();
+        }
         let mut wanted: Vec<(String, Place)> = self
             .navigator
             .kept()
@@ -874,125 +881,6 @@ impl WindowView {
             }
         }
         self.first_screen(cx);
-    }
-
-    fn tabs(&self, window: &Window, cx: &App) -> impl IntoElement + use<> {
-        use althar_kit_chrome::project_tabs::{
-            ProjectTab, ProjectTabs, ProjectTabsProps, SettingsTab,
-        };
-        let asked = self.navigator.asked();
-        let workspace = asked.workspace.clone();
-        let home_on = matches!(asked.at, At::Home { .. });
-        // Home opens on the chat it had open, until it lets that go.
-        let home = Place::on(
-            workspace.clone(),
-            At::Home {
-                chat: self.navigator.home_chat(&workspace).map(str::to_owned),
-            },
-        );
-        let projects = self.live_of(&workspace).map(|live| {
-            live.read(cx)
-                .workspace()
-                .synced()
-                .snapshot()
-                .projects
-                .clone()
-        });
-        let mut places: Vec<(String, Place)> = Vec::new();
-        let mut tabs = Vec::new();
-        for tab in self.navigator.tabs() {
-            let Some(project_id) = tab.project_id() else {
-                continue;
-            };
-            if tab.workspace != workspace {
-                continue;
-            }
-            let project = projects
-                .as_ref()
-                .and_then(|projects| projects.get(project_id));
-            let ink = project
-                .and_then(|project| project.field("ink").cloned())
-                .and_then(|ink| serde_json::from_value(ink).ok())
-                .unwrap_or(althar_kit::foundations::ProjectInk::Clay);
-            tabs.push(ProjectTab {
-                id: project_id.to_owned().into(),
-                name: project
-                    .map(|project| name_of(project))
-                    .unwrap_or_default()
-                    .into(),
-                seed: project_id.to_owned().into(),
-                ink,
-                running: project
-                    .and_then(|project| project.field("working"))
-                    .and_then(serde_json::Value::as_f64)
-                    .is_some_and(|working| working > 0.0),
-                yours: 0,
-                fixed: false,
-            });
-            places.push((project_id.to_owned(), tab.clone()));
-        }
-        let kept = (workspace == HERE).then(|| self.tabs.kept()).flatten();
-        let on_settings = matches!(asked.at, At::Settings { .. });
-        let settings_open =
-            on_settings || kept.as_ref().is_some_and(|kept| kept.settings.is_some());
-        let dismissed = kept.is_some_and(|kept| kept.home == Some(false));
-        let closes_home = workspace == HERE && (!tabs.is_empty() || settings_open);
-        let props = ProjectTabsProps {
-            home: !dismissed || (home_on && tabs.is_empty()),
-            settings: settings_open.then_some(SettingsTab {
-                current: on_settings,
-            }),
-            // The home's tab has the window where no project's does.
-            current: (!home_on)
-                .then(|| asked.project_id().map(|id| id.to_owned().into()))
-                .flatten(),
-            tabs,
-            lights: self.chrome.lights_in(window),
-            controls: self.chrome.controls.clone(),
-            maximized: window.is_maximized(),
-            ..ProjectTabsProps::default()
-        };
-        let places = Rc::new(places);
-        let (selecting, closing) = (self.goes.clone(), self.goes.clone());
-        let closes = places.clone();
-        let (opening, open_home) = (self.goes.clone(), home.clone());
-        let (homing, settling, unsettling) =
-            (self.goes.clone(), self.goes.clone(), self.goes.clone());
-        self.chrome
-            .wired(ProjectTabs::new("tabs", props))
-            .on_open_home(move |_, cx| opening.tell(Going::OpenHome(open_home.clone()), cx))
-            .when(closes_home, |bar| {
-                bar.on_close_home(move |_, cx| homing.tell(Going::CloseHome, cx))
-            })
-            .on_select_settings(move |_, cx| settling.tell(Going::OpenSettings(None), cx))
-            .on_close_settings(move |_, cx| unsettling.tell(Going::CloseSettings, cx))
-            .on_select(move |id, _, cx| {
-                let place = match id {
-                    None => return selecting.tell(Going::OpenHome(home.clone()), cx),
-                    Some(id) => places
-                        .iter()
-                        .find(|(one, _)| *one == id.as_ref())
-                        .map(|(_, place)| place.clone()),
-                };
-                if let Some(place) = place {
-                    selecting.go(place, cx);
-                }
-            })
-            .on_close(move |id, _, cx| {
-                if let Some((_, place)) = closes.iter().find(|(one, _)| *one == id.as_ref()) {
-                    closing.tell(Going::CloseTab(place.clone()), cx);
-                }
-            })
-            .when_some(
-                self.workspaces_menu
-                    .as_ref()
-                    .and_then(|menu| menu(&workspace, cx)),
-                |bar, menu| {
-                    bar.end(crate::features::workspaces::menu_view::workspaces_menu(
-                        menu,
-                    ))
-                },
-            )
     }
 
     /// The outline of the place opening, from 150 ms: what a screen reader hears it is reading.
@@ -1155,10 +1043,17 @@ impl WindowView {
 
     /// The finder of the workspace on show, made the first time it is asked for: opened, or closed where it is open.
     pub fn toggle_finder(&mut self, cx: &mut Context<WindowView>) {
+        // Before there is a project there is nothing to find, and only the first screen is drawn.
+        if self.starting().is_some() {
+            return;
+        }
         let place = self.navigator.asked().clone();
+        let Some(live) = self.live_of(&place.workspace).cloned() else {
+            return;
+        };
         if let Some(finder) = self.finders.get(&place.workspace) {
-            finder.update(cx, |finder, cx| finder.toggle(cx));
-        } else if let Some(live) = self.live_of(&place.workspace).cloned() {
+            finder.update(cx, |finder, cx| finder.toggle(&place, &live, cx));
+        } else {
             let (goes, saved) = (self.goes.clone(), self.saved.clone());
             let finder = cx.new(|cx| FinderOverlay::new(live, goes, saved, &place, cx));
             self.finders.insert(place.workspace.clone(), finder);
@@ -1233,6 +1128,9 @@ impl WindowView {
             && self.starting().is_none()
         {
             self.going(Going::OpenSettings(None), cx);
+            return true;
+        }
+        if self.bar_key(keystroke, cx) {
             return true;
         }
         if keystroke.key != "tab" || modifiers.control || modifiers.alt || modifiers.platform {

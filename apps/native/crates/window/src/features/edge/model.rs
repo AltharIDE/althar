@@ -111,7 +111,7 @@ impl EdgeModel {
             projects: reads.watch(&keys::projects(), false, told(scope)),
             status: reads.watch(&keys::status(), false, told(scope)),
             holds: Holds::new(workspace.clone()),
-            actions: WorkActions::new(workspace.clone(), Merges::new(scope), scope),
+            actions: WorkActions::new(workspace.clone(), Merges::of(&workspace, scope), scope),
             workspace,
             scope: scope.clone(),
             followed: false,

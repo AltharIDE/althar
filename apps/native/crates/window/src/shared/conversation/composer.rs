@@ -4,10 +4,6 @@
 //! screen sends it; and a message waiting its turn, taken back to change, or sent now. What Althar doesn't take goes
 //! back in the composer as it was: words, images, comments, and the agent picked. Words an agent said, quoted from its
 //! thread, go in at the caret, unsent.
-//!
-//! What the conversation takes of a message is its words: the images and files that go with them ride the screen's own
-//! `deliver`, and are not yet carried by [`Conversation::hand_over`] or [`Conversation::send_queued_now`] (their payloads
-//! take only the words so far).
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -106,6 +102,8 @@ pub struct Queued {
 pub struct Sending {
     /// Who it goes to: whether that agent takes images, and its name, for the note where one can't go.
     pub receiver: Receiver,
+    /// The sequence of the last item the thread holds: it shows after it.
+    pub after: f64,
     /// Sends it, to the lead or starting one, now or after what the lead is doing: whether Althar has it.
     pub deliver: Box<dyn FnOnce(String, bool, Outgoing) -> BoxedLocal<bool>>,
     /// Once it is taken from the composer, on its way.
@@ -193,6 +191,7 @@ impl<S: Head> Composer<S> {
     pub fn submit(&self, body: &str, now: bool, sending: Sending) {
         let Sending {
             receiver,
+            after,
             deliver,
             taken,
             lines_kept,
@@ -232,7 +231,9 @@ impl<S: Head> Composer<S> {
         };
         let said = match &saying.to {
             None => deliver(message.words.clone(), now, message.outgoing.clone()),
-            Some(to) => self.conversation.hand_over(to, &message.words),
+            Some(to) => self
+                .conversation
+                .hand_over(to, &message.words, after, &message.outgoing),
         };
         let (kept, has_lines) = (message.kept.clone(), !message.lines.is_empty());
         self.scope.detach(async move {
@@ -316,8 +317,12 @@ impl<S: Head> Composer<S> {
             self.comments.clone(),
         );
         let message = said.clone();
-        self.conversation
-            .send_queued_now(id, &said.text, after, move || {
+        self.conversation.send_queued_now(
+            id,
+            &said.text,
+            after,
+            &outgoing_of(&said.said),
+            move || {
                 drafts.set_text(&key, |current| with_queued(current, &message.text));
                 if message.said.dictated {
                     drafts.set_dictated(&key, true);
@@ -327,7 +332,8 @@ impl<S: Head> Composer<S> {
                 if let Some(lines) = &message.said.comments {
                     comments.give_back_lines(&key, lines);
                 }
-            });
+            },
+        );
     }
 
     /// What goes again with a queued message (the renderer's `outgoingOf`).
