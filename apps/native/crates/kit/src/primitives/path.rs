@@ -182,6 +182,7 @@ impl RenderOnce for Path {
         if let Some(name) = self.name {
             highlights.push((front.end..text.len(), HighlightStyle::color(name)));
         }
+        let whole_text = crate::observe::whole_text(self.path.clone());
         let words = StyledText::new(SharedString::from(text)).with_highlights(highlights);
 
         let mut path = div()
@@ -212,6 +213,8 @@ impl RenderOnce for Path {
                 .text_ellipsis()
                 .child(words),
         )
+        // Cut, it is whole on the web's page all the same: a test that reads the page's text finds it.
+        .children(whole_text)
         // Whole, after it and not seen: the room the path asks for stays the same as it shortens. Its mark is in it,
         // as the web's hidden copy holds its "…/" beside every folder and its end.
         .child(div().h(px(0.)).w(px(whole)).max_w_full())

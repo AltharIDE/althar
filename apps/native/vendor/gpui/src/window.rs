@@ -8665,6 +8665,17 @@ impl Window {
         self.a11y.is_active()
     }
 
+    /// Whether something reads the whole page, what is scrolled out of sight with it: assistive
+    /// technology, or a test that keeps the text painted. What is drawn only as it nears the view
+    /// (a list's rows) is then drawn that much further, as a browser has it on the page.
+    pub fn is_read_whole(&self) -> bool {
+        #[cfg(any(test, feature = "test-support"))]
+        if self.painted_text.is_some() {
+            return true;
+        }
+        self.is_a11y_active()
+    }
+
     /// Debug representation of the last frame's accessibility information.
     pub fn debug_a11y_tree_json(&self) -> Option<String> {
         self.a11y.debug_tree_json()

@@ -104,6 +104,9 @@ use places::Places;
 use quitting::{AppQuit, QuitTold};
 use updating::UpdateAsk;
 
+/// How long after the last word typed a field's caret stops blinking.
+const CARET_RESTS: std::time::Duration = std::time::Duration::from_secs(10);
+
 fn main() {
     let started = Instant::now();
     let places = Places::here();
@@ -255,6 +258,9 @@ fn main() {
         // Asked before anything else, as a Mac says it in the event being heard now.
         let background = packaged() && althar_shell::preferences::login::opened_at_login(&argv);
         gpui_kit::base::init(cx);
+        // A field's caret rests, showing, once nothing was typed for ten seconds, as GTK's does: each blink draws the window.
+        let blink = gpui_kit::base::input::CursorBlink::default();
+        gpui_kit::base::Theme::global_mut(cx).cursor_blink = blink.with_idle_timeout(CARET_RESTS);
         // By which Windows keeps Althar's windows and its Start menu entry one in the taskbar.
         cx.set_app_identity(althar_shell::APP_ID, "Althar");
         althar_window::views::init(cx);

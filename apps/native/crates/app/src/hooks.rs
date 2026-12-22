@@ -548,6 +548,7 @@ fn window_facts(window: &Window, cx: &App) -> Value {
         "scale": window.scale_factor(),
         "appearance": cx.theme().appearance.name(),
         "reducedMotion": cx.reduce_motion(),
+        "visibility": format!("{:?}", window.visibility()).to_lowercase(),
     })
 }
 
