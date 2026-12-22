@@ -367,6 +367,10 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     size is known before. `RenderImage::play`, before `Window::paint_image`, says how large it is drawn and has it drawn
     again once it is there: what paints one without it paints nothing. `as_bytes` decodes all of it for whoever asks.
 
+73. **A list scrolled to above an item draws what stands there** (`gpui`). `ListState::scroll_to` with an offset over its
+    item's top, as one brought in with room above it, left that room blank until the person scrolled. The items before it
+    are measured up to the view's top, and the list's place is in the one there.
+
 ### What the patches don't do yet
 
 - **DirectWrite varies a font on `wght` alone**: patch 27 draws the weight asked for; a font's other axes (`opsz`,

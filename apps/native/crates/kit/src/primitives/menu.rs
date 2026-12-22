@@ -534,9 +534,12 @@ impl RenderOnce for Menu {
                 .shadow(shadows(theme.lift_pop))
                 .opacity(pop.opacity)
                 .when_some(props.width, |menu, width| menu.w(px(width)))
-                .on_key_down({
+                // Nor a key: one pressed as it goes is the page's, though an item of it has focus still.
+                .when(shown, |content| {
                     let menu = menu.clone();
-                    move |event: &KeyDownEvent, window, cx| menu.key(event, window, cx)
+                    content.on_key_down(move |event: &KeyDownEvent, window, cx| {
+                        menu.key(event, window, cx)
+                    })
                 })
                 // Tab stays, as Radix's menu content prevents it.
                 .on_tab(|_, _, _| {}, cx)
@@ -2010,5 +2013,60 @@ mod tests {
         assert_eq!(next_match(&items, "M", Some(0)), Some(1));
         assert_eq!(next_match(&items, "m", Some(1)), Some(4));
         assert_eq!(next_match(&items, "z", Some(1)), None);
+    }
+}
+
+#[cfg(all(test, feature = "test-support"))]
+mod keys {
+    use std::time::Duration;
+
+    use gpui_kit::{
+        IntoElement as _, KeyDownEvent, Keystroke, ParentElement as _, VisualTestContext,
+    };
+
+    use super::{Menu, MenuItem};
+    use crate::primitives::Button;
+    use crate::primitives::harness::{Count, after, app, click, inside, keys, open};
+
+    fn letter(letter: &str, cx: &mut VisualTestContext) {
+        cx.simulate_event(KeyDownEvent {
+            keystroke: Keystroke {
+                key: letter.into(),
+                key_char: Some(letter.into()),
+                ..Keystroke::default()
+            },
+            is_held: false,
+            prefer_character_input: false,
+        });
+    }
+
+    /// A menu has its letters while it is open; shut, the next key is the page's, though it hasn't faded out yet and an
+    /// item of it has focus still.
+    #[test]
+    fn a_key_pressed_as_it_goes_is_the_pages() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            Menu::new("more", Button::new("trigger", "More"), "More for this task")
+                .child(MenuItem::new("Go on"))
+                .child(MenuItem::new("Graph"))
+                .into_any_element()
+        });
+        let heard = Count::default();
+        let _hears = cx.update(|_, cx| {
+            let heard = heard.clone();
+            cx.observe_keystrokes(move |event, _, _| {
+                if event.keystroke.key == "g" {
+                    heard.bump();
+                }
+            })
+        });
+        click(inside(10., 10.), cx);
+        after(Duration::from_millis(300), cx);
+        keys("down", cx);
+        letter("g", cx);
+        assert_eq!(heard.get(), 0);
+        keys("escape", cx);
+        letter("g", cx);
+        assert_eq!(heard.get(), 1);
     }
 }
