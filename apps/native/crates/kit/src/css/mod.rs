@@ -21,7 +21,7 @@ pub mod tree;
 mod turned;
 pub mod value;
 
-pub use el::{El, Environment, el};
+pub use el::{El, Environment, colour_here, el};
 pub use resolve::{Media, Vars};
 pub use select::{State, States};
 pub use sheet::{Module, Sheet};

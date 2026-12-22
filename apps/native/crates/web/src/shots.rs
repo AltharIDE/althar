@@ -139,7 +139,7 @@ pub fn take(web: &Web, shot: &Shot, listening: &[u16], within: Duration) -> Resu
                 let _ = tell.send(event);
             },
         )
-        .map_err(|why| format!("Althar couldn't open a page to draw it in: {why:?}"))?;
+        .map_err(|why| why.words())?;
     let taken = drawn(web, page, shot, by, &heard);
     web.close(page);
     taken

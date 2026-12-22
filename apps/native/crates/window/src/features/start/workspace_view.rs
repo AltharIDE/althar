@@ -2,18 +2,17 @@
 //! and `StartView.tsx`'s `EmptyHome`): the kit's welcome, over what is read of the workspace: what the machine is, its
 //! agents and how each is signed in there, git, the code hosts it's connected to and the repositories it finds on its disk.
 //! Each way in is the New project page, with the way chosen; a repository's address pasted anywhere is chosen to clone. An
-//! agent signs in, and a code host connects, in place, where the workspace lets the window do it.
-//!
-//! Not ported: the door of this computer's own projects, cloned there, which nothing feeds yet
-//! (`shared/repositories/projects_here.rs`).
+//! agent signs in, and a code host connects, in place, where the workspace lets the window do it. This computer's own
+//! projects whose code is on a host have a door of their own, to clone there.
 
+use std::collections::HashSet;
 use std::rc::Rc;
 
 use althar_client::reads::{Watch, keys};
 use althar_client::{Workspace, elsewhere::model::Reach, elsewhere::model::RemoteWorkspace};
-use althar_contract::Machine;
+use althar_contract::{ConnectionList, Machine};
 use althar_kit::css::{Module, el};
-use althar_kit::foundations::IconName;
+use althar_kit::foundations::{IconName, ProjectInk};
 use althar_kit::primitives::Dialog;
 use althar_kit_screens::workspace_welcome::{
     FoundThere, NeedState, WelcomeMark, WelcomeNeed, WorkspaceDisk, WorkspaceDoor,
@@ -197,6 +196,22 @@ impl WorkspaceStart {
         }
     }
 
+    /// This computer's projects with their code on a host, each once.
+    fn here(&self, list: Option<&ConnectionList>) -> Vec<WelcomeMark> {
+        let mut seen = HashSet::new();
+        (self.lists.projects_here(list).into_iter())
+            .filter(|one| seen.insert(one.project_id.clone()))
+            .take(DRAWN)
+            .map(|one| WelcomeMark {
+                ink: ProjectInk::ALL
+                    .into_iter()
+                    .find(|ink| ink.as_str() == one.ink)
+                    .unwrap_or(ProjectInk::Clay),
+                id: one.project_id.into(),
+            })
+            .collect()
+    }
+
     /// What is read of the workspace, as the welcome draws it.
     fn props(&self, cx: &mut App) -> WorkspaceWelcomeProps {
         let calls = self.workspace.calls();
@@ -233,14 +248,16 @@ impl WorkspaceStart {
                 &self.models.agents_off(),
             )
             .map(|needs| needs.into_iter().map(need_of).collect()),
+            // The workspace's own repositories on its hosts, not this computer's, which have their door.
             repositories: (hosts.repositories.iter().flatten())
+                .filter(|one| !one.id.starts_with("here:"))
                 .take(DRAWN)
                 .map(|one| WelcomeMark {
                     ink: kit_ink(ink_for(&one.id, &[])),
                     id: one.id.clone().into(),
                 })
                 .collect(),
-            here: Vec::new(),
+            here: self.here(list.as_ref()),
             found: self.lists.look().read(|look| match look {
                 Look::Looking => FoundThere::Looking,
                 Look::Failed => FoundThere::Failed,
