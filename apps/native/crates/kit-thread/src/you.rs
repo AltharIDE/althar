@@ -427,59 +427,64 @@ impl RenderOnce for Chip {
 /// An image's picture in its chip: filling it where it is about the chip's shape, whole where cropping it would
 /// leave only its middle, and the picture icon where it doesn't load.
 ///
-/// `object-fit` is the browser's; here the picture is laid into the box by hand: covering it from its middle, or
-/// whole inside `.thumb[data-whole]`'s padding, as `Picture` lays a document into its box.
+/// `object-fit` is the browser's; here the picture is laid by hand. Its box is as wide as the chip and as tall as its
+/// own shape makes it at that width, or as its place is where that is taller: past its place it goes on under the
+/// name, to the chip's edge. It covers that box from its middle, or stands whole inside `.thumb[data-whole]`'s padding.
 fn thumb(a: &MessageAttachment) -> El {
-    /// The picture's box: `.image`'s width and `.imageArea`'s height, which the cover is worked out against.
-    const AREA: (f32, f32) = (120., 68.);
     let shown = a.thumb.as_ref().or(a.src.as_ref());
     let svg = shown.and_then(|src| svg_of(src));
     let area = el(&STYLES, "imageArea").tag("span");
-    if let Some(shot) = shown.and_then(|src| addressed(src)) {
-        let whole = whole(a.width, a.height);
-        let fit = if whole {
-            gpui_kit::ObjectFit::Contain
-        } else {
-            gpui_kit::ObjectFit::Cover
-        };
-        return area.attr("data-drawn", "true").child(
-            el(&STYLES, "thumb")
-                .tag("img")
-                .when(whole, |thumb| thumb.attr("data-whole", "true"))
-                .style("position", "relative")
-                .element(shot.absolute().size_full().object_fit(fit)),
-        );
-    }
-    let Some(svg) = svg else {
-        return area.element(Icon::new(IconName::Image).size(16.));
-    };
     let whole = whole(a.width, a.height);
-    let natural = natural_size(&svg);
-    let picture: AnyElement = match (whole, natural) {
-        // Covering: as tall or as wide as the box, whichever leaves nothing bare, and centred in it.
-        (false, Some((width, height))) if width > 0. && height > 0. => {
-            let scale = (AREA.0 / width).max(AREA.1 / height);
-            let (across, down) = (width * scale, height * scale);
+    let room = if whole { ROOM } else { 0. };
+    let shot = shown.and_then(|src| addressed(src));
+    let natural = match (&shot, &svg) {
+        (None, Some(svg)) => natural_size(svg),
+        _ => a.width.zip(a.height),
+    }
+    .filter(|(width, height)| *width > 0. && *height > 0.);
+    let tall = boxed(natural, room);
+    // The chip clips it to its own corners, the upper ones.
+    let round = if whole { 0. } else { CORNER };
+    let picture = match (shot, svg) {
+        (Some(shot), _) => shot
+            .absolute()
+            .left(px(room))
+            .top(px(room))
+            .w(px(AREA.0 - room * 2.))
+            .h(px(tall - room * 2.))
+            .rounded_t(px(round))
+            .object_fit(match whole {
+                true => gpui_kit::ObjectFit::Contain,
+                false => gpui_kit::ObjectFit::Cover,
+            })
+            .into_any_element(),
+        (None, Some(svg)) => {
+            let (across, down) = laid(natural, (AREA.0, tall), room, whole);
+            // What covers a taller place than its own shape makes is cut at its sides, and its corners with them.
+            let round = if across > AREA.0 { 0. } else { round };
             div()
                 .absolute()
-                .inset_0()
+                .left(px(0.))
+                .top(px(0.))
+                .w(px(AREA.0))
+                .h(px(tall))
                 .overflow_hidden()
                 .child(
                     div()
                         .absolute()
                         .left(px((AREA.0 - across) / 2.))
-                        .top(px((AREA.1 - down) / 2.))
+                        .top(px((tall - down) / 2.))
                         .w(px(across))
                         .h(px(down))
-                        .child(Picture::new(svg)),
+                        .child(Picture::new(svg).corners(gpui_kit::Corners {
+                            top_left: px(round),
+                            top_right: px(round),
+                            ..Default::default()
+                        })),
                 )
                 .into_any_element()
         }
-        _ => div()
-            .absolute()
-            .inset_0()
-            .child(Picture::new(svg))
-            .into_any_element(),
+        (None, None) => return area.element(Icon::new(IconName::Image).size(16.)),
     };
     area.attr("data-drawn", "true").child(
         el(&STYLES, "thumb")
@@ -490,13 +495,67 @@ fn thumb(a: &MessageAttachment) -> El {
     )
 }
 
+/// The picture's place, `.image`'s width by `.imageArea`'s height; `.thumb[data-whole]`'s padding; `.chip`'s corners.
+const AREA: (f32, f32) = (120., 68.);
+const ROOM: f32 = 6.;
+const CORNER: f32 = 10.;
+
+/// How tall the picture's box is: as its own shape makes it at the chip's width, `room` round it, and no less than its
+/// place.
+fn boxed(natural: Option<(f32, f32)>, room: f32) -> f32 {
+    natural.map_or(AREA.1, |(width, height)| {
+        ((AREA.0 - room * 2.) * height / width + room * 2.).max(AREA.1)
+    })
+}
+
+/// How large the picture is drawn in a box `across` by `down`, `room` round it: whole, or covering it.
+fn laid(
+    natural: Option<(f32, f32)>,
+    (across, down): (f32, f32),
+    room: f32,
+    whole: bool,
+) -> (f32, f32) {
+    let (across, down) = (across - room * 2., down - room * 2.);
+    let Some((width, height)) = natural else {
+        return (across, down);
+    };
+    let (wide, high) = (across / width, down / height);
+    let scale = if whole {
+        wide.min(high)
+    } else {
+        wide.max(high)
+    };
+    (width * scale, height * scale)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::whole;
+    use super::{ROOM, boxed, laid, whole};
 
     #[test]
     fn a_picture_about_the_chips_shape_fills_it() {
         assert!(!whole(Some(1440.), Some(900.)));
+    }
+
+    #[test]
+    fn a_picture_is_as_tall_as_its_shape_makes_it_and_no_less_than_its_place() {
+        // A screenshot goes on under the name; a wide one covers its place, cut at its sides.
+        assert_eq!(boxed(Some((1440., 900.)), 0.), 75.);
+        assert_eq!(
+            laid(Some((1440., 900.)), (120., 75.), 0., false),
+            (120., 75.)
+        );
+        assert_eq!(boxed(Some((200., 100.)), 0.), 68.);
+        assert_eq!(
+            laid(Some((200., 100.)), (120., 68.), 0., false),
+            (136., 68.)
+        );
+        // A strip stands whole in the middle of its place, its shape kept.
+        assert_eq!(boxed(Some((540., 90.)), ROOM), 68.);
+        assert_eq!(
+            laid(Some((540., 90.)), (120., 68.), ROOM, true),
+            (108., 18.)
+        );
     }
 
     #[test]
