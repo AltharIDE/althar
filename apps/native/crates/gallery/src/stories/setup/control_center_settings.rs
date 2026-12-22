@@ -271,10 +271,8 @@ fn place(column: (u32, u32), row: (u32, u32)) -> Option<ControlPlace> {
 fn agents_name(agents: &[AgentGlance]) -> String {
     let mut name = String::from("Agents 7 accounts");
     for agent in agents {
-        name.push_str(&format!(" {} {}", agent.name, agent.line));
-        if agent.tone == Some(ControlTone::Yours) {
-            name.push_str(" , needs you");
-        }
+        name.push(' ');
+        name.push_str(&agent.said());
     }
     name
 }
@@ -282,12 +280,14 @@ fn agents_name(agents: &[AgentGlance]) -> String {
 fn hosts_name(marks: &[MarkGlance]) -> String {
     let mut name = String::from("Code hosts and trackers");
     for mark in marks {
-        name.push_str(&format!(" {}", mark.name));
-        if mark.yours {
-            name.push_str(", needs you");
-        }
+        name.push(' ');
+        name.push_str(&mark.said());
     }
-    name.push_str(" Linear signed out , needs you");
+    name.push(' ');
+    name.push_str(&ControlLine::said(
+        Some(ControlTone::Yours),
+        "Linear signed out",
+    ));
     name
 }
 
