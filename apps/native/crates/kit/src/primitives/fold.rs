@@ -764,6 +764,22 @@ mod kept {
         assert_eq!(turned.and_then(|looped| looped.rotate), Some(180.));
     }
 
+    /// A consumer's rule fades the caret (a tool's, until its row is pointed at): it is as faded as that says, turned or
+    /// turning.
+    #[test]
+    fn a_caret_takes_its_consumers_opacity() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            crate::css::El::new()
+                .tag("svg")
+                .style("opacity", "0.4")
+                .styling(Caret::new())
+                .into_any_element()
+        });
+        let caret = part("caret", cx).expect("the caret");
+        assert_eq!((caret.painted, caret.opacity), (true, 0.4));
+    }
+
     /// An `Unfold` is a plain element on the web, whose row eases: part way, it is part of its height.
     #[test]
     fn an_unfold_eases_its_height() {

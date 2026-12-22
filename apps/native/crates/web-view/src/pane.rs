@@ -755,6 +755,13 @@ impl Render for PagePane {
                 pointing: state.as_ref().is_some_and(|state| state.pointing),
                 comment_key: Some(chord(&[keys().r#mod, keys().shift, "C"]).into()),
                 docked: self.dock.as_ref().map(|(at, _)| *at),
+                session_title: Some(
+                    match self.kind {
+                        OwnerKind::Task => said.task_session,
+                        OwnerKind::Project => said.project_session,
+                    }
+                    .into(),
+                ),
             },
         )
         .asks_address(self.asks_address.clone())

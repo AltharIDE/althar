@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 
 use crate::addresses::{FrameKind, refusal_of, sign_in_of};
 use crate::agent::Agent;
-use crate::beside::{Beside, locked};
+use crate::beside::{Beside, arrived, locked};
 use crate::devices::{Viewport, device_of};
 use crate::picked::{BoxRect, CROP_MARGIN, CROP_TALLEST, Picked, crop_of, picked_of, scaled};
 
@@ -147,7 +147,7 @@ impl Beside {
                 return None;
             }
             self.go(owner, page, address);
-            self.loaded(page, &standing, Some(loads)).ok()?;
+            arrived(&standing, loads);
             if locked(&standing).url != address {
                 return None;
             }

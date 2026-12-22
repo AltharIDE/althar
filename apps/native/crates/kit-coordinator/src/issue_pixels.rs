@@ -70,15 +70,6 @@ fn alpha(cell: Cell, at: f64) -> f64 {
     cell.peak * (0.5 + 0.5 * (at * 0.001 * cell.speed + cell.phase).sin()).powi(3)
 }
 
-/// The mask: `transparent 30%, rgba(0,0,0,.5) 62%, #000 100%`, at `across` of the card's width.
-fn mask(across: f32) -> f32 {
-    match across {
-        x if x <= 0.3 => 0.,
-        x if x <= 0.62 => (x - 0.3) / 0.32 * 0.5,
-        x => (0.5 + (x - 0.62) / 0.38 * 0.5).min(1.),
-    }
-}
-
 /// The field's own time, which runs only while it plays, so it picks up where it stopped.
 struct Clock {
     at: f64,
@@ -159,28 +150,17 @@ fn paint(
             continue;
         }
         let (x, y) = ((index % cols) as f32 * step, (index / cols) as f32 * step);
-        let shown = shown as f32 * mask((x + CELL / 2.) / width);
-        if shown <= 0. {
-            continue;
-        }
         let square = Bounds::new(
             bounds.origin + point(px(x), px(y)),
             size(px(CELL), px(CELL)),
         );
-        window.paint_quad(fill(square.intersect(&bounds), ink.opacity(shown)));
+        window.paint_quad(fill(square.intersect(&bounds), ink.opacity(shown as f32)));
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Cell, alpha, mask};
-
-    #[test]
-    fn thins_out_toward_the_words() {
-        assert_eq!(mask(0.1), 0.);
-        assert_eq!(mask(0.62), 0.5);
-        assert_eq!(mask(1.), 1.);
-    }
+    use super::{Cell, alpha};
 
     #[test]
     fn breathes_up_to_its_peak() {
