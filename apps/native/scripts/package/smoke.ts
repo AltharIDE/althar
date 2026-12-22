@@ -261,14 +261,14 @@ tries("a terminal's shell starts", () =>
     join(modules, 'node-pty'),
   ),
 )
-/** What the packaged speech process answers over its pipes, as the app speaks to it (crates/shell/src/dictation/speech.rs). */
-const speechSays = async (question: Record<string, unknown>) => {
+/** What a packaged process answers over its pipes, as the app speaks to it (crates/shell: dictation/speech.rs, computer/worker.rs). */
+const says = async (script: string, question: Record<string, unknown>) => {
   const env = { ...process.env, ALTHAR_SPEECH: join(home, 'speech') }
-  const child = spawn(node, [join(resources, 'speech', 'speech.js')], { cwd: resources, env, stdio: ['pipe', 'pipe', 'inherit'] })
+  const child = spawn(node, [join(resources, script)], { cwd: resources, env, stdio: ['pipe', 'pipe', 'inherit'] })
   let said = ''
   child.stdout.setEncoding('utf8').on('data', (data: string) => (said += data))
   child.stdin.write(`${JSON.stringify({ id: '1', ...question })}\n`)
-  await until(() => said.includes('\n') || child.exitCode !== null, 60)
+  await until(() => (said.includes('"id":"1"') && said.endsWith('\n')) || child.exitCode !== null, 60)
   // It goes with its input, as the app's end of it closes.
   child.stdin.end()
   const gone = await until(() => child.exitCode === 0, 30)
@@ -276,12 +276,18 @@ const speechSays = async (question: Record<string, unknown>) => {
   return { said: said.trim(), gone }
 }
 // Nothing it knows, which it says without the model, 670 MB no smoke brings down.
-const answered = await speechSays({ type: 'hello' })
+const answered = await says(join('speech', 'speech.js'), { type: 'hello' })
 check(
   'the speech process answers over its pipes',
   answered.said === `{"type":"answer","id":"1","error":"The speech process doesn't know hello."}`,
 )
 check('and goes as they close', answered.gone)
+// What is open on this computer; or, on a Mac that hasn't let Althar see other apps, that the driver couldn't say.
+const inventory = await says(join('computer', 'worker.js'), { call: { op: 'inventory' } })
+const said = inventory.said.split('\n').find((line) => line.startsWith('{"id":"1",'))
+check('the computer process answers over its pipes', said !== undefined, inventory.said.slice(0, 200))
+process.stdout.write(`      ${said?.includes('"kind":"inventory"') === true ? 'with what is open' : said}\n`)
+check('and goes as they close', inventory.gone)
 check("no agent's own program ships", agentProgramsIn(resources).length === 0)
 
 const drawn = (started: Started) => until(() => read(started.main).includes('stage=first-screen-drawn'), 150)

@@ -5,6 +5,9 @@
 pub mod calls_view;
 #[cfg(feature = "views")]
 pub mod composer_view;
+pub mod computer;
+#[cfg(feature = "views")]
+pub mod computer_view;
 pub mod goal;
 pub mod model;
 pub mod no_outputs;

@@ -23,6 +23,8 @@ althar-kit-home = { path = "../kit-home", optional = true }
 althar-kit-outputs = { path = "../kit-outputs", optional = true }
 althar-kit-browser = { path = "../kit-browser", optional = true }
 althar-kit-chrome = { path = "../kit-chrome", optional = true }
+# What a `TerminalView` shows: chrome's is only its place.
+althar-terminal = { path = "../terminal", optional = true }
 althar-kit-setup = { path = "../kit-setup", optional = true }
 althar-kit-screens = { path = "../kit-screens", optional = true }
 anyhow.workspace = true
@@ -49,7 +51,7 @@ dock = ["dep:althar-kit-dock"]
 home = ["dep:althar-kit-home"]
 outputs = ["dep:althar-kit-outputs", "reads"]
 browser = ["dep:althar-kit-browser"]
-chrome = ["dep:althar-kit-chrome"]
+chrome = ["dep:althar-kit-chrome", "dep:althar-terminal"]
 # The chrome area's modules still being written, each group behind its switch (crates/kit/PORTING.md, "Rules").
 setup = ["dep:althar-kit-setup", "reads"]
 screens = [
