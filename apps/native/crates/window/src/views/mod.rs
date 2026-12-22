@@ -32,6 +32,8 @@ pub use crate::features::task::screen::TaskScreen;
 pub use chrome::WindowChrome;
 pub use frame::Frame;
 pub use live::{Holds, Live, scope};
+#[cfg(feature = "test-hooks")]
+pub use window::DRAWN;
 pub use window::{Ask, Screen, WindowView};
 
 /// Puts in place what the window's views draw with: the kit's fonts and theme. Once, as the app starts.
@@ -75,6 +77,8 @@ pub enum Going {
         agent: String,
         account: Option<String>,
     },
+    /// Settings › Your account with its sign-in started, as the window's bar asks.
+    SignInToAlthar,
     /// An agent's page in Settings, where it is installed.
     OpenAgent(String),
     /// The plans' peek, from the finder.
@@ -110,6 +114,10 @@ pub enum Bar {
     Open(String),
     /// The settings' tab closes; where it had the window, the first project's has it, else the home's.
     CloseSettings,
+    /// Althar's own page: what's new, and what's coming next.
+    Althar,
+    /// Its tab closes; where it had the window, the first project's has it, else the home's.
+    CloseAlthar,
     /// A new project, in a tab of its own: the one being made, or one started now, with the folders dropped for it.
     NewProject(Vec<PathBuf>),
     /// Its tab closes: nothing is made.

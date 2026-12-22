@@ -15,8 +15,8 @@ use crate::{
     Edges, Effect, Entity, EntityId, EventEmitter, FileDropEvent, FontId, Global, GlobalElementId,
     GlyphId, GpuSpecs, Hsla, ImageId, InputHandler, InputPreference, IsZero, KeyBinding,
     KeyContext, KeyDownEvent, KeyEvent, Keystroke, KeystrokeEvent, LayoutId, LetterSpacing,
-    LineLayoutIndex, Modifiers, ModifiersChangedEvent, MonochromeSprite, MouseButton, MouseEvent,
-    MouseMoveEvent, MouseUpEvent, PaintedPath, Path, PathHash, Pixels, PlatformAtlas,
+    LineLayoutIndex, LoopMotion, Modifiers, ModifiersChangedEvent, MonochromeSprite, MouseButton, MouseEvent,
+    MouseMoveEvent, MouseUpEvent, PaintedLoop, PaintedPath, Path, PathHash, Pixels, PlatformAtlas,
     PlatformDisplay, PlatformInput, PlatformInputHandler, PlatformWindow, Point, PolychromeSprite,
     Priority, PromptButton, PromptLevel, Quad, Radians, Render, RenderGlyphParams, RenderImage,
     RenderImageParams, RenderSvgParams, Replay, ResizeEdge, SMOOTH_SVG_SCALE_FACTOR,
@@ -1610,6 +1610,8 @@ pub struct Window {
     /// The rendered scene's [`Scene::animation_frame_interval`]. While it is
     /// `Some`, the scene must keep being presented even when nothing is redrawn.
     scene_animation_interval: Rc<Cell<Option<Duration>>>,
+    /// How many frames it has shown.
+    presented: usize,
     /// Tracks recent input event timestamps to determine if input is arriving at a high rate.
     /// Used to selectively enable VRR optimization only when input rate exceeds 60fps.
     pub(crate) input_rate_tracker: Rc<RefCell<InputRateTracker>>,
@@ -2986,6 +2988,7 @@ impl Window {
             hovered,
             needs_present,
             scene_animation_interval,
+            presented: 0,
             input_rate_tracker,
             #[cfg(feature = "profiler")]
             window_profiler: profiler::WindowProfiler::new(handle.window_id())?,
@@ -3597,9 +3600,53 @@ impl Window {
         self.on_next_frame(move |_, cx| cx.notify(entity));
     }
 
+    /// How many frames it has shown since it was opened, whether its views were drawn for them or the scene alone moved.
+    pub fn frames_presented(&self) -> usize {
+        self.presented
+    }
+
+    /// Paints `paint`, what fills `bounds` as it rests, and has the scene move it from then on as `motion` says about
+    /// `origin`: no view is drawn again for it. Its bounds clip nothing. False if the scene can't move all of it:
+    /// it then stands as it rests, and is the caller's to draw anew.
+    pub fn paint_looped(
+        &mut self,
+        motion: &LoopMotion,
+        bounds: Bounds<Pixels>,
+        origin: Point<Pixels>,
+        paint: impl FnOnce(&mut Self),
+    ) -> bool {
+        self.invalidator.debug_assert_paint();
+        let scale_factor = self.scale_factor();
+        let zoom = self.paint_scale.scale;
+        let painted = PaintedLoop {
+            motion: motion.clone(),
+            bounds: Bounds::from_corners(
+                self.paint_scale.map_point(bounds.origin),
+                self.paint_scale.map_point(bounds.bottom_right()),
+            )
+            .scale(scale_factor),
+            origin: self.paint_scale.map_point(origin).scale(scale_factor),
+            scale: scale_factor * zoom,
+            mask: self.snapped_content_mask().bounds,
+        };
+        self.next_frame.scene.start_loop(painted);
+        // What clips it is where it was, and isn't moved with it: what it paints is clipped by what is in it alone.
+        const FAR: Pixels = px(100_000.);
+        self.content_mask_stack.push(ContentMask {
+            bounds: Bounds::new(point(-FAR, -FAR), size(FAR * 2., FAR * 2.)),
+        });
+        paint(self);
+        self.content_mask_stack.pop();
+        self.next_frame.scene.end_loop()
+    }
+
     pub(crate) fn advance_scene_animations(&mut self, cx: &App) {
         let elapsed = cx.background_executor().now() - cx.synced_animation_epoch;
         self.rendered_frame.scene.advance_animations(elapsed);
+        let now = cx.background_executor().now();
+        self.rendered_frame.scene.advance_loops(now);
+        self.scene_animation_interval
+            .set(self.rendered_frame.scene.animation_frame_interval(now));
     }
 
     /// Runs all callbacks scheduled via [`Self::on_next_frame`], returning how many ran.
@@ -3776,6 +3823,14 @@ impl Window {
     #[cfg(any(test, feature = "test-support"))]
     pub fn painted_quads(&self) -> Vec<Quad> {
         self.rendered_frame.scene.quads.clone()
+    }
+
+    /// Moves what the scene moves alone ([`Self::paint_looped`], an SVG's animation) to where it is by now, as the next
+    /// frame would, and how long after it the scene needs another: nothing with nothing moving.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn advance_scene(&mut self, cx: &App) -> Option<Duration> {
+        self.advance_scene_animations(cx);
+        self.scene_animation_interval.get()
     }
 
     /// Returns the underlines in the most recently rendered frame's scene.
@@ -4375,6 +4430,12 @@ impl Window {
         self.mouse_position
     }
 
+    /// Where the pointer is now, relative to the window, as the system says when asked: [`Self::mouse_position`] is where
+    /// the window last heard it, and one that lets the pointer through hears none. Nothing is drawn for it.
+    pub fn pointer_now(&self) -> Point<Pixels> {
+        self.platform_window.mouse_position()
+    }
+
     /// Captures the pointer for the given hitbox. While captured, all mouse move and mouse up
     /// events will be routed to listeners that check this hitbox's `is_hovered` status,
     /// regardless of actual hit testing. This enables drag operations that continue
@@ -4542,7 +4603,7 @@ impl Window {
         let previous_window_active = self.rendered_frame.window_active;
         mem::swap(&mut self.rendered_frame, &mut self.next_frame);
         self.scene_animation_interval
-            .set(self.rendered_frame.scene.animation_frame_interval());
+            .set(self.rendered_frame.scene.animation_frame_interval(cx.background_executor().now()));
         self.next_frame.clear();
         self.image_atlas_cache.finish_frame(
             self.sprite_atlas.as_ref(),
@@ -4651,6 +4712,7 @@ impl Window {
             self.scene_animation_interval.get().is_some(),
         );
         self.needs_present.set(false);
+        self.presented += 1;
         profiling::finish_frame!();
     }
 
@@ -5359,7 +5421,8 @@ impl Window {
             .into_iter()
             .map(|(share, opacity)| (start + length * share, opacity))
             .collect();
-        self.next_frame.scene.fades.push(Fade { down, stops });
+        let depth = self.next_frame.scene.loop_depth();
+        self.next_frame.scene.fades.push(Fade { down, stops, depth });
         let result = f(self);
         self.next_frame.scene.fades.pop();
         result

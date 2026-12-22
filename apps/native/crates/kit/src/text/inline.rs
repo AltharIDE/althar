@@ -2683,48 +2683,51 @@ fn record(core: &Core, line: &LineBox, kept: usize, window: &mut Window) {
         .map(|piece| piece.descent.round() + (baseline(piece) - baseline(first)))
         .fold(first.descent.round(), Pixels::max);
     joined.text = words.into();
-    painted.push(joined);
+    painted.push(joined.clone());
     #[cfg(feature = "test-support")]
+    if line.ellipsis.is_none() && (line.frags.iter()).any(|frag| matches!(frag.part, Part::Atom(_)))
     {
-        let reads = reads_of(core, line);
-        if reads != crate::observe::Reads::default() {
-            crate::observe::reads_as(reads, window);
-        }
+        crate::observe::set_among(&joined, runs(core, line, &joined));
+    }
+    // Cut, it is whole on the web's page all the same.
+    #[cfg(feature = "test-support")]
+    if line.ellipsis.is_some()
+        && let Some(start) = line.frags.iter().find_map(|frag| match &frag.part {
+            Part::Text { range, .. } => Some(range.start),
+            Part::Atom(_) => None,
+        })
+    {
+        crate::observe::says_whole(core.text[start..].trim().to_owned().into(), window);
     }
 }
 
-/// What a line is on the web's page beyond what [`record`] keeps of it: whole, where it was cut, and in pieces around
-/// the boxes in it.
+/// A line's words between the boxes set among them, each run where it stands.
 #[cfg(feature = "test-support")]
-fn reads_of(core: &Core, line: &LineBox) -> crate::observe::Reads {
-    let start = core.origin.x + core.start_of(line);
-    let mut pieces: Vec<(Range<usize>, Pixels, Pixels)> = Vec::new();
-    let mut boxed = false;
-    for frag in &line.frags {
-        let Part::Text { range, .. } = &frag.part else {
-            boxed = true;
-            continue;
-        };
-        let (left, right) = (start + frag.x, start + frag.x + frag.width);
-        match pieces.last_mut() {
-            Some((said, _, end)) if said.end == range.start && !boxed => {
-                (said.end, *end) = (range.end, right);
-            }
-            _ => pieces.push((range.clone(), left, right)),
-        }
-        boxed = false;
-    }
-    let whole = (line.ellipsis.as_ref())
-        .and(pieces.first())
-        .map(|(first, ..)| core.text[first.start..].trim().to_owned().into());
-    let atoms = (line.frags.iter()).any(|frag| matches!(frag.part, Part::Atom(_)));
-    crate::observe::Reads {
-        whole,
-        pieces: (pieces.into_iter())
-            .filter(|_| atoms)
-            .map(|(range, left, right)| (core.text[range].trim().to_owned().into(), left, right))
-            .collect(),
-    }
+fn runs(core: &Core, line: &LineBox, whole: &gpui_kit::PaintedText) -> Vec<gpui_kit::PaintedText> {
+    let Some(start) = line.frags.iter().find_map(|frag| match frag.part {
+        Part::Text { .. } => Some(whole.bounds.left() - frag.x),
+        Part::Atom(_) => None,
+    }) else {
+        return Vec::new();
+    };
+    (line.frags)
+        .split(|frag| matches!(frag.part, Part::Atom(_)))
+        .filter_map(|frags| {
+            let (first, last) = (frags.first()?, frags.last()?);
+            let words: String = (frags.iter())
+                .filter_map(|frag| match &frag.part {
+                    Part::Text { range, .. } => Some(&core.text[range.clone()]),
+                    Part::Atom(_) => None,
+                })
+                .collect();
+            let words = words.split_whitespace().collect::<Vec<_>>().join(" ");
+            let mut run = whole.clone();
+            run.bounds.origin.x = start + first.x;
+            run.bounds.size.width = last.x + last.width - first.x;
+            run.text = words.into();
+            (!run.text.is_empty()).then_some(run)
+        })
+        .collect()
 }
 
 #[cfg(test)]

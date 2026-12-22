@@ -34,6 +34,9 @@ use althar_window::host::{
     FoundRepository, Host, ImageRefused, NotificationsShown, OpenedReport, PickFor, ReportChoices,
     SentReport, StoragePlace, TaskFoldersHost, UpdateGlance,
 };
+use althar_window::shared::account::cloud_account::{
+    CLOUD_PICTURE_BYTES, Picture as Portrait, choose_picture_words,
+};
 use althar_window::shared::computers::worker_host::WorkersHost;
 use althar_window::shared::items::files::{Attached, Why};
 use althar_window::shared::items::images::{PictureType, ReadImage, picture_url};
@@ -191,6 +194,11 @@ pub fn picking(
         multiple: several,
         prompt: Some(prompt.into()),
     };
+    asked_for(options, cx)
+}
+
+/// What the system's picker gives for `options`: none where the person cancels.
+fn asked_for(options: PathPromptOptions, cx: &AsyncApp) -> BoxedLocal<Vec<PathBuf>> {
     let picked = cx.update(|cx| cx.prompt_for_paths(options));
     async move {
         match picked.await {
@@ -203,6 +211,30 @@ pub fn picking(
         }
     }
     .boxed_local()
+}
+
+/// The person's picture in a file, its kind by its name as a browser says it. One larger than the cloud takes is refused
+/// by its size, so it isn't read.
+fn portrait_at(path: &Path) -> Option<Portrait> {
+    let size = usize::try_from(std::fs::metadata(path).ok()?.len()).ok()?;
+    let ending = path.extension()?.to_str()?.to_ascii_lowercase();
+    let media_type = match ending.as_str() {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "webp" => "image/webp",
+        _ => "",
+    };
+    let body_base64 = if size > CLOUD_PICTURE_BYTES || media_type.is_empty() {
+        String::new()
+    } else {
+        base64::engine::general_purpose::STANDARD.encode(std::fs::read(path).ok()?)
+    };
+    Some(Portrait {
+        media_type: media_type.to_owned(),
+        size,
+        shown: format!("data:{media_type};base64,{body_base64}"),
+        body_base64,
+    })
 }
 
 /// A place as the person knows it, from ~: `path` has its links followed, as their home may not.
@@ -262,7 +294,7 @@ fn picture_of(image: image::RgbaImage) -> Option<Picture> {
 
 impl Host for AppHost {
     fn app_version(&self) -> Option<String> {
-        Some(env!("CARGO_PKG_VERSION").to_owned())
+        Some(env!("ALTHAR_VERSION").to_owned())
     }
 
     fn pick_folder(&self, purpose: PickFor) -> BoxedLocal<Option<String>> {
@@ -387,6 +419,27 @@ impl Host for AppHost {
         })
     }
 
+    fn pick_portrait(&self) -> BoxedLocal<Option<Portrait>> {
+        let prompt = choose_picture_words();
+        let options = PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some(prompt.into()),
+        };
+        let picked = asked_for(options, &self.cx);
+        let executor = self.cx.background_executor().clone();
+        async move {
+            let path = picked.await.into_iter().next()?;
+            executor.spawn(async move { portrait_at(&path) }).await
+        }
+        .boxed_local()
+    }
+
+    fn read_portrait(&self, path: PathBuf) -> BoxedLocal<Option<Portrait>> {
+        self.behind(move || portrait_at(&path))
+    }
+
     fn attach(&self, path: PathBuf) -> BoxedLocal<Option<Attached>> {
         let services = self.services.clone();
         self.behind(move || {
@@ -469,8 +522,12 @@ impl Host for AppHost {
     fn set_preference(&self, key: &str, value: Value) -> BoxedLocal<Option<Preferences>> {
         // Light or dark shows at once, as every change does; where it isn't kept, what was is put back below.
         if key == "appearance" {
-            self.cx
-                .update(|cx| show_appearance(value.as_str().unwrap_or_default(), cx));
+            // A press holds the app while it is heard: shown as soon as it lets go, before the next frame.
+            let wanted = value.as_str().unwrap_or_default().to_owned();
+            let cx = self.cx.clone();
+            (self.cx.foreground_executor())
+                .spawn(async move { cx.update(|cx| show_appearance(&wanted, cx)) })
+                .detach();
         }
         let (services, key) = (self.services.clone(), key.to_owned());
         let appearance = key == "appearance";

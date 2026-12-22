@@ -17629,6 +17629,7 @@ D min-height 0
 D padding 40px 28px 28px
 D overflow clip
 D background var(--n-2)
+D --ink var(--ink-fill)
 R - .field
 D position absolute
 D inset 0

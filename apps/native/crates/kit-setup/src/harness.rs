@@ -126,3 +126,51 @@ impl Count {
 pub(crate) fn nodes(cx: &mut VisualTestContext) -> Vec<althar_kit::observe::Node> {
     cx.update(|window, _| althar_kit::observe::nodes(window))
 }
+
+/// Every line the next frame paints, joined: the words a person would read on the window.
+#[allow(dead_code)]
+pub(crate) fn painted(cx: &mut VisualTestContext) -> String {
+    cx.update(|window, _| window.keep_painted_text(true));
+    frame(cx);
+    cx.update(|window, _| {
+        althar_kit::observe::painted_text(window)
+            .into_iter()
+            .map(|line| line.text.to_string())
+            .collect::<Vec<_>>()
+            .join(" ")
+    })
+}
+
+/// The nodes of a role, in the order drawn.
+#[allow(dead_code)]
+pub(crate) fn of_role(
+    cx: &mut VisualTestContext,
+    role: gpui_kit::Role,
+) -> Vec<althar_kit::observe::Node> {
+    nodes(cx)
+        .into_iter()
+        .filter(|node| node.node.role() == role)
+        .collect()
+}
+
+/// The node of a role with exactly this name, as the web's `getByRole` finds it, where there is one.
+#[allow(dead_code)]
+pub(crate) fn named(
+    cx: &mut VisualTestContext,
+    role: gpui_kit::Role,
+    name: &str,
+) -> Option<althar_kit::observe::Node> {
+    of_role(cx, role)
+        .into_iter()
+        .find(|node| node.node.label() == Some(name))
+}
+
+/// A press in the middle of the button of this name, and the frames what it does takes to show.
+#[allow(dead_code)]
+pub(crate) fn press(name: &str, cx: &mut VisualTestContext) {
+    let button = named(cx, gpui_kit::Role::Button, name)
+        .unwrap_or_else(|| panic!("no button named {name:?}"));
+    click(button.bounds.center(), cx);
+    frame(cx);
+    frame(cx);
+}
