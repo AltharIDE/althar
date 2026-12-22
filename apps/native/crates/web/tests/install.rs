@@ -183,3 +183,27 @@ fn a_server_that_cannot_be_reached_is_said() {
         Err(Why::Network(_))
     ));
 }
+
+/// A file opened while the first still fetches it waits for that one: they never write over each other.
+#[test]
+fn several_that_ask_at_once_fetch_it_once() {
+    let body = archive();
+    let (cdn, served, _) = serve(body.clone(), 0);
+    let data = tempfile::tempdir().unwrap();
+    let together = Arc::new(std::sync::Barrier::new(4));
+    let asking: Vec<_> = (0..4)
+        .map(|_| {
+            let installer = installer(data.path(), cdn.clone(), &body, None);
+            let together = together.clone();
+            thread::spawn(move || {
+                together.wait();
+                installer.install(&mut |_| ())
+            })
+        })
+        .collect();
+    for one in asking {
+        let done = one.join().unwrap();
+        assert!(done.is_ok(), "{done:?}");
+    }
+    assert_eq!(served.load(Ordering::SeqCst), 1);
+}
