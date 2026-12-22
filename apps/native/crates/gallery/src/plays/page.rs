@@ -74,7 +74,7 @@ pub struct Line {
 }
 
 /// Text as an element holds it: the lines of one wrapped run of words.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct Block {
     pub text: String,
     pub lines: Range<usize>,
@@ -265,13 +265,43 @@ impl Page {
                 }
                 observe::Says::Slot(place) => {
                     match (self.drawn.get(place), self.slots.get(place)) {
-                        (Some(inner), _) => inner.iter().for_each(|&inner| self.says(inner, out)),
+                        (Some(inner), Some(lines)) => self.slot_says(inner, lines, out),
+                        (Some(inner), None) => {
+                            inner.iter().for_each(|&inner| self.says(inner, out));
+                        }
                         // Drawn by GPUI alone: what it painted there.
                         (None, Some(lines)) => out.push_str(&self.painted_in(lines, None)),
                         (None, None) => {}
                     }
                 }
             }
+        }
+    }
+
+    /// What a foreign element says that holds elements of the engine's beside words GPUI drew for it alone (an answered
+    /// ask's line, and its Undo): each in the order it was painted.
+    fn slot_says(&self, inner: &[usize], lines: &Range<usize>, out: &mut String) {
+        let mut at = lines.start;
+        // The words painted between two of its elements, apart from what is before them.
+        let between = |lines: Range<usize>, out: &mut String| {
+            let words = self.painted_in(&lines, None);
+            if !words.is_empty() && !out.is_empty() && !out.ends_with(char::is_whitespace) {
+                out.push(' ');
+            }
+            out.push_str(&words);
+            !words.is_empty()
+        };
+        for &element in inner {
+            let own = &self.dom[element].lines;
+            let apart = own.start > at && between(at..own.start, out);
+            if apart && !own.is_empty() && !out.ends_with(char::is_whitespace) {
+                out.push(' ');
+            }
+            self.says(element, out);
+            at = at.max(own.end);
+        }
+        if at < lines.end {
+            between(at..lines.end, out);
         }
     }
 
@@ -674,7 +704,7 @@ mod tests {
     use althar_kit::observe::{Dom, DomSpan, Says};
     use gpui_kit::Bounds;
 
-    use super::{Page, with_spans};
+    use super::{Block, Page, with_spans};
 
     fn element(place: u32, says: Vec<Says>, parent: Option<usize>) -> Dom {
         Dom {
@@ -730,5 +760,27 @@ mod tests {
         page.know_dom();
         assert_eq!(page.dom_text(0), "Reviewed by GPT and Claude");
         assert_eq!(page.dom_text(1), "GPT");
+    }
+
+    /// `<div><Answered>Abandoned<button>Undo</button></Answered></div>`, the line drawn by GPUI and its button by the
+    /// engine: both are its text.
+    #[test]
+    fn a_component_says_the_words_gpui_drew_beside_the_engines_elements() {
+        let card = element(0, vec![Says::Slot((1, 1))], None);
+        let mut undo = element(0, vec![Says::Words("Undo".into())], Some(0));
+        (undo.place, undo.within, undo.lines) = ((2, 0), Some((1, 1)), 1..2);
+        let block = |at: usize, text: &str| Block {
+            text: text.into(),
+            lines: at..at + 1,
+            ..Default::default()
+        };
+        let mut page = Page {
+            dom: with_spans(&[card, undo]),
+            blocks: vec![block(0, "Abandoned"), block(1, "Undo"), block(2, "Later")],
+            slots: [((1, 1), 0..3)].into_iter().collect(),
+            ..Default::default()
+        };
+        page.know_dom();
+        assert_eq!(page.dom_text(0), "Abandoned Undo Later");
     }
 }

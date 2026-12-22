@@ -3,6 +3,8 @@
 
 mod thread_fixtures;
 
+use std::borrow::Cow;
+
 use althar_contract::{ThreadItem, UserMessageItemInputState};
 use althar_window::shared::calls::is_finished;
 use althar_window::shared::items::model::{Message, Sendings, id_of, user_message, with_heads_own};
@@ -206,5 +208,8 @@ fn a_small_changes_card_is_the_heads_as_a_head_read_again_has_it_over_the_items_
     );
     // A thread with none, as most are, is the same thread.
     let plain = held[1..].to_vec();
-    assert_eq!(with_heads_own(&mut sendings, &plain, &[]), plain);
+    let same = with_heads_own(&mut sendings, &plain, &[]);
+    assert_eq!(same, plain);
+    // Not a copy of it: a long thread's would be made in each frame.
+    assert!(matches!(same, Cow::Borrowed(_)));
 }

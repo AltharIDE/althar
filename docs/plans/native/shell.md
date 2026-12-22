@@ -51,7 +51,7 @@ none of the cookies the Electron app kept for pages.
 | `edge` | 13 | 3 | 1 | 2 |
 | `runtimeProcess` | 19 | 0 | 0 | 0 |
 | `ipc` | 2 | 0 | 0 | 3 |
-| `workspaces` | 72 | 6 | 1 | 4 |
+| `workspaces` | 77 | 1 | 1 | 4 |
 | `connection` | 8 | 0 | 0 | 0 |
 | `browser` | 94 | 21 | 4 | 6 |
 | `canvases` | 22 | 8 | 0 | 4 |
@@ -384,7 +384,7 @@ none of the cookies the Electron app kept for pages.
 
 | Feature | Ported | What differs | In the native app | Tested by | Seen |
 | --- | --- | --- | --- | --- | --- |
-| failure to hear a workspace is written to main.log | yes |  | app/src/elsewhere.rs:119 | none | nowhere |
+| failure to hear a workspace is written to main.log | yes |  | app/src/elsewhere.rs (`Told::failed`) | none | nowhere |
 
 ### workspaces/controller.ts
 
@@ -427,26 +427,26 @@ none of the cookies the Electron app kept for pages.
 
 | Feature | Ported | What differs | In the native app | Tested by | Seen |
 | --- | --- | --- | --- | --- | --- |
-| actions on a workspace forgotten while its window is still open (editors, update, this computer's servers/skills, pictures) | partly | native looks up the saved list, so all four stop (update/check returns an empty error string); Electron uses the window's own state and goes on | app/src/windows.rs:285, workspace_updates.rs:134, main.rs:1016,353 | none | nowhere |
+| actions on a workspace forgotten while its window is still open (editors, update, this computer's servers/skills, pictures) | yes | the window's own state is asked where the saved list has it no more | app/src/elsewhere.rs (`saved_of`) | none | nowhere |
 | pairing code read: origin, workspace id, expiry, relayed; expired refused | yes |  | app/src/elsewhere.rs:479 | WN workspaces_connect; CO https_workspace; pairing.spec | Linux, in the app |
 | device is listed on the workspace under this computer's host name (120 max), at pairing and owner claim (win affected) | yes | on Windows, COMPUTERNAME | app/src/elsewhere.rs:65 | none | nowhere |
 | connect a window: device key for HTTPS; owner key over SSH else socket; "could not start" where the key can't open | yes | one connection per workspace, shared by its windows, not one per window | CE/connections.rs:263,332 | CLI elsewhere_connections (13); workspaces.spec, pairing.spec | Linux, in the app |
 | drop says disconnected and why, screens stay; Reconnect only on the person's press | yes | window isn't reloaded | CE/connections.rs:480,165 | CLI; workspaces.spec, pairing.spec | Linux, in the app |
 | relay names said by the workspace are kept, validated, for next time | yes |  | CE/connections.rs:441; CE/controller.rs:407; CE/store.rs:457 | CLI "keeps_the_relay_names…", elsewhere_store | its unit tests: Linux, macOS, Windows |
-| security-key page for a permission answer and key enrolment on a paired workspace; one at a time; given up when the connection goes | yes | a browser that fails to open is only logged (eprintln, app/src/elsewhere.rs:281) and the wait runs its 90 s; Electron fails at once | CE/approvals.rs:39,47,58; CT/https.rs:212,240,274 | CLI "answers_a_paired_workspaces_permission…"; CO https_workspace (2) | its unit tests: Linux, macOS, Windows |
+| security-key page for a permission answer and key enrolment on a paired workspace; one at a time; given up when the connection goes | yes |  | CE/approvals.rs:39,47,58; CT/https.rs:212,240,274 | CLI "answers_a_paired_workspaces_permission…" (a page that doesn't open too); CO https_workspace (2) | its unit tests: Linux, macOS, Windows |
 | permission handlers of a remote window's session, sender/main-frame IPC checks, partitions, 24-process cap, preload ports | not needed | no web page or IPC in the native window; own store per workspace via app/src/windows.rs:329 |  |  |  |
-| WSL look cached 5 s, afresh on Look again (win) | yes | no cache: `fresh` ignored, always read; no overall 20 s limit (10 s per command) | app/src/elsewhere.rs:523, setups.rs:144 | SH workspaces_wsl_parts | its unit tests: Linux, macOS, Windows |
+| WSL look cached 5 s, afresh on Look again (win) | yes | its 20 s are two commands of 10 s each | app/src/setups.rs (`wsl`) | SH workspaces_wsl_parts (the look, not the 5 s) | its unit tests: Linux, macOS, Windows |
 | set-up refused inside Flatpak, and a distro refused off Windows (linux flatpak / mac,linux) | yes |  | app/src/elsewhere.rs:494,507 | WN workspaces_connect (words) | its unit tests: Linux, macOS, Windows |
 | newest host release: kept 10 min, fresh on ask, failure not kept and logged | yes |  | app/src/workspace_updates.rs:83 | WN workspaces_updating; SH workspaces_release | its unit tests: Linux, macOS, Windows |
-| update refused with "only over SSH or WSL" for a paired workspace | partly | says "can't be reached" (unreachable) instead of words.onlySsh; only seen if the window offers it | SW/update.rs:412 | none | nowhere |
+| update refused with "only over SSH or WSL" for a paired workspace | yes |  | SW/update.rs (`through`) | SH workspaces_update "a_paired_workspace_isnt_updated_from_its_window" | its unit tests: Linux |
 | a distro is kept running once a window connects to its workspace (win) | yes |  |  | wsl_live.rs, workspaces_wsl_parts.rs (the keeper, not when it is asked for) | nowhere |
 | at start, a distro already running with a saved workspace in it is kept running (win) | yes |  |  | the keeper as above | nowhere |
 | forgetting the last workspace in a distro lets its keeper go (win) | yes |  |  | the keeper as above | nowhere |
-| quitting stops every keeper (win) | yes |  | none (WslKeepers::stop at SW/wsl/keeper.rs has no caller) | the keeper as above | nowhere |
+| quitting stops every keeper (win) | yes |  | app/src/elsewhere.rs (`close`) | the keeper as above | nowhere |
 | WSL folder picked or dropped is held by id, opened on New project in its distro only (win) | yes |  | app/src/window_host.rs:145-163; CE/controller.rs:659,717; SW/wsl/paths.rs:76 | CLI "opens_a_distros_workspace…"; WN new_project_wsl_folder; SH wsl_parts | its unit tests: Linux, macOS, Windows |
 | this computer's MCP servers offered on a workspace's window by name and variables; asked in a system dialog, Cancel default | yes | dialog can attach to the window in front, not necessarily the asking one | app/src/tools_here.rs:47,54,90 | CLI elsewhere_servers; WN settings_from_this_computer; workspaceTools.spec | Linux, in the app |
-| this computer's GitHub skills offered, shape checked, bad shape logged | yes | the bad-shape line goes to stderr, not main.log | app/src/tools_here.rs:143 | CLI; WN settings_from_this_computer | its unit tests: Linux, macOS, Windows |
-| orderly quit: connections, keys, glances, setup, workers, updates stopped (12 s limit) | partly | all but the keepers (above); no 12 s wait, needed only for child processes | app/src/elsewhere.rs:360; app/src/workers.rs:232; app/src/main.rs:1177 | none | nowhere |
+| this computer's GitHub skills offered, shape checked, bad shape logged | yes |  | app/src/tools_here.rs:143 | CLI; WN settings_from_this_computer | its unit tests: Linux, macOS, Windows |
+| orderly quit: connections, keys, glances, setup, workers, updates stopped (12 s limit) | yes | no 12 s wait, needed only for child processes | app/src/elsewhere.rs:360; app/src/workers.rs:232; app/src/main.rs:1177 | none | nowhere |
 | dev-only ALTHAR_HOST_RELEASE_KEY, ALTHAR_HOST_RELEASE_MANIFEST, ALTHAR_SSH_TOOLS | yes | gated by test-hooks or debug build instead of app.isPackaged | app/src/workers.rs:41,57; app/src/elsewhere.rs:378 | workspaceSetup.spec | Linux, in the app |
 
 ### workspaces/glances.ts
@@ -454,7 +454,7 @@ none of the cookies the Electron app kept for pages.
 | Feature | Ported | What differs | In the native app | Tested by | Seen |
 | --- | --- | --- | --- | --- | --- |
 | projects a window reports, validated (200 max, https remotes, inks, counts), live while connected, else names and inks | yes |  | CE/glances.rs:151,222+; app/src/main.rs:963 | CLI elsewhere_glances; WN workspaces_manage; workspaces.spec | Linux, in the app |
-| home-glances.json: 60 per workspace, 1 MiB, pruned, unreadable ignored | yes | written at once with fsync on the window's thread at each change, not 1 s debounced off it | CE/glances.rs:261,329 | CLI elsewhere_glances | its unit tests: Linux, macOS, Windows |
+| home-glances.json: 60 per workspace, 1 MiB, pruned, unreadable ignored | yes | written as it changes, on a thread of its own, not 1 s after | CE/glances.rs:261,329 | CLI elsewhere_glances | its unit tests: Linux, macOS, Windows |
 
 ### workspaces/main.ts/process.ts
 
@@ -486,7 +486,7 @@ none of the cookies the Electron app kept for pages.
 
 | Feature | Ported | What differs | In the native app | Tested by | Seen |
 | --- | --- | --- | --- | --- | --- |
-| check of a host given up as the window cancels ends its ssh | yes | cancelled says "could not start" (app/src/elsewhere.rs:222) rather than "cancelled" | SW/transports.rs:173 | transports.rs unit "a_check_given_up_ends_its_ssh" | its unit tests: Linux, macOS, Windows |
+| check of a host given up as the window cancels ends its ssh | yes |  | SW/transports.rs:173 | transports.rs unit "a_check_given_up_ends_its_ssh" | its unit tests: Linux, macOS, Windows |
 
 ### workspaces/release.ts
 
@@ -501,7 +501,7 @@ none of the cookies the Electron app kept for pages.
 
 | Feature | Ported | What differs | In the native app | Tested by | Seen |
 | --- | --- | --- | --- | --- | --- |
-| adds servers in turn, 30 s to open, 200 s each, errors in the workspace's words, pressed again gives up quietly | partly | uses the window's connection, so the 30 s never applies; Signal::abort is never called when the window or connection goes, so a drop yields one connection error per remaining server instead of ending with "silent on X" | CE/servers.rs:288,327; app/src/tools_here.rs:134 | CLI elsewhere_servers; workspaceTools.spec | Linux, in the app |
+| adds servers in turn, 30 s to open, 200 s each, errors in the workspace's words, pressed again gives up quietly | yes | uses the window's connection, so the 30 s never applies | CE/servers.rs:288,327; app/src/tools_here.rs:134 | CLI elsewhere_servers; workspaceTools.spec | Linux, in the app |
 
 ### workspaces/setup.ts
 
@@ -520,7 +520,7 @@ none of the cookies the Electron app kept for pages.
 
 | Feature | Ported | What differs | In the native app | Tested by | Seen |
 | --- | --- | --- | --- | --- | --- |
-| homes.json v1/v2, WSL apart, 50/384 KiB caps, unsafe file or folder refused and never overwritten, dedupe, atomic | yes | on read, relay names aren't checked (Electron refuses the file); read and written on the window's thread | CE/store.rs:267-498 | CLI elsewhere_store (8) | its unit tests: Linux, macOS, Windows |
+| homes.json v1/v2, WSL apart, 50/384 KiB caps, unsafe file or folder refused and never overwritten, dedupe, atomic | yes | read and written on the window's thread | CE/store.rs:267-498 | CLI elsewhere_store (8) | its unit tests: Linux, macOS, Windows |
 | names, SSH targets, distros, pairing origins validated | yes |  | CE/store.rs:50-136 | CLI elsewhere_store | its unit tests: Linux, macOS, Windows |
 
 ### workspaces/update.ts
@@ -536,7 +536,7 @@ none of the cookies the Electron app kept for pages.
 | Feature | Ported | What differs | In the native app | Tested by | Seen |
 | --- | --- | --- | --- | --- | --- |
 | add/check/reach/sign in only from this computer's or an SSH workspace's window | yes |  | app/src/workers.rs:263; app/src/elsewhere_host.rs:233 | none in app; WN computers_* use fakes | nowhere |
-| release able to add a worker: kept 10 min, afresh on ask, failure not kept | partly | the two main.log lines (what was found, why not) aren't written | app/src/workers.rs:114,328 | WN computers_worker_release, settings_add_worker; computers.spec | Linux, in the app |
+| release able to add a worker: kept 10 min, afresh on ask, failure not kept | yes |  | app/src/workers.rs:114,328 | WN computers_worker_release, settings_add_worker; computers.spec | Linux, in the app |
 | Flatpak refused; workspace addresses filtered (16, 270 chars); https sign-in page opened here | yes |  | app/src/workers.rs:347,252,215 | none | nowhere |
 | limits on what a window sends: pasted code 4,096, refusal words 2,000, worker/agent id shapes, WorkerGrant schema | not needed | the caller is the app's own code, no untrusted page; arguments are quoted | app/src/workers.rs:362-404 |  |  |
 
