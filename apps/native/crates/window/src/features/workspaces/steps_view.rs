@@ -66,7 +66,7 @@ impl Steps {
                 install.child(
                     el(&SET_UP, "resumeNote")
                         .tag("p")
-                        .element(Icon::new(IconName::Info).size(12.))
+                        .glyph(Icon::new(IconName::Info).size(12.))
                         .text(note),
                 )
             })

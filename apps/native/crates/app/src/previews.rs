@@ -172,6 +172,8 @@ struct Preview {
     page: Option<Entity<PageView>>,
     /// The page's own dialog is being asked.
     asking: bool,
+    /// What the window is called.
+    title: String,
     _held: Held,
 }
 
@@ -189,6 +191,7 @@ impl Preview {
         Preview {
             page,
             asking: false,
+            title: words().main.app.preview.title.into(),
             _held: held,
         }
     }
@@ -228,6 +231,12 @@ impl Preview {
 impl Render for Preview {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Preview>) -> impl IntoElement {
         self.ask(window, cx);
+        // By the page's own title, as a browser's window is; until it says one, a preview.
+        let said = self.page.as_ref().map(|page| page.read(cx).title());
+        if let Some(said) = said.filter(|said| !said.is_empty() && *said != self.title) {
+            self.title = said.to_owned();
+            window.set_window_title(&self.title);
+        }
         div().size_full().bg(white()).children(self.page.clone())
     }
 }

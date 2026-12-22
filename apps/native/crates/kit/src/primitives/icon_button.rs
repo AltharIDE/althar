@@ -1,6 +1,6 @@
 //! `primitives/IconButton`: a button that shows only a glyph.
 
-use std::rc::Rc;
+use std::{cell::RefCell, rc::Rc};
 
 use althar_tokens as tokens;
 use gpui_kit::{
@@ -18,8 +18,8 @@ use crate::{
     foundations::{Icon, IconName},
     observe::Observe,
     primitives::{
-        Align, Placement, Spinner, SpinnerSize, SpinnerTone,
-        hover_card::{named_by_tooltip, said_by_tooltip},
+        Align, OpenWith, Opening, Placement, Spinner, SpinnerSize, SpinnerTone,
+        hover_card::named_by_tooltip,
         pressable::{ClickHandler, Pressable},
         ring,
     },
@@ -143,8 +143,8 @@ pub struct IconButton {
     focus: Option<FocusHandle>,
     /// What wraps it to say what it is, in place of a tooltip of its own: the tooltip, once the kit's is drawn round it.
     tooltip: Option<Wrap>,
-    /// Its tooltip's id, where a consumer gives it one.
-    tip: Option<ElementId>,
+    /// The key its own tooltip is kept under, where its consumer names one ([`Tipped`]).
+    pub(super) tip: Option<ElementId>,
     /// What the gallery forces on it, taken as it is made.
     forced: Forced,
     /// What a part wrapping it puts on it ([`Slottable`]).
@@ -318,12 +318,6 @@ impl IconButton {
         self
     }
 
-    /// The id its tooltip is known by, where it isn't its own ([`Tipped`](super::Tipped)).
-    pub(super) fn tip_id(mut self, id: ElementId) -> IconButton {
-        self.tip = Some(id);
-        self
-    }
-
     /// Draws a tooltip made by its consumer round it, in place of its own.
     pub fn with_tooltip(
         mut self,
@@ -353,17 +347,13 @@ impl Slottable for IconButton {
 impl RenderOnce for IconButton {
     fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let id = self.id.clone();
-        let mut slot = std::mem::take(&mut self.slot);
+        let slot = std::mem::take(&mut self.slot);
         let has_popup = slot.popup.or(self.has_popup);
         // What it opens says whether it is open, as the web's trigger does.
         let state = (slot.expanded).map(|open| if open { "open" } else { "closed" });
         let props = self.props;
         // Its focus opens its tooltip too, so the two share it.
-        let tip: ElementId = (self.tip.take()).unwrap_or_else(|| (id.clone(), "tip").into());
-        // While its tooltip shows, it is described by it.
-        if slot.description.is_none() && props.tooltip.placement().is_some() {
-            slot.description = said_by_tooltip(&tip, &props, window, cx);
-        }
+        let tip: ElementId = (id.clone(), "tip").into();
         let focus = self
             .focus
             .unwrap_or_else(|| focus_handle(&(tip.clone(), "button").into(), window, cx));
@@ -435,6 +425,8 @@ impl RenderOnce for IconButton {
                 .into_any_element()
         };
 
+        let described: Rc<RefCell<Option<SharedString>>> = Rc::default();
+        let told = described.clone();
         let dress = self
             .dress
             .take()
@@ -465,6 +457,13 @@ impl RenderOnce for IconButton {
             .disabled(disabled)
             .on(root)
             .finish(move |button| {
+                // What a tooltip of its own says of it while it shows (`aria-describedby`), told it as it is drawn.
+                let button = match told.borrow_mut().take() {
+                    Some(said) => {
+                        gpui_kit::StatefulInteractiveElement::aria_description(button, said)
+                    }
+                    None => button,
+                };
                 button
                     .aria(Aria {
                         disabled: disabled || self.unavailable,
@@ -480,7 +479,13 @@ impl RenderOnce for IconButton {
             .into_any_element();
         match (props.tooltip.placement(), self.tooltip) {
             (Some(_), Some(wrap)) => wrap(button, &props),
-            (Some(_), None) => named_by_tooltip(tip, button, &props, &focus),
+            (Some(_), None) => {
+                let button = OpenWith(Box::new(move |opening: Opening| {
+                    *described.borrow_mut() = opening.description;
+                    (button, true)
+                }));
+                named_by_tooltip(self.tip.unwrap_or(tip), button, &props, &focus)
+            }
             (None, _) => button,
         }
     }

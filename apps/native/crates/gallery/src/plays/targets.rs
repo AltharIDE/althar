@@ -222,10 +222,11 @@ pub fn dom_of(page: &Page, element: &Element) -> Option<usize> {
 
 /// Where an element of the CSS engine's is in the page now.
 pub fn dom_index(page: &Page, at: &DomAt) -> Option<usize> {
+    // Two may be kept by one name: which of them it is, its classes say.
     let kept = at.kept.and_then(|kept| {
-        page.dom
-            .iter()
-            .position(|element| element.kept == Some(kept))
+        let mut all = (page.dom.iter().enumerate()).filter(|(_, one)| one.kept == Some(kept));
+        let (only, _) = all.next()?;
+        all.next().is_none().then_some(only)
     });
     kept.or_else(|| {
         page.dom

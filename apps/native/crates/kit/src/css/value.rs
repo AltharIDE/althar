@@ -19,15 +19,14 @@ pub(super) mod layers;
 mod layout;
 
 pub use crate::text::inline::{TextWrap, VerticalAlign, WhiteSpace, WordBreak};
-use althar_tokens::{self as tokens, Filter, Gradient, Value as Token};
+use althar_tokens::{self as tokens, Filter, Value as Token};
 pub use engine::{Animation, Extra, Placement, Transform, Transition, Vertical};
 pub use fade::{Fade, Place};
 pub use gpui_kit::OverflowWrap;
 use gpui_kit::{
     AbsoluteLength, BackdropFilter, BorderStyle, BoxShadow, DefiniteLength, FontStyle, FontWeight,
     Hsla, Length, Overflow, Position, ScrollbarColor, ScrollbarGutter, ScrollbarSize, SharedString,
-    Styled, TextAlign, TextOverflow, line_height_normal, linear_color_stop, linear_gradient, point,
-    px, relative,
+    Styled, TextAlign, TextOverflow, line_height_normal, point, px, relative,
 };
 
 /// `list-style-type`: what a list item's `::marker` says.
@@ -199,7 +198,6 @@ pub enum LineHeight {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Paint {
     Colour(Hsla),
-    Gradient(Gradient),
 }
 
 /// What the element's CSS comes to: each property it sets, `None` where it sets nothing (and so inherits, or is the
@@ -934,9 +932,15 @@ impl Css {
                 if name == "background" {
                     (self.extra.layers, self.extra.filled) = (None, false);
                 }
+                // A token's gradient (`--desk`) is drawn as one written out is.
+                if let Some(Term::Token(Token::Gradient(gradient))) = one() {
+                    (self.extra.layers, self.extra.filled) =
+                        (Some(vec![layers::of_token(gradient)]), false);
+                    (self.background, self.background_mixed) = (None, false);
+                    return true;
+                }
                 self.background_mixed = one().is_some_and(mixed_colour);
                 self.background = Some(match one() {
-                    Some(Term::Token(Token::Gradient(gradient))) => Paint::Gradient(*gradient),
                     Some(Term::Ident(none)) if none == "none" => {
                         Paint::Colour(gpui_kit::transparent_black())
                     }
@@ -1732,16 +1736,6 @@ impl Css {
         }
         match &self.background {
             Some(Paint::Colour(colour)) => style.background = Some((*colour).into()),
-            Some(Paint::Gradient(gradient)) => {
-                style.background = Some(
-                    linear_gradient(
-                        gradient.angle,
-                        linear_color_stop(colour(gradient.from.colour), gradient.from.at),
-                        linear_color_stop(colour(gradient.to.colour), gradient.to.at),
-                    )
-                    .into(),
-                )
-            }
             None => {}
         }
         if let Some(shadows) = &self.shadows {
@@ -2486,6 +2480,11 @@ fn colour_of(term: &Term, reading: &Reading) -> Option<Hsla> {
                     match term {
                         Term::Percent(percent) => share = Some(percent / 100.),
                         Term::Token(Token::Percent(percent)) => share = Some(*percent),
+                        // A share worked out, `calc(13% * var(--glow-strength, 1))`.
+                        Term::Function(name, _) if name == "calc" => match length(term, reading)? {
+                            Len::Percent(of) => share = Some(of),
+                            _ => return None,
+                        },
                         term => found = Some(gpui_kit::Rgba::from(colour_of(term, reading)?)),
                     }
                 }
@@ -2838,6 +2837,27 @@ mod tests {
 
     /// `text-wrap` sets the mode beside the style: `wrap` unless it says `nowrap`, whatever it says of the style.
     /// A side's own width is that side's alone, over what its shorthand said.
+    /// A share of a mix worked out, as a project's wash says it: `calc(13% * var(--glow-strength, 1))`.
+    #[test]
+    fn a_mix_takes_a_share_worked_out() {
+        let none = |_: &str| None;
+        let reading = Reading {
+            theme: &tokens::Theme::LIGHT,
+            var: &none,
+            viewport: (800., 600.),
+        };
+        let mixed = |share: &str| {
+            colour_of(
+                &terms(&format!("color-mix(in srgb, #ff0000 {share}, transparent)"))[0],
+                &reading,
+            )
+        };
+        let worked = mixed("calc(13% * var(--glow-strength, 1))");
+        assert!(worked.is_some());
+        assert_eq!(worked, mixed("13%"));
+        assert_eq!(mixed("calc(13% * var(--unsaid, 0.5))"), mixed("6.5%"));
+    }
+
     #[test]
     fn a_border_side_takes_its_own_width() {
         let css = read(&[

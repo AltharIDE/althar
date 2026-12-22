@@ -809,32 +809,16 @@ impl Tipped for IconButton {
     fn tipped(self, id: impl Into<ElementId>, window: &mut Window, cx: &mut App) -> IconButton {
         let id: ElementId = id.into();
         let focus = focus_handle(&(id.clone(), "button").into(), window, cx);
-        self.track_focus(&focus)
-            .tip_id(id.clone())
-            .with_tooltip(move |button, props| named_by_tooltip(id, button, props, &focus))
+        let mut button = self.track_focus(&focus);
+        button.tip = Some(id);
+        button
     }
-}
-
-/// What the tooltip `id` says of its icon button while it shows (`aria-describedby`), which is the button's own to say:
-/// it is made before its tooltip is.
-pub(super) fn said_by_tooltip(
-    id: &ElementId,
-    props: &IconButtonProps,
-    window: &mut Window,
-    cx: &mut App,
-) -> Option<SharedString> {
-    let kept = Kept::of(id, false, window, cx);
-    let shown = !props.tooltip_shut && Changer::new(&kept, None, None).shown(cx);
-    shown.then(|| match &props.kbd {
-        Some(kbd) => format!("{} {kbd}", props.label).into(),
-        None => props.label.clone(),
-    })
 }
 
 /// An icon button's own tooltip round it, `focus` its button's.
 pub(super) fn named_by_tooltip(
     id: ElementId,
-    button: AnyElement,
+    button: impl Opener,
     props: &IconButtonProps,
     focus: &FocusHandle,
 ) -> AnyElement {

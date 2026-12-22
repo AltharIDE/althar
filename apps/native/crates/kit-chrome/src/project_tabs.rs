@@ -13,9 +13,7 @@
 //! (`althar_kit::motion::reorder::Reorder::key`), and a wheel that turns up and down moves the tabs across, as GPUI
 //! scrolls a list that only goes sideways. A tab is dragged along the bar to change the order: `Reorder` holds the drag,
 //! and the window's moves and release follow it. The × turns up out of a tab's dot (`turning::Cross`, the glyph the
-//! close button is given). Not yet native: `ListMotion`'s grow and fade of a tab opened or closed. While every tab fits the
-//! wheel still moves them the 6 px of the list's `padding-inline`, which the engine lays outside the scroller's box
-//! (reported), so that case of the web's tests isn't held yet. The fading of
+//! close button is given). Not yet native: `ListMotion`'s grow and fade of a tab opened or closed. The fading of
 //! the edge where more tabs are (`mask-image`) is drawn as the bar's own colour over it.
 
 use std::rc::Rc;
@@ -690,12 +688,6 @@ impl RenderOnce for ProjectTabs {
             strip = strip.child(el(&STYLES, "start").element(start));
         }
 
-        // `nav li:nth-child(3)` counts among the siblings of the projects' list, so its tabs are asked first.
-        let tab_forces: Vec<forced::Forced> = props
-            .tabs
-            .iter()
-            .map(|_| forced::take(Kind::new("li")))
-            .collect();
         // The pinned tabs: the home's, the settings' and Althar's.
         let tab_id = |what: &str| -> gpui_kit::ElementId {
             (id.clone(), SharedString::from(what.to_owned())).into()
@@ -855,10 +847,23 @@ impl RenderOnce for ProjectTabs {
             pinned = pinned.child(heard_hover(li, over, forced_li));
         }
 
+        // What a `States` cell forces on the tabs, asked in the page's order, the pinned ones' first: the forcing
+        // counts the parts of a kind as they stand.
+        let tab_forces: Vec<forced::Forced> = props
+            .tabs
+            .iter()
+            .map(|_| forced::take(Kind::new("li")))
+            .collect();
+
         // The projects' tabs, which scroll where more are open than fit.
         let scroll = window.use_keyed_state((id.clone(), "scroll"), cx, |_, _| ScrollHandle::new());
         let scroll = scroll.read(cx).clone();
-        let mut tabs = el(&STYLES, "tabs").tag("ul").style("overflow-x", "scroll");
+        // A border box is never narrower than its padding, which CSS holds to even under `min-width: 0` and Taffy
+        // doesn't: squeezed, the list keeps its `padding-inline`, and what it scrolls ends where the web's does.
+        let mut tabs = el(&STYLES, "tabs")
+            .tag("ul")
+            .style("overflow-x", "scroll")
+            .style("min-width", "6px");
         if more.before {
             tabs = tabs.class(&STYLES, "moreBefore");
         }
@@ -1368,7 +1373,7 @@ struct Kept {
 /// it is laid out, as the web's effect sets `scrollLeft` when the tab or the number of tabs changes.
 fn measure(state: Entity<More>, edge: Edge, kept: &Kept) -> impl IntoElement {
     let kept = kept.clone();
-    canvas(
+    let probe = canvas(
         |_, _, _| (),
         move |bounds, _, window, cx| {
             let before = *state.read(cx);
@@ -1391,8 +1396,6 @@ fn measure(state: Entity<More>, edge: Edge, kept: &Kept) -> impl IntoElement {
                 let scrolled = -f32::from(kept.scroll.offset().x);
                 let end = f32::from(last.right()) - left + pad;
                 let width: f32 = view.size.width.into();
-                now.after = f32::from(last.right()) > f32::from(view.right()) + 1.;
-                now.before = scrolled > 1.;
                 let (tab, tab_width) = now.current.map_or((None, 0.), |tab| {
                     (
                         Some(f32::from(tab.left()) - left + pad),
@@ -1402,6 +1405,12 @@ fn measure(state: Entity<More>, edge: Edge, kept: &Kept) -> impl IntoElement {
                 // Once the list itself is drawn, after every tab in it: the tab that has the window now has said
                 // where it is, not the one that had it the frame before.
                 let all_said = matches!(edge, Edge::List);
+                // Judged only then: part way through a frame the first tab is this frame's and the last is still the
+                // one before's, which in tabs just put in another order says they run past the list when they don't.
+                if all_said {
+                    now.after = f32::from(last.right()) > f32::from(view.right()) + 1.;
+                    now.before = scrolled > 1.;
+                }
                 if let (Some(tab), true) = (tab, all_said && now.seen != Some(kept.key)) {
                     let clear = 32.;
                     let from = (tab - clear).max(0.);
@@ -1428,9 +1437,13 @@ fn measure(state: Entity<More>, edge: Edge, kept: &Kept) -> impl IntoElement {
         },
     )
     .absolute()
-    .top_0()
-    .left_0()
-    .size_full()
+    .top_0();
+    // The list's own, which only says the list is drawn, takes no room: what a box scrolls runs as far as any child
+    // of it reaches, so one the size of the list, past its padding, would leave tabs that all fit 6px to scroll.
+    match edge {
+        Edge::List => probe.left(px(3.)).size_0(),
+        _ => probe.left_0().size_full(),
+    }
 }
 
 /// `<ChromeButton className={s.plus} />`, alone or as what a `Menu` opens from: the button keeps its width where the
@@ -1823,6 +1836,7 @@ mod tests {
         assert!(at("Halyard", cx).left() > halyard.left() - step);
         harness::after(althar_tokens::FAST * 2, cx);
         assert_eq!(at("Kestrel", cx).left(), kestrel.left() + by);
+        harness::after(std::time::Duration::from_millis(500), cx);
         assert_eq!(at("Halyard", cx).left(), halyard.left() - step);
         assert_eq!(at("Tessera", cx).left(), tessera.left() - step);
         assert_eq!(at("Ferrous", cx).left(), ferrous.left());
@@ -2131,10 +2145,8 @@ mod tests {
         assert_eq!(left("Halyard", cx), before - 40.);
     }
 
-    /// Leaves the wheel alone while every tab fits. Not held yet: the engine lays the list's `padding-inline` (3px a
-    /// side) outside the scroller's box, so tabs that fit still have 6px to scroll (reported to the engine).
+    /// Leaves the wheel alone while every tab fits.
     #[test]
-    #[ignore = "the engine gives a list that fits its padding-inline to scroll"]
     fn leaves_the_wheel_alone_while_every_tab_fits() {
         let mut app = harness::app();
         let cx = harness::open(&mut app, narrow(four(), 900.));
