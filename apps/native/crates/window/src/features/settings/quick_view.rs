@@ -31,7 +31,7 @@ use crate::host::Hosted;
 use crate::model::State;
 use crate::shared::computers::places::PlacesModel;
 use crate::shared::window::preferences::PreferencesModel;
-use crate::views::{Goes, Going};
+use crate::views::{Bar, Goes, Going};
 
 static STYLES: Module = Module::new("renderer/features/settings/setting/Settings.module.css");
 
@@ -159,13 +159,22 @@ pub fn quick_settings(quick: &QuickSettings, version: Option<String>) -> Control
     }
     let mut start = ControlPart::foot_start();
     if let Some(version) = version {
-        start = start.child(AppVersion::new(
-            "version",
-            AppVersionProps {
-                version: version.into(),
-                notes: Some(CHANGELOG.into()),
-            },
-        ));
+        let (opened, goes, left) = (quick.open.clone(), quick.goes.clone(), quick.left.clone());
+        start = start.child(
+            AppVersion::new(
+                "version",
+                AppVersionProps {
+                    version: version.into(),
+                    notes: Some(CHANGELOG.into()),
+                },
+            )
+            // What's new is Althar's own page, in the window; leaving for it closes the panel.
+            .on_notes(move |_, cx| {
+                left.set(true);
+                opened.set(false);
+                goes.tell(Going::Bar(Bar::Althar), cx);
+            }),
+        );
     }
     let (closes, reports, away) = (quick.open.clone(), quick.goes.clone(), quick.left.clone());
     start = start.child(

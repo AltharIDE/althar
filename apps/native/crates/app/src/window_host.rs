@@ -243,7 +243,7 @@ fn picture_of(image: image::RgbaImage) -> Option<Picture> {
 
 impl Host for AppHost {
     fn app_version(&self) -> Option<String> {
-        Some(env!("CARGO_PKG_VERSION").to_owned())
+        Some(env!("ALTHAR_VERSION").to_owned())
     }
 
     fn pick_folder(&self, purpose: PickFor) -> BoxedLocal<Option<String>> {

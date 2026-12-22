@@ -35,6 +35,7 @@ use crate::features::team::ChangesTeam;
 use crate::model::{Scope, State};
 use crate::navigation::Place;
 use crate::shared::ticks::Ticks;
+use crate::shared::window::preferences::{PreferenceStore, PreferencesModel};
 use crate::shared::words::workspace_name;
 use crate::state::Saved;
 use crate::views::live::{Live, scope};
@@ -60,6 +61,8 @@ impl EventEmitter<ChangesTeam> for BoardScreen {}
 
 pub struct BoardScreen {
     team: Option<TeamWays>,
+    /// Whether the window's bar shows this computer's load, which the line over what is held back opens.
+    preferences: PreferencesModel,
     /// Plans starting or being held from their rows.
     starting: State<HashSet<String>>,
     /// The row whose Abandon is being asked about, and the last one the runtime wouldn't abandon.
@@ -96,6 +99,7 @@ impl BoardScreen {
         goes: Goes,
         saved: Saved,
         room: ProjectRoom,
+        preferences: &Rc<PreferenceStore>,
         cx: &mut Context<BoardScreen>,
     ) -> BoardScreen {
         let workspace = live.read(cx).workspace().clone();
@@ -115,6 +119,7 @@ impl BoardScreen {
                 (workspace.reads())
                     .watch(&keys::canvases(&project_id), false, move || scope.changed())
             },
+            preferences: PreferencesModel::new(preferences, &scope),
             team: None,
             starting: State::new(HashSet::new(), &scope),
             asking: None,
@@ -277,6 +282,11 @@ impl BoardScreen {
                         self.run(actions.send_back(&task, &note, true));
                     }
                 }
+                Press::MarkDone { task_id }
+                    if (self.task(&task_id)).is_some_and(|task| task.scratch == Some(true)) =>
+                {
+                    cx.emit(ClearsAside(task_id))
+                }
                 Press::MarkDone { task_id } => self.run(actions.mark_done(&task_id)),
                 Press::Keep { task_id } => self.run(actions.keep(&task_id)),
                 Press::SignIn { agent_id } => self.goes.tell(
@@ -334,6 +344,11 @@ impl BoardScreen {
     }
 }
 
+/// An aside cleared from the board's chip, by its task.
+pub struct ClearsAside(pub String);
+
+impl gpui_kit::EventEmitter<ClearsAside> for BoardScreen {}
+
 /// The person asked to talk to the coordinator, from Up next with nothing on it (`onTalk`).
 pub struct Talk;
 
@@ -363,7 +378,11 @@ impl Render for BoardScreen {
             actions.queuing(),
             actions.failed(),
         );
-        let lanes = lanes_of(&snapshot, &merging, &queuing);
+        let mut lanes = lanes_of(&snapshot, &merging, &queuing);
+        // Beside the conversation, its asides are there; the board alone keeps them behind its chip.
+        if self.place == BoardPlace::Beside {
+            lanes.scratch.clear();
+        }
         let acting = Acting {
             settling: &marks.settling,
             resolving: &marks.resolving,
@@ -470,7 +489,7 @@ impl Render for BoardScreen {
                             .map(|(task, why)| (task.as_str(), why.as_str())),
                     }),
                     can_talk: true,
-                    can_see_places: false,
+                    can_see_places: self.preferences.now().show_load,
                     agents_off: &self.models.agents_off(),
                     worker: &worker,
                     place: &workspace_name(self.workspace != althar_client::HERE, None).title,

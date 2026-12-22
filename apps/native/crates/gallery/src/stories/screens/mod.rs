@@ -4,11 +4,15 @@
 //! a story").
 
 mod automations;
+mod coming_next;
 mod not_open;
+mod whats_new;
 
 use crate::tree::Registry;
 
 pub fn register(registry: &mut Registry) {
     automations::register(registry);
+    coming_next::register(registry);
     not_open::register(registry);
+    whats_new::register(registry);
 }

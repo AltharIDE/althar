@@ -972,7 +972,10 @@ fn sample(
     property(&declared.shadows, |look, at| {
         look.shadows = at.shadows.clone()
     });
-    property(&declared.opacity, |look, at| look.opacity = at.opacity);
+    // An easing that overshoots takes it past 1, where a browser holds it.
+    property(&declared.opacity, |look, at| {
+        look.opacity = at.opacity.clamp(0., 1.)
+    });
     property(&declared.scale, |look, at| {
         (look.scale, look.across) = (at.scale, at.across)
     });

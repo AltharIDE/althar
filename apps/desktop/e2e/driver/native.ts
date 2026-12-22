@@ -293,6 +293,13 @@ export const launchNative = async (home: string, env: Record<string, string>, op
     if (theirs === undefined) throw new Error('A locator takes another of the same app')
     return theirs
   }
+  /** Puts words in the field that has the keys, a new line as one, not as the Enter that sends. */
+  const typing = async (words: string) => {
+    for (const [index, line] of words.split('\n').entries()) {
+      if (index > 0) await hooks.ask('key shift-enter')
+      if (line !== '') await hooks.ask(`type ${JSON.stringify(line)}`)
+    }
+  }
   /** Where the pointer is: gpui-kit's driver takes a place with each press, as a page's pointer keeps its own. */
   let pointer = { x: 0, y: 0 }
   const point = async (x: number, y: number) => {
@@ -446,7 +453,7 @@ export const launchNative = async (home: string, env: Record<string, string>, op
       fill: async (words) => {
         await focus()
         await hooks.ask(`key ${keystroke('ControlOrMeta+a')}`)
-        await hooks.ask(words === '' ? 'key backspace' : `type ${JSON.stringify(words)}`)
+        await (words === '' ? hooks.ask('key backspace') : typing(words))
       },
       press: async (chord) => {
         await focus()
@@ -515,6 +522,8 @@ export const launchNative = async (home: string, env: Record<string, string>, op
     appearance: async () => ((await hooks.ask('window')).appearance === 'dark' ? 'dark' : 'light'),
     still: async () => void (await hooks.ask('still')),
     screenshot: ({ path, clip }) => shoot(path, clip),
+    kept: async (key) => ((await hooks.ask(`kept ${key}`)) as { readonly kept: string | null }).kept,
+    keep: async (key, value) => void (await hooks.ask(`keep ${key} ${value}`)),
     // The window keeps nothing a page would read again but in the app itself: Althar quits and starts again on its home,
     // back where it was, at its size, so what shows is what was kept.
     reload: async () => {

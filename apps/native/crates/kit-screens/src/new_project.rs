@@ -415,6 +415,7 @@ impl RenderOnce for NewProject {
                     .role(Role::Region)
                     .aria_label(t.label.clone())
                     .overflow_y_scroll())
+                .observed()
                 .child(
                     el(&STYLES, "whoInner")
                         .element(hidden_heading(
@@ -522,6 +523,7 @@ impl RenderOnce for NewProject {
                         .id(sub(&id, "side"))
                         .role(Role::Region)
                         .aria_label(t.folders.clone()))
+                    .observed()
                     .child(
                         el(&STYLES, "sideInner")
                             .on(div().id(sub(&id, "side-inner")).overflow_y_scroll())

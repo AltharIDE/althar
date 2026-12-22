@@ -20,7 +20,7 @@ use gpui_kit::{
 
 use crate::{
     furniture::JumpToLatest,
-    part::{Held, IntoEl, holding},
+    part::{Held, IntoEl},
     thread::ThreadMeasure,
     thread_navigator::ThreadNavigator,
     virtual_blocks::{Blocks, VirtualBlocks},
@@ -167,7 +167,7 @@ impl IntoEl for TaskFace {
                     .track_scroll(&scroll))
                 .style("padding-left", format!("{GUTTER}px"))
                 .style("padding-right", format!("{GUTTER}px"))
-                .element(ThreadMeasure::new().child(holding(El::new(), self.children)))
+                .element(ThreadMeasure::new().held(self.children))
                 // Room for what floats on the composer's edge; a child of the scroller, so growing it is followed
                 // like the thread growing.
                 .child(clear()),

@@ -137,6 +137,7 @@ pub struct SetupTimeline {
     props: SetupTimelineProps,
     on_change: Option<Changed>,
     on_clear: Option<Then>,
+    open_line: Option<usize>,
 }
 
 impl SetupTimeline {
@@ -146,6 +147,7 @@ impl SetupTimeline {
             props: SetupTimelineProps { setup, error: None },
             on_change: None,
             on_clear: None,
+            open_line: None,
         }
     }
 
@@ -156,6 +158,13 @@ impl SetupTimeline {
 
     pub fn error(mut self, error: impl Into<SharedString>) -> SetupTimeline {
         self.props.error = Some(error.into());
+        self
+    }
+
+    /// Its `nth` line, counted from the first step's, open as it is first drawn, and kept open where the focus
+    /// leaves it: as the web's stories hold one.
+    pub fn open_line(mut self, nth: usize) -> SetupTimeline {
+        self.open_line = Some(nth);
         self
     }
 
@@ -257,12 +266,18 @@ struct Line {
     /// Moves it up one; `None` for the first, and for a file, whose order doesn't matter.
     on_up: Option<Then>,
     on_remove: Then,
+    /// Open from the first, and held so.
+    held: bool,
 }
 
 impl RenderOnce for Line {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let id = self.id;
-        let open = window.use_keyed_state((id.clone(), "open"), cx, |_, _| Open::default());
+        let typed = self.held.then(|| self.value.clone());
+        let open = window.use_keyed_state((id.clone(), "open"), cx, move |_, _| Open {
+            typed,
+            ..Open::default()
+        });
         let mark = el(&STYLES, "mark").tag("span").map(|mark| match self.file {
             true => mark.element(Icon::new(IconName::File).size(12.)),
             false => mark.text(self.n.to_string()),
@@ -297,7 +312,14 @@ impl RenderOnce for Line {
                 &open,
                 &self.value,
                 self.label,
-                Rc::new(move |window, cx| blur(true, window, cx)),
+                Rc::new({
+                    let held = self.held;
+                    move |window, cx| {
+                        if !held {
+                            blur(true, window, cx)
+                        }
+                    }
+                }),
                 window,
                 cx,
             );
@@ -525,6 +547,8 @@ impl RenderOnce for SetupTimeline {
                 .unwrap_or_default(),
         };
         let on_change = self.on_change;
+        let open_line = self.open_line;
+        let drawn = std::cell::Cell::new(0);
         let step = |part: SetupPart, window: &mut Window, cx: &mut App| {
             let _ = (&window, &cx);
             let lines = parts.of(part).clone();
@@ -542,7 +566,9 @@ impl RenderOnce for SetupTimeline {
             let rows = lines.iter().enumerate().map(|(index, one)| {
                 let (changed, up, out) = (set.clone(), set.clone(), set.clone());
                 let (all, all_up, all_out) = (lines.clone(), lines.clone(), lines.clone());
+                let held = open_line == Some(drawn.replace(drawn.get() + 1));
                 Line {
+                    held,
                     id: sub(&step_id, format!("line-{index}:{one}")),
                     value: one.clone(),
                     n: index + 1,
