@@ -6,6 +6,7 @@
 //! methods.
 
 use std::{
+    cell::RefCell,
     collections::{BTreeMap, BTreeSet},
     rc::Rc,
 };
@@ -13,6 +14,7 @@ use std::{
 mod changes;
 mod diagram;
 mod draw;
+mod fresh;
 mod streaming;
 
 pub use changes::{MarkedMarkdown, is_relative, mark_changes, new_text_of, resolve_path};
@@ -21,6 +23,7 @@ pub use diagram::{
 };
 use draw::LinkHost;
 pub use draw::{blocks_of, code_names_in, safe_href, words_of};
+use fresh::Freshness;
 
 use althar_kit::{
     css::{Module, el},
@@ -164,7 +167,8 @@ impl Markdown {
         self
     }
 
-    /// `className`: a class of what holds it, whose CSS reads the text's own blocks (`.words > *`).
+    /// `className`: a class of what holds it, whose CSS reads the text's own blocks (`.words > *`). What it sets of the
+    /// type is what the words inherit.
     pub fn class(mut self, module: &'static Module, class: &'static str) -> Markdown {
         self.class = Some((module, class));
         self
@@ -189,8 +193,7 @@ impl Styled for Markdown {
 
 impl RenderOnce for Markdown {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        // What isn't drawn yet as the web draws it (draw.rs): a file's HTML and the pictures its words carry, and the
-        // fade of the newest words of what is still being written.
+        // What isn't drawn yet as the web draws it (draw.rs): a file's HTML and the pictures its words carry.
         let mut props = self.props;
         // Still being written, it shows at an even pace, without what would change its mind as it grows.
         let paced = althar_kit::motion::pace::paced_text(
@@ -202,6 +205,24 @@ impl RenderOnce for Markdown {
         );
         if props.streaming {
             props.source = streaming::streamable(&paced).into();
+        }
+        // Its newest words come in dim and brighten.
+        let fading = if cx.reduce_motion() {
+            Vec::new()
+        } else {
+            let id = ElementId::NamedChild(std::sync::Arc::new(self.id.clone()), "fresh".into());
+            let kept = window.use_keyed_state(id, cx, |_, _| RefCell::new(Freshness::default()));
+            let now = cx.background_executor().now();
+            let mut fresh = kept.read(cx).borrow_mut();
+            fresh.see(
+                fresh::same_until(&props.source, &paced),
+                now,
+                props.streaming,
+            );
+            fresh.fading(now)
+        };
+        if !fading.is_empty() {
+            window.request_animation_frame();
         }
         let props = &props;
         let text = althar_words::words().kit.thread.markdown;
@@ -228,6 +249,7 @@ impl RenderOnce for Markdown {
             text: &text,
             made: 0,
             nested: false,
+            fading,
         };
         let mut root = el(&STYLES, "md")
             .attr("data-thread-preview", "")
@@ -240,6 +262,9 @@ impl RenderOnce for Markdown {
                 root.class(module, class)
             })
             .refine(&self.style);
+        if let Some((module, class)) = self.class {
+            root = root.class(module, class);
+        }
         match &self.marks {
             None => {
                 for block in &blocks[from..to] {

@@ -4,6 +4,7 @@
 //! tests.
 
 pub mod accounts;
+pub mod automations;
 pub mod board;
 pub mod browser;
 pub mod canvases;
@@ -22,10 +23,12 @@ pub mod quit;
 pub mod report;
 pub mod repositories;
 pub mod rules;
+pub mod runs;
 pub mod settings;
 pub mod start;
 pub mod tabs;
 pub mod task;
+pub mod team;
 pub mod updates;
 pub mod usage;
 pub mod workspaces;

@@ -14,10 +14,18 @@ use std::{
 };
 
 use gpui_kit::{
-    App, Bounds, Corners, DevicePixels, Element, ElementId, Global, GlobalElementId, Hsla,
-    InspectorElementId, LayoutId, Pixels, RenderImage, Rgba, SharedString, Style, SvgSize, Window,
-    point, px, relative, size,
+    App, AvailableSpace, Bounds, Corners, DevicePixels, Element, ElementId, Global,
+    GlobalElementId, Hsla, InspectorElementId, LayoutId, Pixels, RenderImage, Rgba, SharedString,
+    Style, SvgSize, Window, point, px, relative, size,
 };
+
+/// A picture by its address of Althar's own (`althar-picture://shot/<digest>`), read, decoded and kept by GPUI off the
+/// thread that answers the person, from what the app serves there; none for any other source, which isn't loaded. Its box
+/// and how it fills it (`object_fit`) are the caller's.
+pub fn addressed(src: &str) -> Option<gpui_kit::Img> {
+    src.starts_with("althar-picture://")
+        .then(|| gpui_kit::img(gpui_kit::SharedUri::from(src.to_owned())))
+}
 
 /// An SVG document filling its box: `Picture::new(svg)`, where `svg` is a whole document whose root says its
 /// `width` and `height` in CSS px (its `viewBox` is laid into them as a browser lays it, `xMidYMid meet`).
@@ -26,6 +34,30 @@ pub struct Picture {
     kept: bool,
     /// Drawn at this many pixels whatever its box, and stretched to it, as a `<canvas>` of that size is.
     pixels: Option<(i32, i32)>,
+    /// Its own size in CSS px, where that is what lays it out ([`Picture::contained`]).
+    natural: Option<(f32, f32)>,
+}
+
+/// A document's own size: its root's `width` and `height`, or its `viewBox`'s.
+fn natural(svg: &str) -> Option<(f32, f32)> {
+    let root = &svg[svg.find("<svg")?..];
+    let root = &root[..root.find('>')?];
+    let attr = |name: &str| {
+        let from = root.find(&format!(" {name}=\""))? + name.len() + 3;
+        root[from..].split('"').next()
+    };
+    let length = |name: &str| attr(name)?.trim_end_matches("px").parse::<f32>().ok();
+    if let (Some(width), Some(height)) = (length("width"), length("height")) {
+        return Some((width, height));
+    }
+    let sides: Vec<f32> = attr("viewBox")?
+        .split([' ', ','])
+        .filter_map(|side| side.parse().ok())
+        .collect();
+    match sides.as_slice() {
+        [_, _, width, height] => Some((*width, *height)),
+        _ => None,
+    }
 }
 
 impl Picture {
@@ -34,6 +66,7 @@ impl Picture {
             svg: svg.into(),
             kept: true,
             pixels: None,
+            natural: None,
         }
     }
 
@@ -44,7 +77,15 @@ impl Picture {
             svg: svg.into(),
             kept: false,
             pixels: None,
+            natural: None,
         }
+    }
+
+    /// As an `<img>` with `max-width: 100%; max-height: 100%`: the document's own size, or as much of it as its room
+    /// takes, its shape kept.
+    pub fn contained(mut self) -> Picture {
+        self.natural = natural(&self.svg);
+        self
     }
 
     /// What a `<canvas>` `width` by `height` pixels shows: the document drawn once at that size, whatever the scale,
@@ -54,6 +95,7 @@ impl Picture {
             svg: svg.into(),
             kept: true,
             pixels: Some((width, height)),
+            natural: None,
         }
     }
 }
@@ -89,6 +131,27 @@ impl Element for Picture {
         window: &mut Window,
         cx: &mut App,
     ) -> (LayoutId, ()) {
+        if let Some((width, height)) = self.natural {
+            let laid =
+                window.request_measured_layout(Style::default(), move |known, room, _, _| {
+                    // Down, it is as tall as its width makes it where nothing says how tall its room is; across, a share
+                    // of a room not known yet is nothing.
+                    let across = match room.width {
+                        AvailableSpace::Definite(room) => f32::from(room),
+                        AvailableSpace::MinContent => 0.,
+                        AvailableSpace::MaxContent => f32::MAX,
+                    };
+                    let down = match room.height {
+                        AvailableSpace::Definite(room) => f32::from(room),
+                        _ => f32::MAX,
+                    };
+                    let across = known.width.map_or(across, f32::from);
+                    let down = known.height.map_or(down, f32::from);
+                    let fit = (across / width).min(down / height).min(1.);
+                    size(px(width * fit), px(height * fit))
+                });
+            return (laid, ());
+        }
         let mut style = Style::default();
         style.size.width = relative(1.).into();
         style.size.height = relative(1.).into();
@@ -302,5 +365,16 @@ mod tests {
         assert_eq!(alpha(0, 1), 255);
         assert_eq!(alpha(3, 2), 255);
         assert_eq!(alpha(3, 3), 0);
+    }
+
+    #[test]
+    fn a_documents_own_size_is_its_roots() {
+        let size = super::natural;
+        assert_eq!(
+            size(r#"<svg width="480" height="280px"><rect/></svg>"#),
+            Some((480., 280.))
+        );
+        assert_eq!(size(r#"<svg viewBox="0 0 24 12"></svg>"#), Some((24., 12.)));
+        assert_eq!(size("<svg></svg>"), None);
     }
 }

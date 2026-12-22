@@ -32,6 +32,7 @@ mod keys;
 mod link_drafts;
 mod menus;
 mod pages;
+mod pictures;
 mod places;
 mod quitting;
 mod reports;
@@ -50,6 +51,7 @@ use std::time::Instant;
 use althar_client::elsewhere::controller::Opening;
 use althar_client::{HERE, Workspaces};
 use althar_shell::links::{DraftLink, HeldLinks, LinkApp, LinkDoes, link_among};
+use althar_shell::places::pictures::Store;
 use althar_shell::preferences::Appearance;
 use althar_shell::preferences::language::{put_language_in_use, saved_language, system_languages};
 use althar_shell::preferences::read_app_preferences;
@@ -251,9 +253,14 @@ fn main() {
             logs: kept.logs,
             worktrees: kept.worktrees,
         };
+        // The pictures the window draws, by addresses of Althar's own.
+        let sent = pictures::Sent::default();
+        let store = Store::new(data.profile.join("artifacts"));
+        pictures::serve(sent.clone(), store, workspaces.clone(), cx);
         let app_host = Rc::new(window_host::AppHost::new(
             services.clone(),
             data,
+            sent,
             update_telling,
             cx,
         ));

@@ -37,6 +37,7 @@ use gpui_kit::{App, AsyncApp, PathPromptOptions, SharedString, Task};
 use serde_json::Value;
 
 use crate::Shell;
+use crate::pictures::Sent;
 
 /// How long the runtime may take to grant a folder: it only keeps it, unless it is still starting.
 const GRANT_WAIT: Duration = Duration::from_secs(30);
@@ -73,6 +74,8 @@ pub struct AppHost {
     places: DataPlaces,
     /// The repositories offered, by the id the window has for each: only these are granted by id.
     found: Arc<FoundIds>,
+    /// What the window reads to send, which it draws from its own bytes until the store has them.
+    sent: Sent,
     /// The app itself, once it is made: what quits it, for a restart into an update.
     shell: RefCell<Weak<Shell>>,
     /// Who hears the update move, while they stand.
@@ -86,6 +89,7 @@ impl AppHost {
     pub fn new(
         services: Arc<Services>,
         places: DataPlaces,
+        sent: Sent,
         update: async_channel::Receiver<()>,
         cx: &App,
     ) -> AppHost {
@@ -110,6 +114,7 @@ impl AppHost {
             services,
             places,
             found: Arc::new(FoundIds::default()),
+            sent,
             cx: cx.to_async(),
         }
     }
@@ -276,7 +281,7 @@ impl Host for AppHost {
         name: &str,
         from: AddedFrom,
     ) -> BoxedLocal<Result<ReadImage, ImageRefused>> {
-        let name = name.to_owned();
+        let (name, sent) = (name.to_owned(), self.sent.clone());
         self.behind(move || {
             let bytes = match from {
                 AddedFrom::Bytes(bytes) => bytes.to_vec(),
@@ -292,6 +297,7 @@ impl Host for AppHost {
                 pictures::Refused::TooLarge => ImageRefused::TooLarge,
                 pictures::Refused::Unsupported => ImageRefused::Unsupported,
             })?;
+            sent.remember(&read.digest, read.sent());
             Ok(ReadImage {
                 name,
                 media_type: match read.kind {

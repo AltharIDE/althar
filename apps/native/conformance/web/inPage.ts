@@ -476,6 +476,17 @@ export const readTexts = (extras: readonly ExtraPiece[]): Line[] => {
     }
     return document.body
   }
+  // Words straight in a flex or grid container are an item of their own, apart from the words past the element between
+  // them: one for each run of text between two elements.
+  const items = new Map<Element, Map<Element | null, object>>()
+  const itemOf = (node: Text, block: Element): object | undefined => {
+    if (node.parentElement !== block || !/flex|grid/.test(style(block).display)) return undefined
+    const runs = items.get(block) ?? new Map<Element | null, object>()
+    items.set(block, runs)
+    const run = runs.get(node.previousElementSibling) ?? {}
+    runs.set(node.previousElementSibling, run)
+    return run
+  }
   const boxed = (element: Element) => {
     let at: Element | null = element
     while (at && style(at).display === 'contents') at = at.parentElement
@@ -514,6 +525,8 @@ export const readTexts = (extras: readonly ExtraPiece[]): Line[] => {
 
   interface Piece {
     readonly block: Element | object
+    /** The item of a flex or grid container it is straight in, whose lines are apart from the next item's. */
+    readonly item?: object | undefined
     readonly text: string
     /** Null for space between words, which joins what's around it on a line but has no box of its own. */
     readonly rect: Ltrb | null
@@ -594,9 +607,10 @@ export const readTexts = (extras: readonly ExtraPiece[]): Line[] => {
     const element = node.parentElement
     if (!element || node.data.length === 0 || !shown(element) || !inked(element)) return
     const block = blockOf(element)
+    const item = itemOf(node, block)
     const data = node.data
     if (!/\S/.test(data)) {
-      pieces.push({ block, text: ' ', rect: null })
+      pieces.push({ block, item, text: ' ', rect: null })
       return
     }
     range.selectNodeContents(node)
@@ -630,6 +644,7 @@ export const readTexts = (extras: readonly ExtraPiece[]): Line[] => {
       const said = transform(text, element)
       pieces.push({
         block,
+        item,
         text: startsBlock(block) ? firstLetter(block, said) : said,
         rect,
         node,
@@ -700,8 +715,8 @@ export const readTexts = (extras: readonly ExtraPiece[]): Line[] => {
     return overlap > 0.5 * Math.min(a.bottom - a.top, b.bottom - b.top)
   }
   for (const piece of pieces) {
-    const lines = blocks.get(piece.block) ?? []
-    blocks.set(piece.block, lines)
+    const lines = blocks.get(piece.item ?? piece.block) ?? []
+    blocks.set(piece.item ?? piece.block, lines)
     const line = lines.at(-1)
     if (!piece.rect) {
       line?.pieces.push(piece)

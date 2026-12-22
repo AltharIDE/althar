@@ -238,6 +238,28 @@ pub fn project_tracker(project_id: &str) -> Read<Option<althar_contract::Project
     )
 }
 
+/// A project's automations (`['automations', projectId]`).
+pub fn automations(project_id: &str) -> Read<althar_contract::AutomationsSnapshot> {
+    Read::call::<calls::GetAutomations>(
+        ReadKey::new("automations").of(project_id.to_owned()),
+        althar_contract::GetAutomationsPayload {
+            project_id: project_id.to_owned(),
+            ..Default::default()
+        },
+    )
+}
+
+/// One automation, as its own page has it (`['automation', automationId]`).
+pub fn automation(automation_id: &str) -> Read<althar_contract::AutomationSnapshot> {
+    Read::call::<calls::GetAutomation>(
+        ReadKey::new("automation").of(automation_id.to_owned()),
+        althar_contract::GetAutomationPayload {
+            automation_id: automation_id.to_owned(),
+            ..Default::default()
+        },
+    )
+}
+
 /// Where a project's artifacts go in git (`['artifactsPlace', projectId]`).
 pub fn artifacts_place(project_id: &str) -> Read<althar_contract::ArtifactsPlace> {
     Read::call::<calls::GetArtifactsPlace>(

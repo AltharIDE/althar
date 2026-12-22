@@ -16,7 +16,8 @@ use althar_kit::{
         usage::{UsageLine, usage_figure, usage_glance, usage_text, usage_what},
     },
     primitives::{
-        Caret, Disclosure, DisclosureTrigger, Fold, HoverCard, OpenWith, Opening, Pressable,
+        Align, Caret, Disclosure, DisclosureTrigger, Fold, HoverCard, OpenWith, Opening, Placement,
+        Pressable,
     },
     slot::Slotted,
 };
@@ -47,14 +48,17 @@ fn figure(id: &ElementId, line: &UsageLine, window: &mut Window, cx: &mut App) -
                 .on(root)
                 .observed()
                 .text(said);
-            El::new()
-                .style("display", "contents")
-                .element(HoverCard::new(
+            El::new().style("display", "contents").element(
+                HoverCard::new(
                     (id.clone(), "why-card"),
                     button.into_any_element(),
                     why.clone(),
                     why.clone(),
-                ))
+                )
+                .placement(Placement::Above)
+                .align(Align::End)
+                .width(240.),
+            )
         }
         _ => el(&STYLES, "figure").tag("b").text(said),
     }
