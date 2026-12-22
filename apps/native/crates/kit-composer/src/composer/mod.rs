@@ -1064,7 +1064,26 @@ impl RenderOnce for Composer {
                 .class(&STYLES, "pickedWords")
                 .el()
         });
+        // The wheel over the field turns the words arriving, which take no pointer of their own. Where it leaves them
+        // says whether the newest are followed from there: at their end, give or take 4 px, and nowhere else.
+        let read_earlier = overlay.is_some().then(|| {
+            div()
+                .id((id.clone(), "read-earlier"))
+                .on_scroll(move |event, window, cx| {
+                    let turned = f32::from(event.delta.pixel_delta(px(20.)).y);
+                    let most = f32::from(arriving.max_offset().y);
+                    let far = (turned - f32::from(-arriving.offset().y)).clamp(-most, 0.);
+                    arriving.set_offset(point(px(0.), px(far)));
+                    let at_end = (-far - (most - UNDER_LAST).max(0.)).abs() <= 4.;
+                    newest.update(cx, |newest, _| {
+                        *newest = if at_end { -far } else { f32::NAN };
+                    });
+                    window.refresh();
+                    cx.stop_propagation();
+                })
+        });
         let field_el = el(&STYLES, "field")
+            .when_some(read_earlier, El::on)
             .when_some(overlay, |field, overlay| field.child(overlay))
             .when_some(following, El::element)
             .when_some(command_words, |field, words| field.child(words))
