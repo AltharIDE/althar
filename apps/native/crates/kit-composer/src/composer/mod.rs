@@ -34,7 +34,10 @@ use althar_kit::{
         Icon, IconName,
         keys::{self, keys, mod_key},
     },
-    motion::list_motion::{Enter, Options as MotionOptions, list_motion},
+    motion::{
+        list_motion::{Enter, Options as MotionOptions, list_motion},
+        message_motion::message,
+    },
     observe::{Observe as _, ObservePart as _},
     primitives::provide::Provide,
     primitives::{
@@ -114,6 +117,8 @@ pub struct Dictation {
 #[serde(default)]
 pub struct QueuedMessage {
     pub id: SharedString,
+    /// What it moves by, the same once it is in the thread.
+    pub r#move: Option<SharedString>,
     pub text: SharedString,
     pub attached: Option<SharedString>,
 }
@@ -1373,55 +1378,73 @@ impl RenderOnce for Composer {
                         .observed()
                         .children(p.queued.iter().map(|q| {
                             let item: ElementId = (id.clone(), format!("queued-{}", q.id)).into();
-                            el(&STYLES, "queued")
+                            let li = el(&STYLES, "queued")
                                 .tag("li")
                                 .attr("data-item", q.id.clone())
-                                .on(div().id(item.clone()).role(Role::ListItem))
-                                .observed()
-                                .child(
-                                    el(&STYLES, "queuedText")
-                                        .tag("span")
-                                        .text(q.text.clone())
-                                        .when_some(q.attached.clone(), |words, attached| {
-                                            words.child(
-                                                el(&STYLES, "queuedAttached").tag("span").text(
-                                                    format!(
-                                                        "{}{attached}",
-                                                        if q.text.is_empty() { "" } else { " · " }
-                                                    ),
-                                                ),
-                                            )
-                                        }),
+                                .on(div().id(item.clone()).role(Role::ListItem));
+                            let li = match q.r#move.clone() {
+                                Some(key) => {
+                                    let still = q.text.clone();
+                                    (li.attr("data-move", key.clone())).finish(move |li| {
+                                        message(&key, li, |item| {
+                                            item.copy(move |_, _| {
+                                                el(&STYLES, "queued")
+                                                    .child(
+                                                        el(&STYLES, "queuedText")
+                                                            .tag("span")
+                                                            .text(still.clone()),
+                                                    )
+                                                    .into_any_element()
+                                            })
+                                        })
+                                    })
+                                }
+                                None => li.observed(),
+                            };
+                            li.child(
+                                el(&STYLES, "queuedText")
+                                    .tag("span")
+                                    .text(q.text.clone())
+                                    .when_some(q.attached.clone(), |words, attached| {
+                                        words.child(el(&STYLES, "queuedAttached").tag("span").text(
+                                            format!(
+                                                "{}{attached}",
+                                                if q.text.is_empty() { "" } else { " · " }
+                                            ),
+                                        ))
+                                    }),
+                            )
+                            .when_some(on.on_edit_queued.clone(), |li, edit| {
+                                let qid = q.id.clone();
+                                li.child(
+                                    el(&STYLES, "queuedEdit").element(
+                                        LinkButton::new(
+                                            (item.clone(), "edit"),
+                                            t.edit_queued.clone(),
+                                        )
+                                        .on_click(
+                                            move |_, window, cx| edit(qid.clone(), window, cx),
+                                        ),
+                                    ),
                                 )
-                                .when_some(on.on_edit_queued.clone(), |li, edit| {
-                                    let qid = q.id.clone();
-                                    li.child(
-                                        el(&STYLES, "queuedEdit").element(
-                                            LinkButton::new(
-                                                (item.clone(), "edit"),
-                                                t.edit_queued.clone(),
-                                            )
-                                            .on_click(
-                                                move |_, window, cx| edit(qid.clone(), window, cx),
-                                            ),
+                            })
+                            .when_some(on.on_send_queued_now.clone(), |li, now| {
+                                let qid = q.id.clone();
+                                li.child(
+                                    el(&STYLES, "queuedEdit").element(
+                                        LinkButton::new(
+                                            (item.clone(), "now"),
+                                            t.send_queued_now.clone(),
+                                        )
+                                        .on_click(
+                                            move |_, window, cx| now(qid.clone(), window, cx),
                                         ),
-                                    )
-                                })
-                                .when_some(on.on_send_queued_now.clone(), |li, now| {
-                                    let qid = q.id.clone();
-                                    li.child(
-                                        el(&STYLES, "queuedEdit").element(
-                                            LinkButton::new(
-                                                (item.clone(), "now"),
-                                                t.send_queued_now.clone(),
-                                            )
-                                            .on_click(
-                                                move |_, window, cx| now(qid.clone(), window, cx),
-                                            ),
-                                        ),
-                                    )
-                                })
-                                .when_some(on.on_unqueue.clone(), |li, unqueue| {
+                                    ),
+                                )
+                            })
+                            .when_some(
+                                on.on_unqueue.clone(),
+                                |li, unqueue| {
                                     let qid = q.id.clone();
                                     li.element(
                                         IconButton::new(
@@ -1434,7 +1457,8 @@ impl RenderOnce for Composer {
                                             move |_, window, cx| unqueue(qid.clone(), window, cx),
                                         ),
                                     )
-                                })
+                                },
+                            )
                         })),
                 )
         });
