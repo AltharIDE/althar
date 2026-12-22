@@ -136,6 +136,8 @@ pub struct Picture {
     intrinsic: Option<(f32, f32)>,
     /// Laid to cover its box, rather than fit inside it.
     cover: Option<Kept>,
+    /// Kept a square in the middle of its box.
+    square: bool,
     /// How round its corners are drawn.
     corners: Corners<Pixels>,
 }
@@ -171,6 +173,7 @@ impl Picture {
             natural: None,
             intrinsic: None,
             cover: None,
+            square: false,
             corners: Corners::default(),
         }
     }
@@ -185,6 +188,7 @@ impl Picture {
             natural: None,
             intrinsic: None,
             cover: None,
+            square: false,
             corners: Corners::default(),
         }
     }
@@ -192,6 +196,13 @@ impl Picture {
     /// As an `<img>` with `object-fit: cover`, at the `object-position` `kept` says.
     pub fn covering(mut self, kept: Kept) -> Picture {
         self.cover = Some(kept);
+        self
+    }
+
+    /// A square drawing that stays one, in the middle of its box, whatever box its style gives it: an icon 12px wide in
+    /// a line of 18, as a browser keeps the shape of an `<svg>`'s `viewBox`.
+    pub fn square(mut self) -> Picture {
+        self.square = true;
         self
     }
 
@@ -225,6 +236,7 @@ impl Picture {
             natural: None,
             intrinsic: None,
             cover: None,
+            square: false,
             corners: Corners::default(),
         }
     }
@@ -426,6 +438,10 @@ impl Element for Picture {
 impl Picture {
     /// Draws it in `bounds`, while something is painted.
     pub(super) fn draw(&self, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
+        let bounds = match self.square {
+            true => squared(bounds),
+            false => bounds,
+        };
         // The box snapped to device pixels as Chromium snaps an `<svg>`'s (`PixelSnappedIntRect`: each edge to the
         // nearest, a half going up), so the picture is drawn one pixel for one where a browser draws it. A canvas's
         // picture is stretched to its box unsnapped, as a browser stretches one.
@@ -513,6 +529,16 @@ impl Picture {
     }
 }
 
+/// The largest square in the middle of `bounds`.
+fn squared(bounds: Bounds<Pixels>) -> Bounds<Pixels> {
+    let side = bounds.size.width.min(bounds.size.height);
+    let room = |whole: Pixels| (whole - side) / 2.;
+    Bounds {
+        origin: bounds.origin + point(room(bounds.size.width), room(bounds.size.height)),
+        size: size(side, side),
+    }
+}
+
 /// A colour as one number, for telling pictures apart.
 fn packed(colour: Hsla) -> u32 {
     let Rgba { r, g, b, a } = colour.to_rgb();
@@ -554,6 +580,19 @@ fn with_current_colour(svg: &str, current: Hsla) -> String {
         }
     }
     format!(r#"{} color="{}"{}"#, &svg[..at], css(current), &svg[at..])
+}
+
+#[cfg(test)]
+mod square_tests {
+    use super::{Bounds, point, px, size, squared};
+
+    #[test]
+    fn an_icon_keeps_its_shape_in_a_box_that_is_none() {
+        let tall = Bounds::new(point(px(10.), px(20.)), size(px(12.), px(18.)));
+        let kept = Bounds::new(point(px(10.), px(23.)), size(px(12.), px(12.)));
+        assert_eq!(squared(tall), kept);
+        assert_eq!(squared(kept), kept);
+    }
 }
 
 #[cfg(test)]

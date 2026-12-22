@@ -626,8 +626,13 @@ impl Host for AppHost {
     }
 
     fn save_picture(&self, address: &str, name: &str) -> BoxedLocal<PictureKept> {
-        crate::save_picture::save(address.to_owned(), name.to_owned(), self.cx.clone())
-            .boxed_local()
+        crate::save_picture::save(
+            address.to_owned(),
+            name.to_owned(),
+            self.reaches.pictures.clone(),
+            self.cx.clone(),
+        )
+        .boxed_local()
     }
 
     fn open_page(&self, url: &str) {
@@ -709,6 +714,10 @@ impl Host for AppHost {
             kept
         }
         .boxed_local()
+    }
+
+    fn clear_pages(&self) -> Option<BoxedLocal<bool>> {
+        Some(self.behind(crate::pages::clears_all()?))
     }
 
     fn system_accent(&self) -> Option<Rgb> {
