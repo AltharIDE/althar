@@ -40,7 +40,7 @@ use crate::shared::thread::rounds::{
     AltharLine as Said1, Report, Round, RoundBlock, Said, Verdict, WorkStep, without_shot_list,
 };
 use crate::shared::thread::turn_time::{duration, line_of};
-use crate::shared::thread::view::{Draws, ThreadAct, ending_of, id_of};
+use crate::shared::thread::view::{Draws, OnAct, ThreadAct, ending_of, id_of};
 use crate::styles;
 
 static STYLES: Module = styles::module("renderer/features/task/thread/TaskThread.module.css");
@@ -255,7 +255,7 @@ impl Rounds {
             RoundBlock::WorkStep { id, step } => vec![self.work_step(id, step, window, cx)],
             RoundBlock::Verdict(verdict) => vec![self.verdict(verdict)],
             RoundBlock::Published { result, id, .. } => {
-                vec![Held::El(self.published(id, result, window, cx))]
+                vec![Held::El(published(id, result, &self.draws.on, window, cx))]
             }
         }
     }
@@ -707,56 +707,56 @@ impl Rounds {
         }
         Held::any(ReviewLine::new(id_of("review", &block.id), props).children(within))
     }
+}
 
-    /// Althar's own words for what it published, and the pull request under them.
-    fn published(
-        &self,
-        id: &str,
-        result: &HomeEventStepResult,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> El {
-        let text = &words().app.task.reports;
-        let said = result.summary.trim();
-        let line = if !said.is_empty() {
-            said.to_owned()
-        } else {
-            match &result.change {
-                None => text.pushed.to_owned(),
-                Some(change) => text.opened(&format!(
-                    "{} {}{}",
+/// Althar's own words for what it published, and the pull request under them.
+pub(super) fn published(
+    id: &str,
+    result: &HomeEventStepResult,
+    on: &OnAct,
+    window: &mut Window,
+    cx: &mut App,
+) -> El {
+    let text = &words().app.task.reports;
+    let said = result.summary.trim();
+    let line = if !said.is_empty() {
+        said.to_owned()
+    } else {
+        match &result.change {
+            None => text.pushed.to_owned(),
+            Some(change) => text.opened(&format!(
+                "{} {}{}",
+                change.short,
+                change.prefix,
+                change.number.get()
+            )),
+        }
+    };
+    let mut published = el(&STYLES, "published").child(
+        AltharLine::new(id_of("published", id), move |all| all.text(line)).into_el(window, cx),
+    );
+    // kit: coordinator/Issue once ported: until then, the pull request by its name and title, which open it.
+    if let Some(change) = &result.change {
+        let (on, url) = (on.clone(), change.url.clone());
+        published = published.element(
+            LinkButton::new(
+                id_of("published-change", id),
+                format!(
+                    "{} {}{} · {}",
                     change.short,
                     change.prefix,
-                    change.number.get()
-                )),
-            }
-        };
-        let mut published = el(&STYLES, "published").child(
-            AltharLine::new(id_of("published", id), move |all| all.text(line)).into_el(window, cx),
+                    change.number.get(),
+                    change.title
+                ),
+            )
+            .on_click(move |_, window, cx| on(ThreadAct::OpenUrl(url.clone()), window, cx)),
         );
-        // kit: coordinator/Issue once ported: until then, the pull request by its name and title, which open it.
-        if let Some(change) = &result.change {
-            let press = self.draws.act(ThreadAct::OpenUrl(change.url.clone()));
-            published = published.element(
-                LinkButton::new(
-                    id_of("published-change", id),
-                    format!(
-                        "{} {}{} · {}",
-                        change.short,
-                        change.prefix,
-                        change.number.get(),
-                        change.title
-                    ),
-                )
-                .on_click(move |_, window, cx| press(window, cx)),
-            );
-        }
-        published
     }
+    published
 }
 
 /// A review's report under its line, which says its verdict already: each finding in a line, then what the reviewer said.
-fn review_report(
+pub(super) fn review_report(
     id: &str,
     result: &HomeEventStepResult,
     window: &mut Window,
