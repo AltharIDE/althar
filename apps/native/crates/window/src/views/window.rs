@@ -513,6 +513,11 @@ impl WindowView {
         &self.saved
     }
 
+    /// What the app does for the window.
+    pub fn host(&self) -> &Hosted {
+        &self.host
+    }
+
     /// The screen of the place asked for, where it is made.
     pub fn asked_screen(&self) -> Option<&Screen> {
         key_of(self.navigator.asked()).and_then(|key| self.screens.get(&key))

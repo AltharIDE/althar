@@ -370,6 +370,19 @@ export const launchElectron = async (home: string, env: Record<string, string>, 
     await expect.poll(runtimePid).not.toBe(killed)
     await expect.poll(() => page.evaluate(() => 'beforeCrash' in window).catch(() => true)).toBe(false)
   }
+  /** Whether what the file manager would show is kept: once a spec asks. */
+  let catching = false
+  const shownFiles = async () => {
+    if (!catching) {
+      catching = true
+      await electronApp.evaluate(({ shell }) => {
+        const shown: Array<string> = []
+        Object.assign(globalThis, { shown })
+        shell.showItemInFolder = (path) => void shown.push(path)
+      })
+    }
+    return electronApp.evaluate(() => (globalThis as unknown as { shown: Array<string> }).shown)
+  }
   return {
     kind: 'electron',
     window: windowOn(electronApp, page),
@@ -394,6 +407,14 @@ export const launchElectron = async (home: string, env: Record<string, string>, 
       return (await Promise.all(pages.map((one) => windowIdOf(electronApp, one)))).map(String).toSorted()
     },
     showing: async () => (await shownWindows(electronApp)).map(String).toSorted(),
+    features: () =>
+      page.evaluate(() => {
+        const { features } = (window as unknown as { althar: { features: { now: () => { accounts: boolean }; set?: unknown } } }).althar
+        return { ...features.now(), changes: features.set !== undefined }
+      }),
+    shownFiles,
+    leaveError: (message) => page.evaluate((said) => queueMicrotask(() => void Promise.reject(new Error(said))), message),
+    pressMenu: (id) => electronApp.evaluate(({ Menu }, item) => Menu.getApplicationMenu()?.getMenuItemById(item)?.click(), id),
     chooseFolder: (path) => chooseFolder(electronApp, path),
     saveInto: (into) =>
       electronApp.evaluate(({ dialog }, folder) => {
