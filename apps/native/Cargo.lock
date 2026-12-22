@@ -738,7 +738,6 @@ dependencies = [
 name = "althar-window"
 version = "0.0.0"
 dependencies = [
- "alacritty_terminal",
  "althar-client",
  "althar-contract",
  "althar-kit",

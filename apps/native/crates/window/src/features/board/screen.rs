@@ -7,8 +7,11 @@ use std::rc::Rc;
 
 use althar_client::reads::Watch;
 use althar_client::reads::keys;
-use althar_contract::{BoardTask, BoardTaskPlan, Status};
+use althar_contract::{
+    BoardTask, BoardTaskPlan, CanvasSummary, Lane, Status, TaskPhase, WorkspaceWorkers,
+};
 use althar_kit::primitives::Problem;
+use althar_kit_board::MoveAnswer;
 use althar_kit_chrome::abandon_task::{AbandonTask, AbandonTaskProps};
 use futures_lite::future::BoxedLocal;
 use gpui_kit::{
@@ -23,17 +26,22 @@ use super::folds::{BoardPlace, folds, keep_folds};
 use super::lanes::lanes_of;
 use super::model::BoardModel;
 use super::running_order::{keep_running_order, running_order};
-use super::view::{BoardIntent, BoardShown, Closing, On, Shelf, Teams, board};
+use super::runs_on::runs_on_of;
+use super::view::{BoardIntent, BoardShown, Closing, On, OnMove, Shelf, Teams, board};
 use crate::data::merges::Merges;
+use crate::data::models::{Models, Watching};
+use crate::features::project::room::ProjectRoom;
 use crate::features::team::ChangesTeam;
 use crate::model::{Scope, State};
 use crate::navigation::Place;
+use crate::shared::ticks::Ticks;
+use crate::shared::words::workspace_name;
 use crate::state::Saved;
-use crate::views::Goes;
 use crate::views::live::{Live, scope};
+use crate::views::{Goes, Going};
 
-/// A second: a card says how long its work has run, and a plan how long until it starts.
-const SECOND: u64 = 1_000;
+/// How often the workspace's workers are read again while the board shows them, in milliseconds.
+const WORKERS_EVERY: u64 = 3_000;
 
 /// Sends a plan's start or hold, by its id: whether it went.
 pub type MovesPlan = Rc<dyn Fn(&str) -> BoxedLocal<bool>>;
@@ -48,7 +56,7 @@ pub struct TeamWays {
     pub line: TeamLine,
 }
 
-impl gpui_kit::EventEmitter<ChangesTeam> for BoardScreen {}
+impl EventEmitter<ChangesTeam> for BoardScreen {}
 
 pub struct BoardScreen {
     team: Option<TeamWays>,
@@ -63,11 +71,21 @@ pub struct BoardScreen {
     goes: Goes,
     /// What the window keeps: the lanes the person collapsed and Running's order, for every project alike.
     saved: Saved,
+    /// Whether it stands alone or beside the conversation: each keeps its own folds, and beside it the lanes are narrower.
+    place: BoardPlace,
     /// Which of Settled's shelves shows: what settled, or what was kept for later.
     shelf: Shelf,
+    /// The project's own presses, which start and hold its plans.
+    room: ProjectRoom,
+    models: Models,
+    watching: Option<Watching>,
+    /// The workspace's workers, read while the board shows: what a card says its task runs on.
+    workers: Option<(Watch<WorkspaceWorkers>, crate::model::Task)>,
+    canvases: Watch<Vec<CanvasSummary>>,
+    live: Entity<Live>,
+    ticks: Ticks,
     scope: Scope,
     _telling: Task<()>,
-    _seconds: crate::model::Task,
     _observing: Subscription,
 }
 
@@ -77,6 +95,7 @@ impl BoardScreen {
         live: Entity<Live>,
         goes: Goes,
         saved: Saved,
+        room: ProjectRoom,
         cx: &mut Context<BoardScreen>,
     ) -> BoardScreen {
         let workspace = live.read(cx).workspace().clone();
@@ -90,16 +109,12 @@ impl BoardScreen {
             let scope = scope.clone();
             move || scope.changed()
         };
-        let seconds = {
-            let ticking = scope.clone();
-            scope.spawn(async move {
-                loop {
-                    ticking.sleep(SECOND).await;
-                    ticking.changed();
-                }
-            })
-        };
         BoardScreen {
+            canvases: {
+                let scope = scope.clone();
+                (workspace.reads())
+                    .watch(&keys::canvases(&project_id), false, move || scope.changed())
+            },
             team: None,
             starting: State::new(HashSet::new(), &scope),
             asking: None,
@@ -110,9 +125,15 @@ impl BoardScreen {
             goes,
             saved,
             shelf: Shelf::default(),
+            place: BoardPlace::Alone,
+            room,
+            models: Models::of(&workspace),
+            watching: None,
+            workers: None,
+            live: live.clone(),
+            ticks: Ticks::new(&scope),
             scope,
             _telling: telling,
-            _seconds: seconds,
             _observing: cx.observe(&live, |this: &mut BoardScreen, _, cx| {
                 // Kept hidden, it reads nothing as the store moves.
                 if this.model.shown() {
@@ -129,6 +150,14 @@ impl BoardScreen {
 
     pub fn model(&self) -> &BoardModel {
         &self.model
+    }
+
+    /// Where it stands on its project's screen.
+    pub fn set_place(&mut self, place: BoardPlace, cx: &mut Context<BoardScreen>) {
+        if self.place != place {
+            self.place = place;
+            cx.notify();
+        }
     }
 
     /// Its rows start a plan, hold it, and change its team.
@@ -151,8 +180,47 @@ impl BoardScreen {
     /// It shows, or no longer does: what it holds of the store goes as it hides.
     pub fn set_shown(&mut self, shown: bool, cx: &mut Context<BoardScreen>) {
         self.status.set_shown(shown);
+        self.canvases.set_shown(shown);
         self.model.set_shown(shown);
+        self.watching = shown.then(|| {
+            let scope = self.scope.clone();
+            self.models.watch(move || scope.changed())
+        });
+        match (shown, &self.workers) {
+            (true, None) => self.workers = Some(self.read_workers(cx)),
+            (false, Some(_)) => self.workers = None,
+            _ => {}
+        }
+        self.pace();
         cx.notify();
+    }
+
+    /// The workspace's workers, read again every few seconds while something shows them (`useWorkers`).
+    fn read_workers(&self, cx: &App) -> (Watch<WorkspaceWorkers>, crate::model::Task) {
+        let reads = self.live.read(cx).workspace().reads().clone();
+        let read = keys::workers();
+        let told = self.scope.clone();
+        let watch = reads.watch(&read, true, move || told.changed());
+        reads.refetch(&read.key, Lane::Background);
+        let scope = self.scope.clone();
+        let polling = self.scope.spawn(async move {
+            loop {
+                scope.sleep(WORKERS_EVERY).await;
+                reads.refetch(&read.key, Lane::Background);
+            }
+        });
+        (watch, polling)
+    }
+
+    /// How often what it says of time is said again: each second while a plan counts down or something of the project
+    /// moves by itself, else each minute, and never while it is hidden.
+    fn pace(&self) {
+        let shown = self.model.shown();
+        let counts = |task: &BoardTask| task.phase == TaskPhase::Planned;
+        let moves = shown
+            && (self.room.moves()
+                || (self.model.board()).is_some_and(|board| board.tasks.iter().any(counts)));
+        self.ticks.shown(shown, moves);
     }
 
     /// Read, or said why it can't be: it draws as itself, never as empty before then.
@@ -176,7 +244,7 @@ impl BoardScreen {
             .cloned()
     }
 
-    fn run(&self, went: futures_lite::future::BoxedLocal<bool>) {
+    fn run(&self, went: BoxedLocal<bool>) {
         self.scope.detach(async move {
             went.await;
         });
@@ -211,23 +279,26 @@ impl BoardScreen {
                 }
                 Press::MarkDone { task_id } => self.run(actions.mark_done(&task_id)),
                 Press::Keep { task_id } => self.run(actions.keep(&task_id)),
-                // Opens Settings at the agent's sign-in, once Settings' agents are the window's.
-                Press::SignIn { .. } => {}
+                Press::SignIn { agent_id } => self.goes.tell(
+                    Going::SignIn {
+                        agent: agent_id,
+                        account: None,
+                    },
+                    cx,
+                ),
             },
             BoardIntent::Answer {
                 attention_id,
                 allow,
             } => self.run(actions.answer(&attention_id, allow, None, None)),
-            BoardIntent::Fold(next) => keep_folds(&self.saved, BoardPlace::Alone, next),
+            BoardIntent::Fold(next) => keep_folds(&self.saved, self.place, next),
             BoardIntent::Order(order) => keep_running_order(&self.saved, order),
             BoardIntent::Shelf(shelf) => self.shelf = shelf,
             BoardIntent::ShowOlder => self.model.show_older(),
-            BoardIntent::MoveInLine { task_id, to } => {
-                self.run(self.model.move_in_line(&task_id, to))
-            }
             BoardIntent::OldestFirst => self.run(self.model.oldest_first()),
             BoardIntent::CancelTurn { thread_id } => self.run(self.model.cancel_turn(&thread_id)),
             BoardIntent::StartAnyway { task_id } => self.run(self.model.start_anyway(&task_id)),
+            BoardIntent::OpenArtifact { id } => cx.emit(OpensArtifact(id)),
             BoardIntent::AskAbandon { task_id } => self.asking = Some(task_id),
             BoardIntent::StartPlan { plan_id } => {
                 let going = self.team.as_ref().map(|team| (team.start)(&plan_id));
@@ -257,8 +328,7 @@ impl BoardScreen {
                 self.run(self.model.close_pull_request(&task_id, &url))
             }
             BoardIntent::Talk => cx.emit(Talk),
-            // This computer's load comes with its meter, in the window's bar.
-            BoardIntent::Places => {}
+            BoardIntent::Places => self.goes.tell(Going::Load, cx),
         }
         cx.notify();
     }
@@ -269,8 +339,14 @@ pub struct Talk;
 
 impl EventEmitter<Talk> for BoardScreen {}
 
+/// The person opened an artifact from its tile, by its canvas, or, before its first version, its chat's task.
+pub struct OpensArtifact(pub String);
+
+impl EventEmitter<OpensArtifact> for BoardScreen {}
+
 impl Render for BoardScreen {
     fn render(&mut self, _: &mut Window, cx: &mut Context<BoardScreen>) -> impl IntoElement {
+        self.pace();
         let mut page = div().size_full().flex().flex_col();
         if let Some(error) = self.model.error() {
             page =
@@ -318,6 +394,25 @@ impl Render for BoardScreen {
         let on: On = Rc::new(move |intent: BoardIntent, _: &mut Window, cx: &mut App| {
             let _ = me.update(cx, |this, cx| this.asked(intent, cx));
         });
+        let me = cx.entity().downgrade();
+        let on_move: OnMove = Rc::new(move |moves, cx: &mut App| {
+            let answer = MoveAnswer::new();
+            let Ok(went) = me.update(cx, |this, _| this.model.move_in_line(moves)) else {
+                return answer;
+            };
+            let said = answer.clone();
+            cx.spawn(async move |cx| {
+                let taken = went.await;
+                cx.update(|cx| match taken {
+                    true => said.acknowledge(cx),
+                    false => said.refuse(cx),
+                });
+            })
+            .detach();
+            answer
+        });
+        let workers = (self.workers.as_ref()).and_then(|(workers, _)| workers.data());
+        let worker = |id: &str| runs_on_of(workers.as_deref(), id);
         let closing = self.model.closing();
         let (older_error, line_failed) = (self.model.older_error(), self.model.line_failed());
         // One the runtime wouldn't abandon says why over the line.
@@ -352,34 +447,47 @@ impl Render for BoardScreen {
                     });
                 })
         });
-        page.children(asking)
-            .child(
-                div().flex_1().min_h_0().child(board(
-                    &BoardShown {
-                        lanes: &lanes,
-                        acting: &acting,
-                        agent_name: &agent_name,
-                        now: &self.now(),
-                        folds: &folds(&self.saved, BoardPlace::Alone),
-                        order: running_order(&self.saved),
-                        arrived: self.model.arrived(),
-                        more_settled: self.model.more_settled(),
-                        older_error: older_error.as_deref(),
-                        line_failed: line_failed.as_deref().or(unabandoned.as_deref()),
-                        current: None,
-                        can_sign_in: false,
-                        shelf: self.shelf,
-                        closing: Some(Closing {
-                            busy: closing.busy.as_deref(),
-                            failed: (closing.failed.as_ref())
-                                .map(|(task, why)| (task.as_str(), why.as_str())),
-                        }),
-                        can_talk: true,
-                        can_see_places: false,
-                        team,
-                    },
-                    on,
-                )),
-            )
+        page.children(asking).child(
+            div().flex_1().min_h_0().child(board(
+                &BoardShown {
+                    lanes: &lanes,
+                    acting: &acting,
+                    agent_name: &agent_name,
+                    now: &self.now(),
+                    beside: self.place == BoardPlace::Beside,
+                    folds: &folds(&self.saved, self.place),
+                    order: running_order(&self.saved),
+                    arrived: self.model.arrived(),
+                    more_settled: self.model.more_settled(),
+                    older_error: older_error.as_deref(),
+                    line_failed: line_failed.as_deref(),
+                    current: None,
+                    can_sign_in: true,
+                    shelf: self.shelf,
+                    closing: Some(Closing {
+                        busy: closing.busy.as_deref(),
+                        failed: (closing.failed.as_ref())
+                            .map(|(task, why)| (task.as_str(), why.as_str())),
+                    }),
+                    can_talk: true,
+                    can_see_places: false,
+                    agents_off: &self.models.agents_off(),
+                    worker: &worker,
+                    place: &workspace_name(self.workspace != althar_client::HERE, None).title,
+                    canvases: self
+                        .canvases
+                        .data()
+                        .as_ref()
+                        .map_or(&[][..], |all| all.as_slice()),
+                    unanswered: &|call| self.model.unanswered(call),
+                    answer: self.model.answers_artifact(),
+                    tasks: &snapshot.tasks,
+                    abandon_failed: unabandoned.as_deref(),
+                    team,
+                },
+                on,
+                on_move,
+            )),
+        )
     }
 }

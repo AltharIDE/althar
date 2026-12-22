@@ -1,0 +1,17 @@
+/* The page is the viewer's whole room: it scrolls inside, as in the window's panel. */
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  overflow: clip;
+}
+
+#root {
+  display: flex;
+  flex-direction: column;
+}
+
+body {
+  background: var(--n-2);
+}
