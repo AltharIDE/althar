@@ -419,8 +419,8 @@ pub fn review(id: &ElementId, instant: bool, window: &mut Window, cx: &mut App) 
 mod tests {
     use althar_kit::{Appearance, Theme, observe};
     use gpui_kit::{
-        AppContext as _, Context, IntoElement, ParentElement as _, Render, Styled as _,
-        TestAppContext, TestDispatcher, Window, div, px,
+        AppContext as _, Context, IntoElement, ParentElement as _, Render, TestAppContext,
+        TestDispatcher, Window, div, px,
     };
 
     use super::*;
