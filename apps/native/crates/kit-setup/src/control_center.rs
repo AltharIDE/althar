@@ -170,6 +170,12 @@ impl ControlCenter {
         self
     }
 
+    /// Whether focus goes back to what opened it as it closes: not where it was left for a dialog, which has it.
+    pub fn return_focus(mut self, returns: impl Fn(&App) -> bool + 'static) -> ControlCenter {
+        self.popover = self.popover.return_focus(returns);
+        self
+    }
+
     /// Something in it is under way: a press outside doesn't close it. Escape still does, through
     /// [`ControlCenter::on_escape_key_down`].
     pub fn holding(mut self, holding: bool) -> ControlCenter {

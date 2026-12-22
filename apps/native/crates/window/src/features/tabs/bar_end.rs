@@ -63,6 +63,7 @@ impl BarEnd {
                     .watch(&keys::status(), true, move || told.changed())
             }),
             quick: QuickSettings {
+                left: Default::default(),
                 open: State::new(false, &scope),
                 preferences: PreferencesModel::new(preferences, &scope),
                 choices: Rc::new(Choices::new(workspace.clone(), &scope)),

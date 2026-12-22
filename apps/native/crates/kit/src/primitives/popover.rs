@@ -131,6 +131,12 @@ impl Popover {
         }
     }
 
+    /// Its name, in place of the one it was made with.
+    pub fn label(mut self, label: impl Into<SharedString>) -> Popover {
+        self.props.label = label.into();
+        self
+    }
+
     /// A hover popover's own delays, where a consumer times its own (the work status's preview: 180 ms to open,
     /// 160 ms to shut), in place of [`HOVER_OPEN`] and [`HOVER_CLOSE`].
     pub fn hover_delays(mut self, open: Duration, close: Duration) -> Popover {
