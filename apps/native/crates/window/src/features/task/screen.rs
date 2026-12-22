@@ -46,7 +46,6 @@ use althar_kit_thread::thread::ThreadMeasure;
 use althar_kit_thread::thread_skeleton::ThreadSkeleton;
 use althar_kit_thread::undo_turn::{ErrorKind, UndoTurnDialog};
 use althar_kit_thread::virtual_blocks::{Block as KitBlock, Blocks, Ending, VirtualBlocks};
-use althar_kit_thread::workbench::Workbench;
 use althar_store::screens::{Board, Thread};
 use althar_store::wire::CollectionKey;
 use althar_words::words;
@@ -91,6 +90,7 @@ use super::turn_undo::{Asked, RefusedFor};
 use crate::data::merges::merge_standing_of;
 use crate::features::browser::host::{opens, reopen};
 use crate::features::browser::opener::{ConversationRuns, PageRun, run_cards_of};
+use crate::features::canvases::arrivals::Arrivals;
 use crate::features::canvases::model::OpenCanvas;
 use crate::features::canvases::opening::ask_to_open;
 use crate::features::canvases::view::{CanvasDraft, CanvasScreen};
@@ -114,7 +114,6 @@ use crate::shared::cards::put_on_host::{
     HostConnection, PutOnHost, host_choices, service_of_product, thing_on,
 };
 use crate::shared::cards::run_of::{RunOpen, fix_of, printed_by};
-use crate::shared::code::bench::{BENCH, BenchWidth};
 use crate::shared::code::open_in::{
     At, Editor, EditorChoice, EditorKept, Editors, WorkspaceEditors, text_in, text_more,
 };
@@ -134,6 +133,7 @@ use crate::shared::thread::rounds::RoundBlock;
 use crate::shared::thread::view::{
     Answering, DrawSmall, Draws, PartReads, ThreadAct, earlier_turns,
 };
+use crate::shared::thread::workbench_view::{Benches, OverBoard};
 use crate::shared::ticks::Ticks;
 use crate::shared::window::preferences::{PreferenceStore, PreferencesModel};
 use crate::shared::words::{MINUTE, SECOND, clock, short_folder, workspace_name};
@@ -238,8 +238,10 @@ pub struct TaskScreen {
     parts: PartReads,
     /// The code its lead names, and the file open beside its thread.
     opened: ThreadHost,
-    /// The width of what is open beside it.
-    bench: BenchWidth,
+    /// What is open beside it, and how wide.
+    benches: Benches,
+    /// The canvases it was known to hold, for one its lead opens as it arrives.
+    arrivals: Arrivals,
     /// The face shown: the one the task's state opened on, read once, so it never moves under the person; then theirs.
     face: Option<Face>,
     asking: Option<String>,
@@ -374,7 +376,7 @@ impl TaskScreen {
             .reads()
             .watch(&keys::projects(), true, move || told.changed());
         let own_scope = scope.clone();
-        let bench = BenchWidth::new(saved.clone(), BENCH, 1280., &scope);
+        let benches = Benches::new(&saved, &scope);
         let ticks = Ticks::new(&scope);
         // The screen's own scope hears the task; what is written is told to the composer alone.
         let composer = {
@@ -494,7 +496,8 @@ impl TaskScreen {
             heard: 0,
             parts,
             opened,
-            bench,
+            benches,
+            arrivals: Arrivals::default(),
             face: None,
             asking: None,
             permitting: false,
@@ -568,6 +571,9 @@ impl TaskScreen {
 
     /// It shows, or no longer does: it holds its thread while it shows, and lets it go as it hides, kept as it was.
     pub fn set_shown(&mut self, shown: bool, cx: &mut Context<TaskScreen>) {
+        if shown && !self.shown {
+            self.arrivals.restart();
+        }
         self.shown = shown;
         self.model.set_shown(shown);
         self.connections.set_shown(shown);
@@ -851,6 +857,11 @@ impl TaskScreen {
             room.opened = canvas.map(str::to_owned);
             cx.notify();
         }
+    }
+
+    /// Shown beside its project's board, which what opens beside it lies over.
+    pub fn over_board(&mut self, board: OverBoard) {
+        self.benches.over(board);
     }
 
     /// Opens a canvas its conversation names: beside it, or in its artifact's room.
@@ -1565,39 +1576,6 @@ impl TaskScreen {
     }
 
     /// What is open beside the thread, on its workbench: as wide as the person drew it.
-    fn workbench(
-        &self,
-        width: f32,
-        panel: gpui_kit::AnyElement,
-        me: &WeakEntity<TaskScreen>,
-    ) -> Workbench {
-        let hears = |then: fn(&BenchWidth, f64)| {
-            let me = me.clone();
-            move |width: f32, _: &mut Window, cx: &mut App| {
-                let _ = me.update(cx, |this, cx| {
-                    then(&this.bench, f64::from(width));
-                    cx.notify();
-                });
-            }
-        };
-        let resets = me.clone();
-        Workbench::new(
-            "task-workbench",
-            width,
-            self.bench.min() as f32,
-            self.bench.max(None) as f32,
-        )
-        .held([Held::Any(panel)])
-        .on_width(hears(|bench, width| bench.set(width)))
-        .on_commit(hears(|bench, width| bench.keep(width)))
-        .on_reset(move |_, cx| {
-            let _ = resets.update(cx, |this, cx| {
-                this.bench.reset();
-                cx.notify();
-            });
-        })
-    }
-
     fn conversation_face(
         &mut self,
         head: &Rc<ThreadSnapshot>,
@@ -1689,7 +1667,7 @@ impl TaskScreen {
         let list = VirtualBlocks::new(&self.blocks, render)
             .ending(ending)
             .label(words().app.task.view.thread);
-        let mut face = TaskFace::new("task-face")
+        let face = TaskFace::new("task-face")
             .under(self.within)
             .blocks(&self.blocks, list)
             .composer(self.composer.clone());
@@ -1698,20 +1676,14 @@ impl TaskScreen {
             self.canvas = None;
             self.beside = None;
         }
-        if let Some(beside) = &self.beside {
-            face = face.panel(div().size_full().child(beside.clone()).into_any_element());
-        } else {
-            self.bench
-                .resized(f64::from(f32::from(window.viewport_size().width)));
-            let width = self.bench.width(None) as f32;
-            let versions = rounds_drawn.versions.clone();
-            let panel = (self.opened).panel(width, now, &ran_last(items), &*versions, window, cx);
-            if let Some(panel) = panel {
-                face = face
-                    .panel_width(width)
-                    .panel(self.workbench(width, panel, &me_too).into_any_element());
-            }
-        }
+        let (beside, opened) = (self.beside.clone(), self.opened.clone());
+        let page = beside.is_some() || opened.is_page();
+        let versions = rounds_drawn.versions.clone();
+        let ran = ran_last(items);
+        let face = (self.benches).lay(face, page, window, cx, |width, window, cx| match beside {
+            Some(beside) => Some(div().size_full().child(beside).into_any_element()),
+            None => opened.panel(width, now, &ran, &*versions, window, cx),
+        });
         // What the lead names opens beside the thread, from any part of it.
         let mut shell = self.opened.shell(true);
         let opened = match &self.room {
@@ -3029,6 +3001,13 @@ impl Render for TaskScreen {
         self.open(&head);
         self.ticks.shown(self.shown, self.model.moves(&head));
         let items = self.model.items();
+        // A canvas its lead publishes or opens beside the conversation opens as it arrives.
+        if self.shown
+            && self.thread.as_ref().is_some_and(|thread| thread.held.read)
+            && let Some(open) = self.arrivals.heard(&items)
+        {
+            self.go_to_canvas(open, cx);
+        }
         self.look_at_files(&head);
         self.outcomes.look(&head.task.id, &items);
         self.limits

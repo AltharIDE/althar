@@ -1,8 +1,18 @@
 import { type ChildProcess, execFileSync, spawn } from 'node:child_process'
-import { createWriteStream, existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import {
+  createWriteStream,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { createConnection, type Socket } from 'node:net'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { delimiter, dirname, join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 
 import { budget } from '@althar/testing/budget'
@@ -13,6 +23,7 @@ import type {
   App,
   AriaAttribute,
   Box,
+  Canvas,
   Expectations,
   Expected,
   LaunchOptions,
@@ -165,11 +176,25 @@ export const launchNative = async (home: string, env: Record<string, string>, op
   const folder = mkdtempSync(join(tmpdir(), 'althar-native-'))
   const socket = join(folder, 'driver.sock')
   const log = join(home, 'native.log')
+  // Nothing goes to the person's real browser: what would is written down. (On Linux, where the specs run it.)
+  const outside = join(folder, 'outside')
+  const opener = join(folder, 'bin')
+  mkdirSync(opener)
+  writeFileSync(outside, '')
+  writeFileSync(join(opener, 'xdg-open'), `#!/bin/sh\nprintf '%s\\n' "$1" >> '${outside}'\n`, { mode: 0o755 })
+  // The engine its pages run on, where this computer has it already: else the app fetches it, as it does a person's.
+  if (process.env.ALTHAR_E2E_CEF !== undefined) {
+    const web = join(home, 'profile', 'web')
+    mkdirSync(web, { recursive: true })
+    for (const one of readdirSync(process.env.ALTHAR_E2E_CEF).filter((name) => name.startsWith('cef-')))
+      if (!existsSync(join(web, one))) symlinkSync(join(process.env.ALTHAR_E2E_CEF, one), join(web, one))
+  }
   /** Starts the app on the home, until its first screen shows. */
   const start = async () => {
     rmSync(socket, { force: true })
+    const given = appEnv(home, env)
     const child = spawn(program(), [], {
-      env: { ...appEnv(home, env), ALTHAR_DRIVER: `socket:${socket}` },
+      env: { ...given, PATH: `${opener}${delimiter}${given.PATH}`, ALTHAR_DRIVER: `socket:${socket}` },
       stdio: ['ignore', 'pipe', 'pipe'],
       // A group of its own, so what it starts (its runtime) ends with it.
       detached: true,
@@ -486,6 +511,15 @@ export const launchNative = async (home: string, env: Record<string, string>, op
         await focus()
         await hooks.ask(`type ${JSON.stringify(words)}`)
       },
+      selectWords: async () => {
+        await toView(steps)
+        const box = boundsOf((await one(steps, true)).found)
+        const y = box.y + box.height / 2
+        await point(box.x + 1, y)
+        await hooks.ask(`down ${pointer.x} ${pointer.y}`)
+        for (let step = 1; step <= 4; step++) await point(box.x + 1 + ((box.width - 1) * step) / 4, y)
+        await hooks.ask(`up ${pointer.x} ${pointer.y}`)
+      },
       waitFor: async (options) => void (await one(steps, true, options?.timeout)),
       scrollIntoViewIfNeeded: () => toView(steps),
       boundingBox: async () => boundsOf((await one(steps, false)).found),
@@ -576,9 +610,27 @@ export const launchNative = async (home: string, env: Record<string, string>, op
     await expect.poll(() => ![null, killed].includes(runtimePid())).toBe(true)
   }
 
+  const canvas: Canvas = {
+    shown: async () => (await hooks.ask('web canvas')).canvas as { address: string; profile: string } | null,
+    run: async <T>(script: string) => (await hooks.ask(`web eval ${JSON.stringify(script)}`)).value as T,
+    reloadWith: async (script) => void (await hooks.ask(`web reload ${JSON.stringify(script)}`)),
+    press: async (at, panel) => {
+      const box = await panel.boundingBox()
+      if (box === null) throw new Error('The canvas’s panel isn’t there to press in')
+      await window.mouse.click(box.x + at.x, box.y + at.y)
+    },
+    // Its page is painted into the window: the window's picture has it.
+    screenshot: (options, of) => (of ?? window).screenshot(options),
+  }
+
   return {
     kind: 'native',
     window,
+    canvas,
+    outside: async () =>
+      readFileSync(outside, 'utf8')
+        .split('\n')
+        .filter((line) => line !== ''),
     crashRuntime,
     chooseFolder: async (path) => void (await hooks.ask(`choose folder ${JSON.stringify(typeof path === 'string' ? [path] : path)}`)),
     close: async () => {

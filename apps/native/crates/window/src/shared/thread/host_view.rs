@@ -19,6 +19,7 @@ use super::view::PartReads;
 use crate::model::Scope;
 use crate::shared::code::view::CodeBeside;
 use crate::shared::files::address::FileAsked;
+use crate::shared::files::shown::shows_file;
 use crate::shared::files::viewing::{Versions, file_viewer};
 
 /// What each file of the thread's was last changed by, by its whole path.
@@ -83,6 +84,14 @@ impl ThreadHost {
         self.0.code.is_open() || self.0.open.borrow().is_some()
     }
 
+    /// What is open is as wide as a page: a file shown as what it is.
+    pub fn is_page(&self) -> bool {
+        match self.0.code.shown_path() {
+            Some(path) => shows_file(&path),
+            None => matches!(*self.0.open.borrow(), Some(Open::File(_))),
+        }
+    }
+
     /// Closes what is open on top: whether anything was.
     pub fn close(&self) -> bool {
         self.0.code.close() || self.shut()
@@ -105,6 +114,14 @@ impl ThreadHost {
         self.0.code.close();
         *self.0.open.borrow_mut() = Some(open);
         self.0.scope.changed();
+    }
+
+    /// What the coordinator's thread is given: it writes no documents, so none opens beside it, and a file does.
+    pub fn shell_of_files(&self) -> ThreadShell {
+        let files = self.clone();
+        let mut shell = self.shell(false);
+        shell.open_file = Some(Rc::new(move |file, _, _| files.opens(Open::File(file))));
+        shell
     }
 
     /// What the thread's parts are given; `beside` false where there is nowhere beside it for a document or a file.

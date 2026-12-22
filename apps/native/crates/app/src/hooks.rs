@@ -14,6 +14,8 @@
 //! - `thread end`: or there at once;
 //! - `page open <url>`, `page link <url>`: opens a page beside the conversation on show, whatever the setting, or as a link
 //!   pressed in it goes; `page state`, `page eval <script>`, `page close`: what it shows, what a script says in it, gone;
+//! - `web canvas`, `web eval <script>`, `web reload <script>`: the canvas drawn in a page of its own: its address and
+//!   profile, what a script comes to in it, and it loaded again with a script run before its own;
 //! - `canvas open <id> [version]`: opens a canvas beside the conversation on show, answered once it is drawn;
 //! - `canvas room <id>`: a canvas drawn as in its artifact's own room, its head's actions over it, answered once drawn;
 //! - `idle [ms]`: how many frames the window draws in `ms` (5000) with nothing asked of it, and the CPU they take;
@@ -410,6 +412,14 @@ async fn run(
         ["page", "eval", ..] => page_eval(line.splitn(3, ' ').nth(2).unwrap_or(""), cx).await,
         ["page", "accessible"] => page_accessible(cx).await,
         ["page", "close"] => page_close(view, cx),
+        ["web", "canvas"] => web_canvas(cx).await,
+        ["web", "eval", ..] => {
+            let script = line.splitn(3, ' ').nth(2).unwrap_or("");
+            web_eval(script, cx)
+                .await
+                .map(|value| json!({ "value": value }))
+        }
+        ["web", "reload", ..] => web_reload(line.splitn(3, ' ').nth(2).unwrap_or(""), cx).await,
         ["canvas", "open", id] => canvas_open(view, id, None, cx).await,
         ["canvas", "open", id, version] => canvas_open(view, id, version.parse().ok(), cx).await,
         ["canvas", "room", id] => canvas_room(view, id, cx).await,
@@ -1208,6 +1218,56 @@ async fn page_eval(script: &str, cx: &mut AsyncApp) -> Result<Value, String> {
         })
         .await?;
     Ok(json!({ "value": answer["result"]["value"] }))
+}
+
+/// The canvas's page on show, over its DevTools, and its profile.
+fn web_page(cx: &mut AsyncApp) -> Result<(althar_web::web::Devtools, String), String> {
+    cx.update(|cx| {
+        let (page, profile) = crate::pages::canvas_shown(cx)?;
+        let devtools = cx.global::<crate::pages::Pages>().web.devtools(page)?;
+        Some((devtools, profile))
+    })
+    .ok_or_else(|| "no canvas in a page of its own".to_owned())
+}
+
+/// `web canvas`: the canvas drawn in a page of its own, its address and its profile's name; none where none is.
+async fn web_canvas(cx: &mut AsyncApp) -> Result<Value, String> {
+    let Ok((_, profile)) = web_page(cx) else {
+        return Ok(json!({ "canvas": null }));
+    };
+    let address = web_eval("location.href", cx).await?;
+    Ok(json!({ "canvas": { "address": address, "profile": profile } }))
+}
+
+/// `web eval <script>`: runs a JSON string of a script in the canvas's page, as a person's press would run one: what it
+/// comes to.
+async fn web_eval(script: &str, cx: &mut AsyncApp) -> Result<Value, String> {
+    let (devtools, _) = web_page(cx)?;
+    let script: String = serde_json::from_str(script).unwrap_or_else(|_| script.to_owned());
+    let evaluated = cx.background_executor().spawn(async move {
+        let how = json!({
+            "expression": script, "returnByValue": true, "awaitPromise": true, "userGesture": true,
+        });
+        devtools.call("Runtime.evaluate", how, WAIT)
+    });
+    let answer = evaluated.await?;
+    match answer.get("exceptionDetails") {
+        Some(threw) => Err(format!("the script threw: {threw}")),
+        None => Ok(answer["result"]["value"].clone()),
+    }
+}
+
+/// `web reload <script>`: loads the canvas's page again, a JSON string of a script run in it before its own.
+async fn web_reload(script: &str, cx: &mut AsyncApp) -> Result<Value, String> {
+    let (devtools, _) = web_page(cx)?;
+    let script: String = serde_json::from_str(script).map_err(|why| why.to_string())?;
+    let reloading = cx.background_executor().spawn(async move {
+        devtools.call("Page.enable", json!({}), WAIT)?;
+        let first = json!({ "source": script });
+        devtools.call("Page.addScriptToEvaluateOnNewDocument", first, WAIT)?;
+        devtools.call("Page.reload", json!({}), WAIT)
+    });
+    reloading.await.map(|_| json!({}))
 }
 
 /// `agent <owner> <call>`: a call of the agents' browser tools on its owner's page, as the runtime sends one on the

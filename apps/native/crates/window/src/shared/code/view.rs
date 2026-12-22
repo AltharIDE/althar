@@ -344,6 +344,14 @@ impl CodeBeside {
         peek.into_any_element()
     }
 
+    /// The path of the file open.
+    pub fn shown_path(&self) -> Option<String> {
+        match self.0.open.borrow().as_ref()?.found() {
+            CodeFound::CodeFile(file) => Some(file.path.clone()),
+            _ => None,
+        }
+    }
+
     /// The panel for the file open, at the workbench's `width`.
     /// `version` is what its file was last changed by, which the viewer reads it again for.
     pub fn panel(

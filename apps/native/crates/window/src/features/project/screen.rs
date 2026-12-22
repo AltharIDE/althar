@@ -44,6 +44,7 @@ use crate::navigation::tabs::Tabs;
 use crate::navigation::{Place, place::ProjectSearch};
 use crate::shared::code::bench::{BenchWidth, TALK_BENCH};
 use crate::shared::composer::open_coordinator::{Coordinators, Showing};
+use crate::shared::thread::workbench_view::Over;
 use crate::shared::ticks::Ticks;
 use crate::shared::window::preferences::PreferenceStore;
 use crate::state::Saved;
@@ -773,6 +774,16 @@ impl Render for ProjectScreen {
             .resized(f64::from(f32::from(window.viewport_size().width)));
         let width = self.width.width(None) as f32;
         let divider = self.divider(width, cx);
+        let laid = self.talk.as_ref().map(|talk| {
+            let place = talk.read(cx).board_place();
+            let all = f64::from(f32::from(window.viewport_size().width));
+            place.set((panes.talk && panes.board).then(|| Over {
+                talk: f64::from(width),
+                room: all - f64::from(width),
+                swapped: self.swapped,
+            }));
+            place.place().into_any_element()
+        });
         project(
             ProjectShown {
                 name: &name,
@@ -793,6 +804,7 @@ impl Render for ProjectScreen {
                 runs,
                 over,
                 docked,
+                laid,
                 board: div()
                     .size_full()
                     .flex()
