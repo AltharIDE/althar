@@ -16,18 +16,24 @@ use std::time::{Duration, Instant};
 
 use althar_client::{HERE, NotMoved, Standing, Stop, Workspaces};
 use althar_contract::ProjectSummary;
+use althar_kit::foundations::keys::{command_down, primary_down};
 use althar_kit::text::Typed as _;
 use althar_kit::theme::ActiveTheme as _;
 use althar_store::store::{CollectionView, ShownById};
+use althar_store::sync::Runtime;
 use althar_store::wire::CollectionKey;
 use althar_words::words;
 use futures_lite::future::{BoxedLocal, FutureExt};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
     AnyView, App, AppContext, Context, Entity, FontWeight, InteractiveElement, IntoElement,
-    KeyDownEvent, Keystroke, KeystrokeEvent, ParentElement, Render, Role, SharedString,
-    StatefulInteractiveElement, Styled, Subscription, Task, TestSupportExt, Window, WindowId, div,
-    px,
+    KeyDownEvent, KeyUpEvent, Keystroke, KeystrokeEvent, ModifiersChangedEvent, ParentElement,
+    Render, Role, SharedString, StatefulInteractiveElement, Styled, Subscription, Task,
+    TestSupportExt, Window, WindowId, div, px,
+};
+
+use althar_kit_screens::not_open::{
+    ApiVersionMismatch, DataNotMoved, OpenFailed, ProfileInUse, StoppedAt,
 };
 
 mod bar;
@@ -37,17 +43,31 @@ use super::{
     Goes, Going, HomeScreen, Live, NewProjectScreen, ProjectScreen, SettingsScreen, SettingsState,
     TaskScreen,
 };
+use crate::features::automations::view::AutomationsScreen;
+use crate::features::browser::pages::Pages;
+use crate::features::browser::tab_view::PageTabScreen;
 use crate::features::finder::screen::FinderOverlay;
-use crate::features::project::screen::MakesSettings;
+use crate::features::home::kept_chats::KeptChats;
+use crate::features::phones::view::PhonesDialog;
+use crate::features::project::screen::{MakesSettings, Rooms};
 use crate::features::project_settings::page::ProjectSettingsScreen;
+use crate::features::quit::{QuitAsked, QuitSaid};
+use crate::features::report::words::About;
 use crate::features::start::screen::StartScreen;
+use crate::features::tabs::bar_end::BarEnd;
 use crate::host::Hosted;
 use crate::model::Scope;
+use crate::navigation::origins::Origins;
 use crate::navigation::tabs::{self, TabPlace, Tabs};
 use crate::navigation::{At, Navigator, Place, REST, Resting, Shows, key_of};
 use crate::shared::composer::open_coordinator::Coordinators;
+use crate::shared::dictation::dictation;
+use crate::shared::dictation::view::DictationOver;
 use crate::shared::window::preferences::PreferenceStore;
+use crate::shared::words::device;
+use crate::shared::words::workspace_name;
 use crate::state::Saved;
+use crate::views::around::Around;
 
 /// What the person asks of a workspace that couldn't open or stopped, which the app does.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -83,6 +103,8 @@ pub enum Screen {
     Thread(Entity<TaskScreen>),
     Settings(Entity<SettingsScreen>),
     New(Entity<NewProjectScreen>),
+    /// A web page in a tab of its own.
+    Page(Entity<PageTabScreen>),
 }
 
 impl Screen {
@@ -93,6 +115,7 @@ impl Screen {
             Screen::Thread(thread) => thread.read(cx).ready(),
             Screen::Settings(settings) => settings.read(cx).ready(),
             Screen::New(new) => new.read(cx).ready(),
+            Screen::Page(_) => true,
         }
     }
 
@@ -106,6 +129,7 @@ impl Screen {
             }
             // What it holds is the person's, read on whether it shows or not.
             Screen::New(_) => {}
+            Screen::Page(page) => page.update(cx, |page, cx| page.set_shown(shown, cx)),
         }
     }
 
@@ -116,6 +140,7 @@ impl Screen {
             Screen::Thread(thread) => thread.clone().into(),
             Screen::Settings(settings) => settings.clone().into(),
             Screen::New(new) => new.clone().into(),
+            Screen::Page(page) => page.clone().into(),
         }
     }
 }
@@ -153,16 +178,31 @@ pub struct WindowView {
     /// Which project's coordinator is asked for, in each workspace: Home says words to one, its project's screen takes
     /// them.
     coordinators: HashMap<String, Coordinators>,
+    /// What is drawn round the whole window: Quit's question, Report a problem, the Feature flags menu.
+    around: Entity<Around>,
+    /// Pair a phone, while it is open.
+    phones: Option<Entity<PhonesDialog>>,
+    /// Where each task was opened from, and whether a tab opens the place gone to next.
+    origins: Origins,
+    by_tab: bool,
     /// The app's own preferences, one store for every screen.
     preferences: Rc<PreferenceStore>,
     /// What the settings hold from one section to another, in each workspace, while their tab is open.
     settings: HashMap<String, Entity<SettingsState>>,
     /// The project being made, one a window, while its tab is open: the same whichever tab the person went to meanwhile.
     new_project: Option<Entity<NewProjectScreen>>,
+    /// Whether the person has chats on no project, asked while they have no project.
+    kept_chats: Option<(Entity<KeptChats>, Subscription)>,
     /// It was made, or its tab closed: its page stays until the next one shows, then goes.
     leaving_new: bool,
+    /// What stands at the bar's end, for each workspace whose store is open, heard as it changes.
+    bar_ends: HashMap<String, (Entity<BarEnd>, Subscription)>,
     /// Each workspace's finder, once it was opened: drawn over the window, closed or not, so what it says shows.
     finders: HashMap<String, Entity<FinderOverlay>>,
+    /// Where dictation said from anywhere goes, asked in a finder of its own, in the workspace it was opened on.
+    placing: Option<(String, Entity<FinderOverlay>)>,
+    /// Dictation over the window, once a workspace is open, where the window can dictate.
+    dictation: Option<Entity<DictationOver>>,
     /// The screens made, by their key: those kept, the one opening, and the one read ahead.
     screens: HashMap<String, Screen>,
     /// Which made screens are told they show, so each is told once as that changes.
@@ -177,6 +217,8 @@ pub struct WindowView {
     /// The saved workspaces elsewhere, which a place on one shows as it opens.
     elsewhere: Option<Elsewhere>,
     workspaces_menu: Option<MenuOf>,
+    /// That menu is open: from the bar, or by File › Computers… and its keys.
+    workspaces_open: bool,
     started: Instant,
     /// Once the first screen shows as itself: what the window says then, once.
     first_screen: Option<Then>,
@@ -197,6 +239,7 @@ impl WindowView {
         workspaces: Rc<Workspaces>,
         saved: Saved,
         host: Hosted,
+        runtime: Runtime,
         cx: &mut Context<WindowView>,
     ) -> WindowView {
         super::keep_host(host.clone(), cx);
@@ -227,14 +270,22 @@ impl WindowView {
             tabs: Tabs::new(saved.clone()),
             projects_read: RefCell::default(),
             saved,
+            origins: Origins::default(),
+            by_tab: false,
+            phones: None,
+            around: cx.new(|cx| Around::new(runtime, host.clone(), cx)),
             preferences: PreferenceStore::new(host.clone()),
             settings: HashMap::new(),
             new_project: None,
+            kept_chats: None,
             leaving_new: false,
             host,
             start: None,
             coordinators: HashMap::new(),
+            bar_ends: HashMap::new(),
             finders: HashMap::new(),
+            placing: None,
+            dictation: None,
             screens: HashMap::new(),
             shown: HashMap::new(),
             observing: HashMap::new(),
@@ -245,6 +296,7 @@ impl WindowView {
             asks: None,
             elsewhere: None,
             workspaces_menu: None,
+            workspaces_open: false,
             started: cx.background_executor().now(),
             first_screen: None,
             looking: None,
@@ -255,6 +307,18 @@ impl WindowView {
             _hearing,
         };
         window.tabs_kept();
+        let (tell, told) = async_channel::unbounded();
+        window.pages().listen(move || {
+            let _ = tell.try_send(());
+        });
+        cx.spawn(async move |this, cx| {
+            while told.recv().await.is_ok() {
+                if this.update(cx, |this, cx| this.pages_moved(cx)).is_err() {
+                    return;
+                }
+            }
+        })
+        .detach();
         for id in workspaces.ids() {
             window.workspace_moved(&id, cx);
         }
@@ -277,6 +341,21 @@ impl WindowView {
         elsewhere: impl Fn(&str) -> Option<althar_client::elsewhere::model::RemoteWorkspace> + 'static,
     ) {
         self.elsewhere = Some(Rc::new(elsewhere));
+    }
+
+    /// Opens the workspaces' menu, as File › Computers… does; whether the window has the bar it is on.
+    pub fn show_workspaces(&mut self, cx: &mut Context<WindowView>) -> bool {
+        let workspace = &self.navigator.asked().workspace;
+        let up = matches!(
+            self.workspaces.standing(workspace),
+            Some(Standing::Connected | Standing::Reconnecting | Standing::Disconnected { .. })
+        ) && self.lives.contains_key(workspace);
+        if !up || self.starting().is_some() {
+            return false;
+        }
+        self.workspaces_open = true;
+        cx.notify();
+        true
     }
 
     /// What makes the workspaces' menu at the end of the bar, for the workspace the window is on.
@@ -317,8 +396,19 @@ impl WindowView {
         if !self.lives.contains_key(id)
             && let Some(workspace) = self.workspaces.workspace(id)
         {
+            if self.dictation.is_none()
+                && let Some(host) = dictation(cx)
+            {
+                let (saved, goes) = (self.saved.clone(), self.goes.clone());
+                self.dictation = Some(DictationOver::new(host, &workspace, &saved, goes, cx));
+            }
             let live = Live::new(workspace, cx);
             let observing = cx.observe(&live, |this: &mut WindowView, _, cx| this.moved(cx));
+            let (host, goes) = (self.host.clone(), self.goes.clone());
+            let (preferences, saved) = (self.preferences.clone(), self.saved.clone());
+            let end = cx.new(|cx| BarEnd::new(&live, host, goes, &preferences, saved, cx));
+            let hearing = cx.observe(&end, |_: &mut WindowView, _, cx| cx.notify());
+            self.bar_ends.insert(id.to_owned(), (end, hearing));
             self.lives.insert(id.to_owned(), (live, observing));
             self.sync(cx);
             self.moved(cx);
@@ -334,8 +424,15 @@ impl WindowView {
             // A page and Althar's own tab are later screens.
             return;
         };
+        let by_tab = std::mem::take(&mut self.by_tab);
+        let from = self.navigator.asked().clone();
+        self.origins.went(Some(&from), &place, by_tab);
         let ready = match self.screen(&key, &place, cx) {
             Some(screen) => {
+                if let (Screen::Thread(thread), At::Thread { thread_id }) = (&screen, &place.at) {
+                    let origin = self.origins.of(&place.workspace, thread_id).cloned();
+                    thread.update(cx, |thread, cx| thread.set_origin(origin, cx));
+                }
                 screen.set_shown(true, cx);
                 self.shown.insert(key, true);
                 screen.ready(cx)
@@ -379,6 +476,29 @@ impl WindowView {
         }
     }
 
+    /// Where this window's web pages show.
+    pub fn pages(&self) -> Pages {
+        Pages::of(&self.saved)
+    }
+
+    /// A page moved, to a tab or from one: the bar's tabs are as they are now, and a tab left goes back where it came
+    /// from.
+    fn pages_moved(&mut self, cx: &mut Context<WindowView>) {
+        if let Some(Screen::Page(page)) = self.shown_screen() {
+            page.clone().update(cx, |page, cx| page.leaves(cx));
+        }
+        cx.notify();
+    }
+
+    /// The project on show.
+    pub fn shown_project(&self) -> Option<Entity<ProjectScreen>> {
+        let shown = self.navigator.shown()?;
+        match self.screens.get(shown)? {
+            Screen::Board(project) => Some(project.clone()),
+            _ => None,
+        }
+    }
+
     /// Nothing moves: no place opening, the store reading nothing, and the conversation on show reading no earlier
     /// page. What a test waits for before it measures.
     pub fn still(&self, cx: &App) -> bool {
@@ -397,6 +517,11 @@ impl WindowView {
     fn going(&mut self, going: Going, cx: &mut Context<WindowView>) {
         match going {
             Going::To(place) => self.go(place, cx),
+            Going::Back { from, to } => {
+                if self.navigator.asked().at == from.at {
+                    self.go(to, cx);
+                }
+            }
             Going::Rests(place) => self.rests(Reach::Pointer, place, cx),
             Going::Pressed(place) => self.pressed(place, cx),
             Going::Focused(place) => self.rests(Reach::Focus, Some(place), cx),
@@ -409,7 +534,80 @@ impl WindowView {
             Going::CloseTab(tab) => self.close_tab(tab, cx),
             Going::Bar(bar) => self.on_bar(bar, cx),
             Going::OpenSettings(section) => self.open_settings(section, cx),
+            Going::SignIn { agent, account } => self.sign_in(agent, account, cx),
+            Going::OpenAgent(agent) => self.open_agent(agent, cx),
+            Going::Dictate => {
+                if let Some(over) = &self.dictation {
+                    over.read(cx).dictations().shortcut_down();
+                }
+            }
+            Going::Workspaces(open) => {
+                self.workspaces_open = open;
+                cx.notify();
+            }
+            Going::Load => {
+                if let Some(end) = self.bar_end() {
+                    end.read(cx).open_load();
+                }
+            }
+            Going::PlaceDictation => self.place_dictation(cx),
+            Going::Usage => {
+                if let Some(end) = self.bar_end() {
+                    end.read(cx).open_usage();
+                }
+            }
+            Going::Report(about) => self.report(about, cx),
+            Going::PairPhone => self.pair_phone(cx),
         }
+    }
+
+    /// Asks Quit's question, over whatever the window shows; a window gone before it is answered is a cancel.
+    pub fn ask_quit(&self, asked: QuitAsked, answered: impl FnOnce(QuitSaid) + 'static, cx: &App) {
+        self.around.read(cx).quit.ask(asked, answered);
+    }
+
+    /// Whether the window may pair a phone with the workspace it is on.
+    pub(crate) fn pairs_phones(&self, cx: &App) -> bool {
+        self.live().is_some_and(|live| {
+            live.read(cx)
+                .workspace()
+                .calls()
+                .can_call("CreatePairingCode")
+        })
+    }
+
+    /// Pair a phone, with the workspace the window is on.
+    fn pair_phone(&mut self, cx: &mut Context<WindowView>) {
+        let Some(workspace) = self.live().map(|live| live.read(cx).workspace().clone()) else {
+            return;
+        };
+        let name = if workspace.id == HERE {
+            words().app.connections.workspace_menu.this_mac.to_owned()
+        } else {
+            let elsewhere = self.name_of(&workspace.id);
+            workspace_name(true, elsewhere.as_deref()).title
+        };
+        let me = cx.entity().downgrade();
+        self.phones = Some(cx.new(|cx| {
+            PhonesDialog::new(
+                workspace,
+                name,
+                move |_, cx| {
+                    let _ = me.update(cx, |this, cx| {
+                        this.phones = None;
+                        cx.notify();
+                    });
+                },
+                cx,
+            )
+        }));
+        cx.notify();
+    }
+
+    /// Reports a problem, from where the window is.
+    pub fn report(&self, about: About, cx: &App) {
+        let place = self.navigator.asked();
+        self.around.read(cx).report.ask(about, place);
     }
 
     /// A project's tab closes: kept closed, its screens let go, and where it was on show, the tab after it takes the
@@ -649,7 +847,6 @@ impl WindowView {
             }
             return;
         }
-        // Not ported: a person with no project but chats with none has the home (`useChatsKept`).
         if self.navigator.asked().workspace != HERE
             || self
                 .projects_of(HERE, cx)
@@ -660,6 +857,15 @@ impl WindowView {
         let Some(live) = self.live_of(HERE).cloned() else {
             return;
         };
+        // With no project, the person's chats on no project still have the home: the last project removed takes none.
+        let (chats, _) = self.kept_chats.get_or_insert_with(|| {
+            let chats = KeptChats::new(live.clone(), cx);
+            let observing = cx.observe(&chats, |this: &mut WindowView, _, cx| this.moved(cx));
+            (chats, observing)
+        });
+        if chats.update(cx, |chats, cx| chats.kept(cx)) != Some(false) {
+            return;
+        }
         let (host, goes, saved) = (self.host.clone(), self.goes.clone(), self.saved.clone());
         let preferences = self.preferences.clone();
         let start = cx.new(|cx| StartScreen::new(live, host, goes, saved, &preferences, cx));
@@ -687,6 +893,9 @@ impl WindowView {
         }
         if let Some(Screen::Board(board)) = self.asked_screen() {
             board.read(cx).came_forward(cx);
+        }
+        if let Some(Screen::Thread(thread)) = self.asked_screen() {
+            thread.read(cx).came_forward();
         }
         if let Some(new) = &self.new_project {
             new.read(cx).came_forward();
@@ -761,7 +970,8 @@ impl WindowView {
         }
         let elsewhere = self.name_of(workspace);
         let (host, preferences) = (self.host.clone(), self.preferences.clone());
-        let state = cx.new(|cx| SettingsState::new(live, host, &preferences, elsewhere, cx));
+        let saved = self.saved.clone();
+        let state = cx.new(|cx| SettingsState::new(live, host, &preferences, saved, elsewhere, cx));
         self.settings.insert(workspace.to_owned(), state.clone());
         state
     }
@@ -789,13 +999,26 @@ impl WindowView {
                         )
                     })
                 });
+                let automations = cx.new(|cx| {
+                    let (goes, saved) = (goes.clone(), saved.clone());
+                    AutomationsScreen::new(&project_id, &live, &self.preferences, goes, saved, cx)
+                });
+                let rooms = Rooms {
+                    settings,
+                    automations,
+                    tabs: self.tabs.clone(),
+                    preferences: self.preferences.clone(),
+                };
                 Screen::Board(cx.new(|cx| {
-                    ProjectScreen::new(project_id, live, goes, saved, coordinators, settings, cx)
+                    ProjectScreen::new(project_id, live, goes, saved, coordinators, rooms, cx)
                 }))
             }
             At::Thread { thread_id } => {
                 let (thread_id, saved) = (thread_id.clone(), self.saved.clone());
-                Screen::Thread(cx.new(|cx| TaskScreen::new(thread_id, live, goes, saved, cx)))
+                let (preferences, host) = (self.preferences.clone(), self.host.clone());
+                Screen::Thread(cx.new(|cx| {
+                    TaskScreen::new(thread_id, live, goes, saved, &preferences, host, cx)
+                }))
             }
             At::Settings { section } => {
                 let state = self.settings_state(&place.workspace, &live, cx);
@@ -807,10 +1030,16 @@ impl WindowView {
                 self.new_project = Some(new.clone());
                 Screen::New(new)
             }
+            At::Page { owner } => {
+                let page = PageTabScreen::new(owner, &place.workspace, self.pages(), goes);
+                Screen::Page(cx.new(|_| page))
+            }
             _ => {
                 let (saved, coordinators) =
                     (self.saved.clone(), self.coordinators_of(place, &live, cx));
-                Screen::Home(cx.new(|cx| HomeScreen::new(live, goes, saved, coordinators, cx)))
+                Screen::Home(cx.new(|cx| {
+                    HomeScreen::new(live, goes, saved, &self.preferences, coordinators, cx)
+                }))
             }
         };
         let observing = match &screen {
@@ -826,6 +1055,7 @@ impl WindowView {
             }
             // Its tab is named and coloured as it is.
             Screen::New(new) => cx.observe(new, |_: &mut WindowView, _, cx| cx.notify()),
+            Screen::Page(page) => cx.observe(page, |_: &mut WindowView, _, cx| cx.notify()),
         };
         self.screens.insert(key.to_owned(), screen.clone());
         self.shown.insert(key.to_owned(), false);
@@ -857,6 +1087,13 @@ impl WindowView {
         }
         for (key, place) in &wanted {
             self.screen(key, place, cx);
+            // The home's chat is its address's: the same screen, whichever is open in it.
+            if let (At::Home { chat }, Some(Screen::Home(home))) =
+                (&place.at, self.screens.get(key))
+            {
+                let (home, chat) = (home.clone(), chat.clone());
+                home.update(cx, |home, cx| home.set_chat(chat, cx));
+            }
         }
         self.screens
             .retain(|key, _| wanted.iter().any(|(one, _)| one == key));
@@ -864,6 +1101,14 @@ impl WindowView {
             .retain(|key, _| wanted.iter().any(|(one, _)| one == key));
         self.observing
             .retain(|key, _| wanted.iter().any(|(one, _)| one == key));
+        // What a project's address asks, its screen takes anew at each visit.
+        for kept in self.navigator.kept().screens() {
+            if let (At::Project { search, .. }, Some(Screen::Board(board))) =
+                (&kept.place.at, self.screens.get(&kept.key))
+            {
+                board.update(cx, |board, cx| board.visited(search, kept.visit, cx));
+            }
+        }
         let shown = self.navigator.shown().map(str::to_owned);
         let opening = self.navigator.opening();
         let screens: Vec<(String, Screen)> = self
@@ -880,7 +1125,43 @@ impl WindowView {
                 screen.set_shown(shows, cx);
             }
         }
+        for (workspace, (end, _)) in &self.bar_ends {
+            let shows = !self.parked && *workspace == self.navigator.asked().workspace;
+            end.read(cx).set_shown(shows);
+        }
         self.first_screen(cx);
+    }
+
+    /// What stands at the end of the bar the window shows; none before there is a project, when there is no bar.
+    fn bar_end(&self) -> Option<&Entity<BarEnd>> {
+        if self.starting().is_some() {
+            return None;
+        }
+        self.bar_ends
+            .get(&self.navigator.asked().workspace)
+            .map(|(end, _)| end)
+    }
+
+    /// An agent's page in Settings, with its sign-in started.
+    fn sign_in(&mut self, agent: String, account: Option<String>, cx: &mut Context<WindowView>) {
+        let workspace = self.navigator.asked().workspace.clone();
+        let Some(live) = self.live_of(&workspace).cloned() else {
+            return;
+        };
+        let settings = self.settings_state(&workspace, &live, cx);
+        settings.read(cx).sign_in(agent, account);
+        self.open_settings(Some("agents".to_owned()), cx);
+    }
+
+    /// Settings, on an agent's page.
+    fn open_agent(&mut self, agent: String, cx: &mut Context<WindowView>) {
+        let workspace = self.navigator.asked().workspace.clone();
+        let Some(live) = self.live_of(&workspace).cloned() else {
+            return;
+        };
+        let settings = self.settings_state(&workspace, &live, cx);
+        settings.read(cx).open_agent(agent);
+        self.open_settings(Some("agents".to_owned()), cx);
     }
 
     /// The outline of the place opening, from 150 ms: what a screen reader hears it is reading.
@@ -918,11 +1199,33 @@ impl WindowView {
             .test_support()
     }
 
-    /// What shows in the window's place while its workspace isn't open, and why where it can't (the kit's openings:
-    /// `OpenFailed`, `ProfileInUse`, `DataNotMoved`); none once it is.
-    fn opening(&self, workspace: &str) -> Option<gpui_kit::AnyElement> {
-        let screens = words().kit.screens;
+    /// A press that asks the app something of a workspace.
+    fn asked(&self, ask: Ask) -> impl Fn(&mut Window, &mut App) + use<> {
+        let asks = self.asks.clone();
+        move |_, cx| {
+            if let Some(asks) = &asks {
+                asks(ask.clone(), cx);
+            }
+        }
+    }
+
+    /// What shows in the window's place while its workspace isn't open, and why where it can't (the kit's pages:
+    /// `OpenFailed`, `ProfileInUse`, `ApiVersionMismatch`, `DataNotMoved`), and whether the page has the window's bar of its own;
+    /// none once it is.
+    fn opening(
+        &self,
+        workspace: &str,
+        window: &Window,
+        cx: &App,
+    ) -> Option<(gpui_kit::AnyElement, bool)> {
         let id = workspace.to_owned();
+        let (bar, on_bar) = self.chrome.bar_of(window);
+        // Each page with the window's own bar on it.
+        macro_rules! dressed {
+            ($page:expr) => {
+                $page.bar(bar).window(on_bar)
+            };
+        }
         let standing = self.workspaces.standing(workspace);
         // A workspace elsewhere shows itself as it opens, or why it didn't (`WorkspaceOpening`).
         if let Some(saved) = self
@@ -955,20 +1258,27 @@ impl WindowView {
                         }
                     })
                 };
-            return Some(
-                crate::features::workspaces::opening_view::workspace_opening(
-                    &saved,
-                    problem,
-                    ask(Ask::GoBack),
-                    ask(Ask::TryAgain),
-                ),
+            let page = crate::features::workspaces::opening_view::workspace_opening(
+                &saved,
+                problem,
+                ask(Ask::GoBack),
+                ask(Ask::TryAgain),
             );
+            return Some((page, false));
         }
-        Some(match standing {
+        let page = match standing {
             Some(Standing::Connected | Standing::Reconnecting | Standing::Disconnected { .. })
                 if self.lives.contains_key(workspace) =>
             {
-                return None;
+                // Its runtime speaks another version of the API: the window never half-works against it.
+                let end = self.bar_ends.get(workspace);
+                let (window_version, runtime_version) =
+                    end.and_then(|(end, _)| end.read(cx).versions_apart())?;
+                let page = ApiVersionMismatch::new("versions", window_version, runtime_version);
+                let page = dressed!(page)
+                    .on_try_again(self.asked(Ask::TryAgain(id)))
+                    .into_any_element();
+                return Some((page, true));
             }
             Some(Standing::Reconnecting) => centred(
                 words()
@@ -981,46 +1291,49 @@ impl WindowView {
                 Vec::new(),
             )
             .into_any_element(),
-            Some(Standing::Failed { reason } | Standing::Disconnected { reason }) => centred(
-                screens.open_failed.title.to_owned(),
-                vec![reason],
-                vec![
-                    self.ask("try-again", screens.open_failed.retry, Ask::TryAgain(id))
-                        .into_any_element(),
-                ],
-            )
-            .into_any_element(),
-            Some(Standing::Stopped(Stop::ProfileInUse { reason })) => centred(
-                screens.profile_in_use.title.to_owned(),
-                vec![reason, screens.profile_in_use.later.to_owned()],
-                vec![
-                    self.ask("try-again", screens.profile_in_use.retry, Ask::TryAgain(id))
-                        .into_any_element(),
-                ],
-            )
-            .into_any_element(),
+            Some(Standing::Failed { reason } | Standing::Disconnected { reason }) => {
+                let page = dressed!(OpenFailed::new("open-failed", reason))
+                    .on_retry(self.asked(Ask::TryAgain(id)))
+                    .into_any_element();
+                return Some((page, true));
+            }
+            Some(Standing::Stopped(Stop::ProfileInUse { reason })) => {
+                let page = dressed!(ProfileInUse::new("profile-in-use", reason))
+                    .on_try_again(self.asked(Ask::TryAgain(id)))
+                    .into_any_element();
+                return Some((page, true));
+            }
             Some(Standing::Stopped(Stop::NotMoved {
                 stopped,
                 backup,
                 reason,
             })) => {
-                let moved = screens.data_not_moved;
-                let safe = match (stopped, &backup) {
-                    (NotMoved::Copying, _) => moved.not_copied,
-                    (NotMoved::Moving, Some(_)) => moved.copied,
-                    (NotMoved::Moving, None) => moved.untouched,
+                let stopped = match stopped {
+                    NotMoved::Copying => StoppedAt::Copying,
+                    NotMoved::Moving => StoppedAt::Moving,
                 };
-                let mut lines = vec![safe.to_owned()];
-                let mut asks = Vec::new();
-                if let Some(backup) = backup {
-                    lines.push(format!("{}: {backup}", moved.copy));
-                    asks.push(
-                        self.ask("show-backup", moved.show, Ask::ShowBackup(id))
-                            .into_any_element(),
-                    );
-                }
-                lines.push(format!("{}: {reason}", moved.stopped_by));
-                centred(moved.title.to_owned(), lines, asks).into_any_element()
+                let show = &words().app.settings.update_stopped;
+                let goes = self.goes.clone();
+                let why = reason.clone();
+                let page = DataNotMoved::new(
+                    "data-not-moved",
+                    stopped,
+                    backup.map(SharedString::from),
+                    reason,
+                );
+                let page = dressed!(page)
+                    .show(show.show(device().files))
+                    .on_show_backup(self.asked(Ask::ShowBackup(id)))
+                    .on_report(move |_, cx| {
+                        goes.tell(
+                            Going::Report(About::Update {
+                                reason: why.clone(),
+                            }),
+                            cx,
+                        );
+                    })
+                    .into_any_element();
+                return Some((page, true));
             }
             Some(Standing::Stopped(Stop::GaveUp { code })) => {
                 let runtime = words().main.app.runtime;
@@ -1038,7 +1351,8 @@ impl WindowView {
                 Vec::new(),
             )
             .into_any_element(),
-        })
+        };
+        Some((page, false))
     }
 
     /// The finder of the workspace on show, made the first time it is asked for: opened, or closed where it is open.
@@ -1054,11 +1368,41 @@ impl WindowView {
         if let Some(finder) = self.finders.get(&place.workspace) {
             finder.update(cx, |finder, cx| finder.toggle(&place, &live, cx));
         } else {
-            let (goes, saved) = (self.goes.clone(), self.saved.clone());
-            let finder = cx.new(|cx| FinderOverlay::new(live, goes, saved, &place, cx));
+            let (goes, host, saved) = (self.goes.clone(), self.host.clone(), self.saved.clone());
+            let finder =
+                cx.new(|cx| FinderOverlay::new(live, goes, host, saved, &place, false, cx));
             self.finders.insert(place.workspace.clone(), finder);
         }
         cx.notify();
+    }
+
+    /// Asks where dictation said from anywhere goes: a project's coordinator, a task, an aside.
+    fn place_dictation(&mut self, cx: &mut Context<WindowView>) {
+        let place = self.navigator.asked().clone();
+        let Some(live) = self.live_of(&place.workspace).cloned() else {
+            return;
+        };
+        let (goes, host, saved) = (self.goes.clone(), self.host.clone(), self.saved.clone());
+        let finder = cx.new(|cx| FinderOverlay::new(live, goes, host, saved, &place, true, cx));
+        self.placing = Some((place.workspace, finder));
+        cx.notify();
+    }
+
+    /// What dictation hears before anything else: Escape, while a composer on screen listens, throws it away.
+    fn key_first(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<WindowView>) {
+        if event.keystroke.key == "escape"
+            && let Some(over) = &self.dictation
+            && over.read(cx).dictations().escape()
+        {
+            cx.stop_propagation();
+        }
+    }
+
+    /// The shortcut held to talk is let go with any of its keys: on a Mac, letting go of D while ⌘ is down says nothing.
+    fn let_go(&self, cx: &App) {
+        if let Some(over) = &self.dictation {
+            over.read(cx).dictations().shortcut_up();
+        }
     }
 
     /// A key nothing took, with nothing focused or where it is focused has no use for it: ⌘K opens the finder from
@@ -1101,7 +1445,9 @@ impl WindowView {
         window: &mut Window,
         cx: &mut Context<WindowView>,
     ) {
-        if self.own_key(&event.keystroke, window, cx) {
+        // Held down, the shortcut that dictates is pressed once.
+        if event.is_held && dictates(&event.keystroke) || self.own_key(&event.keystroke, window, cx)
+        {
             cx.stop_propagation();
         }
     }
@@ -1119,16 +1465,46 @@ impl WindowView {
             self.toggle_finder(cx);
             return true;
         }
-        // ⇧⌘, or Ctrl+Shift+, off a Mac: Althar's settings, once the first screen is past. Not ported: ⌘, alone, the
-        // quick settings (`QuickSettings.tsx`).
+        // ⇧⌘D, or Ctrl+Shift+D off a Mac: dictation, wherever the person is.
+        if dictates(keystroke)
+            && let Some(over) = &self.dictation
+        {
+            over.read(cx).dictations().shortcut_down();
+            return true;
+        }
+        // ⇧⌘, or Ctrl+Shift+, off a Mac: Althar's settings, once the first screen is past.
         if matches!(keystroke.key.as_str(), "," | "<")
             && (modifiers.platform || modifiers.control)
             && modifiers.shift
             && !modifiers.alt
             && self.starting().is_none()
         {
+            if let Some(end) = self.bar_end() {
+                end.read(cx).close_quick();
+            }
             self.going(Going::OpenSettings(None), cx);
             return true;
+        }
+        // ⌘, alone: the quick settings; ⌘U: the plans' peek. Each opens, and closes again.
+        if primary_down(&modifiers)
+            && !modifiers.shift
+            && !modifiers.alt
+            && let Some(end) = self.bar_end().cloned()
+        {
+            match keystroke.key.as_str() {
+                "," => end.read(cx).toggle_quick(),
+                "u" => end.read(cx).toggle_usage(),
+                _ => return self.bar_key(keystroke, cx),
+            }
+            return true;
+        }
+        // ⌘⌥⇧F, Ctrl+Alt+Shift+F off a Mac: the Feature flags menu, in a build from source.
+        if keystroke.key.eq_ignore_ascii_case("f")
+            && (modifiers.platform || modifiers.control)
+            && modifiers.alt
+            && modifiers.shift
+        {
+            return self.around.read(cx).flags.toggle();
         }
         if self.bar_key(keystroke, cx) {
             return true;
@@ -1144,6 +1520,15 @@ impl WindowView {
         }
         true
     }
+}
+
+/// ⇧⌘D, or Ctrl+Shift+D off a Mac.
+fn dictates(keystroke: &Keystroke) -> bool {
+    let modifiers = &keystroke.modifiers;
+    keystroke.key.eq_ignore_ascii_case("d")
+        && command_down(modifiers)
+        && modifiers.shift
+        && !modifiers.alt
 }
 
 /// ⌘K, or Ctrl+K off a Mac.
@@ -1200,18 +1585,31 @@ impl Render for WindowView {
             .bg(colour(theme.n_2))
             // The kit's root type, its face among it, which each part of the kit inherits.
             .root_type(cx.theme())
-            .on_key_down(cx.listener(Self::key_down));
+            .on_key_down(cx.listener(Self::key_down))
+            .capture_key_down(cx.listener(Self::key_first))
+            .on_key_up(cx.listener(|this, event: &KeyUpEvent, _, cx| {
+                if event.keystroke.key == "d" {
+                    this.let_go(cx);
+                }
+            }))
+            .on_modifiers_changed(cx.listener(|this, event: &ModifiersChangedEvent, _, cx| {
+                if !(event.modifiers.shift && command_down(&event.modifiers)) {
+                    this.let_go(cx);
+                }
+            }));
+        let around = self.around.clone();
         let workspace = self.navigator.asked().workspace.clone();
-        if let Some(opening) = self.opening(&workspace) {
-            return root.child(opening).children(
+        if let Some((opening, dressed)) = self.opening(&workspace, window, cx) {
+            return root.child(opening).child(around).children(
                 self.chrome
                     .bare_bar(window)
+                    .filter(|_| !dressed)
                     .map(|bar| div().absolute().top_0().left_0().w_full().child(bar)),
             );
         }
         // Before there is a project the window is all page.
         if let Some(start) = self.starting() {
-            return root.child(start.clone());
+            return root.child(start.clone()).child(around);
         }
         // Where the bar has the workspaces' chip, it says these itself, with Reconnect beside it.
         let standing = self
@@ -1240,6 +1638,11 @@ impl Render for WindowView {
                 .map(|screen| screen.view().into_any_element())
                 .unwrap_or_else(|| div().into_any_element()),
         };
+        if let Some(over) = &self.dictation {
+            let project = self.current_tab();
+            let at = project.and_then(|id| Some((self.workspaces.workspace(&workspace)?, id)));
+            (over.read(cx)).about(at.as_ref().map(|(workspace, id)| (workspace, id.as_str())));
+        }
         root.child(self.tabs(window, cx))
             .when(reconnecting, |root| {
                 // Its screens stay as they were, saying so, until it is back.
@@ -1283,6 +1686,17 @@ impl Render for WindowView {
                 self.finder_over(&workspace)
                     .map(|finder| div().absolute().top_0().left_0().size_full().child(finder)),
             )
+            .children(self.phones.clone())
+            .children(self.dictation.clone())
+            .children(
+                (self.placing.as_ref())
+                    .filter(|(on, _)| *on == workspace)
+                    .map(|(_, finder)| {
+                        let over = div().absolute().top_0().left_0().size_full();
+                        over.child(finder.clone())
+                    }),
+            )
+            .child(around)
     }
 }
 

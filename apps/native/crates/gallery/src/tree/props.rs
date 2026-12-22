@@ -148,6 +148,18 @@ impl<'a> Props<'a> {
         ))
     }
 
+    /// A mock the story's file holds (`const onInstall = fn()`) and its own component calls, for the builder that
+    /// stands for that component.
+    #[cfg(feature = "setup")]
+    pub fn mock(&self, name: &str) -> Handler {
+        let function = FnRef {
+            name: name.into(),
+            mock: true,
+            module: None,
+        };
+        Handler::new(Rc::new(function), self.at.drawing().calls.clone())
+    }
+
     /// How many times the story's function `name` has been called: what a story's own state follows, where its
     /// builder holds that state (`Heard`'s Arrive, which sets what Behind heard).
     #[cfg(feature = "composer")]

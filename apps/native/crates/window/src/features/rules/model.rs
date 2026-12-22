@@ -276,7 +276,8 @@ impl RulesModel {
                 });
                 self.show(Some(&kept));
                 if again {
-                    reads.invalidate(&key, Again::Shown, Lane::Immediate);
+                    // Never the read under way itself, which may have begun before this was kept.
+                    reads.read_over(&key, Lane::Immediate);
                 }
             }
             Err(failure) => {

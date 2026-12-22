@@ -11,7 +11,7 @@ use althar_kit::foundations::TaskStatus as KitStatus;
 use althar_kit::foundations::vocabulary::{
     BlockerStands as KitStands, TaskEnd as KitEnd, WorksIn as KitWorksIn,
 };
-use althar_kit::primitives::ModelInfo;
+use althar_kit::primitives::{LinkButton, ModelInfo};
 use althar_kit_coordinator::{
     AsideCard, AsideCardProps, AsideState as KitAside, BlockerActs, IssueRefProps, LaunchBlocker,
     LaunchDrafting, LaunchEnded, LaunchPhase, LaunchPick, LaunchPlace as KitPlace, LaunchPreset,
@@ -27,7 +27,7 @@ use super::card::{
     AsideState, COUNTDOWN, IssueRef, LaunchStep, aside_state_of, from_of, launch_steps, open_seats,
     pull_request_of, status_of, status_text, step_label,
 };
-use super::drafting_card::{Drafting, Placed, phase_of};
+use super::drafting_card::{Drafting, Ended, Placed, ended_of, phase_of};
 use super::plan_card::{Plans, counting};
 use super::runs_on::{LaunchPlace, PlaceKind};
 use crate::shared::models::Choice;
@@ -52,8 +52,12 @@ const SMALL_CHANGE: &str = "Small change";
 /// What the person does with a card.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CardAct {
+    /// Changes a small change's team, by its task: it has no countdown to change it in.
+    ChangeTeam(String),
     /// Its thread.
     Open(String),
+    /// An aside, over the coordinator's conversation where it is still one.
+    OpenAside { task: String, thread: String },
     /// Asks the coordinator for the plan of a draft whose plan didn't come.
     PlanDraft {
         task: String,
@@ -278,7 +282,7 @@ fn kit_issue(issue: IssueRef) -> IssueRefProps {
 }
 
 /// A name both the wire and the kit give.
-fn kit_end(end: TaskEnd) -> KitEnd {
+pub(crate) fn kit_end(end: TaskEnd) -> KitEnd {
     kit::named(end.as_str()).unwrap_or(KitEnd::DraftPr)
 }
 
@@ -604,16 +608,14 @@ fn kit_phase(phase: super::drafting_card::LaunchPhase) -> LaunchPhase {
 /// A task's card while the coordinator drafts it: the plan card's own, filling in as the draft is written. Hold is its one
 /// action, until its plan didn't come, when it can be asked for or the task discarded.
 pub fn drafting(draft: &Draft, cards: &Cards) -> Held {
-    let discarded = draft.discarded.is_some()
-        || draft
-            .task_id
-            .as_deref()
-            .is_some_and(|task| cards.plans.discarding(task));
-    let ended = if discarded {
-        Some(LaunchEnded::Discarded)
-    } else {
-        draft.unplanned.is_some().then_some(LaunchEnded::Unplanned)
-    };
+    let discarding = draft
+        .task_id
+        .as_deref()
+        .is_some_and(|task| cards.plans.discarding(task));
+    let ended = ended_of(draft, discarding).map(|ended| match ended {
+        Ended::Discarded => LaunchEnded::Discarded,
+        Ended::Unplanned => LaunchEnded::Unplanned,
+    });
     let step = |key: PlanStepKey, who: Option<&DraftStep>| LaunchStep {
         id: key,
         label: step_label(key, false),
@@ -677,7 +679,7 @@ pub fn drafting(draft: &Draft, cards: &Cards) -> Held {
         draft.task_id.clone(),
         draft.slug.clone(),
         draft.title.clone(),
-        discarded,
+        ended == Some(LaunchEnded::Discarded),
     ) {
         let (plans, id) = (cards.plans.clone(), task.clone());
         launch = launch.on_discard(move |_, _| plans.discard(&id));
@@ -706,7 +708,10 @@ pub fn card(id: &str, card: &TaskCard, cards: &Cards) -> Held {
     // An aside has no steps to show or plan to change: its own card says so, whatever it waits for, but the one counting
     // down to its start.
     if card.scratch == Some(true) && !counts {
-        let opens = cards.does(CardAct::Open(card.thread_id.clone()));
+        let opens = cards.does(CardAct::OpenAside {
+            task: card.task_id.clone(),
+            thread: card.thread_id.clone(),
+        });
         return Held::any(
             AsideCard::new(
                 id_of("aside-card", id),
@@ -777,52 +782,62 @@ pub fn card(id: &str, card: &TaskCard, cards: &Cards) -> Held {
             card.lead_effort.as_deref(),
         ),
     };
-    Held::any(
-        KitCard::new(
-            id_of("task-card", id),
-            TaskCardProps {
-                task: card.slug.clone().into(),
-                errands: card
-                    .errands
-                    .iter()
-                    .flatten()
-                    .cloned()
-                    .map(Into::into)
-                    .collect(),
-                title: card.title.clone().into(),
-                status,
-                steps: steps.iter().map(|step| (*step).into()).collect(),
-                at,
-                seen: None,
-                now: stands.now.map(Into::into),
-                why: stands.why.map(Into::into),
-                started: card
-                    .started_at
-                    .as_deref()
-                    .filter(|_| card.external_wait.is_none())
-                    .map(|at| ago(at, now))
-                    .unwrap_or_default()
-                    .into(),
-                lead: kit::model(&names.model(lead, model, None)),
-                effort: names.effort(lead, model, effort).map(Into::into),
-                question: false,
-                // Nothing in its way asks a question: its way in opens it.
-                asks: stands.said.is_some().then_some(false),
-                from: from_of(card).map(kit_issue),
-                pr: card
-                    .change
-                    .as_ref()
-                    .map(|change| pull_request_of(change).into()),
-                fresh: false,
-                found: false,
-                text: TaskCardWords::status(status, word),
-            },
-        )
-        .on_open({
-            let opens = cards.does(CardAct::Open(card.thread_id.clone()));
-            move |_, window, cx| opens(window, cx)
-        }),
+    let mut shown = KitCard::new(
+        id_of("task-card", id),
+        TaskCardProps {
+            task: card.slug.clone().into(),
+            errands: card
+                .errands
+                .iter()
+                .flatten()
+                .cloned()
+                .map(Into::into)
+                .collect(),
+            title: card.title.clone().into(),
+            status,
+            steps: steps.iter().map(|step| (*step).into()).collect(),
+            at,
+            seen: None,
+            now: stands.now.map(Into::into),
+            why: stands.why.map(Into::into),
+            started: card
+                .started_at
+                .as_deref()
+                .filter(|_| card.external_wait.is_none())
+                .map(|at| ago(at, now))
+                .unwrap_or_default()
+                .into(),
+            lead: kit::model(&names.model(lead, model, None)),
+            effort: names.effort(lead, model, effort).map(Into::into),
+            question: false,
+            // Nothing in its way asks a question: its way in opens it.
+            asks: stands.said.is_some().then_some(false),
+            from: from_of(card).map(kit_issue),
+            pr: card
+                .change
+                .as_ref()
+                .map(|change| pull_request_of(change).into()),
+            fresh: false,
+            found: false,
+            text: TaskCardWords::status(status, word),
+        },
     )
+    .on_open({
+        let opens = cards.does(CardAct::Open(card.thread_id.clone()));
+        move |_, window, cx| opens(window, cx)
+    });
+    // A small change has no countdown to change its team in: at work its card still offers it, until it is settled.
+    if next.is_some() && !matches!(card.phase, TaskPhase::Drafting | TaskPhase::Settled) {
+        let changes = cards.does(CardAct::ChangeTeam(card.task_id.clone()));
+        shown = shown.foot_note(
+            LinkButton::new(
+                id_of("change-team", id),
+                words().app.projects.card.change_team,
+            )
+            .on_click(move |_, window, cx| changes(window, cx)),
+        );
+    }
+    Held::any(shown)
 }
 
 fn kit_aside(state: AsideState) -> KitAside {

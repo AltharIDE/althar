@@ -103,6 +103,8 @@ pub struct Drawing<'a> {
     /// Drawing inside a quote or a loose list's item, where a paragraph keeps the browser's own margins: the module
     /// sets those only of the text's own blocks.
     pub nested: bool,
+    /// The words of a text still being written that came in lately, by where they stand in its source.
+    pub fading: super::fresh::Fading,
 }
 
 /// What a thread's host does with a web link: opens it as it chooses, and what the link says it does.
@@ -199,6 +201,7 @@ impl Drawing<'_> {
             code: self.code.clone(),
             in_link: false,
             nested: false,
+            fading: Vec::new(),
         };
         for block in &blocks_of(text) {
             group = drawing.block(block).add_to(group);
@@ -506,6 +509,8 @@ impl Drawing<'_> {
                         code: code.clone(),
                         in_link: false,
                         nested: false,
+                        // A table's cells aren't placed, on the web either.
+                        fading: Vec::new(),
                     }
                     .inline(el, &children)
                 })
@@ -517,7 +522,10 @@ impl Drawing<'_> {
     pub fn inline(&mut self, mut parent: El, nodes: &[Node]) -> El {
         for node in nodes {
             parent = match node {
-                Node::Text(text) => self.words(parent, &text.value),
+                Node::Text(text) => {
+                    let at = text.position.as_ref().map(|it| it.start.offset);
+                    self.words(parent, &text.value, at)
+                }
                 Node::Strong(strong) => {
                     parent.child(self.inline(El::new().tag("strong"), &strong.children))
                 }
@@ -543,7 +551,17 @@ impl Drawing<'_> {
                             code: self.code.clone(),
                         })
                     }
-                    None => parent.child(el(&CODE, "code").tag("code").text(code.value.clone())),
+                    None => {
+                        let start = code.position.as_ref().map(|it| it.start.offset);
+                        let bright = (self.fading.iter())
+                            .find(|(words, _)| start.is_some_and(|at| words.contains(&at)));
+                        let mut chip = el(&CODE, "code").tag("code").text(code.value.clone());
+                        // It fades in as one.
+                        if let Some((_, bright)) = bright {
+                            chip = chip.style("opacity", bright.to_string());
+                        }
+                        parent.child(chip)
+                    }
                 },
                 Node::Break(_) => parent.text("\n"),
                 Node::Link(link) if safe_href(&link.url) => {
@@ -578,9 +596,9 @@ impl Drawing<'_> {
     }
 
     /// Words, with the paths written into them that name code as the files they name.
-    fn words(&mut self, mut parent: El, text: &str) -> El {
+    fn words(&mut self, mut parent: El, text: &str, from: Option<usize>) -> El {
         if self.found.is_none() || self.in_link {
-            return parent.text(text.to_owned());
+            return self.said(parent, text, from);
         }
         let mut at = 0;
         for found in PLAIN_PATH.find_iter(text).filter_map(Result::ok) {
@@ -588,7 +606,7 @@ impl Drawing<'_> {
                 continue;
             };
             if found.start() > at {
-                parent = parent.text(text[at..found.start()].to_owned());
+                parent = self.said(parent, &text[at..found.start()], from.map(|from| from + at));
             }
             let id = self.next_id("ref");
             parent = parent.inline(CodeRef {
@@ -600,9 +618,27 @@ impl Drawing<'_> {
             at = found.end();
         }
         if at < text.len() {
-            parent = parent.text(text[at..].to_owned());
+            parent = self.said(parent, &text[at..], from.map(|from| from + at));
         }
         parent
+    }
+
+    /// Words as they are, from where they stand in the source: what came in lately fading in.
+    fn said(&self, parent: El, text: &str, from: Option<usize>) -> El {
+        let Some(from) = from.filter(|_| !self.fading.is_empty()) else {
+            return parent.text(text.to_owned());
+        };
+        super::fresh::pieces(text, from, &self.fading)
+            .into_iter()
+            .fold(parent, |parent, (piece, bright)| match bright {
+                None => parent.text(piece.to_owned()),
+                Some(bright) => parent.child(
+                    El::new()
+                        .tag("span")
+                        .style("opacity", bright.to_string())
+                        .text(piece.to_owned()),
+                ),
+            })
     }
 }
 

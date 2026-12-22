@@ -5,12 +5,13 @@
 use std::rc::Rc;
 
 use althar_contract::{
-    ChangeSummary, ChangeSummaryState, ChangedFile, ShipRoute, ShipStop, ShipUnderWay, TaskPhase,
-    ThreadItem, ThreadSnapshot, ThreadSnapshotTask,
+    ChangeSummary, ChangeSummaryState, ChangedFile, ShipRoute, ShipStop, ShipUnderWay, TaskKind,
+    TaskPhase, ThreadItem, ThreadSnapshot, ThreadSnapshotTask,
 };
 use althar_kit::css::{El, el};
 use althar_kit::foundations::code_host::CodeHost;
 use althar_kit::foundations::vocabulary::{ChangeState, CheckState as KitCheck};
+use althar_kit::foundations::{BrandMark, IconName};
 use althar_kit::primitives::{
     Align, Button, ButtonSize, ButtonVariant, ChangeCheck as KitChangeCheck,
     ChangedFile as KitFile, LinkButton, Menu, MenuItem, MergeButton, MergeStanding as KitStanding,
@@ -18,22 +19,31 @@ use althar_kit::primitives::{
 };
 use althar_kit_outputs::{
     ChangeReview, ChangeSet, ChangeSetProps, ChangeTrack, ChangeTrackProps, ChecksWait,
-    ChecksWaitCheck, ChecksWaitProps, ChecksWent, MergeNeed, NewPullRequest, PullRequest, Remote,
-    ShipAbout, ShipButton, ShipButtonProps, TrackStanding, TrackStop, UnderWay, UsageCard,
+    ChecksWaitCheck, ChecksWaitProps, ChecksWent, MadeShot, MergeNeed, NewPullRequest,
+    PostScreenshots, PostScreenshotsProps, PostShot, PullRequest, Remote, ShipAbout, ShipButton,
+    ShipButtonProps, Story, TrackStanding, TrackStop, UnderWay, UsageCard, WhatItMade,
+    WhatItMadeProps,
 };
-use althar_words::args::{AppTaskOutputsEarlierChange, Merged, Named};
+use althar_words::args::{
+    AppTaskOutputsEarlierChange, AppTaskScreenshotsDestinationChange, Merged, Named,
+};
 use althar_words::words;
-use gpui_kit::{AnyElement, App, ElementId, IntoElement, ParentElement, SharedString, Window};
+use gpui_kit::{
+    AnyElement, App, ElementId, IntoElement, ParentElement, RenderOnce, SharedString, Window, div,
+};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 use super::model::{TaskModel, doing};
+use super::outcome::{Outcome, outcome_of};
 use super::outputs::{
     Accept, Outputs, called_off, conflicts_of, files_in, host_of_page, label_of, latest_of,
     name_of, parted_of, review_of, route_of, to_ship, waited_checks_of,
 };
 use super::screen::STYLES;
 use crate::data::merges::{MergeStanding, shown_queued};
+use crate::shared::cards::put_on_host::{HostChoice, PutOnHost};
+use crate::shared::cards::put_on_host_view::put_on_host;
 use crate::shared::merges::merge_here::merge_here_label;
 use crate::shared::models::model_names::ModelNames;
 use crate::shared::models::usage::{set_usage_open, usage_lines, usage_open};
@@ -45,6 +55,7 @@ use crate::shared::thread::kit;
 use crate::shared::thread::view::id_of;
 use crate::shared::words::{product_brand, product_name};
 use crate::state::Saved;
+use crate::views::brands::service_mark;
 
 /// Opens what it changed, on a file or the first.
 pub type OnFile = Rc<dyn Fn(Option<&str>, &mut Window, &mut App)>;
@@ -52,6 +63,16 @@ type Act = Rc<dyn Fn(&mut Window, &mut App)>;
 
 /// Says words to the task's lead, as its composer does.
 pub type Tell = Rc<dyn Fn(String, &mut Window, &mut App)>;
+
+/// Putting a repository only on this computer on a host, from its card.
+pub struct PutOn {
+    pub hosts: Vec<HostChoice>,
+    pub putting: Option<Rc<PutOnHost>>,
+    /// Puts it on a host, by its id: connected first where it isn't.
+    pub on_put: OnPut,
+}
+
+pub type OnPut = Rc<dyn Fn(&str, &mut Window, &mut App)>;
 
 /// What its outputs are drawn from.
 pub struct Shown<'a> {
@@ -68,6 +89,8 @@ pub struct Shown<'a> {
     pub tell: Tell,
     /// Connects its code host.
     pub on_connect: Act,
+    /// The hosts its one repository, only on this computer, can be put on, and the form that puts it on the one chosen.
+    pub put_on: Option<PutOn>,
 }
 
 /// A value of the wire's as the kit has it, by the names both give its fields.
@@ -671,6 +694,7 @@ impl<'a> Face<'a> {
             (!needs.is_empty()).then_some(needs)
         };
         let props = ChangeSetProps {
+            label: Some(self.task.title.clone().into()),
             state,
             host: Some(kit_host(first)),
             prs: self
@@ -1042,6 +1066,7 @@ impl<'a> Face<'a> {
             .iter()
             .any(|one| one.ahead.get() > 0. && one.remote.is_some());
         let props = ChangeSetProps {
+            label: Some(self.task.title.clone().into()),
             state: ChangeState::Merged,
             host: None,
             prs: self
@@ -1083,6 +1108,29 @@ impl<'a> Face<'a> {
         self.dressed(card, actions).into_any_element()
     }
 
+    /// The hosts its repository can be put on.
+    fn put_on_button(&self, put: &PutOn) -> AnyElement {
+        let t = &words().app.task.outputs;
+        let trigger = Button::new("put-on", t.put_on)
+            .trailing_icon(IconName::ChevronD)
+            .disabled(self.doing == Some(doing::MERGE_HERE));
+        let mut menu = Menu::new("put-on-hosts", trigger, t.put_on_label);
+        for one in &put.hosts {
+            let label = if one.connected {
+                t.new_on(one.thing, &one.name)
+            } else {
+                t.connect_for(&one.name)
+            };
+            let (on_put, id) = (put.on_put.clone(), one.id.clone());
+            menu = menu.child(
+                MenuItem::new(label)
+                    .lead(BrandMark::new(service_mark(one.brand)).size(14.))
+                    .on_select(move |_, window, cx| on_put(&id, window, cx)),
+            );
+        }
+        menu.into_any_element()
+    }
+
     /// Work on its branch: the repositories without a pull request, which merge here once it is ready.
     fn here(&self, closed: bool) -> Option<AnyElement> {
         let t = &words().app.task.outputs;
@@ -1111,9 +1159,23 @@ impl<'a> Face<'a> {
         let hostless = opening && host.is_none();
         let merges = self.ready && !task.here.is_empty() && to_ship(task) == 0.;
         let ship = self.ship_action().filter(|_| no_change);
+        // Its one repository only on this computer: merged here, unless it's put on a host first, which the card offers
+        // quietly.
+        let only_here = match task.here.as_slice() {
+            [one] if hostless && one.remote.is_none() => self.shown.put_on.as_ref(),
+            _ => None,
+        };
+        if let Some(putting) = only_here.and_then(|put| put.putting.as_ref()) {
+            return Some(put_on_host("put-on-host", putting).into_any_element());
+        }
         // Ship, opening its pull request or connecting its host leads the card: merging here is then the quieter choice.
         let led = ship.is_some() || opens || connects.is_some();
         let mut actions: Vec<AnyElement> = Vec::new();
+        actions.extend(
+            only_here
+                .filter(|put| !put.hosts.is_empty())
+                .map(|put| self.put_on_button(put)),
+        );
         if let Some(ship) = ship {
             actions.push(ship);
         } else if opens {
@@ -1151,7 +1213,7 @@ impl<'a> Face<'a> {
             })
         } else {
             // Where Althar can tell no host for it, the card says so, rather than leave a merge here as all there is.
-            hostless.then(|| {
+            (hostless && only_here.is_none()).then(|| {
                 t.no_host(
                     task.here
                         .iter()
@@ -1197,6 +1259,7 @@ impl<'a> Face<'a> {
             .size(ButtonSize::Small)
         });
         let props = ChangeSetProps {
+            label: Some(self.task.title.clone().into()),
             state: ChangeState::Branch,
             host: None,
             prs,
@@ -1317,6 +1380,148 @@ fn on_branch(name: &str, folder: &str, task: &ThreadSnapshotTask, several: bool)
     }
 }
 
+/// What it is, how it looks now, and what its lead last checked of it, with its screenshots on its pull request where its
+/// host takes them.
+fn what_it_made(shown: &Shown<'_>, made: Outcome) -> WhatItMade {
+    let task = &shown.head.task;
+    let change =
+        task.kind == Some(TaskKind::Change) || !task.changes.is_empty() || !task.files.is_empty();
+    let shots = &made.shots;
+    let post = task
+        .changes
+        .iter()
+        .find(|one| one.state == ChangeSummaryState::Open && one.screenshots.is_some())
+        .map(|one| PostingShots {
+            change: one.clone(),
+            shots: shots
+                .iter()
+                .map(|shot| PostShot {
+                    key: shot.key.clone().into(),
+                    caption: shot.caption.clone().into(),
+                    image: kit::evidence_image(&shot.shot),
+                })
+                .collect(),
+            model: shown.model.clone(),
+        });
+    let props = WhatItMadeProps {
+        story: made.story.map(|story| Story {
+            lede: story.lede.into(),
+            rest: story.rest.into(),
+        }),
+        heading: Some(words().app.task.outputs.story(change).into()),
+        shots: made
+            .shots
+            .iter()
+            .map(|shot| MadeShot {
+                id: shot.id.clone().into(),
+                caption: shot.caption.clone().into(),
+                note: shot.note.map(Into::into),
+                image: kit::evidence_image(&shot.shot),
+            })
+            .collect(),
+        checked: made.checked.iter().map(kit::checked).collect(),
+        unverified: made.unverified,
+        ..WhatItMadeProps::default()
+    };
+    let drawn = WhatItMade::new("what-it-made", props);
+    match post {
+        Some(post) => drawn.looks_action(post),
+        None => drawn,
+    }
+}
+
+/// The task's screenshots on its pull request (`ScreenshotsOnPullRequest.tsx`): a quiet line saying where they stand there,
+/// which opens the screenshots Outputs shows, each to leave out or keep, and the button that posts them.
+#[derive(IntoElement)]
+struct PostingShots {
+    change: ChangeSummary,
+    shots: Vec<PostShot>,
+    model: Rc<TaskModel>,
+}
+
+/// What its sheet keeps: whether it is open, posting, and what went wrong pressing it.
+#[derive(Default)]
+struct Posting {
+    open: bool,
+    posting: bool,
+    failed: Option<String>,
+}
+
+impl RenderOnce for PostingShots {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let t = &words().app.task.screenshots;
+        let Some(on) = self.change.screenshots.clone() else {
+            return div().into_any_element();
+        };
+        let kept = window.use_keyed_state("posting-shots", cx, |_, _| Posting::default());
+        let (open, posting, failed) = {
+            let now = kept.read(cx);
+            (now.open, now.posting, now.failed.clone())
+        };
+        let standing = if on.synced {
+            "synced"
+        } else {
+            on.standing.as_str()
+        };
+        let named = named_words(&self.change);
+        let props = PostScreenshotsProps {
+            standing: kit::named(standing).unwrap_or_default(),
+            pull_request: t.named(&named).into(),
+            shots: self.shots,
+            left_out: on.left_out.iter().cloned().map(Into::into).collect(),
+            changed: Some(on.changed.get()),
+            destination: t
+                .destination(&AppTaskScreenshotsDestinationChange {
+                    repository: &self.change.repository,
+                    prefix: &self.change.prefix,
+                    number: self.change.number.get(),
+                })
+                .into(),
+            comment_url: on.comment_url.clone().map(Into::into),
+            host: Some(product_name(self.change.product).into()),
+            posting,
+            // What went wrong pressing it, else why the last try failed, as the runtime kept it.
+            error: failed.or_else(|| on.failed.clone()).map(Into::into),
+            ..PostScreenshotsProps::default()
+        };
+        let (opens, model, url) = (kept.clone(), self.model, self.change.url.clone());
+        PostScreenshots::new("post-screenshots", props)
+            .open(open)
+            .on_open_change(move |open, window, cx| {
+                opens.update(cx, |now, _| {
+                    now.open = open;
+                    if !open {
+                        now.failed = None;
+                    }
+                });
+                window.refresh();
+            })
+            .on_post(move |left_out, window, cx| {
+                kept.update(cx, |now, _| {
+                    now.posting = true;
+                    now.failed = None;
+                });
+                window.refresh();
+                let left_out = left_out.iter().map(ToString::to_string).collect();
+                let going = model.post_screenshots(&url, left_out);
+                let kept = kept.downgrade();
+                window
+                    .spawn(cx, async move |cx| {
+                        let said = going.await;
+                        let _ = kept.update_in(cx, |now, window, _| {
+                            now.posting = false;
+                            // Up: the sheet closes, and the line says it is.
+                            now.open = now.open && said.is_some();
+                            now.failed = said;
+                            window.refresh();
+                        });
+                    })
+                    .detach();
+            })
+            .into_any_element()
+    }
+}
+
 /// What it made: its change, what was merged here, its branch, its earlier pull requests and what it used.
 pub fn outputs(shown: &Shown<'_>) -> AnyElement {
     let t = &words().app.task.outputs;
@@ -1383,7 +1588,9 @@ pub fn outputs(shown: &Shown<'_>) -> AnyElement {
         && task.commits.get() == 0.;
     let here = face.here(!closed.is_empty());
     let loose = change.is_none() && here.is_none();
-    let mut side = el(&STYLES, "sideAlone").tag("aside");
+    let made = outcome_of(shown.head, shown.items);
+    let telling = made.tells();
+    let mut side = el(&STYLES, if telling { "side" } else { "sideAlone" }).tag("aside");
     if let Some(change) = change {
         side = side.element(change);
     }
@@ -1401,7 +1608,7 @@ pub fn outputs(shown: &Shown<'_>) -> AnyElement {
             t.closed(&named_words(one), product_name(one.product)),
         ));
     }
-    for one in earlier {
+    for one in &earlier {
         let host = product_name(one.product);
         let said = t.earlier(
             &AppTaskOutputsEarlierChange {
@@ -1437,7 +1644,8 @@ pub fn outputs(shown: &Shown<'_>) -> AnyElement {
         .into_iter()
         .map(kit::usage_line)
         .collect();
-    if !usage.is_empty() {
+    let used = !usage.is_empty();
+    if used {
         let saved = shown.saved.clone();
         side = side.element(
             UsageCard::new("usage", usage, usage_open(shown.saved)).on_open_change(
@@ -1448,8 +1656,23 @@ pub fn outputs(shown: &Shown<'_>) -> AnyElement {
             ),
         );
     }
-    // kit: outputs/WhatItMade once ported: its story, its pictures and what it checked, beside what it changed.
-    el(&STYLES, "outputs")
-        .child(el(&STYLES, "outputsChanged").child(side))
-        .into_any_element()
+    let changed = !loose
+        || settled_here
+        || !closed.is_empty()
+        || !earlier.is_empty()
+        || face.shipping().is_some()
+        || used;
+    let columns = match (telling, changed) {
+        (true, true) => "outputsWide",
+        (true, false) => "outputsAlone",
+        (false, _) => "outputsChanged",
+    };
+    let mut both = el(&STYLES, columns);
+    if telling {
+        both = both.element(what_it_made(shown, made));
+    }
+    if changed {
+        both = both.child(side);
+    }
+    el(&STYLES, "outputs").child(both).into_any_element()
 }

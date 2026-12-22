@@ -15,8 +15,11 @@
 //! - `page open <url>`, `page link <url>`: opens a page beside the conversation on show, whatever the setting, or as a link
 //!   pressed in it goes; `page state`, `page eval <script>`, `page close`: what it shows, what a script says in it, gone;
 //! - `canvas open <id> [version]`: opens a canvas beside the conversation on show, answered once it is drawn;
+//! - `canvas room <id>`: a canvas drawn as in its artifact's own room, its head's actions over it, answered once drawn;
 //! - `dictate [ms]`: hears the microphone for `ms` (500) and writes down what was said, as the window's dictation would:
 //!   how many moments it heard, how loud the loudest was, and the words;
+//! - `computer <task> <thread> <call>`: what the lead of a task's turn asks of this computer (`computerBridge.ts`), as
+//!   the runtime would: what it came to, or that it still waits a second on, as an ask does for the person;
 //! - `still [ms]`: answered once nothing moves (no place opening, no read under way), or fails after `ms`;
 //! - `workspaces`: the workspaces saved, how each window's stands, and the window on show;
 //! - `check <ssh target> [launcher] [profile]`: checks a host over SSH, as Add a workspace does, for the window on show: its check's id;
@@ -50,13 +53,19 @@ use std::rc::Rc;
 use std::sync::Mutex;
 use std::time::Duration;
 
+use althar_client::Standing;
 use althar_kit::observe;
 use althar_kit::theme::{ActiveTheme, Appearance, Theme};
+use althar_window::features::canvases::model::OpenCanvas;
+use althar_window::features::canvases::view::CanvasScreen;
 use althar_window::navigation::{At, Place};
 use althar_window::views::{Screen, TaskScreen, WindowView};
 use gpui_kit::driver::Session;
 use gpui_kit::test::{ElementSnapshot, TestQueryExt, TestWindowExt};
-use gpui_kit::{AnyWindowHandle, App, AsyncApp, Bounds, Entity, PaintedText, Pixels, Window, px};
+use gpui_kit::{
+    AnyWindowHandle, App, AppContext as _, AsyncApp, Bounds, Context, Entity, IntoElement,
+    PaintedText, ParentElement as _, Pixels, Render, Styled as _, Window, div, px,
+};
 use serde_json::{Value, json};
 
 use crate::Shell;
@@ -392,11 +401,16 @@ async fn run(
         ["page", "close"] => page_close(view, cx),
         ["canvas", "open", id] => canvas_open(view, id, None, cx).await,
         ["canvas", "open", id, version] => canvas_open(view, id, version.parse().ok(), cx).await,
+        ["canvas", "room", id] => canvas_room(view, id, cx).await,
         ["dictate"] => dictate(500, cx).await,
         ["dictate", ms] => match ms.parse() {
             Ok(ms) => dictate(ms, cx).await,
             Err(_) => Err(format!("a time in ms, not {ms}")),
         },
+        ["computer", task, thread, ..] => {
+            let call = line.splitn(4, ' ').nth(3).unwrap_or("");
+            computer_call(task, thread, call, cx).await
+        }
         ["agent", owner, ..] => agent(owner, line.splitn(3, ' ').nth(2).unwrap_or(""), cx).await,
         _ => {
             return cx
@@ -572,9 +586,12 @@ async fn ready(
     window: AnyWindowHandle,
     cx: &mut AsyncApp,
 ) -> Result<Value, String> {
-    wait(LONG_WAIT, cx, |cx| shows_itself(view.read(cx), cx))
-        .await
-        .map_err(|_| "the first screen didn't show".to_owned())?;
+    wait(LONG_WAIT, cx, |cx| {
+        let view = view.read(cx);
+        shows_itself(view, cx) || stopped(view)
+    })
+    .await
+    .map_err(|_| "the first screen didn't show".to_owned())?;
     next_frame(window, cx, |_| {}).await?;
     Ok(cx.update(|cx| state(view, cx)))
 }
@@ -590,7 +607,17 @@ fn shows_itself(view: &WindowView, cx: &App) -> bool {
             Screen::Thread(thread) => thread.read(cx).ready(),
             Screen::Settings(settings) => settings.read(cx).ready(),
             Screen::New(new) => new.read(cx).ready(),
+            Screen::Page(_) => true,
         })
+}
+
+/// Whether the window shows why its workspace can't open, which is then its first screen.
+fn stopped(view: &WindowView) -> bool {
+    let workspace = &view.navigator().asked().workspace;
+    matches!(
+        view.workspaces().standing(workspace),
+        Some(Standing::Stopped(_) | Standing::Failed { .. })
+    )
 }
 
 /// Runs `then` as the window's next frame starts, answered once that frame is drawn.
@@ -813,7 +840,6 @@ async fn canvas_open(
     version: Option<u32>,
     cx: &mut AsyncApp,
 ) -> Result<Value, String> {
-    use althar_window::features::canvases::model::OpenCanvas;
     let thread = cx
         .update(|cx| view.read(cx).shown_thread())
         .ok_or("no conversation on show")?;
@@ -823,6 +849,11 @@ async fn canvas_open(
         follow: false,
     };
     let canvas = cx.update(|cx| thread.update(cx, |thread, cx| thread.open_canvas(open, cx)));
+    drawn(&canvas, cx).await
+}
+
+/// Answered once what is on a canvas is there to be looked at, or with why it isn't.
+async fn drawn(canvas: &Entity<CanvasScreen>, cx: &mut AsyncApp) -> Result<Value, String> {
     let by = cx.background_executor().now() + Duration::from_secs(60);
     loop {
         let (drawn, failed, said) = cx.update(|cx| {
@@ -852,6 +883,45 @@ async fn canvas_open(
     }
 }
 
+/// A canvas as its artifact's own room draws it: the head's row, and what is on it.
+struct InRoom(Entity<CanvasScreen>);
+
+impl Render for InRoom {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<InRoom>) -> impl IntoElement {
+        let room = self.0.update(cx, |canvas, cx| canvas.room(window, cx));
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(div().flex().justify_end().p_2().child(room.actions))
+            .child(div().flex_1().min_h_0().child(room.panel))
+    }
+}
+
+/// `canvas room <id>`: a canvas beside the conversation on show, drawn as in its artifact's room, answered once it is
+/// drawn.
+async fn canvas_room(
+    view: &Entity<WindowView>,
+    id: &str,
+    cx: &mut AsyncApp,
+) -> Result<Value, String> {
+    let shown = cx.update(|cx| {
+        let live = view.read(cx).live().cloned().ok_or("not connected")?;
+        let thread = view.read(cx).shown_thread().ok_or("no conversation")?;
+        let open = OpenCanvas {
+            canvas_id: id.to_owned(),
+            version: None,
+            follow: true,
+        };
+        let canvas = cx
+            .new(|cx| CanvasScreen::new(live, open, None, |_, _| {}, cx).in_room(None, |_, _| {}));
+        let room = cx.new(|_| InRoom(canvas.clone()));
+        thread.update(cx, |thread, cx| thread.set_beside(Some(room.into()), cx));
+        Ok::<_, String>(canvas)
+    })?;
+    drawn(&shown, cx).await
+}
+
 /// `dictate [ms]`: dictation from the microphone to its words, through the port the window has it by.
 async fn dictate(ms: u64, cx: &mut AsyncApp) -> Result<Value, String> {
     let dictation = cx
@@ -879,6 +949,35 @@ async fn dictate(ms: u64, cx: &mut AsyncApp) -> Result<Value, String> {
     Ok(json!({
         "moments": heard.len(), "loudest": loudest, "seconds": seconds, "words": words, "microphones": microphones,
     }))
+}
+
+/// `computer <task> <thread> <call>`: a call of a task's lead, through the app's own sessions.
+async fn computer_call(
+    task: &str,
+    thread: &str,
+    call: &str,
+    cx: &mut AsyncApp,
+) -> Result<Value, String> {
+    let call: Value = serde_json::from_str(call).map_err(|why| why.to_string())?;
+    let owner = json!({
+        "taskId": task, "sessionId": "driver", "threadId": thread, "turnId": "driver", "title": "The driver's task",
+    });
+    let done = crate::computer::asked_by_a_test(owner, call);
+    let late = cx.background_executor().timer(Duration::from_secs(1));
+    futures_lite::future::or(
+        async {
+            match done.recv().await {
+                Ok(Ok(said)) => Ok(json!({ "text": said.text, "picture": said.picture.is_some() })),
+                Ok(Err(why)) => Err(why),
+                Err(_) => Err("computer use isn't set up".into()),
+            }
+        },
+        async {
+            late.await;
+            Ok(json!({ "waiting": true }))
+        },
+    )
+    .await
 }
 
 /// `page accessible`: what the page says it holds for assistive technology, each part with its role and name, from now

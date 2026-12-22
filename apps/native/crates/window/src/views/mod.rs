@@ -3,6 +3,7 @@
 //! the kit (`features::home::view`, `features::project::screen` with `features::board::screen` in it); the rest are on plain GPUI elements, the tokens'
 //! colours and the words' words, until the kit's components take their place.
 
+pub mod around;
 pub mod brands;
 pub mod chrome;
 pub mod frame;
@@ -11,6 +12,7 @@ pub mod style;
 pub mod window;
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::rc::Rc;
 
 use gpui_kit::{
@@ -43,6 +45,11 @@ pub fn init(cx: &mut App) {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Going {
     To(Place),
+    /// To a place, while the person is still on the one it was asked from.
+    Back {
+        from: Place,
+        to: Place,
+    },
     /// The pointer comes to rest on what opens a place, or on nothing that does.
     Rests(Option<Place>),
     /// The pointer presses on what opens a place: its click is on its way.
@@ -59,6 +66,27 @@ pub enum Going {
     Bar(Bar),
     /// Althar's settings, on a section or the one their tab was last on.
     OpenSettings(Option<String>),
+    /// An agent's page in Settings with its sign-in started: the account's, where one is named.
+    SignIn {
+        agent: String,
+        account: Option<String>,
+    },
+    /// An agent's page in Settings, where it is installed.
+    OpenAgent(String),
+    /// The plans' peek, from the finder.
+    Usage,
+    /// The load meter's peek, from what else says how this computer's agents stand.
+    Load,
+    /// The workspaces' menu opened or shut.
+    Workspaces(bool),
+    /// Pair a phone with the window's workspace.
+    PairPhone,
+    /// Report a problem, about what asks for it.
+    Report(crate::features::report::words::About),
+    /// Dictation, from the finder, as its shortcut starts it.
+    Dictate,
+    /// Chooses where dictation said from anywhere goes.
+    PlaceDictation,
 }
 
 /// What is pressed on the window's bar, of its tabs.
@@ -76,8 +104,8 @@ pub enum Bar {
     Open(String),
     /// The settings' tab closes; where it had the window, the first project's has it, else the home's.
     CloseSettings,
-    /// A new project, in a tab of its own: the one being made, or one started now.
-    NewProject,
+    /// A new project, in a tab of its own: the one being made, or one started now, with the folders dropped for it.
+    NewProject(Vec<PathBuf>),
     /// Its tab closes: nothing is made.
     CloseNew,
     /// It was made, by its id: its tab becomes the project's.
@@ -206,5 +234,6 @@ pub fn taken(window: &gpui_kit::Window, cx: &gpui_kit::App) -> bool {
         || window
             .context_stack()
             .iter()
-            .any(|context| context.contains("Input"))
+            // A terminal's keys are its shell's.
+            .any(|context| context.contains("Input") || context.contains("AltharTerminal"))
 }

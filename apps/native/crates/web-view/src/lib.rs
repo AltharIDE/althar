@@ -12,11 +12,16 @@
 
 mod accessible;
 mod canvas;
+mod file;
 mod keys;
 mod pane;
 
+pub use althar_kit_browser::Docked;
 pub use canvas::CanvasPage;
-pub use pane::{PagePane, bar_address, device_box, keep_words, line_words, viewport_options};
+pub use file::FilePage;
+pub use pane::{
+    Act, AskLead, Over, PagePane, bar_address, device_box, keep_words, line_words, viewport_options,
+};
 
 use std::sync::Arc;
 use std::time::Duration;

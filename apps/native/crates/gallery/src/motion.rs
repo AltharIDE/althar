@@ -462,6 +462,8 @@ impl Sampled<'_, '_> {
             Op::Input(PlatformInput::MouseDown(_)) => json!({ "t": t, "kind": "press" }),
             Op::Input(PlatformInput::MouseUp(_)) => json!({ "t": t, "kind": "release" }),
             Op::Keystroke(keystroke) => json!({ "t": t, "kind": "key", "key": keystroke.key }),
+            // Nothing is where it stands while the page is moved for a press.
+            Op::Frame if crate::frame::raised() => return,
             Op::Frame => return self.recorder.watch(self.tree.published()),
             _ => return,
         };

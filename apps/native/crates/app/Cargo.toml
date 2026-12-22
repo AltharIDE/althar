@@ -32,7 +32,11 @@ async-io = "=2.7.0"
 base64 = "=0.22.1"
 # A comment's picture, named by its digest as the artifact store will name it.
 sha2 = "=0.11.3"
+# What GPUI's loader of pictures by address answers with (pictures.rs).
+anyhow.workspace = true
 futures-lite.workspace = true
+# The id of a call the driver makes of this computer, as the runtime makes one.
+uuid = { version = "=1.29.3", features = ["v4"] }
 gpui-kit.workspace = true
 serde_json.workspace = true
 # The tray's mark, read from resources/tray's PNGs into the pixels each platform's tray takes (in the lock, as GPUI's).
@@ -101,7 +105,7 @@ image = { version = "=0.25.10", default-features = false, features = ["ico", "pn
 [features]
 # What the specs and the memory budget drive the app through (docs/plans/native.md, "C4. Budgets"): a driver on a socket
 # or stdin, speaking gpui-kit's protocol with the app's own commands besides. A release never has it.
-test-hooks = ["gpui-kit/driver", "althar-kit/test-support", "althar-window/test-hooks"]
+test-hooks = ["gpui-kit/driver", "althar-kit/test-support", "althar-shell/test-hooks", "althar-window/test-hooks"]
 
 # The app's own tests: the window's drafts on the store's test runtime.
 [dev-dependencies]

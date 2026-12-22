@@ -1,6 +1,8 @@
 //! The renderer's `shared/models`: who runs a conversation, and the models the pickers offer.
 
 pub mod agents;
+#[cfg(feature = "views")]
+pub mod browser;
 pub mod catalog;
 pub mod choice;
 pub mod model_names;

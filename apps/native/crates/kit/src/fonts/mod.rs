@@ -322,4 +322,21 @@ mod tests {
         );
         assert_ne!(sans, mono);
     }
+
+    /// Letters set apart join into no ligature, as Chromium has them; set as the font has them, they may.
+    #[test]
+    fn letters_set_apart_do_not_join() {
+        let of = |spaced: bool, name: &str| {
+            let features = super::features(spaced, false);
+            let found = features.tag_value_list().iter();
+            found
+                .filter(|(tag, _)| tag == name)
+                .map(|(_, value)| *value)
+                .next_back()
+        };
+        for name in ["calt", "clig", "liga"] {
+            assert_eq!(of(true, name), Some(0), "{name}");
+            assert_ne!(of(false, name), Some(0), "{name}");
+        }
+    }
 }

@@ -47,7 +47,8 @@ Both sides write the same three files for a case, under
 }
 ```
 
-`play`, where the story's play ran (on the web with `--plays`): its steps and
+`play`, where the story's play ran (on the web with `--plays`, or where
+Storybook's own threw; one with no script stops at step -1): its steps and
 how many ran to their end (native), the step it stopped at and why, `called`
 steps it couldn't read (`unread`) and read (`calls`), and presses a person
 couldn't have made (`synthetic`); natively also `unported` where the script
@@ -217,7 +218,10 @@ Web Animation is moved by the clock, frame by frame, while `setTimeout`,
 `performance.now()` and `Date` are the clock's. It stands at 0 until the story
 is drawn, then moves on only when the page has nothing left to do at the time
 it is: every timer due has run, the page is idle, and its fetches,
-stylesheets, fonts and pictures have come. A smooth scroll, which the browser
+stylesheets, fonts, pictures and workers' answers have come. What the story's
+still capture loaded once it was drawn (a view the app loads when it is first
+opened) is there before it is drawn on the clock, and the 300 ms React would hold
+its fallback is none. A smooth scroll, which the browser
 runs on its own clock, is made instant. (Chromium's virtual time,
 `Emulation.setVirtualTimePolicy`, moves timers and `performance.now()` but
 neither frames nor animations without begin-frame control, which Playwright's
@@ -332,9 +336,11 @@ A case passes when:
    spring's half-percent overshoot), native passes it too, on the same side.
 7. **The play ran through**, where the story has one: `case.json`'s `play`
    says how it went (its steps, how many ran, the step it stopped at and why).
-   A play that fails on the web makes its case an error there; one that fails
-   only on native fails this rule, as does a tape the pixels' window took
-   another way than the tree's (`diverged`).
+   A play Storybook's user-event can't play in Chromium (it threw) is played
+   there by its script, as a person would, and where that stops too the case is
+   what stood there. Native fails this rule where its play stops at another step
+   than the web's, as does a tape the pixels' window took another way than the
+   tree's (`diverged`).
 
 A case that fails is fixed, or listed in `accepted.json` with its reason,
 who accepted it and the component it belongs to. A component's entries are

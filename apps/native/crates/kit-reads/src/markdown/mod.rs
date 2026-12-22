@@ -6,6 +6,7 @@
 //! methods.
 
 use std::{
+    cell::RefCell,
     collections::{BTreeMap, BTreeSet},
     rc::Rc,
 };
@@ -13,6 +14,11 @@ use std::{
 mod changes;
 mod diagram;
 mod draw;
+mod fresh;
+#[cfg(test)]
+mod growing;
+mod lexed;
+mod long;
 mod streaming;
 
 pub use changes::{MarkedMarkdown, is_relative, mark_changes, new_text_of, resolve_path};
@@ -21,17 +27,21 @@ pub use diagram::{
 };
 use draw::LinkHost;
 pub use draw::{blocks_of, code_names_in, safe_href, words_of};
+use fresh::Freshness;
+use lexed::Lexed;
+use long::{Long, Part, is_long};
 
 use althar_kit::{
-    css::{Module, el},
+    css::{El, Module, el},
     primitives::HeadingLevel,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 
 static STYLES: Module = Module::new("thread/Markdown/Markdown.module.css");
 use gpui_kit::{
-    AnyElement, App, ElementId, IntoElement, RenderOnce, SharedString, StyleRefinement, Styled,
-    Window,
+    AnyElement, App, ElementId, InteractiveElement as _, IntoElement, ParentElement as _,
+    RenderOnce, SharedString, StatefulInteractiveElement as _, StyleRefinement, Styled, Window,
+    canvas, div,
 };
 use serde::Deserialize;
 
@@ -142,8 +152,8 @@ impl Markdown {
         }
     }
 
-    /// A class of the consumer's module on its root, as its `className`: what it sets of the type is what the words
-    /// inherit.
+    /// `className`: a class of what holds it, whose CSS reads the text's own blocks (`.words > *`). What it sets of the
+    /// type is what the words inherit.
     pub fn class(mut self, module: &'static Module, class: &'static str) -> Markdown {
         self.class = Some((module, class));
         self
@@ -190,8 +200,7 @@ impl Styled for Markdown {
 
 impl RenderOnce for Markdown {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        // What isn't drawn yet as the web draws it (draw.rs): a file's HTML and the pictures its words carry, and the
-        // fade of the newest words of what is still being written.
+        // What isn't drawn yet as the web draws it (draw.rs): a file's HTML and the pictures its words carry.
         let mut props = self.props;
         // Still being written, it shows at an even pace, without what would change its mind as it grows.
         let paced = althar_kit::motion::pace::paced_text(
@@ -204,15 +213,46 @@ impl RenderOnce for Markdown {
         if props.streaming {
             props.source = streaming::streamable(&paced).into();
         }
+        // Its newest words come in dim and brighten.
+        let fading = if cx.reduce_motion() {
+            Vec::new()
+        } else {
+            let id = ElementId::NamedChild(std::sync::Arc::new(self.id.clone()), "fresh".into());
+            let kept = window.use_keyed_state(id, cx, |_, _| RefCell::new(Freshness::default()));
+            let now = cx.background_executor().now();
+            let mut fresh = kept.read(cx).borrow_mut();
+            fresh.see(
+                fresh::same_until(&props.source, &paced),
+                now,
+                props.streaming,
+            );
+            fresh.fading(now)
+        };
+        if !fading.is_empty() {
+            window.request_animation_frame();
+        }
         let props = &props;
         let text = althar_words::words().kit.thread.markdown;
-        let blocks = draw::blocks_of(&props.source);
+        // Read on from what settled of it, where it is a text that grew.
+        let child = |what: &'static str| {
+            ElementId::NamedChild(std::sync::Arc::new(self.id.clone()), what.into())
+        };
+        let lexed = window.use_keyed_state(child("lexed"), cx, |_, _| {
+            Rc::new(RefCell::new(Lexed::default()))
+        });
+        let lexed = lexed.read(cx).clone();
+        lexed.borrow_mut().read(&props.source);
+        let lexed = lexed.borrow();
+        let blocks = lexed.blocks();
         let to = props.to.unwrap_or(blocks.len()).min(blocks.len());
         let from = props.from.unwrap_or(0).min(to);
         // Where the thread's host finds code, the names in the text that name it are the files they name.
         let code = crate::shell::thread_shell().code.clone();
         let found = code.as_ref().and_then(|code| {
-            let names = draw::code_names_in(&blocks[from..to]);
+            let names = match from == 0 && to == blocks.len() {
+                true => lexed.names(),
+                false => draw::code_names_in(&blocks[from..to]),
+            };
             (!names.is_empty())
                 .then(|| (code.found)(&names, window, cx))
                 .flatten()
@@ -229,6 +269,7 @@ impl RenderOnce for Markdown {
             text: &text,
             made: 0,
             nested: false,
+            fading,
         };
         let mut root = el(&STYLES, "md")
             .attr("data-thread-preview", "")
@@ -237,18 +278,72 @@ impl RenderOnce for Markdown {
             })
             .when(self.file.is_some(), |root| root.class(&STYLES, "file"))
             .when(props.streaming, |root| root.attr("aria-busy", "true"))
-            .when_some(self.class, |root, (module, class)| {
-                root.class(module, class)
-            })
             .refine(&self.style);
+        if let Some((module, class)) = self.class {
+            root = root.class(module, class);
+        }
         match &self.marks {
-            None => {
-                for block in &blocks[from..to] {
+            None if !is_long(to - from, props.streaming) => {
+                for (at, block) in blocks[from..to].iter().enumerate() {
+                    drawing.made = at << 16;
                     root = drawing.block(block).add_to(root);
                 }
                 root
             }
-            Some(marks) => drawing.marked(root, &blocks, from..to, marks),
+            None => {
+                let long = window.use_keyed_state(child("long"), cx, |_, _| {
+                    Rc::new(RefCell::new(Long::default()))
+                });
+                let long = long.read(cx).clone();
+                let shown = &blocks[from..to];
+                let (parts, unmeasured) = long.borrow_mut().parts(shown.len(), |at| {
+                    let bytes =
+                        (shown[at].position()).map_or(0, |it| it.end.offset - it.start.offset);
+                    (bytes / 95 + 1) as f32 * 13. * 1.6
+                });
+                if unmeasured {
+                    window.request_animation_frame();
+                }
+                for part in parts {
+                    root = match part {
+                        Part::Block(at) => {
+                            drawing.made = at << 16;
+                            drawing.block(&shown[at]).add_to(root)
+                        }
+                        Part::Held { gap, height, .. } => root.child(
+                            El::new()
+                                .style("margin-top", format!("{gap}px"))
+                                .style("height", format!("{height}px")),
+                        ),
+                    };
+                }
+                let handle = long.borrow().handle.clone();
+                root.on(div().id(child("long-text")).track_scroll(&handle))
+                    // Beside its blocks, out of the tree selectors read (`.md > :last-child`).
+                    .finish(move |host| {
+                        host.relative()
+                            .child(
+                                canvas(
+                                    move |bounds, window, _| {
+                                        let view = window.content_mask().bounds;
+                                        let from =
+                                            |edge: gpui_kit::Pixels| f32::from(edge - bounds.top());
+                                        let (top, bottom) = (from(view.top()), from(view.bottom()));
+                                        if long.borrow_mut().saw(top, bottom) {
+                                            window.request_animation_frame();
+                                        }
+                                    },
+                                    |_, _, _, _| {},
+                                )
+                                .absolute()
+                                .top_0()
+                                .left_0()
+                                .size_full(),
+                            )
+                            .into_any_element()
+                    })
+            }
+            Some(marks) => drawing.marked(root, blocks, from..to, marks),
         }
     }
 }

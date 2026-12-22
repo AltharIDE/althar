@@ -126,3 +126,38 @@ impl Pressable {
         (root, pointer)
     }
 }
+
+#[cfg(all(test, feature = "test-support"))]
+mod tests {
+    use gpui_kit::{
+        InteractiveElement as _, IntoElement as _, ParentElement as _,
+        StatefulInteractiveElement as _, Styled as _, div,
+    };
+
+    use crate::primitives::{
+        LinkButton,
+        harness::{Count, app, click, inside, open},
+    };
+
+    /// A press on a control that is off is nobody's: what holds it, a card pressed anywhere else, isn't pressed by it,
+    /// as a browser sends no click of a disabled button's to what is round it.
+    #[test]
+    fn a_press_on_a_control_that_is_off_does_not_reach_what_holds_it() {
+        let presses = Count::default();
+        let pressed = presses.clone();
+        let mut app = app();
+        let cx = open(&mut app, move |_, _| {
+            let pressed = pressed.clone();
+            div()
+                .id("card")
+                .size_full()
+                .on_click(move |_, _, _| pressed.bump())
+                .child(LinkButton::new("off", "Not now").disabled(true))
+                .into_any_element()
+        });
+        click(inside(10., 6.), cx);
+        assert_eq!(presses.get(), 0);
+        click(inside(10., 60.), cx);
+        assert_eq!(presses.get(), 1);
+    }
+}

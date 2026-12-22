@@ -2,6 +2,7 @@
 //! cards its thread draws, beside its board.
 
 pub mod asides;
+pub mod asides_model;
 pub mod asked;
 pub mod card;
 #[cfg(feature = "views")]
@@ -15,6 +16,8 @@ pub mod model;
 pub mod plan_card;
 pub mod room;
 pub mod rooms;
+#[cfg(feature = "views")]
+pub mod runs;
 pub mod runs_on;
 #[cfg(feature = "views")]
 pub mod screen;

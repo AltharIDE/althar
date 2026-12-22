@@ -145,6 +145,17 @@ pub fn coordinator_view(project_id: &str, version: i64) -> Read<CoordinatorSnaps
     )
 }
 
+/// A project's canvases, its artifacts' among them (`['canvases', projectId]`).
+pub fn canvases(project_id: &str) -> Read<Vec<althar_contract::CanvasSummary>> {
+    Read::call::<calls::ListCanvases>(
+        ReadKey::new("canvases").of(project_id.to_owned()),
+        althar_contract::ListCanvasesPayload {
+            project_id: project_id.to_owned(),
+            ..Default::default()
+        },
+    )
+}
+
 /// The owners a new repository on a code host may be put under (`['repository-owners', connectionId]`), kept five minutes.
 pub fn repository_owners(connection_id: &str) -> Read<Vec<RepositoryOwner>> {
     Read::call::<calls::ListRepositoryOwners>(
@@ -155,6 +166,11 @@ pub fn repository_owners(connection_id: &str) -> Read<Vec<RepositoryOwner>> {
         },
     )
     .stale_after(Some(5 * 60_000))
+}
+
+/// Every preset, as Settings lists them (`['presets']`).
+pub fn every_preset() -> Read<Vec<althar_contract::Preset>> {
+    Read::call::<calls::ListPresets>(ReadKey::new("presets"), Default::default())
 }
 
 /// The presets a plan can start from, a project's own with them (`['presets', projectId]`).
@@ -233,6 +249,28 @@ pub fn project_tracker(project_id: &str) -> Read<Option<althar_contract::Project
         ReadKey::new("projectTracker").of(project_id.to_owned()),
         althar_contract::GetProjectTrackerPayload {
             project_id: project_id.to_owned(),
+            ..Default::default()
+        },
+    )
+}
+
+/// A project's automations (`['automations', projectId]`).
+pub fn automations(project_id: &str) -> Read<althar_contract::AutomationsSnapshot> {
+    Read::call::<calls::GetAutomations>(
+        ReadKey::new("automations").of(project_id.to_owned()),
+        althar_contract::GetAutomationsPayload {
+            project_id: project_id.to_owned(),
+            ..Default::default()
+        },
+    )
+}
+
+/// One automation, as its own page has it (`['automation', automationId]`).
+pub fn automation(automation_id: &str) -> Read<althar_contract::AutomationSnapshot> {
+    Read::call::<calls::GetAutomation>(
+        ReadKey::new("automation").of(automation_id.to_owned()),
+        althar_contract::GetAutomationPayload {
+            automation_id: automation_id.to_owned(),
             ..Default::default()
         },
     )
@@ -441,3 +479,69 @@ pub fn document(thread_id: &str, path: &str, version: &str) -> Read<althar_contr
 
 /// How long what a thread's parts read is kept once nothing shows it.
 const FIVE_MINUTES: u64 = 5 * 60_000;
+
+/// How much of each plan is left (`['planUsage']`), as last read; the feed keeps it whole as it changes.
+pub fn plan_usage() -> Read<althar_contract::PlanUsage> {
+    Read::call::<calls::GetPlanUsage>(
+        ReadKey::new("planUsage"),
+        althar_contract::GetPlanUsagePayload::default(),
+    )
+}
+
+/// This computer, and where its person's chats on no project are kept (`['machine']`).
+pub fn machine() -> Read<althar_contract::Machine> {
+    Read::call::<calls::GetMachine>(ReadKey::new("machine"), NoPayload)
+}
+
+/// How many agents work at once on this computer, and how many may for now (`['places']`).
+pub fn places() -> Read<althar_contract::Places> {
+    Read::call::<calls::GetPlaces>(ReadKey::new("places"), NoPayload)
+}
+
+/// The workspace's workers (`['workers']`), each as it stands now.
+pub fn workers() -> Read<althar_contract::WorkspaceWorkers> {
+    Read::call::<calls::GetWorkers>(ReadKey::new("workers"), NoPayload)
+}
+
+/// Whether the workspace lets phones in, and where they reach it (`['phones', 'access']`): out of date as soon as it is
+/// read, since its listener opens and shuts beside the feed.
+pub fn phone_access() -> Read<althar_contract::PhoneAccess> {
+    Read::call::<calls::GetPhoneAccess>(ReadKey::new("phones").and("access"), NoPayload)
+        .stale_after(Some(0))
+}
+
+/// What the workspace has paired with a code, and isn't taken off (`['phones', 'devices']`): phones, and computers that
+/// connected the same way. Every page of them.
+pub fn phone_devices() -> Read<Vec<althar_contract::RegisteredClient>> {
+    Read::new(ReadKey::new("phones").and("devices"), |calls, lane| {
+        let calls = calls.clone();
+        Box::pin(async move {
+            let mut devices = Vec::new();
+            let mut after: Option<String> = None;
+            loop {
+                let page = calls
+                    .call_in::<calls::ListClientDevices>(
+                        althar_contract::ListClientDevicesPayload {
+                            after: after.clone(),
+                            ..Default::default()
+                        },
+                        lane,
+                    )
+                    .await?;
+                devices.extend(page.clients.into_iter().filter(|device| {
+                    device.role == althar_contract::RegisteredClientRole::Socket
+                        && device.revoked_at.is_none()
+                }));
+                match page.next {
+                    Some(next) => after = Some(next),
+                    None => return Ok(devices),
+                }
+            }
+        })
+    })
+}
+
+/// How hard the workspace's computer works (`['load']`), and its last two minutes.
+pub fn load() -> Read<althar_contract::Load> {
+    Read::call::<calls::GetLoad>(ReadKey::new("load"), NoPayload)
+}

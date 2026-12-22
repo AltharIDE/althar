@@ -227,8 +227,9 @@ impl IntoEl for WorkedFor {
                             .id(head_id)
                             .pointer(pointer)
                             .on(root)
-                            // `aria-busy` on a button isn't a state a screen reader gets from the web's; the row
-                            // of a turn at work says it where it is no button.
+                            // The web's says it on the button too, which no screen reader gets as a state of one: an
+                            // attribute here, and a state where the row is no button.
+                            .when(live, |row| row.attr("aria-busy", "true"))
                             .finish(|head| head.observe().into_any_element())
                     })
                     .into_any_element(),

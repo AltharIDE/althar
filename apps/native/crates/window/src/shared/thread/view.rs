@@ -12,10 +12,10 @@ use std::rc::Rc;
 use althar_client::reads::{Read, Watch};
 use althar_client::{Workspace, reads::keys};
 use althar_contract::{
-    ArrivalItemContentKind, ArrivalItemContentVerdict, CanvasItemContentAction, CheckLogShown,
-    ClientIdentity, DocumentText, FieldAnswer, NoticeItemContentSeverity, OutputText,
-    QuestionItemContent, QuestionItemContentState, SessionSummary, TaskCard,
-    ToolCallItemContentWeb, Unfurl, UnfurlChangeState,
+    ArrivalItemContentKind, ArrivalItemContentVerdict, BoardTask, CanvasItemContentAction,
+    CanvasSummary, CheckLogShown, ClientIdentity, DocumentText, FieldAnswer,
+    NoticeItemContentSeverity, OutputText, QuestionItemContent, QuestionItemContentState,
+    SessionSummary, TaskCard, ToolCallItemContentWeb, Unfurl, UnfurlChangeState,
 };
 use althar_kit::css::{El, Module, el};
 use althar_kit::dom::Rhythm;
@@ -23,6 +23,7 @@ use althar_kit::foundations::{
     AllowedBy as KitAllowedBy, HalftoneMark, HalftoneMarkProps, IconName,
 };
 use althar_kit::primitives::{LinkButton, Problem, ProblemWords, Provide};
+use althar_kit_outputs::{CommentExcerpt, ShownComment};
 use althar_kit_reads::markdown::Markdown;
 use althar_kit_reads::shell::{CanvasKind, CanvasRef};
 use althar_kit_thread::althar_line::{AltharLine, Tone};
@@ -70,6 +71,7 @@ use super::lines::fold_lines::{Line, LineMore, LinesBlock, Link, summary_of, wor
 use super::model::{ToolKind, ToolState};
 use super::parts::{MessagePart, NoticePart, Part, SetupStanding, ToolPart, setup_standing};
 use super::turn_time::{Spent, duration, line_of, spent_words};
+use crate::data::boards::task_of;
 use crate::model::Scope;
 use crate::shared::calls::answered_elsewhere;
 use crate::shared::calls::rule_words_of;
@@ -77,7 +79,9 @@ use crate::shared::calls::server_brand;
 use crate::shared::calls::{
     QuestionAnswer, QuestionPick as Pick, answers_of, parts_of, picked_of, question_text,
 };
+use crate::shared::cards::run_of::RunOpen;
 use crate::shared::code::view::SaidIn;
+use crate::shared::composer::kit::commented_lines;
 use crate::shared::items::files::file_attachments;
 use crate::shared::items::handed::{Handed, HandedFile, Ran, bytes_text, lines_of};
 use crate::shared::items::images::Previews;
@@ -126,6 +130,23 @@ pub enum ThreadAct {
     /// Opens a file of the task's in the person's editor.
     OpenFile(String),
     OpenUrl(String),
+    /// Opens what the task changed at one of the person's comments.
+    OpenComment {
+        id: String,
+        path: String,
+    },
+    /// Opens what the task changed on a review's findings, by its report: its worst first, or with `index`, that one.
+    OpenFindings {
+        review: String,
+        index: Option<usize>,
+    },
+    /// Opens an artifact in its project's room, by its canvas, or by its chat's task while it has none.
+    OpenArtifact {
+        project_id: String,
+        artifact: String,
+    },
+    /// A run's address, and the run it is of: beside the conversation wherever links open.
+    OpenRun(String, RunOpen),
 }
 
 /// Who hears what is pressed.
@@ -150,6 +171,7 @@ struct Reading {
     scope: Scope,
     outputs: std::cell::RefCell<IndexMap<String, Rc<Watch<OutputText>>>>,
     documents: std::cell::RefCell<IndexMap<String, Rc<Watch<DocumentText>>>>,
+    canvases: std::cell::RefCell<IndexMap<String, Rc<Watch<Vec<CanvasSummary>>>>>,
 }
 
 /// How many of each are kept read.
@@ -162,6 +184,7 @@ impl PartReads {
             scope: scope.clone(),
             outputs: Default::default(),
             documents: Default::default(),
+            canvases: Default::default(),
         }))
     }
 
@@ -192,6 +215,24 @@ impl PartReads {
         })
     }
 
+    /// A project's canvases, as an artifact its thread started reads them.
+    pub(super) fn canvases(&self, project_id: &str) -> Rc<Watch<Vec<CanvasSummary>>> {
+        self.watch(&self.0.canvases, project_id.to_owned(), || {
+            keys::canvases(project_id)
+        })
+    }
+
+    /// A task as its project's board has it, where the store holds that.
+    pub(super) fn on_board(&self, task_id: &str) -> Option<BoardTask> {
+        let synced = self.0.workspace.synced();
+        let cards = synced
+            .store()
+            .screens()
+            .cards_by_id(&[task_id.to_owned()])
+            .read(&synced.snapshot());
+        cards.first()?.as_ref().and_then(task_of)
+    }
+
     fn document(&self, thread_id: &str, path: &str, version: &str) -> Rc<Watch<DocumentText>> {
         self.watch(&self.0.documents, format!("{path}\n{version}"), || {
             keys::document(thread_id, path, version)
@@ -201,6 +242,9 @@ impl PartReads {
 
 /// Draws a task's card, by its item's id.
 pub type DrawCard = Rc<dyn Fn(&str, &TaskCard, &mut Window, &mut App) -> Option<Held>>;
+
+/// Draws a small change's card.
+pub type DrawSmall = Rc<dyn Fn(&althar_contract::SmallChangeItemContent) -> Held>;
 
 /// What every block of a thread is drawn with.
 pub struct Draws {
@@ -215,6 +259,8 @@ pub struct Draws {
     pub signed: Option<SharedString>,
     /// Draws a task's card where the coordinator planned it: the coordinator's conversation alone has them.
     pub card: Option<DrawCard>,
+    /// Draws a small change's card, in its task's own thread.
+    pub small: Option<DrawSmall>,
     /// The cards its agent leaves for the person to press.
     pub cards: Cards,
     /// Its agent's last turn failed, and can be tried again now.
@@ -234,8 +280,14 @@ pub struct Draws {
     /// The person's own connection, where this window's workspace is on another computer.
     pub here: Option<ClientIdentity>,
     pub now: jiff::Timestamp,
+    /// Each artifact's newest item in the thread, which shows it; its earlier ones fold to a line.
+    pub newest_artifacts: super::artifact_view::Newest,
     /// What each document was last changed by, so it is read again after an edit.
     pub versions: Rc<dyn Fn(&str) -> String>,
+    /// Commits are on their way to a pull request.
+    pub pushing: bool,
+    /// The person's comments on lines open what the task changed there: it changed something.
+    pub opens_comments: bool,
     pub on: OnAct,
 }
 
@@ -357,7 +409,7 @@ fn logs_of(logs: &[CheckLogShown]) -> Vec<FailedLog> {
 }
 
 /// What happened, in the words between who and where: commented on, Checks passed on (`heardVerb`).
-fn heard_verb(arrival: &althar_contract::ArrivalItemContent) -> String {
+pub fn heard_verb(arrival: &althar_contract::ArrivalItemContent) -> String {
     let heard = &words().app.conversation.thread_blocks.heard;
     match arrival.kind {
         ArrivalItemContentKind::Comment => heard.comment.to_owned(),
@@ -445,7 +497,7 @@ fn from_kit(answer: &KitAnswer) -> QuestionAnswer {
 }
 
 /// The kinds of canvas the kit draws a line for (`artifactKind`).
-fn canvas_kind(kind: &str, entry: Option<&str>) -> CanvasKind {
+pub(super) fn canvas_kind(kind: &str, entry: Option<&str>) -> CanvasKind {
     match kind {
         "markdown" => CanvasKind::Markdown,
         "mermaid" => CanvasKind::Mermaid,
@@ -485,16 +537,7 @@ impl Draws {
             Some(voice) => Speaker::Voice {
                 voice: voice.clone(),
                 // Althar's mark.
-                mark: Some(
-                    HalftoneMark::from_props(
-                        "signed",
-                        HalftoneMarkProps {
-                            size: 15.,
-                            rise: false,
-                        },
-                    )
-                    .into_any_element(),
-                ),
+                mark: Some(althar_mark("signed")),
             },
             None => Speaker::Model(kit::model(&self.model_of(agent_id, model))),
         }
@@ -882,8 +925,7 @@ impl Draws {
                     note: canvas.note.clone().map(Into::into),
                 },
             ))],
-            // kit: thread/ArtifactPicture, with the canvases' own reads.
-            Part::Artifact { .. } => Vec::new(),
+            Part::Artifact { id, artifact } => vec![Held::any(self.artifact(id, artifact))],
         }
     }
 
@@ -1200,12 +1242,30 @@ impl Draws {
             );
         }
         if let Some(comments) = &block.comments {
-            // kit: outputs/CommentExcerpt, each with its code: until then, its place and its words.
             let said = comments.iter().fold(El::new(), |all, comment| {
-                all.child(El::new().text(format!(
-                    "{}:{} {}",
-                    comment.path, comment.start, comment.note
-                )))
+                let excerpt = CommentExcerpt::new(
+                    id_of("comment", &comment.id),
+                    ShownComment {
+                        id: comment.id.clone().into(),
+                        lines: commented_lines(
+                            comment.side,
+                            comment.start,
+                            comment.end,
+                            comment.under,
+                            &comment.code,
+                        ),
+                        path: comment.path.clone().into(),
+                        note: comment.note.clone().into(),
+                    },
+                );
+                all.element(if self.opens_comments {
+                    excerpt.on_open(self.act(ThreadAct::OpenComment {
+                        id: comment.id.clone(),
+                        path: comment.path.clone(),
+                    }))
+                } else {
+                    excerpt
+                })
             });
             you = you.comments(said.into_any_element());
         }
@@ -1710,7 +1770,15 @@ impl Draws {
                     .held([Held::El(self.waiting(waiting))]);
                 vec![Held::part(turn, window, cx)]
             }
-            // A review offered, or what other tools have: until its card stands, its question in Althar's words.
+            Block::Offer(super::blocks::OfferBlock {
+                id,
+                text,
+                offer: althar_contract::NoticeItemContentOffer::Review(offer),
+                ..
+            }) => cards_view::review_offer(id, text, offer, &self.cards, &self.names)
+                .into_iter()
+                .collect(),
+            // What other tools have: until its card stands, its question in Althar's words.
             Block::Offer(offer) => vec![self.notice_line(
                 &offer.id,
                 &offer.text,
@@ -1734,15 +1802,24 @@ impl Draws {
             Block::TaskAsk { id, ask } => {
                 vec![cards_view::task_ask(id, ask, &self.cards, &self.on)]
             }
+            Block::Review { id, review } => cards_view::reviewed_with(id, review, window, cx)
+                .into_iter()
+                .chain([cards_view::review(id, review, &self.cards)])
+                .collect(),
+            Block::SmallChange { card, .. } => self
+                .small
+                .as_ref()
+                .map(|draw| draw(card))
+                .into_iter()
+                .collect(),
+            Block::ModelMove { id, r#move } => {
+                vec![cards_view::model_move(id, r#move, &self.cards, &self.names)]
+            }
             Block::Setting { id, change } => vec![cards_view::setting(id, change, &self.cards)],
             // A step's report is a task's, and its thread draws it in its rounds.
-            // kit: coordinator/{AutomationCard,PresetOffer} and thread/{ReviewDraft,SmallChange,ModelMove} once ported
-            Block::Step(_)
-            | Block::Review { .. }
-            | Block::Automation { .. }
-            | Block::SmallChange { .. }
-            | Block::ModelMove { .. }
-            | Block::Artifact { .. } => Vec::new(),
+            // kit: coordinator/{AutomationCard,PresetOffer} once ported
+            Block::Step(_) | Block::Automation { .. } => Vec::new(),
+            Block::Artifact { id, artifact } => vec![Held::any(self.artifact(id, artifact))],
         }
     }
 
@@ -1768,7 +1845,15 @@ impl Draws {
         };
         let mut card = RunCard::new(id_of("run", id), props);
         if let Some(url) = &run.url {
-            card = card.on_open(self.act(ThreadAct::OpenUrl(url.clone())));
+            card = card.on_open(self.act(ThreadAct::OpenRun(
+                url.clone(),
+                RunOpen {
+                    id: run.launch_id.clone(),
+                    shown: run.shown.clone(),
+                    task_id: run.task_id.clone(),
+                    runnable_id: run.runnable_id.clone(),
+                },
+            )));
         }
         card = if run.ended.is_none() {
             card.on_stop(self.act(ThreadAct::StopRun(run.launch_id.clone())))
@@ -1815,7 +1900,7 @@ impl Draws {
                     _ => PushBlocked::Unknown,
                 }),
             at: Some(at.to_owned().into()),
-            pushing: false,
+            pushing: self.pushing,
         };
         Held::any(
             PushRequest::new(id_of("push", id), props)
@@ -1846,6 +1931,15 @@ pub fn ending_of(block: &Block) -> Ending {
         },
         _ => Ending::default(),
     }
+}
+
+/// Althar's mark, as what the coordinator says is signed with.
+pub fn althar_mark(id: &'static str) -> AnyElement {
+    let props = HalftoneMarkProps {
+        size: 15.,
+        rise: false,
+    };
+    HalftoneMark::from_props(id, props).into_any_element()
 }
 
 #[cfg(test)]

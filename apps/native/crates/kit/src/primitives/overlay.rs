@@ -13,11 +13,11 @@ use std::{
 };
 
 use gpui_kit::{
-    AnyElement, App, AvailableSpace, Bounds, DispatchPhase, Display, Element, ElementId, Entity,
-    FocusHandle, Global, GlobalElementId, Hitbox, HitboxBehavior, InspectorElementId, IntoElement,
-    KeyDownEvent, KeyUpEvent, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    Pixels, Point, Position, SharedString, Size, Style, Subscription, Task, Window, WindowId,
-    point, px, size,
+    AnyElement, App, AvailableSpace, Bounds, ContentMask, DispatchPhase, Display, Element,
+    ElementId, Entity, FocusHandle, Global, GlobalElementId, Hitbox, HitboxBehavior,
+    InspectorElementId, IntoElement, KeyDownEvent, KeyUpEvent, LayoutId, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Position, SharedString, Size,
+    Style, Subscription, Task, Window, WindowId, point, px, size,
 };
 
 use crate::primitives::handlers::{On, Then};
@@ -535,7 +535,11 @@ impl Element for Anchored {
                 if !self.inert {
                     window.insert_hitbox(placed.rect.bounds(), HitboxBehavior::BlockMouse);
                 }
-                window.with_element_offset(offset, |window| self.child.prepaint(window, cx))
+                // Nor does what is in it, shutting: masked away as it says where it is pressed, it is still painted whole.
+                let mask = self.inert.then(ContentMask::default);
+                window.with_content_mask(mask, |window| {
+                    window.with_element_offset(offset, |window| self.child.prepaint(window, cx))
+                })
             })
         });
         Some(placed)
@@ -607,6 +611,8 @@ pub struct Trigger {
     /// Named, it keeps whether the pointer is over it and holds it down across frames itself, unless told where.
     id: Option<ElementId>,
     kept: bool,
+    /// Followed from round its child: whether focus is anywhere in it.
+    around: Option<FocusHandle>,
     child: AnyElement,
     anchor: Rc<Cell<Option<Bounds<Pixels>>>>,
     hovered: Rc<Cell<bool>>,
@@ -624,6 +630,7 @@ impl Trigger {
         Trigger {
             id: None,
             kept: false,
+            around: None,
             child: child.into_any_element(),
             anchor,
             hovered: Rc::new(Cell::new(false)),
@@ -641,6 +648,12 @@ impl Trigger {
         self.hovered = hovered;
         self.pressed = pressed;
         self.kept = true;
+        self
+    }
+
+    /// The handle that says whether focus is anywhere in its child (`contains_focused`), whatever takes it there.
+    pub fn around(mut self, focus: &FocusHandle) -> Trigger {
+        self.around = Some(focus.clone());
         self
     }
 
@@ -739,6 +752,9 @@ impl Element for Trigger {
         self.anchor
             .set(Some(window.paint_scale().map_bounds(bounds)));
         let hitbox = window.insert_hitbox(bounds, HitboxBehavior::Normal);
+        if let Some(around) = &self.around {
+            window.set_focus_handle(around, cx);
+        }
         self.child.prepaint(window, cx);
         hitbox
     }

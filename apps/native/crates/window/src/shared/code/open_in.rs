@@ -13,6 +13,7 @@ use althar_words::words;
 use futures_lite::future::{BoxedLocal, FutureExt};
 
 use crate::model::Scope;
+use crate::shared::window::preferences::PreferencesModel;
 
 /// The system's file managers, by the names they are listed by: they show a file rather than open it.
 const FILE_MANAGERS: [&str; 3] = ["Finder", "File Explorer", "Files"];
@@ -60,6 +61,19 @@ pub trait WorkspaceEditors {
 pub trait EditorChoice {
     fn editor(&self) -> Option<String>;
     fn set_editor(&self, editor: &str);
+}
+
+/// The one the app's preferences keep.
+pub struct EditorKept(pub PreferencesModel);
+
+impl EditorChoice for EditorKept {
+    fn editor(&self) -> Option<String> {
+        self.0.now().editor
+    }
+
+    fn set_editor(&self, editor: &str) {
+        self.0.set("editor", editor);
+    }
 }
 
 /// Opens a place on another computer's workspace in an editor here, at a line: whether it opened.

@@ -574,6 +574,35 @@ fn own_text(kids: &[Kid]) -> SharedString {
     text.into()
 }
 
+/// What a pseudo-element says where it is words in a line of text, with nothing of its own that moves: set in the
+/// line, as a span is, not as a box of its own (`.from > * + *::before { content: '·' }`).
+fn words_of(css: &Css) -> Option<&SharedString> {
+    let still = css.extra.transitions.as_ref().is_none_or(Vec::is_empty)
+        && css.extra.animations.as_ref().is_none_or(Vec::is_empty);
+    let inline = css.display.is_none_or(|display| display == Display::Inline)
+        && css.position != Some(gpui_kit::Position::Absolute);
+    let words = css.extra.content.as_ref()?.as_ref()?;
+    (still && inline && !words.is_empty()).then_some(words)
+}
+
+/// A pseudo-element that is words ([`words_of`]), as pieces of the line of the element it is in.
+fn pseudo_span(css: &Css, own: Type, pieces: &mut Vec<Piece>) {
+    let Some(content) = words_of(css) else {
+        return;
+    };
+    let under = own.under(css);
+    let mut span = css.apply_text(css.apply_box(Span::new(), under.font), under.font);
+    if let Some(align) = css.vertical_align {
+        span = span.vertical_align(align.of(under.font, under.line.px(under.font)));
+    }
+    if let Some(white_space) = css.white_space {
+        span = span.white_space(white_space);
+    }
+    pieces.push(Piece::Open(Box::new(span)));
+    pieces.push(Piece::Text(under.words(content)));
+    pieces.push(Piece::Close);
+}
+
 /// Words alone in a block as `white-space: normal` or `nowrap` sets them: each run of white space one space, and none
 /// at either end.
 fn collapsed(text: &SharedString) -> SharedString {
@@ -1691,7 +1720,7 @@ impl Build {
             && css.position != Some(gpui_kit::Position::Absolute)
             && (hosted
                 || matches!(part.host, Host::Plain) && part.id.is_none() && part.followed.is_none())
-            && self.pseudos[at].iter().all(Option::is_none)
+            && (self.pseudos[at].iter().flatten()).all(|css| words_of(css).is_some())
             && (hosted || css.extra.transitions.as_ref().is_none_or(Vec::is_empty))
             && css.extra.animations.as_ref().is_none_or(Vec::is_empty)
             && part.kids.iter().all(|kid| match kid {
@@ -1819,6 +1848,10 @@ impl Build {
             });
         }
         pieces.push(Piece::Open(Box::new(span)));
+        let [before, after] = self.pseudos[at].clone();
+        if let Some(css) = before {
+            pseudo_span(&css, own, pieces);
+        }
         for kid in kids {
             match kid {
                 Kid::Text(text) => pieces.push(Piece::Text(own.words(&text))),
@@ -1858,6 +1891,9 @@ impl Build {
                     pieces.push(Piece::Atom(Atom::new(scoped.into_any_element())));
                 }
             }
+        }
+        if let Some(css) = after {
+            pseudo_span(&css, own, pieces);
         }
         pieces.push(Piece::Close);
     }
@@ -1990,6 +2026,7 @@ impl Build {
             }
             false => Default::default(),
         };
+        let words_alone = !kids.is_empty() && kids.iter().all(|kid| matches!(kid, Kid::Text(_)));
         let spans_from = self.spans.len();
         let flow = matches!(
             css.display,
@@ -2060,32 +2097,8 @@ impl Build {
             };
             let inline = css.display.is_none_or(Display::inline)
                 && css.position != Some(gpui_kit::Position::Absolute);
-            // Words in a line of text, with nothing of their own that moves: set in the line, as a span is, not as
-            // a box of their own (`.from > * + *::before { content: '·' }`).
-            let still = css.extra.transitions.as_ref().is_none_or(Vec::is_empty)
-                && css.extra.animations.as_ref().is_none_or(Vec::is_empty);
-            if let (true, false, true, Some(content)) = (
-                inline,
-                flow,
-                still,
-                css.extra
-                    .content
-                    .clone()
-                    .flatten()
-                    .filter(|text| !text.is_empty()),
-            ) {
-                let under = own.under(&css);
-                let mut span = css.apply_text(css.apply_box(Span::new(), under.font), under.font);
-                if let Some(align) = css.vertical_align {
-                    span = span.vertical_align(align.of(under.font, under.line.px(under.font)));
-                }
-                if let Some(white_space) = css.white_space {
-                    span = span.white_space(white_space);
-                }
-                run.push(Piece::Open(Box::new(span)));
-                run.push(Piece::Text(under.words(&content)));
-                run.push(Piece::Close);
-                return;
+            if !flow && words_of(&css).is_some() {
+                return pseudo_span(&css, own, run);
             }
             let (part, held_in) = Dress {
                 css: &css,
@@ -2233,6 +2246,30 @@ impl Build {
         }
         pseudo(after, eased_after, &mut run, &mut held);
         end_run(&mut run, &mut held);
+
+        // A button's words stand in the middle of it, however tall it is made, as a browser stands them.
+        let tall = [css.height, css.min_height]
+            .iter()
+            .any(|height| height.is_some_and(|height| height != Len::Auto));
+        let css = match !flow
+            && tall
+            && words_alone
+            && &*self.tree.node(self.parts[at].node).tag == "button"
+        {
+            true => {
+                let inside = div().children(held.drain(..)).into_any_element();
+                held.push(inside);
+                let mut centred = (*css).clone();
+                centred.display = Some(match css.display.is_none_or(Display::inline) {
+                    true => Display::InlineFlex,
+                    false => Display::Flex,
+                });
+                centred.flex_direction = Some(gpui_kit::FlexDirection::Column);
+                centred.justify_content = Some(super::Align::Center);
+                Rc::new(centred)
+            }
+            false => css,
+        };
 
         // `writing-mode: vertical-rl`: what it holds is laid out as it lays it out across the page, in a box of
         // its own, and turned ([`Turned`]); its lines as long as its height leaves them, where it has one in px.
@@ -2839,9 +2876,9 @@ fn follow_pointer(host: Stateful<Div>, followed: Entity<Followed>) -> Stateful<D
         .on_mouse_down(MouseButton::Left, move |_, window, cx| {
             press(true, window, cx)
         })
-        .on_mouse_up(MouseButton::Left, move |_, window, cx| {
-            release(false, window, cx)
-        })
+        // Heard on its way in: what it holds may keep the click it makes of the release to itself, and it is let go of
+        // all the same.
+        .capture_any_mouse_up(move |_, window, cx| release(false, window, cx))
         .on_mouse_up_out(MouseButton::Left, move |_, window, cx| {
             release_out(false, window, cx)
         })
@@ -3852,6 +3889,133 @@ mod tests {
         assert_eq!(steps[0].size.width, px(20.), "{steps:?}");
         assert_eq!(steps[1].left(), steps[0].right() + px(4.), "{steps:?}");
         assert_eq!(steps[0].size.height, px(3.), "{steps:?}");
+    }
+
+    /// What a host is called, it is called too, for what the engine keeps of it from frame to frame, unless it is
+    /// given a name of its own.
+    #[test]
+    fn an_element_goes_by_its_hosts_id() {
+        let host = || div().id("host");
+        assert_eq!(El::new().on(host()).id, Some("host".into()));
+        assert_eq!(El::new().id("own").on(host()).id, Some("own".into()));
+        assert_eq!(El::new().on(host()).id("own").id, Some("own".into()));
+    }
+
+    /// A row sized to what it holds, in a column that aligns to its start, is no wider than the column: its items
+    /// wrap onto another line (vendor patch 0033).
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn a_row_that_shrinks_to_fit_wraps_in_the_room_there_is() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            let item = || El::new().style("width", "40px").style("height", "10px");
+            El::new()
+                .style("display", "flex")
+                .style("flex-direction", "column")
+                .style("align-items", "flex-start")
+                .style("width", "100px")
+                .child(
+                    El::new()
+                        .id("row")
+                        .on(div().id("row").role(Role::Group))
+                        .observed()
+                        .style("display", "flex")
+                        .style("flex-wrap", "wrap")
+                        .child(item())
+                        .child(item())
+                        .child(item()),
+                )
+                .into_any_element()
+        });
+        let row = bounds_of(cx, Role::Group);
+        assert!(row.size.width <= px(100.), "{:?}", row.size);
+        assert_eq!(row.size.height, px(20.));
+    }
+
+    /// `padding-inline: min(14px, 12%)` of a container is the length where there is room for it, and the share of
+    /// the room it fills where there is not.
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn a_containers_padding_is_the_lesser_of_a_length_and_a_share() {
+        let inset = |width: &'static str| {
+            let mut app = app();
+            let cx = open(&mut app, move |_, _| {
+                El::new()
+                    .style("width", width)
+                    .child(
+                        El::new()
+                            .id("container")
+                            .on(div().id("container").role(Role::Group))
+                            .observed()
+                            .style("container-type", "inline-size")
+                            .style("padding-inline", "min(14px, 12%)")
+                            .child(seen("inside", Role::Image, "10px")),
+                    )
+                    .into_any_element()
+            });
+            // Its width is measured as it is drawn: what goes by it is there the frame after.
+            frame(cx);
+            frame(cx);
+            f32::from(bounds_of(cx, Role::Image).left() - bounds_of(cx, Role::Group).left())
+        };
+        assert_eq!(inset("300px"), 14.);
+        assert!((inset("50px") - 6.).abs() < 0.02, "{}", inset("50px"));
+    }
+
+    /// What is pressed is let go of though a control in it keeps the click to itself: RepositoryPick's row, with a
+    /// checkbox in it.
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn what_is_pressed_is_let_go_of_when_what_it_holds_takes_the_click() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            el(&BUTTON, "button default")
+                .on(div().id("row").role(Role::Group))
+                .observed()
+                .child(
+                    El::new()
+                        .on(div()
+                            .id("tick")
+                            .role(Role::CheckBox)
+                            .on_click(|_, _, cx| cx.stop_propagation()))
+                        .observed()
+                        .style("width", "20px")
+                        .style("height", "20px"),
+                )
+                .into_any_element()
+        });
+        let settle = Duration::from_millis(40) + tokens::PRESS * 2;
+        let rest = bounds_of(cx, Role::Group).size.width;
+        let at = bounds_of(cx, Role::CheckBox).center();
+        cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+        frame(cx);
+        after(settle, cx);
+        assert!(bounds_of(cx, Role::Group).size.width < rest);
+        cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+        frame(cx);
+        after(settle, cx);
+        assert_eq!(bounds_of(cx, Role::Group).size.width, rest);
+    }
+
+    /// A button made taller than its words has them in its middle.
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn a_tall_buttons_words_stand_in_its_middle() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            El::new()
+                .tag("button")
+                .style("height", "40px")
+                .style("padding", "0")
+                .style("line-height", "20px")
+                .text("All four")
+                .into_any_element()
+        });
+        cx.update(|window, _| window.keep_painted_text(true));
+        frame(cx);
+        let line = cx.update(|window, _| crate::observe::painted_text(window).remove(0));
+        let button = line.bounds.origin.y - crate::primitives::harness::inside(0., 0.).y;
+        assert_eq!(button, px(10.));
     }
 
     /// A `<button>` that is `display: block` with no width is as wide as what it holds, not as its container, as

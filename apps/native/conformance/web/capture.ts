@@ -19,7 +19,8 @@
  *
  * --plays runs each story's play from its script (plays.ts, crates/gallery/data/plays) instead of Storybook's own, its
  * actions made as a person makes them (`real`) or through user-event (`testing-library`); a story whose play has steps
- * the translator couldn't say is played by Storybook as ever. On the motion clock the script is run in the page through
+ * the translator couldn't say is played by Storybook as ever. Without it, a play that throws is played again from its
+ * script, `real`, and said to have stopped where that stops too (case.json, `play`). On the motion clock the script is run in the page through
  * user-event either way, from the story's first frame, as the play is: a person's input can't be stepped by it.
  *
  * It serves a static build of the Storybook (--static; by default out/storybook here, built when it's missing or
@@ -56,7 +57,9 @@ import {
   focusShown,
   loaded,
   markForDevTools,
+  keepLateModules,
   movedSoFar,
+  playThrew,
   readTexts,
   renderPhase,
   settle,
@@ -565,9 +568,14 @@ type MotionResult = 'moving' | 'still' | 'failed'
  * frame through its play to where it settles, and what moved written as motion.json. Its nodes are read as the still
  * capture reads them, so an index names the same node in case.json; where the two trees differ, the file says so.
  */
-const captureMotion = async (tab: Tab, wanted: Wanted, folder: string, stillNodes: readonly CaseNode[]): Promise<MotionResult> => {
+const captureMotion = async (
+  tab: Tab,
+  wanted: Wanted,
+  folder: string,
+  stillNodes: readonly CaseNode[],
+  script: ReturnType<typeof scriptOf>,
+): Promise<MotionResult> => {
   const { page, cdp } = tab
-  const script = options.plays ? scriptOf(wanted.story) : undefined
   await page.goto(script ? withoutPlay(urlOf(wanted)) : urlOf(wanted), { waitUntil: 'domcontentloaded', timeout: options.timeout })
   if (script) {
     // The script is the play: once the story is drawn (the clock holds at its first frame until the script starts).
@@ -576,7 +584,12 @@ const captureMotion = async (tab: Tab, wanted: Wanted, folder: string, stillNode
       if (performance.now() > until) throw new Error('the story was never drawn on the motion clock')
       await sleep(20)
     }
-    await runScript(page, wanted.story, script, 'testing-library')
+    // One that stops on the clock has moved what it moved until then. What the script waits for after its last step is
+    // on the clock too, which stops once it has every sample.
+    const run = runScript(page, wanted.story, script, 'testing-library').catch(() =>
+      page.evaluate(() => ((window as unknown as { __played: boolean }).__played = true)).catch(() => undefined),
+    )
+    await Promise.race([run, page.evaluate(motionFinished)])
   }
   const outcome = await page.evaluate(motionFinished)
   if (outcome.error) throw new Error(`the motion clock stopped: ${outcome.error}`)
@@ -622,11 +635,17 @@ const capture = async (page: Page, cdp: CDPSession, wanted: Wanted, motionTab: (
   const heard = (error: Error) => pageErrors.push(error.stack ?? error.message)
   page.on('pageerror', heard)
   try {
-    const script = options.plays ? scriptOf(wanted.story) : undefined
-    await page.goto(script ? withoutPlay(urlOf(wanted)) : urlOf(wanted), { waitUntil: 'domcontentloaded', timeout: options.timeout })
-    const phase = await page
-      .waitForFunction(renderPhase, wanted.story, { timeout: options.timeout, polling: 50 })
-      .then((handle) => handle.jsonValue())
+    let script = options.plays ? scriptOf(wanted.story) : undefined
+    const draw = async () => {
+      await page.goto(script ? withoutPlay(urlOf(wanted)) : urlOf(wanted), { waitUntil: 'domcontentloaded', timeout: options.timeout })
+      return page.waitForFunction(renderPhase, wanted.story, { timeout: options.timeout, polling: 50 }).then((handle) => handle.jsonValue())
+    }
+    let phase = await draw()
+    // A play that threw stopped short, and what it left isn't what it shows: user-event refuses what a pointer does
+    // well enough (a menu that takes a press once its row is hovered, a file dropped). Its script plays it as a person
+    // does.
+    const threw = script || phase !== 'finished' ? null : await page.evaluate(playThrew)
+    if (threw && (script = scriptOf(wanted.story))) phase = await draw()
     if (phase !== 'finished') {
       const shown = await page.evaluate(shownError)
       const why = shown.missing ? 'Storybook has no such story' : shown.text || `the render ended ${phase}`
@@ -634,7 +653,12 @@ const capture = async (page: Page, cdp: CDPSession, wanted: Wanted, motionTab: (
       return { kind: 'error' }
     }
     // How the play went, where its script ran: one that fails throws, and the case is an error (below).
-    const played = script && options.plays ? await runScript(page, wanted.story, script, options.plays) : undefined
+    const ran = script ? await runScript(page, wanted.story, script, options.plays ?? 'real') : undefined
+    if (options.plays && ran?.failed) throw new Error(ran.failed.why)
+    // Its script stopped too, or it has none: the page can't do what the play asks of it, so native is held to go no
+    // further (compare.ts).
+    const played = ran ?? (threw ? { unread: 0, calls: 0, synthetic: 0, failed: { step: -1, why: threw } } : undefined)
+    const toStop = script && ran?.failed ? script.slice(0, ran.failed.step) : script
     if (wanted.variants.includes('inactive')) await page.evaluate(blurWindow)
     await page.evaluate(loaded, 5000)
     const { settled, infinite, looping } = await page.evaluate(settle, { rounds: 8, scriptWait: 1000 })
@@ -674,7 +698,8 @@ const capture = async (page: Page, cdp: CDPSession, wanted: Wanted, motionTab: (
     let motion: MotionResult | undefined
     if (moved) {
       const began = performance.now()
-      motion = await captureMotion(await motionTab(), wanted, folder, caseNodes).catch((error: unknown) => {
+      await page.evaluate(keepLateModules)
+      motion = await captureMotion(await motionTab(), wanted, folder, caseNodes, toStop).catch((error: unknown) => {
         const why = error instanceof Error ? (error.stack ?? error.message) : String(error)
         writeFileSync(join(folder, 'motion-error.txt'), `${why}\n`)
         return 'failed' as const
@@ -731,7 +756,7 @@ const open = async (context: BrowserContext, variants: readonly string[], clock 
   const page = await context.newPage()
   if (clock) await page.addInitScript(virtualClock, motionPlan)
   else await page.addInitScript(watchFrames)
-  if (options.plays) await page.addInitScript(holdFocusForScript)
+  await page.addInitScript(holdFocusForScript)
   const cdp = await context.newCDPSession(page)
   if (clock) {
     await cdp.send('Animation.enable')
