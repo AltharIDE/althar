@@ -11,6 +11,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::RecvTimeoutError;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -267,9 +268,25 @@ impl Services {
             app: app.clone(),
             preferences: preferences.clone(),
             names: {
-                let (ask, preferences) = (ask.clone(), preferences.clone());
+                let (runtime, asks) = (runtime.clone(), asks.clone());
+                let preferences = preferences.clone();
                 Arc::new(move || {
-                    let said = ask(&|request_id| ToRuntime::Names { request_id }, WAIT_NAMES);
+                    // The runtime holds the store while it runs, and one that can't say yet adds no name; the store
+                    // itself is read only where none runs.
+                    let said = match runtime.get() {
+                        None => None,
+                        Some(runtime) => {
+                            let asked = asks.ask(
+                                |request_id| ToRuntime::Names { request_id },
+                                |message| runtime.post(message),
+                            );
+                            match asked.recv_timeout(WAIT_NAMES) {
+                                Err(RecvTimeoutError::Timeout) => return None,
+                                Err(RecvTimeoutError::Disconnected) => None,
+                                Ok(said) => value_of(&said),
+                            }
+                        }
+                    };
                     said.and_then(|said| facts_in(&said))
                         .or_else(|| store_facts(&preferences.profile()))
                         .map(|facts| facts.names())
