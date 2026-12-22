@@ -2063,6 +2063,17 @@ impl Build {
             })
         };
         let mut now = at(progress);
+        // `scale` scales what is under it, the element's own `transform` too: one it moves is that much less far.
+        if frames.iter().any(|(_, css)| css.scale.is_some())
+            && !declared.moved.contains(&true)
+            && css.extra.translate.is_none()
+            && look.scale != 0.
+        {
+            let share = now.scale / look.scale;
+            for way in [&mut now.dx, &mut now.dy, &mut now.sx, &mut now.sy] {
+                *way *= share;
+            }
+        }
         // Moved by shares of its size alone, which is what the capture reads a loop's own move by.
         if looping
             && looks.iter().any(|(_, look)| look.sx != 0. || look.sy != 0.)

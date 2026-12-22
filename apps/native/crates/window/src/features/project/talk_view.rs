@@ -15,6 +15,7 @@ use althar_contract::{
 use althar_kit::css::{Module, el};
 use althar_kit::foundations::{Icon, IconName};
 use althar_kit::primitives::{IconButton, IconButtonSize, LinkButton, Problem};
+use althar_kit::text::Selection;
 use althar_kit_composer::behind::{Behind, BehindProps};
 use althar_kit_composer::composer::{Composer, ComposerHandlers, ComposerProps};
 use althar_kit_composer::context_ring::{ContextRing, ContextRingProps};
@@ -74,6 +75,7 @@ use crate::shared::composer::help_me_fix::{Fix, HelpMeFix};
 use crate::shared::composer::kit;
 use crate::shared::composer::plan_it::{AskSession, PlansAsked, plan_it};
 use crate::shared::conversation::composer::Sending;
+use crate::shared::conversation::quote_selected::quote_selected;
 use crate::shared::conversation::{Composing, Hears};
 use crate::shared::dictation::view::dictating;
 use crate::shared::dictation::{Destination, Voice, voice_of};
@@ -162,6 +164,8 @@ pub struct TalkScreen {
     thread: Option<Arc<Thread>>,
     shown: bool,
     blocks: Blocks,
+    /// The words selected in the coordinator's conversation.
+    selection: Entity<Selection>,
     made: Option<Rc<Made>>,
     made_of: Option<MadeOf>,
     heard: u64,
@@ -332,6 +336,7 @@ impl TalkScreen {
             thread: None,
             shown: false,
             blocks,
+            selection: cx.new(|_| Selection::new()),
             made: None,
             made_of: None,
             heard: 0,
@@ -1193,6 +1198,15 @@ impl Render for TalkScreen {
         let face = TaskFace::new("coordinator-face")
             .under(true)
             .blocks(&self.blocks, list)
+            .selecting({
+                let (model, asides) = (self.model.clone(), self.asides.clone());
+                quote_selected(
+                    &self.selection,
+                    self.composer.read(cx).voice.as_ref(),
+                    move |words| model.composer().quote(words),
+                )
+                .on_ask(move |words, _, _| asides.begin(Some(words.to_owned())))
+            })
             .composer(self.composer.clone());
         // Code or a file opened since takes a canvas's place, as a canvas opened takes theirs.
         if self.canvas.is_some() && self.opened.is_open() {
