@@ -208,7 +208,8 @@ pub fn run_program(program: &Path, args: &[String], options: RunOptions<'_>) -> 
             }
         })
     };
-    let mut stdout = String::new();
+    // Kept as bytes and read once whole: a letter of several bytes may come in two reads.
+    let mut stdout: Vec<u8> = Vec::new();
     let mut partial: Vec<u8> = Vec::new();
     if let Some(mut out) = child.stdout.take() {
         let mut buffer = [0u8; 8192];
@@ -218,7 +219,7 @@ pub fn run_program(program: &Path, args: &[String], options: RunOptions<'_>) -> 
             }
             let chunk = &buffer[..read];
             if stdout.len() < STDOUT_KEPT {
-                stdout.push_str(&String::from_utf8_lossy(chunk));
+                stdout.extend_from_slice(chunk);
             }
             partial.extend_from_slice(chunk);
             while let Some(end) = partial.iter().position(|byte| *byte == b'\n') {
@@ -245,7 +246,7 @@ pub fn run_program(program: &Path, args: &[String], options: RunOptions<'_>) -> 
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     Ran {
         code: status.and_then(|status| status.code()),
-        stdout,
+        stdout: String::from_utf8_lossy(&stdout).into_owned(),
         stderr,
         timed_out,
     }
@@ -319,6 +320,15 @@ mod tests {
         assert_eq!(ran.stdout, "one\ntwo\nlast");
         assert_eq!(ran.stderr, "oops\n");
         assert!(!ran.timed_out);
+    }
+
+    #[test]
+    fn a_letter_split_between_two_reads_is_whole() {
+        let ran = sh(
+            "printf 'caf\\303'; sleep 0.3; printf '\\251\\n'",
+            RunOptions::new(Cancel::new(), Duration::from_secs(10)),
+        );
+        assert_eq!(ran.stdout, "café\n");
     }
 
     #[test]
