@@ -5,6 +5,7 @@ pub mod agents;
 pub mod browser;
 pub mod catalog;
 pub mod choice;
+pub mod context_meter;
 pub mod model_names;
 pub mod named;
 pub mod usage;

@@ -90,8 +90,8 @@ test('a lead opens the page beside its task, reads it, types and clicks, and its
     expect(opened).toMatch(/page_open: Opened http:\/\/localhost:\d+\/.* \(“Refunds”\), beside the conversation, on screen\./)
     expect(opened).not.toContain('still loading')
     expect(await leadSaid(page, /textbox "Note"/)).toMatch(/textbox "Note" \[ref=e\d+\]/)
-    const button = await leadSaid(page, /button "Approve" \[ref/)
-    expect(button).toMatch(/button "Approve" \[ref=e\d+\]/)
+    const button = await leadSaid(page, /button "Approve"/)
+    expect(button).toMatch(/button "Approve" (\[focused\] )?\[ref=e\d+\]/)
     await leadSaid(page, /status: Approved: Refund approved/)
     expect(await inside.run<string>('document.getElementById("status").textContent')).toBe('Approved: Refund approved')
     expect(await inside.run<string>('document.getElementById("note").value')).toBe('Refund approved')
@@ -129,7 +129,7 @@ test('a lead opens the page beside its task, reads it, types and clicks, and its
 
     // A reference from an old snapshot that left the page says so in words.
     await inside.run('document.getElementById("approve").remove()')
-    const approve = /button "Approve" \[ref=(e\d+)\]/.exec(button)?.[1] ?? 'e1'
+    const approve = /\[ref=(e\d+)\]/.exec(button)?.[1] ?? 'e1'
     const stale = await inside.drive(owner, { op: 'click', target: { ref: approve }, button: 'left', double: false })
     expect(stale.error).toContain('isn’t on the page any more')
 
@@ -230,10 +230,11 @@ test('a lead opens the page beside its task, reads it, types and clicks, and its
 
     // Out of sight (the task's Outputs in front), the page is still there to read and press. Its picture too, where
     // the platform draws one: a view taken out of its window draws none on Linux, which every CI shard runs on.
+    // The page has the keys since the person typed in it: the window takes them back.
+    await page.blur()
     await page.keyboard.press('o')
     await expect(panel).toHaveCount(0)
-    const state = await inside.drive(owner, { op: 'state' })
-    expect(state.value?.text).toMatch(/not on screen|out of sight|waiting/i)
+    await expect.poll(async () => (await inside.drive(owner, { op: 'state' })).value?.text).toMatch(/not on screen|out of sight|waiting/i)
     const typed = await inside.drive(owner, {
       op: 'type',
       target: { selector: '#note' },

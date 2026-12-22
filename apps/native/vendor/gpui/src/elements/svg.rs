@@ -554,9 +554,8 @@ mod tests {
     use std::{cell::Cell, f32::consts::FRAC_PI_2, rc::Rc, time::Duration};
 
     use crate::{
-        Context, Easing, IntoElement, Render, SpriteAnimationId, Styled, TestAppContext,
-        TimedTransformation, Transformation, VisualTestContext, Window, div, prelude::*, px, red,
-        size, svg,
+        Context, Easing, IntoElement, Render, Styled, TestAppContext, TimedTransformation,
+        Transformation, VisualTestContext, Window, div, prelude::*, px, red, size, svg,
     };
 
     const SQUARE_SVG: &[u8] =
@@ -613,7 +612,7 @@ mod tests {
                     .scene
                     .monochrome_sprites
                     .iter()
-                    .find(|sprite| sprite.animation != SpriteAnimationId::NONE)
+                    .find(|sprite| sprite.animation.is_some())
                     .expect("the SVG should be painted as an animated sprite");
                 let center = sprite.bounds.center();
                 let [[a, b], [c, d]] = sprite.transformation.rotation_scale;
@@ -707,7 +706,10 @@ mod tests {
         cx.run_until_parked();
         cx.update(|window, _| {
             assert_eq!(
-                window.rendered_frame.scene.animation_frame_interval(gpui_scheduler::Instant::now()),
+                window
+                    .rendered_frame
+                    .scene
+                    .animation_frame_interval(gpui_scheduler::Instant::now()),
                 Some(Duration::from_millis(50))
             );
         });

@@ -82,6 +82,8 @@ trait MapIf: Sized {
 impl MapIf for El {}
 
 type WithId = Rc<dyn Fn(&SharedString, &mut Window, &mut App)>;
+/// What a project's waiting tasks wait for, by how many and which: 2 waiting: 4 of 4 agents busy.
+type QueuedWords = Rc<dyn Fn(usize, &[&str]) -> String>;
 
 /// What a row, and its menu, does.
 #[derive(Clone, Default)]
@@ -99,6 +101,7 @@ pub struct ProjectList {
     props: ProjectListProps,
     ways: RowWays,
     on_new_project: Option<ClickHandler>,
+    queued: Option<QueuedWords>,
     style: StyleRefinement,
 }
 
@@ -109,8 +112,15 @@ impl ProjectList {
             props,
             ways: RowWays::default(),
             on_new_project: None,
+            queued: None,
             style: StyleRefinement::default(),
         }
+    }
+
+    /// Says why a project's tasks wait their turn, in place of only how many do.
+    pub fn queued(mut self, words: impl Fn(usize, &[&str]) -> String + 'static) -> ProjectList {
+        self.queued = Some(Rc::new(words));
+        self
     }
 
     pub fn on_open_project(
@@ -165,7 +175,7 @@ impl Styled for ProjectList {
 }
 
 /// Only what is off, in a few words; nothing when all is well.
-fn off_of(tasks: &[ProjectListTask]) -> String {
+fn off_of(tasks: &[ProjectListTask], why: Option<&QueuedWords>) -> String {
     let text = &words().kit.home.project_list;
     let of = |status| {
         tasks
@@ -180,7 +190,10 @@ fn off_of(tasks: &[ProjectListTask]) -> String {
         .collect();
     [
         (of(TaskStatus::Paused) > 0).then(|| text.held(of(TaskStatus::Paused) as f64)),
-        (!queued.is_empty()).then(|| text.queued(queued.len() as f64, &queued)),
+        (!queued.is_empty()).then(|| match why {
+            Some(why) => why(queued.len(), &queued),
+            None => text.queued(queued.len() as f64, &queued),
+        }),
         (of(TaskStatus::Yours) > 0).then(|| text.waiting(of(TaskStatus::Yours) as f64)),
     ]
     .into_iter()
@@ -194,6 +207,7 @@ fn row(
     list: &ElementId,
     p: &ProjectListItem,
     ways: &RowWays,
+    queued: Option<&QueuedWords>,
     window: &mut Window,
     cx: &mut App,
 ) -> El {
@@ -208,7 +222,7 @@ fn row(
         || ways.on_project_settings.is_some()
         || ways.on_remove_project.is_some();
     let quiet = p.yours == 0 && p.tasks.is_empty();
-    let off = off_of(&p.tasks);
+    let off = off_of(&p.tasks, queued);
     let said = if !off.is_empty() {
         Some(off)
     } else if !p.tasks.is_empty() {
@@ -441,7 +455,7 @@ impl RenderOnce for ProjectList {
                 .children(
                     shown
                         .into_iter()
-                        .map(|p| row(&self.id, p, &self.ways, window, cx))
+                        .map(|p| row(&self.id, p, &self.ways, self.queued.as_ref(), window, cx))
                         .collect::<Vec<_>>(),
                 )
         };
@@ -515,11 +529,14 @@ mod tests {
     use althar_kit::foundations::{ProjectInk, vocabulary::TaskStatus};
     use gpui_kit::{IntoElement, Role, VisualTestContext};
 
-    use super::{ProjectList, ProjectListItem, ProjectListProps, ProjectListTask};
+    use super::{
+        ProjectList, ProjectListItem, ProjectListProps, ProjectListTask, QueuedWords, off_of,
+    };
     use crate::{
         ProjectRef,
         harness::{app, click, nodes, open},
     };
+    use althar_words::words;
 
     fn project(
         id: &str,
@@ -653,5 +670,25 @@ mod tests {
                 .into_any_element()
         });
         assert!(names(cx).iter().any(|name| name == "1 quiet project"));
+    }
+
+    /// The window says what waiting tasks wait for, by how many and which; without it, only how many wait.
+    #[test]
+    fn says_why_a_projects_tasks_wait_in_the_windows_words() {
+        let task = |id: &'static str, status| ProjectListTask {
+            id: id.into(),
+            status: Some(status),
+        };
+        let tasks = [
+            task("h207", TaskStatus::Running),
+            task("h209", TaskStatus::Queued),
+            task("h211", TaskStatus::Queued),
+        ];
+        let why: QueuedWords = Rc::new(|n, ids| format!("{n} waiting for {}", ids.join(" and ")));
+        assert_eq!(off_of(&tasks, Some(&why)), "2 waiting for h209 and h211");
+        assert_eq!(
+            off_of(&tasks, None),
+            words().kit.home.project_list.queued(2., &["h209", "h211"])
+        );
     }
 }

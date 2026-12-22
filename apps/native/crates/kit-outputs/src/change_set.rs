@@ -227,7 +227,7 @@ fn link(id: ElementId, url: String, name: Option<String>, classes: &'static str)
             .id(id)
             .role(Role::Link)
             .when_some(name, |host, name| host.aria_label(name))
-            .on_click(move |_, _, cx| cx.open_url(&url)))
+            .on_click(move |_, _, cx| althar_kit::links::open(&url, cx)))
         .observed()
 }
 

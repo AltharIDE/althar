@@ -9,11 +9,12 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
+use althar_client::live::Hearing;
 use althar_client::reads::{Again, Read, ReadKey, Watch};
 use althar_client::{Calls, Workspace};
 use althar_contract::{
-    AgentCommand, AgentCommands, Lane, ListAgentCommandsPayload, SessionSummary, Status,
-    StatusPayload, calls,
+    AgentCommand, AgentCommands, HeardLiveLaneEvent, Lane, ListAgentCommandsPayload,
+    SessionSummary, Status, StatusPayload, calls,
 };
 use althar_words::words;
 use regex::Regex;
@@ -81,6 +82,14 @@ pub fn said_in(words: &str, said_as: &BTreeMap<String, String>) -> String {
         .into_owned()
 }
 
+/// An agent on a thread said what it has again: read again, whichever session of the thread's says it.
+fn commands_said(workspace: &Workspace, thread_id: &str) {
+    let reads = workspace.reads();
+    for key in reads.keys("agentCommands", Some(Some(thread_id))) {
+        reads.invalidate(&key, Again::Shown, Lane::Immediate);
+    }
+}
+
 struct About {
     thread_id: Option<String>,
     agent_id: Option<String>,
@@ -96,11 +105,21 @@ pub struct Picks {
     workspace: Rc<Workspace>,
     scope: Scope,
     about: RefCell<Option<About>>,
+    _hearing: Hearing,
 }
 
 impl Picks {
     pub fn new(workspace: Rc<Workspace>, scope: &Scope) -> Picks {
+        let weak = Rc::downgrade(&workspace);
+        let hearing = workspace.live().listen(move |event| {
+            if let HeardLiveLaneEvent::Commands(said) = event
+                && let Some(workspace) = weak.upgrade()
+            {
+                commands_said(&workspace, &said.thread_id);
+            }
+        });
         Picks {
+            _hearing: hearing,
             workspace,
             scope: scope.clone(),
             about: RefCell::new(None),
@@ -178,15 +197,6 @@ impl Picks {
             commands,
             agents,
         });
-    }
-
-    /// Its agent said what it has again: read again, whichever session of the thread's says it (the renderer's `Commands`
-    /// event).
-    pub fn commands_said(&self, thread_id: &str) {
-        let reads = self.workspace.reads();
-        for key in reads.keys("agentCommands", Some(Some(thread_id))) {
-            reads.invalidate(&key, Again::Shown, Lane::Immediate);
-        }
     }
 
     fn known(&self) -> Option<(Rc<AgentCommands>, String)> {

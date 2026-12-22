@@ -3,6 +3,7 @@
 
 use std::cmp::Ordering;
 
+use althar_words::dates::{self, Day};
 use gpui_kit::SharedString;
 use serde::Deserialize;
 
@@ -53,31 +54,11 @@ pub fn named(text: &str) -> (Option<&str>, String) {
     }
 }
 
-const MONTHS: [&str; 12] = [
-    "January",
-    "February",
-    "March",
-    "April",
-    "May",
-    "June",
-    "July",
-    "August",
-    "September",
-    "October",
-    "November",
-    "December",
-];
-
-/// November 20, as the browser writes a day and a month in English; the ISO date itself where it isn't one.
+/// 20 November, in the locale dates are written in; the ISO date itself where it isn't one.
 pub fn dated(iso: &str) -> SharedString {
-    let said = || {
-        let mut parts = iso.split('-').map(|part| part.parse::<usize>().ok());
-        let (_, month, day) = (parts.next()??, parts.next()??, parts.next()??);
-        let month = MONTHS.get(month.checked_sub(1)?)?;
-        let whole = (1..=31).contains(&day) && parts.next().is_none();
-        whole.then(|| format!("{month} {day}"))
-    };
-    said().map_or_else(|| iso.to_owned().into(), SharedString::from)
+    iso.parse()
+        .map_or_else(|_| iso.to_owned(), |at| dates::day(at, Day::LongMonth))
+        .into()
 }
 
 /// Orders two versions, 0.9.0 before 0.10.0. Parts that aren't numbers count as 0.
@@ -146,6 +127,7 @@ mod tests {
 
     #[test]
     fn a_date_is_said_by_its_day_and_month() {
+        dates::write_in("en-US");
         assert_eq!(dated("2026-11-20"), "November 20");
         assert_eq!(dated("soon"), "soon");
         assert_eq!(dated("2026-13-01"), "2026-13-01");

@@ -31,6 +31,9 @@ impl AttentionHooks for Printed {
     fn open_thread(&self, workspace: &str, thread_id: &str) {
         println!("open thread {thread_id} on {workspace}");
     }
+    fn bring_forward(&self) {
+        println!("comes forward");
+    }
     fn workspace_name(&self, _workspace_id: &str) -> Option<String> {
         None
     }

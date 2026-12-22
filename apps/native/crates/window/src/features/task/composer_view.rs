@@ -14,7 +14,6 @@ use althar_kit::foundations::{Icon, IconName};
 use althar_kit::primitives::{LinkButton, Problem, Tooltip};
 use althar_kit_composer::behind::{Behind, BehindProps};
 use althar_kit_composer::composer::{Composer, ComposerHandlers, ComposerProps};
-use althar_kit_composer::context_ring::{ContextRing, ContextRingProps};
 use althar_kit_composer::goal::{Goal, GoalProps, GoalStatus, GoalView, SetBy};
 use althar_kit_composer::merging_pill::{
     MergingBack, MergingPill, MergingPillProps, MergingRow as KitMergingRow,
@@ -52,7 +51,9 @@ use crate::shared::items::model::with_queued;
 use crate::shared::merges::merging::MergingRow;
 use crate::shared::merges::pinned_merges::PinnedMerges;
 use crate::shared::models::browser::{Browse, ModelsBrowser};
-use crate::shared::models::view::{choice_picked, model_choice};
+use crate::shared::models::catalog::on_worker as offered_on;
+use crate::shared::models::context_meter::{Compacting, Used, context_meter};
+use crate::shared::models::view::{choice_picked, worker_choice};
 use crate::shared::models::{Choice, key_of, upcoming_on};
 use crate::shared::tasks::running::{pill_of, run_id_of};
 use crate::shared::thread::kit as thread_kit;
@@ -60,7 +61,7 @@ use crate::shared::words::clock;
 use crate::state::Saved;
 use crate::styles;
 use crate::views::live::scope;
-use crate::views::{Goes, host};
+use crate::views::{Goes, Going, host};
 
 static STYLES: Module = styles::module("renderer/features/task/Task.module.css");
 static LOCAL: Module = styles::module("renderer/shared/tasks/LocalPlace.module.css");
@@ -71,6 +72,9 @@ type OpenComment = Rc<dyn Fn(&GatheredComment, &mut App)>;
 
 /// Opens everyone on the task's team.
 type OpenTeam = Rc<dyn Fn(&mut App)>;
+
+/// Opens an address something of the task answers at.
+type OpenAnswer = Rc<dyn Fn(&str, &mut App)>;
 
 /// How long a goal may be, as the runtime keeps it (the contract's `GOAL_LENGTH`).
 const GOAL_LENGTH: f64 = 4000.0;
@@ -106,6 +110,8 @@ pub struct ComposerPane {
     /// its way into a branch, pinned there.
     pinned: PinnedMerges,
     hearing: Hearing,
+    /// Its agent's context, being compacted from the ring.
+    compacting: Rc<Compacting>,
     /// The command its lead left running whose output is shown.
     output: Option<BackgroundOutput>,
     /// Every model its lead can be on, over the window.
@@ -115,6 +121,8 @@ pub struct ComposerPane {
     team: Option<OpenTeam>,
     scope: Scope,
     settings: Watch<AppSettings>,
+    /// Opens where what its lead left running answers.
+    answers: Option<OpenAnswer>,
     /// Opens where a comment gathered in the composer is.
     open_comment: Option<OpenComment>,
     /// The person's message is sent: the thread follows it to its end.
@@ -168,7 +176,9 @@ impl ComposerPane {
                         .reads()
                         .watch(&keys::settings(), true, move || told.changed())
                 },
+                answers: None,
                 open_comment: None,
+                compacting: Rc::new(Compacting::new(&scope)),
                 pinned: PinnedMerges::new(&scope),
                 hearing: Hearing::default(),
                 output: None,
@@ -224,6 +234,11 @@ impl ComposerPane {
                 },
             )
             .into_any_element()
+    }
+
+    /// Opens where what its lead left running answers, as its screen opens a run's.
+    pub fn on_answer(&mut self, open: impl Fn(&str, &mut App) + 'static) {
+        self.answers = Some(Rc::new(open));
     }
 
     /// Opens where a comment gathered in the composer is, as its screen can.
@@ -615,13 +630,27 @@ impl ComposerPane {
             Rc::new(move || act(&model))
         };
         if let Some(error) = model.conversation().error() {
+            let dismiss = link(
+                "dismiss",
+                text.dismiss.to_owned(),
+                does(|model| model.conversation().dismiss_error()),
+            );
+            let goes = self.goes.clone();
+            let sign_in = model.host_signed_out().then(|| {
+                LinkButton::new("host-sign-in", words().app.conversation.way_out.sign_in).on_click(
+                    move |_, _, cx| {
+                        goes.tell(Going::OpenSettings(Some("code-hosts".to_owned())), cx);
+                    },
+                )
+            });
+            let mut ways = El::new();
+            if let Some(sign_in) = sign_in {
+                ways = ways.element(sign_in);
+            }
+            let ways = ways.element(dismiss);
             lines.push(
                 el(&STYLES, "failure")
-                    .element(Problem::new("task-error", error).action(link(
-                        "dismiss",
-                        text.dismiss.to_owned(),
-                        does(|model| model.conversation().dismiss_error()),
-                    )))
+                    .element(Problem::new("task-error", error).action(ways))
                     .into_any_element(),
             );
         }
@@ -747,6 +776,7 @@ impl ComposerPane {
             move |id: &str, _: &mut Window, _: &mut App| act(&model, id)
         };
         let (frees, shown, outputs) = (self.model.clone(), processes.clone(), me.clone());
+        let answers = self.answers.clone();
         let opens = me.clone();
         let mut behind = Behind::new(
             "task-behind",
@@ -790,8 +820,11 @@ impl ComposerPane {
             });
         })
         .on_open_url(move |id, _, cx| {
-            if let Some((_, url)) = urls.iter().find(|(row, _)| row == id) {
-                cx.open_url(url);
+            // It answers beside the conversation, as a run's address does.
+            if let Some((_, url)) = urls.iter().find(|(row, _)| row == id)
+                && let Some(answers) = &answers
+            {
+                answers(url, cx);
             }
         })
         .on_stop_listening(model(TaskModel::stop_listening))
@@ -1024,11 +1057,6 @@ impl Ways {
     }
 }
 
-/// Tokens as the context's ring says them, in thousands.
-fn thousands(tokens: f64) -> f64 {
-    (tokens / 1000.0).round()
-}
-
 impl Render for ComposerPane {
     fn render(&mut self, window: &mut Window, cx: &mut Context<ComposerPane>) -> impl IntoElement {
         let text = &words().app.task.view;
@@ -1176,29 +1204,19 @@ impl Render for ComposerPane {
         for pill in pills {
             composer = composer.above(pill);
         }
-        if let Some(session) = session
-            && let Some(context) = session
-                .context
-                .as_ref()
-                .filter(|context| context.size.get() > 0.0)
-        {
-            let compacts = model.clone();
-            let ring = ContextRing::new(
-                "task-context",
-                thousands(context.used.get()),
-                thousands(context.size.get()),
-            )
-            .props(ContextRingProps {
-                used: thousands(context.used.get()),
-                total: thousands(context.size.get()),
-                model: Some(thread_kit::model(&model.names().model(
-                    Some(&session.agent_id),
-                    session.model.as_deref(),
-                    session.account.as_deref(),
-                ))),
-                ..ContextRingProps::default()
-            })
-            .on_compact(move |_, _| compacts.conversation().compact());
+        let compacts = model.clone();
+        let ring = context_meter(
+            "task-context",
+            session,
+            &model.names(),
+            Used {
+                usage: head.usage.as_deref(),
+                heading: text.usage_heading,
+            },
+            &self.compacting,
+            move || compacts.conversation().compacts(),
+        );
+        if let Some(ring) = ring {
             composer = composer.meter(ring);
         }
         let mut over: Vec<AnyElement> = Vec::new();
@@ -1210,14 +1228,21 @@ impl Render for ComposerPane {
             let picks = model.clone();
             let known = known.as_ref().map_or(&[][..], |known| known.as_slice());
             let current = key_of(&choice.agent_id, choice.model.as_deref());
+            let on_worker = model.on_worker(&head);
             if self.browsing {
-                over.push(self.models_browser(known, &agents, &choice, &me));
+                // On a worker, only what it offers there.
+                let there = (on_worker.as_ref()).map(|worker| offered_on(known, &agents, worker));
+                let (known, agents) = there
+                    .as_ref()
+                    .map_or((known, &agents[..]), |(known, agents)| (known, agents));
+                over.push(self.models_browser(known, agents, &choice, &me));
             }
-            let mut picker = model_choice(
+            let mut picker = worker_choice(
                 "task-model",
                 text.lead,
                 known,
                 &agents,
+                on_worker.as_ref(),
                 &choice,
                 &self.saved,
                 Rc::new(move |choice, _, _| {
