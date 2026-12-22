@@ -116,7 +116,7 @@ fn counts_the_checks_a_merge_waits_on_as_the_host_counts_them() {
         1,
         "kestrel/web",
         json!({
-            "checks": checks(list.clone(), "pending"),
+            "checks": checks(list.clone(), "running"),
             "needs": [need(json!({ "required": ["build", "lint", "deploy"] }))],
         }),
     );
@@ -134,7 +134,7 @@ fn counts_the_checks_a_merge_waits_on_as_the_host_counts_them() {
     let runs = change(
         1,
         "kestrel/web",
-        json!({ "checks": checks(list, "pending"), "needs": [need(json!({}))] }),
+        json!({ "checks": checks(list, "running"), "needs": [need(json!({}))] }),
     );
     assert_eq!(waited_checks_of(&runs).checks.len(), 3);
     assert_eq!(

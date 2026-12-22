@@ -166,7 +166,7 @@ fn follows_drafting_through_brief_sizing_lead_review_and_ending_allowing_review_
 fn said(id: &str, at: &str) -> Value {
     json!({
         "id": id, "sequence": 1, "createdAt": at, "agentId": null, "kind": "user_message",
-        "content": { "text": "Add a retry", "state": "delivered" },
+        "content": { "text": "Add a retry", "links": [], "pictures": [], "files": [] },
     })
 }
 
