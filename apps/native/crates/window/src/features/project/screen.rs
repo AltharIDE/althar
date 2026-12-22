@@ -249,7 +249,7 @@ impl ProjectScreen {
             preferences: rooms.preferences,
             visit: 0,
             swapped: saved.get(SWAPPED).as_deref() == Some("true"),
-            width: BenchWidth::new(saved.clone(), TALK_BENCH, 1280., &scope),
+            width: BenchWidth::unmeasured(saved.clone(), TALK_BENCH, &scope),
             dismissed: None,
             shown: false,
             ready: false,
