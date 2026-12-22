@@ -349,10 +349,19 @@ export const launchNative = async (home: string, env: Record<string, string>, op
     const state = (read: (element: Element) => boolean | undefined) => async () =>
       String(await now((_, found) => ('element' in found ? (read(found.element) ?? false) : false)))
     const stands = () => standing(steps)
+    /** As Playwright has it, a part scrolled out of the window is visible still: it is laid out, to be scrolled to. */
+    const laidOut = async () => {
+      const now = await tree()
+      const [only, ...others] = resolve(now, steps)
+      if (only === undefined || others.length > 0 || visibleOf(only)) return stands()
+      const box = boundsOf(only)
+      const outside = box.y >= now.height || box.y + box.height <= 0
+      return outside && box.width > 0 && box.height > 0 ? 'visible' : stands()
+    }
     const counted = async () => String(resolve(await tree(), steps).length)
     const checks = (not: boolean): Expectations => ({
-      toBeVisible: is('visible', stands, not),
-      toBeHidden: is(/^(hidden|absent)$/, stands, not),
+      toBeVisible: is('visible', laidOut, not),
+      toBeHidden: is(/^(hidden|absent)$/, laidOut, not),
       toBeAttached: is(/^(visible|hidden)$/, stands, not),
       // Part of it shows inside its clip and the window's: what the tree says of a part that is visible.
       toBeInViewport: is('visible', stands, not),

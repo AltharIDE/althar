@@ -402,6 +402,7 @@ impl Web {
             | FromHelper::Request { page, .. }
             | FromHelper::Accessible { page, .. }
             | FromHelper::Refused { page, .. }
+            | FromHelper::Fetched { page, .. }
             | FromHelper::Caret { page, .. }
             | FromHelper::Choose { page, .. }
             | FromHelper::Asked { page, .. }

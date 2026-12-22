@@ -238,6 +238,34 @@ pub fn project_tracker(project_id: &str) -> Read<Option<althar_contract::Project
     )
 }
 
+/// Where a project's artifacts go in git (`['artifactsPlace', projectId]`).
+pub fn artifacts_place(project_id: &str) -> Read<althar_contract::ArtifactsPlace> {
+    Read::call::<calls::GetArtifactsPlace>(
+        ReadKey::new("artifactsPlace").of(project_id.to_owned()),
+        althar_contract::GetArtifactsPlacePayload {
+            project_id: project_id.to_owned(),
+            ..Default::default()
+        },
+    )
+}
+
+/// A repository's folders (`['repositoryFolders', projectId, repositoryId]`).
+pub fn repository_folders(
+    project_id: &str,
+    repository_id: &str,
+) -> Read<althar_contract::RepositoryFolders> {
+    Read::call::<calls::ListRepositoryFolders>(
+        ReadKey::new("repositoryFolders")
+            .of(project_id.to_owned())
+            .of(repository_id.to_owned()),
+        althar_contract::ListRepositoryFoldersPayload {
+            project_id: project_id.to_owned(),
+            repository_id: repository_id.to_owned(),
+            ..Default::default()
+        },
+    )
+}
+
 /// Every agent's models (`['models']`, read by `data/models.ts`'s own store in the renderer).
 pub fn models() -> Read<Vec<althar_contract::AgentModels>> {
     Read::call::<calls::GetModels>(ReadKey::new("models"), NoPayload)

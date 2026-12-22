@@ -16,8 +16,11 @@ althar-kit = { path = "../kit" }
 althar-kit-chrome = { path = "../kit-chrome" }
 # The island round a Mac's notch (island.rs) draws the kit's `Island`.
 althar-kit-home = { path = "../kit-home" }
+# The thread's Markdown asks the web helper for its diagrams (pages.rs), in the kit's colours.
+althar-kit-reads = { path = "../kit-reads" }
 althar-shell = { path = "../shell" }
 althar-store = { path = "../store" }
+althar-tokens = { path = "../tokens" }
 althar-window = { path = "../window" }
 althar-web = { path = "../web" }
 althar-web-view = { path = "../web-view" }
@@ -29,6 +32,8 @@ async-io = "=2.7.0"
 base64 = "=0.22.1"
 # What GPUI's loader of pictures by address answers with (pictures.rs).
 anyhow.workspace = true
+# A comment's picture, named by its digest as the artifact store will name it.
+sha2 = "=0.11.3"
 futures-lite.workspace = true
 gpui-kit.workspace = true
 serde_json.workspace = true

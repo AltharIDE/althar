@@ -537,6 +537,8 @@ mod tests {
         assert_eq!(with_role(Role::Group, cx).len(), 1);
         assert_eq!(with_role(Role::Group, cx)[0].node.label(), Some(TO));
         click(named("Show all of what you said", cx).bounds.center(), cx);
+        // The button pressed is gone, so focus moves once the card is drawn, which draws it again: the frame after.
+        frame(cx);
         let card = with_role(Role::Region, cx);
         assert_eq!(card.len(), 1);
         assert_eq!(card[0].node.label(), Some(TO));

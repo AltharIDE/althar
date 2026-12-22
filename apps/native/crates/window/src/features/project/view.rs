@@ -61,6 +61,8 @@ pub struct ProjectShown<'a> {
     pub docked: Option<AnyElement>,
     /// [`board`](crate::features::board::view::board), drawn by the screen; this places it.
     pub board: AnyElement,
+    /// A view that stands in place of the panes (settings), drawn by the screen; this places it.
+    pub instead: Option<AnyElement>,
 }
 
 /// What a press on the project screen asks of its screen.
@@ -262,5 +264,8 @@ pub fn project(shown: ProjectShown<'_>, on: On) -> AnyElement {
     if let Some(error) = shown.error {
         window = window.element(failure(error, &on));
     }
-    window.child(rooms).into_any_element()
+    match shown.instead {
+        Some(instead) => window.element(instead).into_any_element(),
+        None => window.child(rooms).into_any_element(),
+    }
 }

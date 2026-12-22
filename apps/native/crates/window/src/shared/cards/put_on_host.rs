@@ -8,7 +8,7 @@
 use std::rc::Rc;
 
 use althar_client::reads::{Again, Watch, keys};
-use althar_client::{ReadKey, Workspace, command_id, refusal_of};
+use althar_client::{Workspace, command_id, refusal_of};
 use althar_contract::{
     ConnectionList, ConnectionSummaryState, HeardConnectionSummary, Lane, Product,
     PublishRepositoryPayload, PublishRepositoryPayloadAt, PublishRepositoryPayloadAtProjectId,
@@ -50,11 +50,6 @@ struct Form {
     hidden: bool,
     busy: bool,
     error: Option<PutError>,
-}
-
-/// The project's repositories as the renderer keys them (`keys.repositories(projectId)`), for the feed's rules.
-pub fn repositories_key(project_id: &str) -> ReadKey {
-    ReadKey::new("repositories").and(project_id)
 }
 
 /// A repository put on a host.
@@ -236,7 +231,7 @@ impl PutOnHost {
                     // Its host is known now: the task and the project read again, and the card opens its pull request
                     // there.
                     reads.invalidate(
-                        &repositories_key(&project_id),
+                        &keys::repositories(&project_id).key,
                         Again::Shown,
                         Lane::Immediate,
                     );

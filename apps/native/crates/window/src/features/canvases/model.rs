@@ -10,12 +10,14 @@ use std::rc::Rc;
 use althar_client::reads::{Again, Watch};
 use althar_client::{Press, Read, ReadKey, Workspace};
 use althar_contract::{
-    CanvasAnchor, CanvasAnchorWhole, CanvasDetail, CanvasKind, CanvasSummary, CanvasText,
-    CanvasVersionFacts, GetCanvasPayload, Lane, ReadCanvasTextPayload, SeeCanvasPayload, calls,
+    CanvasAnchor, CanvasAnchorElement, CanvasAnchorWhole, CanvasDetail, CanvasKind, CanvasSummary,
+    CanvasText, CanvasVersionFacts, GetCanvasPayload, Lane, ReadCanvasTextPayload,
+    SeeCanvasPayload, calls,
 };
 
 use crate::model::{Scope, State};
 use crate::shared::composer::comments::{CanvasSpot, CommentOn, GatheredComment, canvas_place};
+use crate::shared::composer::picked::Picked;
 use crate::shared::files::shown::{ArtifactKind, artifact_kind};
 
 /// A canvas open beside a conversation: which, at which version (none for the latest), and whether it follows the
@@ -411,6 +413,39 @@ impl CanvasModel {
             anchor: anchor.unwrap_or(CanvasAnchor::Whole(CanvasAnchorWhole::default())),
             picked: None,
         })
+    }
+
+    /// A comment on a part of a board, on the version it was pointed at on, whatever shows by the time it is written.
+    pub fn part_comment(
+        &self,
+        part: &BoardPart,
+        picked: &Picked,
+        on: &(u32, String),
+    ) -> Option<CommentOn> {
+        let summary = self.summary()?;
+        Some(CommentOn::Canvas(CanvasSpot {
+            canvas_id: summary.id,
+            name: summary.name,
+            title: on.1.clone(),
+            version: f64::from(on.0),
+            anchor: CanvasAnchor::Element(CanvasAnchorElement {
+                selector: picked.selector.clone(),
+                label: picked.label.clone(),
+                text: picked.text.clone(),
+                page: Some(part.page.clone()),
+                board: Some(part.board.clone()),
+                ..Default::default()
+            }),
+            picked: Some(picked.clone()),
+        }))
+    }
+
+    /// The title a version has.
+    pub fn title_of(&self, number: u32) -> Option<String> {
+        let detail = self.detail()?;
+        (detail.versions.iter())
+            .find(|version| number_of(version) == number)
+            .map(|version| version.title.clone())
     }
 
     /// A comment on all of the version shown, for the conversation's draft.
