@@ -258,6 +258,25 @@ struct DialogKept {
     layer: Option<Layer>,
     /// What had focus as it opened.
     opener: Option<WeakFocusHandle>,
+    /// Where focus goes when that is gone.
+    return_focus: Option<GivesFocusTo>,
+}
+
+/// Gives focus back as a dialog closes: to what had it as it opened, else to where the consumer says.
+fn give_back(
+    opener: Option<WeakFocusHandle>,
+    return_focus: Option<GivesFocusTo>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    match opener.and_then(|opener| opener.upgrade()) {
+        Some(opener) => opener.focus(window, cx),
+        None => {
+            if let Some(to) = return_focus.and_then(|to| to(window, cx)) {
+                to.focus(window, cx);
+            }
+        }
+    }
 }
 
 impl RenderOnce for Dialog {
@@ -265,7 +284,22 @@ impl RenderOnce for Dialog {
         let id = self.id.clone();
         let props = self.props;
         let open = self.open;
-        let kept = window.use_keyed_state((id.clone(), "dialog"), cx, |_, _| DialogKept::default());
+        let kept = window.use_keyed_state((id.clone(), "dialog"), cx, |window, cx| {
+            // Taken away while open, as a part drawn only while it is asked is, it gives focus back too, as Radix's does
+            // as it unmounts: unless what is drawn now has taken it.
+            let me = cx.entity();
+            window
+                .observe_release(&me, cx, |kept: &mut DialogKept, window, cx| {
+                    let taken = (window.focused(cx)).is_some_and(|focus| focus.is_rendered(window));
+                    if kept.layer.take().is_some() && !taken {
+                        let opener = kept.opener.take();
+                        give_back(opener, kept.return_focus.take(), window, cx);
+                    }
+                })
+                .detach();
+            DialogKept::default()
+        });
+        kept.update(cx, |kept, _| kept.return_focus = self.return_focus.clone());
         let content = focus_handle(&(id.clone(), "content").into(), window, cx);
 
         // Escape: what the consumer takes, then the step back, then closing; in a part that takes its own Escape
@@ -317,14 +351,7 @@ impl RenderOnce for Dialog {
                 });
                 let return_focus = self.return_focus.clone();
                 after_frame(window, cx, move |window, cx| {
-                    match opener.and_then(|opener| opener.upgrade()) {
-                        Some(opener) => opener.focus(window, cx),
-                        None => {
-                            if let Some(to) = return_focus.and_then(|to| to(window, cx)) {
-                                to.focus(window, cx);
-                            }
-                        }
-                    }
+                    give_back(opener, return_focus, window, cx);
                 });
             }
             (false, None) => {}
