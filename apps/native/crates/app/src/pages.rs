@@ -12,11 +12,13 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, OnceLock};
 
+use althar_kit_reads::markdown::{Diagrams as KitDiagrams, DrawnDiagram};
 use althar_shell::preferences::{LinksOpen, Preferences};
 use althar_shell::resources::or_built;
 use althar_shell::runtime::{Answer, Runtime, ToRuntime};
 use althar_shell::services::packaged;
 use althar_shell::windows::external::thread_link_address;
+use althar_tokens::Rgba;
 use althar_web::beside::Beside;
 use althar_web::canvases::boards::{GroundDownload, GroundPart, GroundPin, boards_at};
 use althar_web::canvases::drawn::{Download, Saves};
@@ -26,6 +28,7 @@ use althar_web::canvases::shown::Canvases;
 use althar_web::canvases::tokens::canvas_tokens;
 use althar_web::canvases::views::CanvasTarget;
 use althar_web::cookies::owner_of_str;
+use althar_web::diagrams::{Diagrams, Face};
 use althar_web::install::{CDN, Installer, State, this_pin, url_of};
 use althar_web::process::Launch;
 use althar_web::protocol::PageId;
@@ -40,8 +43,14 @@ use althar_window::features::browser::opener::Links;
 use althar_window::features::canvases::model::{BoardPart, Pin};
 use althar_window::shared::cards::run_of::RunOpen;
 use althar_window::shared::composer::picked::{Picked, Rect};
+use althar_window::shared::items::images::{PictureType, ReadImage};
 use althar_window::views::{TaskScreen, WindowView};
-use gpui_kit::{App, AppContext, AsyncApp, Entity, Global, PathPromptOptions, Task, WeakEntity};
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
+use gpui_kit::{
+    App, AppContext, AsyncApp, Entity, Global, PathPromptOptions, SharedString, Task, WeakEntity,
+};
+use sha2::{Digest as _, Sha256};
 
 use crate::control::PagesAsk;
 
@@ -67,6 +76,8 @@ struct Core {
     /// The agents' pages, where the in-page driver was found.
     beside: Option<Beside>,
     canvases: Canvases,
+    /// What draws a thread's mermaid diagrams, where its script was found.
+    diagrams: Option<Diagrams>,
     listening: Mutex<Vec<u16>>,
     /// Told as an agent's page opens or goes, for the window to show it.
     shown: Mutex<Option<async_channel::Sender<Shown>>>,
@@ -110,9 +121,13 @@ pub fn set_up(profile: &Path, cx: &mut App) {
             data.join("artifacts"),
             canvas_tokens(TOKENS, NIGHT),
         );
+        let diagrams = std::fs::read_to_string(or_built("overlay/diagram.js"))
+            .ok()
+            .map(|script| Diagrams::new(web.clone(), script, diagram_faces()));
         Core {
             web,
             canvases,
+            diagrams,
             data,
             beside,
             listening: Mutex::new(Vec::new()),
@@ -122,6 +137,69 @@ pub fn set_up(profile: &Path, cx: &mut App) {
     cx.set_global(Pages {
         web: core.web.clone(),
     });
+    if core.diagrams.is_some() {
+        draw_diagrams(cx);
+    }
+}
+
+/// The faces a diagram's words are measured in, at the weights mermaid sets.
+fn diagram_faces() -> Vec<Face> {
+    [400, 500, 600, 700]
+        .into_iter()
+        .filter_map(|weight| Some((weight, althar_kit::fonts::file("Inter Variable", weight)?)))
+        .collect()
+}
+
+/// Has the web helper draw the diagrams a thread shows, off the window's thread.
+fn draw_diagrams(cx: &mut App) {
+    let css = |colour: Rgba| {
+        let [r, g, b, a] = colour.bytes();
+        if a == 255 {
+            format!("#{r:02x}{g:02x}{b:02x}")
+        } else {
+            format!("#{r:02x}{g:02x}{b:02x}{a:02x}")
+        }
+    };
+    KitDiagrams::set(
+        move |source, colours, cx| {
+            let colours = serde_json::json!({
+                "dark": colours.dark,
+                "paper": css(colours.paper),
+                "fill": css(colours.fill),
+                "edge": css(colours.edge),
+                "ink": css(colours.ink),
+                "ink2": css(colours.ink2),
+                "line": css(colours.line),
+                "fill2": css(colours.fill2),
+                "fill3": css(colours.fill3),
+            });
+            let (tell, told) = async_channel::bounded(1);
+            // A thread of its own: it waits on a page, and on CEF the first time.
+            let _ = std::thread::Builder::new()
+                .name("diagram".into())
+                .spawn(move || {
+                    let _ = tell.send_blocking(draw_diagram(&source, &colours));
+                });
+            cx.background_executor().spawn(async move {
+                told.recv()
+                    .await
+                    .unwrap_or_else(|_| Err("The diagram's thread didn't start.".into()))
+            })
+        },
+        cx,
+    );
+}
+
+fn draw_diagram(source: &str, colours: &serde_json::Value) -> Result<DrawnDiagram, SharedString> {
+    let Some((core, diagrams)) = CORE
+        .get()
+        .and_then(|core| Some((core, core.diagrams.as_ref()?)))
+    else {
+        return Err("Nothing here draws diagrams.".into());
+    };
+    ensure_cef(core)?;
+    let drawn = diagrams.draw(source, colours)?;
+    serde_json::from_value(drawn).map_err(|why| why.to_string().into())
 }
 
 /// Has pages reach runs on workers through this computer's runtime.
@@ -589,40 +667,66 @@ async fn save_download(
 
 /// What a canvas's view says, as the window hears it; a board's download is the app's own ([`download_board`]).
 fn said_of(news: ground::News) -> Option<CanvasNews> {
+    Some(match news {
+        ground::News::Drawn => CanvasNews::Drawn,
+        ground::News::Pin(n) => CanvasNews::Pin(n),
+        ground::News::Key(key) => CanvasNews::Key(key),
+        ground::News::Pointed(pointed) => CanvasNews::Pointed(Box::new(pointed_of(*pointed))),
+        ground::News::State(_) | ground::News::Download(_) => return None,
+    })
+}
+
+/// A part of a board pointed at, as the window has it.
+fn pointed_of(pointed: ground::Pointed) -> CanvasPointed {
     let rect = |at: althar_web::picked::BoxRect| Rect {
         x: at.x,
         y: at.y,
         width: at.width,
         height: at.height,
     };
-    Some(match news {
-        ground::News::Drawn => CanvasNews::Drawn,
-        ground::News::Pin(n) => CanvasNews::Pin(n),
-        ground::News::Key(key) => CanvasNews::Key(key),
-        ground::News::Pointed(pointed) => {
-            let picked = pointed.picked;
-            CanvasNews::Pointed(Box::new(CanvasPointed {
-                part: BoardPart {
-                    page: pointed.page,
-                    board: pointed.board,
-                    selector: picked.selector.clone(),
-                },
-                at: rect(pointed.at),
-                crop: pointed.crop,
-                picked: Picked {
-                    selector: picked.selector,
-                    label: picked.label,
-                    text: picked.text,
-                    rect: rect(picked.rect),
-                    font: picked.font,
-                    colour: picked.colour,
-                    background: picked.background,
-                    page: (picked.page.width, picked.page.height),
-                },
-            }))
-        }
-        ground::News::State(_) | ground::News::Download(_) => return None,
-    })
+    let picked = pointed.picked;
+    CanvasPointed {
+        part: BoardPart {
+            page: pointed.page,
+            board: pointed.board,
+            selector: picked.selector.clone(),
+        },
+        at: rect(pointed.at),
+        crop: pointed.crop.as_deref().map(crop_of),
+        picked: Picked {
+            selector: picked.selector,
+            label: picked.label,
+            text: picked.text,
+            rect: rect(picked.rect),
+            font: picked.font,
+            colour: picked.colour,
+            background: picked.background,
+            page: (picked.page.width, picked.page.height),
+        },
+    }
+}
+
+/// A picture of what a comment is on, a PNG, as an image waiting to be sent.
+fn crop_of(png: &[u8]) -> ReadImage {
+    let data = STANDARD.encode(png);
+    // Its size is in its head, after the signature and the chunk's length and name.
+    let side = |at: usize| {
+        let bytes: Option<[u8; 4]> = png.get(at..at + 4).and_then(|side| side.try_into().ok());
+        bytes.map(|side| f64::from(u32::from_be_bytes(side)))
+    };
+    ReadImage {
+        name: "comment.png".into(),
+        media_type: PictureType::Png,
+        digest: Sha256::digest(png)
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect(),
+        bytes: png.len(),
+        width: side(16),
+        height: side(20),
+        src: format!("data:image/png;base64,{data}"),
+        data,
+    }
 }
 
 /// What the window does to a canvas drawn here.
@@ -651,15 +755,21 @@ impl CanvasHand for Hand {
         );
     }
 
-    fn find(&self, part: &BoardPart, cx: &mut App) {
-        if let Some(ground) = self.0.read(cx).ground() {
-            let part = GroundPart {
-                page: part.page.clone(),
-                board: part.board.clone(),
-                selector: part.selector.clone(),
-            };
-            ground.find(part, |_| ());
-        }
+    fn find(&self, part: &BoardPart, cx: &mut App) -> Task<Option<Box<CanvasPointed>>> {
+        let Some(ground) = self.0.read(cx).ground() else {
+            return Task::ready(None);
+        };
+        let part = GroundPart {
+            page: part.page.clone(),
+            board: part.board.clone(),
+            selector: part.selector.clone(),
+        };
+        let (tell, told) = async_channel::bounded(1);
+        ground.find(part, move |found| {
+            let _ = tell.send_blocking(found.map(|found| Box::new(pointed_of(found))));
+        });
+        cx.background_executor()
+            .spawn(async move { told.recv().await.ok().flatten() })
     }
 
     fn clear(&self, cx: &mut App) {

@@ -18,9 +18,11 @@ use althar_window::data::boards::board_snapshot_of;
 use althar_window::features::project::plan_card::{PlanNow, Plans};
 use althar_window::features::project::room::{ProjectRoom, RunRef};
 use althar_window::features::project::runs_on::{ANY, HOME};
-use althar_window::shared::conversation::{Conversation, ConversationOf};
+use althar_window::features::project::talk::TalkModel;
+use althar_window::shared::conversation::{Composing, Conversation, ConversationOf};
 use althar_window::shared::models::Choice;
 use althar_window::shared::models::model_names::ModelNames;
+use althar_window::state::Saved;
 use futures_lite::future::BoxedLocal;
 use serde_json::{Value, json};
 use support::{Opened, opened};
@@ -578,4 +580,54 @@ fn a_task_let_go_of_is_gone_from_the_press_and_back_where_it_did_not_go() {
     assert_eq!(names(&plans), ["Seal"]);
     idle(&view.opened);
     assert_eq!(names(&plans), ["Pairing", "Seal"]);
+}
+
+/// The coordinator's conversation, as its screen has it, with `head` read.
+fn talk(view: &View) -> (TalkModel, Composing) {
+    let composing = Composing::of(&Saved::in_memory(), &view.opened.scope);
+    let talk = TalkModel::new(
+        view.opened.workspace.clone(),
+        &view.project,
+        "thc",
+        view.conversation.clone(),
+        &composing,
+        &view.opened.scope,
+    );
+    view.head_is(head(Vec::new(), 1));
+    (talk, composing)
+}
+
+#[test]
+fn words_said_from_elsewhere_start_the_agent_picked_and_wait_in_the_composer_where_they_didnt_go() {
+    let view = view();
+    let (talk, composing) = talk(&view);
+    // The one picked, not the one Althar would suggest.
+    talk.lead()
+        .choose(None, Choice::new("codex", Some("large"), None));
+    view.opened.runtime.run();
+    view.opened
+        .calls
+        .answer("StartSession", |_| Ok(json!("s1")));
+    view.opened.calls.accept("Send");
+    let taken = view.run(talk.say_for("Make it a task."));
+    assert_eq!(taken.get(), Some(true));
+    let started = view.sent("StartSession");
+    assert_eq!(
+        started.last().map(|start| start["agentId"].clone()),
+        Some(json!("codex"))
+    );
+    assert_eq!(view.sent("Send")[0]["body"], "Make it a task.");
+    assert_eq!(composing.drafts.text(talk.draft()), "");
+
+    composing
+        .drafts
+        .set_text(talk.draft(), |_| "Half written".into());
+    view.opened.calls.refuse("Send", not_found());
+    let taken = view.run(talk.say_for("And this."));
+    assert_eq!(taken.get(), Some(false));
+    assert!(view.conversation.error().is_some());
+    assert_eq!(
+        composing.drafts.text(talk.draft()),
+        "Half written\n\nAnd this."
+    );
 }
