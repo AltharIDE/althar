@@ -733,8 +733,10 @@ fn tree(window: AnyWindowHandle, cx: &mut AsyncApp) -> Result<Value, String> {
             window.render_frame(cx);
             let lines = observe::painted_text(window);
             let nodes = observe::nodes(window);
-            // What is under a modal dialog is hidden from assistive technology, as a page's is.
+            // What is under a modal dialog is hidden from assistive technology, as a page's is: but what holds a live
+            // region.
             let modal = observe::modal_layer(&nodes);
+            let live = observe::take_live();
             let viewport = window.viewport_size();
             // Read before the frame is forgotten, and a line's runs with it.
             let texts: Vec<Value> = (lines.iter().enumerate())
@@ -754,10 +756,10 @@ fn tree(window: AnyWindowHandle, cx: &mut AsyncApp) -> Result<Value, String> {
                 .map(|part| {
                     let node = nodes.iter().find(|node| node.path == part.path());
                     let mut said = element(part, node);
-                    if node
-                        .zip(modal)
-                        .is_some_and(|(node, modal)| node.layer < modal)
-                    {
+                    if node.zip(modal).is_some_and(|(node, modal)| {
+                        let paths = nodes.iter().map(|one| one.path.as_slice());
+                        node.layer < modal && !observe::holds_live(&node.path, &live, paths)
+                    }) {
                         said["under"] = true.into();
                     }
                     said

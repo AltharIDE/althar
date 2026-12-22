@@ -91,6 +91,42 @@ pub fn modal_layer<'a>(nodes: impl IntoIterator<Item = &'a recording::Node>) -> 
         .min()
 }
 
+#[cfg(feature = "test-support")]
+thread_local! {
+    static LIVE: std::cell::RefCell<Vec<gpui_kit::ElementId>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Says that the web has a live region beside the part `id` (a copy button's `<span aria-live>`), which has no node here:
+/// a modal dialog over the page leaves what holds one in the tree, as Radix's `hideOthers` does.
+pub fn live_beside(id: &gpui_kit::ElementId) {
+    #[cfg(feature = "test-support")]
+    if recording::records() {
+        LIVE.with(|live| live.borrow_mut().push(id.clone()));
+    }
+    #[cfg(not(feature = "test-support"))]
+    let _ = id;
+}
+
+/// The parts drawn since last asked that a live region stands beside ([`live_beside`]).
+#[cfg(feature = "test-support")]
+pub fn take_live() -> Vec<gpui_kit::ElementId> {
+    LIVE.with(std::cell::RefCell::take)
+}
+
+/// Whether what stands at `path` holds one of `live`, which is at a path of `paths` under it.
+#[cfg(feature = "test-support")]
+pub fn holds_live<'a>(
+    path: &[gpui_kit::ElementId],
+    live: &[gpui_kit::ElementId],
+    paths: impl IntoIterator<Item = &'a [gpui_kit::ElementId]>,
+) -> bool {
+    paths.into_iter().any(|one| {
+        one.len() > path.len()
+            && one.starts_with(path)
+            && one[path.len()..].iter().any(|id| live.contains(id))
+    })
+}
+
 /// Says what the part observed next is ([`Said`]).
 pub fn say(said: Said) {
     #[cfg(feature = "test-support")]
@@ -799,9 +835,15 @@ mod recording {
         RECORDS.set(on);
     }
 
+    /// Whether what is drawn now is recorded.
+    pub fn records() -> bool {
+        RECORDS.get()
+    }
+
     /// Forgets what the window drew before: call it before the frame to read.
     pub fn begin_frame(window: &Window) {
         LAYER.set((0, 0));
+        super::take_live();
         DOM_STACK.with(|stack| stack.borrow_mut().clear());
         ABOVE.with(|stack| stack.borrow_mut().clear());
         AMONG.with(|among| among.borrow_mut().clear());
@@ -1423,5 +1465,29 @@ mod recording {
         ) {
             self.inner.a11y_synthetic_children(&mut prepaint.0, builder);
         }
+    }
+}
+
+#[cfg(all(test, feature = "test-support"))]
+mod live_tests {
+    use gpui_kit::ElementId;
+
+    use super::holds_live;
+
+    #[test]
+    fn what_holds_a_live_region_is_told_from_what_stands_beside_it() {
+        let path = |ids: &[&'static str]| {
+            ids.iter()
+                .map(|id| ElementId::from(*id))
+                .collect::<Vec<_>>()
+        };
+        let (copy, board) = (path(&["talk", "turn", "copy"]), path(&["board", "card"]));
+        let paths = || [copy.as_slice(), board.as_slice()];
+        let live = path(&["copy"]);
+        assert!(holds_live(&path(&["talk"]), &live, paths()));
+        assert!(holds_live(&path(&["talk", "turn"]), &live, paths()));
+        assert!(!holds_live(&path(&["board"]), &live, paths()));
+        // The button itself is hidden, as what a page's live region stands beside is.
+        assert!(!holds_live(&copy, &live, paths()));
     }
 }
