@@ -23,13 +23,13 @@
  * script, `real`, and said to have stopped where that stops too (case.json, `play`). On the motion clock the script is run in the page through
  * user-event either way, from the story's first frame, as the play is: a person's input can't be stepped by it.
  *
- * It serves a static build of the Storybook (--static; by default out/storybook here, built when it's missing or
- * with --build) and opens each story in a page of its own, so nothing one story leaves behind reaches the next. A
+ * It serves a static build of the Storybook (--static, taken as it is; by default out/storybook here, built when it's
+ * missing, when what it is made of has changed since, or with --build) and opens each story in a page of its own, so nothing one story leaves behind reaches the next. A
  * story that throws or doesn't finish in time is an error case, written as error.txt, and the run goes on.
  */
 
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { delimiter, join, relative, resolve, sep } from 'node:path'
 
@@ -146,7 +146,24 @@ const options = (() => {
 
 /* ---- The Storybook, built and served ---------------------------------------------------------------------------- */
 
-if (options.build || !existsSync(join(options.staticDir, 'index.json'))) {
+/** What the Storybook is made of: the kit, and the packages it takes its words and documents from. */
+const madeOf = ['ui', 'words', 'documents', 'contracts', 'testing'].map((name) => join(repository, 'packages', name))
+/** The first file under a folder written since a moment, if one was. */
+const writtenSince = (folder: string, moment: number): string | undefined => {
+  for (const entry of readdirSync(folder, { withFileTypes: true })) {
+    if (entry.name === 'node_modules' || entry.name === 'tests') continue
+    const path = join(folder, entry.name)
+    const found = entry.isDirectory() ? writtenSince(path, moment) : entry.isFile() && statSync(path).mtimeMs > moment ? path : undefined
+    if (found) return found
+  }
+  return undefined
+}
+const built = join(options.staticDir, 'index.json')
+const own = options.staticDir === join(conformance, 'out/storybook')
+const changed = own && existsSync(built) ? madeOf.map((folder) => writtenSince(folder, statSync(built).mtimeMs)).find(Boolean) : undefined
+if (changed) process.stdout.write(`capture: ${relative(repository, changed)} has changed since the Storybook was built\n`)
+
+if (options.build || changed || !existsSync(built)) {
   process.stdout.write(`capture: building the kit's Storybook into ${relative(process.cwd(), options.staticDir) || '.'}\n`)
   const made = spawnSync('bunx', ['storybook', 'build', '--output-dir', options.staticDir, '--quiet'], { cwd: kit, stdio: 'inherit' })
   if (made.status !== 0) fail('the Storybook build failed')
