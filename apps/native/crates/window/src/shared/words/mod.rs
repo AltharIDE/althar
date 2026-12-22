@@ -9,6 +9,7 @@
 mod device;
 mod folders;
 mod inks;
+pub mod names;
 mod presets;
 mod products;
 mod time;
