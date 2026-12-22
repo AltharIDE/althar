@@ -16,6 +16,7 @@ use jiff::Timestamp;
 
 use super::model::ProjectModel;
 use super::rooms::{HomeRoom, Pane, Room, home_of, shown_of, toggled};
+use super::runs::{have_of, runs_of};
 use super::talk_view::{Said, TalkScreen};
 use super::view::{On, ProjectIntent, ProjectShown, project};
 use crate::features::automations::view::AutomationsScreen;
@@ -24,9 +25,12 @@ use crate::features::board::needs::{first_need_of, needs_of};
 use crate::features::board::screen::BoardScreen;
 use crate::features::project_settings::page::{AskCoordinator, ProjectSettingsScreen};
 use crate::features::runs::model::with_ask;
+use crate::features::runs::running_view::RunsView;
+use crate::model::Scope;
 use crate::navigation::Place;
 use crate::shared::code::bench::{BenchWidth, TALK_BENCH};
 use crate::shared::composer::open_coordinator::{Coordinators, Showing};
+use crate::shared::ticks::Ticks;
 use crate::state::Saved;
 use crate::views::live::{Live, scope};
 use crate::views::{Goes, taken};
@@ -45,6 +49,10 @@ pub struct Rooms {
 }
 
 pub struct ProjectScreen {
+    scope: Scope,
+    /// What it runs, once its coordinator's thread is known, which holds each run's card.
+    runs: Option<RunsView>,
+    ticks: Ticks,
     workspace: String,
     live: Entity<Live>,
     model: ProjectModel,
@@ -112,6 +120,9 @@ impl ProjectScreen {
             cx.observe(&rooms.automations, |_, _, cx| cx.notify()),
         ];
         ProjectScreen {
+            ticks: Ticks::new(&scope),
+            scope: scope.clone(),
+            runs: None,
             workspace: workspace.id.clone(),
             live,
             model,
@@ -167,7 +178,23 @@ impl ProjectScreen {
             // Its conversation read, it takes the words that waited for it.
             let reading = cx.observe(&talk, |this, _, cx| this.claim(cx));
             self._saying = Some([saying, reading]);
+            let room = talk.read(cx).model().plans().room().clone();
+            let me = cx.entity().downgrade();
+            self.runs = Some(runs_of(
+                room,
+                &self.live.read(cx).workspace().clone(),
+                self.model.project_id(),
+                &self.saved,
+                self.goes.clone(),
+                Rc::new(move |_, cx| {
+                    let _ = me.update(cx, |this, cx| this.ask_what_runs(cx));
+                }),
+                &self.scope,
+            ));
             self.talk = Some(talk);
+        }
+        if let Some(runs) = &self.runs {
+            runs.set_shown(self.shown);
         }
         let panes = shown_of(self.room);
         if let Some(talk) = &self.talk {
@@ -390,6 +417,18 @@ impl Render for ProjectScreen {
         let on: On = Rc::new(move |intent: ProjectIntent, _: &mut Window, cx: &mut App| {
             let _ = me.update(cx, |this, cx| this.asked(intent, cx));
         });
+        let runs = self.runs.as_ref().zip(self.model.conversation().head());
+        let (runs, over) = match runs {
+            Some((runs, head)) => {
+                let going = head.launches.iter().any(|launch| launch.ended.is_none());
+                self.ticks.shown(self.shown, going);
+                let board = self.board.read(cx).model().board();
+                let drawn = runs.draw(have_of(&name, &head, board.as_deref(), &now));
+                let shown = drawn.place.into_iter().chain([drawn.button]).collect();
+                (shown, drawn.over)
+            }
+            None => (Vec::new(), None),
+        };
         let conversation = match &self.talk {
             Some(talk) => talk.clone().into_any_element(),
             None => div().size_full().into_any_element(),
@@ -421,6 +460,8 @@ impl Render for ProjectScreen {
                 talk_width: width,
                 divider: Some(divider),
                 conversation,
+                runs,
+                over,
                 docked,
                 board: self.board.clone().into_any_element(),
                 instead: match self.room {
