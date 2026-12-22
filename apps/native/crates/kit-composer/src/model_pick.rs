@@ -73,6 +73,8 @@ pub enum Opens {
 pub struct ModelPickWords {
     pub proceed: Option<SharedString>,
     pub cancel: Option<SharedString>,
+    /// Said on the row that takes it off, in place of Remove from this step.
+    pub remove: Option<SharedString>,
 }
 
 /// What a story's JSON gives a picker, beside its handlers.
@@ -511,7 +513,13 @@ impl RenderOnce for ModelPick {
                 pop.element(row("team", t.team.into(), true, None, on))
             })
             .when_some(self.on_remove.clone(), |pop, on| {
-                pop.element(row("remove", t.remove.into(), true, None, on))
+                pop.element(row(
+                    "remove",
+                    p.text.remove.clone().unwrap_or(t.remove.into()),
+                    true,
+                    None,
+                    on,
+                ))
             });
 
         let set = set_open.clone();

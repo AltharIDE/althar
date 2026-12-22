@@ -174,6 +174,8 @@ impl RenderOnce for NoteForm {
                 }
                 window.prevent_default();
                 cx.stop_propagation();
+                // Focus goes with the form, as with the web's removed field, so what stands in can give it back.
+                window.blur(cx);
                 escape(window, cx);
             })
             // What is missing says so under the field, so the buttons beside it stay put.
@@ -203,7 +205,10 @@ impl RenderOnce for NoteForm {
                             self.text.cancel.clone().unwrap_or(kit.cancel.into()),
                         )
                         .variant(ButtonVariant::Quiet)
-                        .on_click(move |_, window, cx| cancel(window, cx)),
+                        .on_click(move |_, window, cx| {
+                            window.blur(cx);
+                            cancel(window, cx)
+                        }),
                     )
                     .child(
                         Button::new(
