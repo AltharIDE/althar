@@ -39,16 +39,17 @@ const facts = () => {
     'remotes',
   )
   const locations = texts(rows('SELECT path, observed_remotes AS remotes FROM repository_locations'), 'path', 'remotes')
-  const folders = texts(rows('SELECT path FROM project_folders'), 'path')
+  // This computer's own place for chats is no project of the person's: its name and folder are Althar's words, and hidden
+  // they would garble what a report says of "this computer". A store from before places has no kind.
+  const all = rows('SELECT * FROM projects')
+  const own = new Set(all.flatMap((project) => (project.kind === 'computer' ? [project.id] : [])))
+  const folders = texts(rows('SELECT * FROM project_folders'), 'path').filter((folder) => !own.has(folder.project_id))
   return {
     ...none,
     migrations: rows('SELECT migration_id AS id, name FROM schema_migrations ORDER BY migration_id'),
-    // The person's projects first, the computer's place for chats after them, so each keeps its stand-in.
-    projects: texts(
-      rows('SELECT * FROM projects').sort((a, b) => Number(a.kind === 'computer') - Number(b.kind === 'computer')),
-      'name',
-      'slug',
-    ).flatMap((project) => [project.name, project.slug]),
+    projects: texts(all, 'name', 'slug')
+      .filter((project) => project.kind !== 'computer')
+      .flatMap((project) => [project.name, project.slug]),
     repositories: [
       ...bindings.flatMap((binding) => [binding.slug, binding.name]),
       ...[...locations, ...folders].map((place) => basename(place.path)),

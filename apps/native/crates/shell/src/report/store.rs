@@ -57,8 +57,10 @@ mod tests {
             "const db = new (require('node:sqlite').DatabaseSync)(process.argv[1])
              db.exec(`CREATE TABLE schema_migrations (migration_id INTEGER, name TEXT);
                INSERT INTO schema_migrations VALUES (2, 'second'), (1, 'first');
-               CREATE TABLE projects (name TEXT, slug TEXT, kind TEXT);
-               INSERT INTO projects VALUES ('This computer', 'computer', 'computer'), ('Kestrel', 'kestrel', NULL);
+               CREATE TABLE projects (id TEXT, name TEXT, slug TEXT, kind TEXT);
+               INSERT INTO projects VALUES ('p1', 'This computer', 'computer', 'computer'), ('p2', 'Kestrel', 'kestrel', NULL);
+               CREATE TABLE project_folders (project_id TEXT, path TEXT);
+               INSERT INTO project_folders VALUES ('p1', '/home/ana/computer'), ('p2', '/home/ana/code/notes');
                CREATE TABLE repository_bindings (slug TEXT, display_name TEXT, remote_fingerprints TEXT);
                INSERT INTO repository_bindings VALUES ('api', 'Kestrel API', '[\"github.com/hawks/api.git\", 3]');
                CREATE TABLE repository_locations (path TEXT, observed_remotes TEXT);
@@ -70,11 +72,12 @@ mod tests {
         assert_eq!(migrations, [1, 2]);
         assert_eq!(
             facts.projects,
-            ["Kestrel", "kestrel", "This computer", "computer"]
+            ["Kestrel", "kestrel"],
+            "this computer's own place is Althar's word"
         );
         assert_eq!(
             facts.repositories,
-            ["api", "Kestrel API", "checkout", "hawks", "api"]
+            ["api", "Kestrel API", "checkout", "notes", "hawks", "api"]
         );
     }
 }
