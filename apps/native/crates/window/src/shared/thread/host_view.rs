@@ -20,7 +20,7 @@ use super::view::PartReads;
 use crate::model::Scope;
 use crate::shared::code::view::CodeBeside;
 use crate::shared::files::address::FileAsked;
-use crate::shared::files::own_app::{OwnApp, viewed_in};
+use crate::shared::files::own_app::OwnApp;
 use crate::shared::files::shown::shows_file;
 use crate::shared::files::viewing::{Versions, file_viewer};
 use crate::shared::items::handed::is_table;
@@ -56,12 +56,13 @@ struct Beside {
     thread_id: String,
     code: CodeBeside,
     reads: PartReads,
-    own_app: Option<Rc<OwnApp>>,
     editor: RefCell<Option<EditorOf>>,
     pictures: RefCell<Option<Pictures>>,
     openings: Cell<usize>,
     open: RefCell<Option<Open>>,
     scope: Scope,
+    own_app: Option<Rc<OwnApp>>,
+    away: Cell<bool>,
 }
 
 /// A thread's host.
@@ -76,10 +77,7 @@ impl ThreadHost {
         reads: PartReads,
         scope: &Scope,
     ) -> ThreadHost {
-        let own_app = OwnApp::new(workspace.clone(), Some(thread_id), false, scope).map(Rc::new);
         ThreadHost(Rc::new(Beside {
-            workspace,
-            own_app,
             editor: RefCell::default(),
             thread_id: thread_id.to_owned(),
             code,
@@ -87,17 +85,25 @@ impl ThreadHost {
             pictures: RefCell::default(),
             openings: Cell::default(),
             open: RefCell::default(),
+            own_app: OwnApp::new(workspace.clone(), Some(thread_id), false, scope).map(Rc::new),
+            away: Cell::new(true),
+            workspace,
             scope: scope.clone(),
         }))
     }
 
-    pub fn code(&self) -> &CodeBeside {
-        &self.0.code
+    /// Whether the thread's files are elsewhere, as those of a task at work on a worker are, or it has none of its own.
+    pub fn set_away(&self, away: bool) {
+        self.0.away.set(away);
     }
 
-    /// The app each kind of file has here, where the thread's files are on this computer.
+    /// What opens the thread's files each in its own app: none where they aren't on this computer.
     pub fn own_app(&self) -> Option<Rc<OwnApp>> {
-        self.0.own_app.clone()
+        self.0.own_app.clone().filter(|_| !self.0.away.get())
+    }
+
+    pub fn code(&self) -> &CodeBeside {
+        &self.0.code
     }
 
     /// Whether anything is open beside the thread.
@@ -285,9 +291,8 @@ impl ThreadHost {
         let path = file.source.as_ref().unwrap_or(&file.path).to_string();
         let closes = self.clone();
         let id = SharedString::from(format!("file:{path}"));
-        // A message's file is Althar's copy of it: its own app would open a file the person doesn't keep.
-        let app = self.0.own_app.clone().filter(|_| !file.sent);
-        let viewed = viewed_in(app.as_deref(), &path);
+        // One sent with a message is Althar's own copy, with no app to open it in.
+        let own_app = (self.own_app()).filter(|app| !file.sent && app.opens(&path));
         let opened = path.clone();
         let versions = Versions {
             file: Some(FileAsked {
@@ -299,7 +304,7 @@ impl ThreadHost {
                 jpeg: false,
             }),
             before: None,
-            unopened: viewed.is_some_and(|viewed| viewed.unopened),
+            unopened: own_app.as_ref().is_some_and(|app| app.unopened(&opened)),
         };
         let viewer = file_viewer(
             SharedString::from(format!("{id}:viewer")),
@@ -312,15 +317,14 @@ impl ThreadHost {
             path: file.path.to_string(),
             ..FilePanelProps::default()
         };
-        let panel = FilePanel::new(id, props, move |_, _| {
+        let mut panel = FilePanel::new(id, props, move |_, _| {
             closes.shut();
         })
         .viewer(viewer);
-        match app.filter(|_| viewed.is_some()) {
-            Some(app) => panel.on_open(move |_, _| app.open(&opened)),
-            None => panel,
+        if let Some(app) = own_app {
+            panel = panel.on_open(move |_, _| app.open(&opened));
         }
-        .into_any_element()
+        panel.into_any_element()
     }
 }
 

@@ -112,7 +112,10 @@ impl RenderOnce for ChecksWait {
                         .aria_label(text.passed(have, need)))
                     .observed(),
                 |ticks, (at, one)| {
-                    let tick = El::new().tag("i").attr("data-state", one.state.clone());
+                    let tick = El::new()
+                        .tag("i")
+                        .attr("data-state", one.state.clone())
+                        .attr("title", text.tick(&one.name, &one.state));
                     // One that breathes (`running`, `queued`) is a part that moves, named as the web's capture
                     // names it.
                     match &*one.state {

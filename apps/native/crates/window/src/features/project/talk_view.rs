@@ -22,6 +22,7 @@ use althar_kit_reads::shell::CanvasRef;
 use althar_kit_reads::shell::ThreadShellProvider;
 use althar_kit_thread::asides::{Aside as KitAside, AsideMoves as KitMoves, AsidePill};
 use althar_kit_thread::clear_chat::{ClearChatDialog, ClearKind as KitClear, ClearedLine};
+use althar_kit_thread::not_brought_in::{Missed, NotBroughtIn, Tried};
 use althar_kit_thread::part::Held;
 use althar_kit_thread::task_face::{TaskFace, clear};
 use althar_kit_thread::thread::ThreadMeasure;
@@ -32,8 +33,9 @@ use althar_store::screens::Thread;
 use althar_store::wire::CollectionKey;
 use althar_words::words;
 use gpui_kit::{
-    AnyElement, AnyView, App, AppContext as _, Context, Entity, IntoElement, ListScrollEvent,
-    ParentElement, Render, SharedString, Styled, Subscription, Task, WeakEntity, Window, div,
+    AnyElement, AnyView, App, AppContext as _, Context, Entity, FocusHandle, IntoElement,
+    ListOffset, ListScrollEvent, ParentElement, Render, SharedString, Styled, Subscription, Task,
+    WeakEntity, Window, div, px,
 };
 use jiff::Timestamp;
 
@@ -55,6 +57,9 @@ use crate::features::browser::opener::{ConversationRuns, PageRun, run_cards_of};
 use crate::features::canvases::arrivals::Arrivals;
 use crate::features::canvases::model::OpenCanvas;
 use crate::features::canvases::view::{CanvasDraft, CanvasScreen};
+use crate::features::elsewhere::unsent::UnsentBringIns;
+use crate::features::elsewhere::unsent_bring_in::UnsentBringIn;
+use crate::features::finder::reveal_search::{Hears as HearsWanted, on_wanted, take_for};
 use crate::features::task::changes::ran_last;
 use crate::features::task::composer_view::{AsideParts, RUNS, merging_back, merging_pills};
 use crate::features::task::screen::{TaskScreen, opens_artifact};
@@ -100,6 +105,12 @@ use crate::styles;
 use crate::views::live::{Holds, Live, scope};
 use crate::views::{Goes, Going, host};
 
+/// How many earlier pages are read for an item a search found, at most.
+const PAGES: usize = 10;
+
+/// Long enough for a frame, which makes the blocks of what was read.
+const FRAME: std::time::Duration = std::time::Duration::from_millis(50);
+
 static STYLES: Module = styles::module("renderer/features/project/Project.module.css");
 static ASIDES: Module = styles::module("renderer/features/project/Asides.module.css");
 
@@ -125,6 +136,11 @@ pub struct Said;
 
 impl gpui_kit::EventEmitter<Said> for TalkScreen {}
 
+/// The conversation takes the room, as something in it is shown to the person.
+pub struct ShowsTalk;
+
+impl gpui_kit::EventEmitter<ShowsTalk> for TalkScreen {}
+
 impl gpui_kit::EventEmitter<ChangesTeam> for TalkScreen {}
 
 /// The coordinator's conversation: its thread over its composer.
@@ -147,6 +163,8 @@ pub struct TalkScreen {
     asides: AsidesModel,
     /// What a new project's tasks will need later, while its conversation hasn't begun.
     first_card: Rc<FirstCard>,
+    /// What was picked to bring in from other tools and never reached the runtime.
+    unsent: Rc<UnsentBringIn>,
     board: Entity<BoardScreen>,
     /// The board's chats on Scratch and every task on it, as the person's moves leave them; none before it is read.
     boarded: Option<Boarded>,
@@ -176,6 +194,11 @@ pub struct TalkScreen {
     asked: Rc<RefCell<PlansAsked>>,
     saved: Saved,
     preferences: Rc<PreferenceStore>,
+    /// The block a search found, by its id, and the focus it takes; and whether it has yet to take it.
+    found: Option<(String, FocusHandle)>,
+    focuses_found: bool,
+    /// Hears an item a search wants shown.
+    _wanted: HearsWanted,
     earlier: Earlier,
     at_top: bool,
     ticks: Ticks,
@@ -325,6 +348,12 @@ impl TalkScreen {
                 project_id,
                 &scope,
             ),
+            unsent: Rc::new(UnsentBringIn::new(
+                workspace.clone(),
+                UnsentBringIns::new(kept.clone()),
+                project_id,
+                &scope,
+            )),
             board,
             boarded: None,
             aside: None,
@@ -343,6 +372,12 @@ impl TalkScreen {
             answers: BTreeMap::new(),
             asked: Rc::default(),
             saved: kept,
+            found: None,
+            focuses_found: false,
+            _wanted: {
+                let told = scope.clone();
+                on_wanted(move || told.changed())
+            },
             earlier: Earlier::default(),
             at_top: false,
             ticks,
@@ -365,6 +400,11 @@ impl TalkScreen {
 
     pub fn asides(&self) -> &AsidesModel {
         &self.asides
+    }
+
+    /// Whether the aside on `thread` shows here: what it asks is in view, and the window need not go to it.
+    pub fn shows_aside(&self, thread: &str, cx: &App) -> bool {
+        !self.composer.read(cx).docked && self.asides.open().is_on(thread)
     }
 
     /// Its composer is under the board, the conversation hidden: it tells the coordinator, whatever aside was open.
@@ -687,11 +727,11 @@ impl TalkScreen {
         let again = self.earlier.failed().is_none() || arrived;
         let ready = self.thread.is_some() && self.model.head().is_some();
         if ready && again && self.earlier.wants(at_top, !self.model.earlier()) {
-            self.read_earlier(cx);
+            self.read_earlier(cx).detach();
         }
     }
 
-    fn read_earlier(&mut self, cx: &mut Context<TalkScreen>) {
+    fn read_earlier(&mut self, cx: &mut Context<TalkScreen>) -> Task<()> {
         let workspace = self.live.read(cx).workspace().clone();
         self.earlier.begin();
         cx.notify();
@@ -707,7 +747,48 @@ impl TalkScreen {
                 cx.notify();
             });
         })
+    }
+
+    /// Takes the person to an item of the conversation, one a search found: earlier pages are read until one has it.
+    fn show_item(&self, item: String, cx: &mut Context<TalkScreen>) {
+        cx.emit(ShowsTalk);
+        cx.spawn(async move |this, cx| {
+            for _ in 0..PAGES {
+                // Its blocks are made as it is drawn.
+                cx.background_executor().timer(FRAME).await;
+                let Ok(Some(reading)) = this.update(cx, |this, cx| {
+                    let done = this.reveal(&item, cx) || !this.model.earlier();
+                    cx.notify();
+                    (!done && this.earlier.failed().is_none()).then(|| this.read_earlier(cx))
+                }) else {
+                    return;
+                };
+                reading.await;
+            }
+        })
         .detach();
+    }
+
+    /// Scrolls to an item's block, where the conversation holds it.
+    fn reveal(&mut self, item: &str, cx: &mut Context<TalkScreen>) -> bool {
+        let Some((at, id)) = self.made.as_ref().and_then(|made| {
+            let at = (made.blocks.iter()).position(|block| holds_item(block, item))?;
+            Some((at, made.blocks[at].id().to_owned()))
+        }) else {
+            return false;
+        };
+        self.found = Some((id, cx.focus_handle()));
+        self.focuses_found = true;
+        // Made anew, as what it draws the block with changed.
+        self.made_of = None;
+        let list = self.blocks.list();
+        list.pause_following_tail();
+        // Its first row is what opens the conversation.
+        list.scroll_to(ListOffset {
+            item_ix: at + 1,
+            offset_in_item: px(0.),
+        });
+        true
     }
 
     fn go(&self, at: At, cx: &mut App) {
@@ -1032,6 +1113,7 @@ impl TalkScreen {
         let cards = self.cards(placed, cx);
         let made = Rc::new(Made {
             draws: Rc::new(Draws {
+                own_app: None,
                 newest_artifacts: newest_in_blocks(&blocks),
                 thread_id: self.model.thread_id().to_owned(),
                 task_id: None,
@@ -1053,11 +1135,11 @@ impl TalkScreen {
                 answers: self.answers.clone(),
                 asking: None,
                 editor: false,
-                own_app: self.opened.own_app(),
                 reads: self.parts.clone(),
                 previews: self.model.composing().previews.clone(),
                 pushing: false,
                 opens_comments: false,
+                found: self.found.clone(),
                 here: None,
                 now,
                 versions: Rc::new(|_| String::new()),
@@ -1107,6 +1189,13 @@ impl Render for TalkScreen {
             }
             .into_any_element();
         };
+        // A message found by a search: the conversation opens on it.
+        if self.shown
+            && let Some(item) = take_for(self.model.thread_id())
+        {
+            self.asides.back();
+            self.show_item(item, cx);
+        }
         self.ticks.shown(self.shown, self.model.moves(&head));
         self.see();
         // A canvas the coordinator publishes or opens beside its conversation opens as it arrives.
@@ -1140,6 +1229,11 @@ impl Render for TalkScreen {
         // With a stand-in for each draft that is a task, its card not read yet, where it will be.
         let placed = self.model.drafting().placed(&self.model.items());
         let made = self.made(&head, &placed, now, cx);
+        if std::mem::take(&mut self.focuses_found)
+            && let Some((_, focus)) = &self.found
+        {
+            focus.focus(window, cx);
+        }
         let count = made.blocks.len();
         let earlier = (
             self.earlier.reading(),
@@ -1158,6 +1252,8 @@ impl Render for TalkScreen {
             .iter()
             .rposition(|block| matches!(block, Block::Turn(_) | Block::Waiting(_)));
         let (me, drawn) = (cx.entity().downgrade(), made.clone());
+        let roomed = placed.shown.is_empty();
+        let unsent = self.unsent.clone();
         let list = VirtualBlocks::new(&self.blocks, move |at, window, cx| {
             if at == 0 {
                 let me = me.clone();
@@ -1168,7 +1264,7 @@ impl Render for TalkScreen {
                     .into_iter()
                     .collect();
                 opening.extend(earlier_turns(&earlier, move |cx| {
-                    let _ = me.update(cx, |this, cx| this.read_earlier(cx));
+                    let _ = me.update(cx, |this, cx| this.read_earlier(cx).detach());
                 }));
                 opening.extend(cleared.as_ref().map(cleared_line));
                 return opening;
@@ -1178,11 +1274,9 @@ impl Render for TalkScreen {
                     .draws
                     .block(block, Some(at - 1) == last, false, window, cx),
                 None => {
-                    let mut closing: Vec<Held> = placed
-                        .shown
-                        .iter()
-                        .map(|draft| drafting(draft, &drawn.cards))
-                        .collect();
+                    let mut closing: Vec<Held> = unsent_bring_in(&unsent).into_iter().collect();
+                    closing
+                        .extend((placed.shown.iter()).map(|draft| drafting(draft, &drawn.cards)));
                     closing.push(Held::El(clear()));
                     closing
                 }
@@ -1195,6 +1289,7 @@ impl Render for TalkScreen {
                 made.blocks.get(at - 1).map(ending_of).unwrap_or_default()
             }
         })
+        .roomed(roomed)
         .label(words().app.projects.project_view.conversation);
         let face = TaskFace::new("coordinator-face")
             .under(true)
@@ -1251,6 +1346,12 @@ impl Render for TalkScreen {
                 .into_any_element(),
         )
     }
+}
+
+/// Whether a block of the conversation's shows an item: its own, or a part of its turn.
+fn holds_item(block: &Block, item: &str) -> bool {
+    block.id() == item
+        || matches!(block, Block::Turn(turn) if turn.parts.iter().any(|part| part.id() == item))
 }
 
 /// The coordinator's composer's pick, as who leads a new aside.
@@ -1352,6 +1453,27 @@ fn cleared_line((model, open): &(Rc<TalkModel>, bool)) -> Held {
         move |_, _| backs.show_earlier(false),
         move |_, _| undoes.undo_clear(),
     ))
+}
+
+/// A bringing in the runtime never got: what was picked, why it didn't go, and Try again.
+fn unsent_bring_in(unsent: &Rc<UnsentBringIn>) -> Option<Held> {
+    let kept = unsent.kept()?;
+    let missed = kept.names.into_iter().map(|name| Missed {
+        name,
+        ..Missed::default()
+    });
+    let again = unsent.clone();
+    let line = NotBroughtIn::new("unsent-bring-in", unsent.title())
+        .missed(missed.collect())
+        .on_try_again(move |_, _| again.try_again())
+        .tried(unsent.trying().then_some(Tried::Trying))
+        .error(unsent.error());
+    Some(Held::El(el(&STYLES, "unsent").element(line)))
+}
+
+/// What opens over the window from the composer: no row of its grid, which would part it from the row above.
+fn over(opened: impl IntoElement) -> impl IntoElement {
+    div().absolute().child(opened)
 }
 
 /// What opens a run's address.
@@ -1944,10 +2066,10 @@ impl Render for TalkComposer {
         let composer = dictating(composer, self.voice.as_ref(), &self.goes, window, cx);
         let mut drawn = el(&STYLES, "composer").element(composer);
         if let Some(dialog) = self.clear_dialog(&head, &me) {
-            drawn = drawn.element(dialog);
+            drawn = drawn.element(over(dialog));
         }
         if let Some(browser) = self.browsing.over("coordinator-models") {
-            drawn = drawn.element(browser);
+            drawn = drawn.element(over(browser));
         }
         drawn.into_any_element()
     }

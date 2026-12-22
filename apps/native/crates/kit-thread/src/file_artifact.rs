@@ -229,13 +229,13 @@ impl FileArtifact {
         }
     }
 
-    /// Open it in the editor. Without it, there is no Open.
-    /// What the button that opens it elsewhere says, where that isn't an editor.
-    pub fn open_text(mut self, text: &'static str) -> FileArtifact {
-        self.text.open = text;
+    /// What its Open says, where it goes elsewhere than the editor.
+    pub fn opens_in(mut self, open: &'static str) -> FileArtifact {
+        self.text.open = open;
         self
     }
 
+    /// Open it in the editor. Without it, there is no Open.
     pub fn on_open(mut self, on: impl Fn(&mut Window, &mut App) + 'static) -> FileArtifact {
         self.on_open = Some(Rc::new(on));
         self

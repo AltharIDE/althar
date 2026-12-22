@@ -13,7 +13,7 @@ althar-tokens = { path = "../tokens" }
 althar-words = { path = "../words" }
 gpui-kit.workspace = true
 # The light's grain, a picture made pixel by pixel (`foundations::light`), as GPUI takes one.
-image = { version = "=0.25.10", default-features = false }
+image = { version = "=0.25.10", default-features = false, features = ["gif", "webp"] }
 # The clock relative times are read by (`clock`).
 jiff.workspace = true
 serde.workspace = true

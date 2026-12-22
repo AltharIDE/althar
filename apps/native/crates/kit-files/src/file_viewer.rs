@@ -626,6 +626,7 @@ fn locked(
                         submit(word, window, cx);
                     }
                 })),
+                ..field::Line::default()
             },
             window,
             cx,

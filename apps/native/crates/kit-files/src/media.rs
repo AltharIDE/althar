@@ -12,7 +12,7 @@ use althar_words::words;
 use gpui_kit::{
     AnyElement, App, ElementId, Entity, Image, ImageFormat, InteractiveElement as _,
     IntoElement as _, ObjectFit, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
-    StyledImage as _, Window, canvas, div, img,
+    StyledImage as _, Window, canvas, div, img, prelude::FluentBuilder as _,
 };
 
 use crate::bar::{Viewed, Zoom};
@@ -106,7 +106,16 @@ impl PictureView {
                 .shape(althar_kit::primitives::SkeletonShape::Block),
         );
         let drawn = drawing.map(|drawing| Picture::new(drawing.svg).into_any_element());
-        framed(self.id, self.name, size, drawn, waiting, window, cx)
+        framed(
+            self.id,
+            self.name,
+            Some(self.url),
+            size,
+            drawn,
+            waiting,
+            window,
+            cx,
+        )
     }
 }
 
@@ -155,14 +164,25 @@ impl ImageView {
                     }),
             );
         let drawn = shown(ObjectFit::Fill).into_any_element();
-        framed(self.id, self.name, size, Some(drawn), read, window, cx)
+        framed(
+            self.id,
+            self.name,
+            None,
+            size,
+            Some(drawn),
+            read,
+            window,
+            cx,
+        )
     }
 }
 
 /// A picture in its room: its size and its zoom for the bar, and `waiting` in its place until its size is known.
+#[allow(clippy::too_many_arguments)]
 fn framed(
     id: ElementId,
     name: String,
+    src: Option<String>,
     size: Option<(f32, f32)>,
     drawn: Option<AnyElement>,
     waiting: El,
@@ -215,6 +235,7 @@ fn framed(
             El::new()
                 .class(&STYLES, "picture")
                 .tag("img")
+                .when_some(src, |picture, src| picture.attr("src", src))
                 .on(div().id((id, "picture")).role(Role::Image).aria_label(name))
                 .observed()
                 .style("width", format!("{}px", width * scale))
