@@ -92,6 +92,8 @@ export const launchElectron = async (home: string, env: Record<string, string>, 
     appearance: async () => ((await page.locator('html').getAttribute('data-theme')) === 'dark' ? 'dark' : 'light'),
     still: () => still(page).then(() => {}),
     screenshot: (options) => page.screenshot({ ...options, scale: 'css' }).then(() => {}),
+    kept: (key) => page.evaluate((key) => localStorage.getItem(key), key),
+    keep: (key, value) => page.evaluate(([key, value]) => localStorage.setItem(key, value), [key, value] as const),
     reload: () => page.reload().then(() => {}),
   }
   return { kind: 'electron', window, chooseFolder: (path) => chooseFolder(electronApp, path), close: () => electronApp.close() }

@@ -39,6 +39,8 @@ pub enum Kind {
     New,
     /// A web page in a tab of its own.
     Page,
+    /// Althar's own page.
+    Althar,
 }
 
 impl Kind {
@@ -50,7 +52,7 @@ impl Kind {
             At::Settings { .. } => Some(Kind::Settings),
             At::New => Some(Kind::New),
             At::Page { .. } => Some(Kind::Page),
-            _ => None,
+            At::Althar => Some(Kind::Althar),
         }
     }
 
@@ -62,7 +64,7 @@ impl Kind {
             Kind::Settings => KEEP.settings,
             Kind::New => KEEP.new,
             // The page itself is kept by the app, wherever it shows.
-            Kind::Page => 1,
+            Kind::Page | Kind::Althar => 1,
         }
     }
 }
@@ -78,7 +80,7 @@ pub fn key_of(place: &Place) -> Option<String> {
         At::Settings { section, .. } => format!("{workspace}/settings:{section}"),
         At::New => format!("{workspace}/new"),
         At::Page { owner } => format!("{workspace}/page:{owner}"),
-        _ => return None,
+        At::Althar => format!("{workspace}/althar"),
     })
 }
 

@@ -84,7 +84,7 @@ impl IntoElement for Named {
 
     fn into_element(self) -> AnyElement {
         match self.1 {
-            Some(name) => self.0.part(name).into_any_element(),
+            Some(name) => self.0.sized_part(name).into_any_element(),
             None => self.0.into_any_element(),
         }
     }
@@ -234,7 +234,7 @@ impl Element for SurfaceRead {
                     .top(drawn.origin.y)
                     .w(drawn.size.width)
                     .h(drawn.size.height)
-                    .part("surface"),
+                    .sized_part("surface"),
             )
             .into_any_element();
         probe.prepaint_as_root(

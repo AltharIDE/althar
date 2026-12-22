@@ -15,12 +15,15 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use althar_kit::foundations::{Icon, IconName as Glyph};
+use althar_kit::observe::Observe as _;
 use althar_kit::primitives::{Field, Kbd};
+use althar_kit_chrome::finder::Layered;
 use althar_words::words;
 use gpui_kit::{
-    AnyElement, App, ElementId, FontWeight, InteractiveElement, IntoElement, KeyDownEvent,
-    MouseButton, ParentElement, RenderOnce, Role, SharedString, StatefulInteractiveElement, Styled,
-    Window, anchored, deferred, div, point, prelude::FluentBuilder as _, px,
+    AnyElement, App, ElementId, FontWeight, HighlightStyle, InteractiveElement, IntoElement,
+    KeyDownEvent, MouseButton, ParentElement, RenderOnce, Role, SharedString,
+    StatefulInteractiveElement, Styled, StyledText, Window, anchored, deferred, div, point,
+    prelude::FluentBuilder as _, px,
 };
 
 use super::finder::{End, Fact, FactStyle, Piece, Row, Section, Shown, Status};
@@ -135,29 +138,30 @@ fn glyph(icon: IconName) -> Glyph {
     }
 }
 
-/// The words, the matched ones darker.
+/// The words, the matched ones darker: one text, so it is read and wraps as one.
 fn marked(pieces: &[Piece]) -> AnyElement {
     let theme = theme();
-    div()
-        .flex()
-        .flex_row()
-        .flex_wrap()
-        .children(pieces.iter().map(|piece| {
-            match piece {
-                Piece::Plain(text) => div()
-                    .child(SharedString::from(text.clone()))
-                    .into_any_element(),
-                Piece::Hit(text) => div()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(colour(theme.t_1))
-                    .child(SharedString::from(text.clone()))
-                    .into_any_element(),
-                Piece::Quoted(text) => div()
-                    .text_color(colour(theme.t_2))
-                    .child(SharedString::from(text.clone()))
-                    .into_any_element(),
-            }
-        }))
+    let mut said = String::new();
+    let mut marks: Vec<(std::ops::Range<usize>, HighlightStyle)> = Vec::new();
+    for piece in pieces {
+        let start = said.len();
+        let (text, style) = match piece {
+            Piece::Plain(text) => (text, None),
+            Piece::Hit(text) => (
+                text,
+                Some(HighlightStyle {
+                    color: Some(colour(theme.t_1)),
+                    font_weight: Some(FontWeight::SEMIBOLD),
+                    ..HighlightStyle::default()
+                }),
+            ),
+            Piece::Quoted(text) => (text, Some(HighlightStyle::color(colour(theme.t_2)))),
+        };
+        said.push_str(text);
+        marks.extend(style.map(|style| (start..said.len(), style)));
+    }
+    StyledText::new(said)
+        .with_highlights(marks)
         .into_any_element()
 }
 
@@ -269,6 +273,7 @@ fn row_of(index: usize, row: &Row, on: &On) -> AnyElement {
                 .text_color(colour(theme.t_3))
                 .child(marked(&pieces))
         }))
+        .observe()
         .into_any_element()
 }
 
@@ -294,6 +299,7 @@ fn section_of(section: &Section, first: usize, on: &On) -> AnyElement {
                 .enumerate()
                 .map(|(at, row)| row_of(first + at, row, on)),
         )
+        .observe()
         .into_any_element()
 }
 
@@ -319,9 +325,11 @@ fn status_of(status: &Status, on: &On) -> AnyElement {
                     .child(SharedString::from(
                         words().app.projects.finder_view.try_again,
                     ))
-                    .on_click(move |_, window, cx| retry(FinderIntent::ReadAgain, window, cx)),
+                    .on_click(move |_, window, cx| retry(FinderIntent::ReadAgain, window, cx))
+                    .observe(),
             )
         })
+        .observe()
         .into_any_element()
 }
 
@@ -361,9 +369,8 @@ fn notice_of(message: &str, on: &On) -> AnyElement {
                         .role(Role::Button)
                         .text_color(colour(theme.t_1))
                         .child(text.try_again)
-                        .on_click(move |_, window, cx| {
-                            again(FinderIntent::RetryNotice, window, cx)
-                        }),
+                        .on_click(move |_, window, cx| again(FinderIntent::RetryNotice, window, cx))
+                        .observe(),
                 )
                 .child(
                     div()
@@ -373,9 +380,11 @@ fn notice_of(message: &str, on: &On) -> AnyElement {
                         .child(text.dismiss)
                         .on_click(move |_, window, cx| {
                             dismiss(FinderIntent::DismissNotice, window, cx)
-                        }),
+                        })
+                        .observe(),
                 ),
         )
+        .observe()
         .into_any_element()
 }
 
@@ -421,6 +430,7 @@ impl RenderOnce for Finder {
             .clone();
         let typing = on.clone();
         let field = Field::new(field_id)
+            .combobox()
             .aria_label(shown.placeholder.clone())
             .placeholder(shown.placeholder.clone())
             .focus_when(focus)
@@ -515,8 +525,10 @@ impl RenderOnce for Finder {
                         .role(Role::Button)
                         .text_color(colour(theme.signal))
                         .child(words().app.projects.one_box.try_again)
-                        .on_click(move |_, window, cx| again(FinderIntent::RankAgain, window, cx)),
+                        .on_click(move |_, window, cx| again(FinderIntent::RankAgain, window, cx))
+                        .observe(),
                 )
+                .observe()
         });
         let closing = on.clone();
         let dialog =
@@ -564,8 +576,10 @@ impl RenderOnce for Finder {
                         .children(shown.quiet.map(|quiet| {
                             div().px(px(GAP)).text_color(colour(theme.t_3)).child(quiet)
                         }))
-                        .children(sections),
-                );
+                        .children(sections)
+                        .observe(),
+                )
+                .observe();
         // The scrim and the box, over the window, at its own origin: a modal.
         // kit: chrome/SearchDialog once ported
         let scrim = div()
@@ -592,6 +606,7 @@ impl RenderOnce for Finder {
                     .child(dialog),
             )
             .children(notice);
+        let layer = Layered(layer.into_any_element());
         deferred(anchored().position(point(px(0.), px(0.))).child(layer))
             .with_priority(althar_tokens::Z_DIALOG as usize)
             .into_any_element()

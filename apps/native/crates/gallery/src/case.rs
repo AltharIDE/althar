@@ -284,8 +284,6 @@ pub fn painted(lines: Vec<PaintedText>, viewport: Bounds<Pixels>) -> Vec<Line> {
     lines
         .into_iter()
         .map(|line| {
-            let drawn = line.paint_scale.map_bounds(line.bounds);
-            let shows = drawn.intersect(&line.content_mask).intersect(&viewport);
             let (ascent, descent) = (line.ascent.round(), line.descent.round());
             // From its ascent to its descent, across its line box: down from the box's top, or, for a line painted
             // turned (`writing-mode: vertical-rl`, a quarter clockwise), leftwards from the box's right, and so on
@@ -311,10 +309,11 @@ pub fn painted(lines: Vec<PaintedText>, viewport: Bounds<Pixels>) -> Vec<Line> {
                 ),
             };
             // Its glyphs, not its line's room above and below them, as the web reads a line's own box.
-            let shows = shows.intersect(&line.paint_scale.map_bounds(glyphs));
+            let drawn = line.paint_scale.map_bounds(glyphs);
+            let shows = drawn.intersect(&line.content_mask).intersect(&viewport);
             Line {
                 text: line.text.to_string(),
-                bounds: line.paint_scale.map_bounds(glyphs),
+                bounds: drawn,
                 color: line.color,
                 visible: shows.size.width > Pixels::ZERO
                     && shows.size.height > Pixels::ZERO

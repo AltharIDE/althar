@@ -80,6 +80,7 @@ use crate::shared::calls::{
     QuestionAnswer, QuestionPick as Pick, answers_of, parts_of, picked_of, question_text,
 };
 use crate::shared::cards::run_of::RunOpen;
+use crate::shared::cards::run_of::run_failed;
 use crate::shared::code::view::SaidIn;
 use crate::shared::composer::kit::commented_lines;
 use crate::shared::items::files::file_attachments;
@@ -120,6 +121,8 @@ pub enum ThreadAct {
         picked: QuestionAnswer,
     },
     StopRun(String),
+    /// Help with a run that failed: a prompt in the composer, unsent.
+    HelpRun(Box<althar_contract::RunItemContent>),
     /// Runs a runnable of the project again, its default with none.
     RunAgain(Option<String>),
     Push {
@@ -247,9 +250,14 @@ pub type DrawCard = Rc<dyn Fn(&str, &TaskCard, &mut Window, &mut App) -> Option<
 /// Draws a small change's card.
 pub type DrawSmall = Rc<dyn Fn(&althar_contract::SmallChangeItemContent) -> Held>;
 
+/// Draws an automation's card, by its item's id.
+pub type DrawAutomation = Rc<dyn Fn(&str, &althar_contract::HeardAutomationCard) -> Vec<Held>>;
+
 /// What every block of a thread is drawn with.
 pub struct Draws {
     pub thread_id: String,
+    /// The task whose thread it is: its own run there doesn't say where it runs.
+    pub task_id: Option<String>,
     /// The project whose rules let requests through, for the line that says so.
     pub project: String,
     pub worktree: Option<String>,
@@ -262,6 +270,8 @@ pub struct Draws {
     pub card: Option<DrawCard>,
     /// Draws a small change's card, in its task's own thread.
     pub small: Option<DrawSmall>,
+    /// Draws an automation's card: the coordinator's conversation alone has them.
+    pub automation: Option<DrawAutomation>,
     /// The cards its agent leaves for the person to press.
     pub cards: Cards,
     /// Its agent's last turn failed, and can be tried again now.
@@ -1817,32 +1827,54 @@ impl Draws {
                 vec![cards_view::model_move(id, r#move, &self.cards, &self.names)]
             }
             Block::Setting { id, change } => vec![cards_view::setting(id, change, &self.cards)],
+            Block::Automation { id, automation } => {
+                (self.automation.as_ref()).map_or_else(Vec::new, |draw| draw(id, automation))
+            }
             // A step's report is a task's, and its thread draws it in its rounds.
-            // kit: coordinator/{AutomationCard,PresetOffer} once ported
-            Block::Step(_) | Block::Automation { .. } => Vec::new(),
+            // kit: coordinator/PresetOffer once ported
+            Block::Step(_) => Vec::new(),
             Block::Artifact { id, artifact } => vec![Held::any(self.artifact(id, artifact))],
         }
     }
 
     /// A run of the project Althar started, where it was asked for.
     fn run(&self, id: &str, run: &althar_contract::RunItemContent) -> Held {
-        use althar_kit_thread::run_card::{RunCard, RunCardProps, RunEnded};
+        use althar_kit_thread::run_card::{RunCard, RunCardProps, RunEnded, RunOutput};
+
+        use crate::shared::cards::run_of::RunOutput as Printed;
+
+        let (console, running) = (self.cards.console(&run.launch_id), run.ended.is_none());
         let props = RunCardProps {
             r#where: run.r#where.clone().into(),
-            own_thread: true,
-            name: (run.name.clone())
-                .filter(|name| *name != run.command)
-                .map(Into::into),
-            command: run.command.clone().into(),
+            own_thread: run.task_id.is_some() && run.task_id == self.task_id,
+            name: run.name.clone().map(Into::into),
+            command: run
+                .shown
+                .clone()
+                .unwrap_or_else(|| run.command.clone())
+                .into(),
             url: (run.url.as_deref()).map(|url| address_of(url, run.shown.as_deref()).into()),
             ended: run.ended.as_ref().map(|ended| RunEnded {
                 code: ended.code.map(|code| code.get()),
                 stopped: ended.stopped,
                 last: ended.last.clone().map(Into::into),
             }),
-            ..RunCardProps::default()
+            output: Some(match console.output(running) {
+                Printed::Pending => RunOutput::default(),
+                Printed::Text(text) => RunOutput {
+                    text: Some(text.into()),
+                    error: None,
+                },
+                Printed::Error(why) => RunOutput {
+                    text: None,
+                    error: Some(why.into()),
+                },
+            }),
+            output_open: Some(console.is_open()),
+            default_output_open: false,
         };
-        let mut card = RunCard::new(id_of("run", id), props);
+        let mut card = RunCard::new(id_of("run", id), props)
+            .on_output_open_change(move |open, _, _| console.set_open(open, running));
         if let Some(url) = &run.url {
             card = card.on_open(self.act(ThreadAct::OpenRun(
                 url.clone(),
@@ -1859,6 +1891,9 @@ impl Draws {
         } else {
             card.on_run_again(self.act(ThreadAct::RunAgain(run.runnable_id.clone())))
         };
+        if run_failed(run) {
+            card = card.on_help(self.act(ThreadAct::HelpRun(Box::new(run.clone()))));
+        }
         Held::any(card)
     }
 

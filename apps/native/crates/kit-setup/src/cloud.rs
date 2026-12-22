@@ -525,4 +525,198 @@ mod tests {
         assert!(dollars(12.).contains("12") && !dollars(12.).contains("12.00"));
         assert!(dollars(12.5).contains("12.50"));
     }
+
+    use gpui_kit::{Role, Styled as _, TestAppContext, VisualTestContext, div, px};
+    use std::{cell::RefCell, rc::Rc};
+
+    use crate::harness::{Count, app, click, frame, named, of_role, open, painted, press};
+
+    /// The web tests' `use`.
+    fn usage() -> CloudUse {
+        CloudUse {
+            spent: 12.,
+            limit: Some(40.),
+            hours: 10.,
+            tasks: 4,
+            daily: vec![2., 4., 6.],
+            running: Vec::new(),
+            auto: true,
+            rate: "$0.42 an hour a task".into(),
+            month: CloudMonth {
+                next: "1 December".into(),
+                ..month()
+            },
+        }
+    }
+
+    /// What is painted, its spaces aside.
+    fn solid(words: &str) -> String {
+        words.split_whitespace().collect()
+    }
+
+    fn line(app: &mut TestAppContext, usage: CloudUse, pressed: Count) -> &mut VisualTestContext {
+        open(app, move |_, _| {
+            let pressed = pressed.clone();
+            div()
+                .w(px(600.))
+                .child(CloudLine::new("cloud", usage.clone()).on_click(move |_, _| pressed.bump()))
+                .into_any_element()
+        })
+    }
+
+    fn words_of_line(usage: CloudUse) -> String {
+        let mut app = app();
+        let cx = line(&mut app, usage, Count::default());
+        solid(&painted(cx))
+    }
+
+    #[test]
+    fn says_how_it_takes_tasks_and_where_the_month_ends_at_this_pace() {
+        assert_eq!(
+            words_of_line(usage()),
+            solid("Althar CloudRuns tasks that would waitThis month$12 of $40On pace for $36")
+        );
+        let manual = CloudUse {
+            spent: 12.5,
+            limit: None,
+            auto: false,
+            ..usage()
+        };
+        assert_eq!(
+            words_of_line(manual),
+            solid("Althar CloudRuns the tasks you send thereThis month$12.50On pace for $38")
+        );
+    }
+
+    #[test]
+    fn says_the_day_it_reaches_its_limit_at_this_pace_and_once_it_has_that_tasks_wait() {
+        let at = |spent| words_of_line(CloudUse { spent, ..usage() });
+        assert!(at(20.).contains(&solid("At this pace, the limit by 20 November")));
+        assert!(at(40.).contains(&solid("At the limit: tasks wait for a worker")));
+        assert!(at(0.).contains(&solid("On pace for $0")));
+    }
+
+    #[test]
+    fn opens_althar_clouds_page() {
+        let pressed = Count::default();
+        let mut app = app();
+        let cx = line(&mut app, usage(), pressed.clone());
+        let button = of_role(cx, Role::Button)
+            .into_iter()
+            .find(|node| {
+                node.node
+                    .label()
+                    .is_some_and(|name| name.contains("Althar Cloud"))
+            })
+            .expect("the line");
+        click(button.bounds.center(), cx);
+        assert_eq!(pressed.get(), 1);
+    }
+
+    /// What the web tests' `page` hears.
+    #[derive(Clone, Default)]
+    struct Calls {
+        auto: Rc<RefCell<Vec<bool>>>,
+        limit: Rc<RefCell<Vec<Option<f64>>>>,
+        leave: Count,
+    }
+
+    fn page<'a>(
+        app: &'a mut TestAppContext,
+        usage: CloudUse,
+        calls: &Calls,
+    ) -> &'a mut VisualTestContext {
+        app.update(gpui_kit::base::init);
+        let calls = calls.clone();
+        let cx = open(app, move |_, _| {
+            let (auto, limit, leave) =
+                (calls.auto.clone(), calls.limit.clone(), calls.leave.clone());
+            div()
+                .w(px(760.))
+                .child(
+                    CloudPage::new("page", usage.clone())
+                        .on_auto(move |on, _, _| auto.borrow_mut().push(on))
+                        .on_limit(move |to, _, _| limit.borrow_mut().push(to))
+                        .on_leave(move |_, _| leave.bump()),
+                )
+                .into_any_element()
+        });
+        cx.simulate_resize(gpui_kit::size(px(900.), px(1600.)));
+        frame(cx);
+        cx
+    }
+
+    #[test]
+    fn shows_what_runs_there_now_each_with_its_agent_where_it_has_one() {
+        let run = |id: &str, title: &str, project: &str, time: &str| CloudRun {
+            id: id.into(),
+            title: title.into(),
+            project: project.into(),
+            time: time.into(),
+            mark: None,
+        };
+        let running = CloudUse {
+            running: vec![
+                run("t1", "Find the flaky test", "Halyard", "14 min"),
+                run("t2", "Write the docs", "Kestrel", "6 min"),
+            ],
+            ..usage()
+        };
+        let mut app = app();
+        let cx = page(&mut app, running, &Calls::default());
+        let said = solid(&painted(cx));
+        assert!(said.contains(&solid("Find the flaky test")), "{said}");
+        assert!(said.contains(&solid("Kestrel · 6 min")), "{said}");
+        assert!(!said.contains(&solid("Nothing running")), "{said}");
+    }
+
+    #[test]
+    fn takes_tasks_that_would_wait_as_its_switch_says_and_leaves() {
+        let calls = Calls::default();
+        let mut app = app();
+        let cx = page(&mut app, usage(), &calls);
+        assert!(solid(&painted(cx)).contains(&solid(
+            "A task that would wait for a computer starts here instead."
+        )));
+        let switch = of_role(cx, Role::Switch)
+            .into_iter()
+            .find(|node| {
+                node.node
+                    .label()
+                    .is_some_and(|name| name.contains("Run tasks here when they would wait"))
+            })
+            .expect("the switch");
+        click(switch.bounds.center(), cx);
+        assert_eq!(*calls.auto.borrow(), [false]);
+        press("Stop using Althar Cloud", cx);
+        assert_eq!(calls.leave.get(), 1);
+    }
+
+    fn limit_box(cx: &mut VisualTestContext) -> althar_kit::observe::Node {
+        named(cx, Role::ComboBox, "Monthly limit").expect("Monthly limit")
+    }
+
+    #[test]
+    fn shows_the_limit_it_has_and_no_limit_where_it_has_none() {
+        for (limit, shown) in [(Some(100.), "$100"), (None, "No limit")] {
+            let mut app = app();
+            let cx = page(&mut app, CloudUse { limit, ..usage() }, &Calls::default());
+            assert_eq!(limit_box(cx).node.value(), Some(shown));
+        }
+    }
+
+    #[test]
+    fn sets_the_limit_in_dollars_or_none() {
+        let calls = Calls::default();
+        let mut app = app();
+        let cx = page(&mut app, usage(), &calls);
+        for (option, sum) in [("$100", Some(100.)), ("No limit", None)] {
+            click(limit_box(cx).bounds.center(), cx);
+            frame(cx);
+            let option = named(cx, Role::ListBoxOption, option).expect("the option");
+            click(option.bounds.center(), cx);
+            frame(cx);
+            assert_eq!(calls.limit.borrow().last(), Some(&sum));
+        }
+    }
 }

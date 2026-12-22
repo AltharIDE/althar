@@ -16,6 +16,9 @@
 //!   pressed in it goes; `page state`, `page eval <script>`, `page close`: what it shows, what a script says in it, gone;
 //! - `canvas open <id> [version]`: opens a canvas beside the conversation on show, answered once it is drawn;
 //! - `canvas room <id>`: a canvas drawn as in its artifact's own room, its head's actions over it, answered once drawn;
+//! - `idle [ms]`: how many frames the window draws in `ms` (5000) with nothing asked of it, and the CPU they take;
+//! - `minimise` and `activate`: puts the window away, and brings it back before the others;
+//! - `running`: what moves for as long as work runs, beside the conversation on show;
 //! - `dictate [ms]`: hears the microphone for `ms` (500) and writes down what was said, as the window's dictation would:
 //!   how many moments it heard, how loud the loudest was, and the words;
 //! - `computer <task> <thread> <call>`: what the lead of a task's turn asks of this computer (`computerBridge.ts`), as
@@ -43,6 +46,7 @@
 //! - `window`: the window's inner size, its scale, the theme it shows and whether motion is reduced;
 //! - `appearance light|dark`: shows the kit's theme, as a page's `prefers-color-scheme` does Electron's;
 //! - `motion reduce|full`: reduces motion or lets it play, as a page's `prefers-reduced-motion` does;
+//! - `kept <key>`, `keep <key> <value>`: what the window keeps under a key between launches, as a page's `localStorage`;
 //! - `quit`: quits as the menu's Quit does, answered before the app goes;
 //! - `choose folder ["<path>", …]`: what the folder picker answers from now on, as the specs answer Electron's
 //!   (`dialog.showOpenDialog` replaced), taken by [`chosen_folders`].
@@ -54,8 +58,11 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use althar_client::Standing;
+use althar_kit::foundations::{ProjectInk, ProjectMark, TaskStatus};
 use althar_kit::observe;
+use althar_kit::primitives::{LiveDot, Skeleton, Spinner, StepTrack, TaskGlyph, track_of};
 use althar_kit::theme::{ActiveTheme, Appearance, Theme};
+use althar_kit_thread::reasoning::thinking;
 use althar_window::features::canvases::model::OpenCanvas;
 use althar_window::features::canvases::view::CanvasScreen;
 use althar_window::navigation::Place;
@@ -388,6 +395,12 @@ async fn run(
             }
             _ => Err(format!("motion is reduce or full, not {motion}")),
         },
+        ["kept", key] => Ok(json!({ "kept": cx.update(|cx| view.read(cx).saved().get(key)) })),
+        ["keep", key, ..] => {
+            let value = line.splitn(3, ' ').nth(2).unwrap_or("");
+            cx.update(|cx| view.read(cx).saved().set(key, value));
+            Ok(json!({}))
+        }
         ["page", "open", url] => page_open(view, url, cx).await,
         ["page", "link", url] => page_link(view, url, cx).await,
         ["page", "state"] => Ok(cx.update(page_state)),
@@ -397,6 +410,20 @@ async fn run(
         ["canvas", "open", id] => canvas_open(view, id, None, cx).await,
         ["canvas", "open", id, version] => canvas_open(view, id, version.parse().ok(), cx).await,
         ["canvas", "room", id] => canvas_room(view, id, cx).await,
+        ["idle"] => idle(window, 5000, cx).await,
+        ["idle", ms] => match ms.parse() {
+            Ok(ms) => idle(window, ms, cx).await,
+            Err(_) => Err(format!("a time in ms, not {ms}")),
+        },
+        ["running"] => running(view, cx),
+        ["minimise"] => cx
+            .update(|cx| window.update(cx, |_, window, _| window.minimize_window()))
+            .map(|()| json!({}))
+            .map_err(|why| why.to_string()),
+        ["activate"] => cx
+            .update(|cx| window.update(cx, |_, window, _| window.activate_window()))
+            .map(|()| json!({}))
+            .map_err(|why| why.to_string()),
         ["dictate"] => dictate(500, cx).await,
         ["dictate", ms] => match ms.parse() {
             Ok(ms) => dictate(ms, cx).await,
@@ -454,19 +481,23 @@ fn tree(window: AnyWindowHandle, cx: &mut AsyncApp) -> Result<Value, String> {
             observe::record(true);
             observe::begin_frame(window);
             window.render_frame(cx);
-            // What each line reads as is the frame's: asked before the frame is let go of.
-            let lines: Vec<(PaintedText, Option<observe::Reads>)> = observe::painted_text(window)
-                .into_iter()
-                .map(|line| {
-                    let reads = observe::reads_of(&line, window);
-                    (line, reads)
+            let lines = observe::painted_text(window);
+            let nodes = observe::nodes(window);
+            let viewport = window.viewport_size();
+            // Read before the frame is forgotten, and a line's runs and its words whole with it.
+            let texts: Vec<Value> = (lines.iter().enumerate())
+                .map(|(at, line)| {
+                    let mut told = text(line, Bounds::new(Default::default(), viewport));
+                    told["at"] = at.into();
+                    if let Some(whole) = observe::whole_of(line, window) {
+                        told["whole"] = json!(whole.as_ref());
+                    }
+                    told
                 })
                 .collect();
-            let nodes = observe::nodes(window);
             observe::begin_frame(window);
             observe::record(false);
             window.keep_painted_text(false);
-            let viewport = window.viewport_size();
             let mut facts = window_facts(window, cx);
             facts["elements"] = window
                 .elements()
@@ -476,15 +507,7 @@ fn tree(window: AnyWindowHandle, cx: &mut AsyncApp) -> Result<Value, String> {
                     element(part, node)
                 })
                 .collect();
-            facts["texts"] = lines
-                .into_iter()
-                .enumerate()
-                .map(|(at, (line, reads))| {
-                    let mut told = text(&line, reads, Bounds::new(Default::default(), viewport));
-                    told["at"] = at.into();
-                    told
-                })
-                .collect();
+            facts["texts"] = texts.into();
             facts
         })
     })
@@ -567,28 +590,20 @@ fn role_name(role: gpui_kit::Role) -> String {
 }
 
 /// A line of text as it was painted: its words, its box where it was drawn, and whether any of it shows.
-fn text(line: &PaintedText, reads: Option<observe::Reads>, viewport: Bounds<Pixels>) -> Value {
+fn text(line: &PaintedText, viewport: Bounds<Pixels>) -> Value {
     let drawn = line.paint_scale.map_bounds(line.bounds);
-    let mut told = json!({
+    let runs: Vec<Value> = (observe::runs_of(line).iter())
+        .map(|run| {
+            let drawn = run.paint_scale.map_bounds(run.bounds);
+            json!({ "text": run.text.as_ref(), "bounds": bounds(drawn) })
+        })
+        .collect();
+    json!({
+        "runs": runs,
         "text": line.text.as_ref(),
         "bounds": bounds(drawn),
         "visible": line.opacity > 0. && shows(drawn, line.content_mask, viewport),
-    });
-    // What the web's page holds of it beyond what was drawn: a cut line whole, and one in pieces around boxes.
-    let reads = reads.unwrap_or_default();
-    if let Some(whole) = reads.whole {
-        told["whole"] = json!(whole.as_ref());
-    }
-    if !reads.pieces.is_empty() {
-        let piece = |(said, left, right): (gpui_kit::SharedString, Pixels, Pixels)| {
-            let mut at = line.bounds;
-            at.origin.x = left;
-            at.size.width = right - left;
-            json!({ "text": said.as_ref(), "bounds": bounds(line.paint_scale.map_bounds(at)) })
-        };
-        told["pieces"] = reads.pieces.into_iter().map(piece).collect();
-    }
-    told
+    })
 }
 
 /// Whether any of `drawn` shows inside the clip it was painted in and the window.
@@ -633,7 +648,7 @@ fn shows_itself(view: &WindowView, cx: &App) -> bool {
             Screen::Thread(thread) => thread.read(cx).ready(),
             Screen::Settings(settings) => settings.read(cx).ready(),
             Screen::New(new) => new.read(cx).ready(),
-            Screen::Page(_) => true,
+            Screen::Page(_) | Screen::News(_) => true,
         })
 }
 
@@ -821,7 +836,7 @@ async fn page_link(
             thread.task().unwrap_or(thread.thread_id()).to_owned()
         };
         let links = host::links(Some(&owner), cx);
-        host::open_link(Some(&owner), url, None, cx);
+        host::open_link(Some(&owner), url, None, Box::new(|_, _| {}), cx);
         opener::link_opens_beside(links, url)
     });
     if !beside {
@@ -946,6 +961,63 @@ async fn canvas_room(
         Ok::<_, String>(canvas)
     })?;
     drawn(&shown, cx).await
+}
+
+/// `idle [ms]`: what the window does while nothing is asked of it: how many frames it drew in `ms`, how many it showed
+/// (more, where the scene alone moves something), and the CPU this process took for them, in ms.
+async fn idle(window: AnyWindowHandle, ms: u64, cx: &mut AsyncApp) -> Result<Value, String> {
+    let drawn = || althar_window::views::DRAWN.load(std::sync::atomic::Ordering::Relaxed);
+    let shown = |cx: &mut AsyncApp| {
+        cx.update(|cx| {
+            (window.update(cx, |_, window, _| window.frames_presented()))
+                .map_err(|why| why.to_string())
+        })
+    };
+    let (before, spent) = (drawn(), crate::cpu::spent());
+    let presented = shown(cx)?;
+    cx.background_executor()
+        .timer(Duration::from_millis(ms))
+        .await;
+    let took = crate::cpu::spent().saturating_sub(spent);
+    Ok(json!({
+        "drawn": drawn() - before,
+        "shown": shown(cx)? - presented,
+        "cpuMs": took.as_secs_f64() * 1000.,
+        "ms": ms,
+    }))
+}
+
+/// What moves for as long as work runs: a task's steps with one under way, its glyph and its project's mark, what listens
+/// and what loads, and an agent thinking.
+struct Running;
+
+impl Render for Running {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Running>) -> impl IntoElement {
+        let steps = track_of(&["Plan", "Build", "Review"], 1, 1, false);
+        div()
+            .size_full()
+            .p_8()
+            .flex()
+            .flex_col()
+            .gap_4()
+            .child(StepTrack::new("driver-running", steps))
+            .child(TaskGlyph::new("driver-glyph", TaskStatus::Running))
+            .child(ProjectMark::new("driver", ProjectInk::Teal).running(true))
+            .child(LiveDot::new("driver-dot").ping(true))
+            .child(Spinner::new("driver-spinner"))
+            .child(Skeleton::new("driver-skeleton"))
+            .child(thinking("driver-thinking", None, None, false))
+    }
+}
+
+/// `running`: what moves for as long as work runs, beside the conversation on show.
+fn running(view: &Entity<WindowView>, cx: &mut AsyncApp) -> Result<Value, String> {
+    cx.update(|cx| {
+        let thread = view.read(cx).shown_thread().ok_or("no conversation")?;
+        let shown = cx.new(|_| Running);
+        thread.update(cx, |thread, cx| thread.set_beside(Some(shown.into()), cx));
+        Ok(json!({}))
+    })
 }
 
 /// `dictate [ms]`: dictation from the microphone to its words, through the port the window has it by.

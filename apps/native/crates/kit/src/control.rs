@@ -49,7 +49,9 @@ use gpui_kit::{
     div, point, px,
 };
 
-use crate::{ActiveTheme, forced::Forced, slot::SlotHandler, theme::colour};
+use crate::{
+    ActiveTheme, forced::Forced, foundations::loops::seen_over, slot::SlotHandler, theme::colour,
+};
 
 /// Where the pointer and the keyboard have a control: `:hover`, `:active` and `:focus-visible`, as CSS reads them,
 /// with what a `States` cell forces on it.
@@ -266,7 +268,7 @@ pub fn eased_over(
     window: &mut Window,
     cx: &mut App,
 ) -> Hsla {
-    let policy = Transition::new(duration).ease(move |progress| easing.sample(progress));
+    let policy = Transition::new(seen_over(duration)).ease(move |progress| easing.sample(progress));
     transition(
         (id.into(), "eased"),
         Premultiplied::from(target),
@@ -296,7 +298,7 @@ pub fn eased_number_over(
     window: &mut Window,
     cx: &mut App,
 ) -> f32 {
-    let policy = Transition::new(duration).ease(move |progress| easing.sample(progress));
+    let policy = Transition::new(seen_over(duration)).ease(move |progress| easing.sample(progress));
     transition((id.into(), "eased-number"), target, policy, window, cx)
 }
 
