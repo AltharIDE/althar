@@ -120,15 +120,15 @@ struct DirectXResources {
 // The scene's records, as long as `shaders.hlsl` has them: a field one gains is that shader's to read too, or every record
 // of a batch after the first is read from the wrong place.
 const _: () = {
-    assert!(size_of::<Quad>() == 40 * 4);
-    assert!(size_of::<Shadow>() == 32 * 4);
+    assert!(size_of::<Quad>() == 48 * 4);
+    assert!(size_of::<Shadow>() == 40 * 4);
     assert!(size_of::<PathTile>() == 14 * 4);
     assert!(size_of::<PathCurve>() == 10 * 4);
-    assert!(size_of::<PathPaint>() == 28 * 4);
-    assert!(size_of::<Underline>() == 16 * 4);
-    assert!(size_of::<MonochromeSprite>() == 28 * 4);
-    assert!(size_of::<SubpixelSprite>() == 28 * 4);
-    assert!(size_of::<PolychromeSprite>() == 24 * 4);
+    assert!(size_of::<PathPaint>() == 36 * 4);
+    assert!(size_of::<Underline>() == 24 * 4);
+    assert!(size_of::<MonochromeSprite>() == 36 * 4);
+    assert!(size_of::<SubpixelSprite>() == 36 * 4);
+    assert!(size_of::<PolychromeSprite>() == 32 * 4);
 };
 
 struct DirectXRenderPipelines {

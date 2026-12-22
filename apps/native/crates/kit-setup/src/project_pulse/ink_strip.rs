@@ -6,13 +6,11 @@
 //! the pointer alone. With motion reduced nothing turns: a roll picks at once.
 //!
 //! The web hears the strip's end from its `transitionend`; here a timer of the same length says it, and the strip
-//! settles then. The window's ends fade out (`mask-image`, which the engine doesn't draw) under two gradients of the
-//! card's own paper laid over them, which hide what the mask would.
+//! settles then.
 
 use std::{rc::Rc, time::Duration};
 
 use althar_kit::{
-    ActiveTheme,
     control::focus_handle,
     css::{El, Module, el},
     forced::{self, Kind},
@@ -28,8 +26,7 @@ use althar_words::words;
 use gpui_kit::{
     AnyElement, App, ClickEvent, ElementId, Entity, InteractiveElement as _, IntoElement,
     KeyUpEvent, RenderOnce, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Window, accesskit, div, linear_color_stop, linear_gradient, prelude::FluentBuilder as _,
-    relative,
+    Window, accesskit, div,
 };
 
 use super::pulse::INK_WHEEL;
@@ -234,7 +231,6 @@ impl RenderOnce for InkStrip {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let said = &words().kit.setup.project_pulse;
         let id = self.id.clone();
-        let theme = cx.theme().tokens;
         let at = INK_WHEEL
             .iter()
             .position(|one| *one == self.value)
@@ -464,26 +460,6 @@ impl RenderOnce for InkStrip {
             }
         }
 
-        let paper = althar_kit::theme::colour(theme.paper);
-        // Opaque at the window's end, clear a share in.
-        let fade = |right: bool| {
-            let (from, to) = if right {
-                (paper.opacity(0.), paper)
-            } else {
-                (paper, paper.opacity(0.))
-            };
-            div()
-                .absolute()
-                .top_0()
-                .bottom_0()
-                .w(relative(0.18))
-                .map(|fade| if right { fade.right_0() } else { fade.left_0() })
-                .bg(linear_gradient(
-                    90.,
-                    linear_color_stop(from, 0.),
-                    linear_color_stop(to, 1.),
-                ))
-        };
         let before = IconButton::new(sub(&id, "before"), IconName::ChevronL, said.before)
             .size(IconButtonSize::Small)
             .on_click({
@@ -539,9 +515,7 @@ impl RenderOnce for InkStrip {
                     .child(dots.into_iter().fold(track, |track, dot| match dot {
                         Dot::Plain(dot) => track.child(dot),
                         Dot::Radio(tip) => track.element(tip),
-                    }))
-                    .element(fade(false))
-                    .element(fade(true)),
+                    })),
             )
             .child(el(&STYLES, "step").styling(after))
             .element(surprise)

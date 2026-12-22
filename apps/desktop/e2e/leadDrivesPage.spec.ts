@@ -90,7 +90,7 @@ test('a lead opens the page beside its task, reads it, types and clicks, and its
     expect(opened).toMatch(/page_open: Opened http:\/\/localhost:\d+\/.* \(“Refunds”\), beside the conversation, on screen\./)
     expect(opened).not.toContain('still loading')
     expect(await leadSaid(page, /textbox "Note"/)).toMatch(/textbox "Note" \[ref=e\d+\]/)
-    const button = await leadSaid(page, /button "Approve"/)
+    const button = await leadSaid(page, /button "Approve" \[ref/)
     expect(button).toMatch(/button "Approve" \[ref=e\d+\]/)
     await leadSaid(page, /status: Approved: Refund approved/)
     expect(await inside.run<string>('document.getElementById("status").textContent')).toBe('Approved: Refund approved')
