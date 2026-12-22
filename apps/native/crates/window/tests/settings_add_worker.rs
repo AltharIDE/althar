@@ -10,12 +10,14 @@ mod workers;
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use althar_client::HERE;
 use althar_client::elsewhere::model::{
     WorkerCheck, WorkerReleaseState, WorkerSetup, WorkerSetupAction,
 };
 use althar_contract::{ErrorCode, ErrorCodeNotFound, WorkspaceWorkers};
 use althar_kit_setup::computers::add_worker::WorkerPhase;
 use althar_kit_setup::computers::{WorkerReachTone, WorkerWay};
+use althar_store::testing::FakeWorkspace;
 use althar_window::features::settings::add_worker::{
     AddWorker, CODE_GRACE, CONNECT_DEADLINE, CONNECT_GRACE, Code, Joins, Outside, REACH_AGAIN,
     check_problem, checked_line, code_view, connect_of, problem_of, setup_view, ssh_target_of,
@@ -23,7 +25,7 @@ use althar_window::features::settings::add_worker::{
 };
 use serde_json::{Value, json};
 
-use support::{Opened, opened};
+use support::{Opened, opened, opened_as};
 use workers::FakeWorkers;
 
 const WORKER: &str = "wrk_77777777777777777777777777777777";
@@ -31,7 +33,7 @@ const BASE: &str = "https://example.invalid/host-v0.2.0";
 
 fn setup(more: Value) -> WorkerSetup {
     let mut setup = json!({
-        "target": { "target": "build@box" }, "name": "box", "phase": "running", "at": 3, "log": [],
+        "target": { "target": "build@box" }, "workspace": { "id": HERE, "name": "This Mac" }, "name": "box", "phase": "running", "at": 3, "log": [],
     });
     for (key, value) in more.as_object().unwrap() {
         setup[key] = value.clone();
@@ -326,8 +328,10 @@ struct Adding {
 
 /// The dialog open, over SSH.
 fn adding() -> Adding {
-    let on = opened();
-    let app = FakeWorkers::new();
+    adding_to(opened(), FakeWorkers::new(), "This Mac")
+}
+
+fn adding_to(on: Opened, app: Rc<FakeWorkers>, name: &str) -> Adding {
     let added: Rc<RefCell<Vec<String>>> = Rc::default();
     let hears = added.clone();
     let adder = AddWorker::new(
@@ -335,7 +339,7 @@ fn adding() -> Adding {
         Some(app.clone()),
         Outside {
             here: true,
-            workspace: "This Mac".into(),
+            workspace: name.into(),
             added: Box::new(move |id| hears.borrow_mut().push(id.to_owned())),
         },
         &on.scope,
@@ -405,7 +409,7 @@ fn asks_for_an_address_it_can_read_shows_the_setup_at_once_and_takes_it_back_whe
         (shown.name.as_str(), shown.phase, shown.at),
         ("box", WorkerPhase::Running, 0)
     );
-    assert_eq!(a.app.last_asked(), "set up build@box Some(2222) true");
+    assert_eq!(a.app.last_asked(), "set up build@box Some(2222) true here");
     a.app
         .set_up
         .give(Err("Another worker is being added.".into()));
@@ -442,6 +446,52 @@ fn has_its_workspace_sign_the_workers_key_once_and_hands_what_it_gave_to_the_app
     assert!(
         matches!(a.last_act(), WorkerSetupAction::Enroll { grant } if grant["workerId"] == WORKER)
     );
+}
+
+#[test]
+fn has_only_the_workspace_that_started_the_setup_sign_its_key_with_another_ones_screen_kept() {
+    let app = FakeWorkers::new();
+    // This computer's screen is kept, and hears the app first.
+    let here = adding_to(opened(), app.clone(), "This Mac");
+    let studio = adding_to(
+        opened_as("home_studio", FakeWorkspace::new()),
+        app.clone(),
+        "studio",
+    );
+    for one in [&here, &studio] {
+        one.on.calls.answer("AddWorker", |_| Ok(json!({
+            "addresses": [], "authority": "ca", "certificate": "cert", "port": 6770, "serverName": "s",
+            "workerId": WORKER, "workspaceId": "ws",
+        })));
+    }
+    studio.adder.set_address("build@box");
+    studio.adder.add();
+    assert!(app.last_asked().ends_with("home_studio"));
+    let of_studio = |more: Value| {
+        let mut all = json!({ "workspace": { "id": "home_studio", "name": "studio" } });
+        for (key, value) in more.as_object().unwrap() {
+            all[key] = value.clone();
+        }
+        setup(all)
+    };
+    app.tell(Some(of_studio(
+        json!({ "phase": "enroll", "publicKey": "key_1" }),
+    )));
+    here.on.runtime.run();
+    studio.on.runtime.run();
+    assert!(here.on.calls.made_of("AddWorker").is_empty());
+    assert_eq!(studio.on.calls.made_of("AddWorker").len(), 1);
+    assert_eq!(app.acts.borrow().len(), 1);
+
+    // Checked, not connected: only its own workspace has it asked why, and both say which one it joins.
+    app.tell(Some(of_studio(json!({
+        "phase": "done", "at": 6, "workerId": WORKER,
+    }))));
+    let asked = app.acts.borrow().len();
+    here.on.runtime.adjust(CONNECT_GRACE);
+    assert_eq!(app.acts.borrow().len(), asked);
+    studio.on.runtime.adjust(CONNECT_GRACE);
+    assert!(matches!(studio.last_act(), WorkerSetupAction::Reach { .. }));
 }
 
 #[test]
