@@ -601,6 +601,16 @@ impl ChangeView {
             Some(FileView::Ready { lines, .. }) => lines.clone(),
             _ => Vec::new(),
         };
+        // Focus that falls to nothing while a diff is up comes back to the view, as Radix's `FocusScope` takes it back
+        // where the diff's colours land and its words are drawn anew: the keys keep working.
+        if !lines.is_empty() && kept.read(cx).shown && window.focused(cx).is_none() {
+            let content = content.clone();
+            after_frame(window, cx, move |window, cx| {
+                if window.focused(cx).is_none() {
+                    content.focus(window, cx);
+                }
+            });
+        }
         let markdown_file = current
             .as_ref()
             .is_some_and(|file| is_markdown_path(&file.path) && !file.binary && !file.generated);
