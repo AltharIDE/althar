@@ -208,6 +208,11 @@ pub enum ToHelper {
         page: PageId,
         shown: bool,
     },
+    /// Whether a page that asks to stay as it is left is left all the same, as when an agent acts on it.
+    Leaves {
+        page: PageId,
+        leaves: bool,
+    },
     /// A DevTools protocol message for the page (`{"id":…,"method":…,"params":…}`), as Electron's
     /// `webContents.debugger.sendCommand` sends one.
     Devtools {

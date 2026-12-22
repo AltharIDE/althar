@@ -1,7 +1,7 @@
 //! One page's handlers: what CEF tells the helper of a page, passed on to the window as lines, and its frames painted
 //! into the page's shared mapping.
 
-use std::sync::atomic::AtomicU32;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
 use althar_web::addresses::sign_in_of;
@@ -133,6 +133,8 @@ pub struct Shared {
     /// The address the page's last navigation set out for, before any redirect, and the one its document stands at.
     pub setting_out: Mutex<String>,
     pub stands_at: Mutex<String>,
+    /// Left though it asks to stay: an agent is acting on it.
+    pub leaves: AtomicBool,
 }
 
 /// A CEF object held across threads: CEF's ref-counted callbacks may be called from any thread.
@@ -590,10 +592,14 @@ wrap_jsdialog_handler! {
             _is_reload: ::std::os::raw::c_int,
             callback: Option<&mut JsdialogCallback>,
         ) -> ::std::os::raw::c_int {
-            // A leave-page dialog never shows: the page is left, as Electron's pages left it.
-            say(&FromHelper::AskedToStay { page: self.shared.page });
+            // A leave-page dialog never shows: a page an agent acts on is left, and the agent hears it; the person's own
+            // leaving is the page's to stop, as in Electron's.
+            let leaves = self.shared.purpose != Purpose::Beside || self.shared.leaves.load(Ordering::SeqCst);
+            if leaves {
+                say(&FromHelper::AskedToStay { page: self.shared.page });
+            }
             if let Some(callback) = callback {
-                callback.cont(1, None);
+                callback.cont(i32::from(leaves), None);
             }
             1
         }
@@ -619,27 +625,25 @@ wrap_download_handler! {
 
     impl DownloadHandler {
         fn can_download(&self, _browser: Option<&mut Browser>, url: Option<&CefString>, _request_method: Option<&CefString>) -> ::std::os::raw::c_int {
-            // Never kept here: refused, and one from a web address offered to the person's browser (`guards.ts`).
-            let url = string(url);
-            let name = url
-                .split(['?', '#'])
-                .next()
-                .and_then(|path| path.rsplit('/').find(|part| !part.is_empty()))
-                .unwrap_or("download")
-                .to_owned();
-            let offered = if self.shared.purpose == Purpose::Beside { althar_web::guards::download_offered(&url) } else { None };
-            say(&FromHelper::Download { page: self.shared.page, name, offered });
-            0
+            // Let as far as its name, which its answer says (`on_before_download`).
+            let _ = url;
+            1
         }
 
         fn on_before_download(
             &self,
             _browser: Option<&mut Browser>,
-            _download_item: Option<&mut DownloadItem>,
-            _suggested_name: Option<&CefString>,
+            download_item: Option<&mut DownloadItem>,
+            suggested_name: Option<&CefString>,
             _callback: Option<&mut BeforeDownloadCallback>,
         ) -> ::std::os::raw::c_int {
-            // Not handled: the download is cancelled.
+            // Never kept here: refused, and one from a web address offered to the person's browser (`guards.ts`). Not
+            // handled, it is cancelled.
+            let url = download_item.map(|item| CefString::from(&item.url()).to_string()).unwrap_or_default();
+            let named = string(suggested_name);
+            let name = if named.is_empty() { althar_web::guards::name_of(&url) } else { named };
+            let offered = if self.shared.purpose == Purpose::Beside { althar_web::guards::download_offered(&url) } else { None };
+            say(&FromHelper::Download { page: self.shared.page, name, offered });
             0
         }
     }
