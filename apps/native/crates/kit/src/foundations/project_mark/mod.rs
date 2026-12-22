@@ -194,7 +194,12 @@ impl RenderOnce for ProjectMark {
             .size_full()
             .opacity(if self.quiet { 0.45 } else { 1. })
             .child(Picture::new(tile));
-        let mut mark = div().relative().flex_none().size(px(size)).child(tile);
+        let mut mark = div()
+            .relative()
+            .flex_none()
+            .size(px(size))
+            .rounded(px(corner))
+            .child(tile);
         mark.style().refine(&self.style);
 
         // Work runs: an arc goes round, on a faint track, a little way out from its edge. The arc goes round from where
