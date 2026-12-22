@@ -80,9 +80,68 @@ pub fn thread_link_address(address: &str) -> Option<String> {
     web(address).map(|(_, _, written)| written)
 }
 
+/// What a link in the window of a workspace elsewhere hands there: an https page of a host the web reaches. An address on
+/// this computer or its network names the workspace's own there, never this one's, so none is opened (`ipc/policy.ts`,
+/// `remoteExternalUrl`).
+pub fn remote_external_url(address: &str) -> Option<String> {
+    let url = url::Url::parse(address).ok()?;
+    if url.scheme() != "https" || !url.username().is_empty() || url.password().is_some() {
+        return None;
+    }
+    let public = match url.host()? {
+        url::Host::Domain(host) => {
+            let host = host.strip_suffix('.').unwrap_or(host);
+            host.contains('.') && !host.ends_with(".localhost") && !host.ends_with(".local")
+        }
+        url::Host::Ipv4(ip) => {
+            let [a, ..] = ip.octets();
+            !(a == 0 || ip.is_private() || ip.is_loopback() || ip.is_link_local())
+        }
+        url::Host::Ipv6(ip) => {
+            let first = ip.segments()[0];
+            !(ip.is_loopback()
+                || ip.is_unspecified()
+                || ip.to_ipv4_mapped().is_some()
+                || first & 0xfe00 == 0xfc00
+                || first & 0xffc0 == 0xfe80)
+        }
+    };
+    public.then(|| url.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_link_from_a_workspace_elsewhere_never_opens_what_is_on_this_computer_or_its_network() {
+        for address in [
+            "file:///tmp/private",
+            "http://example.test",
+            "https://localhost",
+            "https://localhost.",
+            "https://127.1",
+            "https://2130706433",
+            "https://10.2.3.4",
+            "https://192.168.0.1",
+            "https://172.16.2.3",
+            "https://169.254.1.1",
+            "https://[::1]",
+            "https://[::]",
+            "https://[::ffff:127.0.0.1]",
+            "https://[fd00::1]",
+            "https://[fe80::1]",
+            "https://printer",
+            "https://private.local",
+            "https://user:password@example.test",
+        ] {
+            assert_eq!(remote_external_url(address), None, "{address}");
+        }
+        assert_eq!(
+            remote_external_url("https://github.com/AltharIDE/althar").as_deref(),
+            Some("https://github.com/AltharIDE/althar")
+        );
+    }
 
     #[test]
     fn what_a_windows_navigation_hands_to_the_persons_browser() {

@@ -232,6 +232,8 @@ impl AppWorkers {
         let ends = workers.clone();
         let _quits = cx.on_app_quit(move |_| {
             ends.stop();
+            // A program called off is stopped by a thread of its own, which the app doesn't outlast.
+            althar_shell::workspaces::run::stop_all();
             async {}
         });
         Rc::new(AppWorkers {
@@ -242,6 +244,83 @@ impl AppWorkers {
             sign_in_heard,
             _telling,
         })
+    }
+}
+
+/// Where the workspace asks workers to reach it, as a window passes them on: `host:port` each, a few, nothing else (the
+/// worker's script refuses them all over one it can't read).
+fn workspace_addresses(given: &[String]) -> Vec<String> {
+    let reads = |address: &&String| {
+        (1..=270).contains(&address.len())
+            && (address.bytes())
+                .all(|byte| byte.is_ascii_alphanumeric() || b".:[]_-".contains(&byte))
+    };
+    given.iter().filter(reads).take(16).cloned().collect()
+}
+
+/// Workers as a window on a workspace paired over the network, or in a WSL distro, has them: what is added is told, but none
+/// is added, checked or signed in over SSH, as this computer's SSH isn't that workspace's.
+pub struct OutOfReach(pub Rc<dyn WorkersHost>);
+
+impl OutOfReach {
+    fn refused<A: 'static>() -> BoxedLocal<Result<A, String>> {
+        async { Err(words().main.app.workers.paired_workspace.to_owned()) }.boxed_local()
+    }
+}
+
+impl WorkersHost for OutOfReach {
+    fn release(&self, fresh: bool) -> BoxedLocal<Result<WorkerReleaseState, String>> {
+        self.0.release(fresh)
+    }
+
+    fn setup(&self) -> Option<WorkerSetup> {
+        self.0.setup()
+    }
+
+    fn hear_setup(&self, told: Weak<dyn Fn()>) {
+        self.0.hear_setup(told);
+    }
+
+    fn set_up(
+        &self,
+        _target: SshTarget,
+        _here: bool,
+        _workspace: SetupWorkspace,
+    ) -> BoxedLocal<Result<(), String>> {
+        Self::refused()
+    }
+
+    fn act(&self, action: WorkerSetupAction) {
+        self.0.act(action);
+    }
+
+    fn agents(&self, _ssh: &str) -> BoxedLocal<Result<Vec<CheckedAgent>, String>> {
+        Self::refused()
+    }
+
+    fn check(&self, _ssh: &str) -> BoxedLocal<Result<Option<WorkerSandbox>, String>> {
+        Self::refused()
+    }
+
+    fn reach(
+        &self,
+        _ssh: &str,
+        _worker_id: &str,
+        _addresses: &[String],
+    ) -> BoxedLocal<Result<WorkerReachFound, String>> {
+        Self::refused()
+    }
+
+    fn sign_in(&self, _ssh: &str, _agent: &str, _device: bool) -> BoxedLocal<Result<(), String>> {
+        Self::refused()
+    }
+
+    fn sign_in_act(&self, act: SignInAct) {
+        self.0.sign_in_act(act);
+    }
+
+    fn hear_sign_in(&self, told: Weak<HearsSignIn>) {
+        self.0.hear_sign_in(told);
     }
 }
 
@@ -305,7 +384,7 @@ impl WorkersHost for AppWorkers {
         addresses: &[String],
     ) -> BoxedLocal<Result<WorkerReachFound, String>> {
         let (workers, ssh) = (self.workers.clone(), ssh.to_owned());
-        let (id, addresses) = (worker_id.to_owned(), addresses.to_vec());
+        let (id, addresses) = (worker_id.to_owned(), workspace_addresses(addresses));
         apart(move || workers.reach(&ssh, &id, &addresses).map_err(why))
     }
 

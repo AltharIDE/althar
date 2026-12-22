@@ -44,8 +44,8 @@ impl WindowChrome {
             return bar;
         }
         bar.on_close_window(|_, window, _| window.remove_window())
-            .on_minimize(|_, window, _| window.minimize_window())
-            .on_toggle_maximize(|_, window, _| window.zoom_window())
+            .on_minimize(|_, window, _| buttons::minimize(window))
+            .on_toggle_maximize(|_, window, _| buttons::toggle_maximize(window))
     }
 
     /// A bar of the window's own over a screen that has none, as one shown before the workspace opens: without it a
@@ -67,20 +67,90 @@ impl WindowChrome {
         };
         let does = TitleBarWindow {
             on_close: std::rc::Rc::new(|window, _| window.remove_window()),
-            on_minimize: std::rc::Rc::new(|window, _| window.minimize_window()),
-            on_toggle_maximize: std::rc::Rc::new(|window, _| window.zoom_window()),
-            maximized: Some(window.is_maximized()),
+            on_minimize: std::rc::Rc::new(|window, _| buttons::minimize(window)),
+            on_toggle_maximize: std::rc::Rc::new(|window, _| buttons::toggle_maximize(window)),
+            maximized: Some(buttons::maximized(window)),
         };
         (bar, does)
     }
 }
 
 impl WindowView {
+    /// Whose manner its bar's buttons are drawn in, as a spec reads it; none where it draws none.
+    #[cfg(feature = "test-hooks")]
+    pub fn buttons_look(&self) -> Option<althar_kit_chrome::window_buttons::WindowButtonsLook> {
+        self.chrome.controls.as_ref().map(|controls| controls.look)
+    }
+
     /// How the window it is in is dressed.
     pub fn set_chrome(&mut self, chrome: WindowChrome, cx: &mut Context<WindowView>) {
         if self.chrome != chrome {
             self.chrome = chrome;
             cx.notify();
         }
+    }
+}
+
+/// What the bar's buttons do to the window. A spec catches them (`test-hooks`), as it replaces Electron's
+/// `BrowserWindow.minimize` and `maximize`: its display has no window manager to do either.
+pub mod buttons {
+    use gpui_kit::Window;
+
+    #[cfg(feature = "test-hooks")]
+    mod caught {
+        use std::cell::{Cell, RefCell};
+
+        thread_local! {
+            /// What the buttons asked for, once a spec catches it.
+            pub static ASKED: RefCell<Option<Vec<&'static str>>> = const { RefCell::new(None) };
+            pub static MAXIMIZED: Cell<bool> = const { Cell::new(false) };
+        }
+
+        /// Keeps what a button asked for where a spec catches it; whether it did.
+        pub fn keep(asked: &'static str) -> bool {
+            ASKED.with_borrow_mut(|kept| kept.as_mut().map(|kept| kept.push(asked)).is_some())
+        }
+    }
+
+    /// Catches what the buttons ask of the window from now on, its maximized state kept here.
+    #[cfg(feature = "test-hooks")]
+    pub fn catch() {
+        caught::ASKED.with_borrow_mut(|asked| *asked = Some(Vec::new()));
+    }
+
+    /// What the buttons asked of the window since it was caught.
+    #[cfg(feature = "test-hooks")]
+    pub fn asked() -> Vec<&'static str> {
+        caught::ASKED.with_borrow(|asked| asked.clone().unwrap_or_default())
+    }
+
+    pub(crate) fn minimize(window: &Window) {
+        #[cfg(feature = "test-hooks")]
+        if caught::keep("minimize") {
+            return;
+        }
+        window.minimize_window();
+    }
+
+    pub(crate) fn toggle_maximize(window: &mut Window) {
+        #[cfg(feature = "test-hooks")]
+        if caught::keep(if caught::MAXIMIZED.get() {
+            "unmaximize"
+        } else {
+            "maximize"
+        }) {
+            caught::MAXIMIZED.set(!caught::MAXIMIZED.get());
+            window.refresh();
+            return;
+        }
+        window.zoom_window();
+    }
+
+    pub(crate) fn maximized(window: &Window) -> bool {
+        #[cfg(feature = "test-hooks")]
+        if caught::ASKED.with_borrow(Option::is_some) {
+            return caught::MAXIMIZED.get();
+        }
+        window.is_maximized()
     }
 }

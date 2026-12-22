@@ -95,7 +95,21 @@ pub trait Mark {
 
 /// Puts the mark in the tray, its clicks and menu heard on `heard`; none where the platform's tray can't take it.
 pub fn put(shown: Shown, heard: async_channel::Sender<Heard>) -> Option<Box<dyn Mark>> {
+    #[cfg(feature = "test-hooks")]
+    if std::env::var("ALTHAR_FAKE_TRAY").is_ok_and(|asked| asked == "1") {
+        // A desktop's tray stood in for, where the display the specs run on has none to take the mark.
+        return Some(platform::put(shown, heard).unwrap_or_else(|| Box::new(StandIn)));
+    }
     platform::put(shown, heard)
+}
+
+/// The mark in a tray that isn't there, for the specs.
+#[cfg(feature = "test-hooks")]
+struct StandIn;
+
+#[cfg(feature = "test-hooks")]
+impl Mark for StandIn {
+    fn show(&mut self, _: Shown) {}
 }
 
 /// A place the tray gave in the screens' own pixels, in the points GPUI places windows in: a screen's scale divides it,
