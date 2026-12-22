@@ -28,7 +28,8 @@
 //! - `check <ssh target> [launcher] [profile]`: checks a host over SSH, as Add a workspace does, for the window on show: its check's id;
 //! - `connect <check> <name>`: saves the workspace checked and opens it in the window's place;
 //! - `pair <code> <name>`: pairs a workspace by its code, as Add a workspace does, and opens it in the window's place;
-//! - `switch <local|saved id>`: opens a workspace in the window's place, as the chip's menu does;
+//! - `switch <local|saved id> …`: opens a workspace in the window's place, as the chip's menu does, or several, each
+//!   asked for before the one before it shows;
 //! - `forget <saved id>`, `restore <saved id>`: forgets a saved workspace, a paired one's key with it, and puts both
 //!   back (Undo), as Manage workspaces does;
 //! - `manage`, `manage connect`, `manage close`: shows Manage workspaces, or Connect a workspace, over the window on
@@ -161,7 +162,7 @@ pub fn start(shell: Rc<Shell>, cx: &mut App) {
 /// Which of Althar's windows a line acts on.
 #[derive(Debug, PartialEq, Eq)]
 enum Named<'a> {
-    /// The window on show, in the OS window that opened first.
+    /// The window on show, in the OS window in front.
     Shown,
     /// The tray's sheet, or the island round the notch.
     Tray,
@@ -169,10 +170,9 @@ enum Named<'a> {
     One(&'a str),
 }
 
-/// A window's name for the driver: the OS window it is in, and the workspace it is on. Another is another's: one opened
-/// after it closed never has it.
-fn name_of(window: u64, workspace: &str) -> String {
-    format!("{window}:{workspace}")
+/// A window's name for the driver: its own, whatever OS window it shows in, and never that of one opened after it closed.
+fn name_of(view: &Entity<WindowView>) -> String {
+    view.entity_id().as_u64().to_string()
 }
 
 /// A line's window (`@<name> …`), and its command.
@@ -218,21 +218,20 @@ async fn heard_line(
     let windows = shell.os_windows();
     let on = match &name {
         Named::One(name) => cx.update(|cx| {
-            windows.iter().find_map(|(window, frame)| {
-                let frame = frame.read(cx);
-                let id = window.window_id().as_u64();
-                let workspace = frame
-                    .ids()
-                    .into_iter()
-                    .find(|one| name_of(id, one) == *name)?;
-                let view = frame.window(&workspace)?.clone();
-                Some((*window, view, workspace))
+            windows.iter().find_map(|window| {
+                let (workspace, view) =
+                    (window.views(cx).into_iter()).find(|(_, view)| name_of(view) == *name)?;
+                Some((window.handle, view, workspace))
             })
         }),
         _ => cx.update(|cx| {
-            let (window, frame) = windows.first()?;
-            let frame = frame.read(cx);
-            Some((*window, frame.shown().clone(), frame.shown_id().to_owned()))
+            let window = shell.front(cx)?;
+            let frame = window.frame.read(cx);
+            Some((
+                window.handle,
+                frame.shown().clone(),
+                frame.shown_id().to_owned(),
+            ))
         }),
     };
     // What acts on the app's picker or its tray needs no window.
@@ -245,14 +244,25 @@ async fn heard_line(
     if let Some(said) = workspace_command(line, &workspace, shell, cx).await {
         return said;
     }
-    // Parked behind another, a window draws nothing and can't be pressed, but keeps what it kept and stands as it does.
-    let parked = cx.update(|cx| {
-        windows
-            .iter()
-            .any(|(one, frame)| *one == window && frame.read(cx).shown_id() != workspace)
+    // Parked behind another, a window can't be pressed, but keeps what it kept and stands as it does.
+    let behind = cx.update(|cx| {
+        (windows.iter())
+            .find(|one| one.handle == window && one.frame.read(cx).shown_id() != workspace)
+            .map(|one| one.frame.clone())
     });
+    // What it would draw is read all the same, as a page hidden with its window has it.
+    if let Some(frame) = &behind
+        && line == "tree"
+    {
+        let before = frame.update(cx, |frame, cx| frame.draw_instead(&workspace, cx));
+        let read = tree(window, cx);
+        if let Some(before) = before {
+            frame.update(cx, |frame, cx| frame.draw_instead(&before, cx));
+        }
+        return said(read);
+    }
     let reads = line == "state" || line.starts_with("kept ") || line.starts_with("keep ");
-    if parked && !reads {
+    if behind.is_some() && !reads {
         return not_there("parked");
     }
     run(line, &view, window, shell, session, cx).await
@@ -348,8 +358,9 @@ async fn workspace_command(
     let controller = shell.elsewhere.controller().clone();
     let answer: Result<Value, String> = match words.as_slice() {
         ["workspaces"] => cx.update(|cx| {
-            let frame = shell.frame.borrow().clone();
-            let held = frame.map(|frame| frame.read(cx).ids()).unwrap_or_default();
+            let held = (shell.holding(shown, cx))
+                .map(|window| window.frame.read(cx).ids())
+                .unwrap_or_default();
             controller.overview().map(|overview| {
                 let saved: Vec<Value> = overview
                     .workspaces
@@ -391,8 +402,9 @@ async fn workspace_command(
             .pair(owner, &json!(code), &json!(name))
             .await
             .map(|()| json!({})),
-        ["switch", id] => controller
-            .open(owner, &json!(id), None, None, None, None)
+        // Each at once, as picks made before a window has drawn.
+        ["switch", ids @ ..] => (ids.iter())
+            .try_for_each(|id| controller.open(owner, &json!(id), None, None, None, None))
             .map(|()| json!({})),
         ["forget", id] => shell
             .elsewhere
@@ -407,15 +419,15 @@ async fn workspace_command(
             .await
             .map(|()| json!({})),
         ["manage"] => {
-            cx.update(|cx| shell.manage(true, cx));
+            cx.update(|cx| shell.manage(shown, true, cx));
             Ok(json!({}))
         }
         ["manage", "connect"] => {
-            cx.update(|cx| shell.connect_dialog(cx));
+            cx.update(|cx| shell.connect_dialog(shown, cx));
             Ok(json!({}))
         }
         ["manage", "close"] => {
-            cx.update(|cx| shell.manage(false, cx));
+            cx.update(|cx| shell.manage(shown, false, cx));
             Ok(json!({}))
         }
         ["apart", id] => controller
@@ -1496,10 +1508,9 @@ mod tests {
     fn a_line_names_its_window_before_its_command() {
         assert_eq!(named("tree"), (Named::Shown, "tree"));
         assert_eq!(named("@tray tree"), (Named::Tray, "tree"));
-        let name = name_of(4_294_967_297, "here");
         assert_eq!(
-            named(&format!("@{name} type \"@you hi\"")),
-            (Named::One(&name), "type \"@you hi\"")
+            named("@4294967297 type \"@you hi\""),
+            (Named::One("4294967297"), "type \"@you hi\"")
         );
     }
 

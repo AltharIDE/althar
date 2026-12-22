@@ -3,10 +3,11 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { budget } from '@althar/testing/budget'
-import { expect, type Page, test } from '@playwright/test'
+import { test } from '@playwright/test'
 
 import { repository } from '../tests/repository'
-import { launch, openFirstProject, shownWindows, still, windowIdOf } from './support'
+import { expect, launch } from './driver/driver'
+import { openFirstProject } from './driver/flows'
 
 /*
  * The workspaces in this computer's window, with a workspace saved and no SSH host to
@@ -32,12 +33,6 @@ const studio = {
   ssh: { target: 'me@studio.invalid' },
 }
 
-/** Picks made from a window one after another, each before the window the first opens has drawn. */
-const pick = (page: Page, ...ids: string[]) =>
-  page.evaluate((all) => {
-    for (const id of all) void window.althar.workspaces!.open(id)
-  }, ids)
-
 test('leads the bar with this computer once a workspace is saved, and Manage workspaces by each workspace’s projects', async () => {
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
   const projects = join(home, 'Projects')
@@ -59,124 +54,124 @@ test('leads the bar with this computer once a workspace is saved, and Manage wor
     }),
     { mode: 0o600 },
   )
-  const { electronApp, page } = await launch(home)
+  const app = await launch(home)
   try {
-    await openFirstProject(electronApp, page, repository(projects))
+    await openFirstProject(app, repository(projects))
     // With a workspace saved, this computer leads the bar, named as the system names it.
-    const chip = page.getByRole('button', { name: /^This (Mac|PC|computer)\. Computers$/ })
+    const chip = app.window.getByRole('button', { name: /^This (Mac|PC|computer)\. Computers$/ })
     await expect(chip).toBeVisible()
     await chip.click()
-    const menu = page.getByRole('menu', { name: 'Computers' })
+    const menu = app.window.getByRole('menu', { name: 'Computers' })
     await expect(menu.getByRole('menuitem', { name: /hetzner-01/ })).toBeVisible()
-    await still(page)
-    await menu.screenshot({ path: 'test-results/homes-manage-01-menu.png', scale: 'css' })
+    await app.window.still()
+    await menu.screenshot({ path: 'test-results/homes-manage-01-menu.png' })
     await menu.getByRole('menuitem', { name: 'Manage workspaces…' }).click()
 
-    const manage = page.getByRole('dialog', { name: 'Workspaces' })
+    const manage = app.window.getByRole('dialog', { name: 'Workspaces' })
     await expect(manage.getByRole('button', { name: /^kestrel/ })).toBeVisible()
     await expect(manage.getByRole('button', { name: 'ledger', exact: true })).toBeVisible()
     await expect(manage.getByText('40 minutes ago', { exact: true })).toBeVisible()
     for (const scheme of ['light', 'dark'] as const) {
-      await page.emulateMedia({ colorScheme: scheme })
-      await still(page)
-      await manage.screenshot({ path: `test-results/homes-manage-02-${scheme}.png`, scale: 'css' })
+      await app.window.emulate({ colorScheme: scheme })
+      await app.window.still()
+      await manage.screenshot({ path: `test-results/homes-manage-02-${scheme}.png` })
     }
-    await page.emulateMedia({ colorScheme: 'light' })
+    await app.window.emulate({ colorScheme: 'light' })
 
     await manage.getByRole('button', { name: 'hetzner-01, more' }).click()
-    await page.getByRole('menuitem', { name: 'Rename' }).click()
+    await app.window.getByRole('menuitem', { name: 'Rename' }).click()
     await manage.getByLabel('Name', { exact: true }).fill('Discard this name')
-    await still(page)
-    await manage.screenshot({ path: 'test-results/homes-manage-rename.png', scale: 'css' })
+    await app.window.still()
+    await manage.screenshot({ path: 'test-results/homes-manage-rename.png' })
     await manage.getByLabel('Name', { exact: true }).press('Escape')
     await expect(manage).toBeVisible()
     await expect(manage.getByText('hetzner-01', { exact: true })).toBeVisible()
-    expect(await page.evaluate(async () => (await window.althar.workspaces!.list())[0]?.name)).toBe('hetzner-01')
+    expect((await app.window.savedWorkspaces())[0]?.name).toBe('hetzner-01')
 
     await manage.getByRole('button', { name: 'hetzner-01, more' }).click()
-    await page.getByRole('menuitem', { name: 'Edit connection' }).click()
+    await app.window.getByRole('menuitem', { name: 'Edit connection' }).click()
     await expect(manage.getByLabel('SSH host', { exact: true })).toBeFocused()
     await manage.getByLabel('SSH host', { exact: true }).fill('me@hetzner-02.invalid')
-    await still(page)
-    await manage.screenshot({ path: 'test-results/homes-manage-03-edit.png', scale: 'css' })
+    await app.window.still()
+    await manage.screenshot({ path: 'test-results/homes-manage-03-edit.png' })
     await manage.getByRole('button', { name: 'Cancel', exact: true }).click()
     await manage.getByRole('button', { name: 'Close', exact: true }).click()
 
     // Forget is at once, with Undo.
     await manage.getByRole('button', { name: 'hetzner-01, more' }).click()
-    await page.getByRole('menuitem', { name: 'Forget' }).click()
+    await app.window.getByRole('menuitem', { name: 'Forget' }).click()
     await expect(manage.getByText('Forgot hetzner-01.')).toBeVisible()
     await manage.getByRole('button', { name: 'Undo', exact: true }).click()
     await expect(manage.getByRole('button', { name: 'hetzner-01, more' })).toBeAttached()
-    await expect.poll(() => page.evaluate(async () => (await window.althar.workspaces!.list()).length)).toBe(1)
+    await expect.poll(async () => (await app.window.savedWorkspaces()).length).toBe(1)
     await manage.getByRole('button', { name: 'Done', exact: true }).click()
 
     // A host that can't be reached: its problem at the field, and the form as it was.
-    await electronApp.evaluate(({ Menu }) => Menu.getApplicationMenu()?.getMenuItemById('workspaces')?.click())
-    await page.getByRole('menuitem', { name: 'Connect a workspace…' }).click()
-    const connect = page.getByRole('dialog', { name: 'Connect a workspace' })
+    await app.menu.pick('workspaces')
+    await app.window.getByRole('menuitem', { name: 'Connect a workspace…' }).click()
+    const connect = app.window.getByRole('dialog', { name: 'Connect a workspace' })
     await connect.getByRole('radio', { name: 'SSH', exact: true }).click()
     await connect.getByLabel('SSH host', { exact: true }).fill('me@nowhere.invalid')
     await connect.getByRole('button', { name: 'Check host', exact: true }).click()
     await expect(connect.getByRole('alert')).toBeVisible()
-    await still(page)
-    await connect.screenshot({ path: 'test-results/homes-manage-04-refused.png', scale: 'css' })
+    await app.window.still()
+    await connect.screenshot({ path: 'test-results/homes-manage-04-refused.png' })
     await connect.getByRole('button', { name: 'Cancel', exact: true }).click()
 
     // This computer, leading the bar, with every workspace in its menu: light and dark, the whole window.
-    const local = await windowIdOf(electronApp, page)
+    const local = await app.window.name()
     await chip.click()
-    await expect(page.getByRole('menu', { name: 'Computers' })).toBeVisible()
+    await expect(app.window.getByRole('menu', { name: 'Computers' })).toBeVisible()
     for (const scheme of ['light', 'dark'] as const) {
-      await page.emulateMedia({ colorScheme: scheme })
-      await still(page)
-      await page.screenshot({ path: `test-results/homes-in-place-01-menu-${scheme}.png`, scale: 'css' })
+      await app.window.emulate({ colorScheme: scheme })
+      await app.window.still()
+      await app.window.screenshot({ path: `test-results/homes-in-place-01-menu-${scheme}.png` })
     }
-    await page.emulateMedia({ colorScheme: 'light' })
+    await app.window.emulate({ colorScheme: 'light' })
 
     // Going to the saved workspace: its own window takes this one's place, this computer's parked behind it.
-    const opened = electronApp.waitForEvent('window', { predicate: (candidate) => candidate !== page })
-    await page
-      .getByRole('menu', { name: 'Computers' })
-      .getByRole('menuitem', { name: /hetzner-01/ })
-      .click()
-    const remote = await opened
-    const away = await windowIdOf(electronApp, remote)
-    await expect.poll(() => shownWindows(electronApp)).toEqual([away])
+    const remote = await app.opening(() =>
+      app.window
+        .getByRole('menu', { name: 'Computers' })
+        .getByRole('menuitem', { name: /hetzner-01/ })
+        .click(),
+    )
+    const away = await remote.name()
+    await expect.poll(() => app.showing()).toEqual([away])
     // Its host can't be reached: it says so, and Go back gives the place back to the window it came from.
     const back = remote.getByRole('button', { name: 'Go back', exact: true })
     await expect(back).toBeVisible({ timeout: budget.medium })
     await expect(remote.getByRole('button', { name: /^hetzner-01, (disconnected|reconnecting)\. Computers$/ })).toBeVisible()
     for (const scheme of ['light', 'dark'] as const) {
-      await remote.emulateMedia({ colorScheme: scheme })
-      await still(remote)
-      await remote.screenshot({ path: `test-results/homes-in-place-02-home-${scheme}.png`, scale: 'css' })
+      await remote.emulate({ colorScheme: scheme })
+      await remote.still()
+      await remote.screenshot({ path: `test-results/homes-in-place-02-home-${scheme}.png` })
     }
-    await remote.emulateMedia({ colorScheme: 'light' })
+    await remote.emulate({ colorScheme: 'light' })
     await back.click()
-    await expect.poll(() => shownWindows(electronApp)).toEqual([local])
-    await expect(page.getByRole('heading', { name: 'kestrel', exact: true })).toBeVisible()
+    await expect.poll(() => app.showing()).toEqual([local])
+    await expect(app.window.getByRole('heading', { name: 'kestrel', exact: true })).toBeVisible()
 
     // Parked, not closed: going there again opens no window, and its own menu brings this computer back.
     await chip.click()
-    await page
+    await app.window
       .getByRole('menu', { name: 'Computers' })
       .getByRole('menuitem', { name: /hetzner-01/ })
       .click()
-    await expect.poll(() => shownWindows(electronApp)).toEqual([away])
+    await expect.poll(() => app.showing()).toEqual([away])
     await remote.getByRole('button', { name: /^hetzner-01, .*Computers$/ }).click()
     await remote.getByRole('menuitem', { name: /^This (Mac|PC|computer)/ }).click()
-    await expect.poll(() => shownWindows(electronApp)).toEqual([local])
-    expect(electronApp.windows().filter((one) => one.url().includes('/renderer/index.html'))).toHaveLength(2)
+    await expect.poll(() => app.showing()).toEqual([local])
+    expect(await app.windows()).toHaveLength(2)
 
     // Apart, from Manage workspaces: the workspace in a window of its own beside this one, both shown.
     await chip.click()
-    await page.getByRole('menuitem', { name: 'Manage workspaces…' }).click()
+    await app.window.getByRole('menuitem', { name: 'Manage workspaces…' }).click()
     await manage.getByRole('button', { name: 'hetzner-01, more' }).click()
-    await page.getByRole('menuitem', { name: 'Open in a new window' }).click()
-    await expect.poll(() => shownWindows(electronApp)).toEqual([local, away].toSorted((a, b) => a - b))
+    await app.window.getByRole('menuitem', { name: 'Open in a new window' }).click()
+    await expect.poll(() => app.showing()).toEqual([local, away].toSorted())
   } finally {
-    await electronApp.close()
+    await app.close()
   }
 })
 
@@ -187,35 +182,30 @@ test('takes the place for the person’s latest pick, however quickly they pick 
   const profile = join(home, 'profile')
   mkdirSync(profile, { mode: 0o700 })
   writeFileSync(join(profile, 'homes.json'), JSON.stringify({ version: 1, homes: [saved, studio] }), { mode: 0o600 })
-  const { electronApp, page } = await launch(home)
+  const app = await launch(home)
   try {
-    await openFirstProject(electronApp, page, repository(projects))
-    const local = await windowIdOf(electronApp, page)
-    const renderers = () => electronApp.windows().filter((one) => one.url().includes('/renderer/index.html'))
+    await openFirstProject(app, repository(projects))
+    const local = await app.window.name()
 
     // The same workspace twice: one window, which takes the place once drawn, and Go back gives it back.
-    const opened = electronApp.waitForEvent('window', { predicate: (candidate) => candidate !== page })
-    await pick(page, saved.id, saved.id)
-    const hetzner = await opened
-    const away = await windowIdOf(electronApp, hetzner)
+    const hetzner = await app.opening(() => app.window.openWorkspaces(saved.id, saved.id))
+    const away = await hetzner.name()
     await expect(hetzner.getByRole('button', { name: 'Go back', exact: true })).toBeVisible({ timeout: budget.medium })
-    await expect.poll(() => shownWindows(electronApp)).toEqual([away])
-    expect(renderers()).toHaveLength(2)
+    await expect.poll(() => app.showing()).toEqual([away])
+    expect(await app.windows()).toHaveLength(2)
     await hetzner.getByRole('button', { name: 'Go back', exact: true }).click()
-    await expect.poll(() => shownWindows(electronApp)).toEqual([local])
+    await expect.poll(() => app.showing()).toEqual([local])
 
     // Another workspace, then the first again at once: the first takes the place now, and the other, drawn after, waits
     // behind it; going back goes where the person was, never to the home they didn't stay on.
-    const next = electronApp.waitForEvent('window', { predicate: (candidate) => candidate !== page && candidate !== hetzner })
-    await pick(page, studio.id, saved.id)
-    const overtaken = await next
+    const overtaken = await app.opening(() => app.window.openWorkspaces(studio.id, saved.id))
     await expect(overtaken.getByRole('button', { name: 'Go back', exact: true })).toBeVisible({ timeout: budget.medium })
-    await expect.poll(() => shownWindows(electronApp)).toEqual([away])
-    expect(renderers()).toHaveLength(3)
+    await expect.poll(() => app.showing()).toEqual([away])
+    expect(await app.windows()).toHaveLength(3)
     await hetzner.getByRole('button', { name: 'Go back', exact: true }).click()
-    await expect.poll(() => shownWindows(electronApp)).toEqual([local])
+    await expect.poll(() => app.showing()).toEqual([local])
   } finally {
-    await electronApp.close()
+    await app.close()
   }
 })
 
@@ -226,30 +216,26 @@ test('leaves this window where it is when a later pick brings forward a workspac
   const profile = join(home, 'profile')
   mkdirSync(profile, { mode: 0o700 })
   writeFileSync(join(profile, 'homes.json'), JSON.stringify({ version: 1, homes: [saved, studio] }), { mode: 0o600 })
-  const { electronApp, page } = await launch(home)
+  const app = await launch(home)
   try {
-    await openFirstProject(electronApp, page, repository(projects))
-    const local = await windowIdOf(electronApp, page)
+    await openFirstProject(app, repository(projects))
+    const local = await app.window.name()
     // hetzner-01 in a window of its own beside this one, both shown.
-    const opened = electronApp.waitForEvent('window', { predicate: (candidate) => candidate !== page })
-    await page.evaluate((id) => window.althar.workspaces!.openApart!(id), saved.id)
-    const hetzner = await opened
-    const beside = await windowIdOf(electronApp, hetzner)
+    const hetzner = await app.opening(() => app.window.openApart(saved.id))
+    const beside = await hetzner.name()
     await expect(hetzner.getByRole('button', { name: 'Go back', exact: true })).toBeVisible({ timeout: budget.medium })
-    const both = [local, beside].toSorted((a, b) => a - b)
-    await expect.poll(() => shownWindows(electronApp)).toEqual(both)
+    const both = [local, beside].toSorted()
+    await expect.poll(() => app.showing()).toEqual(both)
 
     // From this window, studio, which has no window yet, then at once hetzner-01, shown beside: hetzner-01 comes
     // forward, and studio, drawn after, waits parked behind this window rather than taking its place.
-    const next = electronApp.waitForEvent('window', { predicate: (candidate) => candidate !== page && candidate !== hetzner })
-    await pick(page, studio.id, saved.id)
-    const overtaken = await next
+    const overtaken = await app.opening(() => app.window.openWorkspaces(studio.id, saved.id))
     await expect(overtaken.getByRole('button', { name: 'Go back', exact: true })).toBeVisible({ timeout: budget.medium })
-    await expect.poll(() => shownWindows(electronApp)).toEqual(both)
+    await expect.poll(() => app.showing()).toEqual(both)
     // Picked again, it comes out from behind this window, drawn already.
-    await pick(page, studio.id)
-    await expect.poll(() => shownWindows(electronApp)).toEqual([beside, await windowIdOf(electronApp, overtaken)].toSorted((a, b) => a - b))
+    await app.window.openWorkspaces(studio.id)
+    await expect.poll(() => app.showing()).toEqual([beside, await overtaken.name()].toSorted())
   } finally {
-    await electronApp.close()
+    await app.close()
   }
 })

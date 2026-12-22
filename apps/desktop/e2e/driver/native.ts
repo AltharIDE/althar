@@ -56,9 +56,6 @@ const program = () =>
 
 const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
-/** What a window parked behind another draws: nothing. */
-const PARKED: Tree = { width: 0, height: 0, scale: 1, appearance: 'light', reducedMotion: false, elements: [], texts: [] }
-
 /** How often a wait looks again at the window, in ms. */
 const LOOK = 100
 
@@ -267,15 +264,7 @@ export const launchNative = async (home: string, env: Record<string, string>, op
         if (!(error instanceof Gone && error.what === 'app')) throw error
       })
 
-    // Parked behind another window, it draws nothing: what it shows is waited for until it is back.
-    const tree = async () => {
-      try {
-        return (await ask('tree')) as unknown as Tree
-      } catch (error) {
-        if (error instanceof Gone && error.what === 'parked') return PARKED
-        throw error
-      }
-    }
+    const tree = async () => (await ask('tree')) as unknown as Tree
 
     /** The one part `steps` find, once it is there (and showing, where `showing`); several fail at once, as Playwright's strict locators do. */
     const one = async (steps: ReadonlyArray<Step>, showing: boolean, timeout = budget.medium): Promise<{ found: Found; tree: Tree }> => {
@@ -661,6 +650,11 @@ export const launchNative = async (home: string, env: Record<string, string>, op
         return async () => void (await ask('runtime release'))
       },
       computerUses: async () => (await hooks.ask('computers')).states as ReadonlyArray<string>,
+      savedWorkspaces: async () => {
+        const { saved } = await ask('workspaces')
+        return (saved as ReadonlyArray<{ readonly id: string; readonly name: string }>).map(({ id, name }) => ({ id, name }))
+      },
+      openWorkspaces: async (...ids) => void (await ask(`switch ${ids.join(' ')}`)),
       openApart: async (id) => void (await ask(`apart ${id}`)),
     }
     return window
@@ -702,7 +696,12 @@ export const launchNative = async (home: string, env: Record<string, string>, op
     },
     putAway: () => say('put away'),
     launchAgain: () => endOf(spawn(program(), [], { env: appEnv(home, env), stdio: 'ignore' })),
-    showing: async () => (await windows()).filter((one) => one.shown).map((one) => one.id),
+    windows: async () => (await windows()).map((one) => one.id).toSorted(),
+    showing: async () =>
+      (await windows())
+        .filter((one) => one.shown)
+        .map((one) => one.id)
+        .toSorted(),
     chooseFolder: (path) => say(`choose folder ${JSON.stringify(typeof path === 'string' ? [path] : path)}`),
     chooseSave: (path) => say(`choose save ${path}`),
     catchOutside: () => say('outside catch'),

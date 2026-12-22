@@ -1,10 +1,8 @@
 //! Workspaces elsewhere in the app (Electron's `main/workspaces/main.ts`): the workspaces saved in the profile, which
-//! one each window follows, and their connections, made over the shell's transports. The OS window holds a window for
-//! each workspace it has shown ([`Frame`]): opening a workspace shows its window in the place of the one shown, made the
-//! first time, and parks the other, which keeps following its own.
+//! one each window follows, and their connections, made over the shell's transports. Which window shows where is
+//! `windows.rs`'s.
 //!
-//! Each window is an owner the controller knows by a number; this computer's first window is the first. A window asked
-//! for `apart` opens in the same OS window here: GPUI's windows aren't opened beside one another yet.
+//! Each window is an owner the controller knows by a number; this computer's first window is the first.
 //!
 //! Decided here, for the plan's open questions 5 and 6: a workspace elsewhere is connected while a window follows it,
 //! one connection however many follow it, and closed with the last; and the app holds what reaches it (the device's key
@@ -292,13 +290,32 @@ impl Elsewhere {
         self.owners.borrow().get(id).copied()
     }
 
-    /// A window made for a workspace the OS window didn't hold: it follows it from now.
+    /// A window made for a workspace that had none: it follows it from now.
     pub fn made(&self, id: &str, workspace: WindowWorkspace) -> Result<Owner, String> {
         let owner = self.next.get();
         self.next.set(owner + 1);
         self.connections.follow(owner, workspace)?;
         self.owners.borrow_mut().insert(id.to_owned(), owner);
         Ok(owner)
+    }
+
+    /// The workspace an owner's window is on, by the window's id.
+    pub fn window_of(&self, owner: Owner) -> Option<String> {
+        let owners = self.owners.borrow();
+        let (id, _) = owners.iter().find(|(_, one)| **one == owner)?;
+        Some(id.clone())
+    }
+
+    /// A workspace's window closed: the last on it closes its connection, and what it says needs the person is heard no
+    /// more.
+    pub fn closed(&self, id: &str) {
+        let Some(owner) = self.owners.borrow_mut().remove(id) else {
+            return;
+        };
+        if id != HERE {
+            self.attention.forget(id);
+        }
+        self.connections.closed(owner);
     }
 
     /// The person asks to connect a workspace elsewhere again.
@@ -341,15 +358,16 @@ pub struct AppWorkspaces {
 }
 
 impl AppWorkspaces {
-    /// Goes to a workspace, on a project where one is named; why it can't, where it can't be gone to.
-    pub fn go(&self, id: &str, project_id: Option<&str>) -> Result<(), String> {
+    /// Goes to a workspace, on a project where one is named, in this window's place or `apart` in one of its own; why it
+    /// can't, where it can't be gone to.
+    pub fn go(&self, id: &str, project_id: Option<&str>, apart: bool) -> Result<(), String> {
         let project = project_id.map(|project| serde_json::json!(project));
         self.elsewhere.controller().open(
             self.owner,
             &serde_json::json!(id),
             project.as_ref(),
             None,
-            None,
+            Some(&serde_json::json!(apart)),
             None,
         )
     }
@@ -365,7 +383,13 @@ impl althar_window::features::workspaces::manage::WorkspacesHost for AppWorkspac
     }
 
     fn open(&self, id: &str, project_id: Option<&str>) {
-        if let Err(why) = self.go(id, project_id) {
+        if let Err(why) = self.go(id, project_id, false) {
+            eprintln!("a workspace didn't open: {why}");
+        }
+    }
+
+    fn open_apart(&self, id: &str) {
+        if let Err(why) = self.go(id, None, true) {
             eprintln!("a workspace didn't open: {why}");
         }
     }
