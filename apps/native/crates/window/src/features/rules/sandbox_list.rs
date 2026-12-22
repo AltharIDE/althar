@@ -328,7 +328,7 @@ impl RenderOnce for SandboxList {
                                 .pointer(pointer)
                                 .on(root)
                                 .finish(|button| button.observe().into_any_element())
-                                .element(Icon::new(IconName::Close).size(9.)),
+                                .glyph(Icon::new(IconName::Close).size(9.)),
                         ),
                 );
             }

@@ -598,8 +598,8 @@ impl ToolsSection {
             }
             let mut name = El::new().tag("dt");
             name = match agent.brand {
-                Some(brand) => name.element(BrandMark::new(brand).size(12.)),
-                None => name.element(Icon::new(IconName::Plug).size(12.)),
+                Some(brand) => name.glyph(BrandMark::new(brand).size(12.)),
+                None => name.glyph(Icon::new(IconName::Plug).size(12.)),
             };
             places = places.child(
                 el(&STYLES, "place")

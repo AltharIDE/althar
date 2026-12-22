@@ -9,6 +9,7 @@ mod automations;
 mod coming_next;
 mod home;
 mod not_open;
+mod project_task_rules;
 mod whats_new;
 mod workspace_welcome;
 mod your_account;
@@ -22,6 +23,7 @@ pub fn register(registry: &mut Registry) {
     coming_next::register(registry);
     home::register(registry);
     not_open::register(registry);
+    project_task_rules::register(registry);
     whats_new::register(registry);
     workspace_welcome::register(registry);
     your_account::register(registry);

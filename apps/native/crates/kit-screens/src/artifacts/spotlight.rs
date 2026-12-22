@@ -183,7 +183,7 @@ pub(super) fn spotlight(
                 window,
                 cx,
             )
-            .element(Icon::new(IconName::Close).size(11.)),
+            .glyph(Icon::new(IconName::Close).size(11.)),
         );
     } else if !focused {
         search = search.child(el(&STYLES, "searchKey").styling(Kbd::new(mod_key("F"))));
@@ -227,7 +227,7 @@ pub(super) fn spotlight(
                         el(&STYLES, "foundGlyph")
                             .tag("span")
                             .attr("aria-hidden", "true")
-                            .element(Icon::new(glyph_of(row.kind)).size(13.)),
+                            .glyph(Icon::new(glyph_of(row.kind)).size(13.)),
                     )
                     .child(marked(
                         el(&STYLES, "foundTitle").tag("span"),

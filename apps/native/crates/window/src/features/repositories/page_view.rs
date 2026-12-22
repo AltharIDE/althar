@@ -121,7 +121,7 @@ impl RepositoryPage<'_> {
                 let mut remote = el(&STYLES, "remote").tag("span");
                 if let Some(product) = host.product {
                     remote = remote
-                        .element(BrandMark::new(service_mark(product_brand(product))).size(13.));
+                        .glyph(BrandMark::new(service_mark(product_brand(product))).size(13.));
                 }
                 row.note(
                     remote

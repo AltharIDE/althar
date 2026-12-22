@@ -132,7 +132,7 @@ impl RenderOnce for ComingNext {
                 cx,
             );
             let say = say.map(|say| {
-                say.element(Icon::new(IconName::Comment).size(13.))
+                say.glyph(Icon::new(IconName::Comment).size(13.))
                     .text(t.say)
                     .child(svg("out", IconName::External, 11.))
             });
@@ -182,7 +182,7 @@ impl RenderOnce for ComingNext {
             .child(
                 el(&STYLES, "missingIcon")
                     .tag("span")
-                    .element(Icon::new(IconName::Plus).size(18.)),
+                    .glyph(Icon::new(IconName::Plus).size(18.)),
             )
             .child(
                 el(&STYLES, "missingWords")
