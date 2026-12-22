@@ -100,6 +100,7 @@ impl ShellTransports {
             Ok(Link {
                 client,
                 identity,
+                relays: None,
                 ended,
             })
         })
@@ -130,6 +131,7 @@ impl ShellTransports {
             Ok(Link {
                 client,
                 identity,
+                relays: None,
                 ended,
             })
         })
@@ -250,9 +252,11 @@ impl Transports for ShellTransports {
                 let (connection, driver, identity) = https::open(&target, &*signer).await?;
                 let ended = drive(driver, None)?;
                 let client = Client::new(connection, Some(&identity)).await?;
+                let relays = client.info().and_then(|info| info.relays.clone());
                 Ok(Link {
                     client,
                     identity,
+                    relays,
                     ended,
                 })
             }),
