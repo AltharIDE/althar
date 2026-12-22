@@ -13,10 +13,7 @@ use althar_kit::{
     ActiveTheme as _,
     css::{El, Module, el},
     forced::{self, Kind},
-    foundations::{
-        HalftoneMark, Logo,
-        picture::{Picture, css},
-    },
+    foundations::{HalftoneMark, Logo},
     observe::{Observe as _, ObservePart as _},
     primitives::{Button, ButtonVariant, LinkButton, Pressable},
     theme::colour,
@@ -28,30 +25,6 @@ use gpui_kit::{
     Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 use serde::Deserialize;
-
-/// The card's light, `radial-gradient(85% 120% at 100% 0%, var(--live-dim) 0%, transparent 62%)`, which the engine
-/// doesn't draw: an ellipse of those shares of the card round its top right corner. Its corners are rounded for the
-/// card's usual size.
-fn light(cx: &App) -> impl IntoElement {
-    let dim = css(colour(cx.theme().tokens.live_dim));
-    let svg = format!(
-        concat!(
-            r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" preserveAspectRatio="none">"#,
-            r#"<defs><radialGradient id="g" cx="0" cy="0" r="1" "#,
-            r#"gradientTransform="translate(1 0) scale(0.85 1.2)"><stop offset="0" stop-color="{dim}"/>"#,
-            r#"<stop offset="0.62" stop-color="{dim}" stop-opacity="0"/></radialGradient></defs>"#,
-            r#"<rect width="100" height="100" rx="2.8" ry="8" fill="url(#g)"/></svg>"#
-        ),
-        dim = dim,
-    );
-    div()
-        .absolute()
-        .top_0()
-        .left_0()
-        .right_0()
-        .bottom_0()
-        .child(Picture::new(svg))
-}
 
 static STYLES: Module = Module::new("setup/CoAuthor/CoAuthor.module.css");
 
@@ -208,7 +181,6 @@ impl RenderOnce for CoAuthor {
                     .role(Role::Region)
                     .aria_label(t.ask))
                 .observed()
-                .element(light(cx))
                 .child(
                     el(&STYLES, "askWords")
                         .child(el(&STYLES, "big").tag("p").text(t.ask))

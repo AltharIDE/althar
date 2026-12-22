@@ -103,7 +103,7 @@ impl RenderOnce for AppVersion {
                     .on(root)
                     .finish(|link| link.role(Role::Link).observe().into_any_element())
                     .text(text.notes)
-                    .element(Icon::new(IconName::External).size(11.))
+                    .glyph(Icon::new(IconName::External).size(11.))
             })
         };
         el(&STYLES, "version")

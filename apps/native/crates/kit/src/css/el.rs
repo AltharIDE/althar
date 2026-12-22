@@ -273,6 +273,11 @@ impl El {
         self
     }
 
+    /// Holds an icon as the web's holds its `<svg>`, so that what the module says of one (`.link > svg`) is said of it.
+    pub fn glyph<E: Styled + IntoElement + 'static>(self, icon: E) -> El {
+        self.child(El::new().tag("svg").styling(icon))
+    }
+
     /// Marks it for the gallery and gpui-kit's tests as `.observe()` does: on a host with a role ([`El::on`]).
     pub fn observed(mut self) -> El {
         self.observed = true;
@@ -2784,6 +2789,7 @@ impl Build {
             }
         };
         let nothing = Css::default();
+        let scale = window.scale_factor();
         let pseudo = |css: Option<Rc<Css>>,
                       eased: Option<(Look, Option<&'static str>)>,
                       run: &mut Vec<Piece>,
@@ -2802,14 +2808,16 @@ impl Build {
             if !flow && words_of(&css).is_some() {
                 return pseudo_span(&css, own, run);
             }
+            // What loops is moved by the scene, its light drawn by its component.
+            let layers = layers_of(&css, &look, font, scale)
+                .filter(|_| !css.extra.loops() && !css.extra.filled);
             let (part, held_in) = Dress {
                 css: &css,
                 look: &look,
                 font,
                 refine: None,
-                held: text
-                    .into_iter()
-                    .map(IntoElement::into_any_element)
+                held: (layers.into_iter().map(IntoElement::into_any_element))
+                    .chain(text.into_iter().map(IntoElement::into_any_element))
                     .collect(),
             }
             .style(div());
@@ -3040,31 +3048,15 @@ impl Build {
         }
 
         // `background-image`: its gradients, under everything it holds.
-        let layers = css
-            .extra
-            .layers
-            .as_ref()
-            .filter(|layers| !layers.is_empty());
+        let layers = layers_of(&css, &look, font, window.scale_factor());
         let filling = css.extra.filled && layers.is_some();
-        let layers = layers.map(|layers| {
-            let mut layers = layers.clone();
-            if let Some(place) = look.slide {
-                layers.iter_mut().for_each(|layer| layer.place = place);
+        let layers = match layers {
+            Some(layers) if !filling => {
+                held.insert(0, layers.into_any_element());
+                None
             }
-            layers
-        });
-        if let Some(layers) = layers.clone().filter(|_| !filling) {
-            let layers = Layers {
-                layers,
-                masks: css.extra.masks.clone().unwrap_or_default(),
-                border: css
-                    .border
-                    .map(|width| width.map_or(0., |width| snapped(width, window.scale_factor()))),
-                radius: css.radius,
-                em: font,
-            };
-            held.insert(0, layers.into_any_element());
-        }
+            layers => layers.map(|layers| layers.layers),
+        };
 
         // `filter: brightness()`: a wash over what it holds, in its corners.
         if look.dim > 0. {
@@ -3409,6 +3401,23 @@ impl Build {
             None => element,
         })
     }
+}
+
+/// `background-image`: the gradients of a style, under everything its box holds; `None` where it has none.
+fn layers_of(css: &Css, look: &Look, em: f32, scale: f32) -> Option<Layers> {
+    let mut layers = (css.extra.layers.clone()).filter(|layers| !layers.is_empty())?;
+    if let Some(place) = look.slide {
+        layers.iter_mut().for_each(|layer| layer.place = place);
+    }
+    Some(Layers {
+        layers,
+        masks: css.extra.masks.clone().unwrap_or_default(),
+        border: css
+            .border
+            .map(|width| width.map_or(0., |width| snapped(width, scale))),
+        radius: css.radius,
+        em,
+    })
 }
 
 /// `element` drawn turned, moved and scaled as `look` has it, about its origin, and laid out where it is.
@@ -4360,6 +4369,14 @@ mod tests {
         );
         assert_eq!(drag(cx, at(2., 50.), at(2., 50.), 2), "Then");
         assert_eq!(drag(cx, at(2., 50.), at(2., 50.), 3), "Then push it.");
+        // Words painted in parts, those selected in their own ink, are one line's still.
+        cx.update(|window, _| window.keep_painted_text(true));
+        drag(cx, at(2., 50.), at(2., 50.), 2);
+        let lines: Vec<_> = cx.update(|window, _| {
+            let painted = crate::observe::painted_text(window);
+            painted.iter().map(|line| line.text.to_string()).collect()
+        });
+        assert_eq!(lines, ["Run npm test before.", "Copy", "Then push it."]);
         cx.update(|_, cx| {
             fn walk(all: &[Said], under: &str, found: &mut Vec<String>) {
                 for said in all {
@@ -4557,6 +4574,29 @@ mod tests {
         assert!((between - 21.).abs() < 1.5, "{between}");
         after(Duration::from_millis(200), cx);
         assert_eq!(width(cx), 26.);
+    }
+
+    /// A pseudo-element's gradients are drawn, as ControlCenter's `.ghost::before` has them, and a token's is drawn as one
+    /// written out: `--desk`, on `.desk`.
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn draws_the_gradients_of_a_pseudo_element_and_of_a_token() {
+        static CENTER: Module = Module::new("setup/ControlCenter/ControlCenter.module.css");
+        let mut app = app();
+        let cx = open(&mut app, move |_, _| {
+            let sized = |class: &'static str| {
+                El::new()
+                    .id(class)
+                    .class(&CENTER, class)
+                    .style("width", "40px")
+                    .style("height", "40px")
+            };
+            El::new()
+                .child(sized("ghost").style("position", "relative"))
+                .child(sized("desk"))
+                .into_any_element()
+        });
+        assert_eq!(cx.update(|_, cx| super::super::gradient::kept(cx)), 2);
     }
 
     /// NeedLine's `.settled .title`, whose colour and whose `transition` come together, once the line has settled: a

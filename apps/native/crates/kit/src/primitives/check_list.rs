@@ -192,7 +192,7 @@ impl RenderOnce for CheckList {
                 checkbox = checkbox.child(
                     el(&STYLES, "tick")
                         .tag("span")
-                        .element(Icon::new(IconName::Check).size(10.)),
+                        .glyph(Icon::new(IconName::Check).size(10.)),
                 );
             }
 

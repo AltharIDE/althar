@@ -86,7 +86,7 @@ pub(super) fn chip(
         .attr("aria-hidden", "true")
         .style("width", format!("{size}px"))
         .style("height", format!("{size}px"))
-        .element(Icon::new(icon).size(glyph))
+        .glyph(Icon::new(icon).size(glyph))
         .when(tone == AutomationTone::Live, |chip| {
             chip.child(el(&STYLES, "chipDot").tag("span").element(
                 LiveDot::new((id, "live")).props(LiveDotProps {

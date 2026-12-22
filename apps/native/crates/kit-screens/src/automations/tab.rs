@@ -245,7 +245,7 @@ impl Automations {
                 el(&STYLES, "bandMark")
                     .tag("span")
                     .attr("aria-hidden", "true")
-                    .element(Icon::new(IconName::Hold).size(14.)),
+                    .glyph(Icon::new(IconName::Hold).size(14.)),
             )
             .child(
                 el(&STYLES, "bandWords")
@@ -308,14 +308,14 @@ impl Automations {
                                 el(&STYLES, "ideaPlus")
                                     .tag("span")
                                     .attr("aria-hidden", "true")
-                                    .element(Icon::new(IconName::Plus).size(12.)),
+                                    .glyph(Icon::new(IconName::Plus).size(12.)),
                             )
                             .child(el(&STYLES, "ideaName").tag("span").text(one.name.clone())),
                     )
                     .child(
                         el(&STYLES, "ideaWhen")
                             .tag("span")
-                            .element(Icon::new(one.trigger.icon()).size(11.))
+                            .glyph(Icon::new(one.trigger.icon()).size(11.))
                             .text(one.when.clone()),
                     )
                     .child(
@@ -350,7 +350,7 @@ impl Automations {
                         el(&STYLES, "noneMark")
                             .tag("span")
                             .attr("aria-hidden", "true")
-                            .element(Icon::new(IconName::Automation).size(18.)),
+                            .glyph(Icon::new(IconName::Automation).size(18.)),
                     )
                     .child(
                         El::new().child(el(&STYLES, "noneTitle").styling(Heading::new(
@@ -373,7 +373,7 @@ impl Automations {
                     .child(
                         el(&STYLES, "starterWhen")
                             .tag("span")
-                            .element(Icon::new(one.trigger.icon()).size(12.))
+                            .glyph(Icon::new(one.trigger.icon()).size(12.))
                             .text(one.when.clone()),
                     )
                     .child(

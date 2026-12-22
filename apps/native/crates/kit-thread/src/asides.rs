@@ -531,7 +531,7 @@ impl IntoEl for AsidePill {
                     .pointer(pointer)
                     .on(root.role(Role::Tab).aria_selected(false))
                     .observed()
-                    .element(Icon::new(IconName::ChevronL).size(12.))
+                    .glyph(Icon::new(IconName::ChevronL).size(12.))
                     .text(t.coordinator)
             }));
         }
@@ -808,7 +808,7 @@ impl RenderOnce for Search {
         let last = rows.len().saturating_sub(1);
 
         let mut line = el(&STYLES, "field")
-            .element(Icon::new(IconName::Search).size(14.))
+            .glyph(Icon::new(IconName::Search).size(14.))
             .child(
                 El::new()
                     .tag("input")

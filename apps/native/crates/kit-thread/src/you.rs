@@ -283,7 +283,7 @@ impl IntoEl for You {
         let problem = |words: &'static str| {
             el(&STYLES, "notSent")
                 .tag("span")
-                .element(Icon::new(IconName::Problem).size(11.))
+                .glyph(Icon::new(IconName::Problem).size(11.))
                 .text(words)
         };
         at = match self.delivery {
@@ -296,7 +296,7 @@ impl IntoEl for You {
                 again(t.try_again, self.on_send_again, at)
             }
             Delivery::Queued => at
-                .element(Icon::new(IconName::Clock).size(11.))
+                .glyph(Icon::new(IconName::Clock).size(11.))
                 .text(t.queued),
             Delivery::Interrupting => at
                 .element(Spinner::new((id.clone(), "interrupting")).size(SpinnerSize::Small))
@@ -421,7 +421,7 @@ impl RenderOnce for Chip {
                     chip.child(
                         el(&STYLES, "icon")
                             .tag("span")
-                            .element(Icon::new(icon).size(13.)),
+                            .glyph(Icon::new(icon).size(13.)),
                     )
                     .child(main)
                 };
@@ -519,7 +519,7 @@ fn thumb(a: &MessageAttachment) -> El {
                 )
                 .into_any_element()
         }
-        (None, None) => return area.element(Icon::new(IconName::Image).size(16.)),
+        (None, None) => return area.glyph(Icon::new(IconName::Image).size(16.)),
     };
     area.attr("data-drawn", "true").child(
         el(&STYLES, "thumb")
