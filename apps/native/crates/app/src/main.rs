@@ -17,6 +17,7 @@
 mod chrome;
 mod computer;
 mod control;
+mod conversation;
 mod dictation;
 mod dock;
 mod edge;
@@ -32,6 +33,7 @@ mod island;
 mod keys;
 mod link_drafts;
 mod menus;
+mod page_runs;
 mod pages;
 mod pictures;
 mod places;

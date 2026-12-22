@@ -59,6 +59,10 @@ pub struct ProjectShown<'a> {
     pub divider: Option<AnyElement>,
     /// Drawn by the screen; this places it.
     pub conversation: AnyElement,
+    /// Where Run runs and the Run button, in the header; none until what it runs is read.
+    pub runs: Vec<AnyElement>,
+    /// The dialog open over the screen, from Run's list.
+    pub over: Option<AnyElement>,
     /// The conversation's composer, under the board while the conversation is hidden.
     pub docked: Option<AnyElement>,
     /// [`board`](crate::features::board::view::board), drawn by the screen; this places it.
@@ -121,7 +125,7 @@ fn id_of(key: &str) -> ElementId {
 }
 
 /// The project's header: the bar a task has, with the project's mark and name for its crumb, as the screen's heading.
-fn header(shown: &ProjectShown<'_>, on: &On) -> ProjectHeader {
+fn header(shown: &mut ProjectShown<'_>, on: &On) -> ProjectHeader {
     let count = |count: Option<usize>| count.map(|count| count as u32);
     let mut header = ProjectHeader::new(
         id_of("header"),
@@ -205,7 +209,11 @@ fn header(shown: &ProjectShown<'_>, on: &On) -> ProjectHeader {
         )
     })
     .on_swap(move |window, cx| swap(ProjectIntent::SwapPanes, window, cx));
-    header.panes(layout)
+    let mut header = header.panes(layout);
+    for run in std::mem::take(&mut shown.runs) {
+        header = header.run(run);
+    }
+    header
 }
 
 /// What went wrong, over the panes, with a way to let go of it.
@@ -232,8 +240,8 @@ fn failure(error: &str, on: &On) -> AnyElement {
 ///
 /// Away from the home (automations, artifacts, settings) no pane shows: those views are drawn by the screen in their
 /// place, under the same header.
-pub fn project(shown: ProjectShown<'_>, on: On) -> AnyElement {
-    let bar = header(&shown, &on);
+pub fn project(mut shown: ProjectShown<'_>, on: On) -> AnyElement {
+    let bar = header(&mut shown, &on);
     let both = shown.panes.talk && shown.panes.board;
     let classes = match (both, shown.swapped) {
         (true, true) => "rooms both swapped",
@@ -267,8 +275,12 @@ pub fn project(shown: ProjectShown<'_>, on: On) -> AnyElement {
     if let Some(error) = shown.error {
         window = window.element(failure(error, &on));
     }
-    match shown.instead {
-        Some(instead) => window.element(instead).into_any_element(),
-        None => window.child(rooms).into_any_element(),
+    window = match shown.instead {
+        Some(instead) => window.element(instead),
+        None => window.child(rooms),
+    };
+    if let Some(over) = shown.over {
+        window = window.element(over);
     }
+    window.into_any_element()
 }

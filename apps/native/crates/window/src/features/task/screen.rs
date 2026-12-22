@@ -69,14 +69,23 @@ use super::standing::{
 use super::stuck_view::StuckBy;
 use super::turn_undo::{Asked, RefusedFor};
 use crate::data::merges::merge_standing_of;
+use crate::features::browser::host::opens;
+use crate::features::browser::opener::{ConversationRuns, PageRun, run_cards_of};
 use crate::features::canvases::model::OpenCanvas;
 use crate::features::canvases::view::{CanvasDraft, CanvasScreen};
+use crate::features::runs::dialogs_view::{RunDialog, RunDialogs};
+use crate::features::runs::model::{RunsModel, with_ask};
+use crate::features::runs::running::{Have, Running, RunsFor};
+use crate::features::runs::running_view::{RunsDrawn, RunsView};
 use crate::features::team::{ChangeTeam, team_change_of, view::team_dialog};
+use crate::model::{Scope, State};
 use crate::models::{Earlier, task_of_thread};
-use crate::navigation::Place;
+use crate::navigation::{At, Place, ProjectSearch};
 use crate::shared::calls::reply_of;
+use crate::shared::cards::run_of::RunOpen;
 use crate::shared::code::bench::{BENCH, BenchWidth};
 use crate::shared::code::view::CodeBeside;
+use crate::shared::composer::drafts::{Drafts, draft_key};
 use crate::shared::conversation::Conversation;
 use crate::shared::models::catalog::ModelPrefs;
 use crate::shared::tasks::TaskStatus;
@@ -116,7 +125,28 @@ struct MadeOf {
     tick: i64,
 }
 
+/// Runs in the task's worktree, their cards in its thread.
+struct TaskRuns(Rc<TaskModel>);
+
+impl RunsFor for TaskRuns {
+    fn run(&self, runnable_id: &str, _: Option<&str>) -> BoxedLocal<bool> {
+        self.0.runs_project(Some(runnable_id))
+    }
+
+    fn stop(&self, launch_id: &str) {
+        self.0.conversation().stop_launch(launch_id);
+    }
+
+    fn clear(&self, launch_id: &str) {
+        self.0.conversation().clear_launch(launch_id);
+    }
+}
+
 pub struct TaskScreen {
+    scope: Scope,
+    /// What it built, run with no agent; none until its task is read, and for a review, which runs nothing of what it
+    /// reads.
+    runs: Option<RunsView>,
     thread_id: String,
     workspace: String,
     live: Entity<Live>,
@@ -196,6 +226,7 @@ impl TaskScreen {
         let code = CodeBeside::new(workspace.clone(), &thread_id, &scope);
         let bench = BenchWidth::new(saved.clone(), BENCH, 1280., &scope);
         let ticks = Ticks::new(&scope);
+        let runs_on = scope.clone();
         // The screen's own scope hears the task; what is written is told to the composer alone.
         let composer = {
             let (at, id) = (workspace.clone(), thread_id.clone());
@@ -234,6 +265,8 @@ impl TaskScreen {
             }),
         ];
         let mut screen = TaskScreen {
+            scope: runs_on,
+            runs: None,
             workspace: workspace.id.clone(),
             holds: Holds::new(workspace),
             live,
@@ -305,6 +338,9 @@ impl TaskScreen {
         self.shown = shown;
         self.model.set_shown(shown);
         self.ticks.shown(shown, false);
+        if let Some(runs) = &self.runs {
+            runs.set_shown(shown);
+        }
         self.hold();
         self.refresh(cx);
         cx.notify();
@@ -319,6 +355,37 @@ impl TaskScreen {
             keys.extend(self.project.clone().map(CollectionKey::open));
         }
         self.holds.set(keys);
+    }
+
+    /// Opens an address of the conversation's: a run's beside it, a link where the person has links open. The run to
+    /// start again, where the link is to one of the task's that has stopped.
+    fn opens_address(&self, url: &str, run: Option<RunOpen>, cx: &mut App) -> Option<PageRun> {
+        let task_id = self.model.head().map(|head| head.task.id.clone());
+        self.with_runs(|runs| opens(task_id.as_deref(), url, run, runs, cx))
+    }
+
+    /// What the conversation has of runs, for the page beside it; none before it is read.
+    pub fn with_runs<R>(&self, of: impl FnOnce(Option<&ConversationRuns<'_>>) -> R) -> R {
+        let Some(head) = self.model.head() else {
+            return of(None);
+        };
+        of(Some(&ConversationRuns {
+            launches: &head.task.launches,
+            project_id: Some(&head.project.id),
+            cards: &run_cards_of(&self.model.items()),
+            again: true,
+        }))
+    }
+
+    /// Runs one of the task's runs again where it ran: whether it went.
+    pub fn runs_again(&self, run: &RunOpen) -> BoxedLocal<bool> {
+        self.model.runs_project(run.runnable_id.as_deref())
+    }
+
+    /// Asks the lead, in the person's words.
+    pub fn asks_lead(&self, words: &str, cx: &mut App) {
+        self.composer
+            .update(cx, |composer, cx| composer.submit(words, false, cx));
     }
 
     /// Shows `view` beside the conversation, or nothing.
@@ -534,7 +601,14 @@ impl TaskScreen {
             ThreadAct::DropChange(change) => model.drop_change(&change),
             // Which editor opens files here comes with the window's editors (`useEditors`).
             ThreadAct::OpenFile(_) => {}
-            ThreadAct::OpenUrl(url) => cx.open_url(&url),
+            ThreadAct::OpenUrl(url) => {
+                if let Some(again) = self.opens_address(&url, None, cx) {
+                    model.run_project(again.opened.runnable_id.as_deref());
+                }
+            }
+            ThreadAct::OpenRun(url, run) => {
+                self.opens_address(&url, Some(run), cx);
+            }
         }
         cx.notify();
     }
@@ -836,6 +910,76 @@ impl TaskScreen {
             });
         }
         self.set_face(Face::Talk, cx);
+    }
+
+    /// Run and what is open of it, as the task's runs stand now: in its worktree, where it has one.
+    fn draw_runs(
+        &mut self,
+        head: &ThreadSnapshot,
+        now: &str,
+        cx: &mut Context<TaskScreen>,
+    ) -> Option<RunsDrawn> {
+        let task = &head.task;
+        if task.worktree.is_none() || task.review.is_some() {
+            return None;
+        }
+        let runs = match &self.runs {
+            Some(runs) => runs,
+            None => {
+                let made = self.make_runs(head, cx);
+                self.runs.insert(made)
+            }
+        };
+        Some(runs.draw(Have {
+            project: head.project.name.clone(),
+            runnables: task.runnables.clone(),
+            launches: task.launches.clone(),
+            tasks: None,
+            now: now.to_owned(),
+        }))
+    }
+
+    fn make_runs(&self, head: &ThreadSnapshot, cx: &mut Context<TaskScreen>) -> RunsView {
+        let workspace = self.live.read(cx).workspace().clone();
+        let project_id = head.project.id.clone();
+        let (goes, at, saved) = (
+            self.goes.clone(),
+            self.workspace.clone(),
+            self.saved.clone(),
+        );
+        let (scope, asks) = (&self.scope, project_id.clone());
+        let drafts = Drafts::of(&saved, scope);
+        RunsView {
+            running: Running::new(
+                workspace.clone(),
+                &self.saved,
+                &project_id,
+                Some(&head.task.id),
+                Rc::new(TaskRuns(self.model.clone())),
+                scope,
+            ),
+            dialogs: RunDialogs {
+                model: RunsModel::new(workspace, &project_id, scope),
+                showing: State::new(None, scope),
+                // The coordinator's conversation, the ask in its composer unsent, after what was written there.
+                on_ask: Rc::new(move |_, cx| {
+                    let key = draft_key::coordinator(&asks);
+                    drafts.set_text(&key, with_ask);
+                    drafts.focus_draft(&key, None);
+                    let talk = At::Project {
+                        project_id: asks.clone(),
+                        search: ProjectSearch {
+                            room: Some("talk".into()),
+                            section: None,
+                            automation: None,
+                        },
+                    };
+                    goes.go(Place::on(at.clone(), talk), cx);
+                }),
+                after_edit: Some(RunDialog::List),
+            },
+            on_connect: None,
+        }
     }
 
     fn settings(&self, section: &str, cx: &mut App) {
@@ -1335,6 +1479,7 @@ impl TaskScreen {
         head: &Rc<ThreadSnapshot>,
         items: &[ThreadItem],
         now: Timestamp,
+        run: Option<AnyElement>,
         cx: &mut Context<TaskScreen>,
     ) -> TitleBar {
         let names = self.model.names();
@@ -1415,8 +1560,11 @@ impl TaskScreen {
                     this.set_face(face, cx);
                 }
             });
-        })
-        .action(self.menu(head, cx));
+        });
+        if let Some(run) = run {
+            header = header.action(run);
+        }
+        header = header.action(self.menu(head, cx));
         let waited_by = self.waited_by(head);
         let waits = self.waits(head);
         // Finished and the person's to settle: Done and Keep for later, inside where it stands; else who waits for it.
@@ -1794,7 +1942,11 @@ impl Render for TaskScreen {
         self.open(&head);
         self.ticks.shown(self.shown, self.model.moves(&head));
         let items = self.model.items();
-        let bar = self.bar(&head, &items, now, cx);
+        let (run, ran) = match self.draw_runs(&head, &now.to_string(), cx) {
+            Some(drawn) => (Some(drawn.button), drawn.over),
+            None => (None, None),
+        };
+        let bar = self.bar(&head, &items, now, run, cx);
         let face = match self.shown_face(&head) {
             Face::Talk => self.conversation_face(&head, &items, now, window, cx),
             Face::Out => self.outputs_face(&head, &items, cx),
@@ -1809,6 +1961,7 @@ impl Render for TaskScreen {
         if let Some(asked) = self.model.turn_undo().asked() {
             over.push(undo_dialog(&self.model, asked).into_any_element());
         }
+        over.extend(ran);
         // Saved, or closed: it goes.
         if let Some(team) = self.team.take_if(|team| team.closed()) {
             self.saved_team(&team, &items);
