@@ -439,7 +439,9 @@ impl SkillTiles {
                 .child(grid),
             );
         }
-        if *asking.read(cx) {
+        // Drawn whether or not it is asked: answered, it leaves its copy fading.
+        let asked = *asking.read(cx);
+        {
             let close = {
                 let asking = asking.clone();
                 move |cx: &mut App| {
@@ -464,6 +466,7 @@ impl SkillTiles {
                 Dialog::new((id.clone(), "stop"), t.off_title, move |_, cx| {
                     dialog_close(cx)
                 })
+                .open(asked)
                 .description(t.off_what(linked as f64))
                 .actions([
                     Button::new((id.clone(), "cancel"), t.cancel)

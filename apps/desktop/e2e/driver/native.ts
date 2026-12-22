@@ -190,10 +190,10 @@ export const launchNative = async (home: string, env: Record<string, string>, op
       if (!existsSync(join(web, one))) symlinkSync(join(process.env.ALTHAR_E2E_CEF, one), join(web, one))
   }
   /** Starts the app on the home, until its first screen shows. */
-  const start = async () => {
+  const start = async (link?: string) => {
     rmSync(socket, { force: true })
     const given = appEnv(home, env)
-    const child = spawn(program(), [], {
+    const child = spawn(program(), link === undefined ? [] : [link], {
       env: { ...given, PATH: `${opener}${delimiter}${given.PATH}`, ALTHAR_DRIVER: `socket:${socket}` },
       stdio: ['ignore', 'pipe', 'pipe'],
       // A group of its own, so what it starts (its runtime) ends with it.
@@ -214,7 +214,7 @@ export const launchNative = async (home: string, env: Record<string, string>, op
     if (options.scheme !== 'system') await hooks.ask('appearance light')
     return { child, hooks, ended }
   }
-  let { child, hooks, ended } = await start()
+  let { child, hooks, ended } = await start(options.link)
   const stop = async () => {
     hooks.close()
     if (child.exitCode !== null || child.signalCode !== null || child.pid === undefined) return
@@ -501,6 +501,7 @@ export const launchNative = async (home: string, env: Record<string, string>, op
     const made: Loc = {
       ...scope(steps),
       first: () => loc([...steps, { by: 'first' }]),
+      inked: () => loc([...steps, { by: 'inked' }]),
       last: () => loc([...steps, { by: 'last' }]),
       nth: (index) => loc([...steps, { by: 'nth', index }]),
       filter: ({ has, ...options }) => loc([...steps, { by: 'filter', ...options, ...(has ? { has: stepsOf(has) } : {}) }]),
@@ -536,6 +537,10 @@ export const launchNative = async (home: string, env: Record<string, string>, op
         await hooks.ask(`down ${pointer.x} ${pointer.y}`)
         for (let step = 1; step <= 4; step++) await point(box.x + 1 + ((box.width - 1) * step) / 4, y)
         await hooks.ask(`up ${pointer.x} ${pointer.y}`)
+      },
+      dropFiles: async (paths) => {
+        const { x, y } = await middle()
+        await hooks.ask(`drop ${x} ${y} ${JSON.stringify(paths)}`)
       },
       waitFor: async (options) => void (await one(steps, true, options?.timeout)),
       scrollIntoViewIfNeeded: () => toView(steps),
@@ -648,6 +653,17 @@ export const launchNative = async (home: string, env: Record<string, string>, op
       readFileSync(outside, 'utf8')
         .split('\n')
         .filter((line) => line !== ''),
+    saveInto: async (into) => void (await hooks.ask(`save into ${into}`)),
+    savesOffered: async () => ((await hooks.ask('saves')) as { readonly offered: ReadonlyArray<string> }).offered,
+    // A second launch, on it: it hands the link to the one running, and ends.
+    openLink: (link) =>
+      new Promise<void>((done, fail) => {
+        const second = spawn(program(), [link], { env: appEnv(home, env), stdio: 'ignore', timeout: budget.medium })
+        second.once('error', fail)
+        second.once('exit', (code) =>
+          code === 0 ? done() : fail(new Error(`The second launch ended with ${code}, not handing its link over`)),
+        )
+      }),
     crashRuntime,
     chooseFolder: async (path) => void (await hooks.ask(`choose folder ${JSON.stringify(typeof path === 'string' ? [path] : path)}`)),
     close: async () => {

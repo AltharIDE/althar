@@ -21,6 +21,7 @@ use crate::shared::code::view::CodeBeside;
 use crate::shared::files::address::FileAsked;
 use crate::shared::files::shown::shows_file;
 use crate::shared::files::viewing::{Versions, file_viewer};
+use crate::shared::thread::save_pictures::saves;
 
 /// What each file of the thread's was last changed by, by its whole path.
 pub type VersionOf<'a> = &'a dyn Fn(&str) -> String;
@@ -128,6 +129,7 @@ impl ThreadHost {
     pub fn shell(&self, beside: bool) -> ThreadShell {
         let pictures = self.clone();
         let mut shell = self.0.code.shell();
+        shell.save_picture = Some(saves());
         shell.open_image = Some(Rc::new(move |image, set, _, _| {
             let set = set.unwrap_or_else(|| vec![image.clone()]);
             pictures.show(image, set);
@@ -160,7 +162,8 @@ impl ThreadHost {
                 closes.0.pictures.take();
                 closes.0.scope.changed();
             })
-            .default_index(at),
+            .default_index(at)
+            .on_save(saves()),
         )
     }
 
