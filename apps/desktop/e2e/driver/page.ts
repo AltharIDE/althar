@@ -9,7 +9,7 @@ import sharp from 'sharp'
 import type { App, Box, LaunchOptions, Loc, Win } from './app'
 import { appKind, expect, launch } from './driver'
 import { ELECTRON } from './electron'
-import { NATIVE } from './native'
+import { NAMED, NATIVE } from './native'
 
 /*
  * The web page beside a conversation, or in its tab, from the inside: what a script comes to in it, the person's pointer
@@ -98,7 +98,7 @@ const nativeInside = async (home: string, camera: boolean, options: LaunchOption
   const opened: Array<string> = []
   const asks = NATIVE.get(app)
   if (asks === undefined) throw new Error('Not a native app of the driver')
-  let { window } = app
+  const { window } = app
   type Shown = { readonly owner: string; readonly bounds: Box | null; readonly focused: boolean } | null
   const shown = async () => (await asks('inside shown')).page as Shown
   const run = async <T>(script: string) => (await asks(`inside eval ${JSON.stringify(script)}`)).value as T
@@ -164,7 +164,10 @@ const nativeInside = async (home: string, camera: boolean, options: LaunchOption
       // Back where it was, at its size, as a page's reload comes back to its own address.
       const [{ asked }, { width, height }] = [await asks('state'), await asks('window')]
       await app.closeWindow({ reopening: 'destroyed' })
-      window = await app.windowAgain()
+      // The one opened in its place is the same to a spec, and the parts it holds are found there, as in a page's reload.
+      const [named, again] = [NAMED.get(window), NAMED.get(await app.windowAgain())]
+      if (named === undefined || again === undefined) throw new Error('Not a window of the native driver')
+      named.name = again.name
       await window.setSize(Number(width), Number(height))
       await asks(`inside at ${String(asked)}`)
       await window.still()

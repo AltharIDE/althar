@@ -50,7 +50,6 @@ mod quitting;
 mod save_picture;
 mod setups;
 mod signals;
-mod stills;
 mod task_folders;
 mod tools_here;
 mod tray;
