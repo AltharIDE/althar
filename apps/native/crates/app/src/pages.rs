@@ -492,8 +492,8 @@ fn pane_beside(shown: &Conversation, owner: &str, cx: &mut App) -> Option<Entity
             // Its history and its session go with it: the page is the app's, wherever it shows.
             .docked(Docked::Beside, move |_, cx| {
                 if let Some(tabs) = PageTabs::of(cx) {
-                    leaves(cx);
                     tabs.pages(cx).place(&tabbed, Where::Tab, None);
+                    leaves(cx);
                     tabs.shows(&tabbed, cx);
                 }
             });
