@@ -26,6 +26,7 @@ use futures_lite::future::{BoxedLocal, FutureExt};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
+use super::changes::Changes;
 use super::goal::{GoalChange, next_goal};
 use super::issues::waiting_issues;
 use super::outputs::{Outputs, to_ship};
@@ -37,6 +38,7 @@ use crate::features::team::ChangeTeam;
 use crate::model::{Scope, State};
 use crate::shared::calls::unmoved_why;
 use crate::shared::composer::attachments::{Attachments, Outgoing, Said};
+use crate::shared::composer::comments::GatheredComment;
 use crate::shared::composer::drafts::draft_key;
 pub use crate::shared::conversation::Composing;
 use crate::shared::conversation::composer::{Composer, Queued as QueuedMessage};
@@ -64,6 +66,7 @@ pub mod presses {
     pub const ABANDON: &str = "abandon";
     pub const ATTACH: &str = "attach";
     pub const FILE_ISSUES: &str = "file-issues";
+    pub const COMMENTS: &str = "send-comments";
     /// Any other: what it changes is read again, and nothing shows it as working.
     pub const ACT: &str = "act";
 }
@@ -117,6 +120,7 @@ pub struct TaskModel {
     small: SmallChanges,
     turn_undo: TurnUndo,
     outputs: Outputs,
+    changes: Changes,
     shows: State<Vec<Showing>>,
     pressed: Cell<u64>,
     ship_pressed: State<Option<ShipUnderWay>>,
@@ -167,6 +171,7 @@ impl TaskModel {
         let models = Models::of(&workspace);
         TaskModel {
             small: SmallChanges::new(workspace.clone(), scope),
+            changes: Changes::new(workspace.clone(), composing.comments.clone(), &draft, scope),
             turn_undo: TurnUndo::new(
                 workspace.clone(),
                 thread_id,
@@ -325,6 +330,41 @@ impl TaskModel {
             .cards_by_id(&[task_id.to_owned()])
             .read(&synced.snapshot());
         cards.first()?.as_ref().and_then(task_of)
+    }
+
+    /// What it changed, over the window.
+    pub fn changes(&self) -> &Changes {
+        &self.changes
+    }
+
+    /// The comments gathered on its lines go to the lead in one message of their own, the composer left as it is; given
+    /// back where Althar doesn't take them.
+    pub fn send_comments(&self) {
+        let batch = self.composing.comments.take_comments(&self.draft, true);
+        let comments: Vec<_> = batch
+            .taken
+            .iter()
+            .filter_map(GatheredComment::to_line_comment)
+            .collect();
+        let Some(head) = self.head().filter(|_| !comments.is_empty()) else {
+            return;
+        };
+        let held = head.session.as_ref().is_some_and(|session| session.held);
+        let start = (!held).then(|| self.chosen(&head, &self.items())).flatten();
+        let outgoing = Outgoing {
+            comments,
+            ..Outgoing::default()
+        };
+        let sending = self.send("", false, start, outgoing);
+        let (changes, going) = (self.changes.clone(), self.conversation.clone());
+        going.go(going.act(presses::COMMENTS, async move {
+            let accepted = sending.await;
+            batch.finish(accepted);
+            if accepted {
+                changes.reread();
+            }
+            Ok(())
+        }));
     }
 
     /// Taking its thread back to before a message.

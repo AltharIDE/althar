@@ -7,6 +7,9 @@ pub mod background_output;
 pub mod behind;
 #[cfg(feature = "views")]
 pub mod calls_view;
+pub mod changes;
+#[cfg(feature = "views")]
+pub mod changes_view;
 #[cfg(feature = "views")]
 pub mod composer_view;
 pub mod goal;

@@ -33,7 +33,7 @@ use super::standing::reviewing_of;
 use crate::model::Scope;
 use crate::shared::calls::{is_settleable, takes_done, takes_keep};
 use crate::shared::composer::attachments::{Receiver, takes_images};
-use crate::shared::composer::comments::CommentOn;
+use crate::shared::composer::comments::GatheredComment;
 use crate::shared::composer::composer_commands::{
     ComposerCommand, GoalCommand, commands_of, compact_command_of, goal_command, goal_command_of,
     interrupt_command_of, press_of, rename_command_of, run_command_of,
@@ -59,7 +59,7 @@ static LOCAL: Module = styles::module("renderer/shared/tasks/LocalPlace.module.c
 static STAND_IN: Module = styles::module("renderer/shared/tasks/StandInPlace.module.css");
 
 /// Opens where a comment is: a canvas, a page, a line of the change.
-type OpenComment = Rc<dyn Fn(&CommentOn, &mut App)>;
+type OpenComment = Rc<dyn Fn(&GatheredComment, &mut App)>;
 
 /// How long a goal may be, as the runtime keeps it (the contract's `GOAL_LENGTH`).
 const GOAL_LENGTH: f64 = 4000.0;
@@ -128,7 +128,7 @@ impl ComposerPane {
     }
 
     /// Opens where a comment gathered in the composer is, as its screen can.
-    pub fn on_open_comment(&mut self, open: impl Fn(&CommentOn, &mut App) + 'static) {
+    pub fn on_open_comment(&mut self, open: impl Fn(&GatheredComment, &mut App) + 'static) {
         self.open_comment = Some(Rc::new(open));
     }
 
@@ -145,7 +145,7 @@ impl ComposerPane {
                 let mut chip = kit::comment(comment, at + 1)
                     .on_remove(move |_, _| comments.take_off(&draft, &id));
                 if let Some(open) = self.open_comment.clone() {
-                    let on = comment.on.clone();
+                    let on = comment.clone();
                     chip = chip.on_open(move |_, cx| open(&on, cx));
                 }
                 chip.into_any_element()
@@ -343,7 +343,10 @@ impl ComposerPane {
                     let undo = self.model.turn_undo().clone();
                     move || undo.dismiss()
                 })),
-                lines_kept: None,
+                lines_kept: Some(Box::new({
+                    let changes = self.model.changes().clone();
+                    move || changes.reread()
+                })),
             },
         );
         (self.sent)(cx);

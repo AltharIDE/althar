@@ -18,7 +18,9 @@ use althar_contract::{
 use althar_kit::css::{El, Module, el};
 use althar_kit::foundations::TaskStatus as KitStatus;
 use althar_kit::foundations::vocabulary::TrackStep;
-use althar_kit::primitives::SegmentedOption;
+use althar_kit::primitives::{
+    Align, Button, ButtonSize, Menu, MenuItem, SegmentedOption, SplitButton,
+};
 use althar_kit_board::{Place as WaysPlace, SettleWays, SettleWaysProps, Way};
 use althar_kit_chrome::abandon_task::{
     AbandonChange, AbandonTask, AbandonTaskProps, Merged as AbandonMerged,
@@ -55,6 +57,7 @@ use gpui_kit::{
 use jiff::Timestamp;
 
 use super::calls_view::{CallAct, OnCall, calls};
+use super::changes_view::{OpenPath, changes, editor_line};
 use super::composer_view::{ComposerPane, Ways, lead_name};
 use super::graph::task_graph_of;
 use super::graph_view;
@@ -85,7 +88,9 @@ use crate::models::{Earlier, task_of_thread};
 use crate::navigation::{At as Where, Place};
 use crate::shared::calls::reply_of;
 use crate::shared::code::bench::{BENCH, BenchWidth};
-use crate::shared::code::open_in::{At, Editor, EditorChoice, EditorKept, Editors};
+use crate::shared::code::open_in::{
+    At, Editor, EditorChoice, EditorKept, Editors, text_in, text_more,
+};
 use crate::shared::code::view::CodeBeside;
 use crate::shared::composer::comments::CommentOn;
 use crate::shared::conversation::Conversation;
@@ -116,6 +121,7 @@ const TITLE_LENGTH: usize = 60;
 struct ReadsFiles {
     task: bool,
     outputs: bool,
+    changes: bool,
 }
 
 /// Its abandoning, asked first.
@@ -266,8 +272,18 @@ impl TaskScreen {
             // A canvas opens beside the conversation, on the version the comment is about.
             let me = cx.entity().downgrade();
             composer.update(cx, |composer, _| {
-                composer.on_open_comment(move |on, cx| {
-                    let CommentOn::Canvas(spot) = on else { return };
+                composer.on_open_comment(move |comment, cx| {
+                    let spot = match &comment.on {
+                        CommentOn::Canvas(spot) => spot,
+                        CommentOn::Diff(spot) => {
+                            let _ = me.update(cx, |this, _| {
+                                let changes = this.model.changes();
+                                changes.show_comment(&comment.id, Some(&spot.line.path));
+                            });
+                            return;
+                        }
+                        _ => return,
+                    };
                     let open = OpenCanvas {
                         canvas_id: spot.canvas_id.clone(),
                         version: Some(spot.version as u32),
@@ -666,6 +682,12 @@ impl TaskScreen {
             ThreadAct::DropChange(change) => model.drop_change(&change),
             ThreadAct::OpenFile(path) => self.open_file(Some(path)),
             ThreadAct::OpenUrl(url) => cx.open_url(&url),
+            ThreadAct::OpenComment { id, path } => {
+                model.changes().show_comment(&id, Some(&path));
+            }
+            ThreadAct::OpenFindings { review, index } => {
+                model.changes().show_findings(&review, index);
+            }
             ThreadAct::OpenArtifact { project_id, .. } => {
                 open_artifacts(&self.goes, &self.workspace, project_id, cx);
             }
@@ -693,11 +715,83 @@ impl TaskScreen {
 
     /// Opens the task's folder in the editor files open in, at a file where one is named.
     fn open_file(&self, path: Option<String>) {
+        self.open_at(At { path, line: None });
+    }
+
+    fn open_at(&self, at: At) {
         let head = self.model.head();
         let editor = head.and_then(|head| self.editor(&head));
         if let (Some((_, editors)), Some(editor)) = (&self.editors, editor) {
-            editors.open(&editor.id, &At { path, line: None });
+            editors.open(&editor.id, &at);
         }
+    }
+
+    /// An editor opening the task's folder at the file being read and its first change, over what it changed; and what opens
+    /// a file it links to.
+    fn open_in_change(
+        &self,
+        head: &ThreadSnapshot,
+        cx: &mut Context<TaskScreen>,
+    ) -> (Option<AnyElement>, Option<OpenPath>) {
+        let changes = self.model.changes();
+        let found = self.editor(head).filter(|_| changes.is_open());
+        let (Some(main), Some((_, editors))) = (found, &self.editors) else {
+            return (None, None);
+        };
+        let me = cx.entity().downgrade();
+        let open: OpenPath = {
+            let me = me.clone();
+            Rc::new(move |path, _, cx| {
+                let _ = me.update(cx, |this, _| this.open_file(Some(path.to_owned())));
+            })
+        };
+        let path = changes.selected(head);
+        let line = path.as_deref().and_then(|path| editor_line(changes, path));
+        let at = At { path, line };
+        let into = move |editor: String| {
+            let (me, at) = (me.clone(), at.clone());
+            move |cx: &mut App| {
+                let _ = me.update(cx, |this, _| {
+                    if let Some((_, editors)) = &this.editors {
+                        editors.open(&editor, &at);
+                    }
+                });
+            }
+        };
+        let others: Vec<Editor> = editors
+            .list()
+            .editors()
+            .into_iter()
+            .filter(|editor| editor.id != main.id)
+            .collect();
+        let opens = into(main.id.clone());
+        let button = if others.is_empty() {
+            Button::new("open-in", text_in(&main.name))
+                .size(ButtonSize::Small)
+                .on_click(move |_, _, cx| opens(cx))
+                .into_any_element()
+        } else {
+            SplitButton::new("open-in", text_in(&main.name), text_more())
+                .size(ButtonSize::Small)
+                .on_click(move |_, _, cx| opens(cx))
+                .menu(move |trigger| {
+                    others
+                        .into_iter()
+                        .fold(
+                            Menu::new("open-in-more", trigger, text_more()).align(Align::End),
+                            |menu, editor| {
+                                let opens = into(editor.id);
+                                menu.child(
+                                    MenuItem::new(text_in(&editor.name))
+                                        .on_select(move |_, _, cx| opens(cx)),
+                                )
+                            },
+                        )
+                        .into_any_element()
+                })
+                .into_any_element()
+        };
+        (Some(button), Some(open))
     }
 
     fn rules(&self, cx: &mut App) {
@@ -847,6 +941,11 @@ impl TaskScreen {
             editor: self.editor(head).is_some(),
             reads: self.parts.clone(),
             previews: self.model.composing().previews.clone(),
+            pushing: self
+                .conversation()
+                .busy()
+                .contains(super::model::doing::PUSH),
+            opens_comments: !head.task.files.is_empty(),
             here: None,
             now,
             newest_artifacts: newest_in_rounds(&blocks),
@@ -1172,16 +1271,24 @@ impl TaskScreen {
         };
         let me = cx.entity().downgrade();
         let (opens, shows, answers, acts) = (me.clone(), me.clone(), me.clone(), me);
+        let graph = Rc::new(graph);
+        let steps = graph.clone();
         let on_call: OnCall = Rc::new(move |act, _, cx| {
             let _ = answers.update(cx, |this, cx| this.call(act, cx));
         });
         let (asking, refused, by) = (head.clone(), self.refused.clone(), self.stuck_by());
         let dismisses = self.model.clone();
         let face = graph_view::graph_face(graph_view::Face {
-            graph: Rc::new(graph),
+            graph,
             open: self.graph_open.clone(),
             on_open: Rc::new(move |id, _, cx| {
+                // A review that found something opens on it in the code, not in a popover.
+                let found = id.as_ref().and_then(|id| steps.findings(id));
                 let _ = opens.update(cx, |this, cx| {
+                    if let Some(review) = found {
+                        this.model.changes().show_findings(&review, None);
+                        return;
+                    }
                     this.graph_open = id;
                     cx.notify();
                 });
@@ -1523,8 +1630,10 @@ impl TaskScreen {
         });
         let attaches = self.model.clone();
         PartsActions {
-            // kit: outputs/ChangeView once ported: until then nothing opens what it changed.
-            see_changes: None,
+            see_changes: Some({
+                let model = self.model.clone();
+                Rc::new(move |_, _| model.changes().show(None))
+            }),
             open_in_editor: self.editor(head).map(|editor| {
                 let opens = me.clone();
                 let open: Act = Rc::new(move |_, cx| {
@@ -1773,7 +1882,10 @@ impl TaskScreen {
             names: &names,
             saved: &self.saved,
             place: &place,
-            on_file: None,
+            on_file: Some({
+                let model = self.model.clone();
+                Rc::new(move |path, _, _| model.changes().show(path))
+            }),
             tell,
             on_connect: Rc::new(move |_, cx| {
                 goes.tell(Going::OpenSettings(Some("code-hosts".into())), cx)
@@ -1965,6 +2077,17 @@ impl TaskScreen {
         cx: &mut Context<TaskScreen>,
     ) -> bool {
         let modifiers = keystroke.modifiers;
+        // What it changed, wherever the focus is: even while something is typed.
+        if keystroke.key == "d" && modifiers.secondary(cx) && modifiers.number_of_modifiers() == 1 {
+            let changed = self
+                .model
+                .head()
+                .is_some_and(|head| !head.task.files.is_empty());
+            if changed {
+                self.model.changes().show(None);
+            }
+            return changed;
+        }
         if modifiers.control || modifiers.alt || modifiers.platform {
             return false;
         }
@@ -1973,6 +2096,7 @@ impl TaskScreen {
             || self.team.is_some()
             || self.model.turn_undo().asked().is_some()
             || self.attaching.is_some()
+            || self.model.changes().is_open()
             || self.renaming
             || taken(window, cx)
         {
@@ -2013,9 +2137,11 @@ impl TaskScreen {
         let now = ReadsFiles {
             task: self.shown,
             outputs: self.shown && self.face() == Face::Out,
+            changes: self.shown && self.model.changes().is_open(),
         };
         let was = std::mem::replace(&mut self.reads_files, now);
-        if (now.task && !was.task) || (now.outputs && !was.outputs) {
+        if (now.task && !was.task) || (now.outputs && !was.outputs) || (now.changes && !was.changes)
+        {
             self.model.read_files();
         }
     }
@@ -2088,7 +2214,15 @@ impl Render for TaskScreen {
                 .map(IntoElement::into_any_element),
         );
         over.extend(self.attach_dialog(cx).map(IntoElement::into_any_element));
-        if let Some(asked) = self.model.turn_undo().asked() {
+        let refused = self.model.turn_undo().review_files();
+        let open = self.open_in_change(&head, cx);
+        over.extend(
+            changes(&head, &self.model, &refused, now, open.0, open.1)
+                .map(IntoElement::into_any_element),
+        );
+        if let Some(asked) = self.model.turn_undo().asked()
+            && !self.model.changes().is_open()
+        {
             over.push(undo_dialog(&self.model, asked).into_any_element());
         }
         // Saved, or closed: it goes.
@@ -2133,6 +2267,13 @@ fn undo_dialog(model: &Rc<TaskModel>, asked: Asked) -> UndoTurnDialog {
     )
     .busy(asked.busy);
     if let Some(refused) = asked.refused {
+        if !refused.files.is_empty() {
+            let reviews = model.clone();
+            dialog = dialog.on_review_edits(move |_, _| {
+                let first = reviews.turn_undo().review_edits();
+                reviews.changes().show(first.as_deref());
+            });
+        }
         dialog = dialog
             .error(refused.message)
             .error_files(refused.files.into_iter().map(Into::into).collect());
