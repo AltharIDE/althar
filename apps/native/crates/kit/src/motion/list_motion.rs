@@ -44,8 +44,6 @@ use gpui_kit::{
     Styled, Window, div, point, px,
 };
 
-use crate::observe::{Moves, moved_by};
-
 use super::{ENTER, EXIT, FADE, MOVE, Timing, Transform, moved, reduced_motion, scale_pop};
 
 /// More than this many items coming, or going, at once is a list drawn afresh: they show, or go, at once.
@@ -585,18 +583,9 @@ impl Element for ItemElement {
                 above: false,
             };
         }
-        let moves = Moves {
-            opacity: self.enter.opacity,
-            scale,
-            shift: [offset.x.into(), offset.y.into(), 0., 0.],
-            ran: journey.is_some() || !self.enter.is_none(),
-            ..Moves::default()
-        };
-        moved_by(moves, || {
-            window.with_element_offset(offset, |window| match scale {
-                1. => child.prepaint(window, cx),
-                _ => window.with_paint_scale(scale, origin, |window| child.prepaint(window, cx)),
-            })
+        window.with_element_offset(offset, |window| match scale {
+            1. => child.prepaint(window, cx),
+            _ => window.with_paint_scale(scale, origin, |window| child.prepaint(window, cx)),
         });
         self.child = Some(child);
         Drawn {
@@ -698,75 +687,15 @@ impl Element for Root {
             window.request_animation_frame();
         }
         for (copy, at, transform) in going {
-            let still = div().w(at.size.width).h(at.size.height).child(Going {
-                child: copy(window, cx),
-                moves: Moves {
-                    opacity: transform.opacity,
-                    scale: transform.scale,
-                    ran: true,
-                    kept: true,
-                    ..Moves::default()
-                },
-            });
+            let still = div()
+                .w(at.size.width)
+                .h(at.size.height)
+                .child(copy(window, cx));
             let mut copy = moved(still, transform).into_any_element();
             copy.layout_as_root(at.size.map(AvailableSpace::Definite), window, cx);
             // Where it stood, in the window's px, as items are told where they are laid out.
             window.defer_draw(copy, at.origin, 0, None);
         }
-    }
-
-    fn paint(
-        &mut self,
-        _id: Option<&GlobalElementId>,
-        _inspector_id: Option<&InspectorElementId>,
-        _bounds: Bounds<Pixels>,
-        _request_layout: &mut (),
-        _prepaint: &mut (),
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        self.child.paint(window, cx);
-    }
-}
-
-/// The still copy of what goes, told to the gallery as moved by the list.
-struct Going {
-    child: AnyElement,
-    moves: Moves,
-}
-
-impl Element for Going {
-    type RequestLayoutState = ();
-    type PrepaintState = ();
-
-    fn id(&self) -> Option<ElementId> {
-        None
-    }
-
-    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
-        None
-    }
-
-    fn request_layout(
-        &mut self,
-        _id: Option<&GlobalElementId>,
-        _inspector_id: Option<&InspectorElementId>,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> (LayoutId, ()) {
-        (self.child.request_layout(window, cx), ())
-    }
-
-    fn prepaint(
-        &mut self,
-        _id: Option<&GlobalElementId>,
-        _inspector_id: Option<&InspectorElementId>,
-        _bounds: Bounds<Pixels>,
-        _request_layout: &mut (),
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        moved_by(self.moves, || self.child.prepaint(window, cx));
     }
 
     fn paint(

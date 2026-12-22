@@ -1809,6 +1809,7 @@ fn picture(image: &ComposerImage, item: &ElementId, named: bool) -> El {
         Some(picture) => el(&STYLES, "imageThumb")
             .tag("img")
             .attr("src", image.src.clone().unwrap_or_default())
+            .attr("alt", image.name.clone())
             .on(host("thumb"))
             .element(
                 // Out of flow, so its own size takes no part in the box's: the box is `.imageThumb`'s.

@@ -66,49 +66,6 @@ pub struct Moves {
     /// Whether an animation or a transition of its own runs, or has just ended: its size and its colours moved only
     /// where one did.
     pub ran: bool,
-    /// Whether what moves it is the `translate` and `scale` of an animation that takes it away, which the web's
-    /// capture doesn't undo where it reads a gone element's box.
-    pub kept: bool,
-    /// Whether `ran` is the whole of it: its component knows when a transition of its size ran, which the engine
-    /// doesn't ease, so a size that changed otherwise is its content's.
-    pub sure: bool,
-}
-
-impl Moves {
-    /// This, moved by what holds it too.
-    pub fn with(self, by: Moves) -> Moves {
-        let mut shift = self.shift;
-        shift
-            .iter_mut()
-            .zip(by.shift)
-            .for_each(|(one, two)| *one += two);
-        Moves {
-            opacity: self.opacity * by.opacity,
-            scale: self.scale * by.scale,
-            shift,
-            turns: self.turns + by.turns,
-            ran: self.ran || by.ran,
-            kept: self.kept || by.kept,
-            sure: self.sure || by.sure,
-        }
-    }
-}
-
-/// Says that the first thing recorded while `draw` lays it out is moved so, by what holds it: an item of a list that
-/// moves, whose own style the web's list animates.
-pub fn moved_by<R>(moves: Moves, draw: impl FnOnce() -> R) -> R {
-    #[cfg(feature = "test-support")]
-    {
-        let was = recording::MOVED.replace(Some(moves));
-        let drawn = draw();
-        recording::MOVED.set(was);
-        drawn
-    }
-    #[cfg(not(feature = "test-support"))]
-    {
-        let _ = moves;
-        draw()
-    }
 }
 
 impl Default for Moves {
@@ -119,8 +76,6 @@ impl Default for Moves {
             shift: [0.; 4],
             turns: 0.,
             ran: false,
-            kept: false,
-            sure: false,
         }
     }
 }
@@ -156,23 +111,6 @@ pub fn say_focus(focus: gpui_kit::FocusHandle) {
     }
     #[cfg(not(feature = "test-support"))]
     let _ = focus;
-}
-
-/// Says of the part observed next whether a transition of its size ran since it was first drawn, one the engine
-/// doesn't ease (a fold's `grid-template-rows`, which goes at once).
-pub fn say_ran(ran: bool) {
-    #[cfg(feature = "test-support")]
-    {
-        let mut said = recording::SAID.take().unwrap_or_default();
-        said.moves = Some(Moves {
-            ran,
-            sure: true,
-            ..said.moves.unwrap_or_default()
-        });
-        recording::SAID.set(Some(said));
-    }
-    #[cfg(not(feature = "test-support"))]
-    let _ = ran;
 }
 
 /// Forgets what was said for a part that wasn't observed after all.
@@ -353,7 +291,8 @@ pub fn intern(name: String) -> &'static str {
 }
 
 /// A pseudo-element the kit's CSS engine draws (`::before`, `::after`), named for the motion capture as the web
-/// names it by its part's class, with the background it is painted in. Itself, unless the gallery is reading.
+/// names it by its part's class, with the background it is painted in; `loops` where an animation of its own runs for
+/// ever. Itself, unless the gallery is reading.
 pub fn pseudo_part(
     element: gpui_kit::AnyElement,
     name: &'static str,
@@ -440,15 +379,16 @@ pub trait ObservePart: gpui_kit::Element + Sized {
             // What was said of it stays for the part observed round it, if any: only whether it loops is taken.
             let said = recording::SAID.take();
             let looping = said.as_ref().and_then(|said| said.looped);
-            // What moves it, and no colours: a component names a part for what it moves.
+            // What moves it, and what it is painted in, which its own transition may ease.
             let own = said.as_ref().and_then(|said| said.moves);
+            let painted = said.as_ref().filter(|said| said.moves.is_some()).cloned();
             recording::SAID.set(said);
             recording::Observed {
                 inner: self,
                 part: Some(name),
                 looping,
                 kept: None,
-                said: None,
+                said: painted,
                 own,
                 styled: false,
                 dom: None,
@@ -458,6 +398,24 @@ pub trait ObservePart: gpui_kit::Element + Sized {
         {
             let _ = name;
             self
+        }
+    }
+
+    /// A part whose component sizes it itself as it moves (a fold's row): the web, where a script sets its style, lists
+    /// it wherever its size changed, though it changed at once.
+    fn sized_part(self, name: &'static str) -> NamedPart<Self> {
+        #[cfg(feature = "test-support")]
+        {
+            let mut part = self.part(name);
+            part.own = Some(Moves {
+                ran: true,
+                ..part.own.unwrap_or_default()
+            });
+            part
+        }
+        #[cfg(not(feature = "test-support"))]
+        {
+            self.part(name)
         }
     }
 
@@ -656,9 +614,6 @@ mod recording {
         static DOM_STACK: RefCell<Vec<usize>> = const { RefCell::new(Vec::new()) };
         /// What was said of the part observed next ([`super::say`]).
         pub(crate) static SAID: std::cell::Cell<Option<super::Said>> =
-            const { std::cell::Cell::new(None) };
-        /// What moves the thing recorded next ([`super::moved_by`]).
-        pub(crate) static MOVED: std::cell::Cell<Option<super::Moves>> =
             const { std::cell::Cell::new(None) };
         /// The overlay being laid out now, and how many the frame has drawn so far.
         static LAYER: std::cell::Cell<(usize, usize)> = const { std::cell::Cell::new((0, 0)) };
@@ -1008,17 +963,35 @@ mod recording {
                     .prepaint(id, inspector, bounds, layout, window, cx);
                 return (prepainted, None);
             }
-            let mut laid = bounds;
-            if let Some(by) = MOVED.take() {
-                laid.origin -=
-                    gpui_kit::point(gpui_kit::px(by.shift[0]), gpui_kit::px(by.shift[1]));
-                match self.part {
-                    Some(_) => self.own = Some(self.own.unwrap_or_default().with(by)),
-                    None => {
-                        let said = self.said.get_or_insert_default();
-                        said.moves = Some(said.moves.unwrap_or_default().with(by));
+            // The other way round, the element a component draws where the engine's stands for it (`<Icon
+            // className={s.chev} />`, turned by the component itself): one again, looping as the component says.
+            if !self.styled
+                && self.part.is_some()
+                && FRAMES.with(|frames| {
+                    let mut frames = frames.borrow_mut();
+                    let parts = &mut frames.entry(key(window)).or_default().parts;
+                    let Some(Above::Part(at)) = ABOVE.with(|stack| stack.borrow().last().copied())
+                    else {
+                        return false;
+                    };
+                    match parts.get_mut(at) {
+                        Some(part)
+                            if part.styled
+                                && Some(part.name) == self.part
+                                && part.laid == bounds =>
+                        {
+                            part.looped = self.looping.or(part.looped);
+                            part.styled = false;
+                            true
+                        }
+                        _ => false,
                     }
-                }
+                })
+            {
+                let prepainted = self
+                    .inner
+                    .prepaint(id, inspector, bounds, layout, window, cx);
+                return (prepainted, None);
             }
             let index = match (id, self.inner.a11y_role(), self.part) {
                 (_, _, Some(name)) => FRAMES.with(|frames| {
@@ -1027,7 +1000,7 @@ mod recording {
                     frame.parts.push(Part {
                         name,
                         bounds: drawn,
-                        laid,
+                        laid: bounds,
                         looped: self.looping,
                         kept: self.kept,
                         colours: self.said.as_ref().map(|said| (said.background, said.color)),
@@ -1052,7 +1025,7 @@ mod recording {
                             path,
                             node,
                             bounds: drawn,
-                            laid,
+                            laid: bounds,
                             visible: false,
                             layer: LAYER.get().0,
                             lines: 0..0,
@@ -1151,7 +1124,8 @@ mod recording {
                         }
                     });
                 }
-                None => paint(window).0,
+                // Nothing of its own: what it paints at is for what holds it to say.
+                None => inner.paint(id, inspector, bounds, layout, &mut prepaint.0, window, cx),
             }
         }
 
