@@ -158,8 +158,8 @@ pub fn set_up(profile: &Path, cx: &mut App) {
             data.join("artifacts"),
             canvas_tokens(TOKENS, NIGHT),
         );
-        let diagrams = std::fs::read_to_string(or_built("overlay/diagram.js"))
-            .ok()
+        let diagrams = Some(or_built("overlay/diagram.js"))
+            .filter(|script| script.is_file())
             .map(|script| Diagrams::new(web.clone(), script, diagram_faces()));
         Core {
             web,
