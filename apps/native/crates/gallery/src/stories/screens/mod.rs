@@ -7,6 +7,7 @@ mod account_door;
 mod artifacts;
 mod automations;
 mod coming_next;
+mod home;
 mod not_open;
 mod whats_new;
 mod your_account;
@@ -18,6 +19,7 @@ pub fn register(registry: &mut Registry) {
     artifacts::register(registry);
     automations::register(registry);
     coming_next::register(registry);
+    home::register(registry);
     not_open::register(registry);
     whats_new::register(registry);
     your_account::register(registry);
