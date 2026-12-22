@@ -993,6 +993,25 @@ mod tests {
         node
     }
 
+    /// `backdrop-filter`: a token of filters or its functions, and what nothing draws said as unread.
+    #[test]
+    fn a_backdrop_filter_is_a_blur_and_how_saturated_it_is() {
+        let media = light();
+        let read = |value: &'static str| {
+            let styles = line_of(vec![inline(&[("backdrop-filter", value)])], &media);
+            (styles[0].0.backdrop, styles[0].0.unread.is_empty())
+        };
+        let filter = |blur: f32, saturation: f32| {
+            let blur = gpui_kit::px(blur);
+            Some(gpui_kit::BackdropFilter { blur, saturation })
+        };
+        assert_eq!(read("var(--frost-blur)"), (filter(28., 1.5), true));
+        assert_eq!(read("blur(6px)"), (filter(6., 1.), true));
+        assert_eq!(read("blur(4px) saturate(120%)"), (filter(4., 1.2), true));
+        assert_eq!(read("none"), (None, true));
+        assert_eq!(read("hue-rotate(90deg)"), (None, false));
+    }
+
     /// `--x: initial` is the guaranteed-invalid value, whatever is set above: `var(--x, fallback)` takes the
     /// fallback. EdgeSheet's `.ink` sets `--kbd-ink: initial`, so a Kbd in it is `var(--t-3)`, EdgeSheet's own.
     #[test]

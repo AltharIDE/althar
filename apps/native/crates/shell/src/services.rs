@@ -123,6 +123,7 @@ impl AttentionHooks for NoWindow {
         None
     }
     fn open_thread(&self, _workspace: &str, _thread_id: &str) {}
+    fn bring_forward(&self) {}
     fn workspace_name(&self, _workspace_id: &str) -> Option<String> {
         None
     }
@@ -144,6 +145,9 @@ impl AttentionHooks for Told {
     }
     fn open_thread(&self, workspace: &str, thread_id: &str) {
         self.window.open_thread(workspace, thread_id);
+    }
+    fn bring_forward(&self) {
+        self.window.bring_forward();
     }
     fn workspace_name(&self, workspace_id: &str) -> Option<String> {
         self.window.workspace_name(workspace_id)

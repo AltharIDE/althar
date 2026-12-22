@@ -33,7 +33,7 @@ pub fn addressed(src: &str) -> Option<gpui_kit::Img> {
 pub fn still(bytes: &[u8]) -> Option<Arc<RenderImage>> {
     let mut frame = image::load_from_memory(bytes).ok()?.into_rgba8();
     // As GPUI holds a frame: blue first.
-    for pixel in frame.chunks_exact_mut(4) {
+    for pixel in frame.as_chunks_mut::<4>().0 {
         pixel.swap(0, 2);
     }
     Some(Arc::new(RenderImage::new(vec![image::Frame::new(frame)])))

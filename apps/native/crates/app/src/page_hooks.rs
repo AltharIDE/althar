@@ -6,12 +6,14 @@
 //! - `inside focus`: gives it the keys;
 //! - `inside drive <owner> <call>`: starts a call of the agents' browser tools on its owner's page, answered at once by
 //!   its number, and `inside driven <number>`: what it came to, its picture whole; null until it has;
+//! - `inside at <address>`: goes to a place of the window's by its address, as a reload comes back to it;
 //! - `inside hold`, `inside held`, `inside go`: holds the text an agent types next, says whether one is held, lets it go.
 
 use std::cell::RefCell;
 use std::time::Duration;
 
 use althar_web_view::PageView;
+use althar_window::navigation::Place;
 use althar_window::views::WindowView;
 use gpui_kit::{AnyWindowHandle, AppContext as _, AsyncApp, Entity, Focusable as _};
 use serde_json::{Value, json};
@@ -111,6 +113,11 @@ pub async fn answer(
             let number: usize = rest.parse().map_err(|_| "which call, by its number")?;
             let done = DRIVEN.with_borrow_mut(|all| all.get_mut(number).and_then(Option::take));
             Ok(json!({ "done": done }))
+        }
+        "at" => {
+            let place = Place::parse(rest).ok_or_else(|| format!("no place is at {rest}"))?;
+            view.update(cx, |view, cx| view.go(place, cx));
+            Ok(json!({}))
         }
         "hold" => {
             althar_web::held::hold();

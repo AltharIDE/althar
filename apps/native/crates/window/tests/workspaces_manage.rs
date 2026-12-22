@@ -50,6 +50,12 @@ impl WorkspacesHost for Host {
             .push((id.to_owned(), project_id.map(str::to_owned)));
     }
 
+    fn open_new(&self, id: &str) {
+        self.opened
+            .borrow_mut()
+            .push((id.to_owned(), Some("new".to_owned())));
+    }
+
     fn rename(&self, _id: &str, _name: &str) -> Result<(), String> {
         Ok(())
     }

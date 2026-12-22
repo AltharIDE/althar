@@ -192,7 +192,7 @@ pub fn runs_of(working: &[HomeWork], refs: &HashMap<String, ProjectRef>) -> Vec<
 
 /// What a project's waiting tasks wait for, as its row says it with how many: this computer's places, the same for
 /// each, or the worker a task's plan placed it on. Where they wait for different things, only how many.
-pub fn queued_words_of(n: f64, ids: &[String], working: &[HomeWork]) -> String {
+pub fn queued_words_of(n: f64, ids: &[&str], working: &[HomeWork]) -> String {
     let theirs: Vec<&Queued> = ids
         .iter()
         .filter_map(|id| {

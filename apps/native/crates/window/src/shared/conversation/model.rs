@@ -173,6 +173,8 @@ pub struct ConversationOf<S> {
 #[derive(Clone, Debug, Default, PartialEq)]
 struct Talking {
     error: Option<String>,
+    /// What failed, whose words the line says.
+    failed: Option<Rc<Failed>>,
     /// The presses under way, by key, and how many of each.
     under: BTreeMap<&'static str, usize>,
     /// Messages taken back from the queue, out of it from the press until a read of it says so.
@@ -358,6 +360,17 @@ impl<S: Head> Conversation<S> {
         self.inner.talking.read(|talking| talking.error.clone())
     }
 
+    /// What failed, while the line still says it: what puts it right may be offered beside it.
+    pub fn failed(&self) -> Option<Rc<Failed>> {
+        let failed = (self.inner.talking).read(|talking| {
+            let error = talking.error.clone()?;
+            Some((error, talking.failed.clone()?))
+        });
+        failed
+            .filter(|(error, failed)| *error == failed.words())
+            .map(|(_, failed)| failed)
+    }
+
     pub fn dismiss_error(&self) {
         self.inner
             .talking
@@ -413,9 +426,11 @@ impl<S: Head> Conversation<S> {
     /// Says what went wrong, over the composer.
     pub fn fail(&self, failed: &Failed) {
         let words = failed.words();
-        self.inner
-            .talking
-            .update(|talking| talking.error = Some(words));
+        let failed = Rc::new(failed.clone());
+        self.inner.talking.update(|talking| {
+            talking.error = Some(words);
+            talking.failed = Some(failed);
+        });
     }
 
     /// Runs a call as a press: the line cleared and the press under way by `which` before this returns, the call sent
@@ -703,10 +718,16 @@ impl<S: Head> Conversation<S> {
 
     /// Has the agent compact its context, after what it was told before.
     pub fn compact(&self) {
-        if let Some(thread_id) = self.thread_id() {
-            let call = self.call::<calls::CompactContext>(json!({ "threadId": thread_id }));
-            self.go(self.act(PRESS, call));
-        }
+        self.go(self.compacts());
+    }
+
+    /// The same: whether it went through.
+    pub fn compacts(&self) -> BoxedLocal<bool> {
+        let Some(thread_id) = self.thread_id() else {
+            return async { false }.boxed_local();
+        };
+        let call = self.call::<calls::CompactContext>(json!({ "threadId": thread_id }));
+        self.act(PRESS, call)
     }
 
     /// Puts the agent on the model and effort chosen (the lead's `choose`): whether it was taken, for the picker to go

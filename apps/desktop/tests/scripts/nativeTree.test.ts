@@ -152,6 +152,25 @@ describe('a line with a link set among its words', () => {
   })
 })
 
+describe('a line with code among its words', () => {
+  const code: Line = {
+    ...line('Run npm test before you push.', 0, 0, 220),
+    spans: [{ text: 'npm test', bounds: { x: 32, y: 0, width: 60, height: 20 } }],
+  }
+  const tree: Tree = { width: 400, height: 300, scale: 1, appearance: 'light', reducedMotion: false, elements: [], texts: [code] }
+  const found = (text: string, exact: boolean) =>
+    resolve(tree, [{ by: 'text', text, options: { exact } }]).map((one) => ('line' in one ? one.line.text : one.element.path))
+
+  it('is found by the code alone, an element of its own on the web', () => {
+    expect(found('npm test', true)).toEqual(['npm test'])
+    expect(found('npm', false)).toEqual(['npm test'])
+  })
+
+  it('is found whole by words outside it', () => {
+    expect(found('before you', false)).toEqual(['Run npm test before you push.'])
+  })
+})
+
 describe('what a part that scrolls holds', () => {
   it('has what is scrolled away, in its order, though it lies behind the heading, and nothing painted after the part', () => {
     const texts = [
