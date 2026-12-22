@@ -676,6 +676,8 @@ fn described(props: &ItemProps) -> Option<SharedString> {
 #[derive(IntoElement)]
 pub struct MenuItem {
     label: SharedString,
+    /// Drawn in place of the label, which stays its name.
+    content: Option<AnyElement>,
     props: ItemProps,
     icon: Option<IconName>,
     lead: Option<AnyElement>,
@@ -688,6 +690,7 @@ impl MenuItem {
     pub fn new(label: impl Into<SharedString>) -> MenuItem {
         MenuItem {
             label: label.into(),
+            content: None,
             props: ItemProps::default(),
             icon: None,
             lead: None,
@@ -695,6 +698,12 @@ impl MenuItem {
             quiet: false,
             on_select: None,
         }
+    }
+
+    /// What it shows in place of its label, which stays its name: a model with its mark.
+    pub fn content(mut self, content: impl IntoElement) -> MenuItem {
+        self.content = Some(content.into_any_element());
+        self
     }
 
     pub fn props(mut self, props: ItemProps) -> MenuItem {
@@ -763,7 +772,9 @@ impl RenderOnce for MenuItem {
         });
         row(
             Row {
-                label: self.label.clone().into_any_element(),
+                label: self
+                    .content
+                    .unwrap_or_else(|| self.label.clone().into_any_element()),
                 label_text: self.label,
                 props: self.props,
                 lead,
