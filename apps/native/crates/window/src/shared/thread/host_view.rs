@@ -38,6 +38,39 @@ pub struct Over {
     pub edge: Edge,
 }
 
+/// A panel on a workbench, and how wide that is: as the person drew it, within the window, or `over` something.
+pub fn on_workbench(
+    id: &'static str,
+    bench: &Rc<BenchWidth>,
+    over: Option<Over>,
+    window: &mut Window,
+    cx: &mut App,
+    panel: impl FnOnce(f32, &mut Window, &mut App) -> Option<AnyElement>,
+) -> Option<(f32, Workbench)> {
+    bench.resized(f64::from(f32::from(window.viewport_size().width)));
+    let wanted = bench.width(over.map(|over| over.room));
+    // Where it would leave less than `keep` of what it is over, it takes the whole room.
+    let whole = over.is_some_and(|over| wanted > over.room - over.keep);
+    let room = over.map(|over| match whole {
+        true => over.room,
+        false => over.room - over.keep,
+    });
+    let (max, min) = match (whole, room) {
+        (true, Some(room)) => (room, room),
+        _ => (bench.max(room), bench.min()),
+    };
+    let width = if whole { max } else { wanted } as f32;
+    let panel = panel(width, window, cx)?;
+    let (sets, keeps, resets) = (bench.clone(), bench.clone(), bench.clone());
+    let drawn = Workbench::new(id, width, min as f32, max as f32)
+        .edge(over.map_or(Edge::Start, |over| over.edge))
+        .held([Held::Any(panel)])
+        .on_width(move |width, _, _| sets.set(f64::from(width)))
+        .on_commit(move |width, _, _| keeps.keep(f64::from(width)))
+        .on_reset(move |_, _| resets.reset());
+    Some((width, drawn))
+}
+
 /// What is open beside the thread, under the code open on top of it.
 #[derive(Clone)]
 enum Open {
@@ -95,6 +128,11 @@ impl ThreadHost {
     /// Whether anything is open beside the thread.
     pub fn is_open(&self) -> bool {
         self.0.code.is_open() || self.0.open.borrow().is_some()
+    }
+
+    /// Whether what is open is a file as what it is, as wide as a page.
+    pub fn is_file(&self) -> bool {
+        !self.0.code.is_open() && matches!(*self.0.open.borrow(), Some(Open::File(_)))
     }
 
     /// Closes what is open on top: whether anything was.
@@ -197,28 +235,10 @@ impl ThreadHost {
         window: &mut Window,
         cx: &mut App,
     ) -> Option<(f32, Workbench)> {
-        bench.resized(f64::from(f32::from(window.viewport_size().width)));
-        let wanted = bench.width(over.map(|over| over.room));
-        // Where it would leave less than `keep` of what it is over, it takes the whole room.
-        let whole = over.is_some_and(|over| wanted > over.room - over.keep);
-        let room = over.map(|over| match whole {
-            true => over.room,
-            false => over.room - over.keep,
-        });
-        let (max, min) = match (whole, room) {
-            (true, Some(room)) => (room, room),
-            _ => (bench.max(room), bench.min()),
+        let panel = |width, window: &mut Window, cx: &mut App| {
+            self.panel(width, now, code, version, window, cx)
         };
-        let width = if whole { max } else { wanted } as f32;
-        let panel = self.panel(width, now, code, version, window, cx)?;
-        let (sets, keeps, resets) = (bench.clone(), bench.clone(), bench.clone());
-        let drawn = Workbench::new(id, width, min as f32, max as f32)
-            .edge(over.map_or(Edge::Start, |over| over.edge))
-            .held([Held::Any(panel)])
-            .on_width(move |width, _, _| sets.set(f64::from(width)))
-            .on_commit(move |width, _, _| keeps.keep(f64::from(width)))
-            .on_reset(move |_, _| resets.reset());
-        Some((width, drawn))
+        on_workbench(id, bench, over, window, cx, panel)
     }
 
     /// A document as it was when it opened, then as it is now.

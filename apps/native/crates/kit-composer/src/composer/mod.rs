@@ -964,6 +964,7 @@ impl RenderOnce for Composer {
                 let focus = state.read(cx).focus_handle(cx);
                 move |host| {
                     althar_kit::observe::say_focus(focus);
+                    althar_kit::observe::say_sized();
                     host.aria(Aria {
                         read_only: dictating,
                         ..Aria::default()

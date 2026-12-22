@@ -521,6 +521,7 @@ pub(crate) fn canvas_kind(kind: &str, entry: Option<&str>) -> CanvasKind {
         "svg" => CanvasKind::Svg,
         "picture" => CanvasKind::Picture,
         "file" => CanvasKind::File,
+        "boards" => CanvasKind::Boards,
         "html" if entry.is_some_and(|entry| entry.ends_with(".canvas")) => CanvasKind::Boards,
         _ => CanvasKind::Html,
     }

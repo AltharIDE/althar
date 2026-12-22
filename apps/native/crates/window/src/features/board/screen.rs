@@ -10,9 +10,11 @@ use althar_client::reads::keys;
 use althar_contract::{
     BoardTask, BoardTaskPlan, CanvasSummary, Lane, Status, TaskPhase, WorkspaceWorkers,
 };
+use althar_kit::css::{Module, el};
 use althar_kit::primitives::Problem;
 use althar_kit_board::MoveAnswer;
 use althar_kit_chrome::abandon_task::{AbandonTask, AbandonTaskProps};
+use althar_words::words;
 use futures_lite::future::BoxedLocal;
 use gpui_kit::{
     App, Context, Entity, EventEmitter, IntoElement, ParentElement, Render, SharedString, Styled,
@@ -35,11 +37,14 @@ use crate::features::team::ChangesTeam;
 use crate::model::{Scope, State};
 use crate::navigation::Place;
 use crate::shared::ticks::Ticks;
+use crate::shared::window::pending_view::part_pending;
 use crate::shared::window::preferences::{PreferenceStore, PreferencesModel};
 use crate::shared::words::workspace_name;
 use crate::state::Saved;
 use crate::views::live::{Live, scope};
 use crate::views::{Goes, Going};
+
+static PROJECT: Module = Module::new("renderer/features/project/Project.module.css");
 
 /// How often the workspace's workers are read again while the board shows them, in milliseconds.
 const WORKERS_EVERY: u64 = 3_000;
@@ -363,14 +368,30 @@ impl Render for BoardScreen {
     fn render(&mut self, _: &mut Window, cx: &mut Context<BoardScreen>) -> impl IntoElement {
         self.pace();
         let mut page = div().size_full().flex().flex_col();
-        if let Some(error) = self.model.error() {
+        let error = self.model.error();
+        let text = &words().app.projects.project_view;
+        // Unread is not empty: the board's shape stands until it is read, or why it couldn't be.
+        let Some(snapshot) = self.model.board() else {
+            return page.child(match error {
+                None => part_pending("board-reading", text.board_reading).into_any_element(),
+                Some(error) => el(&PROJECT, "failure")
+                    .styling(Problem::new(
+                        "board-failure",
+                        format!("{} {error}", text.board_failed),
+                    ))
+                    .into_any_element(),
+            });
+        };
+        if let Some(error) = error {
             page =
                 page.child(Problem::new("board-failure", SharedString::from(error)).banner(true));
         }
-        // Unread is not empty: nothing shows until the board is read.
-        let Some(snapshot) = self.model.board() else {
-            return page;
-        };
+        if let Some(error) = self.model.older_error() {
+            page = page.child(Problem::new(
+                "board-older-failure",
+                format!("{} {error}", text.older_failed),
+            ));
+        }
         let actions = self.model.actions();
         let (marks, merging, queuing, failed) = (
             actions.marks(),
@@ -433,7 +454,7 @@ impl Render for BoardScreen {
         let workers = (self.workers.as_ref()).and_then(|(workers, _)| workers.data());
         let worker = |id: &str| runs_on_of(workers.as_deref(), id);
         let closing = self.model.closing();
-        let (older_error, line_failed) = (self.model.older_error(), self.model.line_failed());
+        let line_failed = self.model.line_failed();
         // One the runtime wouldn't abandon says why over the line.
         let unabandoned = self
             .unabandoned
@@ -478,7 +499,6 @@ impl Render for BoardScreen {
                     order: running_order(&self.saved),
                     arrived: self.model.arrived(),
                     more_settled: self.model.more_settled(),
-                    older_error: older_error.as_deref(),
                     line_failed: line_failed.as_deref(),
                     current: None,
                     can_sign_in: true,

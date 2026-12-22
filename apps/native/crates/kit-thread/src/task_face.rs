@@ -52,7 +52,10 @@ const TOP: f32 = 30.;
 /// Room at the thread's end for what floats on the composer's edge: the last of what a thread drawn in part holds
 /// ([`TaskFace::blocks`]), which the face puts there itself for one drawn whole.
 pub fn clear() -> El {
-    el(&STYLES, "clear").attr("aria-hidden", "true")
+    // Outside the thread's column on the web: none of the column's room between parts comes over it.
+    el(&STYLES, "clear")
+        .attr("aria-hidden", "true")
+        .style("margin-top", "0")
 }
 
 impl TaskFace {

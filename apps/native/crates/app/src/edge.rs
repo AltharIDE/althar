@@ -20,8 +20,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 
 use althar_client::Workspace;
 use althar_shell::edge::{
@@ -59,6 +58,29 @@ pub trait EdgeDoes: 'static {
     fn chosen(&self) -> EdgePlace;
 }
 
+/// Where Althar stays in reach with its windows closed, as the edge last stood: nowhere until it is put somewhere.
+#[derive(Default)]
+pub struct Reach(Mutex<Option<althar_shell::quit::Edge>>);
+
+impl Reach {
+    fn say(&self, edge: althar_shell::quit::Edge) {
+        *self.0.lock().unwrap_or_else(|poison| poison.into_inner()) = Some(edge);
+    }
+
+    pub fn now(&self) -> Option<althar_shell::quit::Edge> {
+        *self.0.lock().unwrap_or_else(|poison| poison.into_inner())
+    }
+}
+
+/// Where the edge keeps Althar in reach: round the notch, where `place` says so, and in a tray where the system has one,
+/// though a Mac's mark steps aside while one of Althar's windows is in front, as one is when Quit asks.
+fn in_reach(place: EdgePlace, tray: bool) -> althar_shell::quit::Edge {
+    althar_shell::quit::Edge {
+        tray,
+        notch_island: place == EdgePlace::Island,
+    }
+}
+
 /// The edge, on the window's thread.
 pub struct Edge {
     mark: RefCell<Option<Box<dyn Mark>>>,
@@ -68,8 +90,10 @@ pub struct Edge {
     opening: Cell<bool>,
     heard: async_channel::Sender<Heard>,
     does: Rc<dyn EdgeDoes>,
-    /// Whether the mark is in the tray, for what reads it off the window's thread (quitting).
-    in_tray: Arc<AtomicBool>,
+    /// Where Althar stays in reach with its windows closed, for quitting, which reads it off the window's thread.
+    reach: Arc<Reach>,
+    /// The system had no tray to take the mark, the last time it was asked for one.
+    trayless: Cell<bool>,
     /// The desktop's colour scheme, as its Settings portal says it (Linux): none until it says.
     scheme: Cell<Option<Scheme>>,
     /// How tall the sheet last drew: what it opens as next.
@@ -98,7 +122,7 @@ fn shows_tray() -> bool {
 impl Edge {
     /// Starts the edge: whether there is a tray is asked off the window's thread (the bus can take two seconds), and
     /// the mark put there once it says.
-    pub fn start(does: Rc<dyn EdgeDoes>, in_tray: Arc<AtomicBool>, cx: &mut App) -> Rc<Edge> {
+    pub fn start(does: Rc<dyn EdgeDoes>, reach: Arc<Reach>, cx: &mut App) -> Rc<Edge> {
         let (heard, hearing) = async_channel::unbounded();
         let edge = Rc::new(Edge {
             mark: RefCell::new(None),
@@ -107,7 +131,8 @@ impl Edge {
             opening: Cell::new(false),
             heard,
             does,
-            in_tray,
+            reach,
+            trayless: Cell::new(false),
             scheme: Cell::new(None),
             height: Cell::new(SHEET.1),
             island: RefCell::new(None),
@@ -175,9 +200,12 @@ impl Edge {
         if place == EdgePlace::Menu && self.shows_tray.get() && !steps_aside {
             self.show_mark(cx);
         } else if self.mark.borrow_mut().take().is_some() {
-            self.in_tray.store(false, Ordering::SeqCst);
             self.close_sheet(cx);
         }
+        self.reach.say(in_reach(
+            place,
+            self.shows_tray.get() && !self.trayless.get(),
+        ));
     }
 
     /// One of Althar's windows came to the front, or none of them is there now.
@@ -297,7 +325,7 @@ impl Edge {
             return;
         }
         *self.mark.borrow_mut() = tray::put(self.shown(cx), self.heard.clone());
-        self.in_tray.store(self.in_tray(), Ordering::SeqCst);
+        self.trayless.set(!self.in_tray());
     }
 
     fn hear(self: &Rc<Edge>, heard: Heard, cx: &mut App) {
@@ -529,5 +557,19 @@ impl Render for Sheet {
                 },
             )))
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn althar_is_in_reach_in_a_macs_menu_bar_though_its_mark_steps_aside_and_round_the_notch() {
+        // The mark isn't in the menu bar while the window that asks is in front: the bar is there all the same.
+        assert!(in_reach(EdgePlace::Menu, true).tray);
+        assert!(!in_reach(EdgePlace::Menu, true).notch_island);
+        assert!(in_reach(EdgePlace::Island, false).notch_island);
+        assert_eq!(in_reach(EdgePlace::Menu, false), Default::default());
     }
 }

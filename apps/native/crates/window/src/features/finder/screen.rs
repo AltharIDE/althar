@@ -4,8 +4,9 @@
 
 use std::rc::Rc;
 
-use althar_client::HERE;
+use althar_client::{HERE, Workspace};
 use althar_kit::foundations::mod_key;
+use althar_words::words;
 use gpui_kit::{
     App, ClipboardItem, Context, Entity, IntoElement, Render, Subscription, Task, Window,
 };
@@ -17,16 +18,22 @@ use super::view::{FinderIntent, FinderShown, On, finder};
 use crate::host::Hosted;
 use crate::models::thread::project_of_thread;
 use crate::navigation::{At, Place};
+use crate::shared::code::code_host::{OpenCodeAt, open_code_in};
+use crate::shared::code::open_in::{EditorKept, EditorList};
+use crate::shared::code::view::editors_elsewhere;
 use crate::shared::composer::drafts::{Drafts, draft_key};
 use crate::shared::dictation::view::shortcut;
 use crate::shared::dictation::{Dictations, dictation};
+use crate::shared::window::preferences::{PreferenceStore, PreferencesModel};
 use crate::state::Saved;
 use crate::views::live::{Live, scope};
 use crate::views::{Bar, Goes, Going};
 
 pub struct FinderOverlay {
-    workspace: String,
+    workspace: Rc<Workspace>,
     model: FinderModel,
+    /// The editors here, and the one a file opens in.
+    editors: EditorList,
     goes: Goes,
     host: Hosted,
     dictations: Dictations,
@@ -34,18 +41,29 @@ pub struct FinderOverlay {
     _observing: Subscription,
 }
 
+/// What the box is opened for, with where the person is.
+pub enum OpenedFor<'a> {
+    /// To find something and go there.
+    Going(&'a Place),
+    /// To choose where dictation said from anywhere goes.
+    Placing(&'a Place),
+}
+
 impl FinderOverlay {
-    /// The box, open over the window where the person is (`at`); `placing`, to choose where dictation said from anywhere
-    /// goes.
+    /// The box, open over the window.
     pub fn new(
         live: Entity<Live>,
         goes: Goes,
         host: Hosted,
         saved: Saved,
-        at: &Place,
-        placing: bool,
+        preferences: &Rc<PreferenceStore>,
+        opened: OpenedFor<'_>,
         cx: &mut Context<FinderOverlay>,
     ) -> FinderOverlay {
+        let (at, placing) = match opened {
+            OpenedFor::Going(at) => (at, false),
+            OpenedFor::Placing(at) => (at, true),
+        };
         let workspace = live.read(cx).workspace().clone();
         let (scope, telling) = scope(&workspace, cx);
         let open = FinderOpen {
@@ -65,9 +83,17 @@ impl FinderOverlay {
             drafts: Drafts::of(&saved, &scope),
         };
         let dictations = Dictations::of(&saved, &scope);
+        // Enter pressed before what was typed is found opens it once it is, with no key to follow.
+        cx.observe_self(|this, cx| this.go(cx)).detach();
         FinderOverlay {
-            workspace: workspace.id.clone(),
-            model: FinderModel::new(workspace, &saved, open, &scope),
+            editors: EditorList::new(
+                workspace.clone(),
+                editors_elsewhere(&workspace.id, cx),
+                Rc::new(EditorKept(PreferencesModel::new(preferences, &scope))),
+                &scope,
+            ),
+            model: FinderModel::new(workspace.clone(), &saved, open, &scope),
+            workspace,
             goes,
             host,
             dictations,
@@ -138,11 +164,42 @@ impl FinderOverlay {
                     cx.write_to_clipboard(ClipboardItem::new_string(text));
                     continue;
                 }
-                // A file in the editor, once the window opens one from anywhere.
-                Opens::File { .. } => continue,
+                Opens::File { thread_id, path } => {
+                    self.open_file(thread_id, path, cx);
+                    continue;
+                }
             };
-            self.goes.go(place.in_workspace(self.workspace.clone()), cx);
+            self.goes
+                .go(place.in_workspace(self.workspace.id.clone()), cx);
         }
+    }
+
+    /// Opens a file in the editor files open in; with none here, goes to where one is chosen. One that wouldn't open says
+    /// so in the box, to try again.
+    fn open_file(&self, thread_id: String, path: String, cx: &mut Context<FinderOverlay>) {
+        let Some(editor) = self.editors.main() else {
+            let section = Some("editor-and-browser".to_owned());
+            return self.goes.tell(Going::OpenSettings(section), cx);
+        };
+        let opened = open_code_in(
+            &self.workspace,
+            editors_elsewhere(&self.workspace.id, cx),
+            &OpenCodeAt {
+                thread_id,
+                editor: editor.id,
+                path,
+                line: None,
+            },
+        );
+        cx.spawn(async move |this, cx| {
+            if !opened.await {
+                let _ = this.update(cx, |this, cx| {
+                    this.model.fail(words().app.projects.finder_view.not_opened);
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
     }
 
     fn asked(&mut self, intent: FinderIntent, cx: &mut Context<FinderOverlay>) {

@@ -13,7 +13,6 @@ use crate::{
     control::focus_handle,
     css::Module,
     foundations::IconName,
-    observe::live_beside,
     primitives::{ActionButton, ActionTone, Tooltip},
     slot::{Slottable, Slotted},
 };
@@ -195,7 +194,6 @@ impl Slottable for CopyButton {
 impl RenderOnce for CopyButton {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let id = self.id.clone();
-        live_beside(&id);
         let (copy, copied, failed) = self.props.text.over(&words().kit.primitives.copy_button);
         let saying = window.use_keyed_state((id.clone(), "copy"), cx, |_, _| Saying::default());
         let now = saying.read(cx).copied;
