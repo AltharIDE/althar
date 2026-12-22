@@ -122,8 +122,6 @@ pub trait Host {
     fn next_frame(&self) -> Duration {
         FRAME
     }
-    /// The play is over and something still moves: what is done from now on is done as an animation ends.
-    fn over(&mut self) {}
 }
 
 /// A frame of a 60 Hz display, as the capture steps its own.

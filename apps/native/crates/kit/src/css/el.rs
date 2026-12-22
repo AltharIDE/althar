@@ -80,6 +80,7 @@ use super::{
 use crate::{
     ActiveTheme,
     control::{Pointer, Premultiplied, outline},
+    foundations::loops::{seen, seen_over},
     motion::{self, Moved},
     observe::Observe as _,
     text::{
@@ -751,7 +752,7 @@ fn ease<T: Interpolate + Clone + PartialEq + 'static>(
     cx: &mut App,
 ) -> T {
     let eased = transition_with_status(id, to, policy, window, cx);
-    *ran |= matches!(eased.status, MotionStatus::Running | MotionStatus::Finished);
+    *ran |= seen() && matches!(eased.status, MotionStatus::Running | MotionStatus::Finished);
     eased.value
 }
 
@@ -1512,9 +1513,11 @@ impl Build {
                 let easing = spec.easing;
                 Some((
                     ElementId::from((key.clone(), name)),
-                    Policy::new(extra.transition_duration.unwrap_or(spec.duration))
-                        .delay(extra.transition_delay.unwrap_or(spec.delay))
-                        .ease(move |progress| easing.sample(progress)),
+                    Policy::new(seen_over(
+                        extra.transition_duration.unwrap_or(spec.duration),
+                    ))
+                    .delay(extra.transition_delay.unwrap_or(spec.delay))
+                    .ease(move |progress| easing.sample(progress)),
                 ))
             };
             if let Some((id, policy)) = eased("css-background", &["background", "background-color"])
