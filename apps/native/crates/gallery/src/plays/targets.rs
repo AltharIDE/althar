@@ -741,7 +741,7 @@ fn texts(page: &Page, within: &Within, text: &Text) -> Vec<Element> {
                     (0..page.dom.len()).any(|span| {
                         page.is_span(span)
                             && owned[span]
-                            && page.dom[span].parent == Some(at)
+                            && page.dom_holds(at, span)
                             && block
                                 .text
                                 .contains(super::script::collapse(&page.dom[span].text).trim())
