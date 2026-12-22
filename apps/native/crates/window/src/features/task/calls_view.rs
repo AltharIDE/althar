@@ -53,6 +53,8 @@ pub enum CallAct {
     SkipReview,
     /// Opens Settings where what stops a step is put right.
     Settings(&'static str),
+    /// An agent's sign-in, started, in Settings.
+    SignIn(String),
     AllowEverything,
     Rules,
 }
@@ -178,6 +180,16 @@ fn held(call: &AttentionRequest, head: &ThreadSnapshot, on: &OnCall) -> AnyEleme
         .into_any_element()
 }
 
+/// How long a call has waited, and where else it reached the person.
+fn waited(call: &AttentionRequest, now: Timestamp) -> Option<SharedString> {
+    waited_words(
+        &call.created_at,
+        call.reached.as_ref(),
+        now.as_millisecond(),
+    )
+    .map(Into::into)
+}
+
 /// The calls waiting, in order: the first permission takes focus where the person was brought here to answer it
 /// (`permitting`), else only while nothing else has it. `rounds` counts the answers that didn't go through, by call: its
 /// card starts afresh, to be answered again.
@@ -266,15 +278,18 @@ pub fn calls(
             .iter()
             .filter_map(|call| rounds.get(&call.id))
             .sum();
+        let mut stack = Permissions::new(
+            id_of("permissions", &round.to_string()),
+            permissions.iter().map(|call| request_of(call)).collect(),
+            head.project.name.clone(),
+        );
+        for call in &permissions {
+            let held = (call.held == Some(true)).then(|| held(call, head, on));
+            stack = stack.note(call.id.clone(), waited(call, now), held);
+        }
         let on = on.clone();
-        drawn.push(Held::any(
-            Permissions::new(
-                id_of("permissions", &round.to_string()),
-                permissions.iter().map(|call| request_of(call)).collect(),
-                head.project.name.clone(),
-            )
-            .focus_on_mount(focus(round))
-            .on_answer(move |request, answer, window, cx| {
+        drawn.push(Held::any(stack.focus_on_mount(focus(round)).on_answer(
+            move |request, answer, window, cx| {
                 on(
                     CallAct::Permission {
                         id: request.id.to_string(),
@@ -283,8 +298,8 @@ pub fn calls(
                     window,
                     cx,
                 )
-            }),
-        ));
+            },
+        )));
         return drawn;
     }
     for call in permissions {
@@ -293,12 +308,7 @@ pub fn calls(
             request: request_of(call),
             project: head.project.name.clone().into(),
             focus_on_mount: Some(focus(round)),
-            waited: waited_words(
-                &call.created_at,
-                call.reached.as_ref(),
-                now.as_millisecond(),
-            )
-            .map(Into::into),
+            waited: waited(call, now),
             ..PermissionProps::default()
         };
         let (on_answer, id) = (on.clone(), call.id.clone());

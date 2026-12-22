@@ -13,12 +13,18 @@ pub mod goal;
 pub mod graph;
 #[cfg(feature = "views")]
 pub mod graph_view;
+pub mod issues;
 pub mod model;
 pub mod no_outputs;
 pub mod opening;
+#[cfg(feature = "views")]
+pub mod opening_view;
+pub mod outcome;
 pub mod outputs;
 #[cfg(feature = "views")]
 pub mod outputs_view;
+#[cfg(feature = "views")]
+pub mod parts_view;
 #[cfg(feature = "views")]
 pub mod rounds_view;
 #[cfg(feature = "views")]
@@ -27,6 +33,8 @@ pub mod small_change;
 #[cfg(feature = "views")]
 pub mod small_change_view;
 pub mod standing;
+#[cfg(feature = "views")]
+pub mod started_view;
 pub mod stuck;
 #[cfg(feature = "views")]
 pub mod stuck_view;

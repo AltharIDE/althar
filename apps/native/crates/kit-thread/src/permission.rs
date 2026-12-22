@@ -1204,6 +1204,8 @@ pub struct Permissions {
     on_answer: Option<OnEach>,
     on_undo: Option<OnEach>,
     focus_on_mount: Option<FocusOnMount>,
+    /// What a request's card says beside it, by its id: how long it has waited, and why it has no "always allow".
+    notes: HashMap<SharedString, (Option<SharedString>, Option<AnyElement>)>,
     text: PermissionText,
 }
 
@@ -1220,6 +1222,7 @@ impl Permissions {
             on_answer: None,
             on_undo: None,
             focus_on_mount: None,
+            notes: HashMap::new(),
             text: words().kit.thread.permission,
         }
     }
@@ -1228,6 +1231,18 @@ impl Permissions {
     /// while nothing else has.
     pub fn focus_on_mount(mut self, focus: FocusOnMount) -> Permissions {
         self.focus_on_mount = Some(focus);
+        self
+    }
+
+    /// What a request's card says beside it, as a lone card's `waited` and `held`: how long it has waited, and why it has
+    /// no "always allow".
+    pub fn note(
+        mut self,
+        request: impl Into<SharedString>,
+        waited: Option<SharedString>,
+        held: Option<AnyElement>,
+    ) -> Permissions {
+        self.notes.insert(request.into(), (waited, held));
         self
     }
 
@@ -1257,6 +1272,7 @@ impl RenderOnce for Permissions {
             on_answer,
             on_undo,
             focus_on_mount,
+            mut notes,
             text: t,
         } = self;
         let kept = window.use_keyed_state(named(&id, "stack"), cx, |_, _| StackKept::default());
@@ -1370,6 +1386,7 @@ impl RenderOnce for Permissions {
                 record(next, front.clone(), false, window, cx);
             })
         };
+        let (waited, held) = notes.remove(&current.id).unwrap_or_default();
         let card = Card {
             id: named(&id, format!("card-{}", current.id)),
             request: current,
@@ -1388,8 +1405,8 @@ impl RenderOnce for Permissions {
             } else {
                 focus_on_mount
             },
-            waited: None,
-            held: None,
+            waited,
+            held,
             words: PermissionWords::default(),
             on_answer: on_one,
             on_all: Some(on_all),

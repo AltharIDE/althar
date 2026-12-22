@@ -36,7 +36,7 @@ use crate::features::start::model::StartModel;
 use crate::host::Hosted;
 use crate::model::{Scope, State};
 use crate::navigation::tabs::{FIRST_SECTION, settings_section_of};
-use crate::shared::code::open_in::{EditorChoice, EditorList};
+use crate::shared::code::open_in::{EditorKept, EditorList};
 use crate::shared::instructions::view::InstructionsSection;
 use crate::shared::window::preferences::{PreferenceStore, PreferencesModel};
 use crate::shared::words::workspace_name;
@@ -71,19 +71,6 @@ struct AskedIn {
     agent_id: String,
     account_id: Option<String>,
     at: u64,
-}
-
-/// The editor files open in, as the preferences keep it.
-struct EditorKept(PreferencesModel);
-
-impl EditorChoice for EditorKept {
-    fn editor(&self) -> Option<String> {
-        self.0.now().editor
-    }
-
-    fn set_editor(&self, editor: &str) {
-        self.0.set("editor", editor);
-    }
 }
 
 impl SettingsState {

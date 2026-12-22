@@ -9,9 +9,11 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 
+use althar_client::reads::{Watch, keys};
 use althar_contract::{
-    AttentionRequestKind, HeardAttentionRequest, NoticeItemContentStepKind, TaskAction, TaskPhase,
-    ThreadItem, ThreadSnapshot,
+    AppSettings, AttachmentKind, AttentionRequestKind, HeardAttentionRequest,
+    NoticeItemContentStepKind, ProjectList, TaskAction, TaskKind, TaskPhase, ThreadItem,
+    ThreadSnapshot,
 };
 use althar_kit::css::{El, Module, el};
 use althar_kit::foundations::TaskStatus as KitStatus;
@@ -21,7 +23,9 @@ use althar_kit_board::{Place as WaysPlace, SettleWays, SettleWaysProps, Way};
 use althar_kit_chrome::abandon_task::{
     AbandonChange, AbandonTask, AbandonTaskProps, Merged as AbandonMerged,
 };
-use althar_kit_chrome::attach_pull_request::{AttachPullRequest, AttachPullRequestProps};
+use althar_kit_chrome::attach_pull_request::{
+    AttachPullRequest, AttachPullRequestProps, StartFrom,
+};
 use althar_kit_chrome::back_crumb::{BackCrumb, BackCrumbProps};
 use althar_kit_chrome::task_header::{HeaderWaits, TaskHeader, TaskHeaderProps, TaskHeaderStep};
 use althar_kit_chrome::task_menu::{
@@ -39,7 +43,7 @@ use althar_kit_thread::thread_skeleton::ThreadSkeleton;
 use althar_kit_thread::undo_turn::{ErrorKind, UndoTurnDialog};
 use althar_kit_thread::virtual_blocks::{Block as KitBlock, Blocks, Ending, VirtualBlocks};
 use althar_kit_thread::workbench::Workbench;
-use althar_store::screens::Thread;
+use althar_store::screens::{Board, Thread};
 use althar_store::wire::CollectionKey;
 use althar_words::words;
 use futures_lite::future::BoxedLocal;
@@ -54,10 +58,14 @@ use super::calls_view::{CallAct, OnCall, calls};
 use super::composer_view::{ComposerPane, Ways, lead_name};
 use super::graph::task_graph_of;
 use super::graph_view;
+use super::issues::waiting_issues;
 use super::model::{TaskModel, ToClose, doing, presses};
 use super::no_outputs::{looked_of, nothing_of};
+use super::opening_view::{file_all, issues, reach};
+use super::outcome::outcome_of;
 use super::outputs::has_outputs;
 use super::outputs_view::{Shown, outputs};
+use super::parts_view::{Act, PartsActions, task_parts};
 use super::rounds_view::{Reviewing, Rounds, reviewing_line};
 use super::small_change::{self, Findings};
 use super::small_change_view::{self, planned};
@@ -65,27 +73,33 @@ use super::standing::{
     Face, StandingBy, StepStands, calls_of, elapsed_of, opening_face, status_of, steps_of, took_of,
     waits_as_read,
 };
+use super::started_view::{Opens, started_part};
 use super::stuck_view::StuckBy;
 use super::turn_undo::{Asked, RefusedFor};
 use crate::data::merges::merge_standing_of;
 use crate::features::canvases::model::OpenCanvas;
 use crate::features::canvases::view::{CanvasDraft, CanvasScreen};
-use crate::features::team::{ChangeTeam, team_change_of, view::team_dialog};
+use crate::features::team::{ChangeTeam, can_hold, team_change_of, view::team_dialog};
+use crate::model::Scope;
 use crate::models::{Earlier, task_of_thread};
-use crate::navigation::Place;
+use crate::navigation::{At as Where, Place};
 use crate::shared::calls::reply_of;
 use crate::shared::code::bench::{BENCH, BenchWidth};
+use crate::shared::code::open_in::{At, Editor, EditorChoice, EditorKept, Editors};
 use crate::shared::code::view::CodeBeside;
+use crate::shared::composer::comments::CommentOn;
 use crate::shared::conversation::Conversation;
 use crate::shared::models::catalog::ModelPrefs;
 use crate::shared::tasks::TaskStatus;
 use crate::shared::tasks::{Waiting, open_blockers};
+use crate::shared::thread::artifact_view::newest_in_rounds;
 use crate::shared::thread::kit;
 use crate::shared::thread::lines::fold_lines::Foldable as _;
 use crate::shared::thread::view::{
     Answering, DrawSmall, Draws, PartReads, ThreadAct, earlier_turns,
 };
 use crate::shared::ticks::Ticks;
+use crate::shared::window::preferences::{PreferenceStore, PreferencesModel};
 use crate::shared::words::{MINUTE, SECOND, clock, short_folder, workspace_name};
 use crate::state::Saved;
 use crate::styles;
@@ -97,11 +111,26 @@ pub(super) static STYLES: Module = styles::module("renderer/features/task/Task.m
 /// How long a title may be, as the runtime keeps it.
 const TITLE_LENGTH: usize = 60;
 
+/// Whether what it changed was being looked at as it was last drawn.
+#[derive(Clone, Copy, Debug, Default)]
+struct ReadsFiles {
+    task: bool,
+    outputs: bool,
+}
+
 /// Its abandoning, asked first.
 #[derive(Clone, Debug, Default)]
 struct Abandoning {
     /// Abandoned, the pull requests it was to close may still be open, and are offered again.
     abandoned: bool,
+}
+
+/// Attaching it to a pull request asks which; then, where its branch isn't based on that one's head, whether to start it
+/// there.
+#[derive(Clone, Debug, Default)]
+struct Attaching {
+    value: String,
+    start: Option<StartFrom>,
 }
 
 /// What its rounds were last made of.
@@ -128,6 +157,8 @@ pub struct TaskScreen {
     thread: Option<Arc<Thread>>,
     task: Option<String>,
     project: Option<String>,
+    /// Its project's board, as it was last drawn with.
+    board: Option<Arc<Board>>,
     shown: bool,
     views_made: u64,
     blocks: Blocks,
@@ -155,7 +186,15 @@ pub struct TaskScreen {
     graph_open: Option<String>,
     /// Its team, while its dialog is open.
     team: Option<ChangeTeam>,
-    attaching: Option<String>,
+    attaching: Option<Attaching>,
+    /// The editors here that open the task's folder, by the task they are of.
+    editors: Option<(String, Editors)>,
+    choice: Rc<dyn EditorChoice>,
+    scope: Scope,
+    app_settings: Watch<AppSettings>,
+    projects: Watch<ProjectList>,
+    origin: Option<Place>,
+    reads_files: ReadsFiles,
     earlier: Earlier,
     at_top: bool,
     beside: Option<AnyView>,
@@ -185,12 +224,24 @@ impl TaskScreen {
         live: Entity<Live>,
         goes: Goes,
         saved: Saved,
+        preferences: &Rc<PreferenceStore>,
         cx: &mut Context<TaskScreen>,
     ) -> TaskScreen {
         let workspace = live.read(cx).workspace().clone();
         let (scope, telling) = scope(&workspace, cx);
         let parts = PartReads::new(workspace.clone(), &scope);
-        let code = CodeBeside::new(workspace.clone(), &thread_id, &scope);
+        let choice: Rc<dyn EditorChoice> =
+            Rc::new(EditorKept(PreferencesModel::new(preferences, &scope)));
+        let code = CodeBeside::new(workspace.clone(), &thread_id, choice.clone(), &scope);
+        let told = scope.clone();
+        let app_settings = workspace
+            .reads()
+            .watch(&keys::settings(), true, move || told.changed());
+        let told = scope.clone();
+        let projects = workspace
+            .reads()
+            .watch(&keys::projects(), true, move || told.changed());
+        let own_scope = scope.clone();
         let bench = BenchWidth::new(saved.clone(), BENCH, 1280., &scope);
         let ticks = Ticks::new(&scope);
         // The screen's own scope hears the task; what is written is told to the composer alone.
@@ -211,6 +262,24 @@ impl TaskScreen {
                 cx,
             )
         };
+        {
+            // A canvas opens beside the conversation, on the version the comment is about.
+            let me = cx.entity().downgrade();
+            composer.update(cx, |composer, _| {
+                composer.on_open_comment(move |on, cx| {
+                    let CommentOn::Canvas(spot) = on else { return };
+                    let open = OpenCanvas {
+                        canvas_id: spot.canvas_id.clone(),
+                        version: Some(spot.version as u32),
+                        follow: false,
+                    };
+                    let _ = me.update(cx, |this, cx| {
+                        this.set_face(Face::Talk, cx);
+                        this.open_canvas(open, cx);
+                    });
+                })
+            });
+        }
         let model = composer.read(cx).model().clone();
         let blocks = Blocks::new();
         let me = cx.entity().downgrade();
@@ -221,7 +290,10 @@ impl TaskScreen {
                 let _ = me.update(cx, |this: &mut TaskScreen, cx| this.scrolled(at_top, cx));
             });
         let observing = [
-            cx.observe(&live, |this: &mut TaskScreen, _, cx| this.refresh(cx)),
+            cx.observe(&live, |this: &mut TaskScreen, _, cx| {
+                this.refresh(cx);
+                this.board_moved(cx);
+            }),
             // Its composer moves as what it draws of the task does, and it draws itself.
             cx.observe_self(|this: &mut TaskScreen, cx| {
                 this.heard += 1;
@@ -241,6 +313,7 @@ impl TaskScreen {
             thread: None,
             task: None,
             project: None,
+            board: None,
             shown: false,
             views_made: 0,
             blocks,
@@ -261,6 +334,13 @@ impl TaskScreen {
             graph_open: None,
             team: None,
             attaching: None,
+            editors: None,
+            choice,
+            scope: own_scope,
+            app_settings,
+            projects,
+            origin: None,
+            reads_files: ReadsFiles::default(),
             earlier: Earlier::default(),
             at_top: false,
             beside: None,
@@ -418,6 +498,29 @@ impl TaskScreen {
         cx.notify();
     }
 
+    /// The project's board moved: what stands on it here (its team, the tasks and artifacts its lead started) is drawn again.
+    fn board_moved(&mut self, cx: &mut Context<TaskScreen>) {
+        let Some(project) = self.project.as_ref().filter(|_| self.shown) else {
+            return;
+        };
+        let workspace = self.live.read(cx).workspace().clone();
+        let synced = workspace.synced();
+        let board = synced
+            .store()
+            .screens()
+            .board(project)
+            .read(&synced.snapshot());
+        if !self
+            .board
+            .as_ref()
+            .is_some_and(|was| Arc::ptr_eq(was, &board))
+        {
+            self.board = Some(board);
+            // `heard` moves as this is told, so its rounds are made again.
+            cx.notify();
+        }
+    }
+
     /// The person scrolled: at the top, the next earlier page is read, where there is one. A page that failed is read
     /// again only once they scroll back to the top.
     fn scrolled(&mut self, at_top: bool, cx: &mut Context<TaskScreen>) {
@@ -467,15 +570,48 @@ impl TaskScreen {
         cx.notify();
     }
 
-    /// Where it was opened from is the window's; back goes to its own project's board, else home.
-    // The place it was opened from (`origin.ts`) comes with the navigator's history.
-    fn back(&self, cx: &mut App) {
-        let place = match &self.project {
-            Some(project) => Place::project(project.clone()),
-            None => Place::home(),
+    /// Where it was opened from, as the window knows.
+    pub fn set_origin(&mut self, origin: Option<Place>, cx: &mut Context<TaskScreen>) {
+        if self.origin != origin {
+            self.origin = origin;
+            cx.notify();
+        }
+    }
+
+    /// Back where it was opened from: the home, or a project; else its own project. A project removed since it was opened
+    /// from there is no way back. With its name, where it isn't its own project's.
+    fn back_to(&self) -> (Place, Option<String>) {
+        let own = || match &self.project {
+            Some(project) => Place::project(project.clone()).in_workspace(self.workspace.clone()),
+            None => Place::home().in_workspace(self.workspace.clone()),
         };
-        self.goes
-            .tell(Going::To(place.in_workspace(self.workspace.clone())), cx);
+        let Some(origin) = &self.origin else {
+            return (own(), None);
+        };
+        match &origin.at {
+            Where::Home { .. } => (
+                origin.clone(),
+                Some(words().app.task.screen.home.to_owned()),
+            ),
+            Where::Project { project_id, .. } if self.project.as_ref() != Some(project_id) => {
+                let projects = self.projects.data();
+                let name = projects.as_ref().map(|list| {
+                    list.projects
+                        .iter()
+                        .find(|one| one.id == *project_id)
+                        .map(|one| one.name.clone())
+                });
+                match name {
+                    Some(None) => (own(), None),
+                    name => (origin.clone(), name.flatten()),
+                }
+            }
+            _ => (origin.clone(), None),
+        }
+    }
+
+    fn back(&self, cx: &mut App) {
+        self.goes.tell(Going::To(self.back_to().0), cx);
     }
 
     /// Does what is pressed in the thread.
@@ -484,7 +620,7 @@ impl TaskScreen {
         match act {
             ThreadAct::TryAgain => model.conversation().try_again(),
             ThreadAct::Compact => model.conversation().compact(),
-            ThreadAct::SignIn(_) => self.settings("agents", cx),
+            ThreadAct::SignIn(agent) => self.sign_in(agent, cx),
             ThreadAct::Rules => self.rules(cx),
             ThreadAct::OpenTask(thread) => self.goes.go(
                 Place::thread(thread).in_workspace(self.workspace.clone()),
@@ -528,18 +664,47 @@ impl TaskScreen {
             ThreadAct::Push { head, url } => model.push(&head, &url),
             ThreadAct::JoinChange(change) => model.join_changes(&change),
             ThreadAct::DropChange(change) => model.drop_change(&change),
-            // Which editor opens files here comes with the window's editors (`useEditors`).
-            ThreadAct::OpenFile(_) => {}
+            ThreadAct::OpenFile(path) => self.open_file(Some(path)),
             ThreadAct::OpenUrl(url) => cx.open_url(&url),
+            ThreadAct::OpenArtifact { project_id, .. } => {
+                open_artifacts(&self.goes, &self.workspace, project_id, cx);
+            }
         }
         cx.notify();
+    }
+
+    /// An agent's sign-in, started, in Settings.
+    fn sign_in(&self, agent: String, cx: &mut App) {
+        let going = Going::SignIn {
+            agent,
+            account: None,
+        };
+        self.goes.tell(going, cx);
+    }
+
+    /// The editor the task's files open in, where one is found here and its folder is on this computer.
+    fn editor(&self, head: &ThreadSnapshot) -> Option<Editor> {
+        let here = head.task.worktree.is_some() && head.task.worker_id.is_none();
+        self.editors
+            .as_ref()
+            .filter(|_| here)
+            .and_then(|(_, editors)| editors.list().main())
+    }
+
+    /// Opens the task's folder in the editor files open in, at a file where one is named.
+    fn open_file(&self, path: Option<String>) {
+        let head = self.model.head();
+        let editor = head.and_then(|head| self.editor(&head));
+        if let (Some((_, editors)), Some(editor)) = (&self.editors, editor) {
+            editors.open(&editor.id, &At { path, line: None });
+        }
     }
 
     fn rules(&self, cx: &mut App) {
         if let Some(project) = &self.project {
             let place = Place::on(
                 self.workspace.clone(),
-                crate::navigation::At::Project {
+                Where::Project {
                     project_id: project.clone(),
                     search: crate::navigation::place::ProjectSearch {
                         room: Some("settings".into()),
@@ -589,6 +754,7 @@ impl TaskScreen {
             }
             CallAct::SkipReview => self.model.skip_review(),
             CallAct::Settings(section) => self.settings(section, cx),
+            CallAct::SignIn(agent) => self.sign_in(agent, cx),
         }
         cx.notify();
     }
@@ -678,11 +844,12 @@ impl TaskScreen {
             },
             answers: self.answers.clone(),
             asking: self.asking.clone(),
-            editor: false,
+            editor: self.editor(head).is_some(),
             reads: self.parts.clone(),
             previews: self.model.composing().previews.clone(),
             here: None,
             now,
+            newest_artifacts: newest_in_rounds(&blocks),
             versions: Rc::new(versions),
             on: Rc::new(move |act, _, cx| {
                 let _ = me.update(cx, |this, cx| this.act(act, cx));
@@ -835,7 +1002,7 @@ impl TaskScreen {
     }
 
     fn settings(&self, section: &str, cx: &mut App) {
-        let at = crate::navigation::At::Settings {
+        let at = Where::Settings {
             section: section.to_owned(),
         };
         self.goes.go(Place::on(self.workspace.clone(), at), cx);
@@ -900,13 +1067,25 @@ impl TaskScreen {
         let (permitting, refused) = (self.permitting, Rc::new(self.refused.clone()));
         let (closing_head, drawn) = (head.clone(), rounds.clone());
         let reviewing = self.reviewing(head, now);
+        let (files, filing) = (
+            self.model.clone(),
+            self.conversation().busy().contains(presses::FILE_ISSUES),
+        );
+        let waiting = waiting_issues(items).len();
+        let opening_head = head.clone();
+        let opening_model = (!self.model.earlier()).then(|| self.model.clone());
         let by = self.stuck_by();
         let render = move |at: usize, window: &mut Window, cx: &mut App| -> Vec<Held> {
             if at == 0 {
                 let me = me.clone();
-                return earlier_turns(&earlier, move |cx| {
+                let earlier = earlier_turns(&earlier, move |cx| {
                     let _ = me.update(cx, |this, cx| this.read_earlier(cx).detach());
                 });
+                // The issues it came from head the whole thread.
+                let heads = opening_model
+                    .as_ref()
+                    .and_then(|model| issues(&opening_head, model));
+                return heads.map(Held::El).into_iter().chain(earlier).collect();
             }
             if at <= count {
                 return drawn.draw(at - 1, window, cx);
@@ -915,6 +1094,9 @@ impl TaskScreen {
                 .iter()
                 .map(|reviewing| Held::any(reviewing_line(reviewing)))
                 .collect();
+            if waiting > 1 {
+                held.push(Held::El(file_all(waiting, filing, &files)));
+            }
             held.extend(calls(
                 &closing_head,
                 permitting,
@@ -1167,7 +1349,6 @@ impl TaskScreen {
 
     /// What else it can do, each in its menu only when it applies.
     fn menu(&self, head: &ThreadSnapshot, cx: &mut Context<TaskScreen>) -> TaskMenu {
-        type Act = Rc<dyn Fn(&mut Window, &mut App)>;
         let task = &head.task;
         let can = |action: TaskAction| task.actions.contains(&action);
         let settled = task.phase == Some(TaskPhase::Settled);
@@ -1193,7 +1374,9 @@ impl TaskScreen {
                 || (task.kind == Some(althar_contract::TaskKind::Plain)
                     && task.changes.is_empty()));
         let scratch = task.scratch == Some(true);
+        let (editor, on_board) = (self.editor(head), self.model.on_board(&task.id));
         let props = TaskMenuProps {
+            editor: editor.as_ref().map(|editor| editor.name.clone().into()),
             toward: task.toward.clone().map(Into::into),
             merged: can(TaskAction::LeaveOut),
             conflicts: (!settled).then_some(ConflictsProps {
@@ -1242,7 +1425,7 @@ impl TaskScreen {
             .then(|| {
                 here(|this, cx| {
                     this.conversation().dismiss_error();
-                    this.attaching = Some(String::new());
+                    this.attaching = Some(Attaching::default());
                     cx.notify();
                 })
             })
@@ -1250,10 +1433,23 @@ impl TaskScreen {
             on_make_change: (task.to_change == Some(true))
                 .then(|| does(TaskModel::make_change))
                 .flatten(),
-            on_change_team: self
-                .model
-                .on_board(&task.id)
-                .is_some_and(|task| team_change_of(&task).is_some())
+            on_hold: on_board
+                .as_ref()
+                .filter(|task| can_hold(task))
+                .and_then(|task| task.plan.as_ref())
+                .map(|plan| {
+                    let (holds, plan) = (self.model.clone(), plan.id.clone());
+                    Rc::new(move |_: &mut Window, _: &mut App| holds.hold_plan(&plan)) as Act
+                }),
+            on_open: editor.as_ref().map(|_| {
+                let me = me.clone();
+                Rc::new(move |_: &mut Window, cx: &mut App| {
+                    let _ = me.update(cx, |this, _| this.open_file(None));
+                }) as Act
+            }),
+            on_change_team: on_board
+                .as_ref()
+                .is_some_and(|task| team_change_of(task).is_some())
                 .then(|| {
                     here(|this, cx| {
                         let task = this.model.head().map(|head| head.task.id.clone());
@@ -1310,6 +1506,49 @@ impl TaskScreen {
             ..TaskMenuHandlers::default()
         };
         TaskMenu::new("task-menu", props).handlers(handlers)
+    }
+
+    /// What its parts do that is the screen's: what they open, and what they say to its lead.
+    fn parts_actions(
+        &self,
+        head: &ThreadSnapshot,
+        now: Timestamp,
+        cx: &mut Context<TaskScreen>,
+    ) -> PartsActions {
+        let me = cx.entity().downgrade();
+        let (outs, asks, opens) = (me.clone(), me.clone(), me.clone());
+        let open_task: Opens = Rc::new(move |thread, _, cx| {
+            let thread = thread.to_owned();
+            let _ = opens.update(cx, |this, cx| this.act(ThreadAct::OpenTask(thread), cx));
+        });
+        let attaches = self.model.clone();
+        PartsActions {
+            // kit: outputs/ChangeView once ported: until then nothing opens what it changed.
+            see_changes: None,
+            open_in_editor: self.editor(head).map(|editor| {
+                let opens = me.clone();
+                let open: Act = Rc::new(move |_, cx| {
+                    let _ = opens.update(cx, |this, _| this.open_file(None));
+                });
+                (editor.name, open)
+            }),
+            // Beside the conversation once the browser's screen has its place there: until then, in the person's browser.
+            open_run: Rc::new(|url, _, cx| cx.open_url(url)),
+            to_outputs: Rc::new(move |_, cx| {
+                let _ = outs.update(cx, |this, cx| this.set_face(Face::Out, cx));
+            }),
+            ask_lead: Rc::new(move |words, _, cx| {
+                let words = words.to_owned();
+                let _ = asks.update(cx, |this, cx| this.act(ThreadAct::PassOn(words), cx));
+            }),
+            attach: Some(Rc::new(move |pull_request, _, _| {
+                let going = attaches.attach(pull_request, false);
+                attaches.scope().detach(async move {
+                    going.await;
+                });
+            })),
+            started: started_part(&self.model, head, now, &open_task),
+        }
     }
 
     /// The bar is the header: the way back and which task, then where it stands, its faces and what it opens.
@@ -1399,6 +1638,12 @@ impl TaskScreen {
                 }
             });
         })
+        .parts(task_parts(
+            head,
+            items,
+            &self.model,
+            self.parts_actions(head, now, cx),
+        ))
         .action(self.menu(head, cx));
         let waited_by = self.waited_by(head);
         let waits = self.waits(head);
@@ -1425,11 +1670,15 @@ impl TaskScreen {
             });
         }
         let (backs, renames, edits) = (me.clone(), self.model.clone(), me);
-        let crumb = BackCrumb::new("task-crumb", head.project.name.clone(), move |_, cx| {
+        let back_to = self
+            .back_to()
+            .1
+            .unwrap_or_else(|| head.project.name.clone());
+        let crumb = BackCrumb::new("task-crumb", back_to.clone(), move |_, cx| {
             let _ = backs.update(cx, |this, cx| this.back(cx));
         })
         .props(BackCrumbProps {
-            to: head.project.name.clone().into(),
+            to: back_to.into(),
             kbd: Some(words().app.task.view.back_key.into()),
             title: Some(head.task.title.clone().into()),
             shown: Some(head.task.title.clone().into()),
@@ -1478,7 +1727,9 @@ impl TaskScreen {
     ) -> AnyElement {
         let face = el(&STYLES, "outputsFace");
         let names = self.model.names();
-        if !has_outputs(&head.task) && head.usage.as_deref().unwrap_or_default().is_empty() {
+        let pictures =
+            head.task.kind != Some(TaskKind::Review) && !outcome_of(head, items).shots.is_empty();
+        if !has_outputs(&head.task) && !pictures {
             let lead = head.session.as_ref().map_or_else(
                 || words().app.task.view.lead.to_owned(),
                 |session| {
@@ -1525,7 +1776,7 @@ impl TaskScreen {
             on_file: None,
             tell,
             on_connect: Rc::new(move |_, cx| {
-                goes.tell(Going::OpenSettings(Some("connections".into())), cx)
+                goes.tell(Going::OpenSettings(Some("code-hosts".into())), cx)
             }),
         }))
         .into_any_element()
@@ -1635,14 +1886,20 @@ impl TaskScreen {
     }
 
     fn attach_dialog(&self, cx: &mut Context<TaskScreen>) -> Option<AttachPullRequest> {
-        let value = self.attaching.clone()?;
+        let Attaching { value, start } = self.attaching.clone()?;
         let me = cx.entity().downgrade();
         let (closes, model) = (me.clone(), self.model.clone());
+        // A dialog of its own at each step, so the second starts with its own focus.
+        let (step, back) = (start.is_some(), me.clone());
         Some(
             AttachPullRequest::new(
-                "attach-pull-request",
+                if step {
+                    "attach-pull-request-start"
+                } else {
+                    "attach-pull-request"
+                },
                 AttachPullRequestProps {
-                    start: None,
+                    start,
                     default_value: value.into(),
                     busy: self.conversation().busy().contains(presses::ATTACH),
                     error: self.conversation().error().map(Into::into),
@@ -1650,16 +1907,33 @@ impl TaskScreen {
             )
             .on_attach(move |pull_request, start, _, cx| {
                 let going = model.attach(pull_request, start);
+                let value = pull_request.to_owned();
                 let _ = me.update(cx, |_, cx| {
                     cx.spawn(async move |this, cx| {
-                        if going.await {
-                            let _ = this.update(cx, |this, cx| {
-                                this.attaching = None;
-                                cx.notify();
-                            });
-                        }
+                        let Some(done) = going.await else { return };
+                        let _ = this.update(cx, |this, cx| {
+                            this.attaching =
+                                (done.kind == AttachmentKind::Start).then(|| Attaching {
+                                    value,
+                                    start: Some(StartFrom {
+                                        name: done.name.into(),
+                                        source: done.source.into(),
+                                        own: done.own.get() as u32,
+                                    }),
+                                });
+                            cx.notify();
+                        });
                     })
                     .detach();
+                });
+            })
+            .on_back(move |_, cx| {
+                let _ = back.update(cx, |this, cx| {
+                    this.conversation().dismiss_error();
+                    if let Some(attaching) = &mut this.attaching {
+                        attaching.start = None;
+                    }
+                    cx.notify();
                 });
             })
             .on_close(move |_, cx| {
@@ -1723,6 +1997,29 @@ impl TaskScreen {
         true
     }
 
+    /// What it changed is read from git as the task opens, and again as its outputs show: the person's own edits too.
+    fn look_at_files(&mut self, head: &ThreadSnapshot) {
+        let task = &head.task.id;
+        if self.editors.as_ref().is_none_or(|(of, _)| of != task) {
+            let editors = Editors::new(
+                self.model.workspace().clone(),
+                None,
+                self.choice.clone(),
+                task,
+                &self.scope,
+            );
+            self.editors = Some((task.clone(), editors));
+        }
+        let now = ReadsFiles {
+            task: self.shown,
+            outputs: self.shown && self.face() == Face::Out,
+        };
+        let was = std::mem::replace(&mut self.reads_files, now);
+        if (now.task && !was.task) || (now.outputs && !was.outputs) {
+            self.model.read_files();
+        }
+    }
+
     /// Opens on the face its state says, once its head is first read: read once, so it never moves under the person.
     fn open(&mut self, head: &ThreadSnapshot) {
         if self.face.is_some() {
@@ -1766,6 +2063,7 @@ impl Render for TaskScreen {
                 reading.into_any_element(),
                 Vec::new(),
                 None,
+                Vec::new(),
                 &self.focus,
                 cx,
             );
@@ -1777,6 +2075,7 @@ impl Render for TaskScreen {
         self.open(&head);
         self.ticks.shown(self.shown, self.model.moves(&head));
         let items = self.model.items();
+        self.look_at_files(&head);
         let bar = self.bar(&head, &items, now, cx);
         let face = match self.shown_face(&head) {
             Face::Talk => self.conversation_face(&head, &items, now, window, cx),
@@ -1807,7 +2106,19 @@ impl Render for TaskScreen {
             );
             over.push(dialog.into_any_element());
         }
-        window_of(face, over, Some(bar.into_any_element()), &self.focus, cx)
+        let posts_itself = self
+            .app_settings
+            .data()
+            .is_some_and(|settings| settings.post_team_reviews);
+        let under = reach(&head, &self.model, posts_itself);
+        window_of(
+            face,
+            over,
+            Some(bar.into_any_element()),
+            under,
+            &self.focus,
+            cx,
+        )
     }
 }
 
@@ -1835,17 +2146,38 @@ fn undo_dialog(model: &Rc<TaskModel>, asked: Asked) -> UndoTurnDialog {
     dialog
 }
 
+/// Opens a project's artifacts, in their room.
+// The artifact itself opens there once the room has its page (`features/canvases/opening.ts`).
+pub fn open_artifacts(goes: &Goes, workspace: &str, project_id: String, cx: &mut App) {
+    let place = Place::on(
+        workspace.to_owned(),
+        Where::Project {
+            project_id,
+            search: crate::navigation::place::ProjectSearch {
+                room: Some("artifacts".into()),
+                section: None,
+                automation: None,
+            },
+        },
+    );
+    goes.go(place, cx);
+}
+
 /// The task's window: its bar, the face under it, and what is open over both.
 fn window_of(
     face: AnyElement,
     over: Vec<AnyElement>,
     bar: Option<AnyElement>,
+    under: Vec<El>,
     focus: &FocusHandle,
     cx: &mut Context<TaskScreen>,
 ) -> AnyElement {
     let mut window: El = el(&STYLES, "window");
     if let Some(bar) = bar {
         window = window.element(bar);
+    }
+    for line in under {
+        window = window.child(line);
     }
     window = window.element(face);
     for one in over {

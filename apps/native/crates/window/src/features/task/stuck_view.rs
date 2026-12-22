@@ -229,14 +229,14 @@ fn fix_of(
                     .provider(&by.names.provider(Some(agent), Some(model), provider)),
                 _ => text.fix.sign_in.to_owned(),
             };
-            (label, settings("agents"))
+            (label, CallAct::SignIn(agent.clone()))
         }),
         Fix::Install => stuck
             .agent_id
             .as_ref()
             .map(|_| (text.fix.install.to_owned(), settings("agents"))),
-        Fix::Connect => Some((text.fix.connect.to_owned(), settings("code"))),
-        Fix::Hosts => Some((text.fix.hosts.to_owned(), settings("code"))),
+        Fix::Connect => Some((text.fix.connect.to_owned(), settings("code-hosts"))),
+        Fix::Hosts => Some((text.fix.hosts.to_owned(), settings("code-hosts"))),
         Fix::Coordinator => (!asked_of(call, stuck, by)).then(|| {
             (
                 text.coordinator.fix.to_owned(),

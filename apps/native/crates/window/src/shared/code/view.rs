@@ -30,7 +30,7 @@ const KEPT: usize = 200;
 /// The editor files open in: the first found here, until one is picked in this window.
 // host: `preferences.editor`, once the window's screens have the shell's port.
 #[derive(Default)]
-struct PickedEditor(RefCell<Option<String>>);
+pub struct PickedEditor(RefCell<Option<String>>);
 
 impl EditorChoice for PickedEditor {
     fn editor(&self) -> Option<String> {
@@ -92,8 +92,13 @@ struct Beside {
 pub struct CodeBeside(Rc<Beside>);
 
 impl CodeBeside {
-    pub fn new(workspace: Rc<Workspace>, thread_id: &str, scope: &Scope) -> CodeBeside {
-        let choice: Rc<dyn EditorChoice> = Rc::new(PickedEditor::default());
+    /// `choice`: the editor files open in.
+    pub fn new(
+        workspace: Rc<Workspace>,
+        thread_id: &str,
+        choice: Rc<dyn EditorChoice>,
+        scope: &Scope,
+    ) -> CodeBeside {
         let away = workspace.id != HERE;
         CodeBeside(Rc::new(Beside {
             host: CodeHost::new(workspace, None, choice.clone(), thread_id, away, scope),
