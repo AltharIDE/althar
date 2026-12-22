@@ -49,6 +49,8 @@ export interface Line {
   readonly visible: boolean
   /** Its words between what is set among them (a picker, a chip), each run where it stands; none in a line of words alone. */
   readonly runs?: ReadonlyArray<{ readonly text: string; readonly bounds: Box }>
+  /** The words of each span in it (inline code, a link), the outer before the inner. */
+  readonly spans?: ReadonlyArray<{ readonly text: string; readonly bounds: Box }>
 }
 
 export interface Tree {
@@ -286,16 +288,27 @@ const joined = (lines: ReadonlyArray<Line>): Line => {
   }
 }
 
+/** The spans of a line that say what is looked for, an element each on the web: of one inside another, the inner. */
+const spansSaying = (line: Line, says: (text: string) => boolean): ReadonlyArray<Line> => {
+  const saying = (line.spans ?? []).filter((span) => says(span.text))
+  return saying
+    .filter((span, at) => !saying.slice(at + 1).some((inner) => holds(span.bounds, centre(inner.bounds))))
+    .map((span) => ({ ...span, visible: line.visible }))
+}
+
 /** What a step that looks for parts finds in the whole window, wherever it looks from. */
 const candidatesOf = (tree: Tree, step: Extract<Step, { by: 'role' | 'text' | 'label' | 'placeholder' }>): ReadonlyArray<Found> => {
   if (step.by === 'role') return byRole(tree, step.role, step.options).map((element) => ({ element }))
   if (step.by === 'text') {
-    const says = (line: Line) =>
-      matches(line.text, step.text, step.options.exact) || matches(saidOf(tree, line), step.text, step.options.exact)
+    const wanted = (text: string) => matches(text, step.text, step.options.exact)
+    const says = (line: Line) => wanted(line.text) || wanted(saidOf(tree, line))
     // A sentence set over several lines is found whole, where no line of it is what is looked for.
     return paragraphsOf(tree.texts)
       .flatMap((lines) => {
-        const said = lines.filter(says)
+        const said = lines.flatMap((line) => {
+          const spans = spansSaying(line, wanted)
+          return spans.length > 0 ? spans : says(line) ? [line] : []
+        })
         const whole = joined(lines)
         return said.length > 0 || lines.length === 1 ? said : says(whole) ? [whole] : []
       })

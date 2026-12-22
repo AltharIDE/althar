@@ -749,6 +749,8 @@ const keep = (value: V, name: string, run: Run, out: Step[]): V => {
     out.push({ let: as, js: value.e })
     return { k: 'js', e: { n: as } }
   }
+  // What an element said is what it said then (`const before = percent()`).
+  if (value.k === 'prop') return keep({ k: 'js', e: saidAs(value, run) }, name, run, out)
   if (value.k === 'scope' && typeof value.in === 'object' && value.in.ref === undefined) {
     const ref = refName(run, name)
     out.push({ find: value.in as Json, as: ref })

@@ -249,6 +249,16 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
    a screen reader and a driver found nothing a person had scrolled past, which a browser still has on the page.
    `Window::is_read_whole` says whether assistive technology, or a test that keeps the painted text, reads the
    window; then those rows are drawn, clipped. Nothing more is drawn for anyone else.
+46. **What is painted and hit stacks by level** (`gpui`). Elements painted in the order of the tree, so a `z-index` did
+   nothing and a cover laid over a row took the press meant for a button on it. `Window::with_stacking` puts what an
+   element prepaints and paints at a level among what is around it. Hitboxes and paint operations stay in the order
+   they were made, which cached views, the reading order and an event's way up go by; the pointer's test and the scene
+   read them in the stacked order (`src/stacking.rs`), worked out only where something is out of it. A paint layer and
+   a loop are kept whole. What CSS places with no `z-index`, over what isn't placed, has no level of its own.
+47. **A flex item's base size isn't clamped** (`taffy`). A block measured for it was cut to its own `min-width` and
+   `max-width` first, so a long line with a `max-width` gave up too large a share of the room missing.
+48. **A line cut short is kept with all it says** (`gpui`, `test-support` only). `PaintedText::whole` is a line's words
+   from its start, where an ellipsis stands for the rest: a browser's `textContent`, which an end-to-end spec reads.
 
 ### What the patches don't do yet
 

@@ -1141,6 +1141,7 @@ fn keep_painted_rows(
             .map_or(black(), |run| run.color);
         let line = crate::PaintedText {
             text: printed.to_owned().into(),
+            whole: None,
             bounds: Bounds::new(
                 point(left, origin.y + line_height * row as f32),
                 size(to - from, line_height),
