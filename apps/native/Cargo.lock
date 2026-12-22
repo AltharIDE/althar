@@ -505,7 +505,9 @@ dependencies = [
  "althar-words",
  "fancy-regex",
  "gpui-kit",
+ "html5ever",
  "markdown",
+ "markup5ever_rcdom",
  "regex",
  "serde",
  "serde_json",
@@ -533,6 +535,7 @@ dependencies = [
  "base64 0.22.1",
  "gpui-kit",
  "serde",
+ "unicode-segmentation",
 ]
 
 [[package]]

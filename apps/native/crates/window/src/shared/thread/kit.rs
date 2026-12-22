@@ -165,6 +165,7 @@ pub fn attachment(one: MessageAttachment) -> KitAttachment {
         opens: Some(one.opens),
         alt: None,
         src: one.src.map(Into::into),
+        original: one.original.map(Into::into),
         thumb: one.thumb.map(Into::into),
         width: px(one.width),
         height: px(one.height),

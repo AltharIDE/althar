@@ -47,9 +47,16 @@
 //! - `appearance light|dark`: shows the kit's theme, as a page's `prefers-color-scheme` does Electron's;
 //! - `motion reduce|full`: reduces motion or lets it play, as a page's `prefers-reduced-motion` does;
 //! - `kept <key>`, `keep <key> <value>`: what the window keeps under a key between launches, as a page's `localStorage`;
+//! - `menu report`: presses a Mac's Help › Report a problem;
+//! - `features`: the features the window is told are on, and whether it may change them;
+//! - `shown`: the files the app showed in the file manager, which opens nothing for a spec;
 //! - `quit`: quits as the menu's Quit does, answered before the app goes;
 //! - `choose folder ["<path>", …]`: what the folder picker answers from now on, as the specs answer Electron's
-//!   (`dialog.showOpenDialog` replaced), taken by [`chosen_folders`].
+//!   (`dialog.showOpenDialog` replaced), taken by [`chosen_folders`];
+//! - `drop <x> <y> ["<path>", …]`: files dragged over the window and dropped there, as from the desktop;
+//! - `save into <path>`: the folder what is saved goes in from now on, under the name its dialog offers
+//!   (`dialog.showSaveDialog` replaced);
+//! - `saves`: where each save was offered to go, in order.
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -73,8 +80,9 @@ use althar_window::views::{Screen, TaskScreen, WindowView};
 use gpui_kit::driver::Session;
 use gpui_kit::test::{ElementSnapshot, TestQueryExt, TestWindowExt};
 use gpui_kit::{
-    AnyWindowHandle, App, AppContext as _, AsyncApp, Bounds, Context, Entity, IntoElement,
-    PaintedText, ParentElement as _, Pixels, Render, Styled as _, Window, div, px,
+    AnyWindowHandle, App, AppContext as _, AsyncApp, Bounds, Context, Entity, ExternalPaths,
+    FileDropEvent, IntoElement, PaintedText, ParentElement as _, Pixels, PlatformInput, Render,
+    Styled as _, Window, div, px,
 };
 use serde_json::{Value, json};
 
@@ -92,8 +100,31 @@ const STILL_LOOKS: u32 = 4;
 
 type Line = (String, async_channel::Sender<String>);
 
+/// The files shown in the file manager, in order.
+static SHOWN: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+/// Keeps a file that would be shown in the file manager, where a spec drives the app; whether it was kept.
+pub fn keeps_shown(path: &std::path::Path) -> bool {
+    let driven = std::env::var("ALTHAR_DRIVER").is_ok_and(|asked| !asked.is_empty());
+    if driven && let Ok(mut shown) = SHOWN.lock() {
+        shown.push(path.to_owned());
+    }
+    driven
+}
+
 /// The folders the folder picker answers with, once a spec has said (`choose folder`).
 static CHOSEN: Mutex<Option<Vec<PathBuf>>> = Mutex::new(None);
+
+/// The folder saves go in, once a spec has said (`save into`), and where each was offered to go.
+static SAVES: Mutex<Option<(PathBuf, Vec<PathBuf>)>> = Mutex::new(None);
+
+/// Where a save goes in a test build, where a spec has said: its dialog, which would open on `offered`, isn't.
+pub fn saved_into(offered: &std::path::Path) -> Option<PathBuf> {
+    let mut saves = SAVES.lock().ok()?;
+    let (into, all) = saves.as_mut()?;
+    all.push(offered.to_owned());
+    Some(into.clone())
+}
 
 /// What the folder picker answers in a test build, where a spec has said (`choose folder`): the shell's picker asks it
 /// before the system's, as Electron's main has its dialog replaced.
@@ -297,6 +328,22 @@ async fn run(
 ) -> String {
     let words: Vec<&str> = line.split_whitespace().collect();
     // Paths can hold spaces: the rest of the line is a JSON list of them, or one path.
+    if let Some(into) = line.trim().strip_prefix("save into ") {
+        if let Ok(mut saves) = SAVES.lock() {
+            *saves = Some((into.into(), Vec::new()));
+        }
+        return said(Ok(json!({ "into": into })));
+    }
+    if let Some(rest) = line.trim().strip_prefix("drop ") {
+        return said(dropped(rest, window, cx));
+    }
+    if line.trim() == "saves" {
+        let offered = SAVES
+            .lock()
+            .ok()
+            .and_then(|saves| Some(saves.as_ref()?.1.clone()));
+        return said(Ok(json!({ "offered": offered.unwrap_or_default() })));
+    }
     if let Some(rest) = line.trim().strip_prefix("choose folder") {
         let answer = chosen(rest).map(|folders| {
             let said = json!({ "folders": folders });
@@ -360,6 +407,17 @@ async fn run(
                 "pointed": stands.pointed,
             })),
         })),
+        ["menu", "report"] => {
+            cx.update(|cx| cx.dispatch_action(&crate::menus::Report));
+            Ok(json!({}))
+        }
+        ["features"] => Ok(cx.update(|cx| {
+            let host = view.read(cx).host();
+            json!({ "accounts": host.accounts(), "changes": host.changes_features() })
+        })),
+        ["shown"] => {
+            Ok(json!({ "shown": SHOWN.lock().map(|shown| shown.clone()).unwrap_or_default() }))
+        }
         ["quit"] => {
             // Asked once this line is answered: the app may be gone before another is read.
             cx.spawn(async move |cx: &mut AsyncApp| {
@@ -473,6 +531,36 @@ fn said(answer: Result<Value, String>) -> String {
     }
 }
 
+/// Files dragged over the window and dropped at a place of it: `<x> <y> ["<path>", …]`.
+fn dropped(rest: &str, window: AnyWindowHandle, cx: &mut AsyncApp) -> Result<Value, String> {
+    let mut parts = rest.splitn(3, ' ');
+    let mut at = || parts.next()?.parse::<f32>().ok();
+    let (Some(x), Some(y)) = (at(), at()) else {
+        return Err("drop names where, x then y".into());
+    };
+    let paths: Vec<PathBuf> = serde_json::from_str(parts.next().unwrap_or_default())
+        .map_err(|error| format!("drop's paths aren't a JSON list: {error}"))?;
+    let position = gpui_kit::point(px(x), px(y));
+    let events = [
+        FileDropEvent::Entered {
+            position,
+            paths: ExternalPaths(paths.into_iter().collect()),
+        },
+        FileDropEvent::Pending { position },
+        FileDropEvent::Submit { position },
+    ];
+    for event in events {
+        cx.update(|cx| {
+            window.update(cx, |_, window, cx| {
+                window.dispatch_event(PlatformInput::FileDrop(event), cx);
+                window.refresh();
+            })
+        })
+        .map_err(|_| "the window has closed".to_owned())?;
+    }
+    Ok(json!({}))
+}
+
 /// The folders `choose folder` names: a JSON list of paths, or one path, the rest of the line.
 fn chosen(rest: &str) -> Result<Vec<PathBuf>, String> {
     let rest = rest.trim();
@@ -501,6 +589,8 @@ fn tree(window: AnyWindowHandle, cx: &mut AsyncApp) -> Result<Value, String> {
             window.render_frame(cx);
             let lines = observe::painted_text(window);
             let nodes = observe::nodes(window);
+            // What is under a modal dialog is hidden from assistive technology, as a page's is.
+            let modal = observe::modal_layer(&nodes);
             let viewport = window.viewport_size();
             // Read before the frame is forgotten, and a line's runs with it.
             let texts: Vec<Value> = (lines.iter().enumerate())
@@ -519,7 +609,14 @@ fn tree(window: AnyWindowHandle, cx: &mut AsyncApp) -> Result<Value, String> {
                 .iter()
                 .map(|part| {
                     let node = nodes.iter().find(|node| node.path == part.path());
-                    element(part, node)
+                    let mut said = element(part, node);
+                    if node
+                        .zip(modal)
+                        .is_some_and(|(node, modal)| node.layer < modal)
+                    {
+                        said["under"] = true.into();
+                    }
+                    said
                 })
                 .collect();
             facts["texts"] = texts.into();
@@ -573,13 +670,13 @@ fn element(element: &ElementSnapshot, node: Option<&observe::Node>) -> Value {
     if let Some(node) = node {
         // The lines painted before it are of what is under it; and what it is seen through.
         said["from"] = node.lines.start.into();
+        said["to"] = node.lines.end.into();
         said["clip"] = bounds(node.clip);
         if let Some(level) = node.node.level() {
             said["level"] = level.into();
         }
-        // Where its words begin among the lines painted: what was painted before a dialog is behind it.
-        if !node.lines.is_empty() {
-            said["from"] = node.lines.start.into();
+        if node.node.is_read_only() {
+            said["readOnly"] = true.into();
         }
         // A part whose focus is another's says where that is, there or not.
         if node.focused || node.said.as_ref().is_some_and(|said| said.focus.is_some()) {

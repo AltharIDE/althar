@@ -31,8 +31,8 @@ use althar_shell::system::open::open_external;
 use althar_shell::system::sounds::{SOUNDS, alert_sounds, play_sound};
 use althar_window::host::{
     AddedFrom, AppIconChoice, ClonePlace, EdgePlace, EdgeRoom, Feature, FoundRepositories,
-    FoundRepository, Host, ImageRefused, NotificationsShown, OpenedReport, PickFor, ReportChoices,
-    SentReport, StoragePlace, TaskFoldersHost, UpdateGlance,
+    FoundRepository, Host, ImageRefused, NotificationsShown, OpenedReport, PickFor, PictureKept,
+    ReportChoices, SentReport, StoragePlace, TaskFoldersHost, UpdateGlance,
 };
 use althar_window::shared::account::cloud_account::{
     CLOUD_PICTURE_BYTES, Picture as Portrait, choose_picture_words,
@@ -497,6 +497,11 @@ impl Host for AppHost {
     fn grant_found(&self, id: &str) -> BoxedLocal<Option<String>> {
         let (services, found) = (self.services.clone(), self.found.found(id));
         self.behind(move || services.allow_folder(&still_found(&found?)?, GRANT_WAIT))
+    }
+
+    fn save_picture(&self, address: &str, name: &str) -> BoxedLocal<PictureKept> {
+        crate::save_picture::save(address.to_owned(), name.to_owned(), self.cx.clone())
+            .boxed_local()
     }
 
     fn open_page(&self, url: &str) {

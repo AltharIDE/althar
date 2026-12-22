@@ -1,0 +1,226 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 22 Dec 2026 09:20:12 +0000
+Subject: [PATCH 50/53] Sizes of what a box holds, and of a fraction and pixels
+
+`Length` gains `max-content`, `min-content` and `fit-content`, which Taffy
+sizes a box by, and `Calc`, so many pixels and a fraction of the parent's size
+(`calc(100% - 24px)`), which Taffy keeps as a handle and its tree now reads
+back.
+---
+ gpui-base/src/geometry.rs         |  5 ++++-
+ gpui-component/src/combobox.rs    |  2 +-
+ gpui-component/src/select.rs      |  2 +-
+ gpui/Cargo.toml                   |  1 +
+ gpui/src/geometry.rs              | 16 ++++++++++++++-
+ gpui/src/taffy.rs                 | 33 +++++++++++++++++++++++++++----
+ taffy/src/style/compact_length.rs | 10 ++++++++++
+ taffy/src/tree/taffy_tree.rs      |  4 ++--
+ 8 files changed, 63 insertions(+), 10 deletions(-)
+
+diff --git a/gpui-base/src/geometry.rs b/gpui-base/src/geometry.rs
+index 9fef671..6fd8aac 100644
+--- a/gpui-base/src/geometry.rs
++++ b/gpui-base/src/geometry.rs
+@@ -113,7 +113,10 @@ pub trait LengthExt {
+ impl LengthExt for Length {
+     fn to_pixels(&self, base_size: AbsoluteLength, rem_size: Pixels) -> Option<Pixels> {
+         match self {
+-            Length::Auto => None,
++            Length::Auto | Length::MaxContent | Length::MinContent | Length::FitContent => None,
++            Length::Calc(length, fraction) => {
++                Some(*length + base_size.to_pixels(rem_size) * *fraction)
++            }
+             Length::Definite(len) => Some(len.to_pixels(base_size, rem_size)),
+         }
+     }
+diff --git a/gpui-component/src/combobox.rs b/gpui-component/src/combobox.rs
+index e796e41..aba2799 100644
+--- a/gpui-component/src/combobox.rs
++++ b/gpui-component/src/combobox.rs
+@@ -1100,8 +1100,8 @@ fn render_popup_shell<D: SearchableListDelegate + 'static>(
+         v_flex()
+             .occlude()
+             .map(|this| match menu_width {
+-                Length::Auto => this.w(bounds.size.width),
+                 Length::Definite(w) => this.w(w),
++                _ => this.w(bounds.size.width),
+             })
+             .popover_style(cx)
+             .child(
+diff --git a/gpui-component/src/select.rs b/gpui-component/src/select.rs
+index 142a75d..ece85bd 100644
+--- a/gpui-component/src/select.rs
++++ b/gpui-component/src/select.rs
+@@ -639,8 +639,8 @@ where
+                             v_flex()
+                                 .occlude()
+                                 .map(|this| match self.state.menu_width {
+-                                    Length::Auto => this.w(bounds.size.width),
+                                     Length::Definite(w) => this.w(w),
++                                    _ => this.w(bounds.size.width),
+                                 })
+                                 .popover_style(cx)
+                                 .child(
+diff --git a/gpui/Cargo.toml b/gpui/Cargo.toml
+index cb509f2..ba0076f 100644
+--- a/gpui/Cargo.toml
++++ b/gpui/Cargo.toml
+@@ -343,6 +343,7 @@ features = [
+     "flexbox",
+     "grid",
+     "block_layout",
++    "calc",
+ ]
+ default-features = false
+ 
+diff --git a/gpui/src/geometry.rs b/gpui/src/geometry.rs
+index 8bdf298..1d2701b 100644
+--- a/gpui/src/geometry.rs
++++ b/gpui/src/geometry.rs
+@@ -3726,6 +3726,15 @@ pub enum Length {
+     Definite(DefiniteLength),
+     /// An automatic length that is determined by the context in which it is used.
+     Auto,
++    /// So many pixels and a fraction of the parent's size (`calc(100% - 24px)`).
++    Calc(Pixels, f32),
++    /// As wide as what it holds is at its widest, whatever room there is (`max-content`). A size alone
++    /// can be so, as the two after it: elsewhere they are `Auto`.
++    MaxContent,
++    /// As wide as what it holds is at its narrowest (`min-content`).
++    MinContent,
++    /// As wide as what it holds, but no wider than the room there is (`fit-content`).
++    FitContent,
+ }
+ 
+ impl Debug for Length {
+@@ -3739,6 +3748,10 @@ impl Display for Length {
+         match self {
+             Length::Definite(definite_length) => write!(f, "{}", definite_length),
+             Length::Auto => write!(f, "auto"),
++            Length::Calc(length, fraction) => write!(f, "calc({length} + {}%)", fraction * 100.),
++            Length::MaxContent => write!(f, "max-content"),
++            Length::MinContent => write!(f, "min-content"),
++            Length::FitContent => write!(f, "fit-content"),
+         }
+     }
+ }
+@@ -4051,7 +4064,8 @@ impl IsZero for Length {
+     fn is_zero(&self) -> bool {
+         match self {
+             Length::Definite(length) => length.is_zero(),
+-            Length::Auto => false,
++            Length::Calc(length, fraction) => length.is_zero() && *fraction == 0.,
++            Length::Auto | Length::MaxContent | Length::MinContent | Length::FitContent => false,
+         }
+     }
+ }
+diff --git a/gpui/src/taffy.rs b/gpui/src/taffy.rs
+index 9e943c3..03e8979 100644
+--- a/gpui/src/taffy.rs
++++ b/gpui/src/taffy.rs
+@@ -525,7 +525,7 @@ impl TaffyLayoutEngine {
+                     let mut output = taffy::compute_leaf_layout(
+                         input,
+                         style,
+-                        |_, _| 0.0,
++                        |calc, basis| calc.resolve(basis),
+                         |known_dimensions, available_space| {
+                             let Some(node_context) = node_context else {
+                                 return taffy::geometry::Size::default();
+@@ -568,8 +568,8 @@ impl TaffyLayoutEngine {
+                     if let Some(baseline) = first_baseline {
+                         use taffy::ResolveOrZero;
+                         let width = input.parent_size.width;
+-                        let padding: f32 = style.padding.top.resolve_or_zero(width, |_, _| 0.0);
+-                        let border: f32 = style.border.top.resolve_or_zero(width, |_, _| 0.0);
++                        let padding: f32 = style.padding.top.resolve_or_zero(width, |calc, basis| calc.resolve(basis));
++                        let border: f32 = style.border.top.resolve_or_zero(width, |calc, basis| calc.resolve(basis));
+                         output.baselines =
+                             taffy::Baselines::from_first(Some(padding + border + baseline));
+                     }
+@@ -982,6 +982,16 @@ impl ToTaffy<f32> for AbsoluteLength {
+     }
+ }
+ 
++/// `length` device pixels and a fraction of the containing block, as Taffy's tree reads one back (its
++/// `resolve_calc_value`): the pixels in 64ths and the fraction in 2^24ths, in the bits over the three a
++/// handle keeps for its tag. `None` for nothing at all, which a handle can't say.
++fn calc_handle(length: f32, fraction: f32) -> Option<taffy::style::CalcHandle> {
++    let length = (to_layout_unit(length) * 64.).trunc() as i64;
++    let fraction = (f64::from(fraction) * f64::from(1 << 24)).round() as i64;
++    let bits = (length << 33) | (fraction & ((1 << 33) - 1));
++    (bits != 0).then(|| taffy::style::CalcHandle::from_bits((bits as u64) << 3))
++}
++
+ impl ToTaffy<taffy::style::LengthPercentageAuto> for Length {
+     fn to_taffy(
+         &self,
+@@ -990,7 +1000,14 @@ impl ToTaffy<taffy::style::LengthPercentageAuto> for Length {
+     ) -> taffy::prelude::LengthPercentageAuto {
+         match self {
+             Length::Definite(length) => length.to_taffy(rem_size, scale_factor),
+-            Length::Auto => taffy::prelude::LengthPercentageAuto::auto(),
++            Length::Calc(length, fraction) => calc_handle(length.0 * scale_factor, *fraction)
++                .map_or_else(
++                    || taffy::prelude::LengthPercentageAuto::length(0.),
++                    taffy::prelude::LengthPercentageAuto::calc,
++                ),
++            Length::Auto | Length::MaxContent | Length::MinContent | Length::FitContent => {
++                taffy::prelude::LengthPercentageAuto::auto()
++            }
+         }
+     }
+ }
+@@ -999,7 +1016,15 @@ impl ToTaffy<taffy::style::Dimension> for Length {
+     fn to_taffy(&self, rem_size: Pixels, scale_factor: f32) -> taffy::prelude::Dimension {
+         match self {
+             Length::Definite(length) => length.to_taffy(rem_size, scale_factor),
++            Length::Calc(length, fraction) => calc_handle(length.0 * scale_factor, *fraction)
++                .map_or_else(
++                    || taffy::prelude::Dimension::length(0.),
++                    taffy::prelude::Dimension::calc,
++                ),
+             Length::Auto => taffy::prelude::Dimension::auto(),
++            Length::MaxContent => taffy::prelude::Dimension::max_content(),
++            Length::MinContent => taffy::prelude::Dimension::min_content(),
++            Length::FitContent => taffy::prelude::Dimension::fit_content(),
+         }
+     }
+ }
+diff --git a/taffy/src/style/compact_length.rs b/taffy/src/style/compact_length.rs
+index 45eb527..deb1b77 100644
+--- a/taffy/src/style/compact_length.rs
++++ b/taffy/src/style/compact_length.rs
+@@ -25,6 +25,16 @@ pub struct CalcHandle(
+     #[cfg(target_pointer_width = "32")] u32,
+ );
+ 
++impl CalcHandle {
++    /// What GPUI's `calc_handle` holds comes to: 64ths of a pixel in the bits over 2^24ths of `basis`, over the tag.
++    pub fn resolve(self, basis: f32) -> f32 {
++        let bits = (self.to_bits() as i64) >> 3;
++        let length = (bits >> 33) as f32 / 64.0;
++        let fraction = ((bits << 31) >> 31) as f64 / f64::from(1 << 24);
++        length + (f64::from(basis) * fraction) as f32
++    }
++}
++
+ #[cfg(target_pointer_width = "64")]
+ impl CalcHandle {
+     /// Create a handle from a pointer
+diff --git a/taffy/src/tree/taffy_tree.rs b/taffy/src/tree/taffy_tree.rs
+index d1a50a2..b1e9f13 100644
+--- a/taffy/src/tree/taffy_tree.rs
++++ b/taffy/src/tree/taffy_tree.rs
+@@ -404,8 +404,8 @@ where
+     }
+ 
+     #[inline(always)]
+-    fn resolve_calc_value(&self, _val: CalcHandle, _basis: f32) -> f32 {
+-        0.0
++    fn resolve_calc_value(&self, val: CalcHandle, basis: f32) -> f32 {
++        val.resolve(basis)
+     }
+ 
+     #[inline(always)]

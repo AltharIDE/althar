@@ -3,9 +3,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 
-import { expect, test } from '@playwright/test'
+import { test } from '@playwright/test'
 
-import { launch, pastTheTour, still } from './support'
+import { expect, launch } from './driver/driver'
+import { pastTheTour } from './driver/flows'
 
 /*
  * An update whose migration can't run on the person's data: a profile made
@@ -33,13 +34,14 @@ test('an update that can’t move the data keeps a copy from before, leaves the 
   const profile = join(home, 'profile')
 
   const before = await launch(home)
-  await pastTheTour(before.page)
-  await expect(before.page.getByText('Claude Code').first()).toBeVisible()
-  await before.electronApp.close()
+  await pastTheTour(before.window)
+  await expect(before.window.getByText('Claude Code').first()).toBeVisible()
+  await before.close()
   const was = migrationOf(join(profile, 'althar.sqlite'))
   expect(was).toEqual({ checked: 'ok', at: expect.any(Number) })
 
-  const { electronApp, page } = await launch(home, { ALTHAR_FAIL_MIGRATION: '1' })
+  const app = await launch(home, { ALTHAR_FAIL_MIGRATION: '1' })
+  const page = app.window
   let copy = ''
   try {
     await expect(page.getByRole('heading', { name: 'This update couldn’t move your data', level: 1 })).toBeVisible()
@@ -52,7 +54,7 @@ test('an update that can’t move the data keeps a copy from before, leaves the 
     copy = join(profile, 'backups', copies[0] ?? '')
     await expect(page.getByRole('region', { name: 'Copy from before the update' })).toContainText(copies[0] ?? '')
     await expect(page.getByRole('region', { name: 'What stopped it' })).toContainText('no such table: no_such_table')
-    await still(page)
+    await page.still()
     await page.screenshot({ path: 'test-results/update-stopped.png' })
 
     // Report this opens Report a problem over the page, about the update, with no runtime to ask: main says what it can itself.
@@ -68,15 +70,11 @@ test('an update that can’t move the data keeps a copy from before, leaves the 
     await expect(page.getByRole('heading', { name: 'This update couldn’t move your data', level: 1 })).toBeVisible()
 
     // Main shows the copy in the file manager, by the path only it holds.
-    await electronApp.evaluate(({ shell }) => {
-      const shown: Array<string> = []
-      Object.assign(globalThis, { shown })
-      shell.showItemInFolder = (path) => void shown.push(path)
-    })
+    expect(await app.shownFiles()).toEqual([])
     await page.getByRole('button', { name: /^Show in / }).click()
-    await expect.poll(() => electronApp.evaluate(() => (globalThis as unknown as { shown: Array<string> }).shown)).toEqual([copy])
+    await expect.poll(() => app.shownFiles()).toEqual([copy])
   } finally {
-    await electronApp.close()
+    await app.close()
   }
 
   // The store and the copy are both at the migration the version before left, and whole.

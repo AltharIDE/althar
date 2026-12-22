@@ -25,6 +25,7 @@ althar-words = { path = "../words" }
 gpui-kit.workspace = true
 serde.workspace = true
 base64 = "=0.22.1"
+unicode-segmentation = "=1.14.0"
 
 [dev-dependencies]
 gpui-kit = { workspace = true, features = ["test-support"] }

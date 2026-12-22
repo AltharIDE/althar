@@ -171,7 +171,11 @@ impl SavePicture {
             })
             .busy(now == Saving::Busy)
             .tooltip_align(Align::End)
-            .on_click(move |_, window, cx| start(&kept, &save, image.clone(), window, cx));
+            // The picture under it opens on a press of its own, not on this one.
+            .on_click(move |_, window, cx| {
+                cx.stop_propagation();
+                start(&kept, &save, image.clone(), window, cx)
+            });
         let mut part = el(&STYLES, "save").tag("button");
         if let Some(state) = now.state() {
             part = part.attr("data-state", state);
