@@ -6,13 +6,18 @@ mod support;
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use althar_client::Failed;
+use althar_client::code_words;
 use althar_client::reads::{Heard, Touching};
+use althar_contract::{ErrorCode, ErrorCodeNotFound};
 use althar_window::features::phones::model::{PairedPhones, Pairing, PairingModel, paired_words};
 use jiff::tz::TimeZone;
 use serde_json::{Value, json};
 
 use support::{Opened, opened};
+
+fn refusal() -> ErrorCode {
+    ErrorCode::NotFound(ErrorCodeNotFound::default())
+}
 
 fn device(id: &str, name: &str) -> Value {
     json!({
@@ -132,13 +137,12 @@ fn shuts_phones_out_at_once_and_opens_again_where_the_workspace_refuses() {
     code(&on);
     let model = PairingModel::new(on.workspace.clone(), |_| {}, &on.scope);
     on.runtime.run();
-    on.calls
-        .answer("SetPhoneAccess", |_| Err(Failed::said("It’s in use.")));
+    on.calls.refuse("SetPhoneAccess", refusal());
     model.shut_out();
     assert!(matches!(model.shows(), Pairing::Closed { .. }));
     on.runtime.run();
     assert!(matches!(model.shows(), Pairing::Waiting { .. }));
-    assert_eq!(model.shut_problem().as_deref(), Some("It’s in use."));
+    assert_eq!(model.shut_problem(), code_words(&refusal()));
     access(&on, "SetPhoneAccess", false);
     model.shut_out();
     on.runtime.run();
@@ -152,19 +156,17 @@ fn takes_a_phone_off_at_once_and_puts_it_back_where_it_was_kept() {
     let phones = PairedPhones::new(on.workspace.clone(), &on.scope);
     on.runtime.run();
     assert_eq!(names(&phones), ["iPhone", "Pixel"]);
-    on.calls
-        .answer("RevokeConnectionDevice", |_| Err(Failed::said("Not now.")));
+    on.calls.refuse("RevokeConnectionDevice", refusal());
     phones.remove("d1");
     assert_eq!(names(&phones), ["Pixel"]);
     on.runtime.run();
     assert_eq!(names(&phones), ["iPhone", "Pixel"]);
-    assert_eq!(phones.problem().as_deref(), Some("Not now."));
+    assert_eq!(phones.problem(), code_words(&refusal()));
 
     // Taken off, but not read again: the list in hand still has it, so it stays hidden.
     on.calls
         .answer("RevokeConnectionDevice", |_| Ok(Value::Null));
-    on.calls
-        .answer("ListClientDevices", |_| Err(Failed::said("Gone.")));
+    on.calls.refuse("ListClientDevices", refusal());
     phones.remove("d1");
     on.runtime.run();
     assert_eq!(

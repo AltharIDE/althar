@@ -45,17 +45,9 @@ pub fn paired_words(created_at: &str, now: jiff::Timestamp, zone: &TimeZone) -> 
     day_and_month(at, zone)
 }
 
-/// A refusal in the window's words for its code, else the workspace's; one that says nothing, or no answer at all, as the
-/// workspace not answering.
+/// A refusal in the window's words; one that says nothing, as the workspace not answering.
 fn problem_of(failed: &Failed) -> String {
-    let error = failed.error();
-    let said = if !failed.answered() {
-        String::new()
-    } else if error.code.is_some() {
-        failed.words()
-    } else {
-        error.message.clone()
-    };
+    let said = failed.words();
     if said.is_empty() {
         words().app.connections.pairing.no_answer.to_owned()
     } else {
