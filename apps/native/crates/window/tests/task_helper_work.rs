@@ -38,7 +38,7 @@ fn a_helpers_work_opens_under_its_row_and_is_read_only_while_it_is_open() {
         "id": "i1", "threadId": "helper", "sequence": 1, "createdAt": "2026-06-10T14:00:00.000Z",
         "updatedAt": "2026-06-10T14:00:00.000Z", "turnId": null, "status": "complete",
         "agentId": "claude-code", "model": null, "actor": "agent", "kind": "agent_message",
-        "content": { "text": "It retries\nin two\nplaces.\nMore." },
+        "content": { "files": [], "pictures": [], "text": "It retries\nin two\nplaces.\nMore." },
     }]);
     let read = head(said);
     opened.calls.answer("GetThread", move |_| Ok(read.clone()));
