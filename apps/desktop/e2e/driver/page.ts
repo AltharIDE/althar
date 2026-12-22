@@ -96,6 +96,10 @@ const nativeInside = async (home: string, camera: boolean, options: LaunchOption
     for (const name of readdirSync(engines))
       if (name.startsWith('cef-') && !existsSync(join(web, name))) symlinkSync(join(engines, name), join(web, name))
   }
+  // Closing its window leaves Althar working, as a person who keeps it so has it: `windowAgain` closes one for another.
+  const kept = join(home, 'profile', 'desktop.json')
+  mkdirSync(join(home, 'profile'), { recursive: true })
+  if (!existsSync(kept)) writeFileSync(kept, JSON.stringify({ keepWorkingOnClose: true }))
   // What would go to the person's browser is written down instead. (Where the system opens one by a program on the path.)
   const folder = mkdtempSync(join(tmpdir(), 'althar-outside-'))
   const outside = join(folder, 'opened')
@@ -104,7 +108,11 @@ const nativeInside = async (home: string, camera: boolean, options: LaunchOption
   chmodSync(join(folder, 'xdg-open'), 0o755)
   const app = await launch(
     home,
-    { PATH: `${folder}${delimiter}${process.env.PATH ?? ''}`, ...(camera ? { ALTHAR_WEB_FAKE_MEDIA: '1' } : {}) },
+    {
+      ALTHAR_QUIT_WITHOUT_ASKING: '0',
+      PATH: `${folder}${delimiter}${process.env.PATH ?? ''}`,
+      ...(camera ? { ALTHAR_WEB_FAKE_MEDIA: '1' } : {}),
+    },
     options,
   )
   const asks = NATIVE.get(app)
