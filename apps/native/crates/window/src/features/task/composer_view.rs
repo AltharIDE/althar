@@ -221,7 +221,10 @@ impl ComposerPane {
                 deliver: Box::new(move |words, now, outgoing| {
                     model.send(&words, now && held, start, outgoing)
                 }),
-                taken: None,
+                taken: Some(Box::new({
+                    let undo = self.model.turn_undo().clone();
+                    move || undo.dismiss()
+                })),
                 lines_kept: None,
             },
         );
@@ -341,6 +344,10 @@ impl ComposerPane {
         let text = &words().app.task.view;
         let task = &head.task;
         let mut lines: Vec<AnyElement> = Vec::new();
+        if self.model.turn_undo().restored() {
+            let said = words().app.task.turn_undo.restored;
+            lines.push(div().child(SharedString::from(said)).into_any_element());
+        }
         if let Some(note) = &self.goal_note {
             lines.push(
                 div()

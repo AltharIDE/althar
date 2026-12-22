@@ -480,6 +480,7 @@ impl TalkScreen {
                     let cards = cards.clone();
                     Rc::new(move |id, task, _, _| Some(card(id, task, &cards)))
                 }),
+                small: None,
                 cards: self.model.cards().clone(),
                 retryable: head.retryable == Some(true),
                 ways_out: !busy,
