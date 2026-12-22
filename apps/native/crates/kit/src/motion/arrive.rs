@@ -129,7 +129,7 @@ impl Arrives {
             None => held.into_any_element(),
             Some(coming) => {
                 let within = coming.within.clone();
-                Seen::new(held, move |bounds| within.set(Some(bounds)))
+                seen(held, move |bounds| within.set(Some(bounds)))
             }
         }
     }
@@ -152,7 +152,7 @@ impl Arrives {
             None => arriving(Duration::ZERO, Duration::from_millis(1), &coming.spring),
         };
         let (within, delays) = (coming.within.clone(), coming.delays.clone());
-        Seen::new(moved(child, drawn), move |bounds| {
+        seen(moved(child, drawn), move |bounds| {
             if let Some(within) = within.get() {
                 (delays.borrow_mut().entry(key.clone()))
                     .or_insert_with(|| delay_of(bounds, within));
@@ -167,14 +167,12 @@ struct Seen {
     tell: Box<dyn Fn(Bounds<Pixels>)>,
 }
 
-impl Seen {
-    fn new(child: impl IntoElement, tell: impl Fn(Bounds<Pixels>) + 'static) -> AnyElement {
-        Seen {
-            child: child.into_any_element(),
-            tell: Box::new(tell),
-        }
-        .into_any_element()
+fn seen(child: impl IntoElement, tell: impl Fn(Bounds<Pixels>) + 'static) -> AnyElement {
+    Seen {
+        child: child.into_any_element(),
+        tell: Box::new(tell),
     }
+    .into_any_element()
 }
 
 impl Element for Seen {
