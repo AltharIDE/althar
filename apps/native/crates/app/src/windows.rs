@@ -263,6 +263,9 @@ impl Shell {
         // A link pressed opens in the browser, as the window it is in may: over https, or on this computer; one on a
         // workspace elsewhere only what the web reaches (Electron's `setWindowOpenHandler`).
         let opens = |address: &str, cx: &mut App| {
+            if althar_window::views::host(cx).open_preview(address, cx) {
+                return;
+            }
             if let Some(address) = outside_address(address) {
                 althar_window::views::host(cx).open_page(&address);
             }
@@ -299,11 +302,13 @@ impl Shell {
             HERE => self.host.clone(),
             _ => {
                 let saved = workspace.workspace();
-                Rc::new(ElsewhereHost(
-                    self.host.clone(),
-                    saved.is_some_and(|one| one.ssh().is_some()),
-                    (self.pictures).of(saved.map(|one| one.workspace_id.clone())),
-                ))
+                Rc::new(ElsewhereHost {
+                    here: self.host.clone(),
+                    id: id.to_owned(),
+                    over_ssh: saved.is_some_and(|one| one.ssh().is_some()),
+                    pictures: (self.pictures).of(saved.map(|one| one.workspace_id.clone())),
+                    previews: self.previews.clone(),
+                })
             }
         };
         if self.elsewhere.owner_of(id).is_none() {
@@ -725,6 +730,7 @@ impl Shell {
                 self.windows.places.borrow_mut().gone(&id);
                 view.read(cx).gone(cx);
                 self.reported.borrow_mut().remove(&id);
+                self.previews.closed(&id, cx);
                 if !quitting {
                     self.elsewhere.closed(&id);
                 }

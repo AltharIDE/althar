@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use althar_web::frames::Frames;
 use althar_web::protocol::{Button, FromHelper, KeyKind, MouseKind, PageId, Purpose, ToHelper};
+use althar_web::tunnels;
 use cef::*;
 
 use crate::cef_page::{self, Shared, View};
@@ -187,9 +188,57 @@ wrap_request_context_handler! {
                 return;
             };
             crate::schemes::serve_in(context);
+            if making.shared.purpose == Purpose::Preview && !confined(context, &making.shared.allowed) {
+                // Never opened with more in reach than its run.
+                say(&FromHelper::Crashed {
+                    page: making.page,
+                    why: "CEF couldn't confine the preview".into(),
+                });
+                return;
+            }
             make(making, context);
         }
     }
+}
+
+/// Has nothing of a context's pages reach any host but those of `allowed`: what isn't one of them goes to a proxy that is
+/// no host at all. A WebSocket never passes the handler that refuses a page's other requests (`schemes.rs`), and WebRTC
+/// passes neither. Whether the context took it.
+fn confined(context: &RequestContext, allowed: &[String]) -> bool {
+    let hosts = allowed.iter().filter_map(|one| tunnels::host_of(one));
+    // This computer's own addresses skip a proxy unless told not to.
+    let bypass: Vec<String> = std::iter::once("<-loopback>".to_owned())
+        .chain(hosts)
+        .collect();
+    let Some(proxy) = dictionary_value_create() else {
+        return false;
+    };
+    for (key, value) in [
+        ("mode", "fixed_servers"),
+        ("server", "http://nowhere.invalid:9"),
+        ("bypass_list", &bypass.join(",")),
+    ] {
+        proxy.set_string(Some(&text(key)), Some(&text(value)));
+    }
+    let set = |name: &str, fill: &mut dyn FnMut(&Value)| {
+        let Some(mut value) = value_create() else {
+            return false;
+        };
+        fill(&value);
+        // CEF takes none without somewhere to say why not.
+        let mut why = CefString::from("");
+        let set = context.set_preference(Some(&text(name)), Some(&mut value), Some(&mut why)) == 1;
+        if !set {
+            eprintln!("althar-web-helper: {name} wasn't set: {why}");
+        }
+        set
+    };
+    let mut proxy = proxy;
+    set("proxy", &mut |value| {
+        value.set_dictionary(Some(&mut proxy));
+    }) && set("webrtc.ip_handling_policy", &mut |value| {
+        value.set_string(Some(&text("disable_non_proxied_udp")));
+    })
 }
 
 /// Where a page's cookies and storage go: a profile folder under the cache root, or nowhere (kept in memory) for one

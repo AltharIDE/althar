@@ -44,6 +44,7 @@ mod pages;
 mod picture;
 mod pictures;
 mod places;
+mod previews;
 mod quitting;
 mod save_picture;
 mod setups;
@@ -341,6 +342,7 @@ fn main() {
         let shell = Rc::new(Shell {
             chrome,
             here: Here::new(runtime, workspaces.clone()),
+            previews: previews::Previews::new(workspaces.clone(), cx),
             workspaces,
             elsewhere,
             pictures,
@@ -541,6 +543,8 @@ pub(crate) struct Shell {
     host: Hosted,
     /// What serves each window its own workspace's pictures.
     pictures: pictures::Pictures,
+    /// The runs on workers seen from windows of workspaces elsewhere.
+    previews: Rc<previews::Previews>,
 }
 
 /// What the system says of `althar://` links. A Mac's Info.plist and Linux's desktop files name the scheme as they are
