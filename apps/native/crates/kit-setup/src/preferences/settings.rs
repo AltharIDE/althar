@@ -172,6 +172,8 @@ pub struct NotificationSettings {
     value: NotifyChoices,
     /// Whether the system can carry a count on the app's icon; without one (Windows), no such row.
     count: bool,
+    /// That row's words, where the consumer says what the system calls the icon.
+    badge: Option<SharedString>,
     on_change: Option<Notify>,
 }
 
@@ -181,12 +183,19 @@ impl NotificationSettings {
             id: id.into(),
             value,
             count: true,
+            badge: None,
             on_change: None,
         }
     }
 
     pub fn count(mut self, count: bool) -> NotificationSettings {
         self.count = count;
+        self
+    }
+
+    /// The count's own words: Count them on the launcher icon.
+    pub fn badge(mut self, badge: impl Into<SharedString>) -> NotificationSettings {
+        self.badge = Some(badge.into());
         self
     }
 
@@ -205,7 +214,7 @@ impl SettingRows for NotificationSettings {
         let t = &words().kit.setup.notification_settings;
         let (id, value, on_change) = (self.id, self.value, self.on_change);
         let mut row =
-            |key: &'static str, title: &'static str, note: Option<&'static str>, on: bool| {
+            |key: &'static str, title: SharedString, note: Option<&'static str>, on: bool| {
                 let on_change = on_change.clone();
                 let mut row = SettingSwitch::build(
                     (id.clone(), key),
@@ -224,12 +233,13 @@ impl SettingRows for NotificationSettings {
                 row.into_el(page, window, cx)
             };
         let mut rows = vec![
-            row("calls", t.calls, Some(t.calls_note), value.calls),
-            row("ready", t.ready, None, value.ready),
-            row("stopped", t.stopped, None, value.stopped),
+            row("calls", t.calls.into(), Some(t.calls_note), value.calls),
+            row("ready", t.ready.into(), None, value.ready),
+            row("stopped", t.stopped.into(), None, value.stopped),
         ];
         if self.count {
-            rows.push(row("badge", t.badge, None, value.badge));
+            let badge = self.badge.unwrap_or_else(|| t.badge.into());
+            rows.push(row("badge", badge, None, value.badge));
         }
         rows
     }

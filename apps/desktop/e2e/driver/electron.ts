@@ -21,6 +21,7 @@ const checks = (on: Checks): Expectations => ({
   toBeAttached: (options) => on.toBeAttached(options),
   toBeDisabled: (options) => on.toBeDisabled(options),
   toBeEnabled: (options) => on.toBeEnabled(options),
+  toBeEditable: (options) => on.toBeEditable(options),
   toBeFocused: (options) => on.toBeFocused(options),
   toBeInViewport: (options) => on.toBeInViewport(options),
   toHaveAccessibleDescription: (description, options) => on.toHaveAccessibleDescription(description, options),

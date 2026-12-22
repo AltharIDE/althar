@@ -27,21 +27,6 @@ describe('the order the native window’s text is read in', () => {
   })
 })
 
-describe('a line with a link set among its words', () => {
-  it('is read with it, where it stands', () => {
-    const words: Line = {
-      ...line('Done: retries three times, then .', 0, 0, 300),
-      runs: [
-        { text: 'Done:', bounds: { x: 0, y: 0, width: 40, height: 20 } },
-        { text: 'retries three times, then', bounds: { x: 100, y: 0, width: 150, height: 20 } },
-        { text: '.', bounds: { x: 295, y: 0, width: 5, height: 20 } },
-      ],
-    }
-    const texts = [words, line('retry.ts', 45, 1, 50), line('stops', 255, 1, 38), line('retry.ts', 45, 40, 50)]
-    expect(saidOf({ texts }, words)).toBe('Done: retry.ts retries three times, then stops.')
-  })
-})
-
 describe('what is inside a part of the native window', () => {
   it('takes no line painted before the part, as a page’s under a dialog', () => {
     const window = { x: 0, y: 0, width: 400, height: 300 }
@@ -98,5 +83,20 @@ describe('what a part that scrolls holds', () => {
     }
     const tree: Tree = { width: 800, height: 600, scale: 1, appearance: 'light', reducedMotion: false, elements: [element], texts }
     expect(contentOf(tree, { element })).toBe('npm run dev line 1 line 2 line 3')
+  })
+})
+
+describe('a line with a link set among its words', () => {
+  it('is read with it, where it stands', () => {
+    const words: Line = {
+      ...line('Done: retries three times, then .', 0, 0, 300),
+      runs: [
+        { text: 'Done:', bounds: { x: 0, y: 0, width: 40, height: 20 } },
+        { text: 'retries three times, then', bounds: { x: 100, y: 0, width: 150, height: 20 } },
+        { text: '.', bounds: { x: 295, y: 0, width: 5, height: 20 } },
+      ],
+    }
+    const texts = [words, line('retry.ts', 45, 1, 50), line('stops', 255, 1, 38), line('retry.ts', 45, 40, 50)]
+    expect(saidOf({ texts }, words)).toBe('Done: retry.ts retries three times, then stops.')
   })
 })

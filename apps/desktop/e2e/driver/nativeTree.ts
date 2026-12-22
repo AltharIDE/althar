@@ -38,6 +38,8 @@ export interface Element {
   readonly selected?: boolean
   readonly expanded?: boolean
   readonly disabled?: boolean
+  /** A field that can be read and not written in. */
+  readonly readOnly?: boolean
   readonly focused?: boolean
   /** A heading's level, where it says one. */
   readonly level?: number
@@ -116,6 +118,9 @@ const holds = (box: Box, point: { readonly x: number; readonly y: number }) =>
 const runsOf = (line: Line): ReadonlyArray<Line> =>
   line.runs === undefined || line.runs.length === 0 ? [line] : line.runs.map((run) => ({ ...run, at: line.at, visible: line.visible }))
 
+/** What a line says on the page: whole, where it is drawn cut. */
+const saidIn = (line: Line) => line.whole ?? line.text
+
 /** Whether a line is painted inside a part: over it, not under it, as a page's is under a dialog. */
 const paintedIn = (element: Element, line: Line) =>
   (line.at ?? Infinity) >= (element.from ?? 0) && holds(element.bounds, centre(line.bounds))
@@ -168,11 +173,7 @@ export const inReadingOrder = (lines: ReadonlyArray<Line>): ReadonlyArray<Line> 
 
 /** What a part or a line says: its text, lines joined by a space. */
 export const textOf = (tree: Tree, found: Found): string =>
-  'line' in found
-    ? found.line.text
-    : inReadingOrder(linesIn(tree, found.element))
-        .map((line) => line.text)
-        .join(' ')
+  'line' in found ? saidIn(found.line) : inReadingOrder(linesIn(tree, found.element)).map(saidIn).join(' ')
 
 /**
  * All the lines in a part: as they are read, or, where some are scrolled out of sight, as they were painted, since what is
@@ -189,7 +190,7 @@ const allIn = (tree: Tree, element: Element): ReadonlyArray<Line> => {
  */
 export const contentOf = (tree: Tree, found: Found): string => {
   const lines = 'line' in found ? [found.line] : allIn(tree, found.element)
-  const drawn = lines.map((line) => line.whole ?? line.text).join(' ')
+  const drawn = lines.map(saidIn).join(' ')
   if (!('element' in found) || !/menu.?item/i.test(found.element.role ?? '')) return drawn
   const { description } = found.element
   return description === null || normal(drawn).includes(normal(description)) ? drawn : `${drawn} ${description}`
@@ -323,6 +324,7 @@ const joined = (lines: ReadonlyArray<Line>): Line => {
       height: Math.max(...boxes.map((box) => box.y + box.height)) - y,
     },
     visible: lines.some((line) => line.visible),
+    ...(lines[0]?.at === undefined ? {} : { at: lines[0].at }),
   }
 }
 
@@ -331,8 +333,7 @@ const candidatesOf = (tree: Tree, step: Extract<Step, { by: 'role' | 'text' | 'l
   if (step.by === 'role') return byRole(tree, step.role, step.options).map((element) => ({ element }))
   if (step.by === 'text') {
     // A line drawn cut short is found by all it says, as the page's text is whole however it is drawn.
-    const says = (line: Line) =>
-      [line.text, line.whole ?? line.text, saidOf(tree, line)].some((said) => matches(said, step.text, step.options.exact))
+    const says = (line: Line) => [line.text, saidIn(line), saidOf(tree, line)].some((said) => matches(said, step.text, step.options.exact))
     // A sentence set over several lines is found whole, where no line of it is what is looked for.
     return paragraphsOf(tree.texts)
       .flatMap((lines) => {

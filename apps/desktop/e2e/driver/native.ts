@@ -374,9 +374,26 @@ export const launchNative = async (home: string, env: Record<string, string>, op
       const { found } = await one(steps, true)
       return 'element' in found && found.element.focused === undefined && /input/.test(found.element.role ?? '')
     }
+    /** A field outside the dialog open over the window. */
+    const behind = async () => {
+      const { found, tree: now } = await one(steps, true)
+      const box = boundsOf(found)
+      const outside = (dialog: Box) =>
+        box.x + box.width <= dialog.x ||
+        box.x >= dialog.x + dialog.width ||
+        box.y + box.height <= dialog.y ||
+        box.y >= dialog.y + dialog.height
+      return (
+        'element' in found &&
+        /input/.test(found.element.role ?? '') &&
+        now.elements.some((each) => each.role === 'dialog' && each.visible && outside(each.bounds))
+      )
+    }
     // As the keyboard gives it: a click would press it, and put a field's caret where it landed.
     const focus = async () => {
       if (await unsaid()) return click()
+      // Behind a dialog that keeps Tab to itself, as a picker left open: pressed, which shuts the dialog, as a person would.
+      if (await behind()) await click()
       // A menu's items are one Tab stop: the arrows move among them, and Tab would leave the menu.
       const { found } = await one(steps, true)
       const key = 'element' in found && /menu.?item/i.test(found.element.role ?? '') ? 'down' : 'tab'
@@ -436,6 +453,11 @@ export const launchNative = async (home: string, env: Record<string, string>, op
       toBeEnabled: is(
         'false',
         state((element) => element.disabled),
+        not,
+      ),
+      toBeEditable: is(
+        'false',
+        state((element) => element.disabled === true || element.readOnly === true),
         not,
       ),
       toBeFocused: is(

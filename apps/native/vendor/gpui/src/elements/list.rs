@@ -210,6 +210,8 @@ pub enum ListHorizontalSizingBehavior {
 struct LayoutItemsResponse {
     max_item_width: Pixels,
     scroll_top: ListOffset,
+    /// How tall what is laid out above the item at the scroll top is, where the page is read whole.
+    leading: Pixels,
     item_layouts: VecDeque<ItemLayout>,
 }
 
@@ -1066,6 +1068,10 @@ impl StateInner {
             AvailableSpace::MinContent,
         );
 
+        // Read by assistive technology, or by a test, the overdraw is drawn, clipped, and not only
+        // measured: a browser has what it scrolled past on the page still, and reads it.
+        let whole = window.is_read_whole();
+
         let mut cursor = old_items.cursor::<Count>(());
 
         // Render items after the scroll top, including those in the trailing overdraw
@@ -1077,7 +1083,8 @@ impl StateInner {
             }
 
             let item_index = scroll_top.item_ix + ix;
-            let (size, ready) = if visible_height >= available_height
+            let (size, ready) = if !whole
+                && visible_height >= available_height
                 && let Some(size) = item.size()
             {
                 (size, self.is_item_ready(item_index, cx))
@@ -1097,7 +1104,7 @@ impl StateInner {
                     anchor.position = scroll_top;
                 }
 
-                if visible_height < available_height {
+                if whole || visible_height < available_height {
                     item_layouts.push_back(ItemLayout {
                         index: item_index,
                         element,
@@ -1185,16 +1192,29 @@ impl StateInner {
         }
 
         // Measure items in the leading overdraw
+        let mut leading = px(0.);
         if !provisional {
             let mut leading_overdraw = scroll_top.offset_in_item;
             while leading_overdraw < self.overdraw {
                 cursor.prev();
                 if let Some(item) = cursor.item() {
-                    let size = if let ListItem::Measured { size, .. } = item {
-                        *size
-                    } else {
-                        let mut element = render_item(cursor.start().0, window, cx);
-                        element.layout_as_root(available_item_space, window, cx)
+                    let size = match item {
+                        ListItem::Measured { size, .. } if !whole => *size,
+                        _ => {
+                            let index = cursor.start().0;
+                            let mut element = render_item(index, window, cx);
+                            let size = element.layout_as_root(available_item_space, window, cx);
+                            if whole {
+                                leading += size.height;
+                                rendered_focused_item |= item.contains_focused(window, cx);
+                                item_layouts.push_front(ItemLayout {
+                                    index,
+                                    element,
+                                    size,
+                                });
+                            }
+                            size
+                        }
                     };
 
                     leading_overdraw += size.height;
@@ -1251,6 +1271,7 @@ impl StateInner {
         LayoutItemsResponse {
             max_item_width,
             scroll_top,
+            leading,
             item_layouts,
         }
     }
@@ -1288,7 +1309,8 @@ impl StateInner {
             // Only paint the visible items, if there is actually any space for them (taking padding into account)
             if bounds.size.height > padding.top + padding.bottom {
                 let mut item_origin = bounds.origin + Point::new(padding.left, padding.top);
-                item_origin.y -= layout_response.scroll_top.offset_in_item;
+                item_origin.y -=
+                    layout_response.scroll_top.offset_in_item + layout_response.leading;
                 for item in &mut layout_response.item_layouts {
                     window.with_content_mask(Some(ContentMask { bounds }), |window| {
                         item.element.prepaint_at(item_origin, window, cx);
@@ -1722,6 +1744,58 @@ mod test {
         Pixels, Render, Styled, TestAppContext, VisualTestContext, Window, canvas, div, list,
         point, px, size,
     };
+
+    /// The rows of the overdraw are only measured, unless the page is read whole: then they are
+    /// drawn where they stand, above the view and below it, and the rows in view stay where they
+    /// were.
+    #[gpui::test]
+    fn test_overdraw_is_drawn_where_the_page_is_read_whole(cx: &mut TestAppContext) {
+        let cx = cx.add_empty_window();
+        let state = ListState::new(20, crate::ListAlignment::Top, px(100.));
+        state.scroll_to(gpui::ListOffset {
+            item_ix: 10,
+            offset_in_item: px(20.),
+        });
+
+        struct Rows(ListState, Rc<RefCell<Vec<(usize, f32)>>>);
+        impl Render for Rows {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let drawn = self.1.clone();
+                list(self.0.clone(), move |ix, _, _| {
+                    let drawn = drawn.clone();
+                    canvas(
+                        |_, _, _| {},
+                        move |bounds, _, _, _| {
+                            drawn.borrow_mut().push((ix, f32::from(bounds.top())));
+                        },
+                    )
+                    .h(px(50.))
+                    .w_full()
+                    .into_any_element()
+                })
+                .w_full()
+                .h_full()
+            }
+        }
+
+        let drawn = Rc::new(RefCell::new(Vec::new()));
+        let mut draw = |whole: bool| {
+            drawn.borrow_mut().clear();
+            cx.update(|window, _| window.keep_painted_text(whole));
+            cx.draw(point(px(0.), px(0.)), size(px(100.), px(100.)), |_, cx| {
+                let view = Rows(state.clone(), drawn.clone());
+                cx.new(|_| view).into_any_element()
+            });
+            drawn.borrow().clone()
+        };
+        let in_view = vec![(10, -20.), (11, 30.), (12, 80.)];
+        assert_eq!(draw(false), in_view);
+        let whole = draw(true);
+        assert_eq!(whole[..2], [(8, -120.), (9, -70.)]);
+        assert_eq!(whole[2..5], in_view);
+        assert_eq!(whole[5..], [(13, 130.), (14, 180.)]);
+        assert_eq!(draw(false), in_view);
+    }
 
     #[gpui::test]
     fn test_autoscroll_above_item_top_renders_items_above(cx: &mut TestAppContext) {

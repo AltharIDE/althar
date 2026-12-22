@@ -77,9 +77,21 @@ test('a task asks once to use the computer, transfers a note between two apps an
     await computer.screenshot({ path: 'test-results/computer-use-approval.png' })
     await computer.getByRole('button', { name: 'Allow for this turn' }).click()
 
-    await expect(shown(page, /Writer and Reader both show Reviewed report|Opened the handoff in Reader/)).toBeVisible()
-    await expect(shown(page, /Kept the screenshot in the task conversation/)).toBeVisible()
     await expect(computer.getByText('Computer use stopped.')).toBeVisible()
+    // What it did, over the picture it kept, which is tall: up to it, as the person reads back.
+    const readBack = async (words: RegExp) => {
+      await page.getByRole('region', { name: 'Thread' }).hover()
+      await expect
+        .poll(async () => {
+          if ((await shown(page, words).count()) > 0) return true
+          await page.mouse.wheel(0, -200)
+          return false
+        })
+        .toBe(true)
+      await expect(shown(page, words)).toBeVisible()
+    }
+    await readBack(/Kept the screenshot in the task conversation/)
+    await readBack(/Writer and Reader both show Reviewed report|Opened the handoff in Reader/)
     if (native === 'portable') {
       expect(readFileSync(file, 'utf8')).toBe('Reviewed report')
       const reader = fixtures[1]
