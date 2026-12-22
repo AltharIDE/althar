@@ -186,6 +186,52 @@ impl Sendings {
         self.reading.contains(&self.message_move(item))
     }
 
+    /// The thread's items as the store has them `now`, after they `was`: where its message took the place of the
+    /// window's copy (a press's, by its command's id), the copy's identity goes with it, and so does the guess that the
+    /// agent reads it: what showed as said waits, by the store, only until a session claims it.
+    pub fn followed(&mut self, was: &[ThreadItem], now: &[ThreadItem]) {
+        let had: HashSet<&str> = was.iter().map(id_of).collect();
+        let has: HashSet<&str> = now.iter().map(id_of).collect();
+        let mut gone: Vec<&ThreadItem> = (was.iter())
+            .filter(|item| !has.contains(id_of(item)))
+            .collect();
+        for item in now {
+            let Some(message) = user_message(item) else {
+                continue;
+            };
+            if !had.contains(id_of(item)) {
+                let copy = gone.iter().position(|copy| {
+                    user_message(copy).is_some_and(|said| {
+                        said.content.text.trim() == message.content.text.trim()
+                            && message.sequence.get() > said.sequence.get() - 1.0
+                    })
+                });
+                if let Some(copy) = copy.map(|at| gone.remove(at)) {
+                    let moves = self.message_move(copy);
+                    if waits_unclaimed(item) && !waits_unclaimed(copy) {
+                        self.reading.insert(moves.clone());
+                    }
+                    self.moves.insert(id_of(item).to_owned(), moves);
+                }
+            }
+            if !self.reading.is_empty() && !waits_unclaimed(item) {
+                self.reading.remove(&self.message_move(item));
+            }
+        }
+    }
+
+    /// Whether any message is taken for being read, by the window alone.
+    pub fn reads(&self) -> bool {
+        !self.reading.is_empty()
+    }
+
+    /// Lets go of the guess for the messages that move by `moves`: they wait in the queue, as the store has them.
+    pub fn release(&mut self, moves: &[String]) {
+        for each in moves {
+            self.reading.remove(each);
+        }
+    }
+
     /// Release the guess and update the held items, so the window redraws even when the runtime head is unchanged.
     pub fn released_readings(&mut self, items: &[ThreadItem], moves: &[String]) -> Vec<ThreadItem> {
         for each in moves {

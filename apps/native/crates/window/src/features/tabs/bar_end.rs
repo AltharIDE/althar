@@ -211,8 +211,8 @@ impl BarEnd {
         (self.workers.data()).is_some_and(|workers| !workers.workers.is_empty())
     }
 
-    /// Its parts, in the bar's order; `projects`, whether the workspace has any: how its computer stands is read and said
-    /// only once it has.
+    /// Its parts, in the bar's order; `projects`, whether the workspace has any, or one being made in its tab: how its
+    /// computer stands is read and said only once it has.
     pub fn parts(&self, projects: bool) -> Vec<AnyElement> {
         let now = Timestamp::now();
         // Read only while the panel shows them.

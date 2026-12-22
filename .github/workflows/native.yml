@@ -52,7 +52,6 @@ jobs:
           binary: 'false'
       - run: bun run check
         working-directory: apps/native
-        working-directory: apps/native
       - run: bun run tokens:check
         working-directory: apps/native
       - run: bun run css:check
