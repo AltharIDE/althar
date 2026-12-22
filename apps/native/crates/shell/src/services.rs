@@ -259,10 +259,17 @@ impl Services {
         let updates = {
             let changed = options.update_changed.clone();
             let launch = launch.clone();
+            let log = log.clone();
+            let ready = AtomicBool::new(false);
             Updates::start(
                 options.packaged,
                 &options.version,
                 move |glance| {
+                    if let Some(version) = &glance.ready
+                        && !ready.swap(true, Ordering::Relaxed)
+                    {
+                        log.info("Update ready", &[("version", version.as_str().into())]);
+                    }
                     if let Some(changed) = &changed {
                         changed(glance);
                     }

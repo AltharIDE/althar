@@ -51,6 +51,12 @@ impl Launch {
     /// The command that starts it, with what each platform needs to find CEF.
     pub fn command(&self) -> Command {
         let mut command = Command::new(&self.program);
+        // Chromium hands its sandboxed processes `Path` by that very name: a shell of Unix's kind started Althar with
+        // `PATH`, which they wouldn't get, nor so CEF.
+        #[cfg(windows)]
+        command
+            .env_clear()
+            .envs(std::env::vars_os().filter(|(name, _)| !name.eq_ignore_ascii_case("path")));
         command
             .env("ALTHAR_CEF_DIR", &self.cef)
             .env("ALTHAR_WEB_CACHE", &self.cache)
@@ -63,7 +69,7 @@ impl Launch {
         let search = if cfg!(target_os = "linux") {
             Some("LD_LIBRARY_PATH")
         } else if cfg!(windows) {
-            Some("PATH")
+            Some("Path")
         } else {
             None
         };
@@ -78,6 +84,50 @@ impl Launch {
         }
         command
     }
+}
+
+/// Lets Windows' app containers read and run the helper and CEF: Chromium's sandbox puts the process that does a page's
+/// requests in one, which can open only what says so. `Program Files` says it for all in it; a person's own folders,
+/// where Althar installs and CEF is unpacked, say it of nothing. Only the program's files are said to be read, never what
+/// else is beside them. Where it can't be said (a folder of an administrator's), Windows' own rules stand.
+#[cfg(windows)]
+fn let_containers_read(launch: &Launch) {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    /// All app containers, and those with less than most: by their identifiers, since their names are translated.
+    const CONTAINERS: [&str; 2] = ["*S-1-15-2-1", "*S-1-15-2-2"];
+
+    let system = std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
+    let icacls = PathBuf::from(system).join("System32").join("icacls.exe");
+    let grant = |path: &std::path::Path, access: &str| {
+        // A path with forward slashes would be read as options.
+        let path = path.to_string_lossy().replace('/', "\\");
+        let mut command = Command::new(&icacls);
+        command.arg(&path).arg("/grant");
+        for who in CONTAINERS {
+            command.arg(format!("{who}:{access}"));
+        }
+        let done = (command.args(["/C", "/Q"]))
+            .creation_flags(CREATE_NO_WINDOW)
+            .stdin(Stdio::null())
+            .output();
+        match done {
+            Ok(done) if done.status.success() => {}
+            Ok(done) => eprintln!(
+                "althar-web: {path} isn't readable from a sandbox: {}",
+                String::from_utf8_lossy(&done.stderr).trim()
+            ),
+            Err(why) => eprintln!("althar-web: {path} isn't readable from a sandbox: {why}"),
+        }
+    };
+    let library = launch.program.with_extension("dll");
+    let elf = launch.program.with_file_name("chrome_elf.dll");
+    for file in [&launch.program, &library, &elf] {
+        if file.exists() {
+            grant(file, "(RX)");
+        }
+    }
+    grant(&launch.cef, "(OI)(CI)(RX)");
 }
 
 /// The helper's program, as cargo builds it.
@@ -119,6 +169,8 @@ impl Process {
         heard: impl Fn(FromHelper) + Send + 'static,
         ended: impl FnOnce() + Send + 'static,
     ) -> io::Result<Self> {
+        #[cfg(windows)]
+        let_containers_read(launch);
         let mut child = launch.command().spawn()?;
         let stdin = child.stdin.take();
         let stdout = child
