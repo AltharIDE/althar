@@ -243,10 +243,17 @@ mod tests {
 
     #[test]
     fn reads_the_folder_the_person_chose_unless_the_environment_names_one() {
-        let kept = Some(r#"{"taskFolders":"/elsewhere"}"#);
+        // Whole, as the system has a path: Windows' begins with its drive.
+        let elsewhere = if cfg!(windows) {
+            "D:/elsewhere"
+        } else {
+            "/elsewhere"
+        };
+        let kept = format!(r#"{{"taskFolders":"{elsewhere}"}}"#);
+        let kept = Some(kept.as_str());
         assert_eq!(
             places(&[], &[], kept).chosen_worktrees,
-            Some(PathBuf::from("/elsewhere"))
+            Some(PathBuf::from(elsewhere))
         );
         assert_eq!(
             places(&[("ALTHAR_WORKTREES", "/w")], &[], kept).chosen_worktrees,

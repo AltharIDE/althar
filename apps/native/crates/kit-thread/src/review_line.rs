@@ -27,6 +27,8 @@ use gpui_kit::{
 };
 use serde::Deserialize;
 
+use crate::part::IntoEl;
+
 static STYLES: Module = Module::new("thread/ReviewLine/ReviewLine.module.css");
 
 /// The chevron's size, as the line gives its `Icon`.
@@ -143,6 +145,13 @@ impl ReviewLine {
 
 impl RenderOnce for ReviewLine {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        self.into_el(window, cx)
+    }
+}
+
+/// A line of the thread: an element of its tree, so the space round it is read from what stands beside it.
+impl IntoEl for ReviewLine {
+    fn into_el(self, window: &mut Window, cx: &mut App) -> El {
         let ReviewLine {
             id,
             props,

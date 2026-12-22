@@ -18,7 +18,7 @@ import { join, resolve } from 'node:path'
 
 import type { ElementHandle, Page } from 'playwright'
 
-/** One step of a script: an object with one of `find`, `do`, `assert`, `called`, `waitFor`, `step`, `if`, `fail`. */
+/** One step of a script: an object with one of `find`, `do`, `assert`, `let`, `expect`, `loop`, `called`, `waitFor`, `step`, `if`, `fail`. */
 export type Step = { readonly [key: string]: unknown }
 
 /** How a script's actions are made: as a person would (`real`) or as the play did (`testing-library`). */
@@ -87,8 +87,15 @@ interface Target {
   readonly focused?: true
   readonly root?: true
   readonly body?: true
+  /** What an expression of the play's comes to (the README's "Expressions"). */
+  readonly js?: Expr
+  /** One already worked out, in a target an expression holds. */
+  readonly found?: Found
   readonly [key: string]: unknown
 }
+type Found = Element | Element[] | null
+/** An expression of the play's, as `bun run plays` writes one. */
+type Expr = { readonly [key: string]: unknown }
 
 /*
  * Installed in the page once the story has drawn: finding by Testing Library's queries (storybook/test's, kept on the
@@ -96,7 +103,6 @@ interface Target {
  * done in the page itself (a DOM event fired, a scroll, a caret). Self-contained, as page.evaluate needs it.
  */
 const install = (story: string) => {
-  type Found = Element | Element[] | null
   type Query = (container: Element, matcher: unknown, options?: object) => Found
   const page = window as unknown as Record<string, unknown> & { __plays?: unknown }
   const t = page.__STORYBOOK_MODULE_TEST__ as Record<string, unknown> & {
@@ -135,6 +141,7 @@ const install = (story: string) => {
     }
     if (target.exact === false) options.exact = false
     if (key === 'text' && typeof target.matching === 'string') options.selector = target.matching
+    if (key === 'text' && typeof target.ignore === 'string') options.ignore = target.ignore
     return [by, matcherOf(target[key]), options]
   }
   const query = (name: string) => t[name] as Query
@@ -169,6 +176,15 @@ const install = (story: string) => {
       if (target.index === undefined) return kept
       if (!Array.isArray(kept)) throw new Error(`${target.ref} isn't a list`)
       return atIndex(kept, Number(target.index)) ?? (optional ? null : fail(`${target.ref} has no item ${target.index}`))
+    }
+    if (target.found !== undefined) return target.found
+    if (target.js !== undefined) {
+      const found = work(target.js, TOP)
+      const all =
+        Array.isArray(found) || found instanceof NodeList || found instanceof HTMLCollection ? ([...found] as Element[]) : undefined
+      if (target.all) return all ?? fail("what it comes to isn't a list")
+      if (all) return fail('what it comes to is a list, not one element')
+      return (found as Element | null | undefined) ?? (optional ? null : fail("it isn't there"))
     }
     if (target.focused) return document.activeElement
     if (target.root) return root
@@ -322,45 +338,61 @@ const install = (story: string) => {
    */
   const boxes = new Map<string, DOMRect>()
   const numbers = new Map<string, number>()
+  /** A measure an expression holds: one of what is there now. */
+  const measureNow = (said: unknown): number => {
+    if (typeof said === 'number') return said
+    const m = said as { op?: string; of?: unknown; box?: 'top'; measured?: string; js?: Expr }
+    if (m.js !== undefined) return Number(work(m.js, TOP))
+    if (typeof m.op === 'string') return compute(m.op, (m.of as unknown[]).map(measureNow))
+    if (typeof m.box === 'string')
+      return (m.measured === undefined ? findOne(m.of as Target).getBoundingClientRect() : boxes.get(m.measured))?.[m.box] ?? Number.NaN
+    if (m.measured !== undefined) return numbers.get(m.measured) ?? fail(`no measure was kept as ${m.measured}`)
+    return sizeOf(findOne(m.of as Target) as HTMLElement, said)
+  }
+  const compute = (op: string, of: readonly number[]): number => {
+    const [a = 0, b = 0] = of
+    switch (op) {
+      case '+':
+        return a + b
+      case '-':
+        return a - b
+      case '*':
+        return a * b
+      case '/':
+        return a / b
+      case 'abs':
+      case 'round':
+      case 'floor':
+      case 'ceil':
+        return Math[op](a)
+      case 'min':
+        return Math.min(...of)
+      case 'max':
+        return Math.max(...of)
+      default:
+        return fail(`there is no measure ${op}`)
+    }
+  }
+  const sizeOf = (element: HTMLElement, said: unknown): number => {
+    const m = said as { scroll?: string; client?: string; offset?: string }
+    const [kind, side] =
+      (['scroll', 'client', 'offset'] as const).flatMap((one) => (m[one] ? [[one, m[one]] as const] : []))[0] ??
+      fail(`a measure it can't take: ${JSON.stringify(said)}`)
+    return element[`${kind}${side[0]!.toUpperCase()}${side.slice(1)}` as 'scrollWidth']
+  }
   const measure = async (said: unknown): Promise<number> => {
     if (typeof said === 'number') return said
+    const worked = (said as { js?: Expr }).js
+    if (worked !== undefined) return Number(work(worked, TOP))
     const m = said as { op?: string; of?: unknown; box?: 'top'; measured?: string; scroll?: string; client?: string; offset?: string }
-    if (typeof m.op === 'string') {
-      const of = await Promise.all((m.of as unknown[]).map(measure))
-      const [a = 0, b = 0] = of
-      switch (m.op) {
-        case '+':
-          return a + b
-        case '-':
-          return a - b
-        case '*':
-          return a * b
-        case '/':
-          return a / b
-        case 'abs':
-        case 'round':
-        case 'floor':
-        case 'ceil':
-          return Math[m.op](a)
-        case 'min':
-          return Math.min(...of)
-        case 'max':
-          return Math.max(...of)
-        default:
-          return fail(`there is no measure ${m.op}`)
-      }
-    }
+    if (typeof m.op === 'string') return compute(m.op, await Promise.all((m.of as unknown[]).map(measure)))
     if (typeof m.box === 'string') {
       const box = m.measured !== undefined ? boxes.get(m.measured) : (await one(m.of as Target)).getBoundingClientRect()
       if (!box) return fail(`no box was kept as ${m.measured}`)
       return box[m.box]
     }
     if (m.measured !== undefined) return numbers.get(m.measured) ?? fail(`no measure was kept as ${m.measured}`)
-    const element = (await one(m.of as Target)) as HTMLElement
-    const [kind, side] =
-      (['scroll', 'client', 'offset'] as const).flatMap((one) => (m[one] ? [[one, m[one]] as const] : []))[0] ??
-      fail(`a measure it can't take: ${JSON.stringify(said)}`)
-    return element[`${kind}${side[0]!.toUpperCase()}${side.slice(1)}` as 'scrollWidth']
+    return sizeOf((await one(m.of as Target)) as HTMLElement, said)
   }
   /** A measure kept as the play's const keeps it: the number, or the whole box, as it is now. */
   const keepMeasure = async (said: unknown, as: string) => {
@@ -388,8 +420,173 @@ const install = (story: string) => {
     }
   }
 
+  /* ---- Expressions (the README's "Expressions"): what the play works out from the page, worked out here ---- */
+
+  /** The names an expression reads: a function's own, those round it, and the play's (`let`, `loop`). */
+  interface Names {
+    readonly own: Map<string, unknown>
+    readonly up?: Names
+  }
+  const TOP: Names = { own: new Map() }
+  const holderOf = (name: string, names: Names): Names => {
+    for (let at: Names | undefined = names; at; at = at.up) if (at.own.has(name)) return at
+    return fail(`nothing is kept as ${name}`)
+  }
+  /** Binds what a pattern names: a name, a list's parts by their places, an object's by their keys. */
+  const name = (pattern: unknown, value: unknown, names: Names) => {
+    if (pattern === null) return
+    if (typeof pattern === 'string') {
+      names.own.set(pattern, value)
+      return
+    }
+    const { list, parts } = pattern as { list?: unknown[]; parts?: [string, unknown][] }
+    if (list) [...(value as Iterable<unknown>)].slice(0, list.length).forEach((one, index) => name(list[index], one, names))
+    for (const [key, inner] of parts ?? []) name(inner, (value as Record<string, unknown>)[key], names)
+  }
+  /** A target an expression holds, with what it works out itself (`within(card)`) given as it is now. */
+  const workedOut = (target: Target, names: Names): Target =>
+    Object.fromEntries(
+      Object.entries(target).map(([key, one]) => {
+        if ((key === 'in' || key === 'of') && typeof one === 'object') {
+          const inner = one as Target
+          return [key, inner.js === undefined ? workedOut(inner, names) : { found: work(inner.js, names) as Found }]
+        }
+        return [key, one]
+      }),
+    )
+  const RETURNED = Symbol('returned')
+  /** Runs a function's statements: what it returns, marked, or nothing. */
+  const does = (steps: readonly Expr[], names: Names): { [RETURNED]: unknown } | undefined => {
+    for (const step of steps) {
+      if ('ret' in step) return { [RETURNED]: work(step.ret as Expr, names) }
+      if ('let' in step) name(step.let, work(step.be as Expr, names), names)
+      else if ('set' in step) holderOf(String(step.set), names).own.set(String(step.set), work(step.be as Expr, names))
+      else if ('throw' in step) fail(`the play fails: ${String(step.throw)}`)
+      else if ('when' in step) {
+        const ended = does((work(step.when as Expr, names) ? step.yes : step.no) as Expr[], { own: new Map(), up: names })
+        if (ended) return ended
+      } else if ('for' in step) {
+        for (const one of work(step.of as Expr, names) as Iterable<unknown>) {
+          const inner = { own: new Map(), up: names }
+          name(step.for, one, inner)
+          const ended = does(step.do as Expr[], inner)
+          if (ended) return ended
+        }
+      } else fail(`a statement it can't run: ${JSON.stringify(step)}`)
+    }
+    return undefined
+  }
+  const work = (e: Expr, names: Names): unknown => {
+    const all = (list: unknown) => (list as Expr[]).map((one) => work(one, names))
+    const [kind] = Object.keys(e)
+    switch (kind) {
+      case 'v':
+        return valueOf(e.v)
+      case 'n':
+        return holderOf(String(e.n), names).own.get(String(e.n))
+      case 'q':
+        return findNow(workedOut(e.q as Target, names), e.maybe === true)
+      case 'one': {
+        const found = work(e.one as Expr, names) as unknown[]
+        return found.length === 1 ? found[0] : fail(`found ${found.length}, not one`)
+      }
+      case 'rect':
+        return boxes.get(String(e.rect))
+      case 'm':
+        return measureNow(e.m)
+      case 'spy':
+        return spyAt(String(e.spy)) ?? fail(`the page can't reach the mock ${String(e.spy)}`)
+      case 'global':
+        return (globalThis as unknown as Record<string, unknown>)[String(e.global)]
+      case 'get': {
+        const [of, key] = e.get as [Expr, unknown]
+        // `a?.b` as `a.b`: what isn't there has nothing, as the play that asks for it expects.
+        const from = work(of, names) as Record<string, unknown> | null | undefined
+        return from?.[typeof key === 'string' ? key : String(work(key as Expr, names))]
+      }
+      case 'do': {
+        const [of, method, args] = e.do as [Expr, string, Expr[]]
+        const from = work(of, names) as Record<string, (...given: unknown[]) => unknown> | null | undefined
+        return from === null || from === undefined ? undefined : from[method]!(...all(args))
+      }
+      case 'call': {
+        const [fn, args] = e.call as [Expr, Expr[]]
+        return (work(fn, names) as (...given: unknown[]) => unknown)(...all(args))
+      }
+      case 'fn':
+        return (...given: unknown[]) => {
+          const inner: Names = { own: new Map(), up: names }
+          ;(e.fn as unknown[]).forEach((pattern, index) => name(pattern, given[index], inner))
+          return 'is' in e ? work(e.is as Expr, inner) : does(e.does as Expr[], inner)?.[RETURNED]
+        }
+      case 'pick': {
+        const [test, yes, no] = e.pick as [Expr, Expr, Expr]
+        return work(work(test, names) ? yes : no, names)
+      }
+      case 'list':
+        return (e.list as Expr[]).flatMap((one) =>
+          'spread' in one ? [...(work(one.spread as Expr, names) as Iterable<unknown>)] : [work(one, names)],
+        )
+      case 'object':
+        return Object.assign(
+          {},
+          ...(e.object as (Expr | [string, Expr])[]).map((one) =>
+            Array.isArray(one) ? { [one[0]]: work(one[1], names) } : work((one as { spread: Expr }).spread, names),
+          ),
+        )
+      case 'op': {
+        const [operator, left, right] = e.op as [string, Expr, Expr]
+        const a = work(left, names) as number
+        if (operator === '!') return !a
+        if (operator === '&&') return a && work(right, names)
+        if (operator === '||') return a || work(right, names)
+        if (operator === '??') return a ?? work(right, names)
+        const b = work(right, names) as number
+        switch (operator) {
+          case '+':
+            return a + b
+          case '-':
+            return a - b
+          case '*':
+            return a * b
+          case '/':
+            return a / b
+          case '%':
+            return a % b
+          case '===':
+          case '==':
+            return a === b || (operator === '==' && (a ?? null) === null && (b ?? null) === null)
+          case '!==':
+          case '!=':
+            return !(a === b || (operator === '!=' && (a ?? null) === null && (b ?? null) === null))
+          case '<':
+            return a < b
+          case '<=':
+            return a <= b
+          case '>':
+            return a > b
+          case '>=':
+            return a >= b
+          default:
+            return fail(`there is no operator ${operator}`)
+        }
+      }
+      default:
+        return fail(`an expression it can't work out: ${JSON.stringify(e).slice(0, 200)}`)
+    }
+  }
+
   /** A check, as storybook/test's expect makes it: null where it holds, else why not. */
   const check = async (step: Step): Promise<string | null> => {
+    if ('expect' in step) {
+      try {
+        const made = t.expect(work(step.expect as Expr, TOP))
+        await (step.not === true ? made.not : made)[String(step.to)]!(...(step.args as Expr[]).map((one) => work(one, TOP)))
+        return null
+      } catch (error) {
+        return error instanceof Error ? error.message : String(error)
+      }
+    }
     const target = step.target as Target
     const not = step.not === true
     try {
@@ -534,12 +731,14 @@ const install = (story: string) => {
   }
 
   /** What's done in the page itself, either way: a DOM event, a scroll, the caret, frames, a mock's calls forgotten. */
+  const pointing = (t.uninstrumentedUserEvent.setup as unknown as () => typeof t.uninstrumentedUserEvent)()
   const inPage = async (step: Step) => {
     const target = step.target as Target | undefined
     switch (step.do) {
       case 'fire': {
         const element = await one(target!)
-        const init = valueOf(step.init ?? {}) as Record<string, unknown>
+        const said = (step.init ?? {}) as { js?: Expr }
+        const init = (said.js === undefined ? valueOf(said) : work(said.js, TOP)) as Record<string, unknown>
         const carried = ['dataTransfer', 'clipboardData'].filter((key) => typeof init[key] === 'object' && init[key] !== null)
         if (carried.length === 0) {
           t.fireEvent[String(step.event)]!(element, init)
@@ -565,8 +764,8 @@ const install = (story: string) => {
       case 'scroll': {
         const element = (await one(target!)) as HTMLElement
         if (step.into) element.scrollIntoView()
-        if (typeof step.top === 'number') element.scrollTop = step.top
-        if (typeof step.left === 'number') element.scrollLeft = step.left
+        if (step.top !== undefined) element.scrollTop = await measure(step.top)
+        if (step.left !== undefined) element.scrollLeft = await measure(step.left)
         return
       }
       case 'caret': {
@@ -591,6 +790,22 @@ const install = (story: string) => {
         mock?.mockClear?.()
         return
       }
+      case 'selectWords': {
+        const range = document.createRange()
+        range.selectNodeContents(await one(target!))
+        document.getSelection()?.removeAllRanges()
+        document.getSelection()?.addRange(range)
+        return
+      }
+      // user-event's own pointer, whose button stays down from one step to the next.
+      case 'pointer':
+        return pointing.pointer!(
+          (step.actions as { keys?: string; target?: Target; coords?: Expr }[]).map((action) => ({
+            ...(action.keys === undefined ? {} : { keys: action.keys }),
+            ...(action.target === undefined ? {} : { target: findOne(action.target) }),
+            ...(action.coords === undefined ? {} : { coords: work(action.coords, TOP) }),
+          })),
+        )
       case 'caretEnd': {
         const element = (await one(target!)) as HTMLElement
         if (element instanceof HTMLTextAreaElement || (element instanceof HTMLInputElement && element.selectionStart !== null))
@@ -672,7 +887,7 @@ const install = (story: string) => {
    * steps but what user-event waits itself, and every wait on the page's own clock, so that on the motion capture's
    * clock the script steps as the play did. Tallies as runScript's.
    */
-  const IN_PAGE = ['fire', 'scroll', 'caret', 'frames', 'clearCalls', 'wait']
+  const IN_PAGE = ['pointer', 'selectWords', 'fire', 'scroll', 'caret', 'frames', 'clearCalls', 'wait']
   const POINTER_EVENTS = [
     'pointerover',
     'pointerenter',
@@ -706,7 +921,13 @@ const install = (story: string) => {
         const found = await find(step.find as Target, step.optional === true)
         if (typeof step.as === 'string') refs.set(step.as, found)
       } else if ('do' in step) await (IN_PAGE.includes(String(step.do)) ? inPage(step) : asPlayed(step))
-      else if ('assert' in step) {
+      else if ('let' in step) TOP.own.set(String(step.let), work(step.js as Expr, TOP))
+      else if ('loop' in step) {
+        for (const one of work(step.of as Expr, TOP) as Iterable<unknown>) {
+          TOP.own.set(String(step.loop), one)
+          for (const inner of step.steps as Step[]) await run(inner, patient)
+        }
+      } else if ('assert' in step || 'expect' in step) {
         const why = patient ? await holds(() => check(step)) : await check(step)
         if (why) fail(`${JSON.stringify(step)}: ${why}`)
       } else if ('called' in step) {
@@ -777,6 +998,15 @@ const install = (story: string) => {
       refs.set(as, (refs.get(from) as Element[])[index] ?? null)
     },
     keepMeasure,
+    keepValue: (step: Step) => {
+      TOP.own.set(String(step.let), work(step.js as Expr, TOP))
+    },
+    /** A `loop` step's list, kept whole: how many it holds. */
+    keepAll: (step: Step) => {
+      const all = [...(work(step.of as Expr, TOP) as Iterable<unknown>)]
+      TOP.own.set(`${String(step.loop)}[]`, all)
+      return all.length
+    },
     one,
     check,
     called,
@@ -791,6 +1021,8 @@ interface Plays {
   count: (as: string) => number
   keepAt: (from: string, index: number, as: string) => void
   keepMeasure: (said: unknown, as: string) => Promise<void>
+  keepValue: (step: Step) => void
+  keepAll: (step: Step) => number
   one: (target: Target) => Promise<Element>
   check: (step: Step) => Promise<string | null>
   called: (step: Step) => string | null | undefined
@@ -998,7 +1230,23 @@ export const runScript = async (page: Page, story: string, steps: readonly Step[
       await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => setTimeout(done, 0))))
       return
     }
-    if ('assert' in step) {
+    if ('let' in step) {
+      await page.evaluate((one) => window.__plays.keepValue(one), step)
+      return
+    }
+    if ('loop' in step) {
+      const as = String(step.loop)
+      const count = await page.evaluate((one) => window.__plays.keepAll(one), step)
+      for (let index = 0; index < count; index += 1) {
+        await page.evaluate(([name, at]) => window.__plays.keepValue({ let: name, js: { get: [{ n: `${name}[]` }, String(at)] } }), [
+          as,
+          index,
+        ] as const)
+        for (const inner of step.steps as Step[]) await run(inner)
+      }
+      return
+    }
+    if ('assert' in step || 'expect' in step) {
       const ask = () => page.evaluate((one) => window.__plays.check(one), step)
       const why = patient ? await holds(ask) : await ask()
       if (why) throw new Error(`${JSON.stringify(step)}: ${why}`)

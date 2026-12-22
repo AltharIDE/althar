@@ -6,27 +6,14 @@
 //! `Kept` (Saving), which takes 200 ms to save what the form gives it, and `Poster` (PostedFromTheCard,
 //! DiscardedFromTheCard), which posts it in 200 ms or throws it away. What each holds is kept here from frame to
 //! frame, as their `useState`s and timeouts have it.
-//!
-//! InTheConversation draws the lead's words in a `Turn` (`thread/Turn`), which isn't in this tree yet: `turn` here
-//! stands in for it, with Turn's element tree on Turn's own module, for what the story uses of it (a voice, when, and
-//! what it said), until thread-flow's `Turn` lands.
 
 use std::time::Duration;
 
-use althar_kit::{
-    css::{Module, el},
-    foundations::vocabulary::ReviewDraftState,
-};
+use althar_kit::foundations::vocabulary::ReviewDraftState;
 use althar_kit_thread::review_draft::{ReviewDraft, ReviewDraftEdit, ReviewDraftProps};
-use gpui_kit::{
-    AnyElement, App, Entity, InteractiveElement as _, IntoElement, Role, SharedString,
-    StatefulInteractiveElement as _, Window, div,
-};
+use gpui_kit::{AnyElement, App, Entity, IntoElement, SharedString, Window};
 
 use crate::tree::{Props, Registry};
-
-/// Turn's module, which the stand-in is drawn on.
-static TURN: Module = Module::new("thread/Turn/Turn.module.css");
 
 pub fn register(registry: &mut Registry) {
     registry.component(
@@ -34,7 +21,6 @@ pub fn register(registry: &mut Registry) {
         "ReviewDraft",
         review_draft,
     );
-    registry.component("src/thread/Turn/Turn.tsx", "Turn", turn);
 }
 
 /// How long `Kept`'s save and `Poster`'s post take.
@@ -160,29 +146,4 @@ fn review_draft(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement 
         draft = draft.on_reach(move |_, _| on.call(()));
     }
     draft.into_any_element()
-}
-
-/// `thread/Turn` until thread-flow's `Turn` lands: a voice's turn, with its name line and what it said.
-fn turn(props: &Props, _: &mut Window, _: &mut App) -> AnyElement {
-    let voice = props.text("voice");
-    let mut head = el(&TURN, "head")
-        .tag("header")
-        .child(el(&TURN, "who").tag("span").text(voice.clone()));
-    if let Some(at) = props.str("at") {
-        head = head.child(el(&TURN, "at").tag("span").text(at.to_owned()));
-    }
-    let mut turn = el(&TURN, "turn")
-        .tag("article")
-        .attr("data-arrivals", "")
-        .attr("data-turn", "")
-        .on(div().id(props.id()).role(Role::Article).aria_label(voice))
-        .observed()
-        .child(head);
-    for node in props.nodes("children") {
-        turn = match node.text() {
-            Some(text) => turn.text(text),
-            None => turn.element(node),
-        };
-    }
-    turn.into_any_element()
 }

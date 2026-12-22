@@ -823,14 +823,13 @@ impl Card<'_> {
 fn framed(id: &ElementId, phase: Option<Phase>, card: AskCard) -> AnyElement {
     let mut frame = el(&STYLES, "card")
         .id(named(id, "frame"))
-        .style("border-radius", "var(--r-lg)");
+        .on(div().id(named(id, "frame")))
+        .style("border-radius", "var(--r-lg)")
+        .finish(|frame| frame.part("card").into_any_element());
     if let Some(phase) = phase {
         frame = frame.class(&STYLES, phase.class());
     }
-    // named inside the frame, so what the frame's keyframes do to it (its beat, its way out) is what is sampled
-    frame
-        .element(card.into_any_element().part("card"))
-        .into_any_element()
+    frame.element(card).into_any_element()
 }
 
 fn scope_value(scope: PermissionScope) -> &'static str {

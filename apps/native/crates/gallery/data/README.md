@@ -237,7 +237,7 @@ says how, with Testing Library's meaning:
 | Key | Query | With |
 | --- | --- | --- |
 | `role` | `getByRole` | `name`, `description` (Text); `level`, `selected`, `checked`, `pressed`, `expanded`, `current`, `busy`, `hidden` |
-| `text` | `getByText` | `matching`, its `selector`: only an element matching it |
+| `text` | `getByText` | `matching`, its `selector`: only an element matching it; `ignore`: none matching it |
 | `label`, `placeholder`, `title`, `displayValue`, `altText`, `testId` | `getByLabelText`, `getByPlaceholderText`, … `getByTestId` | |
 | `ref` | one found before, by a `find` step's `as` | `index` where what was kept is a list |
 | `focused: true` | whatever has focus (`document.activeElement`) | |
@@ -245,6 +245,7 @@ says how, with Testing Library's meaning:
 | `body: true` | the document's body | |
 | `closest` | the nearest element holding `of` (a target), or `of` itself, with this role, its own or its tag's (`li` is `listitem`); or, `{ "selector": "[data-status]" }`, matching that CSS selector (`closest()`) | |
 | `selector` | the elements a CSS selector matches (`querySelector`, and with `all`, `querySelectorAll`) | |
+| `js` | the element (or, with `all`, the list) an [expression](#expressions) comes to | |
 | `walk` | a step through the document from `of`: `parent`, `previous`, `next` (`parentElement`, `previousElementSibling`, `nextElementSibling`) or, with `all`, `children` | |
 
 A Text is a string, matched as Testing Library matches one (the whole text,
@@ -281,6 +282,9 @@ those elements by the tags that have the role.
 | `{ "waitFor": [steps], "timeout"?: ms }` | Testing Library's `waitFor`: the steps again every 50 ms until they all hold, for up to 1000 ms or `timeout`. |
 | `{ "step": "label", "steps": [steps] }` | Storybook's `step()`: its steps, under a label. |
 | `{ "if": check, "steps": [steps], "else"?: [steps] }` | The play branched on what the page shows: `if` is an `assert` step (`present`, `absent`, a `measure`), and the steps that follow are those its answer chose. A test of several (`a == null \|\| box.width === 0`) is one `if` inside another, in the order the play asks them; where the play returns on it, `else` is the rest of the play. |
+| `{ "let": "before", "js": Expression }` | What an [expression](#expressions) comes to now, kept as the play's `const` keeps it, for later expressions to read (`{ "n": "before" }`). |
+| `{ "expect": Expression, "to": "toEqual", "args": [Expressions], "not"?: true }` | expect's matcher of any value, on what expressions come to. An `if` may ask one. |
+| `{ "loop": "row", "of": Expression, "steps": [steps] }` | A loop over a list the page works out: the steps for each of what it holds, kept under the name in turn. |
 | `{ "each": Target, "as": "card", "steps": [steps] }` | A loop over what a query finds: the steps for each element in turn, kept as `as`. |
 | `{ "measure": Measure, "as": "width" }` | A number kept, as the play's `const` keeps it (below); `{ "measure": { "rect": Target }, "as": "from" }` keeps a whole box. |
 | `{ "known": "<expect(…)>", "holds": true }` | A check the play makes of values it has without the page (a fixture's length); `holds` says whether it does. |
@@ -307,9 +311,14 @@ from the clock, an arg) is written as the value.
 | `focus`, `blur` | `target` | The element's `focus()`, `blur()`. |
 | `fire` | `event`, `target`, `init` | `fireEvent[event](target, init)`: a DOM event, as the play fired it. |
 | `scroll` | `target`; `top`, `left`, `into` | The element's `scrollTop`, `scrollLeft` set, or `scrollIntoView()`. |
+| `pointer` | `actions` | `user.pointer([…])`: each presses (`"keys": "[MouseLeft>]"`) or lets go (`[/MouseLeft]`) at a place in the window (`coords`, an expression) or on a `target`, or just moves there. The button stays down from one step to the next. |
+| `selectWords` | `target` | The words of an element selected (`range.selectNodeContents()`, `selection.addRange()`), as dragging over them selects them. |
 | `caret` | `target`, `start`, `end` | `setSelectionRange`; `"end"` is the end of its value. |
 | `wait` | `ms` and `clock: "real"`, or `frames` | The play waited that long on the real clock (`setTimeout`), or that many animation frames. No play uses fake timers. |
 | `clearCalls` | `spy`; `local`, `prop` | A mock's calls forgotten (`mockClear()`), by its arg, or as a `called` step says a mock that isn't one. |
+
+A `scroll`'s `top` and `left` are measures. A `fire`'s `init` may be an expression, `{ "js": Expression }`, where the
+event says where on the page it is.
 
 `text` and `keys` are user-event's: characters as typed, `{Enter}` a key
 pressed and let go, `{Shift>}` held until `{/Shift}`, `{{` a brace. A key held
@@ -346,7 +355,35 @@ A **measure** is a number: itself; an element's box now,
 worked out, `{ "op": "-", "of": [measure, measure] }` (`+ - * /`, and `abs`,
 `min`, `max`, `round`, `floor`, `ceil`). `is` is `==`, `>`, `>=`, `<`, `<=`, or
 `≈`, expect's `toBeCloseTo`: closer than half of 10 to the minus `digits`
-(2 when left out).
+(2 when left out). `{ "js": Expression }` is the number an expression comes to.
+
+#### Expressions
+
+What a play works out from the page with JavaScript of its own (`rows(canvas).map((one) => one.dataset.row)`) is said as
+that expression, with what the play knows without the page written in as values and its helpers written in as functions,
+and each runner works it out on the page as it is then. It only reads: one that would do something to the page, or wait,
+isn't said so. It is an object with one of:
+
+| Key | Comes to |
+| --- | --- |
+| `v` | the value, as data has it (`$regexp`, `$undefined`, expect's matchers among them) |
+| `n` | what a name stands for: a function's parameter, or what a `let` or a `loop` kept |
+| `q` | what a target finds: an element, or its list with `all`; with `maybe`, `null` where nothing is there. A target in it may hold an expression (`"in": { "js": … }`) |
+| `one` | the one element of a list, or a failure where it holds none or several |
+| `get` | `[of, key]`: `of.key`, of nothing where `of` is nothing |
+| `do` | `[of, method, [args]]`: `of.method(…args)`, the same |
+| `call` | `[function, [args]]` |
+| `global` | something of the browser's: `Array`, `Math`, `Number`, `getComputedStyle` |
+| `fn` | a function of these parameters, that comes to `is` or runs the statements `does` |
+| `op` | `[operator, left, right?]`, JavaScript's |
+| `pick` | `[test, yes, no]` |
+| `list`, `object` | made of these, `{ "spread": … }` among them |
+| `m`, `rect` | a measure's number, a box kept by a `measure` step |
+| `spy` | a mock handler, for `.mock.calls` |
+
+A function's statements are `{ "let", "be" }`, `{ "set", "be" }`, `{ "ret" }`, `{ "when", "yes", "no" }`, `{ "for", "of",
+"do" }` and `{ "throw" }`. The gallery knows the properties and methods of an element, a list and a text that plays read
+([`plays/work.rs`](../src/plays/work.rs)), and says which it doesn't.
 
 A **`called`** step checks a mock handler of the story's args, by the arg it
 is (`question.onAnswer` for one inside another, `needs.1.onOpen` for one of a
