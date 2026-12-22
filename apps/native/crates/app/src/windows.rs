@@ -340,6 +340,7 @@ impl Shell {
                     pictures: (self.pictures).of(saved.map(|one| one.workspace_id.clone())),
                     previews: self.previews.clone(),
                     cx: cx.to_async(),
+                    elsewhere: self.elsewhere.clone(),
                 })
             }
         };
