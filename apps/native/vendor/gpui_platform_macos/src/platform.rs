@@ -16,7 +16,7 @@ use gpui::{
     OsMenu, OwnedMenu, PathPromptOptions, Platform, PlatformDisplay, PlatformKeyboardLayout,
     PlatformKeyboardMapper, PlatformTextSystem, PlatformWindow, PowerMode, Result, SystemMenuType,
     Task, ThermalState, WindowAppearance, WindowKind, WindowParams, WindowingRequest,
-    popup::PopupNotSupportedError,
+    popup::PopupNotSupportedError, SharedString,
 };
 use gpui_platform_apple::{
     keychain,
@@ -89,6 +89,10 @@ unsafe fn build_classes() {
             decl.add_method(
                 sel!(applicationShouldHandleReopen:hasVisibleWindows:),
                 should_handle_reopen as extern "C-unwind" fn(_, Sel, *mut AnyObject, Bool) -> Bool,
+            );
+            decl.add_method(
+                sel!(applicationShouldTerminate:),
+                should_terminate as extern "C-unwind" fn(_, Sel, *mut AnyObject) -> usize,
             );
             decl.add_method(
                 sel!(applicationWillTerminate:),
@@ -177,6 +181,11 @@ pub(crate) struct MacPlatformState {
     general_pasteboard: Option<Pasteboard>,
     find_pasteboard: Option<Pasteboard>,
     reopen: Option<Box<dyn FnMut()>>,
+    end_asked: Option<Box<dyn FnMut()>>,
+    /// The system asked the app to end, and waits for its answer.
+    end_waits: bool,
+    /// The app is ending itself: asked by AppKit whether it may, it may.
+    quits: bool,
     on_keyboard_layout_change: Option<Box<dyn FnMut()>>,
     thermal_observer: Option<ProcessInfoObserver>,
     power_mode_observer: Option<ProcessInfoObserver>,
@@ -247,6 +256,9 @@ impl MacPlatform {
             general_pasteboard: Pasteboard::general(),
             find_pasteboard: Pasteboard::find(),
             reopen: None,
+            end_asked: None,
+            end_waits: false,
+            quits: false,
             quit: None,
             menu_command: None,
             validate_menu_command: None,
@@ -586,6 +598,17 @@ impl Platform for MacPlatform {
         // this, we make quitting the application asynchronous so that we aren't holding borrows to
         // the app state on the stack when we actually terminate the app.
 
+        // Asked to end by the system, which waits: it is answered rather than asked again.
+        let waits = {
+            let mut state = self.0.lock();
+            state.quits = true;
+            std::mem::take(&mut state.end_waits)
+        };
+        if waits {
+            answer_end(true);
+            return;
+        }
+
         unsafe {
             DispatchQueue::main().exec_async_f(ptr::null_mut(), quit);
         }
@@ -595,6 +618,17 @@ impl Platform for MacPlatform {
                 let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
                 let _: () = msg_send![app, terminate: ptr::null_mut::<AnyObject>()];
             }
+        }
+    }
+
+    fn on_end_asked(&self, _reason: SharedString, callback: Box<dyn FnMut()>) {
+        self.0.lock().end_asked = Some(callback);
+    }
+
+    fn stay(&self) {
+        let waits = std::mem::take(&mut self.0.lock().end_waits);
+        if waits {
+            answer_end(false);
         }
     }
 
@@ -1434,6 +1468,52 @@ extern "C-unwind" fn should_handle_reopen(
         }
     }
     Bool::YES
+}
+
+/// `NSApplicationTerminateReply`.
+const TERMINATE_CANCEL: usize = 0;
+const TERMINATE_NOW: usize = 1;
+const TERMINATE_LATER: usize = 2;
+
+/// AppKit asks whether the app may end: as it ends itself, yes; as the Dock, a logout or a shutdown has it end, once the
+/// app has answered (`quit`, `stay`).
+extern "C-unwind" fn should_terminate(this: &AnyObject, _: Sel, _: *mut AnyObject) -> usize {
+    let platform = unsafe { get_mac_platform(this) };
+    let mut lock = platform.0.lock();
+    if lock.quits {
+        return TERMINATE_NOW;
+    }
+    let Some(mut callback) = lock.end_asked.take() else {
+        return TERMINATE_NOW;
+    };
+    // Asked again while the first waits: one answer ends both.
+    let waited = std::mem::replace(&mut lock.end_waits, true);
+    drop(lock);
+    callback();
+    platform.0.lock().end_asked.get_or_insert(callback);
+    if waited {
+        TERMINATE_CANCEL
+    } else {
+        TERMINATE_LATER
+    }
+}
+
+/// Answers AppKit, which waits to end the app: after this turn of the run loop, with no borrow of the app held.
+fn answer_end(ends: bool) {
+    extern "C" fn answer(ends: *mut c_void) {
+        unsafe {
+            let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+            let _: () = msg_send![app, replyToApplicationShouldTerminate: Bool::new(!ends.is_null())];
+        }
+    }
+    let ends = if ends {
+        ptr::dangling_mut::<c_void>()
+    } else {
+        ptr::null_mut()
+    };
+    unsafe {
+        DispatchQueue::main().exec_async_f(ends, answer);
+    }
 }
 
 extern "C-unwind" fn will_terminate(this: &AnyObject, _: Sel, _: *mut AnyObject) {

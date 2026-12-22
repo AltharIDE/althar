@@ -749,6 +749,8 @@ const keep = (value: V, name: string, run: Run, out: Step[]): V => {
     out.push({ let: as, js: value.e })
     return { k: 'js', e: { n: as } }
   }
+  // What an element said is what it said then (`const before = percent()`).
+  if (value.k === 'prop') return keep({ k: 'js', e: saidAs(value, run) }, name, run, out)
   if (value.k === 'scope' && typeof value.in === 'object' && value.in.ref === undefined) {
     const ref = refName(run, name)
     out.push({ find: value.in as Json, as: ref })
@@ -2355,6 +2357,13 @@ const call = (node: TS.CallExpression, env: Env, run: Run, out: Step[]): V => {
       return { k: 'static', v: undefined }
     }
     const owner = evaluate(callee.expression, env, run, out)
+    // `querySelector('img')?.click()`: done where there is one.
+    if (callee.questionDotToken && owner.k === 'el' && owner.maybe && (ELEMENT_ACTIONS.has(method) || method === 'dispatchEvent')) {
+      const steps: Step[] = []
+      const value = callMethod(owner, method, args, env, run, steps)
+      out.push({ if: { assert: 'present', target: owner.t as Json }, steps })
+      return value
+    }
     return callMethod(owner, method, args, env, run, out)
   }
   // A function of the file's by its name is run step by step, though it could be worked out as a value.

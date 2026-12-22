@@ -8,7 +8,7 @@
 //! Not ported, as nothing here needs them: the utility process each connection ran in (`process.ts`'s forking and its
 //! messages), the custom protocol a window read pictures and files by (`pictures.ts`), and Electron's IPC for a
 //! worker's preview and a copy of its files (`workerMain.ts`, `workerSnapshot.ts`, `workerWorkspace.ts`), which the
-//! window's own screens will do through its workspace's client.
+//! app does through its window's own workspace's client.
 //!
 //! - [`attention`]: what a workspace says needs the person, heard on this computer as its own runtime's is.
 //! - [`servers`]: this computer's own MCP servers, added to a workspace after the person chooses them in a system dialog.

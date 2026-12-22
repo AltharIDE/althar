@@ -23,7 +23,9 @@ use serde_json::{Value, json};
 use crate::addresses::{FrameKind, Refusal, SignInService, refusal_of, sign_in_of, typed_address};
 use crate::agent::Answer;
 use crate::bridge::{PageCall, read_request};
-use crate::cookies::{Owner, owner_of_str, partition_of};
+use crate::cookies::{
+    CookieKeep, Moment, Owner, clears_at, owner_of_folder, owner_of_str, partition_of,
+};
 use crate::devices::{Viewport, browser_agent, device_of, mobile_agent};
 use crate::drive::PACE;
 use crate::drive::logs::{CAPACITY, LogKind, Logs, logs_of};
@@ -152,6 +154,9 @@ pub(crate) struct Asleep {
     pub(crate) title: String,
 }
 
+/// How long the person has pages keep their cookies and storage, now.
+pub type Keep = Arc<dyn Fn() -> CookieKeep + Send + Sync>;
+
 /// Opens an address in the person's own browser.
 pub type Outside = Arc<dyn Fn(&str) + Send + Sync>;
 
@@ -177,6 +182,8 @@ pub struct Beside {
     outside: Arc<OnceLock<Outside>>,
     /// Althar has no window open.
     windowless: Arc<AtomicBool>,
+    /// How long pages keep their cookies and storage, as the person set it.
+    keep: Arc<OnceLock<Keep>>,
     /// The owners whose page is in a tab of its own.
     tabbed: Arc<Mutex<HashSet<String>>>,
 }
@@ -198,8 +205,31 @@ impl Beside {
             tunnels: Arc::default(),
             outside: Arc::default(),
             windowless: Arc::default(),
+            keep: Arc::default(),
             tabbed: Arc::default(),
         }
+    }
+
+    /// How long the person has pages keep what they keep; given once, as Althar starts, when what a quit left behind that was
+    /// to go with it goes. Not ported: what a task kept that was settled while Althar wasn't running.
+    pub fn set_keep(&self, keep: Keep) {
+        if self.keep.set(keep).is_err() || !clears_at(self.keeps(), Moment::Started) {
+            return;
+        }
+        let beside = self.clone();
+        std::thread::spawn(move || {
+            for (folder, owner) in beside.web.profiles() {
+                let owner = owner_of_folder(&owner);
+                if owner.is_some_and(|owner| beside.page_of(&owner.id).is_none()) {
+                    let _ = std::fs::remove_dir_all(folder);
+                }
+            }
+        });
+    }
+
+    /// How long pages keep their cookies: until the task is done, where the person's choice isn't known yet.
+    pub fn keeps(&self) -> CookieKeep {
+        self.keep.get().map_or(CookieKeep::Task, |keep| keep())
     }
 
     /// Where a sign-in an agent asks for goes; given once.
@@ -344,11 +374,9 @@ impl Beside {
             if let Some(tunnels) = self.tunnels.get() {
                 tunnels.release(owner);
             }
-            // What its pages kept goes with it, once CEF has let go of the files.
-            let folder = owner_of_str(owner).and_then(|owner| {
-                self.web
-                    .profile_dir(partition_of(&owner).trim_start_matches("persist:"))
-            });
+            // What its pages kept goes with it, once CEF has let go of the files, but where sites keep their own.
+            let goes = clears_at(self.keeps(), Moment::Settled);
+            let folder = self.folder_of(owner).filter(|_| goes);
             if let Some(folder) = folder {
                 std::thread::spawn(move || {
                     std::thread::sleep(Duration::from_secs(2));
@@ -765,7 +793,22 @@ impl Beside {
         locked(&self.asleep).remove(owner);
         let held = locked(&self.pages).remove(owner);
         if let Some(held) = held {
-            self.web.close(held.page);
+            if clears_at(self.keeps(), Moment::Closed) {
+                // Kept only until it closes: what it kept goes first, which only a page of its can do.
+                let (beside, owner) = (self.clone(), owner.to_owned());
+                std::thread::spawn(move || {
+                    let _ = beside.forgets(held.page, &held.desk);
+                    beside.web.close(held.page);
+                    // And what an earlier launch's pages kept, unless it was opened again meanwhile.
+                    let folder = beside.folder_of(&owner);
+                    std::thread::sleep(Duration::from_secs(2));
+                    if let (Some(folder), None) = (folder, beside.page_of(&owner)) {
+                        let _ = std::fs::remove_dir_all(folder);
+                    }
+                });
+            } else {
+                self.web.close(held.page);
+            }
             self.tell(owner, None);
         }
         if let Some(tunnels) = self.tunnels.get() {
@@ -776,20 +819,40 @@ impl Beside {
     /// Clears what an owner's pages kept (cookies, storage, cache) at the person's word, and loads its page again
     /// (pages.ts's `clear`). Blocking: it asks the page's DevTools.
     pub fn clear(&self, owner: &str) -> Result<(), String> {
-        let (page, _) = self.held(owner).ok_or("no page is open")?;
-        let devtools = self.web.devtools(page).ok_or("the page closed")?;
-        let within = Duration::from_secs(10);
-        devtools.call("Network.clearBrowserCookies", json!({}), within)?;
-        devtools.call("Network.clearBrowserCache", json!({}), within)?;
-        devtools.call(
-            "Storage.clearDataForOrigin",
-            json!({ "origin": "*", "storageTypes": "all" }),
-            within,
-        )?;
+        let (page, desk) = locked(&self.pages)
+            .get(owner)
+            .map(|held| (held.page, held.desk.clone()))
+            .ok_or("no page is open")?;
+        self.forgets(page, &desk)?;
         self.web.send(ToHelper::Move {
             page,
             to: "reload".into(),
         });
+        Ok(())
+    }
+
+    /// The folder of an owner's profile.
+    fn folder_of(&self, owner: &str) -> Option<String> {
+        let owner = owner_of_str(owner)?;
+        self.web
+            .profile_dir(partition_of(&owner).trim_start_matches("persist:"))
+    }
+
+    /// Clears what a page's profile keeps: its cookies and cache, and what the sites it has shown stored. Blocking.
+    fn forgets(&self, page: PageId, desk: &Desk) -> Result<(), String> {
+        let devtools = self.web.devtools(page).ok_or("the page closed")?;
+        let within = Duration::from_secs(10);
+        devtools.call("Network.clearBrowserCookies", json!({}), within)?;
+        devtools.call("Network.clearBrowserCache", json!({}), within)?;
+        // Site by site: there is no asking for every one's at once.
+        let origins = locked(&desk.origins).clone();
+        for origin in origins {
+            devtools.call(
+                "Storage.clearDataForOrigin",
+                json!({ "origin": origin, "storageTypes": "all" }),
+                within,
+            )?;
+        }
         Ok(())
     }
 
@@ -810,6 +873,7 @@ impl Beside {
         let logs = Arc::new(Mutex::new(logs_of(CAPACITY, 0)));
         let desk = Arc::new(Desk::default());
         let asked_to_stay = desk.clone();
+        shows_origin(&desk, url);
         let (keep, kept) = (
             standing.clone(),
             (watchers.clone(), newest.clone(), logs.clone()),
@@ -846,6 +910,7 @@ impl Beside {
                             can_forward,
                             ..
                         }) => {
+                            shows_origin(&asked_to_stay, url);
                             let mut standing = locked(&keep);
                             if !url.is_empty() {
                                 standing.url = url.clone();
@@ -1004,11 +1069,13 @@ impl Beside {
                             }
                             locked(&logs).add(LogKind::Console, level, text);
                         }
-                        // A new document: the refs of a snapshot of the last name nothing in it.
-                        Some("Page.frameNavigated")
-                            if event["params"]["frame"]["parentId"].is_null() =>
-                        {
-                            desk.documents.fetch_add(1, Ordering::SeqCst);
+                        Some("Page.frameNavigated") => {
+                            let frame = &event["params"]["frame"];
+                            shows_origin(&desk, frame["url"].as_str().unwrap_or(""));
+                            // A new document: the refs of a snapshot of the last name nothing in it.
+                            if frame["parentId"].is_null() {
+                                desk.documents.fetch_add(1, Ordering::SeqCst);
+                            }
                         }
                         Some("Runtime.consoleAPICalled") => {
                             let level =
@@ -1080,6 +1147,14 @@ pub(crate) fn arrived(standing: &Mutex<Standing>, before: u64) -> bool {
         }
     }
     false
+}
+
+/// Keeps the site of an address a page showed.
+fn shows_origin(desk: &Desk, address: &str) {
+    let origin = url::Url::parse(address).map(|url| url.origin());
+    if let Ok(origin @ url::Origin::Tuple(..)) = origin {
+        locked(&desk.origins).insert(origin.ascii_serialization());
+    }
 }
 
 fn page_in(event: &PageEvent) -> Option<PageId> {

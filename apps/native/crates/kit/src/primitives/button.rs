@@ -106,6 +106,7 @@ pub struct Button {
     pressed: Option<bool>,
     expanded: Option<bool>,
     has_popup: Option<HasPopup>,
+    key_shortcuts: Option<SharedString>,
     tab_index: Option<isize>,
     focus: Option<FocusHandle>,
     /// What the gallery forces on it, taken as it is made.
@@ -138,6 +139,7 @@ impl Button {
             pressed: None,
             expanded: None,
             has_popup: None,
+            key_shortcuts: None,
             tab_index: None,
             focus: None,
             forced: forced::take(Kind::new("button")),
@@ -249,6 +251,12 @@ impl Button {
     /// `aria-label`: its name, in place of its words.
     pub fn aria_label(mut self, label: impl Into<SharedString>) -> Button {
         self.aria_label = Some(label.into());
+        self
+    }
+
+    /// `aria-keyshortcuts`: the keys that press it from elsewhere.
+    pub fn aria_keyshortcuts(mut self, keys: impl Into<SharedString>) -> Button {
+        self.key_shortcuts = Some(keys.into());
         self
     }
 
@@ -388,6 +396,12 @@ impl RenderOnce for Button {
             .disabled(disabled)
             .on(root)
             .finish(move |button| {
+                let button = match self.key_shortcuts {
+                    Some(keys) => {
+                        gpui_kit::StatefulInteractiveElement::aria_keyshortcuts(button, keys)
+                    }
+                    None => button,
+                };
                 let button = button.aria(Aria {
                     disabled: disabled || busy || aria_disabled,
                     has_popup,

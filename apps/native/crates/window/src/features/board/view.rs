@@ -554,6 +554,7 @@ fn card_kit(draw: &Draw, key: &str, task_id: &str, thread_id: &str, card: &Card)
         current: draw.is_current(thread_id),
     };
     let mut kit = BoardCard::new(ElementId::from(SharedString::from(base.clone())), props)
+        .moves(task_id.to_owned())
         .on_open(draw.open(thread_id));
     if let Some(parent) = &card.started_by_thread {
         kit = kit.on_open_started_by(draw.open(parent));
@@ -1360,6 +1361,7 @@ fn artifact(
             ..BoardCardProps::default()
         };
         return BoardCard::new(id_of("artifact", &work.task_id), props)
+            .moves(work.task_id.clone())
             .on_open(open)
             .into_any_element();
     };
