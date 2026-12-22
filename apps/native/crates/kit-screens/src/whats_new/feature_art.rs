@@ -41,7 +41,7 @@ pub(super) fn feature_art(of: FeatureArt, id: &ElementId) -> El {
     let t = &words().kit.screens.feature_art;
     match of {
         FeatureArt::ComputerUse => art("artAsk")
-            .child(span("askIcon").element(Icon::new(IconName::Viewport).size(15.)))
+            .child(span("askIcon").glyph(Icon::new(IconName::Viewport).size(15.)))
             .child(
                 span("askWords")
                     .child(El::new().tag("b").text(t.ask))
@@ -88,11 +88,10 @@ pub(super) fn feature_art(of: FeatureArt, id: &ElementId) -> El {
                 Brand::Cursor,
                 Brand::GitHubCopilot,
             ];
-            let marks =
-                marks.map(|brand| span("markChip").element(BrandMark::new(brand).size(16.)));
+            let marks = marks.map(|brand| span("markChip").glyph(BrandMark::new(brand).size(16.)));
             art("artMarks")
                 .children(marks)
-                .child(span("markChip").element(Icon::new(IconName::Plus).size(14.)))
+                .child(span("markChip").glyph(Icon::new(IconName::Plus).size(14.)))
         }
         FeatureArt::Terminals => art("artTerm")
             .tag("pre")

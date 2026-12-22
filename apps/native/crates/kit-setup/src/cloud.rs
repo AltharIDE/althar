@@ -177,7 +177,7 @@ impl RenderOnce for CloudLine {
                     .child(
                         el(&STYLES, "picture")
                             .tag("span")
-                            .element(Icon::new(IconName::Cloud).size(16.)),
+                            .glyph(Icon::new(IconName::Cloud).size(16.)),
                     )
                     .child(
                         el(&STYLES, "names")
@@ -223,7 +223,7 @@ fn runs(usage: &CloudUse, t: &CloudText) -> El {
                 .tag("span")
                 .map(|part| match run.mark {
                     None => part.child(El::new().tag("span")),
-                    Some(mark) => part.element(BrandMark::new(mark).size(12.)),
+                    Some(mark) => part.glyph(BrandMark::new(mark).size(12.)),
                 })
                 .child(el(&STYLES, "runTitle").tag("span").text(run.title.clone()))
                 .child(
@@ -377,7 +377,7 @@ impl RenderOnce for CloudPage {
                 .child(
                     el(&STYLES, "backChevron")
                         .tag("span")
-                        .element(Icon::new(IconName::Chevron).size(11.)),
+                        .glyph(Icon::new(IconName::Chevron).size(11.)),
                 )
                 .text(t.computers)
         });

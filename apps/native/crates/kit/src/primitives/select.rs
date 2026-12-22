@@ -894,7 +894,7 @@ fn trigger_el(props: &SelectProps, open: bool) -> El {
 fn chev() -> El {
     el(&STYLES, "chev")
         .tag("span")
-        .element(Icon::new(IconName::ChevronD).size(9.))
+        .glyph(Icon::new(IconName::ChevronD).size(9.))
 }
 
 /// What Select's `.trigger` and its `.quiet` or `.filled` look are, for a field of that `variant` (BranchSelect's

@@ -397,7 +397,7 @@ fn thumb(
         mark = mark.child(
             el(&STYLES, "mark")
                 .tag("span")
-                .element(Icon::new(IconName::Check).size(9.)),
+                .glyph(Icon::new(IconName::Check).size(9.)),
         );
     }
     let button = el(&STYLES, "thumb")

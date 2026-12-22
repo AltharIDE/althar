@@ -170,7 +170,7 @@ impl RenderOnce for AcceptPeek {
         let open_on = text.open_on_host(&props.repo, props.number as f64, &props.host.name);
         let pr = el(&STYLES, "pr")
             .when_some(props.host.brand, |pr, brand| {
-                pr.element(BrandMark::new(brand).size(14.))
+                pr.glyph(BrandMark::new(brand).size(14.))
             })
             .child(el(&STYLES, "repo").tag("span").text(props.repo.clone()))
             .child(
@@ -187,7 +187,7 @@ impl RenderOnce for AcceptPeek {
                         .aria_label(open_on.clone())
                         .on_click(move |_, _, cx| althar_kit::links::open(&link, cx)))
                     .observed()
-                    .element(Icon::new(IconName::External).size(11.));
+                    .glyph(Icon::new(IconName::External).size(11.));
                 pr.element(Tooltip::new(
                     (id.clone(), "host-tip"),
                     anchor.into_any_element(),

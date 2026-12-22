@@ -129,7 +129,7 @@ impl RenderOnce for Info {
             .pointer(pointer)
             .on(root)
             .finish(|info| info.observe().into_any_element())
-            .element(Icon::new(IconName::Info).size(13.))
+            .glyph(Icon::new(IconName::Info).size(13.))
     }
 }
 
