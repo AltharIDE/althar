@@ -40,10 +40,26 @@ export interface ShotOptions {
   readonly animations?: 'disabled'
 }
 
+/** A shot of the window: whole, or `clip` of it. */
+export interface WindowShotOptions extends ShotOptions {
+  readonly clip?: Box
+}
+
 /** Where parts are found: the window, or a part of it. */
 export interface Scope {
   getByRole(role: Role, options?: RoleOptions): Loc
   getByText(text: string | RegExp, options?: TextOptions): Loc
+  /** A field by its label. */
+  getByLabel(text: string | RegExp, options?: TextOptions): Loc
+  getByPlaceholder(text: string | RegExp, options?: TextOptions): Loc
+}
+
+/** Where a part is, in the window's logical pixels. */
+export interface Box {
+  readonly x: number
+  readonly y: number
+  readonly width: number
+  readonly height: number
 }
 
 /**
@@ -54,21 +70,33 @@ export interface Loc extends Scope {
   first(): Loc
   last(): Loc
   nth(index: number): Loc
-  filter(options: { readonly hasText?: string | RegExp; readonly visible?: boolean }): Loc
+  filter(options: { readonly hasText?: string | RegExp; readonly has?: Loc; readonly visible?: boolean }): Loc
   /** These or those, in the order the window has them. */
   or(other: Loc): Loc
-  click(): Promise<void>
+  click(options?: Wait): Promise<void>
+  /** Points at it, pressing nothing. */
+  hover(): Promise<void>
+  /** Gives it the keys without pressing it. */
+  focus(): Promise<void>
   /** Puts `text` in the field in place of what it held. */
   fill(text: string): Promise<void>
   /** Presses a key or a chord on the part, as Playwright's `press` does (`Enter`, `ControlOrMeta+Shift+Comma`). */
   press(chord: string): Promise<void>
+  /** Types `text` key by key, after what the field holds. */
+  pressSequentially(text: string): Promise<void>
+  /** Until it shows. */
+  waitFor(options?: Wait): Promise<void>
+  scrollIntoViewIfNeeded(): Promise<void>
+  boundingBox(): Promise<Box | null>
+  /** Each part it finds now. */
+  all(): Promise<ReadonlyArray<Loc>>
   count(): Promise<number>
   isVisible(): Promise<boolean>
   textContent(): Promise<string | null>
   getAttribute(name: AriaAttribute): Promise<string | null>
   screenshot(options: ShotOptions): Promise<void>
   /** What `expect(loc)` checks, waiting as Playwright's assertions wait. */
-  readonly expected: Expectations
+  readonly expected: Expected
 }
 
 export interface Expectations {
@@ -79,6 +107,19 @@ export interface Expectations {
   toContainText(text: string | RegExp, options?: Wait): Promise<void>
   toHaveAttribute(name: AriaAttribute, value: string | RegExp, options?: Wait): Promise<void>
   toBeChecked(options?: Wait & { readonly checked?: boolean }): Promise<void>
+  toBeAttached(options?: Wait): Promise<void>
+  toBeDisabled(options?: Wait): Promise<void>
+  toBeEnabled(options?: Wait): Promise<void>
+  toBeFocused(options?: Wait): Promise<void>
+  toBeInViewport(options?: Wait): Promise<void>
+  toHaveAccessibleName(name: string | RegExp, options?: Wait): Promise<void>
+  /** What a field holds. */
+  toHaveValue(value: string | RegExp, options?: Wait): Promise<void>
+}
+
+/** An assertion, or that it doesn't hold. */
+export interface Expected extends Expectations {
+  readonly not: Expectations
 }
 
 export type Scheme = 'light' | 'dark'
@@ -91,6 +132,14 @@ export interface Win extends Scope {
     /** Types into what has focus. */
     type(text: string): Promise<void>
   }
+  /** The pointer, in the window's logical pixels. */
+  readonly mouse: {
+    move(x: number, y: number, options?: { readonly steps?: number }): Promise<void>
+    down(): Promise<void>
+    up(): Promise<void>
+    click(x: number, y: number): Promise<void>
+    wheel(x: number, y: number): Promise<void>
+  }
   /** Sizes the window, and waits until it is laid out at the new size. */
   setSize(width: number, height: number): Promise<void>
   /** The system's colour scheme and motion as the window reads them, as Playwright's `emulateMedia`. */
@@ -99,7 +148,7 @@ export interface Win extends Scope {
   appearance(): Promise<Scheme>
   /** Once nothing moves: the launch has played over it, and every animation that ends has ended. */
   still(): Promise<void>
-  screenshot(options: ShotOptions): Promise<void>
+  screenshot(options: WindowShotOptions): Promise<void>
   /** The window made again from what it kept, as a page's reload. */
   reload(): Promise<void>
 }

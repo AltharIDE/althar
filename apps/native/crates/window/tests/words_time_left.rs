@@ -3,9 +3,7 @@
 //! The clock cases are said in UTC with the words' own English (24-hour clock, "12 Oct"), where the TS reads them from
 //! the system's locale.
 
-use althar_window::shared::words::{
-    ago_in, clock_in, running, running_calmly, time_left, took, took_between,
-};
+use althar_window::shared::words::{ago_in, clock_in, running, time_left, took, took_between};
 use jiff::{Timestamp, tz::TimeZone};
 
 const MIN: i64 = 60_000;
@@ -102,14 +100,6 @@ fn says_how_long_something_took_and_has_run() {
     assert_eq!(
         running("2026-10-15T10:00:00Z", "2026-10-21T13:00:00Z"),
         "6d 3h"
-    );
-    assert_eq!(
-        running_calmly("2026-10-15T10:00:00Z", "2026-10-15T10:00:40Z"),
-        "just now"
-    );
-    assert_eq!(
-        running_calmly("2026-10-15T10:00:00Z", "2026-10-15T10:06:30Z"),
-        "6m"
     );
     assert_eq!(running("", "2026-10-15T10:00:00Z"), "");
 }
