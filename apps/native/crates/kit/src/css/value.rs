@@ -2724,9 +2724,8 @@ fn shadows(terms: &[Term], reading: &Reading) -> Option<Vec<BoxShadow>> {
 }
 
 /// How many times `repeat()` repeats: a whole number, a custom property's as well.
-fn repeats(count: &str, reading: &Reading) -> Option<usize> {
-    let count = expand(terms(count), reading, 0)?;
-    let [count] = count.as_slice() else {
+fn repeats(count: &[Term], reading: &Reading) -> Option<usize> {
+    let [count] = count else {
         return None;
     };
     number_in(count, reading)
@@ -2740,9 +2739,11 @@ fn tracks(terms: &[Term], reading: &Reading) -> Option<Vec<Track>> {
     for term in terms {
         match term {
             Term::Function(name, inner) if name == "repeat" => {
-                let (count, track) = inner.split_once(',')?;
-                let count = repeats(count, reading)?;
-                let each = tracks(&expand(self::terms(track), reading, 0)?, reading)?;
+                // Its comma is the first once what it holds is read: `var(--columns, 4)` has one of its own.
+                let held = expand(self::terms(inner), reading, 0)?;
+                let comma = held.iter().position(|term| matches!(term, Term::Comma))?;
+                let count = repeats(&held[..comma], reading)?;
+                let each = tracks(&held[comma + 1..], reading)?;
                 for _ in 0..count {
                     found.extend(each.iter().copied());
                 }
@@ -3138,6 +3139,20 @@ mod tests {
         css.declare("rotate", "x 45deg", &reading);
         assert_eq!(css.unread.len(), 3);
         assert_eq!(css.extra.rotate, Some(0.5));
+    }
+
+    /// ControlCenter's columns: a custom property with a fallback has a comma of its own, inside `repeat()`'s count.
+    #[test]
+    fn repeats_as_many_times_as_a_property_says() {
+        let columns = |value: &str| {
+            let css = read(&[("grid-template-columns", value)]);
+            assert_eq!(css.unread, Vec::<String>::new());
+            css
+        };
+        assert_eq!(
+            columns("repeat(var(--columns, 4), minmax(0, 1fr))"),
+            columns("repeat(4, minmax(0, 1fr))")
+        );
     }
 
     #[test]

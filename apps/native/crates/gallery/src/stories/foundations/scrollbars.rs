@@ -90,6 +90,7 @@ fn written(props: &Props, _: &mut Window, _: &mut App) -> AnyElement {
         [("long", LINES), ("short", &LINES[..49])].map(|(name, words)| {
             El::new().style("width", "200px").element(
                 Field::area(name)
+                    .rows(4)
                     .aria_label("Tell the lead")
                     .default_value(words)
                     .w(px(200.))
