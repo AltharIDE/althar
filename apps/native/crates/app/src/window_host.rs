@@ -82,6 +82,8 @@ pub fn show_appearance(chosen: &str, cx: &mut App) {
 type Hearers = Rc<RefCell<Vec<Weak<dyn Fn()>>>>;
 /// What of the app the window's asks reach, beside its services.
 pub struct Reaches {
+    /// What reads the pictures of this computer's workspace.
+    pub pictures: Arc<dyn gpui_kit::http_client::HttpClient>,
     pub flags: Arc<HeldFlags>,
     pub runtime: Arc<Runtime>,
     pub updates: async_channel::Sender<UpdateAsk>,
@@ -292,6 +294,10 @@ fn picture_of(image: image::RgbaImage) -> Option<Picture> {
 }
 
 impl Host for AppHost {
+    fn draws(&self, cx: &mut App) {
+        cx.set_http_client(self.reaches.pictures.clone());
+    }
+
     fn welcome_usage(&self, milestone: WelcomeMilestone) {
         let usage = self.services.usage();
         match milestone {

@@ -15,6 +15,7 @@ use std::rc::Rc;
 use althar_client::HERE;
 use althar_client::elsewhere::controller::Opening;
 use althar_client::elsewhere::model::WindowWorkspace;
+use althar_shell::windows::external::outside_address;
 use althar_shell::windows::places::WindowPlaces;
 use althar_shell::windows::{BESIDE, OPENS_AT, SMALLEST};
 use althar_window::features::workspaces::behind_view::set_update_hosts;
@@ -259,6 +260,14 @@ impl Shell {
             }) as Rc<dyn WorkspaceEditors>)
         };
         set_editors_elsewhere(editors, cx);
+        // A link pressed opens in the browser, as the window it is in may: over https, or on this computer; one on a
+        // workspace elsewhere only what the web reaches (Electron's `setWindowOpenHandler`).
+        let opens = |address: &str, cx: &mut App| {
+            if let Some(address) = outside_address(address) {
+                althar_window::views::host(cx).open_page(&address);
+            }
+        };
+        althar_kit::links::opened_by(opens, cx);
         let elsewhere = self.elsewhere.clone();
         let updates = move |id: &str| {
             elsewhere.owner_of(id)?;
@@ -289,8 +298,12 @@ impl Shell {
         let host: Hosted = match id {
             HERE => self.host.clone(),
             _ => {
-                let over_ssh = (workspace.workspace()).is_some_and(|one| one.ssh().is_some());
-                Rc::new(ElsewhereHost(self.host.clone(), over_ssh))
+                let saved = workspace.workspace();
+                Rc::new(ElsewhereHost(
+                    self.host.clone(),
+                    saved.is_some_and(|one| one.ssh().is_some()),
+                    (self.pictures).of(saved.map(|one| one.workspace_id.clone())),
+                ))
             }
         };
         if self.elsewhere.owner_of(id).is_none() {

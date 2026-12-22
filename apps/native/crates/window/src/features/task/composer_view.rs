@@ -786,7 +786,7 @@ impl ComposerPane {
         })
         .on_open_url(move |id, _, cx| {
             if let Some((_, url)) = urls.iter().find(|(row, _)| row == id) {
-                cx.open_url(url);
+                althar_kit::links::open(url, cx);
             }
         })
         .on_stop_listening(model(TaskModel::stop_listening))
