@@ -8,10 +8,11 @@
 //!
 //! Blocking: it runs on a thread of the shell's own, never one that answers the person.
 
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Component, Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use sha2::{Digest, Sha256};
 
@@ -148,8 +149,90 @@ pub struct Installer {
     pub agent: ureq::Agent,
 }
 
-/// Held while CEF is fetched and unpacked.
-static ALONE: Mutex<()> = Mutex::new(());
+/// How often one that waits for another Althar looks again.
+const LOOKS: Duration = Duration::from_millis(250);
+
+/// The installs under way in this process, by the folder each fills.
+static FLIGHTS: Mutex<Vec<(PathBuf, Arc<Flight>)>> = Mutex::new(Vec::new());
+
+/// An install under way, for whoever else asks for it meanwhile: how it stands, and how often that moved.
+struct Flight {
+    stands: Mutex<(u64, State)>,
+    moved: Condvar,
+}
+
+enum Joined {
+    Leads(Leads),
+    Follows(Arc<Flight>),
+}
+
+/// Whoever does the install: as this goes it is over, and who still waits is told so even where it ended in a panic.
+struct Leads {
+    dir: PathBuf,
+    flight: Arc<Flight>,
+}
+
+impl Flight {
+    fn of(dir: &Path) -> Joined {
+        let mut flights = held(&FLIGHTS);
+        if let Some((_, flight)) = flights.iter().find(|(one, _)| one == dir) {
+            return Joined::Follows(flight.clone());
+        }
+        let flight = Arc::new(Flight {
+            stands: Mutex::new((0, State::Absent)),
+            moved: Condvar::new(),
+        });
+        flights.push((dir.to_owned(), flight.clone()));
+        Joined::Leads(Leads {
+            dir: dir.to_owned(),
+            flight,
+        })
+    }
+
+    fn says(&self, state: State) {
+        let mut stands = held(&self.stands);
+        *stands = (stands.0 + 1, state);
+        self.moved.notify_all();
+    }
+
+    /// Waits it out, telling `told` how it stands each time it moved, and gives what it gave.
+    fn follow(&self, told: &mut dyn FnMut(State)) -> Result<PathBuf, Why> {
+        let mut heard = 0;
+        loop {
+            let state = {
+                let stands = (self.moved)
+                    .wait_while(held(&self.stands), |(moves, _)| *moves == heard)
+                    .unwrap_or_else(PoisonError::into_inner);
+                heard = stands.0;
+                stands.1.clone()
+            };
+            told(state.clone());
+            match state {
+                State::Ready { dir } => return Ok(dir),
+                State::Failed(why) => return Err(why),
+                _ => {}
+            }
+        }
+    }
+}
+
+impl Drop for Leads {
+    fn drop(&mut self) {
+        held(&FLIGHTS).retain(|(_, flight)| !Arc::ptr_eq(flight, &self.flight));
+        let over = matches!(
+            held(&self.flight.stands).1,
+            State::Ready { .. } | State::Failed(_)
+        );
+        if !over {
+            let why = format!("nothing came of it in {}", self.dir.display());
+            self.flight.says(State::Failed(Why::Disk(why)));
+        }
+    }
+}
+
+fn held<T>(lock: &Mutex<T>) -> MutexGuard<'_, T> {
+    lock.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 /// The file in an unpacked CEF that says it was unpacked whole, holding the archive's checksum.
 const MARK: &str = ".althar-installed";
@@ -177,32 +260,83 @@ impl Installer {
         (mark.trim() == self.pin.sha256).then_some(dir)
     }
 
-    /// Fetches, checks and unpacks CEF where it isn't there yet, telling `told` how it stands as it goes.
+    /// Fetches, checks and unpacks CEF where it isn't there yet, telling `told` how it stands as it goes. However many ask
+    /// for it at once, here or in another Althar on the same folder, it is fetched once: the others wait for that one,
+    /// told as it is told, and have what it has.
     pub fn install(&self, told: &mut dyn FnMut(State)) -> Result<PathBuf, Why> {
         if let Some(dir) = self.installed() {
             told(State::Ready { dir: dir.clone() });
             return Ok(dir);
         }
-        // One at a time, as each page and file opened asks for it: two would write the one part file over each other. Who
-        // waited finds it there.
-        let _alone = ALONE.lock().unwrap_or_else(|poison| poison.into_inner());
+        match Flight::of(&self.dir()) {
+            Joined::Follows(flight) => flight.follow(told),
+            Joined::Leads(leads) => {
+                let done = self.alone(&mut |state| {
+                    leads.flight.says(state.clone());
+                    told(state);
+                });
+                let last = match &done {
+                    Ok(dir) => State::Ready { dir: dir.clone() },
+                    Err(why) => State::Failed(why.clone()),
+                };
+                leads.flight.says(last.clone());
+                told(last);
+                done
+            }
+        }
+    }
+
+    /// The install itself, one at a time on the folder, whichever process asks.
+    fn alone(&self, told: &mut dyn FnMut(State)) -> Result<PathBuf, Why> {
+        let _held = self.hold(told)?;
+        // Who waited for another Althar finds it there.
         if let Some(dir) = self.installed() {
-            told(State::Ready { dir: dir.clone() });
             return Ok(dir);
         }
-        let done = self.fetch(told).and_then(|archive| {
-            told(State::Unpacking);
-            self.unpack(&archive)
-        });
-        match done {
-            Ok(dir) => {
-                told(State::Ready { dir: dir.clone() });
-                Ok(dir)
+        match self.once(told) {
+            // Thrown away, as one spoiled on its way or by a quit is: fetched again, whole, once.
+            Err(Why::Checksum) => self.once(told),
+            done => done,
+        }
+    }
+
+    fn once(&self, told: &mut dyn FnMut(State)) -> Result<PathBuf, Why> {
+        let archive = self.fetch(told)?;
+        told(State::Unpacking);
+        self.unpack(&archive)
+    }
+
+    /// Holds the folder against another Althar until what it gives is dropped, or this process ends. While another has
+    /// it, `told` hears how far its download has come.
+    fn hold(&self, told: &mut dyn FnMut(State)) -> Result<File, Why> {
+        let part = self.part();
+        let lock = part.with_extension("lock");
+        if let Some(parent) = lock.parent() {
+            fs::create_dir_all(parent).map_err(disk)?;
+        }
+        let lock = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(&lock)
+            .map_err(disk)?;
+        let mut heard = None;
+        loop {
+            match lock.try_lock() {
+                Ok(()) => return Ok(lock),
+                Err(TryLockError::WouldBlock) => {}
+                // A disk that keeps no locks, as some shared over a network: there is only this process to hold against.
+                Err(TryLockError::Error(error)) if error.kind() == io::ErrorKind::Unsupported => {
+                    return Ok(lock);
+                }
+                Err(TryLockError::Error(error)) => return Err(disk(error)),
             }
-            Err(why) => {
-                told(State::Failed(why.clone()));
-                Err(why)
+            let total = self.pin.size;
+            let got = fs::metadata(&part).map_or(0, |meta| meta.len().min(total));
+            if heard.replace(got) != Some(got) {
+                told(State::Downloading { got, total });
             }
+            std::thread::sleep(LOOKS);
         }
     }
 
