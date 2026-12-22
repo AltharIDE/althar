@@ -7,8 +7,8 @@ use std::cell::RefCell;
 
 use althar_shell::workspaces::release::{
     Fetch, HOST_RELEASE_KEYS, Product, ReleaseProblem, ReleaseSource, Response, WorkerRelease,
-    authenticate_release, find_newest_release, find_release, find_worker_release, newest_host_version,
-    worker_release,
+    authenticate_release, find_newest_release, find_release, find_worker_release,
+    newest_host_version, worker_release,
 };
 use althar_shell::workspaces::run::Cancel;
 use base64::Engine as _;
