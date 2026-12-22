@@ -917,6 +917,7 @@ fn tree(window: AnyWindowHandle, cx: &mut AsyncApp) -> Result<Value, String> {
             let marks = marks(&observe::dom(window));
             // What is under a modal dialog is hidden from assistive technology, as a page's is.
             let modal = observe::modal_layer(&nodes);
+            let live = observe::take_live();
             let viewport = window.viewport_size();
             // Read before the frame is forgotten, and a line's runs with it.
             let texts: Vec<Value> = (lines.iter().enumerate())
@@ -940,7 +941,11 @@ fn tree(window: AnyWindowHandle, cx: &mut AsyncApp) -> Result<Value, String> {
                     let holds_live = |held: &observe::Node| {
                         (nodes.iter()).any(|one| {
                             one.node.live().is_some() && one.path.starts_with(&held.path)
-                        })
+                        }) || observe::holds_live(
+                            &held.path,
+                            &live,
+                            nodes.iter().map(|one| one.path.as_slice()),
+                        )
                     };
                     if node
                         .zip(modal)
