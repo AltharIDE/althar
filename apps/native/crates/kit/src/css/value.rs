@@ -1095,9 +1095,12 @@ impl Css {
             }
             "zoom" | "scale" => {
                 let factor = match one() {
-                    Some(Term::Number(factor)) => *factor,
                     Some(Term::Percent(share)) => share / 100.,
-                    _ => return false,
+                    Some(Term::Ident(none)) if none == "none" && name == "scale" => 1.,
+                    term => match term.and_then(|term| number_in(term, reading)) {
+                        Some(factor) => factor,
+                        None => return false,
+                    },
                 };
                 if name == "zoom" {
                     self.zoom = Some(factor);
@@ -2933,5 +2936,14 @@ mod tests {
         assert_eq!(own.extra.content_attr.as_deref(), Some("data-words"));
         let after = read(&[("content", "attr(data-words)"), ("content", "'+'")]);
         assert_eq!(after.extra.content_attr, None);
+    }
+
+    /// `scale: var(--scale-pop)`, a sheet's `grow`: what it grows from, by the theme's own share.
+    #[test]
+    fn a_scale_of_its_own_reads_a_token() {
+        let css = read(&[("scale", "var(--scale-pop)")]);
+        assert_eq!((css.scale, css.unread), (Some(0.96), Vec::new()));
+        assert_eq!(read(&[("scale", "0.4")]).scale, Some(0.4));
+        assert_eq!(read(&[("scale", "0.4"), ("scale", "none")]).scale, Some(1.));
     }
 }
