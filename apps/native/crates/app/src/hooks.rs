@@ -707,14 +707,17 @@ fn role_name(role: gpui_kit::Role) -> String {
 /// A line of text as it was painted: its words, its box where it was drawn, and whether any of it shows.
 fn text(line: &PaintedText, viewport: Bounds<Pixels>) -> Value {
     let drawn = line.paint_scale.map_bounds(line.bounds);
-    let runs: Vec<Value> = (observe::runs_of(line).iter())
-        .map(|run| {
-            let drawn = run.paint_scale.map_bounds(run.bounds);
-            json!({ "text": run.text.as_ref(), "bounds": bounds(drawn) })
-        })
-        .collect();
+    let parts = |parts: Vec<PaintedText>| -> Vec<Value> {
+        (parts.iter())
+            .map(|part| {
+                let drawn = part.paint_scale.map_bounds(part.bounds);
+                json!({ "text": part.text.as_ref(), "bounds": bounds(drawn) })
+            })
+            .collect()
+    };
     json!({
-        "runs": runs,
+        "runs": parts(observe::runs_of(line)),
+        "spans": parts(observe::spans_of(line)),
         "text": line.text.as_ref(),
         "whole": observe::whole_of(line),
         "bounds": bounds(drawn),

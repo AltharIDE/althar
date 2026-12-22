@@ -3,17 +3,17 @@
 //! in, and Ask in an aside, in the coordinator's. Pressed, the selection goes, and what was done with them shows where
 //! it was done. Q quotes them from the keyboard.
 //!
-//! The web reads the browser's selection; there is none natively, so what is ported is what needs none, with its
-//! tests: [`Dom`] and [`Range`] stand for the part of the document a selection is read from, and [`words_selected`]
-//! reads them as `selected.ts` does (Markdown a reply can quote: a message's words only, blocks a blank line apart,
-//! code fenced, lists and tables a line per item, cut to [`SELECTED_LENGTH`]). [`place`] is where the sheet stands
-//! over the words (`sightOf`'s result against the words' own box) and [`quotes`] is whether a key quotes them.
+//! What is selected is the kit's ([`althar_kit::text::Selection`]), whose page [`selected`] reads as `selected.ts` reads
+//! the browser's: [`Dom`] and [`Range`] stand for the part of the document it is read from, and [`words_selected`]
+//! reads them (Markdown a reply can quote: a message's words only, blocks a blank line apart, code fenced, lists and
+//! tables a line per item, cut to [`SELECTED_LENGTH`]). [`place`] is where the sheet stands over the words
+//! (`sightOf`'s result against the words' own box) and [`quotes`] is whether a key quotes them.
 //!
-//! What the host must give it natively: the words selected, as [`words_selected`] over a [`Dom`] built from the
-//! thread's text (one text node per run, an element per block, `data-turn` and `data-thread-preview` as
-//! [`Element::turn`] and [`Element::message`]) and a [`Range`]; the box of that selection and what shows of the
-//! conversation around it, as a [`Rect`] and a [`Sight`]; the keys, where a thread has the focus. The sheet is
-//! [`SelectedWords`], drawn at the point [`place`] gives.
+//! What the host gives it: the conversation drawn in [`althar_kit::text::selectable`], the box of what is selected
+//! ([`althar_kit::text::Selection::bounds`]) and what shows of the conversation around it, as a [`Rect`] and a
+//! [`Sight`]; and the keys, where a thread has the focus. The sheet is [`SelectedWords`], drawn at the point
+//! [`place`] gives. A press on it must keep the selection, as the web's `preventDefault` does:
+//! `window.prevent_default()` as it is pressed down.
 //!
 //! The sheet's `grow` animation (a scale from `--scale-pop` and a fade, over `--enter`) and its `fixed` place over
 //! the window are the module's; `transform: translate(-50%, calc(-100% - 8px))` is a share of the sheet's own size
@@ -25,6 +25,7 @@ use althar_kit::{
     css::{El, Module, el},
     foundations::IconName,
     primitives::{Button, ButtonSize, ButtonVariant},
+    text::{Selection, selection::Said},
 };
 use althar_words::words;
 use gpui_kit::{App, ElementId, IntoElement, RenderOnce, SharedString, Window};
@@ -671,6 +672,47 @@ pub fn words_selected(dom: &Dom, range: Option<Range>) -> Option<String> {
     }
 }
 
+/// What an agent said of what is selected, as [`words_selected`] reads it.
+pub fn selected(selection: &Selection) -> Option<String> {
+    let mut dom = Dom::new(Element::new("div"));
+    let mut ends: Option<Range> = None;
+    fn walk(all: &[Said], parent: usize, dom: &mut Dom, ends: &mut Option<Range>) {
+        for said in all {
+            match said {
+                Said::Element { standing, children } => {
+                    let folded =
+                        standing.attr("inert").is_some() || standing.attr("hidden").is_some();
+                    let element = Element {
+                        unread: standing.attr("aria-hidden") == Some("true"),
+                        folded,
+                        turn: standing.attr("data-turn").is_some(),
+                        message: standing.attr("data-thread-preview").is_some(),
+                        start: standing.attr("start").and_then(|start| start.parse().ok()),
+                        ..Element::new(&standing.tag)
+                    };
+                    let element = dom.element(parent, element);
+                    walk(children, element, dom, ends);
+                }
+                Said::Words { text, selected } => {
+                    let words = dom.text(parent, text);
+                    let Some(selected) = selected else {
+                        continue;
+                    };
+                    // In letters, as the range counts them.
+                    let at = |byte: usize| text[..byte].chars().count();
+                    let (from, to) = (at(selected.start), at(selected.end));
+                    *ends = Some(match ends.take() {
+                        None => Range::new(words, from, words, to),
+                        Some(first) => Range::new(first.start, first.start_offset, words, to),
+                    });
+                }
+            }
+        }
+    }
+    walk(&selection.page(), Dom::ROOT, &mut dom, &mut ends);
+    words_selected(&dom, ends)
+}
+
 type OnWords = Rc<dyn Fn(&str, &mut Window, &mut App)>;
 
 /// What can be done with words selected: a small sheet over them, centred on them, that grows from them.
@@ -770,6 +812,41 @@ mod tests {
             })
             .collect();
         (dom, texts)
+    }
+
+    /// What the window drew of a turn, selected and read back: the Markdown it was drawn from.
+    #[test]
+    fn what_is_selected_in_a_turn_reads_as_its_markdown() {
+        use crate::harness::{app, frame, open};
+        use althar_kit::text::selectable;
+        use gpui_kit::AppContext as _;
+
+        const SAID: &str = "Run `npm test` in **both**:\n\n- one, then\n- two\n\n```ts\nlet a = 1;\nlet b = 2;\n```\n\n2. Push it.";
+        let mut app = app();
+        let selection = app.new(|_| Selection::new());
+        let held = selection.clone();
+        let cx = open(&mut app, move |_, _| {
+            let turn = El::new()
+                .id("turn")
+                .attr("data-turn", "")
+                .style("width", "400px")
+                .child(El::new().text("Claude"))
+                .element(althar_kit_reads::markdown::Markdown::new("said", SAID));
+            selectable(&held, turn).into_any_element()
+        });
+        cx.update(|_, cx| {
+            assert_eq!(selected(selection.read(cx)), None);
+            selection.update(cx, |selection, cx| selection.select_all(cx));
+        });
+        frame(cx);
+        cx.update(|_, cx| {
+            let selection = selection.read(cx);
+            assert!(selection.text().starts_with("Claude\n"), "{}", selection.text());
+            assert_eq!(
+                selected(selection).as_deref(),
+                Some("Run `npm test` in both:\n\n- one, then\n- two\n\n```\nlet a = 1;\nlet b = 2;\n```\n\n2. Push it.")
+            );
+        });
     }
 
     #[test]

@@ -2144,6 +2144,7 @@ impl Element for Div {
                 if style.display == Display::None {
                     return hitbox;
                 }
+                window.stack_content();
 
                 window.with_image_cache(image_cache, |window| {
                     window.with_element_offset(scroll_offset, |window| {
@@ -2766,6 +2767,7 @@ impl Interactivity {
                                             }
                                         }
 
+                                        window.stack_content();
                                         f(&style, window, cx);
 
                                         if let Some(_hitbox) = hitbox {

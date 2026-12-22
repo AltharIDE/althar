@@ -4,6 +4,7 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::stacking::{StackMark, stacked_operations};
 use crate::{
     AtlasTextureId, AtlasTile, Background, Bounds, ContentMask, Corners, Edges, HitboxId, Hsla,
     NativeViewId, Path, PathTiles, Pixels, Point, Radians, Rgba, ScaledPixels, Size,
@@ -352,6 +353,10 @@ impl Scene {
         self.paint_operations.len()
     }
 
+    pub(crate) fn mark_stack(&mut self, mark: StackMark) {
+        self.paint_operations.push(PaintOperation::Stack(mark));
+    }
+
     pub fn push_layer(&mut self) {
         self.layer_stack.push(self.layers.len());
         self.layers.push_back(Layer {
@@ -678,6 +683,7 @@ impl Scene {
                 }
                 PaintOperation::StartLayer => self.push_layer(),
                 PaintOperation::EndLayer => self.pop_layer(),
+                PaintOperation::Stack(mark) => self.mark_stack(*mark),
                 PaintOperation::Looped(looped) => {
                     if let Some(within) = self.loop_stack.last() {
                         let within = *within;
@@ -701,6 +707,16 @@ impl Scene {
     pub fn finish(&mut self) {
         debug_assert!(self.layer_stack.is_empty(), "unbalanced scene layers");
         debug_assert!(self.loop_stack.is_empty(), "a loop still being painted");
+        // What stacks out of the order it was painted in is painted again, in its own; the operations stay as they
+        // were made, as a cached view's are found by their place.
+        if let Some(order) = stacked_operations(&self.paint_operations) {
+            let mut stacked = Scene::default();
+            for range in order {
+                stacked.replay(range, self);
+            }
+            stacked.paint_operations = std::mem::take(&mut self.paint_operations);
+            *self = stacked;
+        }
         self.follow_loops();
         let keys = &mut Vec::new();
         sort_in_place(&mut self.shadows, keys, |shadow| (shadow.order, 0));
@@ -926,6 +942,8 @@ pub(crate) enum PaintOperation {
     /// What a loop moves, as it rests.
     Looped(Looped),
     StartLoop(PaintedLoop),
+    /// Where a stack starts or ends ([`crate::Window::with_stacking`]).
+    Stack(StackMark),
     /// Whether the scene can move it.
     EndLoop {
         moves: bool,

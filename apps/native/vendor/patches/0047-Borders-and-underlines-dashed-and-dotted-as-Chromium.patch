@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Tue, 22 Dec 2026 08:55:49 +0000
-Subject: [PATCH 47/53] Borders and underlines dashed and dotted as Chromium
+Subject: [PATCH 47/56] Borders and underlines dashed and dotted as Chromium
  strokes them
 
 GPUI's dashes were two and one times the border's width at every width,
@@ -20,10 +20,10 @@ broken underline is painted as the top border of a box as tall as it.
  gpui/src/style.rs                            |   6 +
  gpui/src/styled.rs                           |   6 +
  gpui/src/text_system/line.rs                 |   5 +
- gpui/src/window.rs                           |  51 +++-
+ gpui/src/window.rs                           |  52 +++-
  gpui_platform_apple/src/shaders.metal        | 247 +++++-------------
  gpui_renderer_wgpu/src/shaders.wgsl          | 258 +++++--------------
- 12 files changed, 212 insertions(+), 375 deletions(-)
+ 12 files changed, 213 insertions(+), 375 deletions(-)
 
 diff --git a/gpui-base/src/input/base/diagnostic_tests.rs b/gpui-base/src/input/base/diagnostic_tests.rs
 index 2d38ddf..7047083 100644
@@ -254,7 +254,7 @@ index 12fa213..044ab8d 100644
              };
              let plain = DecorationRun {
 diff --git a/gpui/src/window.rs b/gpui/src/window.rs
-index b904de9..3a1ea72 100644
+index b904de9..383a9b9 100644
 --- a/gpui/src/window.rs
 +++ b/gpui/src/window.rs
 @@ -4247,7 +4247,7 @@ impl Window {
@@ -339,7 +339,15 @@ index b904de9..3a1ea72 100644
      }
  
      /// Paint a strikethrough into the scene for the next frame at the current z-index.
-@@ -11764,6 +11790,7 @@ mod tests {
+@@ -11679,6 +11705,7 @@ mod tests {
+                                 color: Some(hsla(0.25, 0.5, 0.75, 0.5)),
+                                 wavy,
+                                 offset: None,
++                                line: Default::default(),
+                             };
+                             let bounds = Bounds::new(
+                                 point(snap(origin), snap(-origin)),
+@@ -11764,6 +11791,7 @@ mod tests {
                  thickness: px(1.),
                  color: None,
                  wavy: true,
@@ -347,7 +355,7 @@ index b904de9..3a1ea72 100644
                  offset: None,
              };
              let origin = point(px(2.888_183_8), px(15.357_917));
-@@ -11807,6 +11834,7 @@ mod tests {
+@@ -11807,6 +11835,7 @@ mod tests {
                  thickness: px(2.),
                  color: Some(hsla(0.25, 0.5, 0.75, 0.5)),
                  wavy: true,
@@ -355,7 +363,7 @@ index b904de9..3a1ea72 100644
                  offset: None,
              };
              let origin = point(px(-1.25), px(9.25));
-@@ -11866,6 +11894,7 @@ mod tests {
+@@ -11866,6 +11895,7 @@ mod tests {
                  thickness: px(1.),
                  color: None,
                  wavy: true,
