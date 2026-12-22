@@ -3,10 +3,11 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { expect, type Locator, type Page, test } from '@playwright/test'
+import { test } from '@playwright/test'
 
 import { repository } from '../tests/repository'
-import { connectGitHub, launch, openFirstProject, reveal, say, SHIP_ON_CARD, shown, showPanes, still, toConversation } from './support'
+import { expect, launch, type Loc, type Win } from './driver/driver'
+import { connectGitHub, openFirstProject, say, SHIP_ON_CARD, shown, showPanes, toConversation } from './driver/flows'
 
 /*
  * Every part of a task changes either way, just by the person telling its lead (a task is a conversation plus parts; the
@@ -25,18 +26,19 @@ const setup = async () => {
   const remote = join(home, 'api.git')
   execFileSync('git', ['init', '-q', '--bare', remote])
   execFileSync('git', ['remote', 'add', 'origin', 'https://github.test/kestrel/api.git'], { cwd: repo })
-  const { electronApp, page } = await launch(home, { ALTHAR_FAKE_REMOTE: remote })
-  await electronApp.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setSize(1200, 800))
-  await openFirstProject(electronApp, page, repo)
+  const app = await launch(home, { ALTHAR_FAKE_REMOTE: remote })
+  const page = app.window
+  await page.setSize(1200, 800)
+  await openFirstProject(app, repo)
   await connectGitHub(page)
-  return { electronApp, page }
+  return { app, page }
 }
 
 /**
  * A task the coordinator plans and the person starts at once, opened on its conversation once it is done: its pull request
  * open, or, for one that ends with its branch, ready with its branch pushed.
  */
-const planned = async (page: Page, words: string, ends: 'pull request' | 'branch') => {
+const planned = async (page: Win, words: string, ends: 'pull request' | 'branch') => {
   await say(page, words)
   await page.getByRole('button', { name: 'Start now' }).last().click()
   const title = words.split('.')[0] ?? ''
@@ -48,7 +50,7 @@ const planned = async (page: Page, words: string, ends: 'pull request' | 'branch
 }
 
 /** What the person tells the task's lead, from its composer. */
-const tell = async (page: Page, words: string) => {
+const tell = async (page: Win, words: string) => {
   const box = page.getByRole('textbox', { name: /^(Tell .* something|Add to the queue)/ })
   await box.click()
   await box.fill(words)
@@ -60,25 +62,24 @@ const call = (tool: string, args: Record<string, unknown> = {}) =>
   `[lead:call ${tool} ${JSON.stringify({ ...args, why: 'the person asked' })}]`
 
 /** The line the task's thread says a change of its parts in, as Althar writes it. */
-const line = (page: Page, words: RegExp) => page.locator('p').filter({ hasText: words }).filter({ visible: true }).first()
+const line = (page: Win, words: RegExp) => shown(page, words).first()
 
 /** A line of the thread, at 1×, across the thread's column (as wide as its composer), with what stands above it. */
-const shoot = async (page: Page, what: Locator, name: string) => {
+const shoot = async (page: Win, what: Loc, name: string) => {
   await page.mouse.move(1190, 300)
-  await reveal(page, what)
+  await what.scrollIntoViewIfNeeded()
   const box = await what.boundingBox()
   const column = await page.getByRole('textbox', { name: /^(Tell .* something|Add to the queue)/ }).boundingBox()
   const x = Math.max(0, (column?.x ?? 200) - 40)
   await page.screenshot({
     path: `test-results/parts-${name}.png`,
-    scale: 'css',
     animations: 'disabled',
     clip: { x, y: Math.max(0, (box?.y ?? 400) - 220), width: Math.min(1200 - x, (column?.width ?? 700) + 80), height: 300 },
   })
 }
 
 test('a prototype becomes a change in one move on the person’s word, and Ship reviews it and opens its pull request', async () => {
-  const { electronApp, page } = await setup()
+  const { app, page } = await setup()
   try {
     // A prototype: no review, ending with its branch, pushed and nothing more.
     await planned(
@@ -113,28 +114,28 @@ test('a prototype becomes a change in one move on the person’s word, and Ship 
     await expect(page.getByRole('button', { name: 'Open a draft pull request', exact: true })).toHaveCount(0)
     await expect(page.getByRole('button', { name: /^Push to origin/ })).toHaveCount(0)
     await expect(page.getByRole('button', { name: 'Merge into main on this Mac', exact: true })).toHaveCount(0)
-    await still(page)
-    await ship.screenshot({ path: 'test-results/parts-ship-action.png', scale: 'css' })
+    await page.still()
+    await ship.screenshot({ path: 'test-results/parts-ship-action.png' })
     await ship.click()
     await toConversation(page)
-    const passed = page.locator('[data-review]').filter({ hasText: 'Passed' })
+    const passed = page.getByRole('button', { name: /^Review.*Passed/ })
     await expect(passed).toBeVisible()
     await expect(page.getByText('PR #1').first()).toBeVisible()
     await expect(shown(page, /Opened draft pull request #1/).first()).toBeVisible()
     await shoot(page, shown(page, /Opened draft pull request #1/).first(), 'shipped')
   } finally {
-    await electronApp.close()
+    await app.close()
   }
 })
 
 test('a change with an open pull request steps back into prototyping and on into a change again, on one task, branch and pull request', async () => {
-  const { electronApp, page } = await setup()
+  const { app, page } = await setup()
   try {
     await planned(page, 'Rate-limit refunds per partner. [coordinator:plan] [lead:finish] [lead:edit] [review:pass]', 'pull request')
     const title = 'Rate-limit refunds per partner'
-    const header = page.locator(`header[aria-label="${title}"]`)
+    const header = page.getByRole('banner', { name: title })
     const work = page.getByRole('region', { name: 'The project’s work' })
-    const card = work.locator('article', { has: page.getByRole('button', { name: title }) })
+    const card = work.getByRole('article').filter({ has: page.getByRole('button', { name: title }) })
     const toBoard = async () => {
       await page.getByRole('button', { name: /^Back to / }).click()
       await showPanes(page, { conversation: false, board: true })
@@ -146,7 +147,7 @@ test('a change with an open pull request steps back into prototyping and on into
     const shootCard = async (name: string) => {
       await expect(card).toBeVisible()
       await page.mouse.move(1190, 780)
-      await card.screenshot({ path: `test-results/parts-card-${name}.png`, animations: 'disabled', scale: 'css' })
+      await card.screenshot({ path: `test-results/parts-card-${name}.png`, animations: 'disabled' })
     }
 
     // Its ending: from a draft to ready for review, the open draft marked ready; then another reviewer for what ships next.
@@ -156,9 +157,9 @@ test('a change with an open pull request steps back into prototyping and on into
     await expect(line(page, /Its lead changed its parts: reviewer set to .+, reading what ships next/)).toBeVisible()
 
     // Its track shows while its lead is at work: in the header and on the board's card, with Review where it has one.
-    const track = header.locator('ol li')
+    const track = header.getByRole('listitem')
     const review = track.filter({ hasText: /^Review/ })
-    const cardReview = card.locator('ol li').filter({ hasText: /^Review/ })
+    const cardReview = card.getByRole('listitem').filter({ hasText: /^Review/ })
     /** A turn of its lead's, shot at work, header and card: Review on its track or not, as `reviews` says. */
     const atWork = async (words: string, name: string, reviews: boolean, commits: number) => {
       await tell(page, `${words} [lead:slowly] [lead:commit]`)
@@ -166,9 +167,9 @@ test('a change with an open pull request steps back into prototyping and on into
       await expect(reviews ? track.first() : header.getByText(/^(Following up|Working|Implementing)$/)).toBeVisible()
       await expect(review).toHaveCount(reviews ? 1 : 0)
       await page.mouse.move(1190, 780)
-      await header.screenshot({ path: `test-results/parts-header-${name}.png`, animations: 'disabled', scale: 'css' })
+      await header.screenshot({ path: `test-results/parts-header-${name}.png`, animations: 'disabled' })
       await toBoard()
-      if (reviews) await expect(card.locator('ol li').first()).toBeVisible()
+      if (reviews) await expect(card.getByRole('listitem').first()).toBeVisible()
       await expect(cardReview).toHaveCount(reviews ? 1 : 0)
       await shootCard(name)
       await expect(card.getByText(`${commits} commit${commits === 1 ? '' : 's'} not shipped`)).toBeVisible()
@@ -202,12 +203,12 @@ test('a change with an open pull request steps back into prototyping and on into
     await toBoard()
     await shootCard('shipped')
   } finally {
-    await electronApp.close()
+    await app.close()
   }
 })
 
 test('a chat becomes a change on the person’s word, ships as one, and becomes a chat again', async () => {
-  const { electronApp, page } = await setup()
+  const { app, page } = await setup()
   try {
     await page.getByRole('radio', { name: 'Tasks' }).click()
     await showPanes(page, { conversation: true, board: true })
@@ -227,12 +228,12 @@ test('a chat becomes a change on the person’s word, ships as one, and becomes 
     await expect(chat).toBeVisible()
     await shoot(page, chat, 'change-to-chat')
   } finally {
-    await electronApp.close()
+    await app.close()
   }
 })
 
 test('its review, its lead and where it works change both ways on the person’s word, on the lead’s own task', async () => {
-  const { electronApp, page } = await setup()
+  const { app, page } = await setup()
   try {
     await planned(page, 'Retry the checkout call. [coordinator:plan] [lead:finish] [lead:edit] [review:pass]', 'pull request')
 
@@ -255,12 +256,12 @@ test('its review, its lead and where it works change both ways on the person’s
     await tell(page, `Back to a worktree. ${call('change_part', { part: 'folder', to: 'worktree' })}`)
     await expect(shown(page, /works in a worktree of its own|moves once it can/).last()).toBeVisible()
   } finally {
-    await electronApp.close()
+    await app.close()
   }
 })
 
 test('the menu’s Make it a change makes a prototype a change in one press', async () => {
-  const { electronApp, page } = await setup()
+  const { app, page } = await setup()
   try {
     await planned(
       page,
@@ -273,8 +274,8 @@ test('the menu’s Make it a change makes a prototype a change in one press', as
     await expect(item).toBeVisible()
     await item.hover()
     await page.mouse.move(1180, 780)
-    await still(page)
-    await menu.screenshot({ path: 'test-results/parts-menu.png', scale: 'css', animations: 'disabled' })
+    await page.still()
+    await menu.screenshot({ path: 'test-results/parts-menu.png', animations: 'disabled' })
     await item.click()
     await expect(line(page, /You made it a Change: reviewer set to .+, ending in a draft pull request/)).toBeVisible()
     // Made a change, it isn't offered again.
@@ -282,6 +283,6 @@ test('the menu’s Make it a change makes a prototype a change in one press', as
     await expect(page.getByRole('menu').getByRole('menuitem', { name: 'Make it a change' })).toHaveCount(0)
     await page.keyboard.press('Escape')
   } finally {
-    await electronApp.close()
+    await app.close()
   }
 })
