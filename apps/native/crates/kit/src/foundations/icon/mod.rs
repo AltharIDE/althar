@@ -91,12 +91,15 @@ impl RenderOnce for Icon {
         let mut icon = div().flex_none().size(px(self.size));
         icon.style().refine(&self.style);
         let drawn = drawing(self.name.file(), self.size);
-        icon.child(Picture::new(match self.filled {
-            true => drawn
-                .replacen(r#"fill="none""#, r#"fill="currentColor""#, 1)
-                .into(),
-            false => drawn,
-        }))
+        icon.child(
+            Picture::new(match self.filled {
+                true => drawn
+                    .replacen(r#"fill="none""#, r#"fill="currentColor""#, 1)
+                    .into(),
+                false => drawn,
+            })
+            .square(),
+        )
     }
 }
 
