@@ -10,13 +10,17 @@
 //!
 //! On macOS each subprocess shuts itself in as it starts, before CEF's framework is loaded, by the library CEF brings for
 //! it ([`enter`]), under rules the browser's process hands it.
+//!
+//! On Windows the program that starts Chromium's processes must have the sandbox built in, which only CEF's own starter
+//! does: the helper that ships is that starter, with this crate as its library.
 
+use std::ffi::c_void;
 use std::path::Path;
 
 /// Whether Chromium can sandbox its processes here: tried as it does it, a user namespace with another namespace made in
 /// it, in a child that does nothing else. Asked before any thread starts, as a fork carries only its own.
 #[cfg(target_os = "linux")]
-pub fn usable(_: &Path) -> bool {
+pub fn usable(_: &Path, _: *mut c_void) -> bool {
     // SAFETY: a fork of a process with one thread; the child calls only what is async-signal-safe and leaves at once.
     unsafe {
         if libc::geteuid() == 0 {
@@ -47,7 +51,7 @@ pub fn usable(_: &Path) -> bool {
 
 /// Whether CEF's download brought the library its subprocesses shut themselves in with.
 #[cfg(target_os = "macos")]
-pub fn usable(cef_dir: &Path) -> bool {
+pub fn usable(cef_dir: &Path, _: *mut c_void) -> bool {
     cef_dir.join(LIBRARY).is_file()
 }
 
@@ -59,7 +63,7 @@ const LIBRARY: &str = "Chromium Embedded Framework.framework/Libraries/libcef_sa
 /// process lasts.
 #[cfg(target_os = "macos")]
 pub fn enter(cef_dir: &Path, args: &cef::MainArgs) -> Result<(), String> {
-    use std::ffi::{c_char, c_int, c_void};
+    use std::ffi::{c_char, c_int};
 
     let ruled =
         std::env::args_os().any(|arg| arg.to_string_lossy().starts_with("--seatbelt-client="));
@@ -88,8 +92,8 @@ pub fn enter(cef_dir: &Path, args: &cef::MainArgs) -> Result<(), String> {
     Ok(())
 }
 
-/// Windows: not yet (`althar_web`'s documentation says what it needs).
+/// Whether CEF's starter program started this one, with the sandbox it made. Cargo's own build of the helper has none.
 #[cfg(windows)]
-pub fn usable(_: &Path) -> bool {
-    false
+pub fn usable(_: &Path, made: *mut c_void) -> bool {
+    !made.is_null()
 }

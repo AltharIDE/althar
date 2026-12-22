@@ -200,6 +200,137 @@ fn a_page_runs_in_chromiums_sandbox() {
     web.close(page);
 }
 
+/// On Windows Chromium gives each renderer a token at the system's lowest level of trust, which nothing of the person's
+/// lets in: as the package has the helper, started by CEF's own program (`ALTHAR_WEB_SANDBOX=1`).
+#[cfg(windows)]
+#[test]
+fn a_page_runs_in_chromiums_sandbox_as_packaged() {
+    let Some(cef) = cef() else {
+        eprintln!("skipped: ALTHAR_CEF_DIR doesn't hold CEF");
+        return;
+    };
+    if std::env::var_os("ALTHAR_WEB_SANDBOX").is_none() {
+        eprintln!("skipped: ALTHAR_WEB_SANDBOX doesn't say the helper is the packaged one");
+        return;
+    }
+    let cache = tempfile::tempdir().unwrap();
+    let web = Web::new(
+        helper(),
+        cache.path().into(),
+        format!("live-sandbox-{}", std::process::id()),
+    );
+    web.set_cef(cef);
+    let (tell, events) = mpsc::channel();
+    let page = web
+        .open(
+            Opening {
+                url: "data:text/html,<p>Kept in".into(),
+                width: 200,
+                height: 100,
+                scale: 1.0,
+                purpose: Purpose::Beside,
+                profile: Some("task-sandbox".into()),
+                listening: vec![],
+                allowed: vec![],
+            },
+            move |event| {
+                let _ = tell.send(event);
+            },
+        )
+        .unwrap();
+    wait_for(&events, "frame", |event| {
+        matches!(event, PageEvent::Frame { .. })
+    });
+    let trust: Vec<(u32, Option<u32>)> = integrity::under(std::process::id())
+        .into_iter()
+        .map(|pid| (pid, integrity::of(pid)))
+        .collect();
+    assert!(
+        trust.iter().any(|(_, level)| *level == Some(0)),
+        "no process of the page's is untrusted: {trust:?}"
+    );
+    web.close(page);
+}
+
+/// How far Windows trusts a process: its token's integrity level, 0 where it is untrusted, 0x2000 as a person starts it.
+#[cfg(windows)]
+mod integrity {
+    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::Security::{
+        GetSidSubAuthority, GetSidSubAuthorityCount, GetTokenInformation, TOKEN_MANDATORY_LABEL,
+        TOKEN_QUERY, TokenIntegrityLevel,
+    };
+    use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
+        TH32CS_SNAPPROCESS,
+    };
+    use windows_sys::Win32::System::Threading::{
+        OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+
+    /// Every process under `root`.
+    pub fn under(root: u32) -> Vec<u32> {
+        let mut all: Vec<(u32, u32)> = Vec::new();
+        // SAFETY: the entry says its own size, and the snapshot is closed once read.
+        unsafe {
+            let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+            assert_ne!(snapshot, INVALID_HANDLE_VALUE);
+            let mut entry: PROCESSENTRY32W = std::mem::zeroed();
+            entry.dwSize = size_of::<PROCESSENTRY32W>() as u32;
+            let mut more = Process32FirstW(snapshot, &mut entry);
+            while more != 0 {
+                all.push((entry.th32ProcessID, entry.th32ParentProcessID));
+                more = Process32NextW(snapshot, &mut entry);
+            }
+            CloseHandle(snapshot);
+        }
+        let mut found = vec![root];
+        let mut at = 0;
+        while at < found.len() {
+            let parent = found[at];
+            for (pid, of) in &all {
+                if *of == parent && !found.contains(pid) {
+                    found.push(*pid);
+                }
+            }
+            at += 1;
+        }
+        found.split_off(1)
+    }
+
+    pub fn of(pid: u32) -> Option<u32> {
+        // SAFETY: every handle is closed, and the label is read from a buffer aligned and as long as Windows said it filled.
+        unsafe {
+            let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+            if process.is_null() {
+                return None;
+            }
+            let mut token: HANDLE = std::ptr::null_mut();
+            let opened = OpenProcessToken(process, TOKEN_QUERY, &mut token);
+            CloseHandle(process);
+            if opened == 0 {
+                return None;
+            }
+            let mut label = [0u64; 16];
+            let mut length = 0;
+            let read = GetTokenInformation(
+                token,
+                TokenIntegrityLevel,
+                label.as_mut_ptr().cast(),
+                size_of_val(&label) as u32,
+                &mut length,
+            );
+            CloseHandle(token);
+            if read == 0 {
+                return None;
+            }
+            let sid = (*label.as_ptr().cast::<TOKEN_MANDATORY_LABEL>()).Label.Sid;
+            let last = u32::from(*GetSidSubAuthorityCount(sid)).checked_sub(1)?;
+            Some(*GetSidSubAuthority(sid, last))
+        }
+    }
+}
+
 /// What a page runs is in Chromium's sandbox, as Electron's was: its renderer under a filter of the system calls it may
 /// make, in namespaces of its own, where it finds no other process. `ALTHAR_WEB_SANDBOX=1` says this system allows it,
 /// so a run where it should be there fails without it.
@@ -1767,6 +1898,224 @@ fn a_canvas_version_is_drawn_from_the_artifact_store_and_exported_as_a_pdf() {
     if let Some(out) = std::env::var_os("ALTHAR_WEB_SHOTS") {
         std::fs::write(PathBuf::from(out).join("canvas.pdf"), &pdf).unwrap();
     }
+    web.stop();
+}
+
+/// Each kind of canvas downloads as each format it offers, where the person says: drawn in a page nobody sees, at the
+/// size asked, and a download that fails leaves what was there before.
+#[test]
+fn a_canvas_and_a_board_of_it_download_as_each_format() {
+    use althar_web::canvases::board_download::BoardFormat;
+    use althar_web::canvases::boards::GroundDownload;
+    use althar_web::canvases::drawn::{DownloadFormat, Saves};
+    use althar_web::canvases::manifest::{
+        CanvasFile, CanvasManifest, artifact_path, manifest_bytes,
+    };
+    use althar_web::canvases::shown::Canvases;
+    use althar_web::canvases::views::CanvasTarget;
+    use sha2::{Digest, Sha256};
+    let cache = tempfile::tempdir().unwrap();
+    let Some(web) = web_for("canvas-download", cache.path()) else {
+        eprintln!("skipped: ALTHAR_CEF_DIR doesn't hold CEF");
+        return;
+    };
+    let store = tempfile::tempdir().unwrap();
+    let keep = |bytes: &[u8]| {
+        let digest: String = Sha256::digest(bytes)
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        let path = artifact_path(store.path(), &digest);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, bytes).unwrap();
+        digest
+    };
+    let canvas = |number: u32, files: &[(&str, &str, &str)]| CanvasTarget {
+        project_id: "proj_0123456789abcdef0123456789abcdef".into(),
+        canvas_id: "cnv_0123456789abcdef0123456789abcdef".into(),
+        version: number,
+        manifest: keep(&manifest_bytes(&CanvasManifest {
+            entry: files[0].0.into(),
+            files: (files.iter())
+                .map(|(name, text, kind)| {
+                    CanvasFile::new(name, &keep(text.as_bytes()), text.len() as u64, kind)
+                })
+                .collect(),
+        })),
+        boards: false,
+    };
+    // A page's pixel, and the picture's size: red, green, blue, how far it covers.
+    let picture = |path: &std::path::Path, x: u32, y: u32| {
+        let decoder =
+            png::Decoder::new(std::io::BufReader::new(std::fs::File::open(path).unwrap()));
+        let mut reader = decoder.read_info().unwrap();
+        let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
+        let info = reader.next_frame(&mut pixels).unwrap();
+        let samples = info.color_type.samples();
+        let at = (y as usize * info.width as usize + x as usize) * samples;
+        let mut pixel = pixels[at..at + samples].to_vec();
+        pixel.resize(4, 255);
+        (info.width, info.height, pixel)
+    };
+    let canvases = Canvases::new(web.clone(), store.path().into(), String::new());
+    let to = tempfile::tempdir().unwrap();
+    let save = |target: &CanvasTarget, format, extension: &str| {
+        let download = canvases.download(target, "The plan", format, None).unwrap();
+        assert_eq!(
+            download.saves,
+            Saves::File {
+                name: "The plan".into(),
+                extension: extension.into()
+            }
+        );
+        let path = to.path().join(format!("{}.{extension}", target.version));
+        canvases.save(&download, &path).unwrap()
+    };
+
+    // A page, as tall as what is in it, its script run and its pictures waited for.
+    let page = canvas(
+        1,
+        &[
+            (
+                "index.html",
+                "<!doctype html><body style='margin:0'><div id=a style='height:1200px'></div><div style='height:300px;background:#00f'></div>\
+                 <script>document.getElementById('a').style.background='#f00'</script>",
+                "text/html",
+            ),
+            ("deep/notes.txt", "kept", "text/plain"),
+        ],
+    );
+    let png = save(&page, DownloadFormat::Png, "png");
+    if let Some(out) = std::env::var_os("ALTHAR_WEB_SHOTS") {
+        std::fs::copy(&png, PathBuf::from(out).join("canvas.png")).unwrap();
+    }
+    assert_eq!(picture(&png, 700, 600), (1440, 1500, vec![255, 0, 0, 255]));
+    assert_eq!(picture(&png, 1439, 1400).2, [0, 0, 255, 255]);
+    let pdf = std::fs::read(save(&page, DownloadFormat::Pdf, "pdf")).unwrap();
+    assert!(pdf.starts_with(b"%PDF"));
+    let files = canvases
+        .download(&page, "The plan", DownloadFormat::Files, None)
+        .unwrap();
+    assert_eq!(files.saves, Saves::Folder);
+    let first = canvases.save(&files, to.path()).unwrap();
+    assert_eq!(first, to.path().join("The plan"));
+    assert_eq!(
+        std::fs::read_to_string(first.join("deep").join("notes.txt")).unwrap(),
+        "kept"
+    );
+    // Again, it goes beside the first rather than into it.
+    assert_eq!(
+        canvases.save(&files, to.path()).unwrap(),
+        to.path().join("The plan-2")
+    );
+
+    // A drawing at twice its size, on nothing.
+    let drawing = canvas(
+        2,
+        &[(
+            "logo.svg",
+            "<svg xmlns='http://www.w3.org/2000/svg' width='60' height='40'><rect width='30' height='40' fill='#0f0'/></svg>",
+            "image/svg+xml",
+        )],
+    );
+    let png = save(&drawing, DownloadFormat::Png, "png");
+    assert_eq!(picture(&png, 20, 40), (120, 80, vec![0, 255, 0, 255]));
+    assert_eq!(
+        picture(&png, 100, 40).2[3],
+        0,
+        "clear where nothing is drawn"
+    );
+    let source = std::fs::read_to_string(save(&drawing, DownloadFormat::Source, "svg")).unwrap();
+    assert!(source.starts_with("<svg"));
+
+    // One that isn't a drawing says so, and leaves the file that was there.
+    let broken = canvas(3, &[("logo.svg", "<p>not one</p>", "image/svg+xml")]);
+    let was = to.path().join("3.png");
+    std::fs::write(&was, "mine").unwrap();
+    let said = althar_words::words().main.app.canvases;
+    let download = canvases
+        .download(&broken, "The plan", DownloadFormat::Png, None)
+        .unwrap();
+    assert_eq!(canvases.save(&download, &was), Err(said.not_svg.into()));
+    assert_eq!(std::fs::read_to_string(&was).unwrap(), "mine");
+    assert!(
+        std::fs::read_dir(to.path())
+            .unwrap()
+            .flatten()
+            .all(|entry| !entry.file_name().to_string_lossy().starts_with('.')),
+        "nothing half written is left"
+    );
+    assert_eq!(
+        canvases
+            .download(&page, "The plan", DownloadFormat::Source, None)
+            .err(),
+        Some(said.format.into())
+    );
+
+    // Boards: each its own picture in its page's folder, or one page each of a PDF; and one alone, larger.
+    let colour =
+        |colour: &str| format!("<!doctype html><body style='margin:0;background:{colour}'>");
+    let (red, blue) = (colour("#f00"), colour("#00f"));
+    let boards = canvas(
+        4,
+        &[
+            (
+                "canvas.json",
+                r#"{"boards":[{"name":"Start","file":"start.html","width":400,"height":300},{"name":"End","file":"end.html","width":200,"height":500}]}"#,
+                "application/json",
+            ),
+            ("start.html", &red, "text/html"),
+            ("end.html", &blue, "text/html"),
+        ],
+    );
+    let every = canvases
+        .download(&boards, "Flow", DownloadFormat::Png, None)
+        .unwrap();
+    assert_eq!(every.saves, Saves::Folder);
+    let folder = canvases.save(&every, to.path()).unwrap();
+    let page = std::fs::read_dir(&folder).unwrap().next().unwrap().unwrap();
+    assert_eq!(
+        picture(&page.path().join("Start.png"), 10, 10),
+        (400, 300, vec![255, 0, 0, 255])
+    );
+    assert_eq!(
+        picture(&page.path().join("End.png"), 199, 499),
+        (200, 500, vec![0, 0, 255, 255])
+    );
+    let pdf = std::fs::read(save(&boards, DownloadFormat::Pdf, "pdf")).unwrap();
+    assert!(pdf.starts_with(b"%PDF"));
+    let one = |board, format, scale| {
+        canvases.board_download(
+            &boards,
+            &GroundDownload {
+                page: 0,
+                board,
+                format,
+                scale,
+            },
+        )
+    };
+    let end = one(1, BoardFormat::Png, 3).unwrap();
+    assert_eq!(
+        end.saves,
+        Saves::File {
+            name: "End@3x".into(),
+            extension: "png".into()
+        }
+    );
+    let end = canvases.save(&end, &to.path().join("end.png")).unwrap();
+    assert_eq!(picture(&end, 599, 1499), (600, 1500, vec![0, 0, 255, 255]));
+    let jpg = one(0, BoardFormat::Jpg, 1).unwrap();
+    let jpg = canvases.save(&jpg, &to.path().join("start.jpg")).unwrap();
+    assert!(std::fs::read(jpg).unwrap().starts_with(&[0xff, 0xd8]));
+    assert_eq!(
+        one(2, BoardFormat::Png, 1).err(),
+        Some(said.no_board.into())
+    );
+    assert_eq!(
+        one(0, BoardFormat::Svg, 1).err(),
+        Some(said.board_format.into())
+    );
     web.stop();
 }
 

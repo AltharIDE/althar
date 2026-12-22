@@ -7,6 +7,7 @@
 //! screenshot offscreen ([`shots`]), the ports no canvas may reach, and the pages of tasks settled. A page an agent
 //! opens shows beside its conversation whenever that conversation is on show.
 
+use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -17,7 +18,8 @@ use althar_shell::runtime::{Answer, Runtime, ToRuntime};
 use althar_shell::services::packaged;
 use althar_shell::windows::external::thread_link_address;
 use althar_web::beside::Beside;
-use althar_web::canvases::boards::{GroundPart, GroundPin, boards_at};
+use althar_web::canvases::boards::{GroundDownload, GroundPart, GroundPin, boards_at};
+use althar_web::canvases::drawn::{Download, Saves};
 use althar_web::canvases::ground::{self, Laid};
 use althar_web::canvases::manifest::{artifact_path, file_in, manifest_at};
 use althar_web::canvases::shown::Canvases;
@@ -39,7 +41,7 @@ use althar_window::features::canvases::model::{BoardPart, Pin};
 use althar_window::shared::cards::run_of::RunOpen;
 use althar_window::shared::composer::picked::{Picked, Rect};
 use althar_window::views::{TaskScreen, WindowView};
-use gpui_kit::{App, AppContext, AsyncApp, Entity, Global, Task, WeakEntity};
+use gpui_kit::{App, AppContext, AsyncApp, Entity, Global, PathPromptOptions, Task, WeakEntity};
 
 use crate::control::PagesAsk;
 
@@ -471,6 +473,9 @@ impl PageHost for Opening {
         let ready = cx
             .background_executor()
             .spawn(async move { ensure_cef(core) });
+        // The page's own, for the board whose Download is pressed in it: known once it is made.
+        let drawn: Rc<RefCell<Option<WeakEntity<CanvasPage>>>> = Rc::default();
+        let (pressed, downloading) = (drawn.clone(), (canvases.clone(), target.clone()));
         let page = cx.new(|cx| {
             CanvasPage::new(
                 core.web.clone(),
@@ -479,6 +484,12 @@ impl PageHost for Opening {
                 laid,
                 ready,
                 Rc::new(move |news, cx| {
+                    if let ground::News::Download(board) = &news {
+                        let (canvases, target) = downloading.clone();
+                        if let Some(page) = pressed.borrow().clone() {
+                            download_board(page, canvases, target, *board, cx);
+                        }
+                    }
                     if let Some(news) = said_of(news) {
                         hears(news, cx);
                     }
@@ -486,6 +497,7 @@ impl PageHost for Opening {
                 cx,
             )
         });
+        *drawn.borrow_mut() = Some(page.downgrade());
         Some(CanvasPlace {
             view: page.clone().into(),
             hand: Rc::new(Hand(page)),
@@ -513,7 +525,69 @@ fn ground_script() -> Option<String> {
     std::fs::read_to_string(or_built("overlay/ground.js")).ok()
 }
 
-/// What a canvas's view says, as the window hears it. A board's download isn't here yet.
+/// Downloads the board whose button was pressed: asks where to save it, draws it there, and tells its ground how that
+/// went, which its button says.
+fn download_board(
+    page: WeakEntity<CanvasPage>,
+    canvases: Canvases,
+    target: CanvasTarget,
+    board: GroundDownload,
+    cx: &mut App,
+) {
+    cx.spawn(async move |cx: &mut AsyncApp| {
+        let checking = (canvases.clone(), target.clone());
+        let checked = cx
+            .background_executor()
+            .spawn(async move { checking.0.board_download(&checking.1, &board) })
+            .await;
+        let done = match checked {
+            Ok(download) => save_download(canvases, download, cx).await.map(|_| ()),
+            Err(why) => Err(why),
+        };
+        let _ = page.update(cx, |page, _| {
+            if let Some(ground) = page.ground() {
+                let why = done.as_ref().err().map(String::as_str);
+                ground.downloaded(board.page, board.board, why);
+            }
+        });
+    })
+    .detach();
+}
+
+/// Asks the person where a download goes, and makes it there: what was saved, or nothing where they called it off.
+async fn save_download(
+    canvases: Canvases,
+    download: Download,
+    cx: &mut AsyncApp,
+) -> Result<Option<PathBuf>, String> {
+    let folder = althar_shell::system::open::downloads();
+    let chosen = match &download.saves {
+        Saves::File { name, extension } => {
+            let name = format!("{name}.{extension}");
+            let asked = cx.update(|cx| cx.prompt_for_new_path(&folder, Some(&name)));
+            asked.await.ok().and_then(Result::ok).flatten()
+        }
+        Saves::Folder => {
+            let asked = cx.update(|cx| {
+                cx.prompt_for_paths(PathPromptOptions {
+                    files: false,
+                    directories: true,
+                    multiple: false,
+                    prompt: None,
+                })
+            });
+            let folders = asked.await.ok().and_then(Result::ok).flatten();
+            folders.and_then(|folders| folders.into_iter().next())
+        }
+    };
+    let Some(at) = chosen else { return Ok(None) };
+    cx.background_executor()
+        .spawn(async move { canvases.save(&download, &at) })
+        .await
+        .map(Some)
+}
+
+/// What a canvas's view says, as the window hears it; a board's download is the app's own ([`download_board`]).
 fn said_of(news: ground::News) -> Option<CanvasNews> {
     let rect = |at: althar_web::picked::BoxRect| Rect {
         x: at.x,

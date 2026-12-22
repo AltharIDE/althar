@@ -23,7 +23,7 @@
  * seconds for there to be none, and the result says where there was one all the same. --reseed seeds the profiles again rather than putting back the kept ones; --build builds
  * the desktop app first, as `bun run test:e2e` does; --shots saves what the window shows after each phase beside the
  * result. --cold skips the warm launch and launches with no compile cache at all, as the first launch of a version.
- * The native app's command is, unless given, `althar-native` in Cargo's release folder (CARGO_TARGET_DIR, or
+ * The native app's command is, unless given, `althar-native` in Cargo's folder of what ships, `dist` (CARGO_TARGET_DIR, or
  * apps/native/target); --runtime picks its runtime by its command line, and --node gives it the Node to run its runtime
  * on (`ALTHAR_NODE`). --undriven measures the native app's window as it opens where its driver can't take the
  * scenario's steps yet, and says so.
@@ -132,7 +132,7 @@ const command =
     ? [
         join(
           process.env.CARGO_TARGET_DIR ?? join(native, 'target'),
-          'release',
+          'dist',
           process.platform === 'win32' ? 'althar-native.exe' : 'althar-native',
         ),
       ]

@@ -9,6 +9,7 @@ import { joinFeeds, refresh } from '../../../desktop/scripts/feed.ts'
 import { NOT_NOTARIZING, notarize, notaryAuth } from '../../../desktop/scripts/notarize.ts'
 import { layOut, signApp } from './mac.ts'
 import { assertResources, buildBundles, description, desktop, productName, stageResources, version } from './stage.ts'
+import { windowsHelper } from './windowsHelper.ts'
 
 /*
  * Packages the native app as Electron's is packaged (apps/desktop/scripts/package.ts), so a person's Althar updates into it: the same
@@ -52,17 +53,30 @@ if (mac && ci && !unsigned && auth === null) throw new Error(NOT_NOTARIZING)
 const RUST: Readonly<Record<string, string>> = { arm64: 'aarch64-apple-darwin', x64: 'x86_64-apple-darwin' }
 const target = process.env.CARGO_TARGET_DIR ?? join(native, 'target')
 
-/** Builds the app and its web helper for a processor; the folder they are in. */
+/** How cargo builds what ships (Cargo.toml). */
+const PROFILE = 'dist'
+const env = { ...process.env, ALTHAR_APP_VERSION: version }
+
+/** Builds the app and its web helper for a processor; the folder they are in. Windows' helper is put together after (windowsHelper.ts). */
 const buildPrograms = (arch: string) => {
   const cross = arch !== process.arch
   const triple = RUST[arch]
   if (cross && triple === undefined) throw new Error(`A Mac's build is for arm64 or x64, not ${arch}.`)
   execFileSync(
     'cargo',
-    ['build', '--locked', '--release', '-p', 'althar-native', '-p', 'althar-web-helper', ...(cross ? ['--target', triple ?? ''] : [])],
-    { cwd: native, stdio: 'inherit', env: { ...process.env, ALTHAR_APP_VERSION: version } },
+    [
+      'build',
+      '--locked',
+      '--profile',
+      PROFILE,
+      '-p',
+      'althar-native',
+      ...(windows ? [] : ['-p', 'althar-web-helper']),
+      ...(cross ? ['--target', triple ?? ''] : []),
+    ],
+    { cwd: native, stdio: 'inherit', env },
   )
-  return join(target, ...(cross ? [triple ?? ''] : []), 'release')
+  return join(target, ...(cross ? [triple ?? ''] : []), PROFILE)
 }
 
 // electron-builder is apps/desktop's.
@@ -71,7 +85,10 @@ const { build } = (await import(pathToFileURL(createRequire(join(desktop, 'packa
 }
 
 const resources = join(desktop, 'resources')
-/** What goes in here signs the installer and the app on Windows, as WINDOWS_SIGNING says in apps/desktop/scripts/package.ts. */
+/**
+ * What goes in here signs the installer and the app on Windows, as WINDOWS_SIGNING says in apps/desktop/scripts/package.ts. The web
+ * helper's DLLs are signed with it then, by `signExts` naming those of HELPER_FILES (windowsHelper.ts), or no page opens.
+ */
 const windowsSigning = {}
 
 /** What the web helper's CEF, once fetched, and GPUI need of a Linux system, by each family's names. */
@@ -216,10 +233,17 @@ for (const arch of arches) {
   } else {
     const app = join(dist, windows ? 'win-unpacked' : 'linux-unpacked')
     await stageResources(join(app, 'resources'), arch)
-    const [program, helper] = windows ? ['Althar.exe', 'althar-web-helper.exe'] : ['althar', 'althar-web-helper']
-    cpSync(join(programs, windows ? 'althar-native.exe' : 'althar-native'), join(app, program))
-    cpSync(join(programs, helper), join(app, helper))
-    if (!windows) for (const name of [program, helper]) chmodSync(join(app, name), 0o755)
+    if (windows) {
+      cpSync(join(programs, 'althar-native.exe'), join(app, 'Althar.exe'))
+      windowsHelper(app, PROFILE, env)
+    } else
+      for (const [built, name] of [
+        ['althar-native', 'althar'],
+        ['althar-web-helper', 'althar-web-helper'],
+      ] as const) {
+        cpSync(join(programs, built), join(app, name))
+        chmodSync(join(app, name), 0o755)
+      }
     process.stdout.write(`${app}\n`)
     if (folderOnly) continue
     await installers(app, arch)
