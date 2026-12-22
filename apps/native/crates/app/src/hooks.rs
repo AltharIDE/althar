@@ -76,7 +76,7 @@
 //! - `computers`: the tasks that use the computer, or ask to;
 //! - `runtime`: its process; `runtime hold`, `runtime release`: holds what the window sends it, or sends it on (hold.rs);
 //! - `attention catch`, `attention away|back`, `attention`, `attention click`: catches notifications, the count and what
-//!   keeps this computer awake; has the person be in another app, or back; what was caught; clicks the last notification;
+//!   keeps this computer awake; has the person be in another app, or back; what was caught; clicks the last notification, or with a title after it, the last of that title;
 //! - `power battery|mains`: what powers this computer, once attention is caught;
 //! - `outside catch`, `outside`: catches the pages opened outside; those opened since last asked;
 //! - `buttons catch`, `buttons`: catches what the bar's window buttons ask for; what they asked for;
@@ -692,9 +692,9 @@ async fn run(
             }),
             Err(_) => Err(format!("a place in px, not {at}")),
         },
-        ["still"] => still(view, WAIT, cx).await,
+        ["still"] => still(view, window, WAIT, cx).await,
         ["still", ms] => match ms.parse() {
-            Ok(ms) => still(view, Duration::from_millis(ms), cx).await,
+            Ok(ms) => still(view, window, Duration::from_millis(ms), cx).await,
             Err(_) => Err(format!("still waits a number of ms, not {ms}")),
         },
         ["state"] => Ok(cx.update(|cx| state(view, cx))),
@@ -1806,8 +1806,30 @@ fn end(view: &Entity<WindowView>, cx: &mut AsyncApp) -> Result<Value, String> {
     Ok(cx.update(|cx| state(view, cx)))
 }
 
+/// How long what moves is waited for, once nothing else is awaited: longer than any motion that ends.
+const MOVES: Duration = Duration::from_secs(3);
+
+/// Where each part of the last frame drawn stands: the same from one look to the next once no height or place eases.
+fn laid(window: AnyWindowHandle, cx: &mut App) -> Vec<[i32; 4]> {
+    let place = |bounds: Bounds<Pixels>| {
+        let quarters = |px: Pixels| (f32::from(px) * 4.) as i32;
+        let (at, size) = (bounds.origin, bounds.size);
+        [at.x, at.y, size.width, size.height].map(quarters)
+    };
+    let read = window.update(cx, |_, window, _| {
+        (window.elements().iter())
+            .filter(|part| part.visible())
+            .map(|part| place(part.bounds()))
+            .collect()
+    });
+    read.unwrap_or_default()
+}
+
+/// Answered once the window awaits nothing and what it draws has come to rest. What moves for as long as it shows is
+/// waited for no longer than [`MOVES`].
 async fn still(
     view: &Entity<WindowView>,
+    window: AnyWindowHandle,
     within: Duration,
     cx: &mut AsyncApp,
 ) -> Result<Value, String> {
@@ -1823,6 +1845,14 @@ async fn still(
     })
     .await
     .map_err(|_| "the window didn't come to rest".to_owned())?;
+    let by = cx.background_executor().now() + MOVES;
+    let (mut before, mut same) = (cx.update(|cx| laid(window, cx)), 0);
+    while same < STILL_LOOKS && cx.background_executor().now() < by {
+        cx.background_executor().timer(LOOK).await;
+        let now = cx.update(|cx| laid(window, cx));
+        same = if now == before { same + 1 } else { 0 };
+        before = now;
+    }
     let waited = cx
         .background_executor()
         .now()

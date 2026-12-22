@@ -280,10 +280,6 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
    grid sized its `auto` columns by the longest word of what they hold, whatever least size that says. Chromium takes
    `min-width: 0` at its word there, as Taffy already did a scroll container's zero, so a line cut short in nested
    grids holds none of them open.
-54. **Direct3D draws the scene as the other two do** (`gpui_renderer_d3d11`). Patches 34 and 47 taught Metal's and wgpu's
-   shaders a record they lengthened and a border's new style, and Windows' weren't here to teach: every shadow of a batch
-   after its first was read from the wrong place, a button's edge as a cyan box, and dashes were Zed's. Its shaders have
-   both now, and the renderer doesn't build where a record is longer or shorter than they read it.
 54. **What a box holds is cut to its round corners** (`gpui`, `gpui_renderer_wgpu`, `gpui_platform_apple`). A content
     mask is a rectangle, so a picture, a header or a last row showed square past the corners of a card that hides its
     overflow. `Window::with_rounded_mask` is `with_content_mask` with radii, and a `div` whose overflow is hidden both
@@ -305,7 +301,15 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
    `max-width` first, so a long line with a `max-width` gave up too large a share of the room missing.
 57. **A line cut short is kept with all it says** (`gpui`, `test-support` only). `PaintedText::whole` is a line's words
    from its start, where an ellipsis stands for the rest: a browser's `textContent`, which an end-to-end spec reads.
-
+58. **Direct3D draws the scene as the other two do** (`gpui_renderer_d3d11`). Patches 34 and 47 taught Metal's and wgpu's
+   shaders a record they lengthened and a border's new style, and Windows' weren't here to teach: every shadow of a batch
+   after its first was read from the wrong place, a button's edge as a cyan box, and dashes were Zed's. Its shaders have
+   both now, and the renderer doesn't build where a record is longer or shorter than they read it.
+59. **The app answers before the system ends it** (`gpui`, `gpui_platform_macos`, `gpui_platform_windows`). A Mac's Dock,
+   a logout and a shutdown ended the app at once, and Windows ended its session with no say of the app's, so Quit's
+   question was never asked and the runtime never stopped cleanly. Where the app takes `App::on_end_asked`, the system
+   waits until it quits (`App::quit`) or goes on (`App::stay`): `applicationShouldTerminate:` answers later, and
+   `WM_QUERYENDSESSION` holds the session with a reason Windows shows.
 
 ### What the patches don't do yet
 
