@@ -20,6 +20,7 @@ use crate::{
     ActiveTheme,
     aria::{Aria, AriaExt as _, Live},
     control::{edge, shadows},
+    css::El,
     foundations::{Icon, IconName},
     motion::{self, Transform, moved},
     observe::Observe as _,
@@ -392,12 +393,15 @@ impl RenderOnce for MergeButton {
         let merge = press(true, Some(on_merge));
         let measured = |part: AnyElement| -> AnyElement {
             let seen = seen.clone();
-            div()
-                .relative()
-                .flex()
-                .max_w_full()
-                .child(part)
-                .child(
+            // The button stands where the web's does: where its parent is a column, it stretches across it, and a
+            // consumer's `> *` reaches it through this box (`.actions > * { flex: 1 1 0 }`).
+            El::new()
+                .style("position", "relative")
+                .style("display", "flex")
+                .style("flex-direction", "column")
+                .style("max-width", "100%")
+                .element(part)
+                .element(
                     canvas(move |bounds, _, _| seen.set(Some(bounds)), |_, _, _, _| {})
                         .absolute()
                         .size_full(),
@@ -416,6 +420,11 @@ impl RenderOnce for MergeButton {
                     button = button.aria_label(label);
                 }
                 button.style().refine(&self.style);
+                // A button's words stay in its middle however wide it is stretched.
+                button
+                    .style()
+                    .justify_content
+                    .get_or_insert(gpui_kit::JustifyContent::Center);
                 measured(button.into_any_element())
             }
             Some(_) => {

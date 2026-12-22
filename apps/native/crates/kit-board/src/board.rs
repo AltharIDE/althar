@@ -172,7 +172,13 @@ fn tracks(lanes: &[LaneCount], rails: &[BoardLane], width: f32, narrowest: f32) 
     };
     lanes
         .iter()
-        .map(|one| if rails.contains(&one.lane) { RAIL } else { each })
+        .map(|one| {
+            if rails.contains(&one.lane) {
+                RAIL
+            } else {
+                each
+            }
+        })
         .collect()
 }
 
@@ -288,7 +294,7 @@ impl RenderOnce for Board {
         let before = kept.read(cx).rails.clone();
         if let Some(before) = before.filter(|before| *before != rails && width > 0.) {
             let was = tracks(&self.lanes, &before, width, narrowest);
-            let from = match kept.read(cx).ease.as_ref().map(ColumnsEase::clone) {
+            let from = match kept.read(cx).ease.clone() {
                 Some(ease) => easing_columns(&ease, &was, window, cx).unwrap_or(was),
                 None => was,
             };
