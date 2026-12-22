@@ -7,8 +7,8 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use althar_window::shared::items::model::{
-    Accepting, Message, NewestReads, Queued, Sendings, Session, id_of, is_sending, reading_now,
-    user_message, waiting,
+    Accepting, Message, NewestReads, Queued, Sendings, Session, id_of, is_sending,
+    reading_locally_of, reading_now, user_message, waiting,
 };
 use serde_json::json;
 use thread_fixtures::*;
