@@ -1,4 +1,4 @@
-import { execFileSync, spawn, type ChildProcess } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import { chmodSync, copyFileSync, existsSync, realpathSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -7,23 +7,26 @@ import { Schema } from 'effect'
 import { ClientDeviceId, WorkspaceId } from '@althar/contracts'
 import { ownPort } from '@althar/testing'
 import { budget } from '@althar/testing/budget'
-import { expect, test, type ElectronApplication } from '@playwright/test'
+import { test } from '@playwright/test'
 
-import { launch, openFirstProject, still } from './support'
+import { type App, expect, launch } from './driver/driver'
+import { ELECTRON } from './driver/electron'
+import { openFirstProject } from './driver/flows'
 
 const progress = (message: string) => process.stdout.write(`${message}\n`)
-/** A blocked native keychain dialog must produce a failed test, rather than leave its Electron worker hanging. */
-const closeDesktop = async (app: ElectronApplication, child: ChildProcess) => {
+/** A blocked native keychain dialog must produce a failed test, rather than leave its worker hanging. */
+const closeDesktop = async (app: App) => {
   const deadline = AbortSignal.timeout(budget.medium)
-  let forced = false
-  const force = () => {
-    forced = true
-    child.kill('SIGKILL')
-  }
+  let force = () => {}
+  const late = new Promise<never>((_, reject) => {
+    force = () => {
+      ELECTRON.get(app)?.electronApp.process().kill('SIGKILL')
+      reject(new Error('The desktop did not close within its shutdown budget.'))
+    }
+  })
   deadline.addEventListener('abort', force, { once: true })
   try {
-    await app.close()
-    if (forced) throw new Error('The desktop did not close within its shutdown budget.')
+    await Promise.race([app.close(), late])
   } finally {
     deadline.removeEventListener('abort', force)
   }
@@ -90,6 +93,11 @@ test('pairs a desktop with a separate HTTPS workspace, reconnects after restart 
     projectId: Schema.String,
     taskId: Schema.String,
   })
+  const savedSchema = Schema.Struct({
+    homes: Schema.Array(
+      Schema.Struct({ id: Schema.String, https: Schema.optional(Schema.Struct({ deviceId: Schema.optional(Schema.String) })) }),
+    ),
+  })
   const start = async () => {
     let output = ''
     const child = spawn(process.execPath, [entry, 'serve', root, String(port)], { stdio: ['ignore', 'pipe', 'pipe'] })
@@ -126,31 +134,33 @@ test('pairs a desktop with a separate HTTPS workspace, reconnects after restart 
       ? { HOME: process.env.HOME }
       : {}),
   }
-  let {
-    electronApp,
-    page,
-    child: desktopChild,
-  } = await launch(clientRoot, clientEnvironment).catch(async (error: unknown) => {
+  let app = await launch(clientRoot, clientEnvironment).catch(async (error: unknown) => {
     host.child.kill('SIGTERM')
     await host.closed
     throw error
   })
+  let page = app.window
   try {
     progress('Native pairing: desktop opened')
-    await openFirstProject(electronApp, page, repo(clientRoot, 'local-project'))
+    await openFirstProject(app, repo(clientRoot, 'local-project'))
     progress('Native pairing: local project opened')
-    progress(`Native pairing: keyring application ${await electronApp.evaluate(({ app }) => app.getName())}`)
-    const storage = await electronApp.evaluate(({ app, safeStorage }) => ({
-      available: safeStorage.isEncryptionAvailable(),
-      backend: process.platform === 'linux' ? safeStorage.getSelectedStorageBackend() : 'OS keychain',
-      mocked: app.commandLine.hasSwitch('use-mock-keychain'),
-      passwordStore: app.commandLine.getSwitchValue('password-store'),
-    }))
-    expect(storage.available, 'Pairing requires a real OS keyring in this native test').toBe(true)
-    expect(storage.backend).not.toBe('basic_text')
-    expect(storage.backend).not.toBe('unknown')
-    expect(storage.mocked).toBe(false)
-    expect(storage.passwordStore).not.toBe('basic')
+    // Electron can seal with less than the system's keyring, a test's mock or plain text; the native app has nothing else to
+    // seal with, and pairs nothing without it.
+    const electronApp = ELECTRON.get(app)?.electronApp
+    if (electronApp !== undefined) {
+      const storage = await electronApp.evaluate(({ app, safeStorage }) => ({
+        available: safeStorage.isEncryptionAvailable(),
+        backend: process.platform === 'linux' ? safeStorage.getSelectedStorageBackend() : 'OS keychain',
+        mocked: app.commandLine.hasSwitch('use-mock-keychain'),
+        passwordStore: app.commandLine.getSwitchValue('password-store'),
+      }))
+      // Pairing requires a real OS keyring in this native test.
+      expect(storage.available).toBe(true)
+      expect(storage.backend).not.toBe('basic_text')
+      expect(storage.backend).not.toBe('unknown')
+      expect(storage.mocked).toBe(false)
+      expect(storage.passwordStore).not.toBe('basic')
+    }
     progress('Native pairing: real OS keyring available')
     const invitation = Schema.decodeUnknownSync(Schema.Struct({ code: Schema.String }))(
       JSON.parse(execFileSync(process.execPath, [entry, 'pair', root], { encoding: 'utf8' })),
@@ -161,28 +171,26 @@ test('pairs a desktop with a separate HTTPS workspace, reconnects after restart 
     await page.getByRole('dialog', { name: 'Your first workspace' }).getByRole('button', { name: 'Set one up' }).click()
     await page.getByRole('radio', { name: /^With a pairing code/ }).click()
     await page.getByRole('button', { name: 'Paste its code', exact: true }).click()
-    await still(page)
-    await page.screenshot({ path: 'test-results/pairing-flow-01-entry.png', scale: 'css' })
+    await page.still()
+    await page.screenshot({ path: 'test-results/pairing-flow-01-entry.png' })
     await page.getByLabel('Pairing code', { exact: true }).fill(invitation.code)
     await expect(page.getByText(`https://127.0.0.1:${port}`, { exact: true })).toBeVisible()
     await page.getByLabel('Name', { exact: true }).fill('My VPS')
-    await still(page)
-    await page.screenshot({ path: 'test-results/pairing-flow-02-confirm.png', scale: 'css' })
-    await page.emulateMedia({ colorScheme: 'dark' })
-    await still(page)
-    await page.screenshot({ path: 'test-results/pairing-flow-02-confirm-dark.png', scale: 'css' })
-    await page.emulateMedia({ colorScheme: 'light' })
-    await still(page)
-    const opened = electronApp.waitForEvent('window', { predicate: (candidate) => candidate !== page })
-    await page.getByRole('button', { name: 'Pair and open', exact: true }).click()
+    await page.still()
+    await page.screenshot({ path: 'test-results/pairing-flow-02-confirm.png' })
+    await page.emulate({ colorScheme: 'dark' })
+    await page.still()
+    await page.screenshot({ path: 'test-results/pairing-flow-02-confirm-dark.png' })
+    await page.emulate({ colorScheme: 'light' })
+    await page.still()
     let remote = await Promise.race([
-      opened,
+      app.opening(() => page.getByRole('button', { name: 'Pair and open', exact: true }).click()),
       page
         .getByRole('dialog')
         .getByRole('alert')
-        .waitFor({ state: 'visible' })
+        .waitFor()
         .then(async () => {
-          throw new Error(await page.getByRole('dialog').getByRole('alert').innerText())
+          throw new Error((await page.getByRole('dialog').getByRole('alert').textContent()) ?? '')
         }),
     ])
     await expect(remote.getByRole('button', { name: 'My VPS, connected. Computers', exact: true })).toBeVisible()
@@ -192,26 +200,20 @@ test('pairs a desktop with a separate HTTPS workspace, reconnects after restart 
       .getByRole('button', { name: /^remote-project/ })
       .click()
     await expect(remote.getByRole('heading', { name: 'remote-project', exact: true })).toBeVisible()
-    expect(await remote.evaluate(async () => (await window.althar.workspaces!.state()).identity?.role)).toBe('socket')
-    expect(
-      await remote.evaluate(async () => {
-        try {
-          await window.althar.pickFolder()
-          return 'allowed'
-        } catch {
-          return 'refused'
-        }
-      }),
-    ).toBe('refused')
+    expect((await remote.connection()).role).toBe('socket')
+    expect(await remote.picksFolder()).toBe(false)
     // Its terminal, over the paired connection: Ctrl+` opens a shell on the workspace, in the project's folder there, that runs
     // what is typed and sends back what it prints.
     const drawer = remote.getByRole('region', { name: 'Runs and terminals drawer' })
+    // What takes its keys: xterm's field, or the native terminal itself.
+    const keys = drawer.getByRole('textbox', { name: 'Terminal input' }).or(drawer.getByLabel('Terminal', { exact: true }))
     await expect(async () => {
       if ((await drawer.count()) === 0) await remote.keyboard.press('Control+Backquote')
-      await expect(drawer.locator('.xterm-helper-textarea')).toBeFocused({ timeout: budget.small })
+      await expect(keys).toBeFocused({ timeout: budget.small })
     }).toPass()
     // zsh's, bash's and PowerShell's alike: the word once in what was typed, and again in what the command printed.
-    await remote.keyboard.type('echo althar-paired > from-the-paired-window.txt; cat from-the-paired-window.txt\n', { delay: 10 })
+    await remote.keyboard.type('echo althar-paired > from-the-paired-window.txt; cat from-the-paired-window.txt')
+    await remote.keyboard.press('Enter')
     await expect.poll(() => existsSync(join(root, 'remote-project', 'from-the-paired-window.txt'))).toBe(true)
     // What it printed came back to the window: everything in the terminal, chosen and copied with the system's keys.
     const mac = process.platform === 'darwin'
@@ -219,20 +221,20 @@ test('pairs a desktop with a separate HTTPS workspace, reconnects after restart 
       .poll(async () => {
         await remote.keyboard.press(mac ? 'Meta+a' : 'Control+Shift+a')
         await remote.keyboard.press(mac ? 'Meta+c' : 'Control+Shift+c')
-        const copied = await electronApp.evaluate(({ clipboard }) => clipboard.readText())
+        const copied = await app.clipboardText()
         return copied.split('althar-paired').length - 1
       })
       .toBeGreaterThanOrEqual(2)
-    await still(remote)
-    await remote.screenshot({ path: 'test-results/pairing-flow-03-terminal.png', scale: 'css' })
+    await remote.still()
+    await remote.screenshot({ path: 'test-results/pairing-flow-03-terminal.png' })
     await remote.keyboard.press('Control+Backquote')
     await expect(drawer).toHaveCount(0)
     const local = Schema.decodeUnknownSync(Schema.Struct({ homeId: WorkspaceId }))(
       JSON.parse(readFileSync(join(clientRoot, 'profile/api/endpoint.json'), 'utf8')),
     )
     expect(local.homeId).not.toBe(host.ready.workspaceId)
-    await still(remote)
-    await remote.screenshot({ path: 'test-results/pairing-flow-03-remote.png', scale: 'css' })
+    await remote.still()
+    await remote.screenshot({ path: 'test-results/pairing-flow-03-remote.png' })
     host.child.kill('SIGTERM')
     await host.closed
     await expect(remote.getByRole('button', { name: 'My VPS, disconnected. Computers', exact: true })).toBeVisible()
@@ -243,11 +245,14 @@ test('pairs a desktop with a separate HTTPS workspace, reconnects after restart 
     await expect(remote.getByRole('button', { name: 'My VPS, connected. Computers', exact: true })).toBeVisible()
     progress('Native pairing: connected after host restart')
     await expect(remote.getByRole('heading', { name: 'remote-project', exact: true })).toBeVisible()
-    const saved = await page.evaluate(async () => (await window.althar.workspaces!.list())[0])
+    // As it is kept in the profile, with the device this computer is to it.
+    const kept = Schema.decodeUnknownSync(savedSchema)(JSON.parse(readFileSync(join(clientRoot, 'profile/homes.json'), 'utf8')))
+    const saved = kept.homes[0]
     if (saved?.https === undefined) throw new Error('No saved paired workspace')
-    await closeDesktop(electronApp, desktopChild)
+    await closeDesktop(app)
     progress('Native pairing: desktop closed for relaunch')
-    ;({ electronApp, page, child: desktopChild } = await launch(clientRoot, clientEnvironment))
+    app = await launch(clientRoot, clientEnvironment)
+    page = app.window
     progress('Native pairing: desktop relaunched')
     // A workspace saved: this computer leads the bar.
     const thisComputer = page.getByRole('button', { name: /^This (Mac|PC|computer)\. Computers$/ })
@@ -266,14 +271,12 @@ test('pairs a desktop with a separate HTTPS workspace, reconnects after restart 
     await manage.getByRole('button', { name: 'My VPS, more', exact: true }).click()
     await page.getByRole('menuitem', { name: 'Forget', exact: true }).click()
     await expect.poll(() => readFileSync(join(clientRoot, 'profile/connection-keys/devices.json'), 'utf8').includes(saved.id)).toBe(false)
-    await expect.poll(() => page.evaluate(async () => (await window.althar.workspaces!.list()).length)).toBe(0)
+    await expect.poll(async () => (await page.savedWorkspaces()).length).toBe(0)
     await manage.getByRole('button', { name: 'Undo', exact: true }).click()
     await expect(manage.getByText('My VPS', { exact: true })).toBeVisible()
-    const reopened = electronApp.waitForEvent('window', { predicate: (candidate) => candidate !== page })
-    await manage.getByRole('button', { name: /^remote-project/ }).click()
-    remote = await reopened
+    remote = await app.opening(() => manage.getByRole('button', { name: /^remote-project/ }).click())
     await expect(remote.getByRole('heading', { name: 'remote-project', exact: true })).toBeVisible()
-    expect(await remote.evaluate(async () => (await window.althar.workspaces!.state()).identity?.deviceId)).toBe(saved.https.deviceId)
+    expect((await remote.connection()).device).toBe(saved.https.deviceId)
     progress('Native pairing: restored workspace connected with its saved device')
     const deviceId = saved.https.deviceId
     if (deviceId === undefined) throw new Error('No saved paired device')
@@ -282,8 +285,8 @@ test('pairs a desktop with a separate HTTPS workspace, reconnects after restart 
     progress('Native pairing: revocation disconnected the client')
     expect(readFileSync(join(clientRoot, 'profile/homes.json'), 'utf8')).not.toContain(invitation.code)
   } finally {
-    if (!page.isClosed()) await page.screenshot({ path: 'test-results/pairing-flow-outcome.png', scale: 'css' }).catch(() => undefined)
-    await closeDesktop(electronApp, desktopChild)
+    await page.screenshot({ path: 'test-results/pairing-flow-outcome.png' }).catch(() => undefined)
+    await closeDesktop(app)
     host.child.kill('SIGTERM')
     await host.closed
     rmSync(root, { recursive: true, force: true })

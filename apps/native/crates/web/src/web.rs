@@ -141,15 +141,15 @@ impl Web {
         self.inner.kept.keep(ports);
     }
 
-    /// The proxy a canvas's connections go on through, as the person's system says one; said before one opens.
-    pub fn through(&self, upstream: impl Fn(&str) -> Option<String> + Send + Sync + 'static) {
+    /// The proxies a canvas's connections go on through, as the person's system says them; said before one opens.
+    pub fn through(&self, upstream: impl Fn(&str) -> Vec<String> + Send + Sync + 'static) {
         let _ = self.inner.upstream.set(Arc::new(upstream));
     }
 
     /// The way out of a canvas's pages, opened with the first.
     fn gate(&self) -> Result<u16, OpenError> {
         let opened = self.inner.gate.get_or_init(|| {
-            let direct = || Arc::new(|_: &str| None) as Upstream;
+            let direct = || Arc::new(|_: &str| Vec::new()) as Upstream;
             let upstream = self.inner.upstream.get_or_init(direct).clone();
             gate::open(self.inner.kept.clone(), upstream).map_err(|why| why.to_string())
         });

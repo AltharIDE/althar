@@ -6,7 +6,8 @@
 //! (the canvas). Both serve the Chromium page the bytes came into; what native reads a dropped or pasted file with is
 //! the host's (`crate::host`), which hands the composer its bytes whole. `ReadImage` is what it hands back.
 
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
+use std::sync::{LazyLock, PoisonError, RwLock};
 
 use althar_contract::Picture;
 use althar_words::words;

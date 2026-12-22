@@ -41,7 +41,7 @@ use crate::shared::words::device;
 use crate::state::Saved;
 use crate::views::brands::service_mark;
 use crate::views::live::{Live, scope};
-use crate::views::{Bar, Goes, Going};
+use crate::views::{Bar, Goes, Going, NewStart};
 
 static STYLES: Module = Module::new("renderer/features/newProject/NewProject.module.css");
 
@@ -201,6 +201,14 @@ impl NewProjectScreen {
     /// Folders dropped for it elsewhere in the window, as if on its page.
     pub fn drop_in(&self, folders: &[PathBuf]) {
         self.model.drop_in(folders);
+    }
+
+    /// Begun from its workspace's welcome: the way chosen, or a repository's address, chosen to clone.
+    pub fn begin_from(&self, from: &NewStart) {
+        match from {
+            NewStart::Way(way) => self.model.on_way(*way),
+            NewStart::Pasted(address) => self.model.clone_pasted(address),
+        }
     }
 
     pub fn close(&self) {

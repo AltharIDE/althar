@@ -1,9 +1,8 @@
 use crate::{
-    AnyElement, AnyImageCache, App, Asset, AssetLogger, Bounds, Element, ElementId,
-    Entity, GlobalElementId, Hitbox, Image, ImageCache, InspectorElementId, InteractiveElement,
+    AnyElement, AnyImageCache, App, Asset, AssetLogger, Bounds, Element, ElementId, Entity,
+    GlobalElementId, Hitbox, Image, ImageCache, InspectorElementId, InteractiveElement,
     Interactivity, LayoutId, Length, ObjectFit, Pixels, RenderImage, Resource, SharedString,
-    SharedUri, StyleRefinement, Styled, Task, Window, decode_gif_image, decode_static_image,
-    decode_webp_image,
+    SharedUri, StyleRefinement, Styled, Task, Window, decode_image,
 };
 use anyhow::{Result, anyhow};
 
@@ -14,7 +13,7 @@ use http_client::{
     AsyncBody, HttpClient, HttpRequestExt as _, RedirectPolicy, Request,
     http::header::CONTENT_LENGTH,
 };
-use image::{ImageError, ImageFormat};
+use image::ImageError;
 use std::{
     fs,
     io::{self, Read as _},
@@ -365,7 +364,8 @@ impl Element for Img {
                             // As CSS sizes a replaced element: with neither width nor height set, its
                             // natural width, its height following through its ratio, so a `max-width`
                             // narrows both; with one set, the other follows through the ratio.
-                            if let (Length::Auto, Length::Auto) = (style.size.width, style.size.height)
+                            if let (Length::Auto, Length::Auto) =
+                                (style.size.width, style.size.height)
                             {
                                 style.size.width = Length::Definite(image_size.width.into());
                             }
@@ -483,6 +483,9 @@ impl Element for Img {
                         .object_fit
                         .get_bounds(bounds, data.size(layout_state.frame_index));
                     let corner_radii = style.corner_radii_in(bounds.size, window.rem_size());
+                    if !data.play(new_bounds, window, cx) {
+                        return;
+                    }
                     window
                         .paint_image(
                             bounds,
@@ -631,13 +634,7 @@ impl Asset for ImageAssetLoader {
             };
 
             if let Ok(format) = image::guess_format(&bytes) {
-                let data = match format {
-                    ImageFormat::Gif => decode_gif_image(&bytes)?,
-                    ImageFormat::WebP => decode_webp_image(&bytes)?,
-                    _ => decode_static_image(&bytes, format)?,
-                };
-
-                Ok(Arc::new(RenderImage::new(data)))
+                Ok(Arc::new(decode_image(&bytes, format)?))
             } else {
                 svg_renderer
                     .render_single_frame(&bytes, 1.0)
