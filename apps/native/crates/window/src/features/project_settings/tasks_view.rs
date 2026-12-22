@@ -31,9 +31,7 @@ use althar_kit_setup::{
     SettingNote, SettingNoteTone, SettingRow, SettingSwitch,
 };
 use althar_words::words;
-use gpui_kit::{
-    AnyElement, App, ElementId, IntoElement as _, ParentElement as _, SharedString, Window,
-};
+use gpui_kit::{AnyElement, ElementId, IntoElement as _, ParentElement as _, SharedString};
 use serde_json::json;
 
 use super::code_view::OnManage;
