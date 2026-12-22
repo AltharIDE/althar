@@ -41,6 +41,12 @@ pub fn picture(icon: &str) -> Option<&'static [u8]> {
     )
 }
 
+/// None where there is no Dock.
+#[cfg(not(any(target_os = "macos", test)))]
+pub fn picture(_icon: &str) -> Option<&'static [u8]> {
+    None
+}
+
 /// What the Dock shows once `icon`'s season is over: Cobalt, or the same where it has no season or it isn't over.
 pub fn after_season(icon: &'static str, now: Timestamp) -> &'static str {
     if is_offered(icon, now) {

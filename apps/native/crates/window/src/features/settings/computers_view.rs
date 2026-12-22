@@ -45,7 +45,7 @@ use jiff::Timestamp;
 
 use super::add_worker::{AddWorker, Outside};
 use super::choices::{Choices, alike};
-use super::sections_view::{MOST_AT_ONCE, failed};
+use super::sections_view::{MOST_AT_ONCE, at_once_note, failed};
 use super::task_folders::TaskFoldersModel;
 use super::task_folders_view::task_folders;
 use crate::features::phones::approvals::{Approval, Approvals};
@@ -66,6 +66,7 @@ use crate::shared::computers::worker_reach::{Between, away_facts_of, away_line_o
 use crate::shared::computers::worker_sign_in::{Step as SignStep, WorkerSignIns};
 use crate::shared::computers::worker_updates::{WorkerUpdates, updated_of};
 use crate::shared::computers::workers::{computer_worker_of, with_check, workers};
+use crate::shared::words::device;
 use crate::views::{Goes, Going};
 
 static STYLES: Module = Module::new("renderer/features/settings/setting/Settings.module.css");
@@ -103,6 +104,13 @@ pub struct ComputersSection {
     opened: State<Option<String>>,
     /// The workers as last read, so what follows from a read is done once for each.
     heard: RefCell<Option<Rc<WorkspaceWorkers>>>,
+}
+
+/// How many agents may start now, where that is fewer than the setting: short of memory, or processes.
+pub(super) fn fewer_now(places: &PlacesModel) -> Option<FewerForNow> {
+    (places.places())
+        .and_then(|places| fewer_of(&agents_of(&places)))
+        .map(|(at_once, why)| FewerForNow { at_once, why })
 }
 
 impl ComputersSection {
@@ -374,9 +382,7 @@ impl ComputersSection {
         let kept = choices.settings()?;
         let at_once = &kept.agents_at_once;
         let count = |count| -> u32 { alike(&count).unwrap_or(1) };
-        let fewer = (self.places.places())
-            .and_then(|places| fewer_of(&agents_of(&places)))
-            .map(|(at_once, why)| FewerForNow { at_once, why });
+        let fewer = fewer_now(&self.places);
         let changes = choices.clone();
         let mut slider = AgentsAtOnce::new(
             "computers-at-once",
@@ -394,6 +400,14 @@ impl ComputersSection {
                 disabled: !choices.takes::<calls::SetAgentsAtOnce>(),
             },
         )
+        .note(at_once_note(
+            if here.standalone {
+                &here.name
+            } else {
+                device().this
+            },
+            &at_once.machine,
+        ))
         .on_change(move |count, _, _| changes.set_at_once(count));
         // Named by the workspace it's about: this computer's, or runner-1's.
         if here.standalone {

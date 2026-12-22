@@ -123,21 +123,26 @@ fn rules_of(id: &str) -> Value {
     })
 }
 
+/// A project's rules: as the template has them, with no end chosen; Heron's own usage limit and pushes.
+fn rules_with(id: &str) -> Value {
+    let mut rules = rules_of(id);
+    let has = rules.as_object_mut().unwrap();
+    has.extend(defaults().as_object().unwrap().clone());
+    has.insert("end".into(), Value::Null);
+    if id == "p2" {
+        has.insert("usageLimit".into(), json!("wait"));
+        has.insert("pushCommits".into(), json!(false));
+    }
+    rules
+}
+
 /// Two projects: Kestrel as the template has it, with no end chosen; Heron with its own usage limit and pushes.
 fn projects(on: &Opened) {
     let listed =
         json!({ "cursor": 0, "projects": [project("p1", "Kestrel"), project("p2", "Heron")] });
     on.calls.answer("ListProjects", move |_| Ok(listed.clone()));
     on.calls.answer("GetProjectRules", |asked| {
-        let mut rules = rules_of(asked["projectId"].as_str().unwrap());
-        let has = rules.as_object_mut().unwrap();
-        has.extend(defaults().as_object().unwrap().clone());
-        has.insert("end".into(), Value::Null);
-        if asked["projectId"] == "p2" {
-            has.insert("usageLimit".into(), json!("wait"));
-            has.insert("pushCommits".into(), json!(false));
-        }
-        Ok(rules)
+        Ok(rules_with(asked["projectId"].as_str().unwrap()))
     });
 }
 
@@ -161,7 +166,10 @@ fn says_which_projects_have_another_value_and_brings_them_in_line_in_one_press()
         ("Heron", &json!("wait"))
     );
 
-    on.calls.accept("SetProjectRules");
+    // Kept, it says the project's rules as they are now.
+    on.calls.answer("SetProjectRules", |asked| {
+        Ok(rules_with(asked["projectId"].as_str().unwrap()))
+    });
     model.in_every_project("usageLimit", &template());
     assert_eq!(model.busy(), Some("usageLimit"));
     on.runtime.run();

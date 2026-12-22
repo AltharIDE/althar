@@ -77,3 +77,37 @@ impl<T: 'static> Polled<T> {
         self.workspace.reads().refetch(&read.key, Lane::Immediate);
     }
 }
+
+/// Something done again and again for as long as it is wanted: a read whose answer isn't whole yet.
+pub struct Again {
+    scope: Scope,
+    every: u64,
+    going: RefCell<Option<Task>>,
+}
+
+impl Again {
+    /// Each `every` milliseconds, once it is wanted.
+    pub fn new(every: u64, scope: &Scope) -> Again {
+        Again {
+            scope: scope.clone(),
+            every,
+            going: RefCell::default(),
+        }
+    }
+
+    /// Does `it` again until it is no longer wanted; wanted already, it goes on as it was.
+    pub fn set(&self, wanted: bool, it: impl Fn() + 'static) {
+        let mut going = self.going.borrow_mut();
+        if !wanted {
+            *going = None;
+        } else if going.is_none() {
+            let (scope, every) = (self.scope.clone(), self.every);
+            *going = Some(self.scope.spawn(async move {
+                loop {
+                    scope.sleep(every).await;
+                    it();
+                }
+            }));
+        }
+    }
+}

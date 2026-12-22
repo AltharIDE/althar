@@ -76,6 +76,29 @@ fn takes_another_choice_of_when_they_go_at_once_and_says_so_where_it_wasnt_kept(
 }
 
 #[test]
+fn reads_the_folders_again_until_they_are_measured() {
+    let on = opened();
+    answers(&on);
+    let measuring = Rc::new(std::cell::Cell::new(true));
+    let still = measuring.clone();
+    on.calls.answer("GetTaskFolders", move |_| {
+        Ok(json!({ "disk": null, "measuring": still.get(), "folders": [folder("a", Value::Null)] }))
+    });
+    let model = TaskFoldersModel::new(on.workspace.clone(), &on.scope);
+    on.runtime.run();
+    model.look();
+    let read = || on.calls.made_of("GetTaskFolders").len();
+    let before = read();
+    measuring.set(false);
+    on.runtime.adjust(1_600);
+    assert_eq!(read(), before + 1);
+    assert!(!model.folders().unwrap().measuring);
+    model.look();
+    on.runtime.adjust(5_000);
+    assert_eq!(read(), before + 1);
+}
+
+#[test]
 fn cleans_up_says_what_it_freed_and_removes_one_held_back_as_the_person_was_told_it_is() {
     let on = opened();
     answers(&on);

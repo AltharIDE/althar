@@ -500,10 +500,10 @@ fn checks_each_agent_where_its_sandbox_starts_and_takes_it_as_found_until_the_wo
         )
     };
     assert_eq!(agents(&failing), (true, vec!["claude-code".to_owned()]));
-    checks.confirmed(&[failing.clone()]);
+    checks.confirmed(std::slice::from_ref(&failing));
     assert!(checks.of(BOX).is_some());
     let starts = with_agents(json!([{ "providerId": "claude-code", "starts": true }]));
-    checks.confirmed(&[starts.clone()]);
+    checks.confirmed(std::slice::from_ref(&starts));
     assert_eq!(checks.of(BOX), None);
     // Signed out there: held until the workspace says so too.
     checks.check(&failing);
@@ -511,7 +511,7 @@ fn checks_each_agent_where_its_sandbox_starts_and_takes_it_as_found_until_the_wo
         .give(Ok(vec![agent("claude-code", false, json!({}))]));
     on.runtime.run();
     assert_eq!(agents(&failing).1, Vec::<String>::new());
-    checks.confirmed(&[failing.clone()]);
+    checks.confirmed(std::slice::from_ref(&failing));
     assert!(checks.of(BOX).is_some());
     let mut out = failing.clone();
     out.signed_in = Some(Vec::new());

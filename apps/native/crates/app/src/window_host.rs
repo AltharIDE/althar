@@ -10,6 +10,7 @@ use std::time::Duration;
 
 use althar_kit::theme::{Appearance, Theme};
 use althar_shell::attention::notify::Allowed;
+use althar_shell::edge;
 use althar_shell::places::attachments::{Refused, measure};
 use althar_shell::places::pictures;
 use althar_shell::places::repositories::{
@@ -24,12 +25,13 @@ use althar_shell::report::{Sent, Via};
 use althar_shell::runtime::{Runtime, ToRuntime};
 use althar_shell::services::{Services, packaged};
 use althar_shell::system::clipboard::token_in;
+use althar_shell::system::icons;
 use althar_shell::system::open::open_external;
 use althar_shell::system::sounds::{SOUNDS, alert_sounds, play_sound};
 use althar_window::host::{
-    AddedFrom, ClonePlace, Feature, FoundRepositories, FoundRepository, Host, ImageRefused,
-    NotificationsShown, OpenedReport, PickFor, ReportChoices, SentReport, StoragePlace,
-    TaskFoldersHost, UpdateGlance,
+    AddedFrom, AppIconChoice, ClonePlace, EdgePlace, EdgeRoom, Feature, FoundRepositories,
+    FoundRepository, Host, ImageRefused, NotificationsShown, OpenedReport, PickFor, ReportChoices,
+    SentReport, StoragePlace, TaskFoldersHost, UpdateGlance,
 };
 use althar_window::shared::computers::worker_host::WorkersHost;
 use althar_window::shared::items::files::{Attached, Why};
@@ -97,11 +99,16 @@ pub struct AppHost {
     found: Arc<FoundIds>,
     /// What the window reads to send, which it draws from its own bytes until the store has them.
     sent: SentPictures,
+    /// The edge, once the app has started it.
+    edge: ToldEdge,
     /// Who hears the update move, while they stand.
     update_heard: Hearers,
     _update: Task<()>,
     cx: AsyncApp,
 }
+
+/// The edge as the window's settings ask it, told once the app has started it, after the window's host is made.
+pub type ToldEdge = Rc<std::cell::OnceCell<Weak<crate::edge::Edge>>>;
 
 impl AppHost {
     pub fn new(
@@ -110,6 +117,7 @@ impl AppHost {
         sent: SentPictures,
         reaches: Reaches,
         task_root: Starts,
+        edge: ToldEdge,
         cx: &App,
     ) -> AppHost {
         let update_heard = Hearers::default();
@@ -131,6 +139,7 @@ impl AppHost {
         AppHost {
             task_root: Arc::new(Root::new(task_root)),
             workers: AppWorkers::new(&places.profile, services.clone(), cx),
+            edge,
             update_heard,
             _update,
             services,
@@ -462,6 +471,66 @@ impl Host for AppHost {
 
     fn sounds(&self) -> Vec<String> {
         alert_sounds(Path::new(SOUNDS), cfg!(target_os = "macos"))
+    }
+
+    fn edge(&self) -> Option<(EdgeRoom, EdgePlace)> {
+        let (notch, tray) = self.edge.get()?.upgrade()?.room();
+        let place = match edge::read_edge(&self.places.profile) {
+            edge::EdgePlace::Island => EdgePlace::Island,
+            edge::EdgePlace::Menu => EdgePlace::Menu,
+        };
+        Some((EdgeRoom { notch, tray }, place))
+    }
+
+    fn set_edge(&self, place: EdgePlace) -> BoxedLocal<bool> {
+        let profile = self.places.profile.clone();
+        let place = match place {
+            EdgePlace::Island => edge::EdgePlace::Island,
+            EdgePlace::Menu => edge::EdgePlace::Menu,
+        };
+        let keeping = self.behind(move || edge::write_edge(&profile, place).is_ok());
+        let (told, cx) = (self.edge.clone(), self.cx.clone());
+        async move {
+            let kept = keeping.await;
+            if kept && let Some(edge) = told.get().and_then(Weak::upgrade) {
+                cx.update(|cx| edge.apply(cx));
+            }
+            kept
+        }
+        .boxed_local()
+    }
+
+    fn app_icon(&self) -> Option<String> {
+        icons::has_dock()
+            .then(|| icons::read_app_icon(&self.places.profile, jiff::Timestamp::now()).to_owned())
+    }
+
+    fn app_icons(&self) -> Vec<AppIconChoice> {
+        let now = jiff::Timestamp::now();
+        (icons::APP_ICONS.into_iter())
+            .filter(|icon| icons::is_offered(icon, now))
+            .filter_map(|id| {
+                Some(AppIconChoice {
+                    id,
+                    picture: crate::dock::picture(id)?,
+                })
+            })
+            .collect()
+    }
+
+    fn set_app_icon(&self, icon: &str) -> BoxedLocal<bool> {
+        let (profile, icon) = (self.places.profile.clone(), icon.to_owned());
+        let shown = icon.clone();
+        let keeping = self
+            .behind(move || icons::set_app_icon(&profile, &icon, jiff::Timestamp::now()).is_ok());
+        async move {
+            let kept = keeping.await;
+            if kept {
+                crate::dock::show_icon(&shown);
+            }
+            kept
+        }
+        .boxed_local()
     }
 
     fn play_sound(&self, sound: &str) {

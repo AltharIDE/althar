@@ -600,7 +600,7 @@ mod tests {
             disk.check("drive", &[]),
             Err(t.holds_files(&holds.to_string_lossy()))
         );
-        assert_eq!(disk.check("drive", &[holds.clone()]), Ok(holds));
+        assert_eq!(disk.check("drive", std::slice::from_ref(&holds)), Ok(holds));
     }
 
     #[cfg(unix)]

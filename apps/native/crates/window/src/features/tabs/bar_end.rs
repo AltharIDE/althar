@@ -36,6 +36,8 @@ pub struct BarEnd {
     /// The workspace's workers, read while the workspaces' menu is open, so Manage workers… is there where it has some.
     workers: Polled<WorkspaceWorkers>,
     signs_in: OnSignIn,
+    /// The workspaces' menu: open, and what it says went wrong.
+    menu: State<(bool, Option<String>)>,
     _telling: Task<()>,
 }
 
@@ -53,6 +55,7 @@ impl BarEnd {
         let told = scope.clone();
         let signing = goes.clone();
         BarEnd {
+            menu: State::new((false, None), &scope),
             workers: Polled::new(workspace.clone(), keys::workers, &scope),
             updates: Rc::new(UpdatesModel::new(
                 workspace.clone(),
@@ -98,6 +101,8 @@ impl BarEnd {
         if !shown {
             self.plan.set_open(false, Timestamp::now());
             self.quick.open.update_if(std::mem::take);
+            self.workers.set_shown(false);
+            self.menu.update_if(|menu| std::mem::take(&mut menu.0));
         }
     }
 
@@ -123,6 +128,18 @@ impl BarEnd {
     /// The workspaces' menu opened, or closed.
     pub fn menu_opened(&self, open: bool) {
         self.workers.set_shown(open);
+        self.menu.set((open, None));
+    }
+
+    /// Whether the menu is open, and why the window couldn't go to a workspace from it.
+    pub fn menu(&self) -> (bool, Option<String>) {
+        self.menu.cloned()
+    }
+
+    /// Hears why the window couldn't go to a workspace: said in the menu, opened again.
+    pub fn on_menu_problem(&self) -> Rc<dyn Fn(String)> {
+        let menu = self.menu.clone();
+        Rc::new(move |why| menu.set((true, Some(why))))
     }
 
     /// Whether the workspace has workers to manage, while its menu is open.
