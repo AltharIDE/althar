@@ -560,7 +560,14 @@ impl WindowView {
     /// page. What a test waits for before it measures.
     pub fn still(&self, cx: &App) -> bool {
         let Some(live) = self.live() else {
-            return false;
+            // Not open yet; or it can't be, and says why until the person asks again.
+            let standing = (self.workspaces).standing(&self.navigator.asked().workspace);
+            return matches!(
+                standing,
+                Some(
+                    Standing::Failed { .. } | Standing::Stopped(_) | Standing::Disconnected { .. }
+                )
+            );
         };
         let busy = live.read(cx).workspace().synced().busy();
         !self.navigator.opening()
@@ -1719,6 +1726,11 @@ impl Render for WindowView {
         let around = self.around.clone();
         let workspace = self.navigator.asked().workspace.clone();
         if let Some((opening, dressed)) = self.opening(&workspace, window, cx) {
+            // The workspace leads its bar, as it does once its window is open.
+            if !dressed && workspace != HERE {
+                let bar = self.bar_over_start(window, cx);
+                return root.relative().child(opening).child(bar).child(around);
+            }
             return root.child(opening).child(around).children(
                 self.chrome
                     .bare_bar(window)

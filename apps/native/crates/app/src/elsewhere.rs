@@ -199,11 +199,13 @@ impl Elsewhere {
         );
         let transports: Rc<dyn Transports> = Rc::new(ShellTransports::new(ssh_tools()));
         let checking = transports.clone();
-        options.inspect = Rc::new(move |target, _cancel| {
+        options.inspect = Rc::new(move |target, cancel| {
             let checked = checking.inspect(&target);
             Box::pin(async move {
-                checked
+                cancel
+                    .or(checked)
                     .await
+                    .ok_or_else(unopened)?
                     .map_err(|error| althar_client::Failed::of(error).words())
             })
         });
