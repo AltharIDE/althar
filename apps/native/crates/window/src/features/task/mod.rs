@@ -6,6 +6,9 @@ pub mod calls_view;
 #[cfg(feature = "views")]
 pub mod composer_view;
 pub mod goal;
+pub mod graph;
+#[cfg(feature = "views")]
+pub mod graph_view;
 pub mod model;
 pub mod no_outputs;
 pub mod opening;
@@ -16,7 +19,11 @@ pub mod outputs_view;
 pub mod rounds_view;
 #[cfg(feature = "views")]
 pub mod screen;
+pub mod small_change;
+#[cfg(feature = "views")]
+pub mod small_change_view;
 pub mod standing;
 pub mod stuck;
 #[cfg(feature = "views")]
 pub mod stuck_view;
+pub mod turn_undo;
