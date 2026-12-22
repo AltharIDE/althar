@@ -780,6 +780,7 @@ fn tree(window: AnyWindowHandle, cx: &mut AsyncApp) -> Result<Value, String> {
             window.render_frame(cx);
             let lines = observe::painted_text(window);
             let nodes = observe::nodes(window);
+            let marks = marks(&observe::dom(window));
             let viewport = window.viewport_size();
             // Read before the frame is forgotten, and a line's runs with it.
             let texts: Vec<Value> = (lines.iter().enumerate())
@@ -802,10 +803,33 @@ fn tree(window: AnyWindowHandle, cx: &mut AsyncApp) -> Result<Value, String> {
                 })
                 .collect();
             facts["texts"] = texts.into();
+            facts["marks"] = marks.into();
             facts
         })
     })
     .map_err(|_| "the window has closed".to_owned())
+}
+
+/// The elements the kit marks (`data-review`) and its pictures, as the page's of the same name: those with no role are
+/// found by nothing else.
+fn marks(dom: &[observe::Dom]) -> Vec<Value> {
+    dom.iter()
+        .filter_map(|one| {
+            let attrs: serde_json::Map<String, Value> = (one.attrs.iter())
+                .filter(|(name, _)| name.starts_with("data-") || name.as_ref() == "src")
+                .map(|(name, value)| (name.to_string(), Value::from(value.to_string())))
+                .collect();
+            (!attrs.is_empty()).then(|| {
+                json!({
+                    "tag": one.tag.to_string(),
+                    "attrs": attrs,
+                    "bounds": bounds(one.bounds),
+                    "visible": one.visible,
+                    "from": one.lines.start,
+                })
+            })
+        })
+        .collect()
 }
 
 /// The window's inner size in logical pixels, its scale, its theme and whether motion is reduced.

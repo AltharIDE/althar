@@ -271,6 +271,7 @@ fn main() {
             cx.background_executor().clone(),
             cx.foreground_executor().clone(),
         );
+        let (overview_changed, overview_changes) = async_channel::bounded(1);
         let (elsewhere, openings) = Elsewhere::new(
             &profile,
             &window_folder,
@@ -278,6 +279,7 @@ fn main() {
             stores.clone(),
             services.clone(),
             flags.clone(),
+            overview_changed,
             cx,
         );
         // Light or dark from the first frame, as Settings › Appearance says.
@@ -334,6 +336,7 @@ fn main() {
             waiting_ask: RefCell::new(None),
             zoom: Rc::new(Cell::new(zoom::kept(&opened.saved))),
             stores,
+            reported: RefCell::default(),
             connecting: Cell::new(false),
             saved: opened.saved,
             written: opened.written,
@@ -411,6 +414,13 @@ fn main() {
             })
             .detach();
         }
+        // What every window draws of the person's workspaces (its menu, Home's others, Manage workspaces) is drawn again.
+        cx.spawn(async move |cx: &mut AsyncApp| {
+            while overview_changes.recv().await.is_ok() {
+                cx.update(|cx| cx.refresh_windows());
+            }
+        })
+        .detach();
         {
             // A workspace opened, as the person asked: its window shown in the place of the one shown.
             let shell = shell.clone();
@@ -478,6 +488,8 @@ pub(crate) struct Shell {
     zoom: Rc<Cell<f32>>,
     /// Quit's question, waiting for the window it is asked in to open.
     waiting_ask: RefCell<Option<WaitingAsk>>,
+    /// What each window last told of its workspace's projects.
+    reported: RefCell<std::collections::HashMap<String, serde_json::Value>>,
     /// Connect a workspace is open: a setup under way is said there.
     connecting: Cell<bool>,
     /// What the window's stores run on.
@@ -863,64 +875,64 @@ impl Shell {
         frame.update(cx, |frame, cx| frame.show_over(Some(view.into()), cx));
     }
 
-    /// What each window held reads on its workspace, told as Manage workspaces opens, so it draws each workspace by
-    /// its projects (`WorkspaceReport`: the renderer told it as they changed). What waits on the person in each isn't
-    /// counted here yet.
+    /// What every window reads on its workspace, told again: as Manage workspaces opens, for where this computer's
+    /// projects are on their code hosts, which is read by then.
     fn report_projects(&self, cx: &App) {
-        let windows = (self.os_windows().iter())
+        let windows: Vec<_> = (self.os_windows().iter())
             .flat_map(|window| window.views(cx))
-            .collect::<Vec<_>>();
+            .collect();
         for (id, window) in windows {
-            let Some(owner) = self.elsewhere.owner_of(&id) else {
-                continue;
-            };
-            let Some(projects) = window.read(cx).projects_of(&id, cx) else {
-                continue;
-            };
-            // Only this computer's projects say where their code is: another workspace's are cloned there already.
-            let reads = (id == HERE)
-                .then(|| {
-                    let window = window.read(cx);
-                    window
-                        .live()
-                        .map(|live| live.read(cx).workspace().reads().clone())
-                })
-                .flatten();
-            let told: Vec<serde_json::Value> = projects
-                .iter()
-                .map(|project| {
-                    let mut told = serde_json::json!({
-                        "id": project.id,
-                        "name": project.name,
-                        "ink": project.ink,
-                        "working": project.working.0.max(0.0) as u64,
-                        "yours": 0,
-                    });
-                    if let Some(reads) = &reads {
-                        // As read so far, and read for the next time it's told.
-                        let read = althar_client::reads::keys::repositories(&project.id);
-                        reads.read_ahead(&read);
-                        let remotes = reads
-                            .get::<Vec<althar_contract::ProjectRepository>>(&read.key)
-                            .map(|repositories| {
-                                althar_window::features::workspaces::report::remotes_of(
-                                    &repositories,
-                                )
-                            })
-                            .unwrap_or_default();
-                        told["remotes"] = serde_json::json!(remotes);
-                    }
-                    told
-                })
-                .collect();
-            if let Err(why) = self
-                .elsewhere
-                .controller()
-                .report(owner, &serde_json::json!(told))
-            {
-                eprintln!("a window's projects weren't told: {why}");
-            }
+            self.report_of(&id, &window, cx);
         }
+    }
+
+    /// What a window reads on its workspace, told as it changes, so every window draws each workspace by its projects
+    /// and what waits there (`WorkspaceReport`).
+    fn report_of(&self, id: &str, window: &Entity<WindowView>, cx: &App) {
+        let Some(owner) = self.elsewhere.owner_of(id) else {
+            return;
+        };
+        let window = window.read(cx);
+        let Some(projects) = window.projects_of(id, cx) else {
+            return;
+        };
+        // Only this computer's projects say where their code is: another workspace's are cloned there already.
+        let reads = (id == HERE)
+            .then(|| Some(window.live()?.read(cx).workspace().reads().clone()))
+            .flatten();
+        let told: Vec<serde_json::Value> = projects
+            .iter()
+            .map(|project| {
+                let mut told = serde_json::json!({
+                    "id": project.id,
+                    "name": project.name,
+                    "ink": project.ink,
+                    "working": project.working.0.max(0.0) as u64,
+                    "yours": project.yours.0.max(0.0) as u64,
+                });
+                if let Some(reads) = &reads {
+                    // As read so far, and read for the next time it's told.
+                    let read = althar_client::reads::keys::repositories(&project.id);
+                    reads.read_ahead(&read);
+                    let remotes = reads
+                        .get::<Vec<althar_contract::ProjectRepository>>(&read.key)
+                        .map(|repositories| {
+                            althar_window::features::workspaces::report::remotes_of(&repositories)
+                        })
+                        .unwrap_or_default();
+                    told["remotes"] = serde_json::json!(remotes);
+                }
+                told
+            })
+            .collect();
+        let told = serde_json::json!(told);
+        if self.reported.borrow().get(id) == Some(&told) {
+            return;
+        }
+        if let Err(why) = self.elsewhere.controller().report(owner, &told) {
+            eprintln!("a window's projects weren't told: {why}");
+        }
+        (self.reported.borrow_mut()).insert(id.to_owned(), told);
     }
 
     /// This computer's own MCP servers and skills, for a window on a saved workspace elsewhere.

@@ -49,6 +49,7 @@ use crate::features::browser::pages::Pages;
 use crate::features::browser::tab_view::PageTabScreen;
 use crate::features::finder::screen::FinderOverlay;
 use crate::features::home::kept_chats::KeptChats;
+use crate::features::home::view::Others;
 use crate::features::news::{News, view::NewsScreen};
 use crate::features::phones::view::PhonesDialog;
 use crate::features::project::screen::{MakesSettings, Rooms};
@@ -1154,8 +1155,13 @@ impl WindowView {
             _ => {
                 let (saved, coordinators) =
                     (self.saved.clone(), self.coordinators_of(place, &live, cx));
+                let others = self.workspaces_menu.clone().map(|menu| {
+                    let on = place.workspace.clone();
+                    Rc::new(move |cx: &App| menu(&on, cx)) as Others
+                });
                 Screen::Home(cx.new(|cx| {
                     HomeScreen::new(live, goes, saved, &self.preferences, coordinators, cx)
+                        .others(others)
                 }))
             }
         };

@@ -728,6 +728,7 @@ export const launchNative = async (home: string, env: Record<string, string>, op
     if (killed === undefined) throw new Error('No runtime runs')
     process.kill(killed, 'SIGKILL')
     await expect.poll(async () => [undefined, killed].includes(await runtimePid())).toBe(false)
+    await expect.poll(async () => (await hooks.ask('state')).standing, { timeout: budget.medium }).toBe('Connected')
   }
   return {
     kind: 'native',
