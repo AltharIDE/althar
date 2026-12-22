@@ -600,6 +600,8 @@ pub struct ComputerCalls {
     pub on_check_worker: Option<One>,
     pub on_open_link: Option<One>,
     pub on_reach: Option<One>,
+    /// Why a worker can't be taken out from here, in place of the kit's own words.
+    pub kept: Option<String>,
 }
 
 /// Settings › Computers: the workspace, its workers and, where it has it, Althar Cloud; a computer opened out in place.
@@ -616,7 +618,7 @@ pub struct Computers {
     newest: Option<String>,
     all_projects: Vec<ProjectPick>,
     signing_in: Option<WorkerSignInView>,
-    workspace_settings: Option<AnyElement>,
+    workspace_settings: Vec<AnyElement>,
     slots: Option<usize>,
     calls: ComputerCalls,
 }
@@ -637,7 +639,7 @@ impl Computers {
             newest: None,
             all_projects: Vec::new(),
             signing_in: None,
-            workspace_settings: None,
+            workspace_settings: Vec::new(),
             slots: None,
             calls: ComputerCalls::default(),
         }
@@ -677,8 +679,11 @@ impl Computers {
     }
 
     /// The workspace's own settings, opened out: its Agents at once.
-    pub fn workspace_settings(mut self, settings: Option<AnyElement>) -> Computers {
-        self.workspace_settings = settings;
+    pub fn workspace_settings(
+        mut self,
+        settings: impl IntoIterator<Item = AnyElement>,
+    ) -> Computers {
+        self.workspace_settings = settings.into_iter().collect();
         self
     }
 

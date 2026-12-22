@@ -1,14 +1,14 @@
 //! Althar's settings the workspace keeps, each a few lines on [`Setting`]: whether Althar co-authors commits, the seal on
 //! its pull requests, how long work goes on alone, what a new project starts with, how many agents work at once, and the
 //! rest of what Settings changes (the renderer's `useCoAuthor`, `useReviewSeal`, `usePlansAndReviews`,
-//! `useNewProjectDefaults`, `useSendMidTurn`, `usePostTeamReviews`, `useRunOutside`, `useAutomationsPaused` and
+//! `useNewProjectDefaults`, `useShipRoute`, `useSendMidTurn`, `usePostTeamReviews`, `useRunOutside`, `useAutomationsPaused` and
 //! `useAgentsAtOnce`). A change shows at once; one the runtime can't keep reads again what it kept, and says so.
 
 use std::rc::Rc;
 
 use althar_client::{Workspace, command_id};
 use althar_contract::{
-    AppSettings, AppSettingsRunOutside, AppSettingsSendMidTurn, Call, SealStyle, calls,
+    AppSettings, AppSettingsRunOutside, AppSettingsSendMidTurn, Call, SealStyle, ShipRoute, calls,
 };
 use futures_lite::future::FutureExt;
 use serde::Serialize;
@@ -40,6 +40,7 @@ pub struct Choices {
     pub seal: Setting,
     pub plans: Setting,
     pub sending: Setting,
+    pub ship_route: Setting,
     pub defaults: Setting,
     pub post_team: Setting,
     pub run_outside: Setting,
@@ -57,6 +58,7 @@ impl Choices {
             seal: setting(),
             plans: setting(),
             sending: setting(),
+            ship_route: setting(),
             defaults: setting(),
             post_team: setting(),
             run_outside: setting(),
@@ -149,6 +151,17 @@ impl Choices {
             &self.defaults,
             move |now| now.new_projects = with(&now.new_projects, &change),
             asked,
+        );
+    }
+
+    /// The way the person's Ships go unless they choose another for one, as Ship's Make this my default sets it; none, each
+    /// task's own.
+    pub fn set_ship_route(&self, route: Option<ShipRoute>) {
+        let next = route.clone();
+        self.keep::<calls::SetShipRoute>(
+            &self.ship_route,
+            move |now| now.ship_route = next,
+            json!({ "route": route }),
         );
     }
 

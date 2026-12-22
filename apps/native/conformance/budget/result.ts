@@ -223,6 +223,8 @@ export const table = (result: Result): string => {
             ...PARTS.map((part) => row(`  ${part}`, '', (phase) => phase.alone?.[part as 'anon'])),
           ]
         : []),
+      // A fact, counted in all the above.
+      ...(has((phase) => phase.detail.driver) ? [row('of these, the software driver’s files', '', (phase) => phase.detail.driver)] : []),
       row('the runtime, left out (PSS)', '', (phase) => phase.runtime),
       row('window + runtime, PSS', '', (phase) => phase.whole.total),
       ...(has((phase) => phase.whole.alone?.total)

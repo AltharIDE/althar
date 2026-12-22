@@ -27,7 +27,9 @@ use althar_contract::transport::Connection;
 use althar_contract::transport::device::Sign;
 use althar_contract::transport::https::HttpsTarget;
 use althar_contract::transport::pairing::PairingCode;
-use althar_contract::{ApiError, Client, ClientIdentity, ClientRole, Handshake, wire};
+use althar_contract::{
+    AnswerPayload, ApiError, Client, ClientIdentity, ClientRole, Handshake, wire,
+};
 use althar_store::sync::Options as StoreOptions;
 use althar_store::testing::TestRuntime;
 use futures_lite::AsyncRead;
@@ -154,6 +156,9 @@ struct FakeTransports {
     dials: RefCell<Vec<Dial>>,
     pipes: RefCell<Vec<Pipe>>,
     runtime: RefCell<Option<TestRuntime>>,
+    /// The permissions' answers prepared, and done once the person confirms them in the browser.
+    actions: RefCell<Vec<serde_json::Value>>,
+    confirmed: RefCell<Cancel>,
 }
 
 impl FakeTransports {
@@ -223,10 +228,21 @@ impl Transports for FakeTransports {
     fn approve_permission(
         &self,
         _target: &HttpsTarget,
-        _signer: Signer,
-        _action: serde_json::Value,
+        signer: Signer,
+        action: serde_json::Value,
     ) -> BoxedLocal<Result<ApprovalPage, Box<ApiError>>> {
-        unimplemented!()
+        assert_eq!(signer.sign("proof").unwrap(), "signed");
+        self.actions.borrow_mut().push(action);
+        let confirmed = self.confirmed.borrow().clone();
+        Box::pin(async move {
+            Ok(ApprovalPage {
+                url: "https://my-vps.test:6769/approve-permission#one".into(),
+                wait: Some(Box::pin(async move {
+                    confirmed.cancelled().await;
+                    Ok(())
+                })),
+            })
+        })
     }
 
     fn enroll_approval_key(
@@ -234,7 +250,12 @@ impl Transports for FakeTransports {
         _target: &HttpsTarget,
         _signer: Signer,
     ) -> BoxedLocal<Result<ApprovalPage, Box<ApiError>>> {
-        unimplemented!()
+        Box::pin(async {
+            Ok(ApprovalPage {
+                url: "https://my-vps.test:6769/approval-key#two".into(),
+                wait: None,
+            })
+        })
     }
 }
 
@@ -306,6 +327,8 @@ struct At {
     controller: Rc<Controller>,
     workspaces: Rc<Workspaces>,
     connections: Rc<Connections>,
+    /// The pages opened in the browser.
+    pages: Rc<RefCell<Vec<String>>>,
     _profile: tempfile::TempDir,
 }
 
@@ -323,6 +346,8 @@ fn fixture() -> At {
     let relayed = Rc::new(Cell::new(true));
     let workspaces = Workspaces::new();
     let reading = relayed.clone();
+    let pages: Rc<RefCell<Vec<String>>> = Rc::default();
+    let opens = pages.clone();
     let connections = Connections::new(Options {
         controller: controller.clone(),
         workspaces: workspaces.clone(),
@@ -330,6 +355,7 @@ fn fixture() -> At {
         keys: keys.clone(),
         relayed: Rc::new(move || reading.get()),
         runtime: runtime.runtime(),
+        open_page: Rc::new(move |url| opens.borrow_mut().push(url.to_owned())),
         store: Rc::new(StoreOptions::default),
     });
     At {
@@ -340,6 +366,7 @@ fn fixture() -> At {
         controller,
         workspaces,
         connections,
+        pages,
         _profile: profile,
     }
 }
@@ -615,4 +642,78 @@ fn forgets_a_paired_workspaces_key_with_it_and_puts_both_back_on_undo() {
     at.keys.refuse_forget.set(true);
     assert!(block_on(at.connections.forget(1, &id)).is_err());
     assert_eq!(at.controller.list().unwrap(), vec![workspace]);
+}
+
+type Came = Rc<RefCell<Option<Result<(), String>>>>;
+
+/// What a press came to, once it did.
+fn hears(at: &At, going: BoxedLocal<Result<(), String>>) -> Came {
+    let came = Came::default();
+    let told = came.clone();
+    at.runtime
+        .start(async move { *told.borrow_mut() = Some(going.await) });
+    at.runtime.run();
+    came
+}
+
+fn answer(id: &str) -> AnswerPayload {
+    serde_json::from_value(json!({
+        "commandId": id, "attentionId": "att_1", "decision": "allow", "always": "exact", "later": true,
+    }))
+    .unwrap()
+}
+
+/// Paired over HTTPS, a permission's answer waits for the person's security key on the page the workspace serves, one at a
+/// time, and is given up as the connection begins again.
+#[test]
+fn answers_a_paired_workspaces_permission_on_the_page_the_person_confirms_it_on() {
+    let at = fixture();
+    let refused = |came: &Came| came.borrow().clone().and_then(Result::err);
+    let said = althar_words::words().main.app.workspace_connections;
+    let id = paired(None).id;
+    let early = hears(&at, at.connections.enroll_approval_key(&id));
+    assert_eq!(refused(&early).as_deref(), Some(said.open_paired));
+
+    at.connections
+        .follow(2, WindowWorkspace::of(paired(None)))
+        .unwrap();
+    at.runtime.run();
+    let link = at.workspaces.connected(&id).unwrap();
+    let answers = link.answers().expect("a paired workspace's own way");
+    let going = answers(&answer("cmd_1"));
+    let first = hears(
+        &at,
+        Box::pin(async move { going.await.map_err(|why| why.words()) }),
+    );
+    assert_eq!(
+        *at.transports.actions.borrow(),
+        [
+            json!({ "commandId": "cmd_1", "attentionId": "att_1", "decision": "allow", "always": "exact" })
+        ]
+    );
+    assert_eq!(at.pages.borrow().len(), 1);
+    assert_eq!(*first.borrow(), None, "waiting on the person");
+    let second = hears(&at, at.connections.answer_permission(&id, &answer("cmd_2")));
+    assert_eq!(refused(&second).as_deref(), Some(said.confirmation_open));
+    at.transports.confirmed.borrow().cancel();
+    at.runtime.run();
+    assert_eq!(*first.borrow(), Some(Ok(())));
+
+    // Its key is set up on a page of its own, and nothing waits on it.
+    let key = hears(&at, at.connections.enroll_approval_key(&id));
+    assert_eq!(*key.borrow(), Some(Ok(())));
+    assert!(at.pages.borrow()[1].contains("approval-key"));
+
+    *at.transports.confirmed.borrow_mut() = Cancel::new();
+    let left = hears(&at, at.connections.answer_permission(&id, &answer("cmd_3")));
+    at.connections.reconnect(&id);
+    at.runtime.run();
+    assert_eq!(refused(&left).as_deref(), Some(said.connection_changed));
+    // Over SSH, the workspace takes the call itself.
+    at.connections
+        .follow(3, WindowWorkspace::of(over_ssh()))
+        .unwrap();
+    at.runtime.run();
+    let ssh = at.workspaces.connected(&over_ssh().id).unwrap();
+    assert!(ssh.answers().is_none());
 }

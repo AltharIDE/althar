@@ -16,12 +16,14 @@
 //! - [`connections`]: one connection for each saved workspace a window follows, and what each window is told of it.
 //! - [`dialing`]: a workspace as it is dialed, through Althar's relay only while the account is on.
 //! - [`controller`]: which workspace each window follows, and how its connection stands.
+//! - [`approvals`]: a paired workspace's security-key confirmations, on a page in the person's browser.
 //! - [`cancel`]: a cancel the work hears.
 //! - [`glances`]: what Manage workspaces draws each workspace by, kept across launches.
 //! - [`pairing`]: a workspace paired by its code, its key made and sealed before the exchange.
 //! - [`store`]: the workspaces saved on this computer, in homes.json.
 //! - [`ports`]: what it needs from outside the client: the shell's keys, the contract's transports, the system.
 
+pub mod approvals;
 pub mod attention;
 pub mod cancel;
 pub mod connections;

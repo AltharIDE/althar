@@ -2,29 +2,31 @@
 //! `features/accounts/AgentAccounts.tsx`): every agent on the home, a module each: how its accounts stand, how many of its
 //! models are on, and whether Althar uses it at all, as a switch at its end. Pressed, it opens in place of the page: its
 //! accounts, where it is signed in, and its models. Those Althar runs that aren't there are under More agents, to install,
-//! and open to their download.
-//!
-//! Not ported: what of the person's own setup an agent didn't load (`OwnSetupSection`), and the catalog's own agents
-//! (`AgentCatalogSection`).
+//! and open to their download, with the catalog of those the person connects themselves (`AgentCatalogSection.tsx`).
 
 use std::rc::Rc;
 
 use althar_contract::{
-    AccountStatus, AccountStatusPaidBy, AccountStatusProviderPays, AgentStatus, SignIn, calls,
+    AccountStatus, AccountStatusPaidBy, AccountStatusProviderPays, AgentStatus, AgentTools, SignIn,
+    calls,
 };
 use althar_kit::css::{El, Module, el};
 use althar_kit::foundations::{BrandMark, Icon, IconName};
 use althar_kit::primitives::{Button, ButtonSize, ButtonVariant, Problem, Switch};
 use althar_kit_setup::{
     AccountEnds, AccountEntry, AccountPlace, AccountProvider, AccountState, Accounts,
-    AccountsSignIn, AgentInstall, AgentInstallProps, AgentInstallState, ModelSwitches, Paid,
-    PinnedDownload, Removed, Said, SettingDrill, SettingGroup, SettingItem, SettingItems,
-    SettingNote, SwitchedModel,
+    AccountsSignIn, AgentCatalog, AgentCatalogProps, AgentInstall, AgentInstallProps,
+    AgentInstallState, ModelSwitches, OwnSetup, OwnSetupPart, Paid, PinnedDownload, Removed, Said,
+    SettingDrill, SettingGroup, SettingItem, SettingItems, SettingNote, SwitchedModel,
 };
 use althar_words::words;
 use gpui_kit::{AnyElement, App, ElementId, IntoElement, ParentElement, SharedString, Window};
 use jiff::Timestamp;
 
+use super::agent_catalog::AgentCatalogModel;
+use super::agent_tools::AgentToolsModel;
+use super::choices::alike;
+use super::tools_view::synced_as;
 use crate::data::models::Models;
 use crate::features::accounts::removal::{AccountRemoval, Removing};
 use crate::features::accounts::sign_in::AccountSignIn;
@@ -51,6 +53,10 @@ pub struct Agents<'a> {
     pub host: &'a Hosted,
     /// Where they are: this computer, or the workspace, by name.
     pub place: String,
+    /// What of the person's own setup an agent didn't load, where the workspace reads their agents' tools.
+    pub setup: Option<Rc<AgentToolsModel>>,
+    /// The agents the person connects themselves, where the workspace shows them to this window.
+    pub catalog: Option<&'a Rc<AgentCatalogModel>>,
     /// The agent open in place of the page.
     pub opened: Option<String>,
     pub on_open: Rc<dyn Fn(Option<String>)>,
@@ -289,7 +295,17 @@ impl Agents<'_> {
                     .into_any_element(),
             );
         }
-        parts.extend(self.to_install(&all));
+        let list = self.to_install(&all);
+        // More agents: those Althar runs to install, then the catalog's. Where the workspace doesn't show its catalog to
+        // this window, only those to install there.
+        match self.catalog {
+            Some(catalog) => parts.push(self.catalog(catalog, list)),
+            None => parts.extend(list.map(|list| {
+                SettingGroup::new("more-agents", t.more)
+                    .child(list)
+                    .into_any_element()
+            })),
+        }
         parts
     }
 
@@ -384,6 +400,14 @@ impl Agents<'_> {
                         })
                         .into_any_element(),
                 );
+            }
+            // What of the person's own setup it doesn't load.
+            if let Some(setup) = &self.setup {
+                setup.look();
+                let parts = own_setup_of(setup.tools().as_deref(), &agent.id);
+                if !parts.is_empty() {
+                    body.push(OwnSetup::new("own-setup", parts).into_any_element());
+                }
             }
         } else {
             body.push(self.install(agent, downloading));
@@ -555,7 +579,7 @@ impl Agents<'_> {
     }
 
     /// Those Althar runs that aren't on the home, the easiest first.
-    fn to_install(&self, all: &[AgentStatus]) -> Option<AnyElement> {
+    fn to_install(&self, all: &[AgentStatus]) -> Option<SettingItems> {
         let t = &words().app.settings.agents_to_install;
         let installs = self.offers::<calls::InstallAgent>();
         let mut agents: Vec<&AgentStatus> = all
@@ -631,13 +655,67 @@ impl Agents<'_> {
             }
             item.control(get)
         });
-        let items = SettingItems::new("to-install").label(t.label).items(rows);
         Some(
-            SettingGroup::new("more-agents", words().app.settings.agents_section.more)
-                .child(items)
-                .into_any_element(),
+            SettingItems::new("to-install")
+                .label(t.label)
+                .items(rows.collect::<Vec<_>>()),
         )
     }
+
+    /// More agents: `list`, those to install, first; then the commands the person saved and the registry's agents.
+    fn catalog(&self, model: &Rc<AgentCatalogModel>, list: Option<SettingItems>) -> AnyElement {
+        model.look();
+        let catalog = model.catalog();
+        let props = AgentCatalogProps {
+            active: true,
+            items: (catalog.iter())
+                .flat_map(|catalog| catalog.items.iter())
+                .filter_map(alike)
+                .collect(),
+            connections: model.connections().iter().filter_map(alike).collect(),
+            refreshing: model.refreshing(),
+            problem: catalog.as_ref().and_then(|catalog| catalog.problem.clone()),
+            error: model.error(),
+            saving: model.saving(),
+        };
+        let (saves, checks, removes) = (model.clone(), model.clone(), model.clone());
+        let (refreshes, host) = (model.clone(), self.host.clone());
+        AgentCatalog::new("agent-catalog", props)
+            .on_save(move |draft, saved, _, cx| {
+                let Some(connection) = alike(draft) else {
+                    return;
+                };
+                let cx = cx.to_async();
+                saves.save(connection, move || {
+                    cx.update(|cx| saved(cx));
+                });
+            })
+            .on_check(move |id, _, _| checks.check(id))
+            .on_remove(move |id, _, _| removes.remove(id))
+            .on_refresh(move |_, _| refreshes.refresh())
+            .on_guide(move |url, _, _| {
+                host.open_page(url);
+            })
+            .children(list)
+            .into_any_element()
+    }
+}
+
+/// What of the person's setup an agent doesn't load, by its id.
+fn own_setup_of(tools: Option<&AgentTools>, agent_id: &str) -> Vec<OwnSetupPart> {
+    let Some(agent) = synced_as(agent_id) else {
+        return Vec::new();
+    };
+    (tools.iter())
+        .flat_map(|tools| tools.setup.iter().flatten())
+        .filter(|part| alike::<_, String>(&part.agent).as_deref() == Some(agent))
+        .map(|part| OwnSetupPart {
+            id: format!("{}:{}:{}", part.kind.as_str(), part.r#where, part.name).into(),
+            name: part.name.clone().into(),
+            place: part.r#where.clone().into(),
+            why: part.why.clone().into(),
+        })
+        .collect()
 }
 
 /// A line that starts a sentence.

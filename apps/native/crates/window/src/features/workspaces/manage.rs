@@ -29,6 +29,11 @@ pub trait WorkspacesHost {
     fn rename(&self, id: &str, name: &str) -> Result<(), String>;
     fn forget(&self, id: &str) -> BoxedLocal<Result<(), String>>;
     fn restore(&self, id: &str) -> BoxedLocal<Result<(), String>>;
+    /// Sets a security key up for permission answers on this window's workspace, paired over HTTPS and connected: done
+    /// once its page is open in the browser.
+    fn enroll_approval_key(&self) -> Option<BoxedLocal<Result<(), String>>> {
+        None
+    }
 }
 
 /// How a workspace's window stands: connected, on its way, dropped, or none open. This computer is always here.
@@ -241,6 +246,11 @@ impl Manage {
     /// What went wrong last, in words.
     pub fn problem(&self) -> Option<String> {
         self.state.borrow().problem.clone()
+    }
+
+    /// Sets a security key up for permission answers, where this window's workspace takes one.
+    pub fn enroll_key(&self) -> Option<BoxedLocal<Result<(), String>>> {
+        self.host.enroll_approval_key()
     }
 
     /// Opens a workspace in this window's place.

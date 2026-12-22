@@ -6,7 +6,9 @@ mod support;
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use althar_contract::{AppSettings, AppSettingsRunOutside, ErrorCode, ErrorCodeNotFound};
+use althar_contract::{
+    AppSettings, AppSettingsRunOutside, ErrorCode, ErrorCodeNotFound, ShipRoute,
+};
 use althar_window::features::settings::choices::Choices;
 use serde_json::{Value, json};
 
@@ -123,5 +125,24 @@ fn a_number_of_ones_own_goes_back_to_the_machines() {
     assert_eq!(
         one.asked("SetAgentsAtOnce"),
         [json!({ "count": 9 }), json!({ "count": null })]
+    );
+}
+
+/// Ship's Make this my default: the way every Ship goes until another is chosen, or each task's own again.
+#[test]
+fn keeps_the_way_the_persons_ships_go() {
+    let one = set();
+    one.opened.calls.accept("SetShipRoute");
+    assert_eq!(one.now().ship_route, None);
+    let merged = json!({ "far": "merge", "review": true });
+    let route: ShipRoute = serde_json::from_value(merged.clone()).unwrap();
+    one.choices.set_ship_route(Some(route.clone()));
+    assert_eq!(one.now().ship_route, Some(route), "at once");
+    one.choices.set_ship_route(None);
+    assert_eq!(one.now().ship_route, None);
+    one.opened.runtime.run();
+    assert_eq!(
+        one.asked("SetShipRoute"),
+        [json!({ "route": merged }), json!({ "route": null })]
     );
 }
