@@ -1,9 +1,9 @@
 //! The pictures a window draws by an address of Althar's own (`althar-picture://shot/<digest>`; apps/desktop/src/main's
 //! places/pictures.ts and workspaces/pictures.ts): GPUI asks for one as it asks for a web page's, off the window's
 //! thread, and keeps it as it decodes it. It is answered from what this window sent, which the store hasn't yet, from the
-//! artifact store the runtime keeps in the profile, or from the workspace that keeps it, whose bytes are kept after in a
-//! store of that workspace's own here (`home-pictures`), never in the runtime's. A digest's bytes are the same wherever they come from, so any workspace that has them may answer. Nothing
-//! else is served: the window loads nothing from the web this way.
+//! artifact store the runtime keeps in the profile, or, in a window on a workspace elsewhere, from that workspace, whose
+//! bytes are kept after in a store of its own here (`home-pictures`): neither window reads the other's. Nothing else is
+//! served: the window loads nothing from the web this way.
 
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
@@ -58,34 +58,18 @@ pub fn remember(digest: &str, bytes: Vec<u8>) {
     }
 }
 
-/// A picture's bytes from a workspace, and the workspace's identity where it is one elsewhere.
-type Fetched = Option<(Option<String>, Vec<u8>)>;
+/// A picture wanted of a workspace, this computer's or one elsewhere by its identity, and where its bytes go.
+type Wanted = (Of, String, async_channel::Sender<Option<Vec<u8>>>);
 
-/// A picture wanted of the workspaces, and where its bytes go.
-type Wanted = (String, async_channel::Sender<Fetched>);
+/// Whose pictures: this computer's workspace's, or one's elsewhere, by its identity.
+type Of = Option<String>;
 
-/// The pictures of workspaces elsewhere kept here, each workspace's in a store of its own under one folder.
-#[derive(Clone)]
-struct Elsewhere(PathBuf);
-
-impl Elsewhere {
-    fn of(&self, workspace_id: &str) -> Store {
-        Store::new(self.0.join(workspace_id))
-    }
-
-    /// The store that has a picture already, and its bytes.
-    fn read(&self, digest: &str) -> Option<(Store, Vec<u8>)> {
-        let stores = std::fs::read_dir(&self.0).ok()?.flatten();
-        stores
-            .map(|folder| Store::new(folder.path()))
-            .find_map(|store| store.read(digest).map(|bytes| (store, bytes)))
-    }
-}
-
+/// The pictures of one workspace: this computer's, read from its runtime's store, or one's elsewhere, from a store of its
+/// own here, never the other's.
 struct Served {
+    of: Of,
     sent: Sent,
     store: Store,
-    elsewhere: Elsewhere,
     wanted: async_channel::Sender<Wanted>,
 }
 
@@ -116,7 +100,7 @@ impl HttpClient for Served {
     ) -> futures_lite::future::Boxed<anyhow::Result<Response<AsyncBody>>> {
         let asked = Asked::of(&request.uri().to_string());
         let (sent, store, wanted) = (self.sent.clone(), self.store.clone(), self.wanted.clone());
-        let elsewhere = self.elsewhere.clone();
+        let of = self.of.clone();
         async move {
             let Some(asked) = asked else {
                 return answered(None);
@@ -124,21 +108,16 @@ impl HttpClient for Served {
             let here = sent
                 .read(&asked.digest)
                 .or_else(|| store.read(&asked.digest));
-            let here = (here.map(|bytes| (store.clone(), bytes)))
-                .or_else(|| elsewhere.read(&asked.digest));
             let found = match here {
-                Some(found) => Some(found),
+                Some(bytes) => Some(bytes),
                 None => {
                     let (tell, told) = async_channel::bounded(1);
-                    let _ = wanted.send((asked.digest.clone(), tell)).await;
+                    let _ = wanted.send((of, asked.digest.clone(), tell)).await;
                     let fetched = told.recv().await.ok().flatten();
-                    fetched.and_then(|(from, bytes)| {
-                        let kept = from.map_or(store, |from| elsewhere.of(&from));
-                        kept.keep(&asked.digest, &bytes).then_some((kept, bytes))
-                    })
+                    fetched.filter(|bytes| store.keep(&asked.digest, bytes))
                 }
             };
-            answered(found.and_then(|(store, bytes)| store.drawn(&asked, bytes)))
+            answered(found.and_then(|bytes| store.drawn(&asked, bytes)))
         }
         .boxed()
     }
@@ -147,60 +126,76 @@ impl HttpClient for Served {
 /// A saved workspace's identity, by the id it is saved under.
 type Identity = Rc<dyn Fn(&str) -> Option<String>>;
 
-/// A picture's bytes from whichever workspace has it.
-fn fetched(workspaces: &Rc<Workspaces>, identity: &Identity, digest: &str) -> BoxedLocal<Fetched> {
-    let all: Vec<_> = (workspaces.ids().iter())
-        .filter_map(|id| {
-            // One no longer saved is asked for nothing.
-            let from = if id == HERE {
-                None
-            } else {
-                Some(identity(id)?)
-            };
-            Some((from, workspaces.workspace(id)?.calls().clone()))
+/// A picture's bytes from the workspace whose it is, where a window is on it.
+fn fetched(
+    workspaces: &Rc<Workspaces>,
+    identity: &Identity,
+    of: &Of,
+    digest: &str,
+) -> BoxedLocal<Option<Vec<u8>>> {
+    let calls = (workspaces.ids().iter())
+        .find(|id| match of {
+            None => *id == HERE,
+            Some(of) => *id != HERE && identity(id).as_ref() == Some(of),
         })
-        .collect();
+        .and_then(|id| Some(workspaces.workspace(id)?.calls().clone()));
     let digest = digest.to_owned();
     async move {
-        for (from, calls) in all {
-            let read = calls
-                .call::<calls::ReadPicture>(ReadPicturePayload {
-                    digest: digest.clone(),
-                    ..ReadPicturePayload::default()
-                })
-                .await;
-            if let Ok(picture) = read {
-                let bytes = base64::engine::general_purpose::STANDARD
-                    .decode(picture.body_base64)
-                    .ok()?;
-                return Some((from, bytes));
-            }
-        }
-        None
+        let read = calls?.call::<calls::ReadPicture>(ReadPicturePayload {
+            digest,
+            ..ReadPicturePayload::default()
+        });
+        base64::engine::general_purpose::STANDARD
+            .decode(read.await.ok()?.body_base64)
+            .ok()
     }
     .boxed_local()
 }
 
-/// Serves the window's pictures from now on, those read to send among them (`sent`).
+/// What the windows' pictures are read with, each workspace's its own.
+pub struct Pictures {
+    sent: Sent,
+    profile: PathBuf,
+    wanted: async_channel::Sender<Wanted>,
+}
+
+impl Pictures {
+    /// What serves the pictures of the windows on this computer's workspace, or on one elsewhere by its identity.
+    pub fn of(&self, workspace: Of) -> Arc<dyn HttpClient> {
+        let store = match &workspace {
+            None => self.profile.join("artifacts"),
+            Some(id) => self.profile.join("home-pictures").join(id),
+        };
+        Arc::new(Served {
+            of: workspace,
+            sent: self.sent.clone(),
+            store: Store::new(store),
+            wanted: self.wanted.clone(),
+        })
+    }
+}
+
+/// Serves the windows' pictures from now on, those read to send among them (`sent`): this computer's, until a window is
+/// drawn with its own ([`Pictures::of`]).
 pub fn serve(
     sent: Sent,
     profile: &Path,
     workspaces: Rc<Workspaces>,
     identity: impl Fn(&str) -> Option<String> + 'static,
     cx: &mut App,
-) {
+) -> Pictures {
     let identity: Identity = Rc::new(identity);
     let _ = SENT.set(sent.clone());
     let (wanted, asks) = async_channel::unbounded::<Wanted>();
-    cx.set_http_client(Arc::new(Served {
+    let pictures = Pictures {
         sent,
-        store: Store::new(profile.join("artifacts")),
-        elsewhere: Elsewhere(profile.join("home-pictures")),
+        profile: profile.to_owned(),
         wanted,
-    }));
+    };
+    cx.set_http_client(pictures.of(None));
     cx.spawn(async move |cx| {
-        while let Ok((digest, tell)) = asks.recv().await {
-            let reading = fetched(&workspaces, &identity, &digest);
+        while let Ok((of, digest, tell)) = asks.recv().await {
+            let reading = fetched(&workspaces, &identity, &of, &digest);
             cx.spawn(async move |_| {
                 let _ = tell.send(reading.await).await;
             })
@@ -208,6 +203,7 @@ pub fn serve(
         }
     })
     .detach();
+    pictures
 }
 
 #[cfg(test)]
@@ -226,12 +222,14 @@ mod tests {
             .map(|byte| format!("{byte:02x}"))
             .collect::<String>();
         let (wanted, asks) = async_channel::unbounded::<Wanted>();
-        let served = Served {
+        let pictures = Pictures {
             sent: Sent::default(),
-            store: Store::new(profile.join("artifacts")),
-            elsewhere: Elsewhere(profile.join("home-pictures")),
+            profile: profile.clone(),
             wanted,
         };
+        // This computer's has it too, which a window on a workspace elsewhere never reads.
+        assert!(Store::new(profile.join("artifacts")).keep(&digest, &bytes));
+        let served = pictures.of(Some("home_1".to_owned()));
         let ask = || {
             let address = format!("althar-picture://shot/{digest}");
             let request = Request::builder().uri(address).body(AsyncBody::empty());
@@ -244,9 +242,9 @@ mod tests {
         };
         async_io::block_on(async {
             let answers = async {
-                let (_, tell) = asks.recv().await.unwrap();
-                let fetched = Some((Some("home_1".to_owned()), bytes.clone()));
-                tell.send(fetched).await.unwrap();
+                let (of, _, tell) = asks.recv().await.unwrap();
+                assert_eq!(of.as_deref(), Some("home_1"));
+                tell.send(Some(bytes.clone())).await.unwrap();
             };
             let (first, ()) = futures_lite::future::zip(ask(), answers).await;
             assert_eq!(read(first.unwrap()).await, bytes);
@@ -256,7 +254,6 @@ mod tests {
         assert!(asks.is_empty());
         let at = |store: &str| profile.join(store).join(&digest[..2]).join(&digest);
         assert!(at("home-pictures/home_1").is_file());
-        assert!(!at("artifacts").exists());
         let _ = std::fs::remove_dir_all(profile);
     }
 }

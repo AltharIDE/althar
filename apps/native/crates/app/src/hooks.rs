@@ -14,6 +14,8 @@
 //! - `thread end`: or there at once;
 //! - `page open <url>`, `page link <url>`: opens a page beside the conversation on show, whatever the setting, or as a link
 //!   pressed in it goes; `page state`, `page eval <script>`, `page close`: what it shows, what a script says in it, gone;
+//! - `web canvas`, `web eval <script>`, `web reload <script>`: the canvas drawn in a page of its own: its address and
+//!   profile, what a script comes to in it, and it loaded again with a script run before its own;
 //! - `canvas open <id> [version]`: opens a canvas beside the conversation on show, answered once it is drawn;
 //! - `canvas room <id>`: a canvas drawn as in its artifact's own room, its head's actions over it, answered once drawn;
 //! - `idle [ms]`: how many frames the window draws in `ms` (5000) with nothing asked of it, and the CPU they take;
@@ -74,7 +76,7 @@
 //! - `computers`: the tasks that use the computer, or ask to;
 //! - `runtime`: its process; `runtime hold`, `runtime release`: holds what the window sends it, or sends it on (hold.rs);
 //! - `attention catch`, `attention away|back`, `attention`, `attention click`: catches notifications, the count and what
-//!   keeps this computer awake; has the person be in another app, or back; what was caught; clicks the last notification;
+//!   keeps this computer awake; has the person be in another app, or back; what was caught; clicks the last notification, or with a title after it, the last of that title;
 //! - `power battery|mains`: what powers this computer, once attention is caught;
 //! - `outside catch`, `outside`: catches the pages opened outside; those opened since last asked;
 //! - `buttons catch`, `buttons`: catches what the bar's window buttons ask for; what they asked for;
@@ -88,6 +90,7 @@
 //! - `clipboard`: the words on the clipboard;
 //! - `save into <path>`: the folder what is saved goes in from now on, under the name its dialog offers
 //!   (`dialog.showSaveDialog` replaced);
+//! - `save picture <address> <name>`: saves a picture of Althar's, by its address, as Download on it does;
 //! - `saves`: where each save was offered to go, in order.
 
 mod app;
@@ -112,14 +115,15 @@ use althar_kit::theme::{ActiveTheme, Appearance, Theme};
 use althar_kit_thread::reasoning::thinking;
 use althar_window::features::canvases::model::OpenCanvas;
 use althar_window::features::canvases::view::CanvasScreen;
+use althar_window::host::PictureKept;
 use althar_window::navigation::Place;
 use althar_window::views::{Screen, TaskScreen, WindowView};
 use gpui_kit::driver::Session;
 use gpui_kit::test::{ElementSnapshot, TestQueryExt, TestWindowExt};
 use gpui_kit::{
     AnyWindowHandle, App, AppContext as _, AsyncApp, Bounds, ClipboardEntry, ClipboardItem,
-    Context, Entity, ExternalPaths, FileDropEvent, IntoElement, PaintedText, ParentElement as _,
-    Pixels, PlatformInput, Render, Styled as _, Window, div, px,
+    Context, Entity, ExternalPaths, FileDropEvent, ImgResourceLoader, IntoElement, PaintedText,
+    ParentElement as _, Pixels, PlatformInput, Render, Resource, Styled as _, Window, div, px,
 };
 use serde_json::{Value, json};
 
@@ -309,6 +313,14 @@ async fn heard_line(
             ))
         }),
     };
+    if let Some(asked) = line.trim().strip_prefix("save picture ") {
+        let (address, name) = asked.split_once(' ').unwrap_or((asked, "picture"));
+        let kept = crate::save_picture::save(address.into(), name.into(), cx.clone()).await;
+        return said(match kept {
+            PictureKept::Failed(why) => Err(why),
+            kept => Ok(json!({ "kept": kept == PictureKept::Kept })),
+        });
+    }
     // What acts on the app's picker or its tray needs no window.
     if let Some(answer) = on_app(line, edge.as_ref(), cx) {
         return said(answer);
@@ -680,9 +692,9 @@ async fn run(
             }),
             Err(_) => Err(format!("a place in px, not {at}")),
         },
-        ["still"] => still(view, WAIT, cx).await,
+        ["still"] => still(view, window, WAIT, cx).await,
         ["still", ms] => match ms.parse() {
-            Ok(ms) => still(view, Duration::from_millis(ms), cx).await,
+            Ok(ms) => still(view, window, Duration::from_millis(ms), cx).await,
             Err(_) => Err(format!("still waits a number of ms, not {ms}")),
         },
         ["state"] => Ok(cx.update(|cx| state(view, cx))),
@@ -744,6 +756,14 @@ async fn run(
         }
         ["page", "accessible"] => page_accessible(cx).await,
         ["page", "close"] => page_close(view, cx),
+        ["web", "canvas"] => web_canvas(cx).await,
+        ["web", "eval", ..] => {
+            let script = line.splitn(3, ' ').nth(2).unwrap_or("");
+            web_eval(script, cx)
+                .await
+                .map(|value| json!({ "value": value }))
+        }
+        ["web", "reload", ..] => web_reload(line.splitn(3, ' ').nth(2).unwrap_or(""), cx).await,
         ["canvas", "open", id] => canvas_open(view, id, None, cx).await,
         ["canvas", "open", id, version] => canvas_open(view, id, version.parse().ok(), cx).await,
         ["canvas", "room", id] => canvas_room(view, id, cx).await,
@@ -937,6 +957,9 @@ fn tree(window: AnyWindowHandle, cx: &mut AsyncApp) -> Result<Value, String> {
                 .map(|part| {
                     let node = nodes.iter().find(|node| node.path == part.path());
                     let mut said = element(part, node);
+                    if let Some(picture) = drawn_picture(&said, cx) {
+                        said["picture"] = picture;
+                    }
                     // What holds a live region stays, as Radix leaves it (its `hideOthers`).
                     let holds_live = |held: &observe::Node| {
                         (nodes.iter()).any(|one| {
@@ -995,7 +1018,19 @@ fn window_facts(window: &Window, cx: &App) -> Value {
         "scale": window.scale_factor(),
         "appearance": cx.theme().appearance.name(),
         "reducedMotion": cx.reduce_motion(),
+        "visibility": format!("{:?}", window.visibility()).to_lowercase(),
     })
+}
+
+/// The picture a part draws by its address, once it is read: where from, and how wide it is in itself.
+fn drawn_picture(part: &Value, cx: &mut App) -> Option<Value> {
+    let address = part["attrs"]["src"].as_str()?;
+    if !address.starts_with("althar-picture://") {
+        return None;
+    }
+    let read = Resource::Uri(address.to_owned().into());
+    let read = cx.fetch_asset::<ImgResourceLoader>(&read)?.ok()?;
+    Some(json!({ "address": address, "width": i32::from(read.size(0).width) }))
 }
 
 /// An observed part, as the driver reads it: with what the kit says of the same part, where it is one of the kit's
@@ -1068,21 +1103,17 @@ fn role_name(role: gpui_kit::Role) -> String {
 /// shows.
 fn text(line: &PaintedText, viewport: Bounds<Pixels>) -> Value {
     let drawn = line.paint_scale.map_bounds(line.bounds);
-    let runs: Vec<Value> = (observe::runs_of(line).iter())
-        .map(|run| {
-            let drawn = run.paint_scale.map_bounds(run.bounds);
-            json!({ "text": run.text.as_ref(), "bounds": bounds(drawn) })
-        })
-        .collect();
-    let pieces: Vec<Value> = (observe::pieces_of(line).iter())
-        .map(|piece| {
-            let drawn = piece.paint_scale.map_bounds(piece.bounds);
-            json!({ "text": piece.text.as_ref(), "bounds": bounds(drawn) })
-        })
-        .collect();
+    let parts = |parts: Vec<PaintedText>| -> Vec<Value> {
+        (parts.iter())
+            .map(|part| {
+                let drawn = part.paint_scale.map_bounds(part.bounds);
+                json!({ "text": part.text.as_ref(), "bounds": bounds(drawn) })
+            })
+            .collect()
+    };
     json!({
-        "runs": runs,
-        "pieces": pieces,
+        "runs": parts(observe::runs_of(line)),
+        "spans": parts(observe::spans_of(line)),
         "text": line.text.as_ref(),
         "whole": observe::whole_of(line),
         "bounds": bounds(drawn),
@@ -1685,6 +1716,56 @@ async fn page_eval(script: &str, cx: &mut AsyncApp) -> Result<Value, String> {
     Ok(json!({ "value": answer["result"]["value"] }))
 }
 
+/// The canvas's page on show, over its DevTools, and its profile.
+fn web_page(cx: &mut AsyncApp) -> Result<(althar_web::web::Devtools, String), String> {
+    cx.update(|cx| {
+        let (page, profile) = crate::pages::canvas_shown(cx)?;
+        let devtools = cx.global::<crate::pages::Pages>().web.devtools(page)?;
+        Some((devtools, profile))
+    })
+    .ok_or_else(|| "no canvas in a page of its own".to_owned())
+}
+
+/// `web canvas`: the canvas drawn in a page of its own, its address and its profile's name; none where none is.
+async fn web_canvas(cx: &mut AsyncApp) -> Result<Value, String> {
+    let Ok((_, profile)) = web_page(cx) else {
+        return Ok(json!({ "canvas": null }));
+    };
+    let address = web_eval("location.href", cx).await?;
+    Ok(json!({ "canvas": { "address": address, "profile": profile } }))
+}
+
+/// `web eval <script>`: runs a JSON string of a script in the canvas's page, as a person's press would run one: what it
+/// comes to.
+async fn web_eval(script: &str, cx: &mut AsyncApp) -> Result<Value, String> {
+    let (devtools, _) = web_page(cx)?;
+    let script: String = serde_json::from_str(script).unwrap_or_else(|_| script.to_owned());
+    let evaluated = cx.background_executor().spawn(async move {
+        let how = json!({
+            "expression": script, "returnByValue": true, "awaitPromise": true, "userGesture": true,
+        });
+        devtools.call("Runtime.evaluate", how, WAIT)
+    });
+    let answer = evaluated.await?;
+    match answer.get("exceptionDetails") {
+        Some(threw) => Err(format!("the script threw: {threw}")),
+        None => Ok(answer["result"]["value"].clone()),
+    }
+}
+
+/// `web reload <script>`: loads the canvas's page again, a JSON string of a script run in it before its own.
+async fn web_reload(script: &str, cx: &mut AsyncApp) -> Result<Value, String> {
+    let (devtools, _) = web_page(cx)?;
+    let script: String = serde_json::from_str(script).map_err(|why| why.to_string())?;
+    let reloading = cx.background_executor().spawn(async move {
+        devtools.call("Page.enable", json!({}), WAIT)?;
+        let first = json!({ "source": script });
+        devtools.call("Page.addScriptToEvaluateOnNewDocument", first, WAIT)?;
+        devtools.call("Page.reload", json!({}), WAIT)
+    });
+    reloading.await.map(|_| json!({}))
+}
+
 /// `agent <owner> <call>`: a call of the agents' browser tools on its owner's page, as the runtime sends one on the
 /// control channel (`{"op":"open","url":…}`), answered as the runtime would be.
 async fn agent(owner: &str, call: &str, cx: &mut AsyncApp) -> Result<Value, String> {
@@ -1730,8 +1811,30 @@ fn end(view: &Entity<WindowView>, cx: &mut AsyncApp) -> Result<Value, String> {
     Ok(cx.update(|cx| state(view, cx)))
 }
 
+/// How long what moves is waited for, once nothing else is awaited: longer than any motion that ends.
+const MOVES: Duration = Duration::from_secs(3);
+
+/// Where each part of the last frame drawn stands: the same from one look to the next once no height or place eases.
+fn laid(window: AnyWindowHandle, cx: &mut App) -> Vec<[i32; 4]> {
+    let place = |bounds: Bounds<Pixels>| {
+        let quarters = |px: Pixels| (f32::from(px) * 4.) as i32;
+        let (at, size) = (bounds.origin, bounds.size);
+        [at.x, at.y, size.width, size.height].map(quarters)
+    };
+    let read = window.update(cx, |_, window, _| {
+        (window.elements().iter())
+            .filter(|part| part.visible())
+            .map(|part| place(part.bounds()))
+            .collect()
+    });
+    read.unwrap_or_default()
+}
+
+/// Answered once the window awaits nothing and what it draws has come to rest. What moves for as long as it shows is
+/// waited for no longer than [`MOVES`].
 async fn still(
     view: &Entity<WindowView>,
+    window: AnyWindowHandle,
     within: Duration,
     cx: &mut AsyncApp,
 ) -> Result<Value, String> {
@@ -1747,6 +1850,14 @@ async fn still(
     })
     .await
     .map_err(|_| "the window didn't come to rest".to_owned())?;
+    let by = cx.background_executor().now() + MOVES;
+    let (mut before, mut same) = (cx.update(|cx| laid(window, cx)), 0);
+    while same < STILL_LOOKS && cx.background_executor().now() < by {
+        cx.background_executor().timer(LOOK).await;
+        let now = cx.update(|cx| laid(window, cx));
+        same = if now == before { same + 1 } else { 0 };
+        before = now;
+    }
     let waited = cx
         .background_executor()
         .now()

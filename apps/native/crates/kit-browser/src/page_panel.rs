@@ -85,6 +85,12 @@ pub struct PagePanelProps {
     /// Whose session it is, as the session's facts are headed; a task's unless it says.
     #[serde(default)]
     pub session_title: Option<SharedString>,
+    /// What it is apart from, in its facts; a task's unless it says.
+    #[serde(default)]
+    pub session_apart: Option<SharedString>,
+    /// What takes it back from its tab; "Back beside the conversation" unless it says.
+    #[serde(default)]
+    pub beside_label: Option<SharedString>,
 }
 
 type Act = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -380,7 +386,9 @@ impl RenderOnce for PagePanel {
         // sent, with its caret at the end; at rest it shows the page's address.
         let handle = input.read(cx).focus_handle(cx);
         if (self.asks_address.as_ref()).is_some_and(|asks| asks.take()) {
-            window.focus(&handle, cx);
+            // Once this is drawn: what is drawn says what has the keys as it began.
+            let asked = handle.clone();
+            window.defer(cx, move |window, cx| window.focus(&asked, cx));
         }
         let focused = handle.is_focused(window);
         if focused != kept.read(cx).focused {
@@ -496,48 +504,51 @@ impl RenderOnce for PagePanel {
             }
         };
 
-        let facts =
-            {
-                let change = self.on_change_keep.clone().map(|change| {
-                    LinkButton::new((id.clone(), "change"), t.change)
-                        .on_click(move |_, window, cx| change(window, cx))
-                });
-                let clear = {
-                    let on = act(&self.on_clear);
-                    LinkButton::new((id.clone(), "clear"), t.clear)
-                        .on_click(move |_, window, cx| on(window, cx))
-                };
-                let item = |name: &'static str| {
-                    El::new()
-                        .tag("li")
-                        .on(div()
-                            .id((id.clone(), SharedString::from(format!("fact-{name}"))))
-                            .role(Role::ListItem))
-                        .observed()
-                };
-                el(&STYLES, "facts")
-                    .child(el(&STYLES, "factsTitle").tag("strong").text(
-                        (props.session_title.clone()).unwrap_or_else(|| t.session_title.into()),
-                    ))
-                    .child(
-                        El::new()
-                            .tag("ul")
-                            .on(div().id((id.clone(), "facts")).role(Role::List))
-                            .observed()
-                            .child(item("apart").text(t.session_apart))
-                            .child({
-                                let li = item("kept")
-                                    .text(SharedString::from(t.session_kept(&props.keep)));
-                                match change {
-                                    Some(change) => li.text(" ").inline(change),
-                                    None => li.text(" "),
-                                }
-                            })
-                            .child(item("never").text(t.session_never))
-                            .child(item("sign-ins").text(t.session_sign_ins)),
-                    )
-                    .child(el(&STYLES, "factsActions").inline(clear))
+        let facts = {
+            let change = self.on_change_keep.clone().map(|change| {
+                LinkButton::new((id.clone(), "change"), t.change)
+                    .on_click(move |_, window, cx| change(window, cx))
+            });
+            let clear = {
+                let on = act(&self.on_clear);
+                LinkButton::new((id.clone(), "clear"), t.clear)
+                    .on_click(move |_, window, cx| on(window, cx))
             };
+            let item = |name: &'static str| {
+                El::new()
+                    .tag("li")
+                    .on(div()
+                        .id((id.clone(), SharedString::from(format!("fact-{name}"))))
+                        .role(Role::ListItem))
+                    .observed()
+            };
+            el(&STYLES, "facts")
+                .child(
+                    el(&STYLES, "factsTitle").tag("strong").text(
+                        (props.session_title.clone()).unwrap_or_else(|| t.session_title.into()),
+                    ),
+                )
+                .child(
+                    El::new()
+                        .tag("ul")
+                        .on(div().id((id.clone(), "facts")).role(Role::List))
+                        .observed()
+                        .child(item("apart").text(
+                            (props.session_apart.clone()).unwrap_or_else(|| t.session_apart.into()),
+                        ))
+                        .child({
+                            let li =
+                                item("kept").text(SharedString::from(t.session_kept(&props.keep)));
+                            match change {
+                                Some(change) => li.text(" ").inline(change),
+                                None => li.text(" "),
+                            }
+                        })
+                        .child(item("never").text(t.session_never))
+                        .child(item("sign-ins").text(t.session_sign_ins)),
+                )
+                .child(el(&STYLES, "factsActions").inline(clear))
+        };
         let session = Popover::new(
             (id.clone(), "session"),
             dressed_icon(
@@ -560,6 +571,7 @@ impl RenderOnce for PagePanel {
             .on(div()
                 .id((id.clone(), "address"))
                 .role(Role::TextInput)
+                .track_focus(&handle)
                 .aria_label(t.address)
                 .aria_placeholder(t.address)
                 .aria_value(shown.clone()))
@@ -698,8 +710,11 @@ impl RenderOnce for PagePanel {
         }
         if let (Some(docked), Some(dock)) = (props.docked, self.on_dock.clone()) {
             let (icon, label) = match docked {
-                Docked::Beside => (IconName::Tab, t.tab),
-                Docked::Tab => (IconName::Beside, t.beside),
+                Docked::Beside => (IconName::Tab, SharedString::from(t.tab)),
+                Docked::Tab => (
+                    IconName::Beside,
+                    (props.beside_label.clone()).unwrap_or_else(|| t.beside.into()),
+                ),
             };
             actions.push(
                 IconButton::new((id.clone(), "dock"), icon, label)
@@ -952,6 +967,8 @@ mod tests {
                 comment_key: None,
                 docked: setting.docked,
                 session_title: None,
+                session_apart: None,
+                beside_label: None,
             },
         )
         .asks_address(setting.asks.clone())
@@ -1057,6 +1074,10 @@ mod tests {
         let mut app = app();
         let cx = shown(&setting, &log, &mut app);
         setting.borrow().asks.set(true);
+        for _ in 0..2 {
+            frame(cx);
+            cx.run_until_parked();
+        }
         frame(cx);
         assert_eq!(value(cx), "http://localhost:5173/refunds");
         type_in("localhost:3000", cx);

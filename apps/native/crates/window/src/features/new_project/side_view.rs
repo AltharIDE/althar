@@ -178,7 +178,9 @@ impl Side<'_> {
                 .child(match setup.way {
                     Way::Clone => self.clones(),
                     Way::Folder => match first {
-                        Some(own) => El::new().element(own),
+                        // The body is a grid, whose child fills its room, so what is in it takes the room it is given: the
+                        // web's is the grid's child itself, and this wrapper passes the room on.
+                        Some(own) => El::new().style("display", "grid").element(own),
                         None if self.model.place().remote => self.there(),
                         None => self.folders(),
                     },

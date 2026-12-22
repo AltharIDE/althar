@@ -153,6 +153,10 @@ fn start(host: &Entity<Host>, window: &mut Window, cx: &mut App) {
                 .timer(due.saturating_sub(slept))
                 .await;
             slept = slept.max(due);
+            // Nothing it sets changes at the rest, and a story of ten composers draws them all again for each one's.
+            if !ms.is_multiple_of(1000) && !ms.is_multiple_of(140) {
+                continue;
+            }
             let Some(host) = kept.upgrade() else { return };
             let ok = cx.update(|window, cx| {
                 host.update(cx, |host, _| {

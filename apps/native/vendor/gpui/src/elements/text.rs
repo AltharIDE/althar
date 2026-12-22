@@ -969,9 +969,41 @@ impl TextLayout {
     }
 
     fn paint(&self, text: &str, window: &mut Window, cx: &mut App) {
+        #[cfg(any(test, feature = "test-support"))]
+        let kept = window.painted_text.as_ref().map(Vec::len);
         self.paint_lines(TextPaintPass::All, window, cx)
             .with_context(|| format!("failed to paint {text}"))
             .unwrap();
+        #[cfg(any(test, feature = "test-support"))]
+        if let Some(kept) = kept {
+            self.note_what_was_cut(text, kept, window);
+        }
+    }
+
+    /// Gives the last of the lines kept from `kept` on all that `text` says from its start, where it was cut short.
+    #[cfg(any(test, feature = "test-support"))]
+    fn note_what_was_cut(&self, text: &str, kept: usize, window: &mut Window) {
+        let element_state = self.0.borrow();
+        let Some(lines) = element_state.as_ref().map(|state| &state.lines) else {
+            return;
+        };
+        let drawn = lines.iter().map(|line| line.text.as_ref());
+        if drawn.clone().eq(text.split('\n')) {
+            return;
+        }
+        let drawn = drawn.collect::<Vec<_>>().join("\n");
+        let lines = window.painted_text.as_mut().map(|all| &mut all[kept..]);
+        let whole = match lines.as_deref() {
+            Some([_]) => Some(text),
+            // Cut at its end, all before its last line is as it was.
+            Some([.., last]) => (drawn.rfind(last.text.as_ref()))
+                .filter(|at| text.get(..*at) == drawn.get(..*at))
+                .and_then(|at| text.get(at..)),
+            _ => None,
+        };
+        if let (Some(whole), Some([.., last])) = (whole, lines) {
+            last.whole = Some(whole.trim().to_owned().into());
+        }
     }
 
     /// Paints the backgrounds of the text runs without the glyphs, so that callers can paint
@@ -1627,6 +1659,42 @@ mod tests {
             assert_eq!(measure_with(crate::OverflowWrap::Normal), crate::px(72.));
             assert_eq!(measure_with(crate::OverflowWrap::Anywhere), crate::px(6.));
         });
+    }
+
+    #[crate::test]
+    fn a_line_cut_short_is_kept_with_all_it_says(cx: &mut crate::TestAppContext) {
+        use crate::{ParentElement as _, Styled as _, div, point, px, size};
+        let cx = cx.add_empty_window();
+        cx.update(|window, _| window.keep_painted_text(true));
+        cx.draw(
+            point(px(0.), px(0.)),
+            size(px(300.), px(300.)).map(crate::AvailableSpace::Definite),
+            |_, _| {
+                // Each letter of the test font is 0.6em wide: ten to a line.
+                div()
+                    .text_size(px(10.))
+                    .w(px(60.))
+                    .child(div().truncate().child("tastemakers-site"))
+                    .child(div().truncate().child("Whole"))
+                    .child(
+                        div()
+                            .line_clamp(2)
+                            .text_ellipsis()
+                            .child("one line, then much more of it"),
+                    )
+            },
+        );
+        let lines = cx.update(|window, _| window.take_painted_text());
+        let whole = |text: &str| {
+            let line = lines.iter().find(|line| line.text.starts_with(text));
+            line.unwrap_or_else(|| panic!("{text}: {lines:?}"))
+                .whole
+                .as_deref()
+        };
+        assert_eq!(whole("taste"), Some("tastemakers-site"));
+        assert_eq!(whole("Whole"), None);
+        assert_eq!(whole("one"), None);
+        assert_eq!(whole("then"), Some("then much more of it"));
     }
 
     #[crate::test]

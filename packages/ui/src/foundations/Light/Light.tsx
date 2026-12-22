@@ -141,11 +141,15 @@ export function Light({ height = 0.62, motion = 'drift', sink = false, onSunk, c
         const element = columns.current[i] ?? null
         if (!canAnimate(element)) return
         const now = stood[i]
-        const from = {
-          transform: now && now.transform !== 'none' ? now.transform : `scaleY(${column.height * height})`,
-          opacity: now?.opacity || '1',
-        }
-        const run = element.animate([from, { transform: 'scaleY(0)', opacity: from.opacity }], {
+        const opacity = now?.opacity || '1'
+        // Both ends say the same functions, as in the rise below: where it stood is read as a matrix, a move and a height.
+        const stands = /^matrix\((.+)\)$/
+          .exec(now?.transform ?? '')?.[1]
+          ?.split(',')
+          .map(Number)
+        const [x, tall] = stands === undefined ? [0, column.height * height] : [stands[4] ?? 0, stands[3] ?? 0]
+        const pose = (tall: number) => ({ transform: `translateX(${x}px) scaleY(${tall})`, opacity })
+        const run = element.animate([pose(tall), pose(0)], {
           duration: quick ? 1 : LIGHT.sink.length,
           delay: quick ? 0 : (1 - column.d) * LIGHT.sink.spread,
           easing: 'cubic-bezier(0.5, 0, 0.75, 0)',

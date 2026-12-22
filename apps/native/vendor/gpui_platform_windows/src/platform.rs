@@ -25,6 +25,7 @@ use windows::{
             Com::*,
             Ole::*,
             Power::*,
+            Shutdown::{ShutdownBlockReasonCreate, ShutdownBlockReasonDestroy},
             SystemInformation::*,
             SystemServices::{GUID_POWER_SAVING_STATUS, POWER_REQUEST_CONTEXT_VERSION},
             Threading::{POWER_REQUEST_CONTEXT_SIMPLE_STRING, REASON_CONTEXT, REASON_CONTEXT_0},
@@ -100,6 +101,10 @@ pub(crate) struct WindowsPlatformState {
     pub(crate) draw_coordinator: Rc<DrawCoordinator>,
     graphics: RefCell<Option<GraphicsSession>>,
     low_power_mode_enabled: Cell<bool>,
+    /// What Windows says the app is waited for, as its session is to end.
+    end_reason: RefCell<SharedString>,
+    /// The end of Windows' session waits for the app.
+    end_waits: Cell<bool>,
 }
 
 #[derive(Default)]
@@ -107,6 +112,7 @@ struct PlatformCallbacks {
     open_urls: Cell<Option<Box<dyn FnMut(Vec<String>)>>>,
     quit: Cell<Option<Box<dyn FnMut() -> bool>>>,
     reopen: Cell<Option<Box<dyn FnMut()>>>,
+    end_asked: Cell<Option<Box<dyn FnMut()>>>,
     app_menu_action: Cell<Option<Box<dyn FnMut(&dyn Action)>>>,
     will_open_app_menu: Cell<Option<Box<dyn FnMut()>>>,
     validate_app_menu_command: Cell<Option<Box<dyn FnMut(&dyn Action) -> bool>>>,
@@ -131,6 +137,8 @@ impl WindowsPlatformState {
             draw_coordinator: Rc::new(DrawCoordinator::new()),
             graphics: RefCell::new(None),
             low_power_mode_enabled: Cell::new(false),
+            end_reason: RefCell::default(),
+            end_waits: Cell::new(false),
             menus: RefCell::new(Vec::new()),
         }
     }
@@ -880,6 +888,17 @@ impl Platform for WindowsPlatform {
         self.inner.state.callbacks.reopen.set(Some(callback));
     }
 
+    fn on_end_asked(&self, reason: SharedString, callback: Box<dyn FnMut()>) {
+        *self.inner.state.end_reason.borrow_mut() = reason;
+        self.inner.state.callbacks.end_asked.set(Some(callback));
+    }
+
+    fn stay(&self) {
+        if self.inner.state.end_waits.take() {
+            unsafe { ShutdownBlockReasonDestroy(self.handle) }.log_err();
+        }
+    }
+
     fn on_system_sleep(&self, callback: Box<dyn FnMut()>) {
         self.inner.state.callbacks.system_sleep.set(Some(callback));
     }
@@ -1248,7 +1267,7 @@ impl WindowsPlatformInner {
             }
             WM_POWERBROADCAST => self.handle_power_broadcast(wparam, lparam),
             WM_DISPLAYCHANGE => self.handle_display_change(handle),
-            WM_QUERYENDSESSION => Some(1),
+            WM_QUERYENDSESSION => Some(self.handle_end_asked(handle, lparam)),
             WM_ENDSESSION if wparam.0 != 0 => self.handle_end_session(),
             _ => None,
         };
@@ -1301,6 +1320,23 @@ impl WindowsPlatformInner {
             |callback| callback(),
         );
         Some(0)
+    }
+
+    /// Windows is to end its session: held until the app has quit, or stays, with the reason Windows shows. Where it can't
+    /// wait, or the person has it end all the same, `WM_ENDSESSION` ends the app.
+    fn handle_end_asked(&self, handle: HWND, lparam: LPARAM) -> isize {
+        let critical = lparam.0 as u32 & ENDSESSION_CRITICAL != 0;
+        let callback = self.state.callbacks.end_asked.take();
+        let Some(mut callback) = callback.filter(|_| !critical) else {
+            return 1;
+        };
+        if !self.state.end_waits.replace(true) {
+            let reason = HSTRING::from(self.state.end_reason.borrow().as_ref());
+            unsafe { ShutdownBlockReasonCreate(handle, &reason) }.log_err();
+            callback();
+        }
+        self.state.callbacks.end_asked.set(Some(callback));
+        0
     }
 
     fn handle_end_session(&self) -> Option<isize> {

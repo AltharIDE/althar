@@ -143,6 +143,15 @@ impl Tree {
         }
     }
 
+    /// What an element is known by in every tree that sees it: the tree that made it, and its number there. What stands
+    /// in an element's place is known as that element is.
+    pub fn key_of(&self, node: u32) -> (usize, u32) {
+        match (&self.outer, self.slot == Some(node) || node < self.base) {
+            (Some(outer), true) => outer.key_of(node),
+            _ => (self.id.0, node),
+        }
+    }
+
     /// The number the next element added would have.
     fn end(&self) -> u32 {
         self.base + self.nodes.len() as u32
