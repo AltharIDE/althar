@@ -1,10 +1,6 @@
 //! Manage workspaces, drawn (the renderer's `ManageWorkspaces.tsx`): the kit's dialog, this computer first, then each
 //! saved workspace's row with its ⋯ menu and its projects' shelf, and Undo under them after a Forget, laid out by the
 //! renderer's own `ManageWorkspaces.module.css` through the kit's engine.
-//!
-//! Not as the web's: a workspace opens in this window's place alone, so Open in a new window isn't offered; New project is
-//! at the end of this computer's shelf only, as a workspace elsewhere has no page for it here yet; and `ListMotion`'s rows
-//! don't grow in.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -14,17 +10,19 @@ use althar_client::elsewhere::model::{RemoteWorkspace, WorkspaceProjects};
 use althar_kit::control::{focus_handle, focus_shows};
 use althar_kit::css::{El, Module, State, el};
 use althar_kit::foundations::{Icon, IconName, ProjectInk, ProjectMark};
+use althar_kit::motion::list_motion::{Enter, Options as MotionOptions, list_motion};
 use althar_kit::primitives::{
     Align, Button, ButtonSize, ButtonVariant, Dialog, EscapeKey, Field, IconButton, IconButtonSize,
     LinkButton, LiveDot, Menu, MenuItem, MenuSeparator, MenuTone, Problem, ProblemSize, Spinner,
     SpinnerSize,
 };
+use althar_kit::theme::{ActiveTheme as _, colour};
 use althar_words::{Part, words};
 use gpui_kit::Styled as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     App, ClipboardItem, Context, Div, ElementId, FocusHandle, InteractiveElement, IntoElement,
-    ParentElement, Render, Role, Stateful, StatefulInteractiveElement as _, Task, Window, div,
+    ParentElement, Render, Role, SharedString, Stateful, StatefulInteractiveElement as _, Task, Window, div,
 };
 
 use super::connect_view::identity;
@@ -659,9 +657,33 @@ impl Render for ManageWorkspaces {
         let done = self.close.clone();
         let model = self.model.clone();
         let rows: Vec<Row> = model.rows();
+        // The rows move as one: one connected grows in, and those under one forgotten close up. It goes at once: the
+        // web's fading copy is drawn below its dialogs, so never seen here.
+        let keys = (std::iter::once("workspace-local".into()))
+            .chain(
+                rows.iter()
+                    .map(|row| format!("workspace-{}", row.workspace.id).into()),
+            )
+            .chain(std::iter::once("workspace-add".into()))
+            .collect();
+        let lists = list_motion(
+            "manage-motion",
+            vec![("workspaces".into(), keys)],
+            MotionOptions {
+                enter: Enter::Grow,
+                ..MotionOptions::default()
+            },
+            window,
+            cx,
+        );
+        let paper = colour(cx.theme().tokens.paper);
+        let moving = |item: El, key: SharedString| {
+            let lists = lists.clone();
+            (item.on(div().id(key.clone())))
+                .finish(move |host| lists.item(key, host).backdrop(paper).into_any_element())
+        };
         let mut list = el(&STYLES, "workspaces").tag("ul").child(
-            el(&STYLES, "workspace")
-                .tag("li")
+            moving(el(&STYLES, "workspace").tag("li"), "workspace-local".into())
                 .child(
                     el(&STYLES, "head")
                         .child(
@@ -702,11 +724,12 @@ impl Render for ManageWorkspaces {
                 )),
         );
         for row in rows {
-            list = list.child(self.row(row, window, cx));
+            let key = format!("workspace-{}", row.workspace.id).into();
+            list = list.child(moving(self.row(row, window, cx), key));
         }
         let (button, host) = reached(el(&STYLES, "add"), "connect-workspace", window, cx);
         list = list.child(
-            el(&STYLES, "workspace").tag("li").child(
+            moving(el(&STYLES, "workspace").tag("li"), "workspace-add".into()).child(
                 button
                     .on({
                         let connect = self.connect.clone();
@@ -813,7 +836,7 @@ impl Render for ManageWorkspaces {
             dialog.child(notice.into_any_element())
         })
         .auto_focus(&quiet)
-        .child(div().w_full().track_focus(&quiet).child(list))
+        .child(div().w_full().track_focus(&quiet).child(lists.root(list)))
         .when_some(problem, |dialog, problem| {
             dialog.child(Problem::new("manage-problem", problem).into_any_element())
         })
