@@ -1818,6 +1818,10 @@ mod tests {
         let step = halyard.left() - kestrel.left();
         down(x, y, cx);
         moved(x + by, y, true, cx);
+        // It follows at once, and they give way smoothly (`.sorting .project:not(.lifted)`).
+        assert_eq!(at("Kestrel", cx).left(), kestrel.left() + by);
+        assert!(at("Halyard", cx).left() > halyard.left() - step);
+        harness::after(althar_tokens::FAST * 2, cx);
         assert_eq!(at("Kestrel", cx).left(), kestrel.left() + by);
         assert_eq!(at("Halyard", cx).left(), halyard.left() - step);
         assert_eq!(at("Tessera", cx).left(), tessera.left() - step);
