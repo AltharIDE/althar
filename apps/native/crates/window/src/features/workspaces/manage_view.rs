@@ -22,7 +22,8 @@ use gpui_kit::Styled as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     App, ClipboardItem, Context, Div, ElementId, FocusHandle, InteractiveElement, IntoElement,
-    ParentElement, Render, Role, SharedString, Stateful, StatefulInteractiveElement as _, Task, Window, div,
+    ParentElement, Render, Role, SharedString, Stateful, StatefulInteractiveElement as _, Task,
+    Window, div,
 };
 
 use super::connect_view::identity;
