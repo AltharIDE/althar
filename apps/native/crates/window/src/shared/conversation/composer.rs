@@ -94,6 +94,8 @@ pub fn take_message(
 #[derive(Clone)]
 pub struct Queued {
     pub id: String,
+    /// The identity it moves by, the same once it is in the thread.
+    pub r#move: String,
     pub text: String,
     pub said: Said,
 }

@@ -1353,6 +1353,7 @@ impl Draws {
     /// What the person said, with what was sent with it. `on_failed`: the failed last turn's Try again is the one for it.
     fn you(&self, block: &YouBlock, on_failed: bool, window: &mut Window, cx: &mut App) -> Held {
         let mut you = You::new(id_of("you", &block.id))
+            .moves(block.r#move.clone())
             .at(block.at.clone())
             .delivery(kit::delivery(block.delivery));
         if let Some(focus) = self.found(&block.id) {
