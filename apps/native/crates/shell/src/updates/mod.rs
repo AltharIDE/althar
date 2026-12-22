@@ -13,7 +13,7 @@ pub mod updater;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde::Serialize;
 
@@ -67,6 +67,31 @@ pub trait UpdaterPort: Send + Sync {
     /// Waits out the runtime's gathering of changes, so work that began just before the person pressed Restart has
     /// said so.
     fn settle(&self);
+}
+
+/// An updater whose every look says when it began and how long it took, in milliseconds.
+struct Timed<T> {
+    port: Arc<dyn UpdaterPort>,
+    timing: T,
+}
+
+impl<T: Fn(&str, Option<f64>) + Send + Sync> UpdaterPort for Timed<T> {
+    fn check(&self, updates: &Updating) -> Result<(), String> {
+        (self.timing)("updater-start", None);
+        let began = Instant::now();
+        let checked = self.port.check(updates);
+        let took = began.elapsed().as_millis() as f64;
+        (self.timing)("updater-done", Some(took));
+        checked
+    }
+
+    fn install(&self) -> Result<(), String> {
+        self.port.install()
+    }
+
+    fn settle(&self) {
+        self.port.settle();
+    }
 }
 
 struct State {
@@ -299,12 +324,14 @@ pub struct Updates {
 
 impl Updates {
     /// Looks for updates where the app updates itself, telling `changed` what a window shows as it changes; the first
-    /// look waits for `opened`, which returns once the first screen has drawn.
+    /// look waits for `opened`, which returns once the first screen has drawn. `timing` hears each look begin and end, for
+    /// main.log.
     pub fn start(
         packaged: bool,
         version: &str,
         changed: impl Fn(&UpdateGlance) + Send + Sync + 'static,
         opened: impl FnOnce() + Send + 'static,
+        timing: impl Fn(&str, Option<f64>) + Send + Sync + 'static,
     ) -> Updates {
         let env = |name: &str| std::env::var(name).ok();
         let Some((installs, cache)) =
@@ -329,7 +356,11 @@ impl Updates {
             cache,
             installs,
         ));
-        let updating = Updating::new(updater.clone(), changed);
+        let timed = Timed {
+            port: updater.clone(),
+            timing,
+        };
+        let updating = Updating::new(Arc::new(timed), changed);
         updating.every(opened, FIRST_CHECK, EVERY);
         Updates {
             updating: Some(updating),

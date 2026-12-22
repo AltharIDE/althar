@@ -14,6 +14,7 @@ pub use windows::{PipeEnd, Spawned, control_pipe, spawn};
 
 use super::RuntimeOptions;
 use super::proxy::{System, found, runtime_env};
+use crate::diagnostics::processes::{self, Ended};
 use crate::resources;
 
 /// The descriptor the runtime finds its end of the control channel on, after stdin, stdout and stderr
@@ -370,10 +371,18 @@ impl Process {
     /// has none of.
     pub fn exited(&mut self) -> io::Result<Option<Option<i32>>> {
         #[cfg(unix)]
-        return Ok(self.child.try_wait()?.map(|status| status.code()));
+        let (ended, code) = match self.child.try_wait()? {
+            Some(status) => (Ended::from(status), status.code()),
+            None => return Ok(None),
+        };
         // Windows' code is 32 bits unsigned, read as std reads it: the same bits, signed.
         #[cfg(windows)]
-        return Ok(self.spawned.exited()?.map(|code| Some(code as i32)));
+        let (ended, code) = match self.spawned.exited()? {
+            Some(code) => (Ended::of(Some(code as i32), None), Some(code as i32)),
+            None => return Ok(None),
+        };
+        processes::stopped(processes::RUNTIME, ended);
+        Ok(Some(code))
     }
 
     /// Ends it at once.

@@ -20,6 +20,7 @@ use althar_kit_reads::markdown::{DiagramColours, Diagrams as KitDiagrams, DrawnD
 use althar_shell::preferences::{CookieKeep as KeptFor, LinksOpen, Preferences};
 use althar_shell::resources::or_built;
 use althar_shell::runtime::{Answer, Runtime, ToRuntime};
+use althar_shell::diagnostics::processes;
 use althar_shell::services::{Services, packaged};
 use althar_tokens::Rgba;
 use althar_web::addresses::shown_address;
@@ -138,6 +139,10 @@ pub fn set_up(profile: &Path, cx: &mut App) {
         let cache = data.join("web").join("cache");
         let program = Launch::beside_this(PathBuf::new(), PathBuf::new()).program;
         let web = Web::new(program, cache, std::process::id().to_string());
+        web.on_exit(|exited| match exited {
+            Ok(status) => processes::stopped(processes::PAGES, status),
+            Err(error) => processes::not_started(processes::PAGES, &error),
+        });
         let by = web.clone();
         web.through(move |address| ways_for(&by, address));
         if let Some(dir) = installer(&data).and_then(|installer| installer.installed()) {

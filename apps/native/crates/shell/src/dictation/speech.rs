@@ -17,6 +17,8 @@ use althar_words::words;
 use base64::Engine;
 use serde_json::{Value, json};
 
+use crate::diagnostics::processes;
+
 /// The speech process goes after this long with nothing to do.
 const IDLE: Duration = Duration::from_secs(10 * 60);
 /// How long Remove waits for the speech process to go before it deletes the model anyway.
@@ -251,7 +253,11 @@ impl Speech {
             // No console of its own.
             command.creation_flags(0x0800_0000);
         }
-        let mut child = command.spawn()?;
+        let started = command.spawn();
+        if let Err(error) = &started {
+            processes::not_started(processes::SPEECH, error);
+        }
+        let mut child = started?;
         let (Some(input), Some(output)) = (child.stdin.take(), child.stdout.take()) else {
             return Err(std::io::Error::other("no pipes"));
         };
@@ -323,7 +329,9 @@ impl Speech {
         let mut stopped = None;
         if let Some(at) = (state.going.iter()).position(|(process, _)| process.number == number) {
             let (mut process, downloading) = state.going.remove(at);
-            let _ = process.child.wait();
+            if let Ok(status) = process.child.wait() {
+                processes::stopped(processes::SPEECH, status);
+            }
             stopped = downloading.then(|| Going::Stopped {
                 why: Stopped::Network,
                 got: state.got,
