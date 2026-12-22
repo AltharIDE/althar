@@ -2857,9 +2857,9 @@ fn follow_pointer(host: Stateful<Div>, followed: Entity<Followed>) -> Stateful<D
         .on_mouse_down(MouseButton::Left, move |_, window, cx| {
             press(true, window, cx)
         })
-        .on_mouse_up(MouseButton::Left, move |_, window, cx| {
-            release(false, window, cx)
-        })
+        // Heard on its way in: what it holds may keep the click it makes of the release to itself, and it is let go of
+        // all the same.
+        .capture_any_mouse_up(move |_, window, cx| release(false, window, cx))
         .on_mouse_up_out(MouseButton::Left, move |_, window, cx| {
             release_out(false, window, cx)
         })
@@ -3941,6 +3941,41 @@ mod tests {
         };
         assert_eq!(inset("300px"), 14.);
         assert!((inset("50px") - 6.).abs() < 0.02, "{}", inset("50px"));
+    }
+
+    /// What is pressed is let go of though a control in it keeps the click to itself: RepositoryPick's row, with a
+    /// checkbox in it.
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn what_is_pressed_is_let_go_of_when_what_it_holds_takes_the_click() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            el(&BUTTON, "button default")
+                .on(div().id("row").role(Role::Group))
+                .observed()
+                .child(
+                    El::new()
+                        .on(div()
+                            .id("tick")
+                            .role(Role::CheckBox)
+                            .on_click(|_, _, cx| cx.stop_propagation()))
+                        .observed()
+                        .style("width", "20px")
+                        .style("height", "20px"),
+                )
+                .into_any_element()
+        });
+        let settle = Duration::from_millis(40) + tokens::PRESS * 2;
+        let rest = bounds_of(cx, Role::Group).size.width;
+        let at = bounds_of(cx, Role::CheckBox).center();
+        cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+        frame(cx);
+        after(settle, cx);
+        assert!(bounds_of(cx, Role::Group).size.width < rest);
+        cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+        frame(cx);
+        after(settle, cx);
+        assert_eq!(bounds_of(cx, Role::Group).size.width, rest);
     }
 
     /// A button made taller than its words has them in its middle.
