@@ -27,7 +27,7 @@ export interface TextOptions {
 }
 
 /** The ARIA states and properties a spec reads of a part. */
-export type AriaAttribute = `aria-${string}`
+export type AriaAttribute = `aria-${string}` | 'src'
 
 export interface Wait {
   /** How long it may take, in ms: the medium budget unless said. */
@@ -69,6 +69,8 @@ export interface Box {
 export interface Loc extends Scope {
   first(): Loc
   last(): Loc
+  /** Its words set in a syntax ink, or, in the native app, itself once some of its words are. */
+  inked(): Loc
   nth(index: number): Loc
   filter(options: { readonly hasText?: string | RegExp; readonly has?: Loc; readonly visible?: boolean }): Loc
   /** These or those, in the order the window has them. */

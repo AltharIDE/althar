@@ -476,6 +476,7 @@ export const launchNative = async (home: string, env: Record<string, string>, op
     const made: Loc = {
       ...scope(steps),
       first: () => loc([...steps, { by: 'first' }]),
+      inked: () => loc([...steps, { by: 'inked' }]),
       last: () => loc([...steps, { by: 'last' }]),
       nth: (index) => loc([...steps, { by: 'nth', index }]),
       filter: ({ has, ...options }) => loc([...steps, { by: 'filter', ...options, ...(has ? { has: stepsOf(has) } : {}) }]),
