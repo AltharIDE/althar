@@ -2,4 +2,5 @@
 //! how many agents run at once on this one ([`places`]), and the updates of its workspace's workers ([`worker_updates`]).
 
 pub mod places;
+pub mod project_workers;
 pub mod worker_updates;

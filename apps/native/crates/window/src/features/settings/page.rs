@@ -112,6 +112,11 @@ impl SettingsState {
         }
     }
 
+    /// Asked to open an agent's page, where it is installed.
+    pub fn open_agent(&self, agent_id: String) {
+        *self.to_open.borrow_mut() = Some(agent_id);
+    }
+
     /// Asked to sign an agent in again: its page opens with its sign-in started, the account's where one is named, once
     /// the agents are read again. A read already under way would take a sign-in in Terminal as done.
     pub fn sign_in(&self, agent_id: String, account_id: Option<String>) {

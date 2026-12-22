@@ -434,6 +434,7 @@ impl WindowView {
             Going::Bar(bar) => self.on_bar(bar, cx),
             Going::OpenSettings(section) => self.open_settings(section, cx),
             Going::SignIn { agent, account } => self.sign_in(agent, account, cx),
+            Going::OpenAgent(agent) => self.open_agent(agent, cx),
             Going::Usage => {
                 if let Some(end) = self.bar_end() {
                     end.read(cx).open_usage();
@@ -946,6 +947,17 @@ impl WindowView {
         };
         let settings = self.settings_state(&workspace, &live, cx);
         settings.read(cx).sign_in(agent, account);
+        self.open_settings(Some("agents".to_owned()), cx);
+    }
+
+    /// Settings, on an agent's page.
+    fn open_agent(&mut self, agent: String, cx: &mut Context<WindowView>) {
+        let workspace = self.navigator.asked().workspace.clone();
+        let Some(live) = self.live_of(&workspace).cloned() else {
+            return;
+        };
+        let settings = self.settings_state(&workspace, &live, cx);
+        settings.read(cx).open_agent(agent);
         self.open_settings(Some("agents".to_owned()), cx);
     }
 

@@ -7,9 +7,11 @@ pub mod background_output;
 pub mod behind;
 #[cfg(feature = "views")]
 pub mod calls_view;
+pub mod away;
 pub mod changes;
 #[cfg(feature = "views")]
 pub mod changes_view;
+pub mod chosen_faces;
 #[cfg(feature = "views")]
 pub mod composer_view;
 pub mod goal;
@@ -18,6 +20,7 @@ pub mod graph;
 pub mod graph_view;
 pub mod issues;
 pub mod model;
+pub mod moving;
 pub mod no_outputs;
 pub mod opening;
 #[cfg(feature = "views")]
