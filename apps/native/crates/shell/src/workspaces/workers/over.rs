@@ -15,7 +15,7 @@ use super::lines::{for_the_log, ssh_address_of, worker_ssh_args};
 use super::system::{Program, WorkerLog, WorkerSystem};
 use crate::workspaces::run::{Cancel, Ran, RunOptions};
 use crate::workspaces::setup::steps::{
-    Event, UnknownKey, events_in, fingerprint_of, host_of, last_words, logged_in_with,
+    Event, UnknownKey, fingerprint_of, host_of, last_words, logged_in_with, worker_events_in,
 };
 
 /// Adding a worker's steps, by their place.
@@ -147,7 +147,7 @@ impl Over {
         command.push(format!("sh -s -- {}", words.join(" ")));
         let mut forward = event.map(|event| {
             move |line: &str| {
-                for one in events_in(line) {
+                for one in worker_events_in(line) {
                     event(&one);
                 }
             }
@@ -161,7 +161,7 @@ impl Over {
         if cancel.is_cancelled() {
             return Err(Fail::Aborted);
         }
-        let events = events_in(&ran.stdout);
+        let events = worker_events_in(&ran.stdout);
         let failed = events.iter().find(|one| one.failed());
         if ran.code != Some(0) || failed.is_some() {
             // The operation by its name only: its arguments carry the release's envelope and the workspace's grant.

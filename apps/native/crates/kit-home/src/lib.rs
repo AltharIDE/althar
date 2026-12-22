@@ -11,7 +11,7 @@ mod harness;
 mod ideas;
 mod island;
 mod need_line;
-mod other_workspaces;
+pub mod other_workspaces;
 mod project_list;
 mod project_word;
 mod since_row;

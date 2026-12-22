@@ -46,7 +46,7 @@ impl Shell {
     fn say_check(self: &Rc<Shell>, said: &CheckSaid, cx: &mut App) {
         let Some(window) = cx
             .active_window()
-            .or_else(|| self.window.borrow().as_ref().map(|(window, _)| *window))
+            .or_else(|| self.front(cx).map(|window| window.handle))
         else {
             return;
         };

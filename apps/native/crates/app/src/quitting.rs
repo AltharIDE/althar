@@ -15,6 +15,8 @@ use althar_shell::services::Services;
 use althar_window::features::quit::{QuitAsked, QuitSaid, WorkUnderWay};
 use serde_json::Value;
 
+use crate::edge::Reach;
+
 /// What quitting asks of the window's thread.
 pub enum QuitTold {
     /// Ask the question in Althar's window, brought forward; the answer goes to the second, once.
@@ -29,8 +31,8 @@ pub enum QuitTold {
 pub struct AppQuit {
     services: Arc<Services>,
     runtime: Arc<Runtime>,
-    /// Whether the edge keeps Althar in reach with its windows closed, as it stands.
-    pub in_reach: Arc<AtomicBool>,
+    /// Where Althar stays in reach with its windows closed, as the edge says.
+    reach: Arc<Reach>,
     /// How many of Althar's windows are open.
     pub windows: AtomicUsize,
     /// Althar is quitting: its windows closing is not the person closing them.
@@ -42,13 +44,13 @@ impl AppQuit {
     pub fn new(
         services: Arc<Services>,
         runtime: Arc<Runtime>,
-        in_reach: Arc<AtomicBool>,
+        reach: Arc<Reach>,
         told: async_channel::Sender<QuitTold>,
     ) -> AppQuit {
         AppQuit {
             services,
             runtime,
-            in_reach,
+            reach,
             windows: AtomicUsize::new(0),
             quitting: AtomicBool::new(false),
             told,
@@ -64,12 +66,8 @@ impl QuitHooks for AppQuit {
     fn runtime_running(&self) -> bool {
         self.runtime.pid().is_some()
     }
-    /// Round the notch or in the tray, it is in reach either way.
     fn edge(&self) -> Option<Edge> {
-        Some(Edge {
-            notch_island: false,
-            tray: self.in_reach.load(Ordering::SeqCst),
-        })
+        self.reach.now()
     }
     fn update(&self) -> Option<String> {
         self.services.updates().ready()
