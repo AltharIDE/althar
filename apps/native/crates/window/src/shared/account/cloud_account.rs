@@ -28,6 +28,7 @@ use althar_contract::{
     RemoveCloudPicturePayload, ScheduleCloudDeletionPayload, SetCloudPicturePayload,
     SetCloudPicturePayloadMediaType, UnlinkCloudProviderPayload, calls,
 };
+use althar_words::dates::{self, Day};
 use althar_words::words;
 use jiff::{Timestamp, tz::TimeZone};
 
@@ -181,9 +182,13 @@ pub fn day_of(iso: &str, year: bool, now: Timestamp) -> String {
         at.to_zoned_datetime(zone.clone()),
         now.to_zoned_datetime(zone),
     );
-    let with_year = year || at.strftime("%Y").to_string() != now.strftime("%Y").to_string();
-    at.strftime(if with_year { "%-d %B %Y" } else { "%-d %B" })
-        .to_string()
+    let with_year = year || at.year() != now.year();
+    let what = if with_year {
+        Day::LongMonthYear
+    } else {
+        Day::LongMonth
+    };
+    dates::day(at.date(), what)
 }
 
 /// The ways in as rows: the passkeys, then the code by email, then the accounts elsewhere.
