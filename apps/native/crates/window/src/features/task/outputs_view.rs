@@ -50,6 +50,9 @@ use crate::state::Saved;
 pub type OnFile = Rc<dyn Fn(Option<&str>, &mut Window, &mut App)>;
 type Act = Rc<dyn Fn(&mut Window, &mut App)>;
 
+/// Says words to the task's lead, as its composer does.
+pub type Tell = Rc<dyn Fn(String, &mut Window, &mut App)>;
+
 /// What its outputs are drawn from.
 pub struct Shown<'a> {
     pub head: &'a ThreadSnapshot,
@@ -62,7 +65,7 @@ pub struct Shown<'a> {
     /// Opens what it changed over the window. Without it, its files aren't pressed.
     pub on_file: Option<OnFile>,
     /// Tells the lead something, in the person's words.
-    pub tell: Rc<dyn Fn(String, &mut Window, &mut App)>,
+    pub tell: Tell,
     /// Connects its code host.
     pub on_connect: Act,
 }
@@ -981,10 +984,9 @@ impl<'a> Face<'a> {
                             Menu::new("ready-each", trigger, t.each_alone).align(Align::End);
                         for (label, url) in each {
                             let model = one.clone();
-                            menu = menu.child(
-                                MenuItem::new(label)
-                                    .on_select(move |_, _, _| model.mark_ready(&[url.clone()])),
-                            );
+                            menu = menu.child(MenuItem::new(label).on_select(move |_, _, _| {
+                                model.mark_ready(std::slice::from_ref(&url))
+                            }));
                         }
                         menu.into_any_element()
                     })

@@ -1377,7 +1377,7 @@ impl RenderOnce for TaskLaunch {
                                     .description(one.about.clone()),
                                 );
                             }
-                            kicker.element(
+                            kicker.inline(
                                 Menu::new(named(&id, "presets"), trigger, text.presets)
                                     .width(320.)
                                     .child(group),
@@ -1444,7 +1444,10 @@ impl RenderOnce for TaskLaunch {
             .when(place, |head| {
                 let mut place = el(&STYLES, "where");
                 if let Some(runs_on) = &props.runs_on {
-                    place = place.element(place_menu(&id, runs_on, self.on_runs_on_change.clone()));
+                    place = place
+                        // `:has(.place)` can't see into the menu that draws the button: this says it is there.
+                        .child(el(&STYLES, "place").tag("span").style("display", "none"))
+                        .element(place_menu(&id, runs_on, self.on_runs_on_change.clone()));
                 }
                 if let Some(works_in) = props.works_in {
                     let on = self.on_works_in_change.clone();
