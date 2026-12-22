@@ -124,10 +124,12 @@ impl Run {
                 PickPiece::Close => {
                     open.pop();
                 }
-                PickPiece::Words if open.contains(&true) => {
-                    if (self.layout.bounds_of(range).iter()).any(|bounds| bounds.contains(&at)) {
-                        return true;
-                    }
+                PickPiece::Words
+                    if open.contains(&true)
+                        && (self.layout.bounds_of(range).iter())
+                            .any(|bounds| bounds.contains(&at)) =>
+                {
+                    return true;
                 }
                 _ => {}
             }
