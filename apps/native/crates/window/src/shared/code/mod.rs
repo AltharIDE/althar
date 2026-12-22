@@ -7,3 +7,5 @@ pub mod code_host;
 pub mod file_picture;
 pub mod finds;
 pub mod open_in;
+#[cfg(feature = "views")]
+pub mod view;

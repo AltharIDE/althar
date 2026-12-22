@@ -43,6 +43,15 @@ pub enum MouseKind {
     Leave,
 }
 
+/// Files dragged over a page: over it, gone from it, or let go on it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DragKind {
+    Over,
+    Leave,
+    Drop,
+}
+
 /// What a key did: pressed, let go, or the character it typed (Chromium's `RawKeyDown`, `KeyUp` and `Char`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -116,6 +125,16 @@ pub enum ToHelper {
         button: Option<Button>,
         #[serde(default)]
         clicks: u32,
+        #[serde(default)]
+        modifiers: u32,
+    },
+    /// Files dragged over the page from outside Althar, by their paths.
+    Drag {
+        page: PageId,
+        kind: DragKind,
+        x: f32,
+        y: f32,
+        files: Vec<String>,
         #[serde(default)]
         modifiers: u32,
     },
