@@ -8,7 +8,7 @@
 //! own module as it renders, until it lands. `AddWay` and `RunFrom` are `chrome/RunButton`'s types, which another
 //! area's crate can't be imported for: they are written here as the web writes them (`RunButton.tsx`, lines 33–36).
 
-use std::rc::Rc;
+use std::{cell::RefCell, rc::Rc};
 
 use althar_kit::{
     css::{Module, el},
@@ -27,9 +27,10 @@ use althar_words::{
     words,
 };
 use gpui_kit::{
-    AnyElement, App, ElementId, FocusHandle, InteractiveElement as _, IntoElement,
-    ParentElement as _, RenderOnce, Role, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Window, div,
+    AnyElement, App, Bounds, DispatchPhase, ElementId, Entity, FocusHandle,
+    InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, ParentElement as _, Pixels, RenderOnce, Role, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Window, canvas, div,
 };
 use serde::Deserialize;
 
@@ -984,6 +985,96 @@ struct Kept {
     all: bool,
     /// The order it was put in shows until the list it is given changes, or says what went wrong.
     put: Option<(String, Vec<SharedString>)>,
+    /// The row picked up, until it is let go.
+    dragged: Option<Dragged>,
+}
+
+/// Moves the row at the first place to the second.
+type Order = Rc<dyn Fn(usize, usize, &mut Window, &mut App)>;
+
+/// Where each row in sight stands, as last drawn.
+type Rows = Rc<RefCell<Vec<Bounds<Pixels>>>>;
+
+/// Picks up the row at `from` as the pointer goes down at `y`.
+fn pick_up(kept: &Entity<Kept>, rows: &Rows, from: usize, y: f32, cx: &mut App) {
+    let rows: Vec<(f32, f32)> = rows
+        .borrow()
+        .iter()
+        .map(|bounds| (bounds.top().into(), bounds.size.height.into()))
+        .collect();
+    kept.update(cx, |kept, cx| {
+        kept.dragged = Some(Dragged {
+            pointer: 0,
+            from,
+            y,
+            rows,
+            dy: 0.,
+            to: from,
+            lifted: false,
+        });
+        cx.notify();
+    });
+}
+
+/// While a row is held: the window's moves carry it, its release drops it where it would land, and Escape puts it back
+/// where it was, leaving a dialog around it open.
+fn held(kept: &Entity<Kept>, order: Order, window: &mut Window, cx: &mut App) {
+    window.on_mouse_event({
+        let kept = kept.clone();
+        move |event: &MouseMoveEvent, phase, window, cx| {
+            if phase != DispatchPhase::Capture {
+                return;
+            }
+            let held = event.pressed_button == Some(MouseButton::Left);
+            kept.update(cx, |kept, cx| {
+                let Some(dragged) = &mut kept.dragged else {
+                    return;
+                };
+                if !held {
+                    // Its release was missed: it goes back where it was.
+                    kept.dragged = None;
+                } else {
+                    let (dy, to) = follow(dragged, event.position.y.into());
+                    dragged.dy = dy;
+                    dragged.to = to;
+                    dragged.lifted |= dy.abs() > 3.;
+                }
+                cx.notify();
+            });
+            window.refresh();
+        }
+    });
+    window.on_mouse_event({
+        let kept = kept.clone();
+        move |event: &MouseUpEvent, phase, window, cx| {
+            if phase != DispatchPhase::Capture || event.button != MouseButton::Left {
+                return;
+            }
+            let Some(dragged) = kept.update(cx, |kept, cx| {
+                cx.notify();
+                kept.dragged.take()
+            }) else {
+                return;
+            };
+            let to = follow(&dragged, event.position.y.into()).1;
+            order(dragged.from, to, window, cx);
+            window.refresh();
+        }
+    });
+    window.use_keyed_state(("runnable-escape", kept.entity_id()), cx, |_, cx| {
+        let kept = kept.clone();
+        cx.intercept_keystrokes(move |event, window, cx| {
+            if event.keystroke.key != "escape" || kept.read(cx).dragged.is_none() {
+                return;
+            }
+            cx.stop_propagation();
+            kept.update(cx, |kept, cx| {
+                kept.dragged = None;
+                cx.notify();
+            });
+            window.refresh();
+        })
+    });
 }
 
 /// What the project runs, in the person's order, the first its default: dragged into another order by a row's grip or
@@ -1114,6 +1205,12 @@ impl RenderOnce for RunnableList {
             matching.clone()
         };
 
+        let rows: Rows = window
+            .use_keyed_state((id.clone(), "rows"), cx, |_, _| Rows::default())
+            .read(cx)
+            .clone();
+        // Drawn as moving once it has gone far enough to be a drag, not a press.
+        let moving = now.dragged.clone().filter(|dragged| dragged.lifted);
         let on_order = self.on_order;
         // Moves the row at `from` to `to` among those in sight; only the rows in sight move, so none goes where it
         // can't be seen.
@@ -1139,6 +1236,7 @@ impl RenderOnce for RunnableList {
         if long {
             let find_label = (t.find)(shown.len());
             let find = Field::new(sub(&id, format!("find-{}", now.cleared)))
+                .search()
                 .aria_label(find_label.clone())
                 .placeholder(find_label)
                 .default_value(now.find.to_string())
@@ -1213,10 +1311,23 @@ impl RenderOnce for RunnableList {
                     .into_any_element(),
             );
         } else {
+            rows.borrow_mut().resize(listed.len(), Bounds::default());
             let mut items = Vec::new();
             for (at, (index, one)) in listed.iter().enumerate() {
                 let label = one.name.clone().unwrap_or_else(|| one.command.clone());
-                let place = *index;
+                let place = moving
+                    .as_ref()
+                    .map_or(*index, |drag| place_of(at, drag.from, drag.to));
+                let lifted = moving.as_ref().is_some_and(|drag| drag.from == at);
+                // The one dragged follows the pointer; those it passed make way for it.
+                let by = moving.as_ref().map_or(0., |drag| {
+                    if lifted {
+                        drag.dy
+                    } else {
+                        (place as f32 - at as f32)
+                            * drag.rows.get(drag.from).map_or(0., |row| row.1)
+                    }
+                });
                 let row_id = sub(&id, format!("row-{}", one.id));
                 let grip_focus =
                     window.use_keyed_state((row_id.clone(), "grip-focus"), cx, |_, cx| {
@@ -1232,6 +1343,7 @@ impl RenderOnce for RunnableList {
                             IconButton::new(sub(&row_id, "grip"), IconName::Grip, (t.grip)(&label))
                                 .size(IconButtonSize::Small)
                                 .kbd(t.move_keys)
+                                .tooltip_shut(now.dragged.is_some())
                                 .track_focus(&grip_focus),
                         )
                         .into_any_element()
@@ -1254,7 +1366,32 @@ impl RenderOnce for RunnableList {
                         }
                     }
                 };
-                let mut words_el = el(&STYLES, "words").tag("span");
+                // A row is picked up by its grip or its words, not by its buttons.
+                let press = {
+                    let (kept, rows) = (kept.clone(), rows.clone());
+                    move |event: &MouseDownEvent, window: &mut Window, cx: &mut App| {
+                        if !narrowed {
+                            window.prevent_default();
+                            pick_up(&kept, &rows, at, event.position.y.into(), cx);
+                        }
+                    }
+                };
+                let grip: AnyElement = match narrowed {
+                    true => grip,
+                    false => div()
+                        .flex()
+                        .on_mouse_down(MouseButton::Left, press.clone())
+                        .child(grip)
+                        .into_any_element(),
+                };
+                // Its one column is the words' width, never its longest command's: the web's grid takes nothing from
+                // a line that cuts itself short.
+                let mut words_el = el(&STYLES, "words")
+                    .tag("span")
+                    .style("grid-template-columns", "minmax(0, 1fr)")
+                    .on(div()
+                        .id(sub(&row_id, "words"))
+                        .on_mouse_down(MouseButton::Left, press));
                 if let Some(name) = &one.name {
                     words_el = words_el.child(el(&STYLES, "name").tag("span").text(name.clone()));
                 }
@@ -1299,23 +1436,45 @@ impl RenderOnce for RunnableList {
                                 on(&rid, window, cx);
                             }
                         });
-                items.push(
-                    el(&STYLES, "item")
-                        .tag("li")
-                        .on(div()
-                            .id(row_id.clone())
-                            .role(Role::ListItem)
-                            .on_key_down(by_key))
-                        .observed()
-                        .element(grip)
-                        .child(words_el)
-                        .element(default)
-                        .element(edit)
-                        .element(remove),
-                );
+                let mut item = el(&STYLES, if lifted { "item lifted" } else { "item" })
+                    .tag("li")
+                    .on(div()
+                        .id(row_id.clone())
+                        .role(Role::ListItem)
+                        .on_key_down(by_key))
+                    .observed()
+                    .style("position", "relative")
+                    .element(grip)
+                    .child(words_el)
+                    .element(default)
+                    .element(edit)
+                    .element(remove)
+                    .element({
+                        let rows = rows.clone();
+                        canvas(
+                            move |bounds, _, _| {
+                                if let Some(row) = rows.borrow_mut().get_mut(at) {
+                                    *row = bounds;
+                                }
+                            },
+                            |_, _, _, _| {},
+                        )
+                        .absolute()
+                        .inset_0()
+                    });
+                if by != 0. {
+                    item = item.style("transform", format!("translateY({by}px)"));
+                }
+                items.push(item);
             }
+            let class = match (long, moving.is_some()) {
+                (true, true) => "list dense sorting",
+                (true, false) => "list dense",
+                (false, true) => "list sorting",
+                (false, false) => "list",
+            };
             out.push(
-                el(&STYLES, if long { "list dense" } else { "list" })
+                el(&STYLES, class)
                     .tag("ol")
                     .on(div().id(sub(&id, "list")).role(Role::List))
                     .observed()
@@ -1324,12 +1483,25 @@ impl RenderOnce for RunnableList {
             );
         }
 
+        if now.dragged.is_some() {
+            let (kept, order) = (kept.clone(), order.clone());
+            out.push(
+                canvas(
+                    |_, _, _| {},
+                    move |_, _, window, cx| held(&kept, order, window, cx),
+                )
+                .absolute()
+                .size_0()
+                .into_any_element(),
+            );
+        }
+
         if long && matching.len() > LONG_LIST {
             let kept = kept.clone();
             out.push(
                 el(&STYLES, "more")
                     .tag("p")
-                    .element(
+                    .inline(
                         LinkButton::new(
                             sub(&id, "all"),
                             if now.all {
@@ -1563,5 +1735,62 @@ mod tests {
         assert!(script_matches(&one, "6006"));
         assert!(script_matches(&one, " SITE "));
         assert!(!script_matches(&one, "nothing"));
+    }
+
+    #[test]
+    fn a_row_dragged_by_its_words_past_the_next_is_put_after_it_and_escape_puts_it_back() {
+        use std::{cell::RefCell, rc::Rc};
+
+        use gpui_kit::{IntoElement as _, Modifiers, MouseButton, Role, point, px};
+
+        use crate::harness::{app, frame, keys, nodes, open};
+
+        let props: RunnableListProps = serde_json::from_value(serde_json::json!({
+            "runnables": [
+                { "id": "dev", "command": "bun run dev", "about": "" },
+                { "id": "storybook", "command": "bun run storybook", "about": "" },
+            ],
+        }))
+        .expect("the props");
+        let ordered = Rc::new(RefCell::new(Vec::<Vec<SharedString>>::new()));
+        let mut app = app();
+        app.update(gpui_kit::base::init);
+        let cx = open(&mut app, {
+            let ordered = ordered.clone();
+            move |_, _| {
+                let ordered = ordered.clone();
+                RunnableList::new("list", props.clone())
+                    .on_order(move |ids, _, _| ordered.borrow_mut().push(ids.to_vec()))
+                    .into_any_element()
+            }
+        });
+        let row = |cx: &mut gpui_kit::VisualTestContext| {
+            nodes(cx)
+                .into_iter()
+                .find(|node| node.node.role() == Role::ListItem)
+                .expect("a row")
+                .bounds
+        };
+        let first = row(cx);
+        let from = point(first.left() + px(60.), first.center().y);
+        let to = point(from.x, from.y + first.size.height);
+        let plain = Modifiers::default();
+        let drag = |cx: &mut gpui_kit::VisualTestContext| {
+            cx.simulate_mouse_down(from, MouseButton::Left, plain);
+            frame(cx);
+            cx.simulate_mouse_move(to, Some(MouseButton::Left), plain);
+            frame(cx);
+        };
+
+        drag(cx);
+        keys("escape", cx);
+        cx.simulate_mouse_up(to, MouseButton::Left, plain);
+        frame(cx);
+        assert!(ordered.borrow().is_empty());
+
+        drag(cx);
+        cx.simulate_mouse_up(to, MouseButton::Left, plain);
+        frame(cx);
+        assert_eq!(*ordered.borrow(), [ids(&["storybook", "dev"])]);
     }
 }
