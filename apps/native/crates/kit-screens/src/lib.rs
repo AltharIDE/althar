@@ -14,6 +14,7 @@ pub mod project_repositories;
 pub mod project_task_rules;
 pub mod welcome;
 pub mod whats_new;
+pub mod your_account;
 
 pub use account_door::{AccountDoor, AccountDoorStep, CloudAccountPanel, initials_of};
 pub use automations::{AutomationPage, AutomationPageProps, Automations, AutomationsProps};

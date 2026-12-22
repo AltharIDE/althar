@@ -43,14 +43,14 @@ static WELCOME: Module = Module::new("screens/Welcome/Welcome.module.css");
 /// At this width or less, the ways in stand over what an account brings (`@container`).
 const NARROW: f32 = 940.;
 
-type Press = Rc<dyn Fn(&mut Window, &mut App)>;
+pub(crate) type Press = Rc<dyn Fn(&mut Window, &mut App)>;
 
 /// A press as a button hears it.
-fn pressed(press: Press) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
+pub(crate) fn pressed(press: Press) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
     move |_, window, cx| press(window, cx)
 }
 
-fn nothing() -> Press {
+pub(crate) fn nothing() -> Press {
     Rc::new(|_, _| {})
 }
 
@@ -100,6 +100,22 @@ impl AccountDoorStep {
             AccountDoorStep::SignedIn { .. } => "signed-in",
         }
     }
+}
+
+/// The code of a sign-in under way, set at the start inside a row of settings; none where `step` has none.
+pub fn sign_in_code_compact(
+    id: &ElementId,
+    step: &AccountDoorStep,
+    open_page: impl Fn(&mut Window, &mut App) + 'static,
+    cancel: impl Fn(&mut Window, &mut App) + 'static,
+    new_code: impl Fn(&mut Window, &mut App) + 'static,
+) -> Option<El> {
+    let ways = Ways {
+        open_page: Rc::new(open_page),
+        cancel: Rc::new(cancel),
+        new_code: Rc::new(new_code),
+    };
+    sign_in_code(id, step, true, ways)
 }
 
 /// Two letters of a name, for where a picture of the person would be.
