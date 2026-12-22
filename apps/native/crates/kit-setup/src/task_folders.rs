@@ -16,7 +16,7 @@ use std::{rc::Rc, time::Duration};
 
 use althar_kit::{
     aria::AriaExt as _,
-    control::focus_handle,
+    control::{focus_as_drawn, focus_handle},
     css::{El, Module, State, el},
     dom::{Block, reveal_in_scroller},
     forced::{self, Kind},
@@ -431,7 +431,7 @@ impl RenderOnce for TaskFolders {
                     None
                 };
                 if let Some(target) = target {
-                    window.defer(cx, move |window, cx| target.focus(window, cx));
+                    focus_as_drawn(&target, window, cx);
                 }
             }
         }

@@ -152,6 +152,20 @@ pub(crate) struct Held {
 pub(crate) struct Asleep {
     pub(crate) url: String,
     pub(crate) title: String,
+    pub(crate) viewport: Viewport,
+    /// Where its log had got to: what it says once awake is counted on from there.
+    pub(crate) mark: u64,
+}
+
+impl Asleep {
+    fn of(standing: &Standing, logs: &Logs) -> Asleep {
+        Asleep {
+            url: standing.url.clone(),
+            title: standing.title.clone(),
+            viewport: standing.viewport,
+            mark: logs.mark(),
+        }
+    }
 }
 
 /// How long the person has pages keep their cookies and storage, now.
@@ -473,7 +487,7 @@ impl Beside {
         if let (true, Some(asleep), Some(named)) = (shown, asleep, owner_of_str(owner))
             && self.page_of(owner).is_none()
         {
-            let _ = self.open(&named, &asleep.url);
+            let _ = self.wake(&named, &asleep);
         }
         let told = locked(&self.pages).get_mut(owner).map(|held| {
             if held.shown && !shown {
@@ -508,13 +522,7 @@ impl Beside {
         for (owner, _) in hidden.into_iter().take(sleeping) {
             if let Some(held) = pages.remove(&owner) {
                 let standing = locked(&held.standing);
-                locked(&self.asleep).insert(
-                    owner,
-                    Asleep {
-                        url: standing.url.clone(),
-                        title: standing.title.clone(),
-                    },
-                );
+                locked(&self.asleep).insert(owner, Asleep::of(&standing, &locked(&held.logs)));
                 drop(standing);
                 self.web.close(held.page);
             }
@@ -638,7 +646,14 @@ impl Beside {
                 return false;
             }
             held.works += 1;
-            std::mem::replace(&mut held.working, working) != working
+            let changed = std::mem::replace(&mut held.working, working) != working;
+            if changed {
+                self.web.send(ToHelper::Working {
+                    page: held.page,
+                    working,
+                });
+            }
+            changed
         });
         if told {
             self.changed(owner);
@@ -933,16 +948,42 @@ impl Beside {
         owner: &Owner,
         url: &str,
     ) -> Result<(PageId, Arc<Mutex<Standing>>), String> {
+        self.open_from(owner, url, Viewport::Fit, 0)
+    }
+
+    /// Opens a page asleep where it was: its address, the viewport it was laid out at, and its log counted on.
+    pub(crate) fn wake(
+        &self,
+        owner: &Owner,
+        asleep: &Asleep,
+    ) -> Result<(PageId, Arc<Mutex<Standing>>), String> {
+        let woken = self.open_from(owner, &asleep.url, asleep.viewport, asleep.mark)?;
+        if asleep.viewport != Viewport::Fit {
+            // Off the caller's thread, which may be the window's: it asks the page's DevTools.
+            let (beside, page, standing) = (self.clone(), woken.0, woken.1.clone());
+            std::thread::spawn(move || beside.emulate(page, &standing));
+        }
+        Ok(woken)
+    }
+
+    fn open_from(
+        &self,
+        owner: &Owner,
+        url: &str,
+        viewport: Viewport,
+        mark: u64,
+    ) -> Result<(PageId, Arc<Mutex<Standing>>), String> {
         *locked(&self.opens).entry(owner.id.clone()).or_default() += 1;
         let standing = Arc::new(Mutex::new(Standing {
             url: url.to_owned(),
             loading: url != BLANK,
+            viewport,
             scale: 1.0,
             ..Standing::default()
         }));
         let watchers: Arc<Mutex<Vec<Sender<PageEvent>>>> = Arc::default();
         let newest: Arc<Mutex<Option<PageEvent>>> = Arc::default();
-        let logs = Arc::new(Mutex::new(logs_of(CAPACITY, 0)));
+        let logs = Arc::new(Mutex::new(logs_of(CAPACITY, mark)));
         let desk = Arc::new(Desk::of(self.folder_of(&owner.id)));
         let asked_to_stay = desk.clone();
         desk.shows(url);
@@ -1122,10 +1163,7 @@ impl Beside {
                                     let standing = locked(&keep);
                                     locked(&asleep).insert(
                                         owner_id.clone(),
-                                        Asleep {
-                                            url: standing.url.clone(),
-                                            title: standing.title.clone(),
-                                        },
+                                        Asleep::of(&standing, &locked(logs)),
                                     );
                                 }
                             }
