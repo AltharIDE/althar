@@ -486,6 +486,12 @@ pub trait Host {
         async { false }.boxed_local()
     }
 
+    /// Opens a run on a worker (`althar-preview:`) in a window of its own, where this window has no page beside its
+    /// conversations; whether it does.
+    fn open_preview(&self, _address: &str, _cx: &mut gpui_kit::App) -> bool {
+        false
+    }
+
     /// Copies a task's files from its worker to a folder here; none where the app can't.
     fn worker_copies(&self) -> Option<Rc<dyn WorkerCopies>> {
         None
