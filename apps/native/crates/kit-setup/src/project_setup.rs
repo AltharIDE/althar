@@ -120,19 +120,6 @@ pub struct HostedRepository {
     pub brand: Option<Brand>,
 }
 
-/// A host that lists fewer repositories than its account has: what limits it (`token`, `app`), whose, and the page where
-/// it is let reach more.
-#[derive(Clone, Debug, PartialEq)]
-pub struct SetupLimited {
-    pub host: SharedString,
-    pub by: SharedString,
-    pub url: Option<SharedString>,
-    pub owner: Option<SharedString>,
-}
-
-/// Told of the host whose page is asked for.
-type OnWiden = Rc<dyn Fn(&SetupLimited, &mut Window, &mut App)>;
-
 /// The kit's words for a project's setup, with this device named.
 pub fn project_setup_text() -> ProjectSetupText {
     words().kit.setup.project_setup(device().this)
@@ -176,7 +163,6 @@ pub struct SetupRepositories {
     height: f32,
     actions: Option<Vec<AnyElement>>,
     on_retry: Option<Then>,
-    on_widen: Option<OnWiden>,
     on_query: Option<Named>,
     on_choose: Option<Named>,
     on_connect: Option<Named>,
@@ -206,27 +192,11 @@ impl SetupRepositories {
             height,
             actions: None,
             on_retry: None,
-            on_widen: None,
             on_query: None,
             on_choose: None,
             on_connect: None,
             on_widen: None,
         }
-    }
-
-    /// The hosts that list fewer than their account has.
-    pub fn limited(mut self, limited: Vec<SetupLimited>) -> SetupRepositories {
-        self.limited = limited;
-        self
-    }
-
-    /// Where a host is let reach more was asked for.
-    pub fn on_widen(
-        mut self,
-        on: impl Fn(&SetupLimited, &mut Window, &mut App) + 'static,
-    ) -> SetupRepositories {
-        self.on_widen = Some(Rc::new(on));
-        self
     }
 
     /// The hosts whose repositories couldn't be read, by id.
@@ -497,32 +467,6 @@ impl RenderOnce for SetupRepositories {
                 .size(ProblemSize::Small)
                 .into_any_element()
         });
-
-        let limited: Vec<El> = self
-            .limited
-            .iter()
-            .filter(|_| !walking)
-            .filter_map(|one| {
-                let host = host_of(&one.host).filter(|host| host.connected)?;
-                let mut words = El::new().tag("span").text(format!(
-                    "{} ",
-                    t.limited(&host.name, &one.by, one.owner.as_deref())
-                ));
-                if let (Some(_), Some(on)) = (&one.url, self.on_widen.clone()) {
-                    let limited = one.clone();
-                    words = words.inline(
-                        LinkButton::new(sub(&id, format!("widen-{}", one.host)), t.widen(&one.by))
-                            .on_click(move |_, window, cx| on(&limited, window, cx)),
-                    );
-                }
-                Some(
-                    el(&STYLES, "limited")
-                        .tag("p")
-                        .element(Icon::new(IconName::Info).size(13.))
-                        .child(words),
-                )
-            })
-            .collect();
 
         let height = format!("{}px", self.height);
         let pasted = self.pasted.is_some();
