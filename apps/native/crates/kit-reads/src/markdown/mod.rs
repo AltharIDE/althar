@@ -11,6 +11,7 @@ use std::{
     rc::Rc,
 };
 
+mod anchors;
 mod changes;
 mod diagram;
 mod draw;
@@ -25,6 +26,7 @@ mod lexed;
 mod long;
 mod streaming;
 
+use anchors::Anchors;
 pub use changes::{MarkedMarkdown, is_relative, mark_changes, new_text_of, resolve_path};
 pub use diagram::{
     DiagramColours, DiagramResult, DiagramWords, Diagrams, DrawDiagram, DrawnDiagram,
@@ -269,6 +271,13 @@ impl Markdown {
                 .then(|| (code.found)(&names, window, cx))
                 .flatten()
         });
+        // Where its headings are, for a link in it to one: a file's alone, as only there is such a link one.
+        let anchors = self.file.as_ref().map(|_| {
+            let anchors = window.use_keyed_state(child("anchors"), cx, |_, _| Anchors::default());
+            let anchors = anchors.read(cx).clone();
+            anchors.clear();
+            anchors
+        });
         let mut drawing = draw::Drawing {
             found,
             code,
@@ -284,6 +293,7 @@ impl Markdown {
             fading,
             dark: cx.theme().appearance == Appearance::Dark,
             held: None,
+            anchors,
         };
         let mut root = el(&STYLES, "md")
             .attr("data-thread-preview", "")

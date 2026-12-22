@@ -13,6 +13,7 @@ use std::{
 
 use althar_kit::{
     css::{El, Module, el},
+    observe::Observe as _,
     primitives::{CopyButton, VisuallyHidden},
 };
 use althar_words::types::MarkdownText;
@@ -25,6 +26,8 @@ use regex::Regex;
 
 use super::{
     CarriedImage, DrawImage, FileImage, MarkdownFile, MarkdownMarks,
+    anchors::Anchors,
+    changes::decoded,
     changes::resolve_path,
     diagram::{Diagram, closed_fence, is_diagram},
 };
@@ -109,6 +112,8 @@ pub struct Drawing<'a> {
     pub dark: bool,
     /// What an inline tag of a file's HTML holds, while the tag is drawn around it.
     pub held: Option<Vec<Node>>,
+    /// Where a file's headings are drawn, for a link in it to one of them.
+    pub anchors: Option<Anchors>,
 }
 
 /// What a thread's host does with a web link: opens it as it chooses, and what the link says it does.
@@ -207,6 +212,7 @@ impl Drawing<'_> {
             fading: Vec::new(),
             dark: self.dark,
             held: None,
+            anchors: self.anchors.clone(),
         };
         for block in &blocks_of(text) {
             group = drawing.block_in(group, block);
@@ -264,6 +270,26 @@ impl Drawing<'_> {
         words: &str,
         fill: impl FnOnce(&mut Self, El) -> El,
     ) -> El {
+        if let (Some(anchors), Some(wanted)) = (&self.anchors, url.strip_prefix('#'))
+            && !wanted.is_empty()
+        {
+            let (anchors, wanted) = (anchors.clone(), decoded(wanted));
+            let host = div()
+                .id(self.next_id("anchor"))
+                .role(Role::Link)
+                .aria_label(words.to_owned())
+                .when_some(title.map(str::to_owned), |host, title| {
+                    host.aria_description(title)
+                })
+                .tab_index(0)
+                .on_click(move |event, window, cx| {
+                    anchors.bring(&wanted, event.position(), window, cx)
+                });
+            let in_link = std::mem::replace(&mut self.in_link, true);
+            let link = fill(self, El::new().tag("a").on(host).observed());
+            self.in_link = in_link;
+            return parent.child(link);
+        }
         let found = self.file.as_ref().and_then(|file| {
             let open = file.open.clone()?;
             Some((open, resolve_path(&file.folder, url)?))
@@ -357,7 +383,13 @@ impl Drawing<'_> {
                 .role(Role::Heading)
                 .aria_level(usize::from(level))
                 .aria_label(SharedString::from(words.to_owned())))
-            .observed()
+            .finish({
+                let (anchors, words) = (self.anchors.clone(), words.to_owned());
+                move |heading| match anchors {
+                    Some(anchors) => anchors.stand(&words, heading.observe()).into_any_element(),
+                    None => heading.observe().into_any_element(),
+                }
+            })
     }
 
     /// A block in `parent`: a file's HTML as what it draws, each piece beside the blocks around it.
@@ -530,6 +562,7 @@ impl Drawing<'_> {
                 let (id, base, text, made) = (self.id.clone(), self.base, *self.text, self.made);
                 let (found, code) = (self.found.clone(), self.code.clone());
                 let (file, link, dark) = (self.file.clone(), self.link.clone(), self.dark);
+                let anchors = self.anchors.clone();
                 // the ids a cell's parts take, apart from the rest
                 self.made += 1000;
                 Cell::drawn(words_of(cell), move |el| {
@@ -549,6 +582,7 @@ impl Drawing<'_> {
                         fading: Vec::new(),
                         dark,
                         held: None,
+                        anchors: anchors.clone(),
                     }
                     .inline(el, &children)
                 })
