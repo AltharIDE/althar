@@ -817,11 +817,6 @@ fn element(element: &ElementSnapshot, node: Option<&observe::Node>) -> Value {
         if let Some(level) = node.node.level() {
             said["level"] = level.into();
         }
-        // Where its words begin among the lines painted: what was painted before a dialog is behind it.
-        if !node.lines.is_empty() {
-            said["from"] = node.lines.start.into();
-            said["to"] = node.lines.end.into();
-        }
         if node.node.is_read_only() {
             said["readOnly"] = true.into();
         }
