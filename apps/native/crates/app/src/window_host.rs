@@ -3,11 +3,14 @@
 //! app's preferences a screen changes; and pages for the person's browser.
 
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::{Rc, Weak};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use althar_client::HERE;
+use althar_client::elsewhere::model::WslFolder;
 use althar_kit::theme::{Appearance, Laid, Theme};
 use althar_shell::attention::notify::Allowed;
 use althar_shell::edge;
@@ -31,6 +34,8 @@ use althar_shell::system::open::open_external;
 use althar_shell::system::sounds::{SOUNDS, alert_sounds, play_sound};
 use althar_shell::windows::external::outside_address;
 use althar_shell::windows::scheme::Scheme;
+use althar_shell::workspaces::wsl::paths::{WslFolders, wsl_path_of};
+use althar_window::features::workspaces::connect::ConnectHost;
 use althar_window::host::{
     AddedFrom, AppIconChoice, ClonePlace, EdgePlace, EdgeRoom, Feature, FoundRepositories,
     FoundRepository, Host, ImageRefused, NotificationsShown, OpenedReport, PickFor, PictureKept,
@@ -52,6 +57,7 @@ use gpui_kit::{App, AsyncApp, PathPromptOptions, SharedString, Task};
 use serde_json::Value;
 
 use crate::chrome::Chrome;
+use crate::elsewhere::{AppWorkspaces, Elsewhere};
 use crate::pictures::Sent as SentPictures;
 use crate::task_folders::AppTaskFolders;
 use crate::updating::{Done, UpdateAsk};
@@ -121,6 +127,33 @@ pub struct Reaches {
     pub update_changes: async_channel::Receiver<()>,
     /// Accounts went off: workspaces reached through Althar's relay are dialed again at their own address alone.
     pub relays_off: Rc<dyn Fn()>,
+    /// The workspaces elsewhere: a folder in a WSL distro is offered as a project there.
+    pub elsewhere: Rc<Elsewhere>,
+}
+
+/// What grants the folders picked and dropped, one in a WSL distro known by its grant as the distro's (`folders.ts`).
+#[derive(Clone)]
+struct Granting {
+    services: Arc<Services>,
+    held: Arc<WslFolders>,
+    in_distros: Arc<Mutex<HashMap<String, WslFolder>>>,
+}
+
+impl Granting {
+    fn allow(&self, path: &Path) -> Option<String> {
+        let grant = self.services.allow_folder(path, GRANT_WAIT)?;
+        if let Some((distro, there)) = in_distro(path) {
+            let folder = self.held.hold(&distro, &there);
+            let mut known = self.in_distros.lock().unwrap_or_else(|p| p.into_inner());
+            known.insert(grant.clone(), folder);
+        }
+        Some(grant)
+    }
+}
+
+/// The distro and the path there of a folder Windows reaches through WSL's share.
+fn in_distro(path: &Path) -> Option<(String, String)> {
+    (path.to_str().filter(|_| cfg!(windows))).and_then(wsl_path_of)
 }
 
 /// The window a report is open for: Althar has one.
@@ -128,6 +161,7 @@ const REPORTS_FROM: u64 = 0;
 
 pub struct AppHost {
     services: Arc<Services>,
+    granting: Granting,
     reaches: Reaches,
     /// Where new tasks' folders go, chosen in Settings.
     task_root: Arc<Root>,
@@ -181,6 +215,11 @@ impl AppHost {
             edge,
             update_heard,
             _update,
+            granting: Granting {
+                services: services.clone(),
+                held: reaches.elsewhere.folders.clone(),
+                in_distros: Arc::default(),
+            },
             services,
             reaches,
             places,
@@ -359,14 +398,14 @@ impl Host for AppHost {
 
     fn pick_folders(&self) -> BoxedLocal<Vec<String>> {
         let picked = picking(words().main.app.folders.project_folders, true, &self.cx);
-        let (services, executor) = (self.services.clone(), self.cx.background_executor().clone());
+        let (granting, executor) = (self.granting.clone(), self.cx.background_executor().clone());
         async move {
             let paths = picked.await;
             executor
                 .spawn(async move {
                     paths
                         .iter()
-                        .filter_map(|path| services.allow_folder(path, GRANT_WAIT))
+                        .filter_map(|path| granting.allow(path))
                         .collect()
                 })
                 .await
@@ -419,13 +458,24 @@ impl Host for AppHost {
     }
 
     fn grant_dropped(&self, path: PathBuf) -> BoxedLocal<Option<String>> {
-        let services = self.services.clone();
-        // Only a folder on disk gets a grant.
+        let granting = self.granting.clone();
+        // Only a folder on disk gets a grant. A distro's folder is one as WSL has it: its file share isn't asked.
         self.behind(move || {
-            path.is_dir()
-                .then(|| services.allow_folder(&path, GRANT_WAIT))
+            (in_distro(&path).is_some() || path.is_dir())
+                .then(|| granting.allow(&path))
                 .flatten()
         })
+    }
+
+    fn wsl_folder(&self, grant: &str) -> Option<WslFolder> {
+        let known = self.granting.in_distros.lock();
+        known.unwrap_or_else(|p| p.into_inner()).get(grant).cloned()
+    }
+
+    fn distros(&self) -> Option<Rc<dyn ConnectHost>> {
+        let elsewhere = self.reaches.elsewhere.clone();
+        let owner = elsewhere.owner_of(HERE)?;
+        Some(Rc::new(AppWorkspaces { elsewhere, owner }))
     }
 
     fn read_image(
