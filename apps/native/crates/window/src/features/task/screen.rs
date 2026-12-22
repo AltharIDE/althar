@@ -34,7 +34,7 @@ use althar_kit_chrome::task_header::{HeaderWaits, TaskHeader, TaskHeaderProps, T
 use althar_kit_chrome::task_menu::move_task::MoveTaskDialog;
 use althar_kit_chrome::task_menu::{
     AllowEverythingProps, ConflictsProps, RunsOnProps, ShelfProps, ShelfTo, TaskConflicts,
-    TaskMenu, TaskMenuHandlers, TaskMenuProps, TaskPlaceOption,
+    TaskMenu, TaskMenuHandlers, TaskMenuProps, TaskMenuTextOverride, TaskPlaceOption,
 };
 use althar_kit_chrome::task_waits::{TaskWaitedBy, WaitedByTask, WaitsForTask};
 use althar_kit_chrome::title_bar::{Lights, TitleBar, TitleBarProps};
@@ -2175,6 +2175,10 @@ impl TaskScreen {
                     ShelfTo::Scratch
                 },
             }),
+            text: TaskMenuTextOverride {
+                open: editor.as_ref().map(|editor| text_in(&editor.name).into()),
+                ..TaskMenuTextOverride::default()
+            },
             ..TaskMenuProps::default()
         };
         let plan = task.plan_id.clone().filter(|_| can(TaskAction::Start));

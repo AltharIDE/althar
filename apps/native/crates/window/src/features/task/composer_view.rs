@@ -638,7 +638,11 @@ impl ComposerPane {
                     },
                 )
             });
-            let ways = El::new().children(sign_in).element(dismiss);
+            let mut ways = El::new();
+            if let Some(sign_in) = sign_in {
+                ways = ways.element(sign_in);
+            }
+            let ways = ways.element(dismiss);
             lines.push(
                 el(&STYLES, "failure")
                     .element(Problem::new("task-error", error).action(ways))

@@ -84,7 +84,6 @@ use crate::shared::tasks::running::{pill_of, run_id_of};
 use crate::shared::thread::artifact_view::newest_in_blocks;
 use crate::shared::thread::blocks::Block;
 use crate::shared::thread::host_view::{Over, ThreadHost};
-use crate::shared::thread::kit as thread_kit;
 use crate::shared::thread::view::{
     Answering, DrawAutomation, Draws, PartReads, ThreadAct, althar_mark, earlier_turns, ending_of,
 };

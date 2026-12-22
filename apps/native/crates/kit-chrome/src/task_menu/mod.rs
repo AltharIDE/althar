@@ -119,6 +119,9 @@ pub struct TaskMenuTextOverride {
     pub trigger: Option<SharedString>,
     pub label: Option<SharedString>,
     pub rename: Option<SharedString>,
+    /// What opens its folder says of the editor: a file manager shows it rather than opens it.
+    #[serde(skip)]
+    pub open: Option<SharedString>,
     pub start_now: Option<SharedString>,
     pub hold: Option<SharedString>,
     pub change_team: Option<SharedString>,
@@ -235,7 +238,7 @@ fn run(act: &Act) -> impl Fn(althar_kit::primitives::MenuPick, &mut Window, &mut
 }
 
 impl RenderOnce for TaskMenu {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = &words().kit.chrome.task_menu;
         let TaskMenu { id, props, on } = self;
         let said = |over: &Option<SharedString>, own: &'static str| -> SharedString {
@@ -243,7 +246,13 @@ impl RenderOnce for TaskMenu {
         };
         let o = &props.text;
         // Renaming puts the cursor in the title's field: the menu closing doesn't take focus back to its button.
-        let renaming = Rc::new(Cell::new(false));
+        // Kept between frames: the menu closes some after the press.
+        let renaming = window
+            .use_keyed_state((id.clone(), "renaming"), cx, |_, _| {
+                Rc::new(Cell::new(false))
+            })
+            .read(cx)
+            .clone();
 
         // Where its work goes, where that isn't the default branch: copied, as a branch's name is wanted elsewhere.
         let mut into: Group = Vec::new();
@@ -341,7 +350,7 @@ impl RenderOnce for TaskMenu {
         }
         if let (Some(act), Some(editor)) = (&on.on_open, &props.editor) {
             work.push(
-                MenuItem::new(t.open(editor))
+                MenuItem::new(o.open.clone().unwrap_or_else(|| t.open(editor).into()))
                     .icon(IconName::External)
                     .on_select(run(act))
                     .into_any_element(),
