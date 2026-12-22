@@ -403,6 +403,7 @@ pub struct Anchored {
     placing: Placing,
     clip: Option<Bounds<Pixels>>,
     scale: f32,
+    grows_from: Option<f32>,
     placed: Rc<Cell<Option<Placed>>>,
     layer: Option<Layer>,
     inert: bool,
@@ -421,6 +422,7 @@ impl Anchored {
             placing,
             clip: None,
             scale: 1.,
+            grows_from: None,
             placed: Rc::new(Cell::new(None)),
             layer: None,
             inert: false,
@@ -437,6 +439,12 @@ impl Anchored {
     /// Drawn at `scale` about where it grows from.
     pub fn scale(mut self, scale: f32) -> Anchored {
         self.scale = scale;
+        self
+    }
+
+    /// Grows from its own top, `inset` in from its right edge, rather than from what opened it.
+    pub fn grows_from_top_right(mut self, inset: Option<f32>) -> Anchored {
+        self.grows_from = inset;
         self
     }
 
@@ -519,7 +527,7 @@ impl Element for Anchored {
             layer.bounds.set(Some(scaled_rect(placed, self.scale)));
         }
         let offset = point(px(placed.rect.x), px(placed.rect.y)) - laid.origin;
-        let origin = origin_of(placed);
+        let origin = self.origin(placed);
         let scale = self.scale;
         within(self.layer.as_ref(), || {
             window.with_paint_scale(scale, origin, |window| {
@@ -549,11 +557,24 @@ impl Element for Anchored {
         if let Some(layer) = &self.layer {
             layer.listen(window);
         }
-        let origin = origin_of(placed);
+        let origin = self.origin(placed);
         let scale = self.scale;
         within(self.layer.as_ref(), || {
             window.with_paint_scale(scale, origin, |window| self.child.paint(window, cx))
         });
+    }
+}
+
+impl Anchored {
+    /// Where it grows from, in the window.
+    fn origin(&self, placed: Placed) -> Point<Pixels> {
+        match self.grows_from {
+            Some(inset) => point(
+                px(placed.rect.x + placed.rect.width - inset),
+                px(placed.rect.y),
+            ),
+            None => origin_of(placed),
+        }
     }
 }
 
