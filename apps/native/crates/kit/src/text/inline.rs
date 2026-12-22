@@ -54,6 +54,9 @@ use gpui_kit::{
 };
 use icu_segmenter::{GraphemeClusterSegmenter, LineSegmenter};
 
+use super::selection::{Pick, Stand};
+use crate::theme::{ActiveTheme as _, colour};
+
 mod ascii;
 
 /// What stands for a box in the context's text: U+FFFC, as Chromium's line breaker sees an atomic inline.
@@ -147,6 +150,8 @@ pub struct Span {
     click: Option<Click>,
     tag: Option<u32>,
     host: Option<AnyElement>,
+    /// The element it is, where its words can be selected.
+    pub(crate) standing: Option<Stand>,
 }
 
 impl Span {
@@ -211,6 +216,8 @@ pub struct Atom {
     element: AnyElement,
     baseline: Baseline,
     align: VerticalAlign,
+    /// The element it is, where its words can be selected.
+    pub(crate) standing: Option<Stand>,
 }
 
 impl Atom {
@@ -219,6 +226,7 @@ impl Atom {
             element: element.into_any_element(),
             baseline: Baseline::Auto,
             align: VerticalAlign::Baseline,
+            standing: None,
         }
     }
 
@@ -255,6 +263,8 @@ pub struct Inline {
     ellipsis: bool,
     clamp: Option<usize>,
     layout: InlineLayout,
+    /// Where it is in the document, where its words can be selected.
+    pick: Option<Pick>,
     drawn: Vec<DrawnAtom>,
     /// The elements that stand for spans ([`Span::host`]), by the span's index, and the text styles they inherit.
     hosts: Vec<(usize, AnyElement, Vec<TextStyleRefinement>)>,
@@ -395,6 +405,12 @@ impl Inline {
     /// where more follow.
     pub fn line_clamp(mut self, lines: usize) -> Self {
         self.clamp = Some(lines);
+        self
+    }
+
+    /// Its words are selected with the document's ([`super::selection`]), a piece of `pick` for each it was given.
+    pub(crate) fn picked(mut self, pick: Pick) -> Self {
+        self.pick = Some(pick);
         self
     }
 
@@ -565,6 +581,8 @@ struct Core {
     styles: Vec<RunStyle>,
     spans: Vec<SpanBox>,
     pieces: Vec<Piece>,
+    /// Where each thing the context was given is in the text ([`InlineLayout::items`]).
+    items: Vec<Range<usize>>,
     stretches: Vec<Stretch>,
     atoms: Vec<AtomBox>,
     stops: Vec<Stop>,
@@ -590,6 +608,11 @@ impl InlineLayout {
     /// break. Indices into it are what the rest of this takes and gives.
     pub fn text(&self) -> String {
         (self.0.borrow().as_ref()).map_or_else(String::new, |core| core.text.clone())
+    }
+
+    /// Where each thing the context was given is in its text, in order: words, a span's edges, a box, a break.
+    pub(crate) fn items(&self) -> Vec<Range<usize>> {
+        (self.0.borrow().as_ref()).map_or_else(Vec::new, |core| core.items.clone())
     }
 
     /// The index nearest a point of the window: the line it is on or nearest, and the character edge nearest it.
@@ -1011,6 +1034,7 @@ impl Core {
                 styles: Vec::new(),
                 spans: Vec::new(),
                 pieces: Vec::new(),
+                items: Vec::new(),
                 stretches: Vec::new(),
                 atoms: Vec::new(),
                 stops: Vec::new(),
@@ -1032,6 +1056,7 @@ impl Core {
         };
         reader.style(root, white_space, inline.word_break);
         for item in std::mem::take(&mut inline.items) {
+            let from = reader.core.text.len();
             match item {
                 Item::Text(words) => reader.words(&words),
                 Item::Open(mut span) => {
@@ -1048,6 +1073,7 @@ impl Core {
                 }
                 Item::Atom(index) => {
                     let Some(atom) = inline.atoms[index].take() else {
+                        reader.core.items.push(from..from);
                         continue;
                     };
                     let inherits = reader.inherits();
@@ -1081,6 +1107,7 @@ impl Core {
                     reader.after_space = false;
                 }
             }
+            reader.core.items.push(from..reader.core.text.len());
         }
         while reader.open != ROOT {
             reader.close();
@@ -2483,6 +2510,9 @@ impl Element for Inline {
                 }
             }
         }
+        if let Some(pick) = &self.pick {
+            super::selection::placed(pick, &self.layout, bounds, cx);
+        }
         for drawn in &mut self.drawn {
             drawn.shown = false;
         }
@@ -2579,6 +2609,13 @@ impl Element for Inline {
                         span.border_color,
                         gpui_kit::BorderStyle::default(),
                     ));
+                }
+            }
+            // What of it is selected, behind the words.
+            if let Some(pick) = &self.pick {
+                let selected = colour(cx.theme().tokens.selection);
+                for bounds in super::selection::boxes(pick, &self.layout, cx) {
+                    window.paint_quad(gpui_kit::fill(bounds, selected));
                 }
             }
             for line in &laid.lines {
@@ -2683,23 +2720,51 @@ fn record(core: &Core, line: &LineBox, kept: usize, window: &mut Window) {
         .map(|piece| piece.descent.round() + (baseline(piece) - baseline(first)))
         .fold(first.descent.round(), Pixels::max);
     joined.text = words.into();
-    painted.push(joined.clone());
-    #[cfg(feature = "test-support")]
-    if line.ellipsis.is_some() {
+    joined.whole = line.ellipsis.is_some().then(|| {
         let start = (line.frags.iter()).find_map(|frag| match &frag.part {
             Part::Text { range, .. } => Some(range.start),
             Part::Atom(_) => None,
         });
         let whole = start.map_or("", |start| &core.text[start..]);
-        let whole = whole.replace('\u{fffc}', " ");
-        let whole = whole.split_whitespace().collect::<Vec<_>>().join(" ");
-        crate::observe::set_whole(&joined, whole);
-    }
+        whole.replace('\u{fffc}', " ").into()
+    });
+    painted.push(joined.clone());
     #[cfg(feature = "test-support")]
     if line.ellipsis.is_none() && (line.frags.iter()).any(|frag| matches!(frag.part, Part::Atom(_)))
     {
         crate::observe::set_among(&joined, runs(core, line, &joined));
     }
+    #[cfg(feature = "test-support")]
+    if !line.boxes.is_empty() {
+        crate::observe::set_spans(&joined, spans(core, line, &joined));
+    }
+}
+
+/// The words of a line in each span of its own (inline code, a link), each where it stands, the outer before the inner.
+#[cfg(feature = "test-support")]
+fn spans(core: &Core, line: &LineBox, whole: &gpui_kit::PaintedText) -> Vec<gpui_kit::PaintedText> {
+    let start = core.origin.x + core.start_of(line);
+    (line.boxes.iter())
+        .filter_map(|held| {
+            let bounds = core.box_bounds(line, held);
+            let words: String = (line.frags.iter())
+                .filter(|frag| {
+                    let middle = start + frag.x + frag.width / 2.;
+                    bounds.left() <= middle && middle <= bounds.right()
+                })
+                .filter_map(|frag| match &frag.part {
+                    Part::Text { range, .. } => Some(&core.text[range.clone()]),
+                    Part::Atom(_) => None,
+                })
+                .collect();
+            let words = words.split_whitespace().collect::<Vec<_>>().join(" ");
+            let mut span = whole.clone();
+            span.bounds.origin.x = bounds.left();
+            span.bounds.size.width = bounds.size.width;
+            span.text = words.into();
+            (!span.text.is_empty()).then_some(span)
+        })
+        .collect()
 }
 
 /// A line's words between the boxes set among them, each run where it stands.
@@ -2746,7 +2811,6 @@ mod tests {
 
     use super::*;
     use crate::{
-        ActiveTheme as _,
         fonts::Family,
         text::{Line, Type, Typed as _},
     };
