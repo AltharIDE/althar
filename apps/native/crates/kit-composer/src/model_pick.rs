@@ -73,6 +73,8 @@ pub enum Opens {
 pub struct ModelPickWords {
     pub proceed: Option<SharedString>,
     pub cancel: Option<SharedString>,
+    /// Said on the row that takes it off, in place of Remove from this step.
+    pub remove: Option<SharedString>,
 }
 
 /// What a story's JSON gives a picker, beside its handlers.
@@ -176,6 +178,14 @@ impl ModelPick {
     /// Take this model off what it was picked for. Without it, there is no such row.
     pub fn on_remove(mut self, on: impl Fn(&mut Window, &mut App) + 'static) -> ModelPick {
         self.on_remove = Some(Rc::new(on));
+        self
+    }
+
+    /// In a plan's row, below which its list opens: `remove` is what taking the model off is there, as skipping its step.
+    pub fn in_a_row(mut self, remove: Option<SharedString>) -> ModelPick {
+        self.props.variant = ModelPickVariant::Field;
+        self.props.placement = Opens::Below;
+        self.props.text.remove = remove;
         self
     }
 
@@ -511,7 +521,13 @@ impl RenderOnce for ModelPick {
                 pop.element(row("team", t.team.into(), true, None, on))
             })
             .when_some(self.on_remove.clone(), |pop, on| {
-                pop.element(row("remove", t.remove.into(), true, None, on))
+                pop.element(row(
+                    "remove",
+                    p.text.remove.clone().unwrap_or(t.remove.into()),
+                    true,
+                    None,
+                    on,
+                ))
             });
 
         let set = set_open.clone();

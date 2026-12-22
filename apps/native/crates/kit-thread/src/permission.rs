@@ -28,7 +28,7 @@ use althar_kit::{
         Brand, BrandMark, Icon, IconName,
         vocabulary::{AllowedBy, Decision, PermissionScope},
     },
-    motion::{now, reduced_motion},
+    motion::{heard, now, reduced_motion},
     observe::ObservePart as _,
     primitives::{
         AskAnswered, AskCard, AskFoot, AskNote, Button, ButtonVariant, Caret, CopyButton,
@@ -1153,7 +1153,7 @@ impl RenderOnce for Permission {
                     if let Some(on) = &on_answer {
                         on(answer, window, cx);
                     }
-                    let at = now(cx);
+                    let at = heard(cx);
                     let answer = answer.clone();
                     kept.update(cx, |kept, _| {
                         kept.answered_here = true;
@@ -1327,7 +1327,7 @@ impl RenderOnce for Permissions {
                       denied: bool,
                       window: &mut Window,
                       cx: &mut App| {
-                    let at = now(cx);
+                    let at = heard(cx);
                     kept.update(cx, |kept, _| {
                         kept.answers = next;
                         kept.answered_here = true;

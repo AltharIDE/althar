@@ -760,11 +760,18 @@ impl<S: Head> Conversation<S> {
         }));
     }
 
-    pub fn change_issue_draft(&self, draft_id: &str, title: &str, body: &str, labels: &[String]) {
+    /// Changes an issue drafted: done once the runtime has it, or said why not.
+    pub fn change_issue_draft(
+        &self,
+        draft_id: &str,
+        title: &str,
+        body: &str,
+        labels: &[String],
+    ) -> BoxedLocal<bool> {
         let call = self.call::<calls::ChangeIssueDraft>(
             json!({ "draftId": draft_id, "title": title, "body": body, "labels": labels }),
         );
-        self.go(self.act(PRESS, call));
+        self.act(PRESS, call)
     }
 
     pub fn discard_issue_draft(&self, draft_id: &str) {

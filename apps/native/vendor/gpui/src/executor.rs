@@ -208,6 +208,12 @@ impl BackgroundExecutor {
         now
     }
 
+    /// The time on the clock timers run on, whatever [`Self::now`] says of what is drawn: when an event was heard,
+    /// for what goes on a while after it.
+    pub fn clock_now(&self) -> Instant {
+        self.inner.scheduler().clock().now()
+    }
+
     /// In tests, has [`Self::now`] read, on this thread, when what is drawn at a time shows, where the clock timers run
     /// on is left as it is: a test draws what an event or a timer changes at once, and a person's window at the
     /// display's next frame, which is where a motion it starts begins. `None` reads the clock itself again.
@@ -611,6 +617,7 @@ mod test {
         let ahead = Duration::from_millis(16);
         BackgroundExecutor::draw_at(Some(Rc::new(move |now| now + ahead)));
         assert_eq!(executor.now() - start, ahead);
+        assert_eq!(executor.clock_now(), start);
         let rung = Rc::new(std::cell::Cell::new(false));
         let (timer, heard) = (executor.timer(Duration::from_millis(10)), rung.clone());
         app.foreground_executor()
