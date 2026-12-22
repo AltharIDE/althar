@@ -14,6 +14,7 @@
 // one beside its window. What it prints still goes to the pipes a test starts it with.
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
+mod chrome;
 mod control;
 mod dock;
 mod edge;
@@ -60,8 +61,8 @@ use althar_window::state::{self, Saved};
 use althar_window::views::{Ask, Frame, WindowView};
 use althar_words::words;
 use gpui_kit::{
-    AnyWindowHandle, App, AppContext, AsyncApp, Bounds, Entity, TitlebarOptions, WindowBounds,
-    WindowOptions, px, size,
+    AnyWindowHandle, App, AppContext, AsyncApp, Bounds, Entity, WindowBounds, WindowOptions, px,
+    size,
 };
 
 use edge::{Edge, EdgeDoes};
@@ -88,6 +89,8 @@ fn main() {
         }
     };
     let locale = language(&places);
+    // How the desktop dresses a window, read while the rest starts.
+    let chrome = chrome::Chrome::start(&places.profile);
     let preferences = read_app_preferences(&places.profile);
     // What Electron's main starts before its runtime: main.log, crash reports, usage data, attention, updates and Report
     // a problem (`althar_shell::services`).
@@ -219,7 +222,9 @@ fn main() {
             stores,
             services.clone(),
         );
+        cx.set_global(chrome.double_click());
         let shell = Rc::new(Shell {
+            chrome,
             here: Here::new(runtime, workspaces.clone()),
             workspaces,
             elsewhere,
@@ -249,6 +254,7 @@ fn main() {
             })
             .detach();
         }
+        shell.follow_chrome(cx);
         shell.hold_stop_key(cx);
         shell.show_dock_icon(cx);
         // Opened by the system at login, Althar starts in the background with no window: the runtime and its
@@ -342,6 +348,8 @@ fn main() {
 
 /// The app's own state: the workspaces, this computer's among them and those elsewhere, and the window.
 pub(crate) struct Shell {
+    /// How the desktop dresses a window.
+    chrome: chrome::Chrome,
     here: Rc<Here>,
     workspaces: Rc<Workspaces>,
     pub(crate) elsewhere: Rc<Elsewhere>,
@@ -437,6 +445,21 @@ impl EdgeDoes for Act {
     fn bring_forward(&self, cx: &mut App) {
         self.0.forward(cx);
     }
+    fn open_thread(&self, thread_id: &str, cx: &mut App) {
+        self.0.told(
+            Told::OpenThread {
+                workspace: ATTENTION_HERE.to_owned(),
+                thread_id: thread_id.to_owned(),
+            },
+            cx,
+        );
+    }
+    fn workspace(&self) -> Option<Rc<althar_client::Workspace>> {
+        self.0.workspaces.workspace(HERE)
+    }
+    fn chosen(&self) -> althar_shell::edge::EdgePlace {
+        althar_shell::edge::read_edge(&Places::here().profile)
+    }
     fn quit(&self, cx: &mut App) {
         self.0.ask_quit(cx);
     }
@@ -484,19 +507,18 @@ impl Shell {
         let (width, height) = window_size().unwrap_or(OPENS_AT);
         let bounds =
             WindowBounds::Windowed(Bounds::centered(None, size(px(width), px(height)), cx));
+        let dressed = self.chrome.now();
+        let (titlebar, decorations) =
+            chrome::dress(&dressed, words().kit.chrome.project_tabs.althar.to_owned());
+        let bar = chrome::window_chrome(&dressed);
+        let framed = decorations == gpui_kit::WindowDecorations::Server;
         let options = WindowOptions {
             window_bounds: Some(bounds),
             window_min_size: Some(size(px(SMALLEST.0), px(SMALLEST.1))),
-            titlebar: Some(TitlebarOptions {
-                title: Some(words().kit.chrome.project_tabs.althar.into()),
-                ..Default::default()
-            }),
+            titlebar: Some(titlebar),
             app_id: Some("althar".into()),
-            // The system's frame, everywhere: Electron's window is frameless off a Mac, its own strip drawing the
-            // buttons in the desktop's manner (althar_shell::windows::desktop decides how), but the kit's WindowButtons
-            // and TitleBar aren't ported, and a frameless window without them couldn't be moved or closed. On a Mac
-            // the standard title bar stays for the same reason, where Electron insets its traffic lights.
-            window_decorations: Some(gpui_kit::WindowDecorations::Server),
+            // Its frame, or none, as the desktop has it (chrome.rs).
+            window_decorations: Some(decorations),
             // Althar's icon for the window manager on X11, at the size its property takes (Electron's `windowIcon`).
             icon: window_icon(),
             ..Default::default()
@@ -507,6 +529,9 @@ impl Shell {
         let shell = self.clone();
         let opening = gpui_kit::open_window(options, cx, move |window, cx| {
             window.on_next_frame(|_, _| println!("first frame"));
+            if !framed {
+                chrome::without_frame(window);
+            }
             let workspaces = shell.workspaces.clone();
             let saved = shell.saved.clone();
             let zoom = shell.zoom.clone();
@@ -516,7 +541,8 @@ impl Shell {
             // Which workspace is in front, for attention: this computer's while the window is active.
             let hooks = shell.window_hooks.clone();
             hooks.focused(Some(ATTENTION_HERE.to_owned()));
-            view.update(cx, |view, _| {
+            view.update(cx, |view, cx| {
+                view.set_chrome(bar, cx);
                 // The runtime's background work and the first look for updates wait for it.
                 view.on_first_screen(move |_| services.first_screen());
                 view.on_workspaces_menu(asked.workspaces_menu());
@@ -524,15 +550,25 @@ impl Shell {
             });
             // The OS window draws the window shown among those it holds: a workspace's window parked behind another
             // stays alive in it, as GPUI can't hide or move an OS window once open.
+            // The edge steps aside while it is in front, once the window's own update is over.
+            let steps_aside = shell.clone();
             let frame = cx.new(|cx| {
-                cx.observe_window_activation(window, move |_: &mut Frame, window, _| {
-                    hooks.focused(window.is_window_active().then(|| ATTENTION_HERE.to_owned()));
+                cx.observe_window_activation(window, move |_: &mut Frame, window, cx| {
+                    let active = window.is_window_active();
+                    hooks.focused(active.then(|| ATTENTION_HERE.to_owned()));
+                    let shell = steps_aside.clone();
+                    cx.defer(move |cx| {
+                        let edge = shell.edge.borrow().clone();
+                        if let Some(edge) = edge {
+                            edge.front(active, cx);
+                        }
+                    });
                 })
                 .detach();
                 Frame::new(HERE, view)
             });
             // Drawn at the zoom the person chose (zoom.rs).
-            cx.new(|_| zoom::Zoomed::new(frame, zoom))
+            cx.new(|_| zoom::Zoomed::new(frame, zoom, framed))
         });
         let shell = self.clone();
         cx.spawn(async move |cx: &mut AsyncApp| {
@@ -568,6 +604,36 @@ impl Shell {
                 });
                 #[cfg(not(feature = "test-hooks"))]
                 let _ = cx;
+            }
+        })
+        .detach();
+    }
+
+    /// Dresses each window's bar again as the desktop changes: its buttons moved, its theme another.
+    fn follow_chrome(self: &Rc<Shell>, cx: &mut App) {
+        let (changed, changes) = async_channel::bounded(1);
+        self.chrome.follow(changed);
+        let shell = self.clone();
+        cx.spawn(async move |cx: &mut AsyncApp| {
+            while changes.recv().await.is_ok() {
+                cx.update(|cx| {
+                    cx.set_global(shell.chrome.double_click());
+                    let Some(frame) = shell.frame.borrow().clone() else {
+                        return;
+                    };
+                    let bar = chrome::window_chrome(&shell.chrome.now());
+                    let windows: Vec<_> = {
+                        let frame = frame.read(cx);
+                        frame
+                            .ids()
+                            .iter()
+                            .filter_map(|id| frame.window(id).cloned())
+                            .collect()
+                    };
+                    for window in windows {
+                        window.update(cx, |window, cx| window.set_chrome(bar.clone(), cx));
+                    }
+                });
             }
         })
         .detach();
@@ -800,7 +866,9 @@ impl Shell {
             let asked = self.clone();
             let home = Place::on(id.clone(), At::Home { chat: None });
             let elsewhere = self.elsewhere.clone();
+            let bar = chrome::window_chrome(&self.chrome.now());
             view.update(cx, |view, cx| {
+                view.set_chrome(bar, cx);
                 view.on_workspaces_menu(asked.workspaces_menu());
                 view.on_ask(move |ask, cx| asked.ask(ask, cx));
                 view.on_elsewhere(move |id| {
@@ -1007,6 +1075,9 @@ impl Shell {
         }
         *self.window.borrow_mut() = None;
         self.window_hooks.focused(None);
+        if let Some(edge) = self.edge.borrow().clone() {
+            edge.front(false, cx);
+        }
         // With no window left to draw, the background work starts all the same (Electron's `window-all-closed`).
         self.services.launch().first_screen();
         self.app_quit

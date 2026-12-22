@@ -513,6 +513,7 @@ dependencies = [
  "althar-client",
  "althar-contract",
  "althar-kit",
+ "althar-kit-chrome",
  "althar-kit-home",
  "althar-shell",
  "althar-store",
@@ -534,9 +535,11 @@ dependencies = [
  "objc2-app-kit 0.3.2",
  "objc2-foundation 0.3.2",
  "png",
+ "raw-window-handle",
  "serde_json",
  "tray-icon",
  "windows-sys 0.61.2",
+ "x11rb",
 ]
 
 [[package]]
@@ -625,6 +628,7 @@ dependencies = [
  "althar-web",
  "base64 0.22.1",
  "cef",
+ "libc",
  "objc2 0.6.5",
  "serde_json",
  "sha2",
