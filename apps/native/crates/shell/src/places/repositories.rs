@@ -91,7 +91,7 @@ const SKIPPED: [&str; 6] = [
 
 /// Where a path is on disk, links followed, as Node's `realpath` says it: on Windows, without the `\\\\?\\` the system's own
 /// answer begins with.
-fn real_path(path: &Path) -> std::io::Result<PathBuf> {
+pub(crate) fn real_path(path: &Path) -> std::io::Result<PathBuf> {
     let real = fs::canonicalize(path)?;
     if cfg!(windows)
         && let Some(plain) = real.to_str().and_then(|real| real.strip_prefix(r"\\?\"))
