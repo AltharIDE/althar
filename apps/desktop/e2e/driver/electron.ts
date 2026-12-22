@@ -109,6 +109,19 @@ const loc = (locator: Locator): Loc => {
 export const launchElectron = async (home: string, env: Record<string, string>, options: LaunchOptions): Promise<App> => {
   const { link, ...rest } = options
   const { electronApp, page } = await launch(home, env, { ...rest, ...(link === undefined ? {} : { switches: [link] }) })
+  if (options.voice !== undefined)
+    await page.evaluate(async (wav) => {
+      const bytes = Uint8Array.from(atob(wav), (c) => c.charCodeAt(0))
+      navigator.mediaDevices.getUserMedia = async () => {
+        const context = new AudioContext()
+        const source = context.createBufferSource()
+        source.buffer = await context.decodeAudioData(bytes.buffer.slice(0))
+        const out = context.createMediaStreamDestination()
+        source.connect(out)
+        source.start()
+        return out.stream
+      }
+    }, readFileSync(options.voice).toString('base64'))
   const window: Win = {
     ...scope(page),
     keyboard: { press: (chord) => page.keyboard.press(chord), type: (text) => page.keyboard.type(text) },

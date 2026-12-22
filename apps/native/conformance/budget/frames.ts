@@ -12,9 +12,10 @@
  */
 
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { basename, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 
 import { chooseDisplay, displayEnv, onPath, startXvfb, type Xvfb } from '../../../desktop/scripts/display'
@@ -145,6 +146,24 @@ const picture = async (app: NativeDriver) => {
   )
 }
 
+/** A picture of Althar's saved on this computer, as Download on it saves one: whole, under the name its dialog offers. */
+let saved = false
+const saves = async (app: NativeDriver, home: string) => {
+  // A PNG of one point, where the store keeps a file by its digest (the runtime's `artifactPath`).
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64')
+  const digest = createHash('sha256').update(png).digest('hex')
+  const folder = join(home, 'profile', 'artifacts', digest.slice(0, 2))
+  mkdirSync(folder, { recursive: true })
+  writeFileSync(join(folder, digest), png)
+  const into = mkdtempSync(join(tmpdir(), 'althar-saved-'))
+  await app.ask(`save into ${into}`)
+  await app.ask(`save picture althar-picture://shot/${digest} One point.jpeg`)
+  const { offered } = (await app.ask('saves')) as { offered: ReadonlyArray<string> }
+  const written = join(into, 'One point.png')
+  saved = existsSync(written) && readFileSync(written).equals(png) && offered.length === 1 && basename(offered[0] ?? '') === 'One point.png'
+  say(`${saved ? 'ok  ' : 'FAIL'} a picture saved on this computer, offered as ${offered.join(', ') || 'nothing'}`)
+}
+
 /** Puts the window away, as a person minimises it: with no window manager on the run's own display, X takes it off itself. */
 const away = async (app: NativeDriver) => {
   if (process.platform !== 'linux') return void (await app.ask('minimise'))
@@ -177,6 +196,7 @@ try {
       await count(app, name, STILL)
     }
     await picture(app)
+    await saves(app, facts.home)
     await app.ask('running')
     await count(app, 'A task, work running', RUNNING)
     await app.ask('motion reduce')
@@ -224,6 +244,7 @@ try {
 }
 const failed =
   !pictured ||
+  !saved ||
   rows.some((row) => row.shown < (row.allowed.moves ?? 0)) ||
   rows.some((row) => (['drawn', 'shown', 'cpu'] as const).some((what) => !(row[what] <= row.allowed[what])))
 process.exit(failed ? 1 : 0)

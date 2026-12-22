@@ -55,6 +55,7 @@
 //! - `drop <x> <y> ["<path>", …]`: files dragged over the window and dropped there, as from the desktop;
 //! - `save into <path>`: the folder what is saved goes in from now on, under the name its dialog offers
 //!   (`dialog.showSaveDialog` replaced);
+//! - `save picture <address> <name>`: saves a picture of Althar's, by its address, as Download on it does;
 //! - `saves`: where each save was offered to go, in order.
 
 use std::cell::RefCell;
@@ -74,6 +75,7 @@ use althar_kit::theme::{ActiveTheme, Appearance, Theme};
 use althar_kit_thread::reasoning::thinking;
 use althar_window::features::canvases::model::OpenCanvas;
 use althar_window::features::canvases::view::CanvasScreen;
+use althar_window::host::PictureKept;
 use althar_window::navigation::Place;
 use althar_window::views::{Screen, TaskScreen, WindowView};
 use gpui_kit::driver::Session;
@@ -320,6 +322,14 @@ async fn run(
             *saves = Some((into.into(), Vec::new()));
         }
         return said(Ok(json!({ "into": into })));
+    }
+    if let Some(asked) = line.trim().strip_prefix("save picture ") {
+        let (address, name) = asked.split_once(' ').unwrap_or((asked, "picture"));
+        let kept = crate::save_picture::save(address.into(), name.into(), cx.clone()).await;
+        return said(match kept {
+            PictureKept::Failed(why) => Err(why),
+            kept => Ok(json!({ "kept": kept == PictureKept::Kept })),
+        });
     }
     if let Some(rest) = line.trim().strip_prefix("drop ") {
         return said(dropped(rest, window, cx));
