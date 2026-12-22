@@ -273,7 +273,8 @@ impl RenderOnce for LinkButton {
                     .into_iter()
                     .fold(link, |link, child| link.element(child))
             })
-            .text(self.label)
+            // One with no words of its own holds only its children: no empty line.
+            .when(!self.label.is_empty(), |link| link.text(self.label.clone()))
             .map(|link| {
                 trailing
                     .into_iter()
