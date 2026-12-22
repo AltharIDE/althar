@@ -36,6 +36,7 @@ import {
   type Step,
   textOf,
   type Tree,
+  past,
   visibleOf,
 } from './nativeTree'
 
@@ -247,12 +248,6 @@ export const launchNative = async (home: string, env: Record<string, string>, op
     if (found.length > 1) return `${found.length} parts`
     const [only] = found
     return only === undefined ? 'absent' : visibleOf(only) ? 'visible' : 'hidden'
-  }
-
-  /** Whether a part is laid out past the window's top or bottom, to be scrolled to. */
-  const past = (now: Tree, found: Found) => {
-    const box = boundsOf(found)
-    return (box.y >= now.height || box.y + box.height <= 0) && box.width > 0 && box.height > 0
   }
 
   /** What a part is seen through: the list that scrolls it, or the window, where it is past the window's own edge. */
