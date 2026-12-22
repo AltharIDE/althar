@@ -67,7 +67,7 @@ fn row_of(canvas: &CanvasSummary, now: Timestamp) -> ArtifactRow {
         at: latest.at.clone().into(),
         open_comments: canvas.open_comments.get(),
         fresh: is_new(canvas),
-        picture: picture_of(latest),
+        picture: picture_of(latest).map(Into::into),
         saved: canvas.saved.as_ref().map(|saved| ArtifactSaved {
             repository: saved.repository.clone().into(),
             path: saved.path.clone().into(),

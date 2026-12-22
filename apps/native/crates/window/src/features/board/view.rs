@@ -1386,7 +1386,7 @@ fn artifact(
         tile.asks,
         tile.word,
     )
-    .picture(canvas.and_then(|canvas| picture_of(&canvas.latest)))
+    .picture(canvas.and_then(|canvas| picture_of(&canvas.latest).map(Into::into)))
     .on_open(open);
     match (tile.question, call) {
         (Some(ArtifactQuestion::Words(words)), _) => {

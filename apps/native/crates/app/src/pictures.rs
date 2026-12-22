@@ -191,7 +191,6 @@ pub fn serve(
 ) -> Pictures {
     let identity: Identity = Rc::new(identity);
     let _ = SENT.set(sent.clone());
-    crate::stills::serve(profile);
     let (wanted, asks) = async_channel::unbounded::<Wanted>();
     let pictures = Pictures {
         sent,
