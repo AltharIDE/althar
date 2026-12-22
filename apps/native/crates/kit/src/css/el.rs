@@ -42,9 +42,13 @@
 //!   `calc()` of both, and by fractions of a pixel, drawn there as Chromium draws a moved layer
 //!   ([`crate::motion::Moved`]).
 //!
+//! - **Stacking.** `z-index` puts what is placed (`position`), or is an item, over and under the rest of the stacking
+//!   context around it, for the eye and for the pointer; what is faded, moved, masked or `isolation: isolate` holds in
+//!   what stacks inside it. What is placed with no `z-index` is drawn where it is in the tree, under what follows it.
+//!
 //! What isn't drawn yet, or GPUI can't draw: a transition of a margin or of a size to or from `auto`,
 //! `@starting-style`, a box turned by other than quarters (its icons and letters are; the box is drawn at the nearest
-//! quarter), a `clip-path` other than a square `inset()`, `z-index` (elements paint in tree order), `pointer-events`, a border
+//! quarter), a `clip-path` other than a square `inset()`, `pointer-events`, a border
 //! of more than one colour, and `calc()` of a percentage and px in a size, a margin or a padding, which isn't read, so
 //! what was declared before it stands (an inset of what is placed absolutely takes it whole). A part that needs one is
 //! written in Rust beside its `El`.
@@ -92,6 +96,7 @@ use crate::{
     text::{
         Case,
         inline::{Atom, Inline, Span},
+        selection::{Pick, PickPiece, Stand},
     },
 };
 
@@ -530,6 +535,8 @@ pub struct Run {
     pub ellipsis: bool,
     /// The block's own `-webkit-line-clamp`, where it is a `-webkit-box`.
     pub clamp: Option<usize>,
+    /// `user-select`, which what is inside takes too.
+    pub selects: Option<bool>,
 }
 
 impl Run {
@@ -545,7 +552,7 @@ impl Run {
 
 /// A block's run of inline content, laid out in lines by the kit's inline formatting context
 /// ([`crate::text::inline`]): its words, the spans among them and its inline boxes.
-pub fn inline_run(pieces: Vec<Piece>, run: Run) -> AnyElement {
+fn inline_run(pieces: Vec<Piece>, run: Run, place: Option<(ElementId, Stand)>) -> AnyElement {
     // Words alone are GPUI's own text, which wraps in its block: nothing for a formatting context to place.
     if let [Piece::Text(text)] = pieces.as_slice()
         && run.wrap.is_none_or(|wrap| wrap == TextWrap::Auto)
@@ -558,6 +565,7 @@ pub fn inline_run(pieces: Vec<Piece>, run: Run) -> AnyElement {
         && run.word_break.is_none()
         && !run.ellipsis
         && run.clamp.is_none()
+        && place.is_none()
     {
         return collapsed(text).into_any_element();
     }
@@ -580,6 +588,34 @@ pub fn inline_run(pieces: Vec<Piece>, run: Run) -> AnyElement {
     inline = inline.ellipsis(run.ellipsis);
     if let Some(lines) = run.clamp {
         inline = inline.line_clamp(lines);
+    }
+    if let Some((key, of)) = place {
+        let mut asides = 0;
+        let pieces = (pieces.iter())
+            .map(|piece| match piece {
+                // What a pseudo-element says isn't in the document.
+                Piece::Text(_) | Piece::Break if asides > 0 => PickPiece::Aside,
+                // A line break is a line's end among the words.
+                Piece::Text(_) | Piece::Break => PickPiece::Words,
+                Piece::Open(span) if asides == 0 && span.standing.is_some() => {
+                    (span.standing.clone()).map_or(PickPiece::Aside, PickPiece::Open)
+                }
+                Piece::Open(_) => {
+                    asides += 1;
+                    PickPiece::Aside
+                }
+                Piece::Close if asides > 0 => {
+                    asides -= 1;
+                    PickPiece::Aside
+                }
+                Piece::Close => PickPiece::Close,
+                Piece::Atom(atom) => match &atom.standing {
+                    Some(standing) if asides == 0 => PickPiece::Box(standing.clone()),
+                    _ => PickPiece::Aside,
+                },
+            })
+            .collect();
+        inline = inline.picked(Pick { key, of, pieces });
     }
     for piece in pieces {
         inline = match piece {
@@ -1316,6 +1352,7 @@ impl Type {
                 // Neither inherits: they are the block's own, which [`Build::emit`] says.
                 ellipsis: false,
                 clamp: None,
+                selects: css.extra.selects.or(self.run.selects),
             },
         }
     }
@@ -2044,6 +2081,7 @@ impl Build {
                 case: None,
                 run: Run {
                     indent: 0.,
+                    selects: Some(false),
                     ..inherited.run
                 },
                 ..inherited
@@ -2148,6 +2186,54 @@ impl Build {
         }
     }
 
+    /// What the words of the part `at` are found by from one frame to the next, and the element they are of: nothing
+    /// where they can't be selected.
+    fn picks(&self, at: usize, run: Run) -> Option<(ElementId, Stand)> {
+        if run.selects == Some(false) || crate::text::selection::within().is_none() {
+            return None;
+        }
+        Some((self.parts[at].key()?, self.stands(at, true)?))
+    }
+
+    /// The part `at` as its words stand in it, where they can be selected.
+    fn stands(&self, at: usize, picks: bool) -> Option<Stand> {
+        picks.then(|| Stand {
+            tree: self.tree.clone(),
+            node: self.parts[at].node,
+        })
+    }
+
+    /// Records the part `at`, which isn't drawn, and what is in it, with the element around it: a query finds them by
+    /// their words still.
+    fn unshown(&mut self, at: usize) {
+        let part = &self.parts[at];
+        let node = self.tree.node(part.node);
+        let mut says = Vec::new();
+        self.says(&part.kids, &mut says);
+        let inside: Vec<usize> = (part.kids.iter())
+            .filter_map(|kid| match kid {
+                Kid::Part(kid) => Some(*kid),
+                _ => None,
+            })
+            .collect();
+        let span = crate::observe::DomSpan {
+            place: place_of(&self.tree, part.node),
+            says,
+            tag: node.tag.clone(),
+            classes: (node.classes.iter())
+                .map(|(_, class)| SharedString::from(*class))
+                .collect(),
+            attrs: node.attrs.clone(),
+            text: own_text(&part.kids),
+            parent: None,
+            hidden: true,
+        };
+        self.spans.push(span);
+        for kid in inside {
+            self.unshown(kid);
+        }
+    }
+
     /// The part `at`, a span, as pieces of its block's run.
     fn span(
         &mut self,
@@ -2176,6 +2262,7 @@ impl Build {
                 attrs: node.attrs.clone(),
                 text: own_text(&self.parts[at].kids),
                 parent,
+                hidden: false,
             };
             self.spans.push(span);
         }
@@ -2184,6 +2271,7 @@ impl Build {
             return;
         }
         let own = self.passed_to(at, inherited).under(&css);
+        let picks = crate::text::selection::within().is_some() && own.run.selects != Some(false);
         let mut css = own.underlining(css);
         let any = |all: usize| all > 0;
         let eases = any(css.extra.transitions.as_ref().map_or(0, Vec::len))
@@ -2280,6 +2368,7 @@ impl Build {
                 },
             ));
         }
+        span.standing = self.stands(at, picks);
         pieces.push(Piece::Open(Box::new(span)));
         let [before, after] = self.pseudos[at].clone();
         if let Some(css) = before {
@@ -2294,11 +2383,13 @@ impl Build {
                 // A box in the span's line: set among its words, in the line the words are in.
                 Kid::Part(kid) => {
                     let align = self.styles[kid].vertical_align;
+                    let stands = self.stands(kid, picks);
                     if let Some(element) = self.emit(kid, own, window, cx) {
                         let mut atom = Atom::new(element);
                         if let Some(align) = align {
                             atom = atom.vertical_align(align.of(own.font, own.line.px(own.font)));
                         }
+                        atom.standing = stands;
                         pieces.push(Piece::Atom(atom));
                     }
                 }
@@ -2394,6 +2485,9 @@ impl Build {
     ) -> Option<AnyElement> {
         let mut css = self.styles[at].clone();
         if css.display == Some(Display::None) {
+            if crate::observe::READS {
+                self.unshown(at);
+            }
             return None;
         }
         if css.counts_zeros() {
@@ -2508,13 +2602,23 @@ impl Build {
                 .filter(|_| clips && css.display == Some(Display::WebkitBox)),
             ..own.run
         };
+        // Where its words are in the document, where they can be selected: its runs numbered.
+        let picks = self.picks(at, own.run);
+        let runs = Cell::new(0);
+        let picked = || {
+            let (key, of) = picks.clone()?;
+            let run = runs.replace(runs.get() + 1);
+            let key = ElementId::from((key, SharedString::from(format!("run-{run}"))));
+            Some((key, of))
+        };
         let end_run = |run: &mut Vec<Piece>, held: &mut Vec<AnyElement>| {
             if !run.is_empty() {
-                held.push(inline_run(std::mem::take(run), block));
+                held.push(inline_run(std::mem::take(run), block, picked()));
             }
         };
         let place = |element: AnyElement,
                      inline: Option<&Css>,
+                     standing: Option<Stand>,
                      run: &mut Vec<Piece>,
                      held: &mut Vec<AnyElement>| {
             match inline {
@@ -2523,6 +2627,7 @@ impl Build {
                     if let Some(align) = css.vertical_align {
                         atom = atom.vertical_align(align.of(font, own.line.px(font)));
                     }
+                    atom.standing = standing;
                     run.push(Piece::Atom(atom));
                 }
                 _ => {
@@ -2573,7 +2678,7 @@ impl Build {
                 None => element,
             };
             let element = placed(element, &css, &look);
-            place(element, inline.then_some(&*css), run, held);
+            place(element, inline.then_some(&*css), None, run, held);
         };
         let [eased_before, eased_after] = eased;
         pseudo(before, eased_before, &mut run, &mut held);
@@ -2588,7 +2693,11 @@ impl Build {
                         // An anonymous item, whose spaces at its ends go as at a line's ends.
                         let trimmed = text.trim();
                         if !trimmed.is_empty() {
-                            held.push(SharedString::from(trimmed.to_owned()).into_any_element());
+                            let words = SharedString::from(trimmed.to_owned());
+                            held.push(match picked() {
+                                None => words.into_any_element(),
+                                place => inline_run(vec![Piece::Text(words)], own.run, place),
+                            });
                         }
                     } else {
                         run.push(Piece::Text(text));
@@ -2671,8 +2780,15 @@ impl Build {
                             Some(display) => display.inline(),
                             None => inline_tag(&self.tree.node(self.parts[kid].node).tag),
                         };
+                    let stands = self.stands(kid, picks.is_some());
                     if let Some(element) = self.emit(kid, own, window, cx) {
-                        place(element, inline.then_some(&*style), &mut run, &mut held);
+                        place(
+                            element,
+                            inline.then_some(&*style),
+                            stands,
+                            &mut run,
+                            &mut held,
+                        );
                     }
                 }
                 Kid::Any {
@@ -2698,6 +2814,10 @@ impl Build {
                     place(
                         scoped.into_any_element(),
                         inline.then_some(&nothing),
+                        (picks.is_some()).then(|| Stand {
+                            tree: self.tree.clone(),
+                            node: slot,
+                        }),
                         &mut run,
                         &mut held,
                     );
@@ -3075,7 +3195,28 @@ impl Build {
             }
             .into_any_element();
         }
-        Some(placed(element, &css, &look))
+        let element = placed(element, &css, &look);
+        let item = || {
+            (self.tree.node(self.parts[at].node).parent)
+                .is_some_and(|parent| self.tree.node(parent).items)
+        };
+        let level = (css.extra.z_index.flatten()).filter(|_| css.position.is_some() || item());
+        let holds_in = css.extra.isolated == Some(true)
+            || css.extra.transform.is_some()
+            || css
+                .extra
+                .fade
+                .as_ref()
+                .is_some_and(|fades| !fades.is_empty())
+            || look.drawn_apart();
+        Some(match level.or(holds_in.then_some(0)) {
+            Some(level) => Stacked {
+                child: element,
+                level,
+            }
+            .into_any_element(),
+            None => element,
+        })
     }
 }
 
@@ -3128,6 +3269,60 @@ fn part_name(tree: &Tree, node: u32) -> Option<&'static str> {
     Some(crate::observe::intern(
         own.attr("role").unwrap_or(&own.tag).to_string(),
     ))
+}
+
+/// `child`, a stacking context at `level` (`z-index`) among what is around it.
+struct Stacked {
+    child: AnyElement,
+    level: i32,
+}
+
+impl Element for Stacked {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        (self.child.request_layout(window, cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        window.with_stacking(self.level, |window| self.child.prepaint(window, cx));
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        window.with_stacking(self.level, |window| self.child.paint(window, cx));
+    }
 }
 
 /// `child` with its words filled by its background's colours, as `background-clip: text` fills them: colours that run
@@ -3884,6 +4079,174 @@ mod tests {
         // One line of 12.5px × 1.45, in 10px of padding.
         let height = f32::from(notice.bounds.size.height);
         assert!((height - (20. + 12.5 * 1.45)).abs() < 0.02, "{height}");
+    }
+
+    /// What a flex item gives up of the room missing is a share of its content's width, not of the width its
+    /// `max-width` holds it to; and what holds it is as wide as that `max-width` lets it be.
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn shrinks_from_an_unclamped_base_size() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            let item = |id: &'static str, role: Role, wide: &'static str| {
+                seen(id, role, "10px")
+                    .style("min-width", "0")
+                    .child(El::new().style("width", wide).style("height", "10px"))
+            };
+            let row = |id: &'static str, role: Role, long: Role, short: Role| {
+                seen(id, role, "10px")
+                    .style("display", "flex")
+                    .child(item("long", long, "300px").style("max-width", "200px"))
+                    .child(item("short", short, "100px"))
+            };
+            El::new()
+                .child(row("held", Role::List, Role::Note, Role::Image).style("width", "240px"))
+                .child(
+                    row("free", Role::Table, Role::Row, Role::Cell).style("width", "fit-content"),
+                )
+                .into_any_element()
+        });
+        let width =
+            |cx: &mut gpui_kit::VisualTestContext, role| f32::from(bounds_of(cx, role).size.width);
+        // 160 of 400 missing: 300 gives 120 of it, and 100 gives 40.
+        assert_eq!(width(cx, Role::Note), 180.);
+        assert_eq!(width(cx, Role::Image), 60.);
+        assert_eq!(width(cx, Role::Table), 300.);
+    }
+
+    /// Words the engine draws are selected as a browser's are: dragged over from one block to the next, a word pressed
+    /// twice, and what says `user-select: none` left out; with the elements they stand in.
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn selects_words_across_blocks() {
+        use crate::text::{Selection, selectable, selection::Said};
+        let mut app = app();
+        let selection = app.update(|cx| gpui_kit::AppContext::new(cx, |_| Selection::new()));
+        let held = selection.clone();
+        let cx = open(&mut app, move |_, _| {
+            let block = |tag: &'static str| El::new().tag(tag).style("line-height", "20px");
+            let page = El::new()
+                .id("page")
+                .style("position", "absolute")
+                .style("inset", "0")
+                .child(
+                    block("p")
+                        .text("Run ")
+                        .child(El::new().tag("code").text("npm test"))
+                        .text(" before."),
+                )
+                .child(block("div").style("user-select", "none").text("Copy"))
+                .child(block("p").attr("data-turn", "").text("Then push it."));
+            selectable(&held, page).into_any_element()
+        });
+        let at = |x: f32, y: f32| point(px(x), px(y));
+        let drag = |cx: &mut gpui_kit::VisualTestContext,
+                    from: gpui_kit::Point<Pixels>,
+                    to: gpui_kit::Point<Pixels>,
+                    clicks: usize| {
+            cx.simulate_event(gpui_kit::MouseDownEvent {
+                button: MouseButton::Left,
+                position: from,
+                modifiers: Modifiers::none(),
+                click_count: clicks,
+                first_mouse: false,
+            });
+            cx.simulate_mouse_move(to, Some(MouseButton::Left), Modifiers::none());
+            cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+            frame(cx);
+            cx.update(|_, cx| selection.read(cx).text())
+        };
+        // From the first line's start to past the last's end.
+        assert_eq!(
+            drag(cx, at(0., 8.), at(300., 50.), 1),
+            "Run npm test before.\nThen push it."
+        );
+        // Up as down.
+        assert_eq!(
+            drag(cx, at(300., 50.), at(0., 8.), 1),
+            "Run npm test before.\nThen push it."
+        );
+        assert_eq!(drag(cx, at(2., 50.), at(2., 50.), 2), "Then");
+        assert_eq!(drag(cx, at(2., 50.), at(2., 50.), 3), "Then push it.");
+        cx.update(|_, cx| {
+            fn walk(all: &[Said], under: &str, found: &mut Vec<String>) {
+                for said in all {
+                    match said {
+                        Said::Element { standing, children } => {
+                            walk(children, &format!("{under}/{}", standing.tag), found)
+                        }
+                        Said::Words { text, selected } => found.push(format!(
+                            "{under}: {text}{}",
+                            if selected.is_some() { " *" } else { "" }
+                        )),
+                    }
+                }
+            }
+            let mut found = Vec::new();
+            walk(&selection.read(cx).page(), "", &mut found);
+            assert_eq!(
+                found,
+                [
+                    "/div/div/p: Run ",
+                    "/div/div/p/code: npm test",
+                    "/div/div/p:  before.",
+                    "/div/div/p: Then push it. *",
+                ]
+            );
+        });
+        // A press alone puts it away.
+        assert_eq!(drag(cx, at(2., 8.), at(2., 8.), 1), "");
+    }
+
+    /// A `z-index` counts in the stacking context around it, not among siblings alone: a button in a row's cell is over
+    /// the cover that follows the cell, for the eye and for the pointer, and one held in by its cell isn't.
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn stacks_by_z_index() {
+        for (held_in, over) in [(false, true), (true, false)] {
+            let mut app = app();
+            let pressed = Rc::new(RefCell::new(Vec::new()));
+            let heard = pressed.clone();
+            let cx = open(&mut app, move |_, _| {
+                let part = |name: &'static str, level: &'static str, colour: &'static str| {
+                    let heard = heard.clone();
+                    El::new()
+                        .id(name)
+                        .on(div()
+                            .id(name)
+                            .occlude()
+                            .on_mouse_down(MouseButton::Left, move |_, _, _| {
+                                heard.borrow_mut().push(name)
+                            }))
+                        .style("position", "absolute")
+                        .style("inset", "0")
+                        .style("z-index", level)
+                        .style("background", colour)
+                };
+                let cell = El::new()
+                    .id("cell")
+                    .style("height", "40px")
+                    .style("isolation", if held_in { "isolate" } else { "auto" })
+                    .child(part("button", "3", "rgb(255 0 0)"));
+                El::new()
+                    .id("row")
+                    .style("position", "relative")
+                    .style("width", "100px")
+                    .style("height", "40px")
+                    .child(cell)
+                    .child(part("cover", "1", "rgb(0 0 255)"))
+                    .into_any_element()
+            });
+            cx.simulate_mouse_down(inside(10., 10.), MouseButton::Left, Modifiers::none());
+            let on_top = if over { "button" } else { "cover" };
+            assert_eq!(*pressed.borrow(), [on_top]);
+            let last = cx.update(|window, _| {
+                let solid = |quad: &gpui_kit::Quad| quad.background.as_solid();
+                window.painted_quads().iter().rev().find_map(solid)
+            });
+            let red = last.is_some_and(|colour| colour.to_rgb().r > 0.5);
+            assert_eq!(red, over, "{last:?}");
+        }
     }
 
     /// A button's `:active` is followed where its component doesn't say it, and its `transform` eased as its

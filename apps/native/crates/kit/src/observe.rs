@@ -267,6 +267,8 @@ pub struct DomSpan {
     pub place: Place,
     /// The span it is in, by its index among the element's spans; `None` for one directly in the element.
     pub parent: Option<usize>,
+    /// Whether it isn't a span but an element not drawn (`display: none`), whose words are on the page all the same.
+    pub hidden: bool,
 }
 
 /// An element the kit's CSS engine draws, recorded as the web's element it stands for ([`DomSaid`]): its box, what
@@ -688,13 +690,15 @@ mod recording {
     /// Says the line painted last whole, where it was drawn cut.
     pub(super) fn says_whole(whole: gpui_kit::SharedString, window: &mut Window) {
         take_lines(window);
-        let last = FRAMES.with(|frames| {
-            let frames = frames.borrow();
-            frames.get(&key(window))?.lines.last().cloned()
+        FRAMES.with(|frames| {
+            let mut frames = frames.borrow_mut();
+            let last = frames
+                .get_mut(&key(window))
+                .and_then(|frame| frame.lines.last_mut());
+            if let Some(line) = last.filter(|line| line.text != whole) {
+                line.whole = Some(whole);
+            }
         });
-        if let Some(line) = last.filter(|line| line.text != whole) {
-            set_whole(&line, whole.to_string());
-        }
     }
 
     thread_local! {
@@ -732,10 +736,10 @@ mod recording {
     thread_local! {
         /// Whether what is drawn is recorded: always, but in an app read only when asked ([`record`]).
         static RECORDS: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
-        /// The lines cut short with an ellipsis, and all they say ([`whole_of`]).
-        static CUT: RefCell<Vec<(PaintedText, String)>> = const { RefCell::new(Vec::new()) };
         /// The lines with a box set among their words, and those words run by run ([`runs_of`]).
         static AMONG: RefCell<Vec<(PaintedText, Vec<PaintedText>)>> = const { RefCell::new(Vec::new()) };
+        /// The lines with spans of their own among their words, and the words of each ([`spans_of`]).
+        static SPANS: RefCell<Vec<(PaintedText, Vec<PaintedText>)>> = const { RefCell::new(Vec::new()) };
     }
 
     /// Keeps the runs of words of a line with a box (a picker, a chip) set among them.
@@ -756,21 +760,29 @@ mod recording {
         })
     }
 
-    /// Keeps all the words of a line cut short with an ellipsis.
-    pub(crate) fn set_whole(line: &PaintedText, whole: String) {
+    /// Keeps the words of each span in a line: inline code, a link.
+    pub(crate) fn set_spans(line: &PaintedText, spans: Vec<PaintedText>) {
         if RECORDS.get() {
-            CUT.with(|cut| cut.borrow_mut().push((line.clone(), whole)));
+            SPANS.with(|kept| kept.borrow_mut().push((line.clone(), spans)));
         }
+    }
+
+    /// The words of each span in a line painted since [`begin_frame`], each where it stands, the outer before the
+    /// inner: none for a line of words alone.
+    pub fn spans_of(line: &PaintedText) -> Vec<PaintedText> {
+        SPANS.with(|spans| {
+            (spans.borrow().iter())
+                .find(|(whole, _)| whole.bounds == line.bounds && whole.text == line.text)
+                .map(|(_, spans)| spans.clone())
+                .unwrap_or_default()
+        })
     }
 
     /// All a line painted since [`begin_frame`] says, as the DOM's text has it, where it is drawn cut short: none for a
     /// line drawn whole.
     pub fn whole_of(line: &PaintedText) -> Option<String> {
-        CUT.with(|cut| {
-            (cut.borrow().iter())
-                .find(|(short, _)| short.bounds == line.bounds && short.text == line.text)
-                .map(|(_, whole)| whole.clone())
-        })
+        let whole = line.whole.as_ref()?;
+        Some(whole.split_whitespace().collect::<Vec<_>>().join(" "))
     }
 
     /// Records what is drawn from now on, or none of it: an app that is read now and then
@@ -785,7 +797,7 @@ mod recording {
         DOM_STACK.with(|stack| stack.borrow_mut().clear());
         ABOVE.with(|stack| stack.borrow_mut().clear());
         AMONG.with(|among| among.borrow_mut().clear());
-        CUT.with(|cut| cut.borrow_mut().clear());
+        SPANS.with(|spans| spans.borrow_mut().clear());
         let gone = FRAMES.with(|frames| frames.borrow_mut().remove(&key(window)));
         if let Some(mut gone) = gone {
             // What its node says of an element's state is its attribute on the web.
