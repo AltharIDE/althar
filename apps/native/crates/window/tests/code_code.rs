@@ -9,7 +9,7 @@ mod support;
 use std::rc::Rc;
 
 use althar_contract::{CodeFound, CodePlace, ErrorCode, ErrorCodeNotFound};
-use althar_window::shared::code::bench::{BENCH, BenchWidth};
+use althar_window::shared::code::bench::{BENCH, BenchWidth, PAGE_BENCH};
 use althar_window::shared::code::code_host::{CodeHost, CodeMode, CodeOpen, CodeReading, where_of};
 use althar_window::shared::code::file_picture::{FilePicture, Pictured};
 use althar_window::state::Saved;
@@ -435,4 +435,21 @@ fn says_the_branch_of_the_repository_its_path_is_in_and_when_it_was_said() {
     assert_eq!(there.branch, "trunk");
     assert_eq!(there.said.as_deref(), Some("2h ago"));
     assert_eq!(where_of(None, &found(retry()), now), None);
+}
+
+/// Nothing kept, a panel starts by the window it is first drawn in, and stays as the window is made wider.
+#[test]
+fn a_bench_starts_by_the_window_it_is_first_drawn_in() {
+    let opened = opened();
+    let bench = BenchWidth::new(Saved::in_memory(), PAGE_BENCH, 1_280.0, &opened.scope);
+    bench.resized(1_440.0);
+    assert_eq!(bench.width(None), 720.0);
+    bench.resized(1_800.0);
+    assert_eq!(bench.width(None), 720.0);
+
+    let kept = Saved::in_memory();
+    kept.set("althar.bench.page", "500".to_owned());
+    let bench = BenchWidth::new(kept, PAGE_BENCH, 1_280.0, &opened.scope);
+    bench.resized(1_440.0);
+    assert_eq!(bench.width(None), 500.0);
 }
