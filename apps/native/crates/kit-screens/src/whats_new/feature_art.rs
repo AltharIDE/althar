@@ -3,14 +3,14 @@
 //! and the tools work comes in from. Drawn only, never pressed.
 
 use althar_kit::{
-    css::{El, Module, el},
+    css::{El, el},
     foundations::{Brand, BrandMark, Icon, IconName},
 };
 use althar_words::words;
 use gpui_kit::ElementId;
 use serde::Deserialize;
 
-use super::{STYLES, sub};
+use super::{STYLES, pictured_button, sub};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -21,15 +21,6 @@ pub enum FeatureArt {
     Agents,
     Terminals,
     BringIn,
-}
-
-static BUTTON: Module = Module::new("primitives/Button/Button.module.css");
-
-/// A picture of one of the kit's buttons: its look, with nothing to press and nothing said of it.
-fn pictured_button(class: &'static str, label: &'static str) -> El {
-    el(&BUTTON, class)
-        .tag("button")
-        .child(El::new().tag("span").text(label))
 }
 
 fn span(class: &'static str) -> El {
