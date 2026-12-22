@@ -2534,7 +2534,10 @@ fn backdrop(terms: &[Term], reading: &Reading) -> Option<Option<BackdropFilter>>
             }
             Term::Function(name, inner) if name == "saturate" => {
                 let [saturation]: [Term; 1] = self::terms(inner).try_into().ok()?;
-                found.saturation = number_in(&saturation, reading)?;
+                found.saturation = match saturation {
+                    Term::Percent(percent) => percent / 100.,
+                    saturation => number_in(&saturation, reading)?,
+                };
             }
             _ => return None,
         }
