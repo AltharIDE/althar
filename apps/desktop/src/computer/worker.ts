@@ -1,12 +1,14 @@
+import { pipePort, type SpeechPort } from '../speech/pipe'
 import { ComputerProblem, nativeComputer } from './native'
 import type { NativeCall, NativeReply } from './protocol'
 
-const port = process.parentPort
-if (port === undefined) throw new Error('The desktop process must start the native computer helper.')
+/* Electron's main starts it with a port of its own; the native app, with pipes. */
+const port: SpeechPort =
+  (process.parentPort as typeof process.parentPort | undefined) ?? pipePort(process.stdin, process.stdout, () => process.exit(0))
 
 let computer: ReturnType<typeof nativeComputer> | undefined
-port.on('message', ({ data }: { data: { readonly id: string; readonly call: NativeCall } }) => {
-  const { id, call } = data
+port.on('message', ({ data }) => {
+  const { id, call } = data as { readonly id: string; readonly call: NativeCall }
   void Promise.resolve()
     .then(() => {
       computer ??= nativeComputer()
