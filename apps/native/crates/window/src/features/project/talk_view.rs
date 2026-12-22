@@ -34,11 +34,12 @@ use super::talk::TalkModel;
 use crate::features::automations::thread_view::{AutomationCards, CardsWith, automation};
 use crate::features::browser::host::{opens, reopens};
 use crate::features::browser::opener::{ConversationRuns, PageRun, run_cards_of};
+use crate::features::task::screen::open_artifacts;
 use crate::features::team::ChangesTeam;
 use crate::models::Earlier;
 use crate::navigation::{At, Place, place::ProjectSearch};
 use crate::shared::cards::run_of::RunOpen;
-use crate::shared::code::view::CodeBeside;
+use crate::shared::code::view::{CodeBeside, PickedEditor};
 use crate::shared::composer::attachments::{Receiver, takes_images};
 use crate::shared::composer::chips_view::comment_chips;
 use crate::shared::composer::composer_commands::{
@@ -52,6 +53,7 @@ use crate::shared::dictation::view::dictating;
 use crate::shared::dictation::{Destination, Voice, voice_of};
 use crate::shared::models::agents::can_pick;
 use crate::shared::models::view::model_choice;
+use crate::shared::thread::artifact_view::newest_in_blocks;
 use crate::shared::thread::blocks::Block;
 use crate::shared::thread::kit as thread_kit;
 use crate::shared::thread::view::{
@@ -196,7 +198,12 @@ impl TalkScreen {
             holds: Holds::new(workspace.clone()),
             parts: PartReads::new(workspace.clone(), &scope),
             automations: Rc::new(AutomationCards::new(workspace.clone(), project_id, &scope)),
-            code: CodeBeside::new(workspace, thread_id, &scope),
+            code: CodeBeside::new(
+                workspace,
+                thread_id,
+                Rc::new(PickedEditor::default()),
+                &scope,
+            ),
             live,
             goes,
             model,
@@ -417,6 +424,12 @@ impl TalkScreen {
             ThreadAct::OpenRun(url, run) => {
                 self.opens_address(&url, Some(run), cx);
             }
+            // A review's findings and comments on lines are a task's.
+            ThreadAct::OpenFindings { .. } | ThreadAct::OpenComment { .. } => {}
+            ThreadAct::OpenArtifact { project_id, .. } => {
+                let workspace = model.workspace().id.clone();
+                open_artifacts(&self.goes, &workspace, project_id, cx);
+            }
             // A task's own: none of these is in the coordinator's thread.
             ThreadAct::TrustBot(_)
             | ThreadAct::UndoFrom(_)
@@ -568,6 +581,7 @@ impl TalkScreen {
         let cards = self.cards(placed, cx);
         let made = Rc::new(Made {
             draws: Rc::new(Draws {
+                newest_artifacts: newest_in_blocks(&blocks),
                 thread_id: self.model.thread_id().to_owned(),
                 task_id: None,
                 project: head.project.name.clone(),
@@ -590,6 +604,8 @@ impl TalkScreen {
                 editor: false,
                 reads: self.parts.clone(),
                 previews: self.model.composing().previews.clone(),
+                pushing: false,
+                opens_comments: false,
                 here: None,
                 now,
                 versions: Rc::new(|_| String::new()),

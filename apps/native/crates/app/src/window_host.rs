@@ -19,7 +19,8 @@ use althar_shell::preferences::AppPreferences;
 use althar_shell::preferences::consent::do_not_track;
 use althar_shell::preferences::flags::HeldFlags;
 use althar_shell::preferences::language::languages_offered;
-use althar_shell::report::{Sent, Via};
+use althar_shell::report::bundle::Picture;
+use althar_shell::report::{Sent, Via, WIDEST_SENT};
 use althar_shell::runtime::{Runtime, ToRuntime};
 use althar_shell::services::{Services, packaged};
 use althar_shell::system::clipboard::token_in;
@@ -34,6 +35,7 @@ use althar_window::shared::items::files::{Attached, Why};
 use althar_window::shared::items::images::{PictureType, ReadImage, picture_url};
 use althar_window::shared::window::preferences::Preferences;
 use althar_words::words;
+use base64::Engine as _;
 use futures_lite::future::{BoxedLocal, FutureExt};
 use gpui_kit::{App, AsyncApp, PathPromptOptions, SharedString, Task};
 use serde_json::Value;
@@ -205,6 +207,38 @@ impl AppHost {
         }
         .boxed_local()
     }
+}
+
+/// How long what a report was asked from takes to close (the quick settings' panel), so its picture is without it.
+#[cfg(target_os = "macos")]
+const SETTLES: std::time::Duration = std::time::Duration::from_millis(300);
+
+/// The window's pixels as they go with a report: a PNG, no wider than one is sent.
+fn picture_of(image: image::RgbaImage) -> Option<Picture> {
+    let (width, height) = image.dimensions();
+    let image = if width > WIDEST_SENT {
+        let height = (u64::from(height) * u64::from(WIDEST_SENT) / u64::from(width)) as u32;
+        image::imageops::resize(
+            &image,
+            WIDEST_SENT,
+            height.max(1),
+            image::imageops::FilterType::Triangle,
+        )
+    } else {
+        image
+    };
+    let mut bytes = Vec::new();
+    let mut encoder = png::Encoder::new(&mut bytes, image.width(), image.height());
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    encoder
+        .write_header()
+        .and_then(|mut writer| writer.write_image_data(image.as_raw()))
+        .ok()?;
+    Some(Picture {
+        bytes,
+        kind: "image/png",
+    })
 }
 
 impl Host for AppHost {
@@ -478,6 +512,10 @@ impl Host for AppHost {
         })
     }
 
+    fn online(&self) -> bool {
+        self.services.is_online()
+    }
+
     fn hear_update(&self, told: Weak<dyn Fn()>) {
         self.update_heard.borrow_mut().push(told);
     }
@@ -548,13 +586,35 @@ impl Host for AppHost {
     }
 
     /// With no picture of the window: GPUI takes one only in a test build.
-    fn open_report(&self, context: Value) -> Option<OpenedReport> {
-        let opened = self.services.reports().open(REPORTS_FROM, &context, None);
-        Some(OpenedReport {
-            report_id: opened.report_id,
-            email: opened.email,
-            by_mail: opened.via == Via::Mail,
-        })
+    fn open_report(&self, context: Value) -> BoxedLocal<Option<OpenedReport>> {
+        let (services, mut cx) = (self.services.clone(), self.cx.clone());
+        async move {
+            // Where this system's renderer reads its frame back, which is a Mac's alone so far; without it there is no
+            // picture, and the dialog offers none.
+            #[cfg(target_os = "macos")]
+            cx.background_executor().timer(SETTLES).await;
+            let window = cx.update(|cx| cx.active_window().or(cx.windows().first().copied()));
+            let shot = window.and_then(|window| {
+                let taken = window.update(&mut cx, |_, window, _| window.render_to_image().ok());
+                taken.ok().flatten()
+            });
+            let opening = cx.background_executor().spawn(async move {
+                let picture = shot.and_then(picture_of);
+                let screenshot = picture.as_ref().map(|picture| {
+                    let bytes = base64::engine::general_purpose::STANDARD.encode(&picture.bytes);
+                    format!("data:{};base64,{bytes}", picture.kind)
+                });
+                let opened = services.reports().open(REPORTS_FROM, &context, picture);
+                OpenedReport {
+                    report_id: opened.report_id,
+                    email: opened.email,
+                    by_mail: opened.via == Via::Mail,
+                    screenshot,
+                }
+            });
+            Some(opening.await)
+        }
+        .boxed_local()
     }
 
     fn report_preview(&self, report_id: &str) -> BoxedLocal<Option<Value>> {

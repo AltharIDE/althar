@@ -131,6 +131,12 @@ impl Popover {
         }
     }
 
+    /// Its name, in place of the one it was made with.
+    pub fn label(mut self, label: impl Into<SharedString>) -> Popover {
+        self.props.label = label.into();
+        self
+    }
+
     /// A hover popover's own delays, where a consumer times its own (the work status's preview: 180 ms to open,
     /// 160 ms to shut), in place of [`HOVER_OPEN`] and [`HOVER_CLOSE`].
     pub fn hover_delays(mut self, open: Duration, close: Duration) -> Popover {
@@ -175,12 +181,6 @@ impl Popover {
 
     pub fn padded(mut self, padded: bool) -> Popover {
         self.props.padded = padded;
-        self
-    }
-
-    /// What the panel is called, for a screen reader.
-    pub fn label(mut self, label: impl Into<SharedString>) -> Popover {
-        self.props.label = label.into();
         self
     }
 
@@ -598,7 +598,11 @@ impl RenderOnce for PopoverClose {
 
 #[cfg(all(test, feature = "test-support"))]
 mod tests {
-    use std::{cell::RefCell, rc::Rc, time::Duration};
+    use std::{
+        cell::{Cell, RefCell},
+        rc::Rc,
+        time::Duration,
+    };
 
     use gpui_kit::{
         IntoElement, Modifiers, ParentElement, Pixels, Point, VisualTestContext, accesskit,
@@ -676,6 +680,33 @@ mod tests {
     /// Off everything: the window's far corner.
     fn leave(cx: &mut VisualTestContext) {
         point_at(gpui_kit::point(gpui_kit::px(700.), gpui_kit::px(500.)), cx);
+    }
+
+    /// Shutting, what is in it takes no press: the page under it does.
+    #[test]
+    fn what_it_holds_takes_no_press_as_it_shuts() {
+        let mut app = app();
+        let stopped: Rc<Cell<usize>> = Rc::default();
+        let heard = stopped.clone();
+        let cx = open(&mut app, move |_, _| {
+            let heard = heard.clone();
+            Popover::new("listening", Button::new("trigger", "Listening"), LABEL)
+                .child(
+                    Button::new("stop", "Stop listening")
+                        .on_click(move |_, _, _| heard.set(heard.get() + 1)),
+                )
+                .into_any_element()
+        });
+        let at = trigger(cx);
+        click(at, cx);
+        after(SETTLE, cx);
+        let stop = panel(cx).expect("its panel");
+        click(stop, cx);
+        assert_eq!(stopped.get(), 1);
+        cx.simulate_keystrokes("escape");
+        assert!(panel(cx).is_some(), "it is still going");
+        click(stop, cx);
+        assert_eq!(stopped.get(), 1);
     }
 
     /// It opens once the pointer rests on its button, and closes once it has gone.

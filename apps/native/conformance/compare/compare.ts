@@ -694,9 +694,10 @@ const compareCase = (key: string, webFolder: string, nativeFolder: string): Outc
     'motion',
     ...compareMotion(readJson<Motion>(join(webFolder, 'motion.json')), readJson<Motion>(join(nativeFolder, 'motion.json')), webNodes),
   )
-  // The web's play failing makes its case an error (above): here only native's can have.
+  // Where the web's own play stops at the same step, Chromium can't do what it asks either, and both are compared there.
   const played = native.play
-  if (played?.failed) say('play', `native's play stopped at step ${played.failed.step}: ${played.failed.why}`)
+  if (played?.failed && played.failed.step !== web.play?.failed?.step)
+    say('play', `native's play stopped at step ${played.failed.step}: ${played.failed.why}`)
   if (played?.diverged) say('play', `the pixels' window went another way than the tree's: ${played.diverged}`)
 
   const failures = rules

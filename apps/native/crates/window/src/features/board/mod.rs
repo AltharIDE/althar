@@ -2,12 +2,14 @@
 //! draw, and what the person does on them.
 
 pub mod arrived;
+pub mod artifacts;
 pub mod cards;
 pub mod folds;
 pub mod lanes;
 pub mod model;
 pub mod needs;
 pub mod running_order;
+pub mod runs_on;
 #[cfg(feature = "views")]
 pub mod screen;
 pub mod started;

@@ -68,6 +68,17 @@ impl Diagrams {
     /// can't be, mermaid's own words where the source isn't a diagram. It blocks, so it is called off the window's
     /// thread.
     pub fn draw(&self, source: &str, colours: &Value) -> Result<Value, String> {
+        self.ask("draw", source, colours)
+    }
+
+    /// The same drawing whole, as it downloads: one SVG, its words in it.
+    pub fn whole(&self, source: &str, colours: &Value) -> Result<String, String> {
+        let drawn = self.ask("whole", source, colours)?;
+        let svg = drawn["svg"].as_str().ok_or("nothing was drawn")?;
+        Ok(svg.to_owned())
+    }
+
+    fn ask(&self, does: &str, source: &str, colours: &Value) -> Result<Value, String> {
         let by = Instant::now() + WITHIN;
         let mut held = locked(&self.inner.open);
         // One whose helper stopped meanwhile draws nothing more.
@@ -83,7 +94,7 @@ impl Diagrams {
         };
         let drawn = evaluate(
             &open.devtools,
-            &format!("altharDiagrams.draw({}, {colours})", json!(source)),
+            &format!("altharDiagrams.{does}({}, {colours})", json!(source)),
             by,
         );
         open.used = Instant::now();

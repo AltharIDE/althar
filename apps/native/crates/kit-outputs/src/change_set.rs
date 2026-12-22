@@ -93,6 +93,9 @@ pub struct ChangeSetProps {
     pub checks: Option<Vec<ChangeCheck>>,
     #[serde(default)]
     pub went: Option<ChecksWent>,
+    /// What it is called where it isn't "The change": the task's title.
+    #[serde(default)]
+    pub label: Option<SharedString>,
     #[serde(default)]
     pub needs: Option<Vec<MergeNeed>>,
     #[serde(default)]
@@ -1134,11 +1137,12 @@ impl RenderOnce for ChangeSet {
                         .on_open(self.on_open_file),
                 )
         });
+        let label = props.label.clone().unwrap_or_else(|| t.label.into());
         el(&SET, "change")
             .tag("article")
             // Its own id: a container is measured by it, for its queries.
             .id(id.clone())
-            .on(div().id(id.clone()).role(Role::Article).aria_label(t.label))
+            .on(div().id(id.clone()).role(Role::Article).aria_label(label))
             .observed()
             .refine(&self.style)
             .child(decide)

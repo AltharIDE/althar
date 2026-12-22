@@ -19,14 +19,16 @@ use gpui_kit::{
 use jiff::Timestamp;
 
 use super::model::ProjectModel;
+use super::room::ProjectRoom;
 use super::rooms::{HomeRoom, Pane, Room, home_of, shown_of, toggled};
 use super::runs::{have_of, runs_of};
 use super::talk_view::{Said, TalkScreen};
 use super::view::{On, ProjectIntent, ProjectShown, project};
 use crate::features::automations::view::AutomationsScreen;
+use crate::features::board::folds::BoardPlace;
 use crate::features::board::lanes::{lanes_of, yours_of};
 use crate::features::board::needs::{first_need_of, needs_of};
-use crate::features::board::screen::{BoardScreen, Talk, TeamWays};
+use crate::features::board::screen::{BoardScreen, OpensArtifact, Talk, TeamWays};
 use crate::features::foot::view::{FootAt, FootView};
 use crate::features::project_settings::page::{AskCoordinator, ProjectSettingsScreen};
 use crate::features::runs::model::with_ask;
@@ -34,8 +36,8 @@ use crate::features::runs::running_view::RunsView;
 use crate::features::team::view::{team_dialog, team_not_yet};
 use crate::features::team::{ChangesTeam, TeamOf, TeamStands, team_line};
 use crate::model::Scope;
-use crate::navigation::Place;
-use crate::navigation::place::ProjectSearch;
+use crate::navigation::tabs::Tabs;
+use crate::navigation::{Place, place::ProjectSearch};
 use crate::shared::code::bench::{BenchWidth, TALK_BENCH};
 use crate::shared::composer::open_coordinator::{Coordinators, Showing};
 use crate::shared::ticks::Ticks;
@@ -54,6 +56,8 @@ pub type MakesSettings =
 pub struct Rooms {
     pub settings: MakesSettings,
     pub automations: Entity<AutomationsScreen>,
+    /// The window's tabs, which keep the view each project was last on.
+    pub tabs: Tabs,
 }
 
 pub struct ProjectScreen {
@@ -89,6 +93,9 @@ pub struct ProjectScreen {
     /// The view on show, and the home's layout to come back to from another view.
     room: Room,
     home: HomeRoom,
+    tabs: Tabs,
+    /// The visit whose address it took what it asks of, of the times its place was shown.
+    visit: u32,
     swapped: bool,
     /// The conversation's width beside the board.
     width: BenchWidth,
@@ -99,7 +106,7 @@ pub struct ProjectScreen {
     ready: bool,
     _saying: Option<[Subscription; 2]>,
     _telling: Task<()>,
-    _observing: [Subscription; 4],
+    _observing: [Subscription; 5],
     _asked: Option<Subscription>,
 }
 
@@ -118,7 +125,13 @@ impl ProjectScreen {
         let model = ProjectModel::new(workspace.clone(), &project_id, &scope);
         let board = {
             let (live, goes, saved) = (live.clone(), goes.clone(), saved.clone());
-            cx.new(|cx| BoardScreen::new(project_id, live, goes, saved, cx))
+            let room = ProjectRoom::new(
+                workspace.clone(),
+                &project_id,
+                model.conversation().clone(),
+                &scope,
+            );
+            cx.new(|cx| BoardScreen::new(project_id, live, goes, saved, room, cx))
         };
         let foot = {
             cx.new(|cx| {
@@ -160,7 +173,20 @@ impl ProjectScreen {
                 }
             }),
             cx.observe(&rooms.automations, |_, _, cx| cx.notify()),
+            // Its room opens; which one of its artifacts shows is the room's to take, once there is one.
+            cx.subscribe(
+                &board,
+                |this: &mut ProjectScreen, _, _: &OpensArtifact, cx| {
+                    this.asked(ProjectIntent::Room(Room::Artifacts), cx)
+                },
+            ),
         ];
+        // The view it was last on, unless its address asks for one.
+        let room = rooms
+            .tabs
+            .kept()
+            .and_then(|kept| room_of(kept.rooms.get(model.project_id())?))
+            .unwrap_or(Room::Both);
         ProjectScreen {
             ticks: Ticks::new(&scope),
             scope: scope.clone(),
@@ -182,8 +208,10 @@ impl ProjectScreen {
             repositories,
             showing: None,
             goes,
-            room: Room::Both,
-            home: HomeRoom::Both,
+            room,
+            home: home_of(room).unwrap_or(HomeRoom::Both),
+            tabs: rooms.tabs,
+            visit: 0,
             swapped: saved.get(SWAPPED).as_deref() == Some("true"),
             width: BenchWidth::new(saved.clone(), TALK_BENCH, 1280., &scope),
             dismissed: None,
@@ -267,8 +295,14 @@ impl ProjectScreen {
         // Settings read what trackers the project is on from its board.
         let settles = self.room == Room::Settings;
         let shows = self.shown && (panes.board || settles);
-        self.board
-            .update(cx, |board, cx| board.set_shown(shows, cx));
+        let place = match panes.talk && panes.board {
+            true => BoardPlace::Beside,
+            false => BoardPlace::Alone,
+        };
+        self.board.update(cx, |board, cx| {
+            board.set_place(place, cx);
+            board.set_shown(shows, cx);
+        });
         if settles && self.settings.is_none() {
             let make = self.makes_settings.clone();
             let settings = make(self.model.project_id(), self.board.clone(), cx);
@@ -432,6 +466,27 @@ impl ProjectScreen {
         }
     }
 
+    /// What its address asks, taken anew at each visit: a room, of its settings a section, and of its automations the one
+    /// open.
+    pub fn visited(&mut self, search: &ProjectSearch, visit: u32, cx: &mut Context<ProjectScreen>) {
+        if std::mem::replace(&mut self.visit, visit) == visit {
+            return;
+        }
+        if let Some(room) = search.room.as_deref().and_then(room_of) {
+            self.asked(ProjectIntent::Room(room), cx);
+        }
+        if let (Some(section), Some(settings)) = (&search.section, &self.settings) {
+            settings.update(cx, |settings, cx| settings.open(section, cx));
+        }
+        if let Some(automation) = &search.automation {
+            self.automations
+                .update(cx, |all, cx| match automation.as_str() {
+                    "new" => all.open_new(None, cx),
+                    one => all.open(one, cx),
+                });
+        }
+    }
+
     /// The window came back to the front.
     pub fn came_forward(&self, cx: &App) {
         if let Some(settings) = &self.settings {
@@ -518,23 +573,6 @@ impl ProjectScreen {
         .into_any_element()
     }
 
-    /// Opens on what a link into the project asks for: a room, of its settings a section, of its automations one.
-    pub fn arrive(&mut self, search: &ProjectSearch, cx: &mut Context<ProjectScreen>) {
-        if let Some(room) = search.room.as_deref().and_then(Room::named) {
-            self.asked(ProjectIntent::Room(room), cx);
-        }
-        if let (Some(section), Some(settings)) = (&search.section, &self.settings) {
-            settings.update(cx, |settings, cx| settings.open(section, cx));
-        }
-        if let Some(one) = &search.automation {
-            self.automations
-                .update(cx, |automations, cx| match one.as_str() {
-                    "new" => automations.open_new(None, cx),
-                    one => automations.open(one, cx),
-                });
-        }
-    }
-
     fn asked(&mut self, intent: ProjectIntent, cx: &mut Context<ProjectScreen>) {
         match intent {
             ProjectIntent::Room(room) => {
@@ -562,9 +600,17 @@ impl ProjectScreen {
             }
             ProjectIntent::DismissError => self.dismissed = self.model.error(),
         }
+        self.tabs.view(self.model.project_id(), self.room.as_str());
         self.follow(cx);
         cx.notify();
     }
+}
+
+/// The view an address or the tabs name, if they name one.
+fn room_of(name: impl AsRef<str>) -> Option<Room> {
+    Room::ALL
+        .into_iter()
+        .find(|room| room.as_str() == name.as_ref())
 }
 
 impl Render for ProjectScreen {
