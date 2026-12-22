@@ -53,6 +53,7 @@ test('shows what the lead hands back: output, a screenshot, a document, a file a
     await expect(open.getByRole('img')).toBeVisible()
     // The document it wrote, read from the worktree, and the file it pointed at.
     const notes = page.getByRole('article', { name: 'notes.md' })
+    await notes.getByText('Refunds share the partner budget.').scrollIntoViewIfNeeded()
     await expect(notes.getByText('Refunds share the partner budget.')).toBeVisible()
     await expect(page.getByRole('article', { name: 'report.csv' })).toBeVisible()
     await page.screenshot({ path: 'test-results/handed-back.png' })
@@ -76,14 +77,20 @@ test('shows what the lead hands back: output, a screenshot, a document, a file a
     await panel.getByRole('button', { name: /Close the panel/ }).click()
     await expect(panel).toHaveCount(0)
 
-    // Each command's output, in its tool call: what passed, and what failed with its exit.
+    // Each command's output, in its tool call: what passed, and what failed with its exit. A command drawn while it printed
+    // opened by itself, and is open still: a press would shut it.
+    const opened = async (command: RegExp) => {
+      const row = page.getByRole('button', { name: command })
+      await expect(row).toHaveAttribute('aria-expanded', /^(true|false)$/)
+      if ((await row.getAttribute('aria-expanded')) !== 'true') await row.click()
+    }
     await page
       .getByRole('button', { name: /[Ww]orked (for )?\d/ })
       .last()
       .click()
-    await page.getByRole('button', { name: /Ran npm test/ }).click()
+    await opened(/Ran npm test/)
     await expect(page.getByText(/52 passed/)).toBeVisible()
-    await page.getByRole('button', { name: /Ran npm run lint/ }).click()
+    await opened(/Ran npm run lint/)
     await expect(page.getByText(/Unexpected any/)).toBeVisible()
     await expect(page.getByText('exit 1')).toBeVisible()
     await page.screenshot({ path: 'test-results/handed-output.png' })
