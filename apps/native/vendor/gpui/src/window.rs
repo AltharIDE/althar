@@ -4583,6 +4583,14 @@ impl Window {
         debug_assert!(self.rendered_entity_stack.is_empty());
         self.invalidator.set_dirty(false);
         self.requested_autoscroll = None;
+        // The person can have the system show its scrollbars otherwise at any time.
+        if let Some((scrollbars, look)) = cx.scrollbars {
+            let now = crate::ScrollbarLook::of(&scrollbars, cx);
+            if now != look {
+                cx.scrollbars = Some((scrollbars, now));
+                self.refresh();
+            }
+        }
 
         // Restore the previously-used input handler.
         // Place it back into a None slot (left by a previous .take()) so that
@@ -7011,11 +7019,12 @@ impl Window {
     #[must_use]
     pub fn request_layout(
         &mut self,
-        style: Style,
+        mut style: Style,
         children: impl IntoIterator<Item = LayoutId>,
         cx: &mut App,
     ) -> LayoutId {
         self.invalidator.debug_assert_prepaint();
+        crate::elements::reserve_scrollbars(&mut style, cx);
 
         cx.layout_id_buffer.clear();
         cx.layout_id_buffer.extend(children);
@@ -7030,6 +7039,14 @@ impl Window {
             scale_factor,
             &cx.layout_id_buffer,
         )
+    }
+
+    /// The room a box's scrollbars took beside its content, once it is laid out.
+    pub(crate) fn scrollbar_room(&self, id: LayoutId) -> Size<Pixels> {
+        let scale_factor = self.scale_factor();
+        (self.layout_engine.as_ref()).map_or(Size::default(), |engine| {
+            engine.scrollbar_room(id, scale_factor)
+        })
     }
 
     /// Add a node to the layout tree for the current frame. Instead of taking a `Style` and children,

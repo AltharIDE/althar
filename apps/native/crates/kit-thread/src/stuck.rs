@@ -664,8 +664,11 @@ mod tests {
 mod window_tests {
     use gpui_kit::{IntoElement as _, ParentElement as _, Role, Styled as _, div, px};
 
-    use super::{Stuck, StuckAttempt};
-    use crate::flow_test::{Count, app, named, names, open, press, says};
+    use std::time::Duration;
+
+    use super::{Stuck, StuckAttempt, StuckResult};
+    use crate::flow_test::{Count, after, app, named, names, open, press, says};
+    use crate::thread::Thread;
 
     fn tried() -> Vec<StuckAttempt> {
         vec![StuckAttempt {
@@ -673,6 +676,44 @@ mod window_tests {
             what: "Ran it again".into(),
             result: "failed the same way".into(),
         }]
+    }
+
+    /// In a thread, the room over it is its own: neither its foot's nor its Undo's, which keep theirs.
+    #[test]
+    fn a_thread_spaces_the_card_and_not_what_is_in_it() {
+        let card = |answered: bool| {
+            let mut card = Stuck::new("stuck", "Verify", "The checkout tests keep failing.")
+                .tried(tried())
+                .on_again(|_, _| {})
+                .on_undo(|_, _, _| {});
+            if answered {
+                card = card.default_result(Some(StuckResult::Again));
+            }
+            card
+        };
+        for (answered, button) in [(false, "Try again"), (true, "Undo")] {
+            let top = |thread: bool| {
+                let mut app = app();
+                let cx = open(&mut app, move |_, _| {
+                    let drawn = if thread {
+                        Thread::new("thread", "Thread")
+                            .child(div().h(px(10.)))
+                            .child(card(answered))
+                            .into_any_element()
+                    } else {
+                        card(answered).into_any_element()
+                    };
+                    div().w(px(600.)).child(drawn).into_any_element()
+                });
+                after(Duration::from_millis(600), cx);
+                named(Role::Button, button, cx)
+                    .unwrap_or_else(|| panic!("{button}, among {:?}", names(Role::Button, cx)))
+                    .bounds
+                    .top()
+            };
+            // The part before it, and the thread's 30 px.
+            assert_eq!(top(true) - top(false), px(40.), "{button}");
+        }
     }
 
     #[test]
