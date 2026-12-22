@@ -386,6 +386,26 @@ pub fn beside_text(element: gpui_kit::AnyElement) -> gpui_kit::AnyElement {
     }
 }
 
+/// Set right after words drawn cut by GPUI itself: says them whole, as the web's page holds them, for a test that reads
+/// its text ([`whole_of`]). Nothing where they are drawn whole, and nothing at all unless the gallery is reading.
+pub fn whole_text(whole: impl Into<gpui_kit::SharedString>) -> Option<gpui_kit::AnyElement> {
+    #[cfg(feature = "test-support")]
+    {
+        use gpui_kit::{IntoElement as _, Styled as _};
+        let whole = whole.into();
+        let says = gpui_kit::canvas(
+            |_, _, _| {},
+            move |_, _, window, _| recording::says_whole(whole, window),
+        );
+        Some(says.absolute().size_0().into_any_element())
+    }
+    #[cfg(not(feature = "test-support"))]
+    {
+        let _ = whole;
+        None
+    }
+}
+
 /// What `.part()` makes of an element: itself, unless the gallery is reading.
 #[cfg(feature = "test-support")]
 pub type NamedPart<E> = recording::Observed<E>;
@@ -628,6 +648,18 @@ mod recording {
         lines: Vec<PaintedText>,
         /// Those of them that are no text of the page ([`super::beside_text`]).
         beside: Vec<Range<usize>>,
+    }
+
+    /// Says the line painted last whole, where it was drawn cut.
+    pub(super) fn says_whole(whole: gpui_kit::SharedString, window: &mut Window) {
+        take_lines(window);
+        let last = FRAMES.with(|frames| {
+            let frames = frames.borrow();
+            frames.get(&key(window))?.lines.last().cloned()
+        });
+        if let Some(line) = last.filter(|line| line.text != whole) {
+            set_whole(&line, whole.to_string());
+        }
     }
 
     thread_local! {

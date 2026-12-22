@@ -865,6 +865,7 @@ impl ToolsSection {
                 .and_then(|detail| detail.tools)
                 .and_then(|tools| u32::try_from(tools).ok()),
         )
+        .back(words().app.settings.tool_item.servers.back)
         .on_back(self.back())
         .on_roles(move |roles, _, _| {
             let roles: Vec<&str> = roles.iter().map(|role| role.name()).collect();
@@ -1215,7 +1216,10 @@ impl ToolsSection {
         SettingDrill::new(
             "what-it-changed",
             t.changed,
-            words().app.settings.tool_item.servers.back,
+            match self.kind {
+                Tool::Server => words().app.settings.tool_item.servers.back,
+                Tool::Skill => words().app.settings.tool_item.skills.back,
+            },
             SettingItems::new("changes").label(t.changed).items(rows),
         )
         .aside(standing.to_string())
@@ -1382,8 +1386,9 @@ impl ToolsSection {
             skill,
             agents.to_vec(),
             projects.to_vec(),
-            self.act(|me| me.open(None)),
+            self.back(),
         )
+        .back(words().app.settings.tool_item.skills.back)
         .on_roles(move |roles, _, _| {
             let roles: Vec<&str> = roles.iter().map(|role| role.name()).collect();
             rolling
