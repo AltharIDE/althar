@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use gpui_kit::{Bounds, Pixels, Point, point, px};
 
 use super::{
-    page::{Block, Page},
+    page::{Block, Line, Page},
     script::{By, Nearest, RoleStates, Scope, Target, Text, Walk},
 };
 
@@ -603,6 +603,15 @@ fn query(page: &Page, refs: &Refs, target: &Target) -> Result<Vec<Element>, Why>
                     found.extend(held.map(|node| Element::Node(node.id)));
                 }
             }
+            // An `aria-label` inside a button, whose parts are no nodes of the tree, is the element's all the same.
+            if found.is_empty() {
+                let named = (0..page.dom.len()).filter(|&at| {
+                    dom_here(at)
+                        && (page.dom[at].attrs.iter())
+                            .any(|(name, said)| name.as_ref() == "aria-label" && text.matches(said))
+                });
+                found.extend(named.map(|at| element_at(page, at)));
+            }
             found
         }
         By::Placeholder(text) => matching(text, &|node| node.placeholder.clone()),
@@ -965,6 +974,24 @@ fn inside(outer: Bounds<Pixels>, inner: Bounds<Pixels>) -> bool {
         && inner.bottom() <= outer.bottom()
 }
 
+/// How far the words an element cuts short with "…" would run on whole. The frame painted only what shows, so it is by
+/// their letters: as wide each as those that show. `None` where it cuts none of its own on a line of their own: words
+/// clamped to a few lines wrap, and run no wider.
+pub fn cut_short(page: &Page, element: &Element) -> Option<Pixels> {
+    let own = &page.dom[dom_of(page, element)?];
+    let whole = super::script::collapse(&own.text).chars().count();
+    let block = (page.blocks.iter()).find(|block| {
+        block.cut
+            && block.lines.len() == 1
+            && block.lines.start >= own.lines.start
+            && block.lines.end <= own.lines.end
+    })?;
+    let shown = block.text.chars().count();
+    (whole > shown).then(|| {
+        block.bounds.left() + block.bounds.size.width * (whole as f32 / shown.max(1) as f32)
+    })
+}
+
 /// The box round everything an element holds, drawn or laid out out of sight: the nodes and the CSS engine's
 /// elements in it, and the lines painted in it. `None` where it holds nothing.
 pub fn extent(page: &Page, element: &Element) -> Option<Bounds<Pixels>> {
@@ -989,8 +1016,14 @@ pub fn extent(page: &Page, element: &Element) -> Option<Bounds<Pixels>> {
                     .filter(|&inner| inner != index && page.dom_holds(index, inner))
                     .map(|inner| page.dom[inner].bounds),
             );
+            // What something in it clips (words kept for a screen reader, in a box of a pixel) runs no further than that.
+            let clipped =
+                |line: &Line| match inside(outer.bounds, line.mask) && line.mask != outer.bounds {
+                    true => line.bounds.intersect(&line.mask),
+                    false => line.bounds,
+                };
             let lines = page.lines.get(outer.lines.clone()).unwrap_or_default();
-            boxes.extend(lines.iter().map(|line| line.bounds));
+            boxes.extend(lines.iter().map(clipped));
         }
         _ => return None,
     }

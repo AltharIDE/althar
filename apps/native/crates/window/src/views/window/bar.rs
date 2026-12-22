@@ -14,7 +14,7 @@ use althar_kit_chrome::title_bar::TitleBar;
 use althar_words::words;
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
-    App, Context, Div, IntoElement, Keystroke, ParentElement as _, Styled as _, Window, div,
+    App, Context, Div, Empty, IntoElement, Keystroke, ParentElement as _, Styled as _, Window, div,
 };
 
 use super::WindowView;
@@ -97,6 +97,13 @@ impl WindowView {
                 self.go(Place::on(on.clone(), At::New), cx);
                 if let Some(new) = (self.new_projects.get(&on)).filter(|_| !folders.is_empty()) {
                     new.read(cx).drop_in(&folders);
+                }
+            }
+            Bar::NewFrom(from) => {
+                self.on_bar(Bar::NewProject(Vec::new()), cx);
+                let on = &self.navigator.asked().workspace;
+                if let Some(new) = self.new_projects.get(on) {
+                    new.read(cx).begin_from(&from);
                 }
             }
             Bar::CloseNew => self.close_new(cx),
@@ -321,7 +328,7 @@ impl WindowView {
         }
     }
 
-    pub(super) fn tabs(&self, window: &Window, cx: &App) -> impl IntoElement + use<> {
+    pub(super) fn tabs(&self, window: &mut Window, cx: &mut App) -> impl IntoElement + use<> {
         let asked = self.navigator.asked();
         let workspace = asked.workspace.clone();
         let projects = self.projects_of(&workspace, cx).unwrap_or_default();
@@ -442,10 +449,11 @@ impl WindowView {
             .on_select_althar(says(Going::Bar(Bar::Althar)))
             .on_close_althar(says(Going::Bar(Bar::CloseAlthar)))
             .when_some(
-                self.workspaces_placed(&workspace, cx),
+                self.workspaces_placed(&workspace, window, cx),
                 |bar, menu| match menu.leads {
                     true => bar.start(menu.drawn),
-                    false => bar.end(menu.drawn),
+                    // Its place before the tabs stays, empty, with the bar's gap after it, as Electron's bar has it.
+                    false => bar.start(Empty).end(menu.drawn),
                 },
             )
             .when_some(self.bar_end(), |bar, end| {
@@ -457,10 +465,10 @@ impl WindowView {
 
     /// The bar over the first screen, which is all page (`BareBar`), and over a workspace elsewhere as it opens: it drags the window, and has its buttons and the
     /// workspaces' menu.
-    pub(super) fn bar_over_start(&self, window: &Window, cx: &App) -> Div {
+    pub(super) fn bar_over_start(&self, window: &mut Window, cx: &mut App) -> Div {
         let (props, does) = self.chrome.bar_of(window);
         let bar = TitleBar::new("window-bar", props).window(does);
-        let bar = match self.workspaces_placed(&self.navigator.asked().workspace, cx) {
+        let bar = match self.workspaces_placed(&self.navigator.asked().workspace, window, cx) {
             Some(menu) if menu.leads => bar.child(menu.drawn),
             Some(menu) => bar.end(menu.drawn),
             None => bar,
@@ -474,7 +482,12 @@ impl WindowView {
     }
 
     /// The workspaces' menu for the workspace the bar is on, where the app gives one, and which end of the bar it is at.
-    fn workspaces_placed(&self, workspace: &str, cx: &App) -> Option<Placed> {
+    fn workspaces_placed(
+        &self,
+        workspace: &str,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<Placed> {
         let mut menu = self.workspaces_menu.as_ref()?(workspace, cx)?;
         let goes = self.goes.clone();
         // A phone pairs only where the workspace takes that from this window.
@@ -502,6 +515,8 @@ impl WindowView {
             menu,
             self.workspaces_open,
             Rc::new(move |open, _, cx| goes.tell(Going::Workspaces(open), cx)),
+            window,
+            cx,
         ))
     }
 }

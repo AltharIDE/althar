@@ -186,6 +186,8 @@ pub struct Beside {
     keep: Arc<OnceLock<Keep>>,
     /// The owners whose page is in a tab of its own.
     tabbed: Arc<Mutex<HashSet<String>>>,
+    /// How many times each owner's page was opened: what a page kept is thrown away only where none was opened since.
+    opens: Arc<Mutex<HashMap<String, u64>>>,
 }
 
 pub(crate) fn locked<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -207,6 +209,7 @@ impl Beside {
             windowless: Arc::default(),
             keep: Arc::default(),
             tabbed: Arc::default(),
+            opens: Arc::default(),
         }
     }
 
@@ -225,6 +228,19 @@ impl Beside {
                 }
             }
         });
+    }
+
+    /// Althar quits: what its pages keep only until then goes, once the helper has let go of the files. Blocking.
+    pub fn quit(&self) {
+        if !clears_at(self.keeps(), Moment::Quit) {
+            return;
+        }
+        self.web.stop_now();
+        for (folder, owner) in self.web.profiles() {
+            if owner_of_folder(&owner).is_some() {
+                let _ = std::fs::remove_dir_all(folder);
+            }
+        }
     }
 
     /// How long pages keep their cookies: until the task is done, where the person's choice isn't known yet.
@@ -388,8 +404,18 @@ impl Beside {
 
     /// Carries out a call the runtime sent for `owner`: the answer's value (`{ text, picture? }`) or why not.
     pub fn call(&self, owner: &Value, call: &Value) -> Result<Value, String> {
+        self.call_unless(owner, call, &AtomicBool::new(false))
+    }
+
+    /// Carries out a call, until `gave_up` says nobody waits for its answer: what hasn't begun then isn't done.
+    pub fn call_unless(
+        &self,
+        owner: &Value,
+        call: &Value,
+        gave_up: &AtomicBool,
+    ) -> Result<Value, String> {
         let (owner, call) = read_request(owner, call)?;
-        let answer = self.run(&owner, &call)?;
+        let answer = self.run(&owner, &call, gave_up)?;
         let mut value = json!({ "text": answer.text });
         if let Some(picture) = answer.picture {
             value["picture"] =
@@ -398,8 +424,8 @@ impl Beside {
         Ok(value)
     }
 
-    fn run(&self, owner: &Owner, call: &PageCall) -> Result<Answer, String> {
-        let done = self.driven(owner, call);
+    fn run(&self, owner: &Owner, call: &PageCall, gave_up: &AtomicBool) -> Result<Answer, String> {
+        let done = self.driven(owner, call, gave_up);
         self.sleep();
         done
     }
@@ -796,13 +822,16 @@ impl Beside {
             if clears_at(self.keeps(), Moment::Closed) {
                 // Kept only until it closes: what it kept goes first, which only a page of its can do.
                 let (beside, owner) = (self.clone(), owner.to_owned());
+                let opened = locked(&self.opens).get(&owner).copied();
                 std::thread::spawn(move || {
                     let _ = beside.forgets(held.page, &held.desk);
                     beside.web.close(held.page);
                     // And what an earlier launch's pages kept, unless it was opened again meanwhile.
                     let folder = beside.folder_of(&owner);
                     std::thread::sleep(Duration::from_secs(2));
-                    if let (Some(folder), None) = (folder, beside.page_of(&owner)) {
+                    // Held as it goes, so a page opened then opens on what is left of it: nothing.
+                    let opens = locked(&beside.opens);
+                    if let Some(folder) = folder.filter(|_| opens.get(&owner).copied() == opened) {
                         let _ = std::fs::remove_dir_all(folder);
                     }
                 });
@@ -862,6 +891,7 @@ impl Beside {
         owner: &Owner,
         url: &str,
     ) -> Result<(PageId, Arc<Mutex<Standing>>), String> {
+        *locked(&self.opens).entry(owner.id.clone()).or_default() += 1;
         let standing = Arc::new(Mutex::new(Standing {
             url: url.to_owned(),
             loading: url != BLANK,
@@ -871,9 +901,9 @@ impl Beside {
         let watchers: Arc<Mutex<Vec<Sender<PageEvent>>>> = Arc::default();
         let newest: Arc<Mutex<Option<PageEvent>>> = Arc::default();
         let logs = Arc::new(Mutex::new(logs_of(CAPACITY, 0)));
-        let desk = Arc::new(Desk::default());
+        let desk = Arc::new(Desk::of(self.folder_of(&owner.id)));
         let asked_to_stay = desk.clone();
-        shows_origin(&desk, url);
+        desk.shows(url);
         let (keep, kept) = (
             standing.clone(),
             (watchers.clone(), newest.clone(), logs.clone()),
@@ -910,7 +940,7 @@ impl Beside {
                             can_forward,
                             ..
                         }) => {
-                            shows_origin(&asked_to_stay, url);
+                            asked_to_stay.shows(url);
                             let mut standing = locked(&keep);
                             if !url.is_empty() {
                                 standing.url = url.clone();
@@ -1071,7 +1101,7 @@ impl Beside {
                         }
                         Some("Page.frameNavigated") => {
                             let frame = &event["params"]["frame"];
-                            shows_origin(&desk, frame["url"].as_str().unwrap_or(""));
+                            desk.shows(frame["url"].as_str().unwrap_or(""));
                             // A new document: the refs of a snapshot of the last name nothing in it.
                             if frame["parentId"].is_null() {
                                 desk.documents.fetch_add(1, Ordering::SeqCst);
@@ -1147,14 +1177,6 @@ pub(crate) fn arrived(standing: &Mutex<Standing>, before: u64) -> bool {
         }
     }
     false
-}
-
-/// Keeps the site of an address a page showed.
-fn shows_origin(desk: &Desk, address: &str) {
-    let origin = url::Url::parse(address).map(|url| url.origin());
-    if let Ok(origin @ url::Origin::Tuple(..)) = origin {
-        locked(&desk.origins).insert(origin.ascii_serialization());
-    }
 }
 
 fn page_in(event: &PageEvent) -> Option<PageId> {

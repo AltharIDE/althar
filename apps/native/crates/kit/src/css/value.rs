@@ -257,6 +257,8 @@ pub struct Css {
     pub line_height: Option<LineHeight>,
     pub letter_spacing: Option<Len>,
     pub tabular: Option<bool>,
+    /// `font-kerning: none`.
+    pub unkerned: Option<bool>,
     pub underline: Option<bool>,
     /// `text-decoration-line: line-through`.
     pub line_through: Option<bool>,
@@ -452,6 +454,7 @@ impl Css {
             "text-underline-offset" => self.underline_offset = None,
             "cursor" => self.extra.cursor = None,
             "font-variant-numeric" => self.tabular = None,
+            "font-kerning" => self.unkerned = None,
             "list-style" | "list-style-type" => (self.list_style, self.list_type) = (None, None),
             "visibility" => self.extra.visible = None,
             "writing-mode" => self.extra.vertical = None,
@@ -1234,6 +1237,7 @@ impl Css {
                 self.letter_spacing = Some(spacing);
             }
             "font-variant-numeric" => self.tabular = Some(ident() == Some("tabular-nums")),
+            "font-kerning" => self.unkerned = Some(ident() == Some("none")),
             "text-decoration" | "text-decoration-line" => {
                 // The shorthand says its line's colour and thickness too: `currentColor` and `auto` where it
                 // doesn't write them, and how the line is broken up. A `wavy` one is drawn solid.
@@ -1833,11 +1837,13 @@ impl Css {
         }
         // Letters set apart aren't joined; where a module takes the root's spacing off, they are again.
         let together = matches!(self.letter_spacing, Some(Len::Em(0.) | Len::Px(0.)));
-        if self.tabular == Some(true) || together {
-            div = div.font_features(crate::fonts::features(
-                !together,
-                self.tabular == Some(true),
-            ));
+        let unkerned = self.unkerned == Some(true);
+        if self.tabular == Some(true) || together || unkerned {
+            let mut features = crate::fonts::features(!together, self.tabular == Some(true));
+            if unkerned {
+                std::sync::Arc::make_mut(&mut features.0).push(("kern".to_owned(), 0));
+            }
+            div = div.font_features(features);
         }
         if let Some(underline) = self.underline {
             let offset = self.underline_offset.flatten().and_then(|len| len.px(em));
@@ -1887,6 +1893,23 @@ impl Css {
 pub fn px_of(value: &str, reading: &Reading) -> Option<f32> {
     match expand(terms(value), reading, 0)?.as_slice() {
         [one] => length(one, reading)?.px(13.),
+        _ => None,
+    }
+}
+
+/// A CSS colour (`#5b4bd6`, `rgba(…)`, `color-mix(in oklab, …, var(--n-1))`) as `theme` has its tokens, where it is
+/// one that asks nothing of an element.
+pub fn colour_in(value: &str, theme: &'static tokens::Theme) -> Option<tokens::Rgba> {
+    let reading = Reading {
+        theme,
+        var: &|_| None,
+        viewport: (0., 0.),
+    };
+    match expand(terms(value), &reading, 0)?.as_slice() {
+        [one] => {
+            let read = gpui_kit::Rgba::from(colour_of(one, &reading)?);
+            Some(tokens::Rgba::new(read.r, read.g, read.b, read.a))
+        }
         _ => None,
     }
 }
@@ -2265,6 +2288,15 @@ fn weight(term: &Term) -> Option<f32> {
     }
 }
 
+/// What Chromium reads `sans-serif` as where the person chose nothing else: Arial's measures, whoever cut them.
+const SANS_SERIF: &str = if cfg!(target_os = "macos") {
+    "Helvetica"
+} else if cfg!(target_os = "windows") {
+    "Arial"
+} else {
+    "Liberation Sans"
+};
+
 /// A font stack: a token's, or names written out.
 fn families(terms: &[Term]) -> Option<Rc<[SharedString]>> {
     if let [Term::Token(Token::Fonts(stack))] = terms {
@@ -2294,7 +2326,8 @@ fn families(terms: &[Term]) -> Option<Rc<[SharedString]>> {
                     name,
                     "{}",
                     match own.as_str() {
-                        "sans-serif" | "system-ui" | "-apple-system" => "Inter",
+                        "sans-serif" => SANS_SERIF,
+                        "system-ui" | "-apple-system" => "Inter",
                         "monospace" | "ui-monospace" => "DejaVu Sans Mono",
                         "serif" => "DejaVu Serif",
                         own => own,

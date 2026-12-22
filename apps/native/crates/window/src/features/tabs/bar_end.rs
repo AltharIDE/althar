@@ -122,6 +122,14 @@ impl BarEnd {
         }
     }
 
+    /// The workspace's connection moved: back, another computer's says the release it runs now.
+    pub fn connected_again(&mut self, cx: &mut Context<BarEnd>) {
+        if self.workspace.id != HERE {
+            self.look_behind(cx);
+            cx.notify();
+        }
+    }
+
     /// Whether the workspace, another computer's, is behind the newest release: its update is offered in the bar.
     fn look_behind(&mut self, cx: &mut Context<BarEnd>) {
         let Some(updating) = updating_of(&self.workspace, cx) else {

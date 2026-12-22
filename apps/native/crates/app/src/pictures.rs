@@ -98,10 +98,17 @@ impl HttpClient for Served {
         &self,
         request: Request<AsyncBody>,
     ) -> futures_lite::future::Boxed<anyhow::Result<Response<AsyncBody>>> {
-        let asked = Asked::of(&request.uri().to_string());
+        let address = request.uri().to_string();
+        let still = address
+            .strip_prefix("althar-picture://still/")
+            .map(str::to_owned);
+        let asked = Asked::of(&address);
         let (sent, store, wanted) = (self.sent.clone(), self.store.clone(), self.wanted.clone());
         let of = self.of.clone();
         async move {
+            if let Some(manifest) = still {
+                return answered(crate::stills::read(&manifest));
+            }
             let Some(asked) = asked else {
                 return answered(None);
             };
@@ -186,6 +193,7 @@ pub fn serve(
 ) -> Pictures {
     let identity: Identity = Rc::new(identity);
     let _ = SENT.set(sent.clone());
+    crate::stills::serve(profile);
     let (wanted, asks) = async_channel::unbounded::<Wanted>();
     let pictures = Pictures {
         sent,

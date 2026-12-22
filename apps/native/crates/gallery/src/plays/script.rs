@@ -153,6 +153,12 @@ pub enum Action {
     Pointer(Vec<Pointing>),
     /// The words an element holds selected, as dragging over them selects them.
     SelectWords(Target),
+    /// A picture's own size, one side of it, as the play tells its page.
+    Natural {
+        target: Target,
+        width: Option<f64>,
+        height: Option<f64>,
+    },
     Caret {
         target: Target,
         start: Caret,
@@ -752,6 +758,11 @@ fn action(value: &Value) -> Result<Action> {
                 .collect::<Result<_>>()?,
         ),
         "selectWords" => Action::SelectWords(target()?),
+        "natural" => Action::Natural {
+            target: target()?,
+            width: value.get("width").and_then(Value::as_f64),
+            height: value.get("height").and_then(Value::as_f64),
+        },
         "caret" => Action::Caret {
             target: target()?,
             start: caret("start")?,

@@ -16,7 +16,7 @@ use super::blocks::Block;
 use super::parts::Part;
 use super::rounds::RoundBlock;
 use super::view::{Draws, ThreadAct, canvas_kind, id_of};
-use crate::shared::items::images::picture_url;
+use crate::shared::items::images::{picture_url, still_url};
 use crate::shared::words::ago;
 
 /// Each artifact's newest item in the thread, by its chat's task: the others fold.
@@ -140,9 +140,11 @@ impl Draws {
             asks: phase == Some(TaskPhase::Waiting),
             when: latest.map(|latest| ago(&latest.at, self.now).into()),
             // A drawn page's picture is the app's to keep: until it says one, its kind's glyph stands for it.
-            picture: latest
-                .filter(|latest| latest.kind == WireKind::Picture)
-                .map(|latest| picture_url(&latest.entry_sha256, true).into()),
+            picture: latest.and_then(|latest| match latest.kind {
+                WireKind::Picture => Some(picture_url(&latest.entry_sha256, true).into()),
+                WireKind::Html | WireKind::Boards => still_url(&latest.manifest).map(Into::into),
+                _ => None,
+            }),
             note: latest
                 .and_then(|latest| latest.note.clone())
                 .map(Into::into),

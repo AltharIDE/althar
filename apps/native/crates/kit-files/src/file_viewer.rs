@@ -626,6 +626,7 @@ fn locked(
                         submit(word, window, cx);
                     }
                 })),
+                ..field::Line::default()
             },
             window,
             cx,
@@ -1173,9 +1174,48 @@ mod tests {
     }
 
     #[test]
+    fn shows_a_picture_the_host_read_as_one_by_its_address() {
+        use gpui_kit::{ParentElement as _, Styled as _};
+        let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="800"><rect width="1200" height="800"/></svg>"#;
+        let image = std::sync::Arc::new(gpui_kit::Image::from_bytes(
+            gpui_kit::ImageFormat::Svg,
+            svg.as_bytes().to_vec(),
+        ));
+        let mut app = app();
+        let cx = open(&mut app, move |window, cx| {
+            let shown = crate::media::ImageView {
+                id: "picture".into(),
+                image: image.clone(),
+                name: "a.svg".into(),
+            }
+            .view(window, cx);
+            let bar = crate::bar::bar(None, Some((shown.start, shown.end)));
+            room(
+                gpui_kit::div()
+                    .size_full()
+                    .flex()
+                    .flex_col()
+                    .children(bar)
+                    .child(shown.body)
+                    .into_any_element(),
+            )
+        });
+        cx.run_until_parked();
+        assert!(says(cx, "1200 × 800"));
+        assert!(find(cx, Role::Image, "a.svg").is_some());
+        assert!(press(cx, Role::Button, "Zoom in"));
+    }
+
+    #[test]
     fn gives_a_drawing_with_no_size_of_its_own_the_one_a_browser_does() {
         let sized = crate::media::Drawing::of("data:image/svg+xml,%3Csvg%20xmlns%3D%22x%22%2F%3E")
             .expect("a drawing");
         assert_eq!((sized.width, sized.height), (300., 150.));
+        // A line's width in it is no size of its own.
+        let lined = crate::media::Drawing::of(
+            "data:image/svg+xml,%3Csvg stroke-width=\"2\" height='40px'%3E%3Crect width=\"9\"/%3E%3C/svg%3E",
+        )
+        .expect("a drawing");
+        assert_eq!((lined.width, lined.height), (300., 40.));
     }
 }

@@ -39,6 +39,8 @@ const STILL: Allowed = { drawn: 1, shown: 1, cpu: 30 }
  * and Windows' runners have none, and there it draws every pixel itself, 15 frames a second.
  */
 const RUNNING: Allowed = { drawn: 1, shown: 32, moves: 5, cpu: process.platform === 'darwin' ? 250 : 1000 }
+/** A field's caret blinks, from three seconds after a word is typed until it comes to rest: twice a second, and nothing else. */
+const BLINKING: Allowed = { drawn: 3, shown: 3, moves: 1, cpu: process.platform === 'darwin' ? 100 : 250 }
 /** No one can see it. */
 const HIDDEN: Allowed = { drawn: 1, shown: 0.2, cpu: 30 }
 
@@ -62,7 +64,7 @@ const { values } = parseArgs({
   },
 })
 const out = resolve(values.out ?? join(native, 'conformance/out/budget'))
-const seconds = Number(values.for)
+const idle = Number(values.for)
 const [width = 0, height = 0] = values.window.split('x').map(Number)
 const program = process.platform === 'win32' ? 'althar-native.exe' : 'althar-native'
 const command =
@@ -96,6 +98,10 @@ const { NATIVE_RUNTIME, nativeDriver } = await import('./native')
 
 const rows: Row[] = []
 
+// The load meter reads a computer always as busy: what a runner does beside the app would move it, and is no part of what a
+// screen that stands still costs.
+process.env.ALTHAR_FAKE_LOAD = '0.3'
+
 /** Launches the app on `facts`' profile, a profile no one has set up yet where `first`, and counts on each screen `take` brings it to. */
 const on = async (facts: Facts, log: string, first: boolean, take: (on: NativeDriver) => Promise<void>) => {
   driver = nativeDriver(
@@ -113,10 +119,10 @@ const on = async (facts: Facts, log: string, first: boolean, take: (on: NativeDr
 }
 
 /** What the window does over the idle seconds, a second. */
-const count = async (app: NativeDriver, name: string, allowed: Allowed) => {
+const count = async (app: NativeDriver, name: string, allowed: Allowed, after = 11_000, seconds = idle) => {
   // What an entrance or a read left is over, and the caret of a field the screen opens on has come to rest (main.rs,
   // `CARET_RESTS`): until ten seconds after the person last wrote, it blinks, twice a second.
-  await Bun.sleep(11_000)
+  await Bun.sleep(after)
   const said = await app.ask(`idle ${seconds * 1000}`)
   const each = (field: string) => Number(said[field]) / seconds
   const row = { screen: name, drawn: each('drawn'), shown: each('shown'), cpu: each('cpuMs'), allowed }
@@ -168,6 +174,19 @@ const saves = async (app: NativeDriver, home: string) => {
   say(`${saved ? 'ok  ' : 'FAIL'} a picture saved on this computer, offered as ${offered.join(', ') || 'nothing'}`)
 }
 
+/** What a caret costs while it blinks: a letter typed to the coordinator, then taken back. */
+const types = async (app: NativeDriver) => {
+  const { elements } = (await app.ask('tree')) as {
+    elements: ReadonlyArray<{ label?: string | null; bounds: { x: number; y: number; width: number; height: number } }>
+  }
+  const field = elements.find((one) => one.label === 'Tell the coordinator something')
+  if (field === undefined) throw new Error('The project has no field to type in')
+  await app.ask(`click ${field.bounds.x + field.bounds.width / 2} ${field.bounds.y + field.bounds.height / 2}`)
+  await app.ask('key a')
+  await count(app, 'A project, a caret blinking in its field', BLINKING, 3000, 6)
+  await app.ask('key backspace')
+}
+
 /** Puts the window away, as a person minimises it: with no window manager on the run's own display, X takes it off itself. */
 const away = async (app: NativeDriver) => {
   if (process.platform !== 'linux') return void (await app.ask('minimise'))
@@ -198,6 +217,7 @@ try {
     ] as const) {
       await app.ask(open)
       await count(app, name, STILL)
+      if (name === 'A project') await types(app)
     }
     await picture(app)
     await saves(app, facts.home)
@@ -244,7 +264,7 @@ try {
   }
 } finally {
   await stop()
-  writeFileSync(join(out, 'frames.json'), `${JSON.stringify({ platform: process.platform, seconds, rows }, undefined, 2)}\n`)
+  writeFileSync(join(out, 'frames.json'), `${JSON.stringify({ platform: process.platform, seconds: idle, rows }, undefined, 2)}\n`)
 }
 const failed =
   !pictured ||

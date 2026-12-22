@@ -24,6 +24,7 @@ use crate::shared::account::cloud_account::Picture;
 use crate::shared::computers::worker_host::WorkersHost;
 use crate::shared::items::files::Attached;
 use crate::shared::items::images::{PictureType, ReadImage, picture_url};
+use crate::shared::window::accent::Rgb;
 use crate::shared::window::preferences::Preferences;
 
 /// A repository found where people keep code: known by the shell's id and where it is, never by its path.
@@ -354,6 +355,17 @@ pub trait Host {
         async { None }.boxed_local()
     }
 
+    /// Clears what every page beside a conversation kept (`host.pages.clearAll`), and whether it did; nothing where the
+    /// window has no pages.
+    fn clear_pages(&self) -> Option<BoxedLocal<bool>> {
+        None
+    }
+
+    /// The system's accent colour (`desktopChrome.accent`); none where it says none.
+    fn system_accent(&self) -> Option<Rgb> {
+        None
+    }
+
     /// The languages Althar's words can be in, by tag (`host.languages`).
     fn languages(&self) -> Vec<String> {
         Vec::new()
@@ -484,6 +496,13 @@ pub trait Host {
     /// Keeps the app's icon and shows it on the Dock; whether it was kept.
     fn set_app_icon(&self, _icon: &str) -> BoxedLocal<bool> {
         async { false }.boxed_local()
+    }
+
+    /// Opens a run on a worker (`althar-preview:`) in a window of its own, where this window has no page beside its
+    /// conversations; whether it does.
+    #[cfg(feature = "views")]
+    fn open_preview(&self, _address: &str, _cx: &mut gpui_kit::App) -> bool {
+        false
     }
 
     /// Copies a task's files from its worker to a folder here; none where the app can't.

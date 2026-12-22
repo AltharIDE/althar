@@ -18,7 +18,7 @@ use althar_contract::{
 };
 use althar_kit::css::{Module, el};
 use althar_kit::foundations::vocabulary::AutomationRunState as KitRun;
-use althar_kit::primitives::{Problem, SelectOption, Skeleton, SkeletonShape, Width};
+use althar_kit::primitives::{Problem, SelectOption};
 use althar_kit_coordinator::AutomationStage;
 use althar_kit_screens::automations::{
     AutomationLimit, AutomationPage, AutomationPageProps, AutomationRunMark, AutomationStarter,
@@ -28,7 +28,7 @@ use althar_kit_screens::automations::{
 use althar_words::words;
 use gpui_kit::{
     AnyElement, Context, Entity, InteractiveElement as _, IntoElement, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Task, Window, div,
+    Styled as _, Task, Window, div,
 };
 use jiff::ZonedDateTime;
 
@@ -47,6 +47,7 @@ use crate::features::project::talk_view::TalkScreen;
 use crate::model::{Scope, State};
 use crate::navigation::Place;
 use crate::shared::models::agents::can_pick;
+use crate::shared::window::pending_view::part_pending;
 use crate::shared::window::preferences::{PreferenceStore, PreferencesModel};
 use crate::shared::words::{Platform, device, platform};
 use crate::state::Saved;
@@ -55,7 +56,6 @@ use crate::views::live::{Live, scope};
 
 pub(super) static STYLES: Module =
     Module::new("renderer/features/automations/Automations.module.css");
-static PENDING: Module = Module::new("renderer/shared/window/Pending.module.css");
 
 /// What the tab says of when each runs next moves on with the clock, a minute at a time.
 const MINUTE: Duration = Duration::from_secs(60);
@@ -568,24 +568,9 @@ fn waiting(label: &'static str, error: Option<String>) -> AnyElement {
         Some(error) => el(&STYLES, "failure")
             .element(Problem::new("automations-failure", error))
             .into_any_element(),
-        None => {
-            let line = |part: &'static str| Skeleton::new(part);
-            el(&STYLES, "pending")
-                .child(
-                    el(&PENDING, "part")
-                        .tag("output")
-                        .on(div().id("automations-pending").aria_label(label))
-                        .observed()
-                        .element(line("automations-pending-1").width(Width::Share(0.36)))
-                        .element(line("automations-pending-2").shape(SkeletonShape::Block))
-                        .element(
-                            line("automations-pending-3")
-                                .shape(SkeletonShape::Block)
-                                .width(Width::Share(0.82)),
-                        ),
-                )
-                .into_any_element()
-        }
+        None => el(&STYLES, "pending")
+            .element(part_pending("automations-pending", label))
+            .into_any_element(),
     }
 }
 

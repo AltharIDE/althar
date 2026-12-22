@@ -408,7 +408,8 @@ impl<S: Head> Conversation<S> {
         let reads = self.inner.workspace.reads().clone();
         let read = self.inner.of.head.clone();
         async move {
-            let _ = reads.fetch(&read, Lane::Immediate).await;
+            // A read under way may have begun before what moved it.
+            let _ = reads.fetch_since(&read, Lane::Immediate).await;
         }
         .boxed_local()
     }

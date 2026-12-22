@@ -15,21 +15,31 @@ use althar_kit_thread::doc_panel::{DocPanel, DocPanelProps};
 use gpui_kit::{AnyElement, App, IntoElement, SharedString, Window};
 use jiff::Timestamp;
 
+use super::table_document::TableDocument;
 use super::view::PartReads;
 use crate::model::Scope;
 use crate::shared::code::view::CodeBeside;
 use crate::shared::files::address::FileAsked;
+use crate::shared::files::own_app::OwnApp;
 use crate::shared::files::shown::shows_file;
 use crate::shared::files::viewing::{Versions, file_viewer};
+use crate::shared::items::handed::is_table;
 use crate::shared::thread::save_pictures::saves;
 
 /// What each file of the thread's was last changed by, by its whole path.
 pub type VersionOf<'a> = &'a dyn Fn(&str) -> String;
 
+/// Opens what it was made for, elsewhere.
+pub type OpenIt = Rc<dyn Fn(&mut Window, &mut App)>;
+
+type EditorOf = Box<dyn Fn(&str) -> Option<OpenIt>>;
+
 /// What is open beside the thread, under the code open on top of it.
 #[derive(Clone)]
 enum Open {
     Document(DocRef),
+    /// A CSV or TSV, as a table.
+    Table(Rc<TableDocument>),
     File(ShownFile),
 }
 
@@ -46,10 +56,13 @@ struct Beside {
     thread_id: String,
     code: CodeBeside,
     reads: PartReads,
+    editor: RefCell<Option<EditorOf>>,
     pictures: RefCell<Option<Pictures>>,
     openings: Cell<usize>,
     open: RefCell<Option<Open>>,
     scope: Scope,
+    own_app: Option<Rc<OwnApp>>,
+    away: Cell<bool>,
 }
 
 /// A thread's host.
@@ -65,15 +78,28 @@ impl ThreadHost {
         scope: &Scope,
     ) -> ThreadHost {
         ThreadHost(Rc::new(Beside {
-            workspace,
+            editor: RefCell::default(),
             thread_id: thread_id.to_owned(),
             code,
             reads,
             pictures: RefCell::default(),
             openings: Cell::default(),
             open: RefCell::default(),
+            own_app: OwnApp::new(workspace.clone(), Some(thread_id), false, scope).map(Rc::new),
+            away: Cell::new(true),
+            workspace,
             scope: scope.clone(),
         }))
+    }
+
+    /// Whether the thread's files are elsewhere, as those of a task at work on a worker are, or it has none of its own.
+    pub fn set_away(&self, away: bool) {
+        self.0.away.set(away);
+    }
+
+    /// What opens the thread's files each in its own app: none where they aren't on this computer.
+    pub fn own_app(&self) -> Option<Rc<OwnApp>> {
+        self.0.own_app.clone().filter(|_| !self.0.away.get())
     }
 
     pub fn code(&self) -> &CodeBeside {
@@ -137,7 +163,7 @@ impl ThreadHost {
         if beside {
             let (documents, files) = (self.clone(), self.clone());
             shell.open_doc = Some(Rc::new(move |doc, _, _| {
-                documents.opens(Open::Document(doc))
+                documents.opens_document(doc);
             }));
             shell.open_file = Some(Rc::new(move |file, _, _| files.opens(Open::File(file))));
         }
@@ -183,8 +209,47 @@ impl ThreadHost {
         let open = self.0.open.borrow().clone()?;
         Some(match open {
             Open::Document(doc) => self.document(doc, version),
+            Open::Table(table) => self.table(&table, version),
             Open::File(file) => self.file(&file, version, window, cx),
         })
+    }
+
+    fn opens_document(&self, doc: DocRef) {
+        let source = doc.source.as_ref().or(doc.path.as_ref());
+        let open = match source.filter(|source| is_table(source)) {
+            None => Open::Document(doc),
+            Some(source) => Open::Table(Rc::new(TableDocument::new(
+                self.0.workspace.clone(),
+                self.0.code.clone(),
+                &self.0.thread_id,
+                &doc,
+                source.to_string(),
+                &self.0.scope,
+            ))),
+        };
+        self.opens(open);
+    }
+
+    /// What opens a document in the person's editor, by its path, where it opens in one.
+    pub fn set_editor(&self, editor: impl Fn(&str) -> Option<OpenIt> + 'static) {
+        *self.0.editor.borrow_mut() = Some(Box::new(editor));
+    }
+
+    fn in_editor(&self, path: &str) -> Option<OpenIt> {
+        (self.0.editor.borrow().as_ref()?)(path)
+    }
+
+    /// A table: its rows, or its source.
+    fn table(&self, table: &Rc<TableDocument>, version: VersionOf<'_>) -> AnyElement {
+        let closes = self.clone();
+        let panel = table.panel(&version(table.source()), move |_, _| {
+            closes.shut();
+        });
+        match self.in_editor(table.source()) {
+            Some(open) => panel.on_open(move |window, cx| open(window, cx)),
+            None => panel,
+        }
+        .into_any_element()
     }
 
     /// A document as it was when it opened, then as it is now.
@@ -203,9 +268,15 @@ impl ThreadHost {
             }
         }
         props.doc = doc;
-        DocPanel::new(id, props, move |_, _| {
+        let open = (props.doc.source.as_ref().or(props.doc.path.as_ref()))
+            .and_then(|source| self.in_editor(source));
+        let panel = DocPanel::new(id, props, move |_, _| {
             closes.shut();
-        })
+        });
+        match open {
+            Some(open) => panel.on_open(move |window, cx| open(window, cx)),
+            None => panel,
+        }
         .into_any_element()
     }
 
@@ -220,6 +291,9 @@ impl ThreadHost {
         let path = file.source.as_ref().unwrap_or(&file.path).to_string();
         let closes = self.clone();
         let id = SharedString::from(format!("file:{path}"));
+        // One sent with a message is Althar's own copy, with no app to open it in.
+        let own_app = (self.own_app()).filter(|app| !file.sent && app.opens(&path));
+        let opened = path.clone();
         let versions = Versions {
             file: Some(FileAsked {
                 thread_id: self.0.thread_id.clone(),
@@ -230,7 +304,7 @@ impl ThreadHost {
                 jpeg: false,
             }),
             before: None,
-            unopened: false,
+            unopened: own_app.as_ref().is_some_and(|app| app.unopened(&opened)),
         };
         let viewer = file_viewer(
             SharedString::from(format!("{id}:viewer")),
@@ -243,11 +317,14 @@ impl ThreadHost {
             path: file.path.to_string(),
             ..FilePanelProps::default()
         };
-        FilePanel::new(id, props, move |_, _| {
+        let mut panel = FilePanel::new(id, props, move |_, _| {
             closes.shut();
         })
-        .viewer(viewer)
-        .into_any_element()
+        .viewer(viewer);
+        if let Some(app) = own_app {
+            panel = panel.on_open(move |_, _| app.open(&opened));
+        }
+        panel.into_any_element()
     }
 }
 

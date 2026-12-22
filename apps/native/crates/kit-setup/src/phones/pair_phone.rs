@@ -25,8 +25,8 @@ use althar_kit::{
 use althar_tokens as tokens;
 use althar_words::words;
 use gpui_kit::{
-    App, ElementId, InteractiveElement as _, IntoElement, LoopPose, ParentElement as _, RenderOnce,
-    Role, SharedString, StatefulInteractiveElement as _, StyleRefinement, Styled, Window, div,
+    App, ElementId, InteractiveElement as _, IntoElement, LoopPose, RenderOnce, Role, SharedString,
+    StatefulInteractiveElement as _, StyleRefinement, Styled, Window, div,
     prelude::FluentBuilder as _,
 };
 use serde::Deserialize;
@@ -144,16 +144,6 @@ fn unbase64url(text: &str) -> Option<Vec<u8>> {
         }
     }
     Some(out)
-}
-
-/// The code, cut short at its row's end by the kit's own text, so all of it is there to be read as the web's is.
-fn cut_short(code: &SharedString) -> El {
-    El::new()
-        .style("display", "block")
-        .style("overflow", "hidden")
-        .style("text-overflow", "ellipsis")
-        .style("white-space", "nowrap")
-        .text(code.clone())
 }
 
 /// The workspace's id and key pin, from inside the code: what its print is drawn from, as the phone draws it.
@@ -408,8 +398,8 @@ impl RenderOnce for PairPhone {
                             el(&STYLES, "command")
                                 .tag("span")
                                 .child(
-                                    el(&STYLES, "commandLine")
-                                        .styling(Code::new().child(SharedString::from(CONFIGURE))),
+                                    Code::el(SharedString::from(CONFIGURE))
+                                        .class(&STYLES, "commandLine"),
                                 )
                                 .element(CopyButton::new(sub("copy"), CONFIGURE).ghost(true))
                                 .child(said_copied()),
@@ -572,10 +562,7 @@ impl RenderOnce for PairPhone {
                         side.child(el(&STYLES, "or").tag("span").text(said.paste))
                             .child(
                                 command
-                                    .child(
-                                        el(&STYLES, "commandLine")
-                                            .styling(Code::new().child(cut_short(&code))),
-                                    )
+                                    .child(Code::el(code.clone()).class(&STYLES, "commandLine"))
                                     .element(
                                         CopyButton::new(sub("copy"), code)
                                             .ghost(true)

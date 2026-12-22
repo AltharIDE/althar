@@ -11,7 +11,7 @@
 //!
 //! - From pages.ts: the comment overlay's marks and pins, what an action set going (`aftermath`), network logs
 //!   beyond failed loads, refusals and downloads, and the run a page on a tunnel shows. Runs on workers are reached
-//!   through [`tunnels`]; the window a run opens in for a workspace on another computer (`workerPreview.ts`) isn't here.
+//!   through [`tunnels`]; the window a run opens in for a workspace on another computer (`workerPreview.ts`) is the app's.
 //!   Here: the agents' calls, yielding to the
 //!   person, dialogs, the viewport's emulation (a device's size, drawn smaller to fit its place in the window),
 //!   console logs, sleep and wake, downloads refused and offered to the person's browser, permissions refused, each
@@ -95,6 +95,7 @@ pub mod guards;
 #[cfg(feature = "test-hooks")]
 pub mod held;
 pub mod install;
+mod lean;
 pub mod lifetime;
 pub mod mac_keys;
 pub mod picked;

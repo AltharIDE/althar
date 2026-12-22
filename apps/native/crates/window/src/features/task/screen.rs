@@ -1295,7 +1295,9 @@ impl TaskScreen {
         let undoing = busy
             || self.conversation().pending()
             || self.conversation().busy().contains(presses::UNDO);
+        self.opened.set_away(head.task.worker_id.is_some());
         let draws = Rc::new(Draws {
+            own_app: self.opened.own_app(),
             thread_id: self.thread_id.clone(),
             task_id: Some(head.task.id.clone()),
             project: head.project.name.clone(),
@@ -1324,6 +1326,7 @@ impl TaskScreen {
                 .busy()
                 .contains(super::model::doing::PUSH),
             opens_comments: !head.task.files.is_empty(),
+            found: None,
             here: None,
             now,
             newest_artifacts: newest_in_rounds(&blocks),
@@ -1653,6 +1656,11 @@ impl TaskScreen {
             self.computer = ComputerHere::new(&head.task.id, cx);
         }
         let screen = cx.entity().downgrade();
+        // Nothing under what was said but the room at its end.
+        let roomed = reviewing.is_none()
+            && waiting <= 1
+            && calls(&closing_head, permitting, &refused, &by, now, &on_call).is_empty()
+            && (self.computer.as_ref()).is_none_or(|here| here.drawn(&screen).is_none());
         let render = move |at: usize, window: &mut Window, cx: &mut App| -> Vec<Held> {
             if at == 0 {
                 let me = me.clone();
@@ -1701,6 +1709,7 @@ impl TaskScreen {
         self.opened.code().set_task(Some(&head.task.id));
         let list = VirtualBlocks::new(&self.blocks, render)
             .ending(ending)
+            .roomed(roomed)
             .label(words().app.task.view.thread);
         let face = TaskFace::new("task-face")
             .under(self.within)
@@ -1724,6 +1733,20 @@ impl TaskScreen {
             self.beside = None;
             hide(&head.task.id, cx);
         }
+        self.opened.set_editor({
+            let (me, worktree) = (cx.entity().downgrade(), head.task.worktree.clone());
+            let editor = self.editor(head).is_some();
+            move |path| {
+                let path = crate::shared::items::handed::editor_path(path, worktree.as_deref())
+                    .filter(|_| editor)?;
+                let me = me.clone();
+                Some(Rc::new(move |_: &mut Window, cx: &mut App| {
+                    if let Some(me) = me.upgrade() {
+                        me.read(cx).open_file(Some(path.clone()));
+                    }
+                }))
+            }
+        });
         let (beside, opened) = (self.beside.clone(), self.opened.clone());
         let page = beside.is_some() || opened.is_page();
         let versions = rounds_drawn.versions.clone();

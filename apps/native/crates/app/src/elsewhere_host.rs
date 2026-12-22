@@ -11,50 +11,56 @@ use althar_window::host::*;
 use althar_window::shared::account::cloud_account::Picture;
 use althar_window::shared::computers::worker_host::WorkersHost;
 use althar_window::shared::items::images::ReadImage;
+use althar_window::shared::window::accent::Rgb;
 use althar_window::shared::window::preferences::Preferences;
 use futures_lite::future::BoxedLocal;
 use gpui_kit::App;
 use gpui_kit::http_client::HttpClient;
 use serde_json::Value;
 
+use crate::previews::Previews;
 use crate::workers::OutOfReach;
 
 /// This computer's host, as a window on another workspace has it.
-pub struct ElsewhereHost(
-    pub Hosted,
+pub struct ElsewhereHost {
+    /// This computer's.
+    pub here: Hosted,
+    /// The workspace's id, as its window knows it.
+    pub id: String,
     /// Whether the workspace is reached over SSH, whose workers this computer's SSH may reach too.
-    pub bool,
+    pub over_ssh: bool,
     /// What reads that workspace's pictures.
-    pub Arc<dyn HttpClient>,
-);
+    pub pictures: Arc<dyn HttpClient>,
+    pub previews: Rc<Previews>,
+}
 
 impl Host for ElsewhereHost {
     fn draws(&self, cx: &mut App) {
-        cx.set_http_client(self.2.clone());
+        cx.set_http_client(self.pictures.clone());
     }
 
     fn platform(&self) -> Platform {
-        self.0.platform()
+        self.here.platform()
     }
 
     fn app_version(&self) -> Option<String> {
-        self.0.app_version()
+        self.here.app_version()
     }
 
     fn language(&self) -> Option<String> {
-        self.0.language()
+        self.here.language()
     }
 
     fn clone_place(&self) -> BoxedLocal<Option<ClonePlace>> {
-        self.0.clone_place()
+        self.here.clone_place()
     }
 
     fn pick_clone_place(&self) -> BoxedLocal<Option<ClonePlace>> {
-        self.0.pick_clone_place()
+        self.here.pick_clone_place()
     }
 
     fn open_folder_access(&self) {
-        self.0.open_folder_access()
+        self.here.open_folder_access()
     }
 
     fn read_image(
@@ -62,155 +68,167 @@ impl Host for ElsewhereHost {
         name: &str,
         from: AddedFrom,
     ) -> BoxedLocal<Result<ReadImage, ImageRefused>> {
-        self.0.read_image(name, from)
+        self.here.read_image(name, from)
     }
 
     fn pick_portrait(&self) -> BoxedLocal<Option<Picture>> {
-        self.0.pick_portrait()
+        self.here.pick_portrait()
     }
 
     fn read_portrait(&self, path: PathBuf) -> BoxedLocal<Option<Picture>> {
-        self.0.read_portrait(path)
+        self.here.read_portrait(path)
     }
 
     fn open_page(&self, url: &str) {
         // Its host's own addresses are never this computer's.
         if let Some(url) = remote_external_url(url) {
-            self.0.open_page(&url);
+            self.here.open_page(&url);
         }
     }
 
     fn preferences(&self) -> Preferences {
-        self.0.preferences()
+        self.here.preferences()
     }
 
     fn set_preference(&self, key: &str, value: Value) -> BoxedLocal<Option<Preferences>> {
-        self.0.set_preference(key, value)
+        self.here.set_preference(key, value)
+    }
+
+    fn clear_pages(&self) -> Option<BoxedLocal<bool>> {
+        self.here.clear_pages()
+    }
+
+    fn system_accent(&self) -> Option<Rgb> {
+        self.here.system_accent()
     }
 
     fn languages(&self) -> Vec<String> {
-        self.0.languages()
+        self.here.languages()
     }
 
     fn sounds(&self) -> Vec<String> {
-        self.0.sounds()
+        self.here.sounds()
     }
 
     fn play_sound(&self, sound: &str) {
-        self.0.play_sound(sound)
+        self.here.play_sound(sound)
     }
 
     fn awake_refused(&self) -> bool {
-        self.0.awake_refused()
+        self.here.awake_refused()
     }
 
     fn notifications(&self) -> Option<NotificationsShown> {
-        self.0.notifications()
+        self.here.notifications()
     }
 
     fn open_notification_settings(&self) {
-        self.0.open_notification_settings()
+        self.here.open_notification_settings()
     }
 
     fn test_notification(&self) -> bool {
-        self.0.test_notification()
+        self.here.test_notification()
     }
 
     fn storage_places(&self) -> Vec<(StoragePlace, String)> {
-        self.0.storage_places()
+        self.here.storage_places()
     }
 
     fn show_storage(&self, place: StoragePlace) -> Result<(), String> {
-        self.0.show_storage(place)
+        self.here.show_storage(place)
     }
 
     fn do_not_track(&self) -> bool {
-        self.0.do_not_track()
+        self.here.do_not_track()
     }
 
     fn update(&self) -> Option<UpdateGlance> {
-        self.0.update()
+        self.here.update()
     }
 
     fn online(&self) -> bool {
-        self.0.online()
+        self.here.online()
     }
 
     fn hear_update(&self, told: Weak<dyn Fn()>) {
-        self.0.hear_update(told)
+        self.here.hear_update(told)
     }
 
     fn accounts(&self) -> bool {
-        self.0.accounts()
+        self.here.accounts()
     }
 
     fn feature(&self, feature: Feature) -> bool {
-        self.0.feature(feature)
+        self.here.feature(feature)
     }
 
     fn changes_features(&self) -> bool {
-        self.0.changes_features()
+        self.here.changes_features()
     }
 
     fn set_feature(&self, feature: Feature, on: bool) -> BoxedLocal<bool> {
-        self.0.set_feature(feature, on)
+        self.here.set_feature(feature, on)
     }
 
     fn open_report(&self, context: Value) -> BoxedLocal<Option<OpenedReport>> {
-        self.0.open_report(context)
+        self.here.open_report(context)
     }
 
     fn report_preview(&self, report_id: &str) -> BoxedLocal<Option<Value>> {
-        self.0.report_preview(report_id)
+        self.here.report_preview(report_id)
     }
 
     fn send_report(&self, report_id: &str, choices: ReportChoices) -> BoxedLocal<SentReport> {
-        self.0.send_report(report_id, choices)
+        self.here.send_report(report_id, choices)
     }
 
     fn close_report(&self, report_id: &str) {
-        self.0.close_report(report_id)
+        self.here.close_report(report_id)
     }
 
     fn check_update(&self) -> BoxedLocal<()> {
-        self.0.check_update()
+        self.here.check_update()
     }
 
     fn restart_into_update(&self) -> BoxedLocal<()> {
-        self.0.restart_into_update()
+        self.here.restart_into_update()
     }
 
     fn edge(&self) -> Option<(EdgeRoom, EdgePlace)> {
-        self.0.edge()
+        self.here.edge()
     }
 
     fn set_edge(&self, place: EdgePlace) -> BoxedLocal<bool> {
-        self.0.set_edge(place)
+        self.here.set_edge(place)
     }
 
     fn app_icon(&self) -> Option<String> {
-        self.0.app_icon()
+        self.here.app_icon()
     }
 
     fn app_icons(&self) -> Vec<AppIconChoice> {
-        self.0.app_icons()
+        self.here.app_icons()
     }
 
     fn set_app_icon(&self, icon: &str) -> BoxedLocal<bool> {
-        self.0.set_app_icon(icon)
+        self.here.set_app_icon(icon)
+    }
+
+    fn open_preview(&self, address: &str, cx: &mut App) -> bool {
+        self.previews.open(&self.id, address, cx)
     }
 
     fn worker_copies(&self) -> Option<Rc<dyn WorkerCopies>> {
-        self.0.worker_copies()
+        self.here.worker_copies()
     }
 
     fn task_folders(&self) -> Option<Rc<dyn TaskFoldersHost>> {
-        self.0.task_folders()
+        self.here.task_folders()
     }
 
     fn workers(&self) -> Option<Rc<dyn WorkersHost>> {
-        let workers = self.0.workers()?;
-        Some(match self.1 {
+        let workers = self.here.workers()?;
+        Some(match self.over_ssh {
             true => workers,
             false => Rc::new(OutOfReach(workers)),
         })
