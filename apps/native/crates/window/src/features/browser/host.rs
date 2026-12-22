@@ -23,6 +23,16 @@ pub trait PageHost {
     fn again(&self, _: &str, _: &PageRun, _: &str, _: &mut App) -> bool {
         false
     }
+    /// The owner's page as its own tab draws it; none where the app has none.
+    fn tab(&self, _: &str, _: &mut App) -> Option<AnyView> {
+        None
+    }
+    /// What the owner's page is called: its title, or its address where it has none.
+    fn title(&self, _: &str) -> Option<String> {
+        None
+    }
+    /// Closes the owner's page.
+    fn close(&self, _: &str, _: &mut App) {}
     /// Opens a conversation's link in the person's browser: plain http to the web too, as a thread's link may.
     fn outside(&self, address: &str, cx: &mut App);
     /// Draws a version of a canvas, a page or boards; none where this computer can draw no page.

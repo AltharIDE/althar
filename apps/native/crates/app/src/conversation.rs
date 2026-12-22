@@ -2,9 +2,11 @@
 
 use althar_web_view::PagePane;
 use althar_window::features::browser::opener::ConversationRuns;
+use althar_window::features::browser::pages::Origin;
 use althar_window::features::project::room::RunRef;
 use althar_window::features::project::screen::ProjectScreen;
 use althar_window::shared::cards::run_of::RunOpen;
+use althar_window::shared::composer::drafts::draft_key;
 use althar_window::views::{TaskScreen, WindowView};
 use futures_lite::future::BoxedLocal;
 use gpui_kit::{AnyView, App, Entity, WeakEntity};
@@ -100,6 +102,26 @@ impl Conversation {
                 let talk = project.read(cx).talk().map(|talk| talk.read(cx).model());
                 if let Some(model) = talk {
                     model.conversation().go(model.say_for(words));
+                }
+            }
+        }
+    }
+
+    /// Where its page came from, for a tab of its own to go back to.
+    pub fn origin(&self, cx: &App) -> Origin {
+        match self {
+            Conversation::Task(thread) => {
+                let thread_id = thread.read(cx).thread_id().to_owned();
+                Origin::Task {
+                    draft: draft_key::task(&thread_id),
+                    thread_id,
+                }
+            }
+            Conversation::Project(project) => {
+                let project_id = project.read(cx).project_id().to_owned();
+                Origin::Project {
+                    draft: draft_key::coordinator(&project_id),
+                    project_id,
                 }
             }
         }

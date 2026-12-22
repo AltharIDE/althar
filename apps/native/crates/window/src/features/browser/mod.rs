@@ -6,3 +6,6 @@ pub mod again;
 #[cfg(feature = "views")]
 pub mod host;
 pub mod opener;
+pub mod pages;
+#[cfg(feature = "views")]
+pub mod tab_view;
