@@ -8,8 +8,10 @@
 use std::rc::Rc;
 
 use althar_kit::{
+    aria::{Aria, AriaExt as _, Live},
     css::{El, Module, el},
     foundations::{IconName, Logo},
+    observe::Observe as _,
     primitives::{Button, ButtonSize, ButtonVariant, Heading, HeadingLevel},
 };
 use althar_kit_chrome::title_bar::{TitleBar, TitleBarProps, TitleBarWindow};
@@ -63,9 +65,13 @@ fn screen(
     if let Some(named) = named {
         main = main.aria_label(named);
     }
-    el(styles, "screen")
-        .element(bar.into_any_element())
-        .child(el(styles, "body").tag("main").on(main).child(held))
+    el(styles, "screen").element(bar.into_any_element()).child(
+        el(styles, "body")
+            .tag("main")
+            .on(main)
+            .observed()
+            .child(held),
+    )
 }
 
 fn mark(styles: &'static Module) -> El {
@@ -84,7 +90,16 @@ fn line(styles: &'static Module, class: &'static str, said: impl Into<SharedStri
 
 /// What is so, said at once (`role="alert"`), named by nothing.
 fn said(styles: &'static Module, id: &ElementId, class: &'static str) -> El {
-    el(styles, class).on(div().id(sub(id, "said")).role(Role::Alert))
+    el(styles, class)
+        .on(div().id(sub(id, "said")).role(Role::Alert))
+        .finish(|said| {
+            said.aria(Aria {
+                live: Some(Live::Assertive),
+                ..Aria::default()
+            })
+            .observe()
+            .into_any_element()
+        })
 }
 
 /// The window couldn't open: why, and trying again.
@@ -323,6 +338,7 @@ fn part(id: &ElementId, name: &'static str, label: &'static str) -> El {
     el(&NOT_MOVED, "part")
         .tag("section")
         .on(div().id(sub(id, name)).role(Role::Region).aria_label(label))
+        .observed()
         .child(el(&NOT_MOVED, "label").tag("h2").styling(Heading::new(
             (sub(id, name), "label"),
             HeadingLevel::H2,

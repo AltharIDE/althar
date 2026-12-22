@@ -223,9 +223,7 @@ impl Elsewhere {
             transports,
             keys,
             // Through Althar's relay too only while the person's account is on (the Accounts flag), as Electron's main.
-            relayed: {
-                Rc::new(move || flags.now().accounts)
-            },
+            relayed: { Rc::new(move || flags.now().accounts) },
             runtime,
             store: Rc::new(|| Options {
                 kept: None,
