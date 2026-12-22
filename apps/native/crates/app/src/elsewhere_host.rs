@@ -226,6 +226,10 @@ impl Host for ElsewhereHost {
         self.here.set_app_icon(icon)
     }
 
+    fn shows_pages(&self) -> bool {
+        false
+    }
+
     fn open_preview(&self, address: &str, cx: &mut App) -> bool {
         self.previews.open(&self.id, address, cx)
     }

@@ -348,7 +348,7 @@ impl RenderOnce for RelayWire {
                 .child(
                     el(&WIRE, "glyph")
                         .tag("span")
-                        .element(Icon::new(icon).size(glyph)),
+                        .glyph(Icon::new(icon).size(glyph)),
                 )
                 .when(named, |card| {
                     card.child(
@@ -385,7 +385,7 @@ impl RenderOnce for RelayWire {
                                 WireStage::Connecting => node.element(
                                     Spinner::new(sub(&self.id, "linking")).size(SpinnerSize::Small),
                                 ),
-                                _ => node.element(
+                                _ => node.glyph(
                                     Icon::new(if broken {
                                         IconName::Problem
                                     } else {
@@ -553,7 +553,7 @@ impl RenderOnce for RelayCard {
                     words.child(
                         el(&STYLES, "missed")
                             .tag("span")
-                            .element(Icon::new(IconName::Phone).size(12.))
+                            .glyph(Icon::new(IconName::Phone).size(12.))
                             .text(t.said.missed(&missed.name, &missed.when)),
                     )
                 },
@@ -957,7 +957,7 @@ impl RenderOnce for RelayOffer {
                 El::new().child(
                     el(&STYLES, "done")
                         .tag("span")
-                        .element(Icon::new(IconName::Check).size(13.))
+                        .glyph(Icon::new(IconName::Check).size(13.))
                         .text(if worker {
                             t.said.worker_on(t.this)
                         } else {

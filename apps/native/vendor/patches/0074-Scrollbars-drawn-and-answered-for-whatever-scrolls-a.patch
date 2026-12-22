@@ -1,0 +1,2545 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 22 Dec 2026 19:09:20 +0000
+Subject: [PATCH 74/75] Scrollbars, drawn and answered for whatever scrolls, as
+ Chromium has them
+
+---
+ gpui-base/src/input/base/element.rs |   58 +-
+ gpui-base/src/input/base/state.rs   |    3 +
+ gpui/src/app.rs                     |   25 +
+ gpui/src/elements/div.rs            |   88 +-
+ gpui/src/elements/list.rs           |  233 ++++-
+ gpui/src/elements/mod.rs            |    5 +
+ gpui/src/elements/scrollbars.rs     | 1464 +++++++++++++++++++++++++++
+ gpui/src/style.rs                   |    9 +
+ gpui/src/taffy.rs                   |   24 +
+ gpui/src/window.rs                  |   19 +-
+ taffy/src/style/mod.rs              |    5 +
+ taffy/src/tree/taffy_tree.rs        |  154 ++-
+ 12 files changed, 2012 insertions(+), 75 deletions(-)
+ create mode 100644 gpui/src/elements/scrollbars.rs
+
+diff --git a/gpui-base/src/input/base/element.rs b/gpui-base/src/input/base/element.rs
+index f916d67..955fe94 100644
+--- a/gpui-base/src/input/base/element.rs
++++ b/gpui-base/src/input/base/element.rs
+@@ -519,7 +519,22 @@ impl<M: InputModeKind> Element for EditorScrollbar<M> {
+         }
+ 
+         let renderer = state.scrollbar_renderer.clone();
+-        let mut scrollbar = if let Some(renderer) = renderer {
++        let mut scrollbar = if renderer.is_none() && cx.shows_scrollbars() {
++            // The app's own, as everything else that scrolls has.
++            let layout = &snapshot.layout;
++            let down = px(snapshot.scroll_height_f64 as f32) - layout.scroll_viewport_size.height;
++            let across = match snapshot.soft_wrap {
++                true => px(0.),
++                false => layout.scroll_size.width - layout.scroll_viewport_size.width,
++            };
++            gpui::scrollbars_over(
++                layout.bounds,
++                snapshot.cursor_scroll_offset,
++                point(across.max(px(0.)), down.max(px(0.))),
++                move |offset| scroll_handle.set_offset(offset),
++            )
++            .into_any_element()
++        } else if let Some(renderer) = renderer {
+             let padding_y_f64 = f64::from(f32::from(
+                 snapshot.layout.bounds.size.height - snapshot.layout.scroll_viewport_size.height,
+             ));
+@@ -2099,6 +2114,31 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
+         (state.is_multi_line() && state.soft_wrap).then(|| text_width - state.end_margin())
+     }
+ 
++    /// Wraps the text in a column `text_width` wide, less the room of a scrollbar where more rows than `fits` come of
++    /// it, and gives that room. It starts from what the last frame had, so an unchanged text is wrapped once.
++    fn wrap_beside_scrollbar(
++        state: &mut InputBaseState<M>,
++        text_width: Pixels,
++        fits: f64,
++        measures: bool,
++        cx: &mut gpui::Context<InputBaseState<M>>,
++    ) -> Pixels {
++        let taken = cx.scrollbar_room();
++        for _ in 0..2 {
++            let room = if state.beside_scrollbar { taken } else { px(0.) };
++            let wrap_width = Self::wrap_width(state, text_width - room);
++            if measures || (state.last_layout.as_ref()).is_none_or(|l| l.wrap_width != wrap_width) {
++                state.display_map.on_layout_changed(wrap_width, cx);
++            }
++            let over = state.display_map.display_row_count() as f64 > fits + 0.01;
++            if taken == px(0.) || over == state.beside_scrollbar {
++                return room;
++            }
++            state.beside_scrollbar = over;
++        }
++        if state.beside_scrollbar { taken } else { px(0.) }
++    }
++
+     /// Layout shaped lines for whitespace indicators (space and tab).
+     ///
+     /// Returns `WhitespaceIndicators` with shaped lines for space and tab characters.
+@@ -4117,8 +4157,8 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
+                         // No gutter in auto grow; only a left scrollbar's
+                         // clearance comes off the width, as in prepaint.
+                         let (_, _, reserved) = Self::text_columns(state, px(0.), width, cx);
+-                        let wrap_width = Self::wrap_width(state, width - reserved);
+-                        state.display_map.on_layout_changed(wrap_width, cx);
++                        let fits = state.mode.max_rows() as f64;
++                        Self::wrap_beside_scrollbar(state, width - reserved, fits, true, cx);
+                         state.mode.update_auto_grow(&state.display_map);
+                     }
+                     state.mode.max_rows().min(state.mode.rows())
+@@ -4206,6 +4246,18 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
+         let gutter_side = state.gutter_side;
+         let (text_origin_x, gutter_origin_x, reserved_width) =
+             Self::text_columns(&state, line_number_width, bounds.size.width, cx);
++        // A scrollbar beside the text has its room off the text's width once the rows overflow.
++        let room = if cx.scrollbar_room() > px(0.) && state.is_multi_line() && state.soft_wrap {
++            let width = bounds.size.width - reserved_width;
++            let fits = f64::from(bounds.size.height / window.line_height());
++            self.state.update(cx, |state, cx| {
++                Self::wrap_beside_scrollbar(state, width, fits, false, cx)
++            })
++        } else {
++            px(0.)
++        };
++        let state = self.state.read(cx);
++        let reserved_width = reserved_width + room;
+         let text_width = bounds.size.width - reserved_width;
+ 
+         let mut bounds = bounds;
+diff --git a/gpui-base/src/input/base/state.rs b/gpui-base/src/input/base/state.rs
+index 0b33e80..597e535 100644
+--- a/gpui-base/src/input/base/state.rs
++++ b/gpui-base/src/input/base/state.rs
+@@ -584,6 +584,8 @@ pub struct InputBaseState<M: InputModeKind> {
+     /// Overview ruler marks in display rows, kept between frames.
+     pub(super) overview_ruler_rows: std::cell::RefCell<OverviewRulerRows>,
+     pub(super) scrollbar_placement: ScrollbarPlacement,
++    /// Whether its rows overflowed when last laid out, so its text stands beside a scrollbar.
++    pub(super) beside_scrollbar: bool,
+     pub(super) gutter_side: Side,
+     pub(super) gutter_order: [GutterColumn; 4],
+     /// The widest measured unwrapped line width and what it was measured for.
+@@ -1178,6 +1180,7 @@ impl<M: InputModeKind> InputBaseState<M> {
+             deferred_scroll_y_f64: None,
+             last_synced_handle_y: Cell::new(px(0.)),
+             scroll_height_f64: 0.0,
++            beside_scrollbar: false,
+             editor_scrollbar_snapshot: Cell::new(None),
+             overview_ruler_rows: Default::default(),
+             scrollbar_placement: ScrollbarPlacement::default(),
+diff --git a/gpui/src/app.rs b/gpui/src/app.rs
+index ad3576a..cda99c0 100644
+--- a/gpui/src/app.rs
++++ b/gpui/src/app.rs
+@@ -1039,6 +1039,8 @@ pub struct App {
+     pub(crate) pending_global_notifications: TypeIdHashSet,
+     pub(crate) restart_path: Option<PathBuf>,
+     pub(crate) restart_arguments: Vec<OsString>,
++    /// The scrollbars every window shows, and whose they are now.
++    pub(crate) scrollbars: Option<(crate::Scrollbars, crate::ScrollbarLook)>,
+     pub(crate) layout_id_buffer: Vec<LayoutId>, // We recycle this memory across layout requests.
+     pub(crate) propagate_event: bool,
+     pub(crate) prompt_builder: Option<PromptBuilder>,
+@@ -1166,6 +1168,7 @@ impl App {
+                 restart_path: None,
+                 restart_arguments: Vec::new(),
+                 window_closed_observers: SingleSubscriberSet::new(),
++                scrollbars: None,
+                 layout_id_buffer: Default::default(),
+                 propagate_event: true,
+                 prompt_builder: Some(PromptBuilder::Default),
+@@ -2335,6 +2338,28 @@ impl App {
+         self.platform.should_auto_hide_scrollbars()
+     }
+ 
++    /// Shows scrollbars in every box that scrolls, of every window; none are shown until an app asks.
++    pub fn set_scrollbars(&mut self, scrollbars: Option<crate::Scrollbars>) {
++        let scrollbars = scrollbars.map(|scrollbars| {
++            let look = crate::ScrollbarLook::of(&scrollbars, self);
++            (scrollbars, look)
++        });
++        if self.scrollbars != scrollbars {
++            self.scrollbars = scrollbars;
++            self.refresh_windows();
++        }
++    }
++
++    /// Whether the app has said which scrollbars its windows show.
++    pub fn shows_scrollbars(&self) -> bool {
++        self.scrollbars.is_some()
++    }
++
++    /// How wide a scrollbar beside content is, for what lays out its own: nothing where none is drawn, or over it.
++    pub fn scrollbar_room(&self) -> Pixels {
++        crate::elements::scrollbar_gutter(&crate::Style::default(), self).right(true)
++    }
++
+     /// Restarts the application.
+     pub fn restart(&mut self) {
+         self.restart_observers
+diff --git a/gpui/src/elements/div.rs b/gpui/src/elements/div.rs
+index e5f37d6..dac29a7 100644
+--- a/gpui/src/elements/div.rs
++++ b/gpui/src/elements/div.rs
+@@ -17,7 +17,7 @@
+ 
+ use crate::{
+     Action, AnyDrag, AnyElement, AnyTooltip, AnyView, App, BackGestureEvent, Bounds, ClickEvent,
+-    DispatchPhase, Display, Element, ElementId, Entity, EntityId, ExternalDragPayload,
++    ContentMask, DispatchPhase, Display, Element, ElementId, Entity, EntityId, ExternalDragPayload,
+     ExternalDragPayloadSource, FileDropEvent, FocusHandle, Global, GlobalElementId, Hitbox,
+     HitboxBehavior, HitboxId, InspectorElementId, IsZero, KeyContext, KeyDownEvent, KeyUpEvent,
+     KeyboardButton, KeyboardClickEvent, LayoutId, LongPressEvent, ModifiersChangedEvent,
+@@ -26,6 +26,7 @@ use crate::{
+     Point, Render, ScrollEvent, SharedString, Size, Style, StyleRefinement, Styled, Task,
+     TooltipId, TouchPhase, Visibility, Window, WindowControlArea, point, px, size,
+ };
++use super::scrollbars::{self, Scrolling};
+ use gpui_util::{ResultExt, collections::FxHashMap};
+ use refineable::Refineable;
+ use smallvec::SmallVec;
+@@ -2242,10 +2243,27 @@ pub(crate) struct AriaProperties {
+     pub(crate) column_count: Option<usize>,
+ }
+ 
++/// What a box's own scrollbars move.
++struct ScrolledBox(Rc<RefCell<Point<Pixels>>>);
++
++impl scrollbars::Scrolls for ScrolledBox {
++    fn offset(&self) -> Point<Pixels> {
++        *self.0.borrow()
++    }
++
++    fn scroll_to(&self, offset: Point<Pixels>, _: &mut Window, _: &mut App) {
++        *self.0.borrow_mut() = offset;
++    }
++}
++
+ /// The interactivity struct. Powers all of the general-purpose
+ /// interactivity in the `Div` element.
+ #[derive(Default)]
+ pub struct Interactivity {
++    pub(crate) layout_id: Option<LayoutId>,
++    /// What its content shows in, where scrollbars take room beside it.
++    pub(crate) beside_scrollbars: Option<ContentMask<Pixels>>,
++    pub(crate) scrollbars: Option<scrollbars::DrawnScrollbars>,
+     /// The element ID of the element. In id is required to support a stateful subset of the interactivity such as on_click.
+     pub element_id: Option<ElementId>,
+     /// Whether the element was clicked. This will only be present after layout.
+@@ -2415,11 +2433,27 @@ impl Interactivity {
+ 
+                 let style = self.compute_style_internal(None, element_state.as_mut(), window, cx);
+                 let layout_id = f(style, window, cx);
++                self.layout_id = Some(layout_id);
+                 (layout_id, element_state)
+             },
+         )
+     }
+ 
++    /// Where what it scrolls is, inside its borders and beside its scrollbars.
++    fn scrolling(&self, bounds: Bounds<Pixels>, style: &Style, window: &Window, cx: &App) -> Scrolling {
++        let border = style.border_widths.to_pixels(window.rem_size());
++        // An app that shows no scrollbars has asked the layout for no room for any.
++        let room = (self.layout_id)
++            .filter(|_| cx.scrollbars.is_some())
++            .map_or(Size::default(), |id| window.scrollbar_room(id));
++        Scrolling {
++            inside: bounds.extend(border.map(|width| -*width)),
++            room,
++            offset: Point::default(),
++            max: Point::default(),
++        }
++    }
++
+     /// Commit the bounds of this element according to this interactivity state's configured styles.
+     pub fn prepaint<R>(
+         &mut self,
+@@ -2542,10 +2576,33 @@ impl Interactivity {
+                                     .set(hitbox.bounds.intersect(&hitbox.content_mask.bounds));
+                             }
+ 
+-                            let scroll_offset =
+-                                self.clamp_scroll_position(bounds, &style, window, cx);
+-                            let result = window.with_element_opacity(style.opacity, |window| {
+-                                f(&style, scroll_offset, hitbox, window, cx)
++                            let mut scrolling = (self.scroll_offset.is_some())
++                                .then(|| self.scrolling(bounds, &style, window, cx));
++                            let scroll_offset = self.clamp_scroll_position(
++                                bounds,
++                                &style,
++                                scrolling.as_mut(),
++                                window,
++                                cx,
++                            );
++                            self.beside_scrollbars =
++                                scrolling.as_ref().and_then(Scrolling::beside_scrollbars);
++                            let result = window.with_content_mask(self.beside_scrollbars, |window| {
++                                window.with_element_opacity(style.opacity, |window| {
++                                    f(&style, scroll_offset, hitbox, window, cx)
++                                })
++                            });
++                            self.scrollbars = scrolling.and_then(|scrolling| {
++                                scrollbars::prepaint(
++                                    &style,
++                                    &scrolling,
++                                    || {
++                                        let kept = &mut element_state.as_mut()?.scrollbars;
++                                        Some(kept.get_or_insert_default().clone())
++                                    },
++                                    window,
++                                    cx,
++                                )
+                             });
+                             (result, element_state)
+                         },
+@@ -2587,6 +2644,7 @@ impl Interactivity {
+         &self,
+         bounds: Bounds<Pixels>,
+         style: &Style,
++        scrolling: Option<&mut Scrolling>,
+         window: &mut Window,
+         _cx: &mut App,
+     ) -> Point<Pixels> {
+@@ -2630,7 +2688,11 @@ impl Interactivity {
+             // 0.00000x pixels. As we generally don't benefit from a precision that
+             // high for the maximum scroll, we round the scroll max to 2 decimal
+             // places here.
+-            let padded_content_size = self.content_size + padding_size;
++            let mut padded_content_size = self.content_size + padding_size;
++            if let Some(scrolling) = &scrolling {
++                let borders = bounds.size - scrolling.inside.size;
++                padded_content_size = padded_content_size + borders + scrolling.room;
++            }
+             let scroll_max = Point::from(padded_content_size - bounds.size)
+                 .map(round_to_two_decimals)
+                 .max(&Default::default());
+@@ -2649,6 +2711,10 @@ impl Interactivity {
+                 scroll_handle_state.max_offset = scroll_max;
+                 scroll_handle_state.bounds = bounds;
+             }
++            if let Some(scrolling) = scrolling {
++                scrolling.offset = *scroll_offset;
++                scrolling.max = scroll_max;
++            }
+ 
+             *scroll_offset
+         } else {
+@@ -2774,7 +2840,14 @@ impl Interactivity {
+                                         }
+ 
+                                         window.stack_content();
+-                                        f(&style, window, cx);
++                                        window.with_content_mask(self.beside_scrollbars, |window| {
++                                            f(&style, window, cx)
++                                        });
++                                        if let Some(drawn) = self.scrollbars.take()
++                                            && let Some(offset) = self.scroll_offset.clone()
++                                        {
++                                            drawn.paint(Rc::new(ScrolledBox(offset)), window, cx);
++                                        }
+ 
+                                         if let Some(_hitbox) = hitbox {
+                                             #[cfg(any(feature = "inspector", debug_assertions))]
+@@ -3800,6 +3873,7 @@ pub struct InteractiveElementState {
+     pub(crate) pending_keyboard_down: Option<Rc<RefCell<Option<u64>>>>,
+     pub(crate) scroll_offset: Option<Rc<RefCell<Point<Pixels>>>>,
+     ongoing_scroll: Option<Rc<RefCell<OngoingScroll>>>,
++    scrollbars: Option<scrollbars::KeptScrollbars>,
+     pub(crate) active_tooltip: Option<Rc<RefCell<Option<ActiveTooltip>>>>,
+     /// The bounds of the element's hitbox in the latest prepaint, used to check whether a pending
+     /// or visible tooltip is still hovered after the element has moved.
+diff --git a/gpui/src/elements/list.rs b/gpui/src/elements/list.rs
+index 5b9c042..24ef87c 100644
+--- a/gpui/src/elements/list.rs
++++ b/gpui/src/elements/list.rs
+@@ -13,6 +13,7 @@ use crate::{
+     Overflow, Pixels, Point, ScrollDelta, ScrollEvent, Size, Style, StyleRefinement, Styled,
+     Window, point, px, size,
+ };
++use super::scrollbars::{self, DrawnScrollbars, KeptScrollbars, Scrolling, Scrolls};
+ use refineable::Refineable as _;
+ use std::{cell::RefCell, collections::VecDeque, ops::Range, rc::Rc};
+ use sum_tree::{Bias, SumTree};
+@@ -68,6 +69,11 @@ struct StateInner {
+     reset: bool,
+     scroll_handler: Option<Box<dyn FnMut(&ListScrollEvent, &mut Window, &mut App)>>,
+     scrollbar_drag_start_height: Option<Pixels>,
++    /// Whether its content overflowed when last laid out, so its scrollbar has its room.
++    scrollbar_shown: bool,
++    /// How tall an item not measured yet stands as while the scrollbar's thumb is held.
++    held_guess: Option<Pixels>,
++    scrollbars: KeptScrollbars,
+     measuring_behavior: ListMeasuringBehavior,
+     item_measurement_ready: Option<Box<dyn Fn(usize, &App) -> bool>>,
+     follow_state: FollowState,
+@@ -223,6 +229,7 @@ struct ItemLayout {
+ 
+ /// Frame state used by the [List] element after layout.
+ pub struct ListPrepaintState {
++    scrollbars: Option<DrawnScrollbars>,
+     hitbox: Hitbox,
+     layout: LayoutItemsResponse,
+ }
+@@ -293,6 +300,8 @@ struct ListItemSummary {
+     count: usize,
+     height: Pixels,
+     has_focus_handles: bool,
++    /// How many have no height yet, nor a hint of one.
++    unknown: usize,
+     has_unknown_height: bool,
+ }
+ 
+@@ -320,6 +329,9 @@ impl ListState {
+             scroll_handler: None,
+             reset: false,
+             scrollbar_drag_start_height: None,
++            scrollbar_shown: false,
++            held_guess: None,
++            scrollbars: KeptScrollbars::default(),
+             measuring_behavior: ListMeasuringBehavior::default(),
+             item_measurement_ready: None,
+             follow_state: FollowState::default(),
+@@ -837,7 +849,77 @@ fn replace_item_range(
+     result
+ }
+ 
++impl Scrolls for ListState {
++    fn offset(&self) -> Point<Pixels> {
++        point(px(0.), -self.0.borrow().shown_scroll_top())
++    }
++
++    fn scroll_to(&self, offset: Point<Pixels>, window: &mut Window, cx: &mut App) {
++        let state = &mut *self.0.borrow_mut();
++        let max = state.shown_max_scroll();
++        let top = (-offset.y).clamp(px(0.), max);
++        let to = state.offset_at_shown(top);
++        state.scrolled_from_scrollbar(top, max, to);
++        let height = state.last_layout_bounds.map_or(px(0.), |bounds| bounds.size.height);
++        let scroll_top = state.logical_scroll_top();
++        state.tell_scrolled(&scroll_top, height, window, cx);
++    }
++
++    fn held(&self, held: bool) {
++        // What is measured as it is dragged past changes the guess, which would move the thumb from the pointer.
++        let state = &mut *self.0.borrow_mut();
++        state.held_guess = held.then(|| state.guess());
++    }
++}
++
+ impl StateInner {
++    /// How tall an item not measured yet stands as for the scrollbar: as those measured are on average.
++    fn guess(&self) -> Pixels {
++        const FIRST: Pixels = px(160.);
++        let summary = self.items.summary();
++        self.held_guess
++            .unwrap_or(match summary.count - summary.unknown {
++                0 => FIRST,
++                known => summary.height / known as f32,
++            })
++    }
++
++    /// How tall its content is, with its padding, for the scrollbar.
++    fn shown_height(&self) -> Pixels {
++        let summary = self.items.summary();
++        let padding = self.last_padding.unwrap_or_default();
++        summary.height + self.guess() * summary.unknown as f32 + padding.along(Axis::Vertical)
++    }
++
++    /// The furthest it scrolls, for the scrollbar.
++    fn shown_max_scroll(&self) -> Pixels {
++        let bounds = self.last_layout_bounds.unwrap_or_default();
++        (self.shown_height() - bounds.size.height).max(px(0.))
++    }
++
++    /// How far it is scrolled, in px from its top, for the scrollbar.
++    fn shown_scroll_top(&self) -> Pixels {
++        let max = self.shown_max_scroll();
++        if self.scroll_anchor.is_none() && self.alignment == ListAlignment::Bottom {
++            return max;
++        }
++        let top = self.logical_scroll_top();
++        let (start, _, _) =
++            (self.items).find::<ListItemSummary, _>((), &Count(top.item_ix), Bias::Right);
++        (start.height + self.guess() * start.unknown as f32 + top.offset_in_item).min(max)
++    }
++
++    /// What is at a height the scrollbar has scrolled to.
++    fn offset_at_shown(&self, y: Pixels) -> ListOffset {
++        let guess = self.guess();
++        let (start, _, _) =
++            (self.items).find::<ListItemSummary, _>((), &Shown { y, guess }, Bias::Right);
++        ListOffset {
++            item_ix: start.count,
++            offset_in_item: y - start.height - guess * start.unknown as f32,
++        }
++    }
++
+     fn max_scroll_offset(&self) -> Pixels {
+         let bounds = self.last_layout_bounds.unwrap_or_default();
+         let height = self
+@@ -890,6 +972,19 @@ impl StateInner {
+             self.follow_state.stop_following();
+         }
+ 
++        self.tell_scrolled(scroll_top, height, window, cx);
++
++        cx.notify(current_view);
++    }
++
++    /// Tells what listens that the person scrolled it.
++    fn tell_scrolled(
++        &mut self,
++        scroll_top: &ListOffset,
++        height: Pixels,
++        window: &mut Window,
++        cx: &mut App,
++    ) {
+         if let Some(handler) = self.scroll_handler.as_mut() {
+             let visible_range = Self::visible_range(&self.items, height, scroll_top);
+             handler(
+@@ -906,8 +1001,6 @@ impl StateInner {
+                 cx,
+             );
+         }
+-
+-        cx.notify(current_view);
+     }
+ 
+     fn logical_scroll_top(&self) -> ListOffset {
+@@ -1410,7 +1503,17 @@ impl StateInner {
+             .unwrap_or_else(|| self.items.summary().height);
+         let scroll_max = (content_height + padding.top + padding.bottom - height).max(px(0.));
+         let new_scroll_top = (-point.y).max(px(0.)).min(scroll_max);
++        let to = self.list_offset_at_y(new_scroll_top);
++        self.scrolled_from_scrollbar(new_scroll_top, scroll_max, to);
++    }
+ 
++    /// Stands where a scrollbar took it: `new_scroll_top` of the most it scrolls, at `to`.
++    fn scrolled_from_scrollbar(
++        &mut self,
++        new_scroll_top: Pixels,
++        scroll_max: Pixels,
++        to: ListOffset,
++    ) {
+         // If content grew during the drag, the frozen bottom is below the
+         // live bottom. Treat dragging to the frozen end as resuming tail follow.
+         let dragged_to_end =
+@@ -1430,7 +1533,7 @@ impl StateInner {
+         if self.alignment == ListAlignment::Bottom && new_scroll_top == scroll_max {
+             self.set_scroll_anchor(None);
+         } else {
+-            self.set_scroll_anchor(Some(self.list_offset_at_y(new_scroll_top)));
++            self.set_scroll_anchor(Some(to));
+         }
+     }
+ }
+@@ -1559,53 +1662,88 @@ impl Element for List {
+ 
+         let hitbox = window.insert_hitbox(bounds, HitboxBehavior::Normal);
+ 
+-        let padding = content_insets(&style, bounds.size, window.rem_size());
++        // Its own content scrolls down whatever its style says, and has the room of a scrollbar taken from it here.
++        style.overflow = point(Overflow::Hidden, Overflow::Scroll);
++        let gutter = scrollbars::gutter(&style, cx);
++        let insets = content_insets(&style, bounds.size, window.rem_size());
+ 
+-        // If the width of the list or the list content insets have changed,
+-        // invalidate all cached item heights
+-        let last_item_width =
+-            state
+-                .last_layout_bounds
+-                .zip(state.last_padding)
+-                .map(|(last_bounds, last_padding)| {
++        let mut autoscroll = true;
++        let mut retried = false;
++        let layout = loop {
++            let padding = gutter.beside(insets, state.scrollbar_shown);
++
++            // If the width of the list or the list content insets have changed,
++            // invalidate all cached item heights
++            let last_item_width = state.last_layout_bounds.zip(state.last_padding).map(
++                |(last_bounds, last_padding)| {
+                     last_bounds.size.width - last_padding.along(Axis::Horizontal)
+-                });
+-        if last_item_width
+-            .is_none_or(|width| width != bounds.size.width - padding.along(Axis::Horizontal))
+-        {
+-            let new_items = SumTree::from_iter(
+-                state.items.iter().map(|item| ListItem::Unmeasured {
+-                    size_hint: None,
+-                    focus_handle: item.focus_handle(),
+-                }),
+-                (),
++                },
+             );
++            if last_item_width
++                .is_none_or(|width| width != bounds.size.width - padding.along(Axis::Horizontal))
++            {
++                let new_items = SumTree::from_iter(
++                    state.items.iter().map(|item| ListItem::Unmeasured {
++                        size_hint: None,
++                        focus_handle: item.focus_handle(),
++                    }),
++                    (),
++                );
+ 
+-            state.items = new_items;
+-            state.measuring_behavior.reset();
+-        }
++                state.items = new_items;
++                state.measuring_behavior.reset();
++            }
+ 
+-        let mut autoscroll = true;
+-        let layout = loop {
+-            match state.prepaint_items(
+-                bounds,
+-                padding,
+-                autoscroll,
+-                &mut self.render_item,
+-                window,
+-                cx,
+-            ) {
++            let shown = state.scrollbar_shown;
++            let mut over = shown;
++            let laid_out = window.transact(|window| {
++                let layout = state.prepaint_items(
++                    bounds,
++                    padding,
++                    autoscroll,
++                    &mut self.render_item,
++                    window,
++                    cx,
++                );
++                if layout.is_ok() {
++                    let content = state.items.summary().height + padding.along(Axis::Vertical);
++                    over = content > bounds.size.height;
++                    if gutter.changes(shown, over) && !retried {
++                        return Err(None);
++                    }
++                }
++                layout.map_err(Some)
++            });
++            state.last_layout_bounds = Some(bounds);
++            state.last_padding = Some(padding);
++            match laid_out {
+                 Ok(layout) => break layout,
+-                Err(autoscroll_request) => {
++                Err(Some(autoscroll_request)) => {
+                     state.set_scroll_anchor(Some(autoscroll_request));
+                     autoscroll = false;
+                 }
++                // Its scrollbar takes its room, or gives it back: once, so the two never take turns.
++                Err(None) => {
++                    state.scrollbar_shown = over;
++                    retried = true;
++                }
+             }
+         };
+ 
+-        state.last_layout_bounds = Some(bounds);
+-        state.last_padding = Some(padding);
+-        ListPrepaintState { hitbox, layout }
++        let border = style.border_widths.to_pixels(window.rem_size());
++        let scrolling = Scrolling {
++            inside: bounds.extend(border.map(|width| -*width)),
++            room: size(gutter.right(state.scrollbar_shown), px(0.)),
++            offset: point(px(0.), -state.shown_scroll_top()),
++            max: point(px(0.), state.shown_max_scroll()),
++        };
++        let kept = state.scrollbars.clone();
++        let scrollbars = scrollbars::prepaint(&style, &scrolling, || Some(kept), window, cx);
++        ListPrepaintState {
++            hitbox,
++            layout,
++            scrollbars,
++        }
+     }
+ 
+     fn paint(
+@@ -1650,6 +1788,9 @@ impl Element for List {
+                 item.element.paint(window, cx);
+             }
+         });
++        if let Some(drawn) = prepaint.scrollbars.take() {
++            drawn.paint(Rc::new(self.state.clone()), window, cx);
++        }
+     }
+ }
+ 
+@@ -1683,6 +1824,7 @@ impl sum_tree::Item for ListItem {
+                 },
+                 has_focus_handles: focus_handle.is_some(),
+                 has_unknown_height: size_hint.is_none(),
++                unknown: usize::from(size_hint.is_none()),
+             },
+             ListItem::Measured {
+                 size, focus_handle, ..
+@@ -1691,6 +1833,7 @@ impl sum_tree::Item for ListItem {
+                 height: size.height,
+                 has_focus_handles: focus_handle.is_some(),
+                 has_unknown_height: false,
++                unknown: 0,
+             },
+         }
+     }
+@@ -1706,6 +1849,7 @@ impl sum_tree::ContextLessSummary for ListItemSummary {
+         self.height += summary.height;
+         self.has_focus_handles |= summary.has_focus_handles;
+         self.has_unknown_height |= summary.has_unknown_height;
++        self.unknown += summary.unknown;
+     }
+ }
+ 
+@@ -1725,6 +1869,19 @@ impl sum_tree::SeekTarget<'_, ListItemSummary, ListItemSummary> for Count {
+     }
+ }
+ 
++/// A height as the scrollbar has it, where each item with none of its own stands as tall as the guess.
++struct Shown {
++    y: Pixels,
++    guess: Pixels,
++}
++
++impl sum_tree::SeekTarget<'_, ListItemSummary, ListItemSummary> for Shown {
++    fn cmp(&self, other: &ListItemSummary, _: ()) -> std::cmp::Ordering {
++        let height = other.height + self.guess * other.unknown as f32;
++        self.y.partial_cmp(&height).unwrap()
++    }
++}
++
+ impl sum_tree::SeekTarget<'_, ListItemSummary, ListItemSummary> for Height {
+     fn cmp(&self, other: &ListItemSummary, _: ()) -> std::cmp::Ordering {
+         Ord::cmp(&self.0, &other.height)
+diff --git a/gpui/src/elements/mod.rs b/gpui/src/elements/mod.rs
+index af3eef6..d1f8f9e 100644
+--- a/gpui/src/elements/mod.rs
++++ b/gpui/src/elements/mod.rs
+@@ -8,6 +8,7 @@ mod image_cache;
+ mod img;
+ mod list;
+ mod scaled;
++mod scrollbars;
+ mod surface;
+ mod svg;
+ mod text;
+@@ -23,6 +24,10 @@ pub use image_cache::*;
+ pub use img::*;
+ pub use list::*;
+ pub use scaled::*;
++pub(crate) use scrollbars::{gutter as scrollbar_gutter, reserve as reserve_scrollbars};
++pub use scrollbars::{
++    ScrollbarColor, ScrollbarGutter, ScrollbarLook, ScrollbarSize, Scrollbars, ScrollbarsOver, scrollbars_over,
++};
+ pub use surface::*;
+ pub use svg::*;
+ pub use text::*;
+diff --git a/gpui/src/elements/scrollbars.rs b/gpui/src/elements/scrollbars.rs
+new file mode 100644
+index 0000000..8786372
+--- /dev/null
++++ b/gpui/src/elements/scrollbars.rs
+@@ -0,0 +1,1464 @@
++//! The scrollbars of whatever scrolls (`overflow: auto`), as Chromium draws them and answers the pointer: one place
++//! for every scrolling div and list, so nothing that scrolls draws its own.
++//!
++//! An app turns them on for all its windows with [`App::set_scrollbars`]; until it does, none is drawn, measured or
++//! given room. What doesn't overflow costs a comparison.
++
++use std::{
++    cell::RefCell,
++    rc::Rc,
++    time::{Duration, Instant},
++};
++
++use schemars::JsonSchema;
++use serde::{Deserialize, Serialize};
++use smallvec::SmallVec;
++
++use crate::{
++    AbsoluteLength, Along as _, App, Axis, Bounds, ContentMask, CursorStyle, DispatchPhase, Edges,
++    Element, ElementId, EntityId, GlobalElementId, Hitbox, HitboxBehavior, Hsla,
++    InspectorElementId, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
++    Overflow, PathBuilder, Pixels, Point, Rgba, Size, Style, Task, Window, fill, point, px, size,
++};
++
++/// How every box that scrolls shows its scrollbars, but for what its own style says.
++#[derive(Clone, Copy, Debug, PartialEq)]
++pub struct Scrollbars {
++    /// Whose scrollbars they are; the system's where it says none.
++    pub look: Option<ScrollbarLook>,
++    /// How thick they are.
++    pub size: ScrollbarSize,
++    /// What they are painted with.
++    pub color: ScrollbarColor,
++}
++
++/// Whose scrollbars a window shows.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub enum ScrollbarLook {
++    /// Chromium's own, on Windows and Linux: beside the content, in room taken from it, with an arrow at each end.
++    Classic,
++    /// macOS's where the person always shows them: beside the content, in room taken from it.
++    Beside,
++    /// macOS's over the content: shown while it scrolls, and wider under the pointer.
++    Overlay,
++    /// None drawn, as headless Chromium has it: a stable gutter alone keeps its room.
++    Hidden,
++}
++
++/// CSS's `scrollbar-width`.
++#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
++pub enum ScrollbarSize {
++    /// `auto`: as thick as the system has them.
++    Auto,
++    /// `thin`.
++    Thin,
++    /// `none`: it scrolls, and shows no scrollbar.
++    None,
++}
++
++/// CSS's `scrollbar-color`.
++#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
++pub struct ScrollbarColor {
++    /// The part that moves, and the arrows.
++    pub thumb: Hsla,
++    /// What it moves along.
++    pub track: Hsla,
++}
++
++/// CSS's `scrollbar-gutter`: the room a vertical scrollbar beside the content takes.
++#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
++pub enum ScrollbarGutter {
++    /// Only where the content overflows.
++    Auto,
++    /// Whether it overflows or not.
++    Stable,
++    /// As [`Self::Stable`], and as much on the other side.
++    StableBothEdges,
++}
++
++impl Scrollbars {
++    fn size_in(&self, style: &Style) -> ScrollbarSize {
++        style.scrollbar_size.unwrap_or(self.size)
++    }
++}
++
++impl ScrollbarLook {
++    /// The one asked for, or the system's as it is now.
++    pub(crate) fn of(scrollbars: &Scrollbars, cx: &App) -> Self {
++        if let Some(look) = scrollbars.look {
++            look
++        } else if !cfg!(target_os = "macos") {
++            Self::Classic
++        } else if cx.should_auto_hide_scrollbars() {
++            Self::Overlay
++        } else {
++            Self::Beside
++        }
++    }
++
++    /// How thick the whole scrollbar is, in px.
++    fn thickness(self, thin: bool) -> f32 {
++        match (self, thin) {
++            (Self::Classic, false) => 15.,
++            (Self::Classic, true) => 10.,
++            (Self::Beside, false) => 15.,
++            (Self::Beside, true) => 11.,
++            (Self::Overlay, false) => 16.,
++            (Self::Overlay, true) => 14.,
++            (Self::Hidden, _) if cfg!(target_os = "macos") => 0.,
++            (Self::Hidden, thin) => Self::Classic.thickness(thin),
++        }
++    }
++
++    /// How long an arrow's button is; macOS has none.
++    fn button(self, thin: bool) -> f32 {
++        match (self, thin) {
++            (Self::Classic, false) => 18.,
++            (Self::Classic, true) => 12.,
++            _ => 0.,
++        }
++    }
++
++    /// The least the thumb is long.
++    fn least_thumb(self, thin: bool) -> f32 {
++        match (self, thin) {
++            (Self::Classic, false) => 17.,
++            (Self::Classic, true) => 11.,
++            (Self::Beside, false) => 20.,
++            (Self::Beside, true) => 16.,
++            (Self::Overlay | Self::Hidden, _) => 26.,
++        }
++    }
++
++    /// How far a press on the track goes in a box `visible` px long.
++    fn page(self, visible: f32) -> f32 {
++        let most = match self {
++            Self::Classic => 0.,
++            _ => visible - LINE,
++        };
++        (visible * 0.875).max(most).max(1.)
++    }
++}
++
++/// How far an arrow goes, in px.
++const LINE: f32 = 40.;
++/// How long a press is held before it goes on, and between each step then.
++const HELD: Duration = Duration::from_millis(if cfg!(target_os = "macos") { 500 } else { 250 });
++const AGAIN: Duration = Duration::from_millis(50);
++/// How long an overlay scrollbar stays once nothing scrolls, and how long it takes to go, or to widen.
++const STAYS: Duration = Duration::from_millis(500);
++const FADES: Duration = Duration::from_millis(250);
++
++/// The room scrollbars beside the content take, asked of the layout for a box that scrolls: nothing for overlays, for
++/// one that shows none, or in an app that shows none.
++pub(crate) fn reserve(style: &mut Style, cx: &App) {
++    if style.overflow.x != Overflow::Scroll && style.overflow.y != Overflow::Scroll {
++        return;
++    }
++    let Some((scrollbars, look)) = cx.scrollbars else {
++        return;
++    };
++    let size = scrollbars.size_in(style);
++    if size == ScrollbarSize::None || look == ScrollbarLook::Overlay {
++        return;
++    }
++    let thick = px(look.thickness(size == ScrollbarSize::Thin));
++    let gutter = style.scrollbar_gutter.unwrap_or(ScrollbarGutter::Auto);
++    if look == ScrollbarLook::Hidden && gutter == ScrollbarGutter::Auto {
++        return;
++    }
++    style.scrollbar_width = thick.into();
++    style.scrollbar_gutter = Some(gutter);
++    if gutter == ScrollbarGutter::StableBothEdges
++        && style.overflow.y == Overflow::Scroll
++        && let AbsoluteLength::Pixels(left) = &mut style.border_widths.left
++    {
++        // Only the layout reads this copy of the style: the border as painted is as it was.
++        *left += thick;
++    }
++}
++
++/// The room a vertical scrollbar takes of a list, which lays out its own content.
++#[derive(Clone, Copy, Debug)]
++pub(crate) struct Gutter {
++    thick: Pixels,
++    when: ScrollbarGutter,
++    hidden: bool,
++}
++
++/// The room `style`'s vertical scrollbar takes: none for overlays, or in an app that shows none.
++pub(crate) fn gutter(style: &Style, cx: &App) -> Gutter {
++    let thick = (cx.scrollbars)
++        .filter(|(_, look)| *look != ScrollbarLook::Overlay)
++        .and_then(|(scrollbars, look)| match scrollbars.size_in(style) {
++            ScrollbarSize::None => None,
++            size => Some(look.thickness(size == ScrollbarSize::Thin)),
++        });
++    Gutter {
++        thick: px(thick.unwrap_or(0.)),
++        when: style.scrollbar_gutter.unwrap_or(ScrollbarGutter::Auto),
++        hidden: (cx.scrollbars).is_some_and(|(_, look)| look == ScrollbarLook::Hidden),
++    }
++}
++
++impl Gutter {
++    /// How much of it is taken where the content overflows, or doesn't.
++    pub(crate) fn right(self, over: bool) -> Pixels {
++        if self.when != ScrollbarGutter::Auto || (over && !self.hidden) {
++            self.thick
++        } else {
++            px(0.)
++        }
++    }
++
++    pub(crate) fn beside(self, mut insets: Edges<Pixels>, over: bool) -> Edges<Pixels> {
++        insets.right += self.right(over);
++        if self.when == ScrollbarGutter::StableBothEdges {
++            insets.left += self.thick;
++        }
++        insets
++    }
++
++    pub(crate) fn changes(self, before: bool, over: bool) -> bool {
++        self.right(before) != self.right(over)
++    }
++}
++
++/// What a box's scrollbars scroll.
++pub(crate) trait Scrolls: 'static {
++    /// How far it has scrolled: negative, as GPUI moves content.
++    fn offset(&self) -> Point<Pixels>;
++    fn scroll_to(&self, offset: Point<Pixels>, window: &mut Window, cx: &mut App);
++    /// Its thumb is taken hold of, or let go.
++    fn held(&self, _: bool) {}
++}
++
++/// Where the content of a scrolling box is, for its scrollbars.
++pub(crate) struct Scrolling {
++    /// The box inside its borders.
++    pub inside: Bounds<Pixels>,
++    /// The room its scrollbars have beside its content: the vertical one's width, and the horizontal one's height.
++    pub room: Size<Pixels>,
++    pub offset: Point<Pixels>,
++    /// The furthest it scrolls each way.
++    pub max: Point<Pixels>,
++}
++
++impl Scrolling {
++    /// What its content shows in, where scrollbars take room beside it.
++    pub(crate) fn beside_scrollbars(&self) -> Option<ContentMask<Pixels>> {
++        (self.room.width > px(0.) || self.room.height > px(0.)).then(|| ContentMask {
++            bounds: Bounds::new(self.inside.origin, self.inside.size - self.room),
++        })
++    }
++}
++
++/// A part of a scrollbar, as the pointer meets it.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++enum Part {
++    Back,
++    Forward,
++    Thumb,
++    Track,
++}
++
++/// One scrollbar as a frame draws it. Lengths are along its axis, in px of the window.
++#[derive(Clone, Debug)]
++struct Bar {
++    axis: Axis,
++    look: ScrollbarLook,
++    thin: bool,
++    color: ScrollbarColor,
++    bounds: Bounds<Pixels>,
++    /// Where the track starts and how long it is, between the arrows.
++    track: (f32, f32),
++    /// Where the thumb starts and how long it is, where there is room for one.
++    thumb: Option<(f32, f32)>,
++    visible: f32,
++    offset: f32,
++    max: f32,
++    /// How much of it shows, and how far it has widened under the pointer: overlays alone fall short of 1.
++    alpha: f32,
++    wide: f32,
++}
++
++impl Bar {
++    fn new(
++        axis: Axis,
++        look: ScrollbarLook,
++        thin: bool,
++        color: ScrollbarColor,
++        bounds: Bounds<Pixels>,
++        scrolling: &Scrolling,
++        scale: f32,
++    ) -> Self {
++        let round = |length: f32| (length * scale).round() / scale;
++        let start = f32::from(bounds.origin.along(axis));
++        let length = f32::from(bounds.size.along(axis));
++        // A horizontal scrollbar's height comes off what shows down, and a vertical one's width off across.
++        let visible = f32::from(scrolling.inside.size.along(axis) - scrolling.room.along(axis));
++        let max = f32::from(scrolling.max.along(axis));
++        let offset = f32::from(-scrolling.offset.along(axis)).clamp(0., max.max(0.));
++        let button = round(look.button(thin));
++        let button = if length < 2. * button {
++            round(length / 2.)
++        } else {
++            button
++        };
++        let track = (start + button, (length - 2. * button).max(0.));
++        let long = round(visible / (visible + max) * track.1).max(round(look.least_thumb(thin)));
++        let thumb = (max > 0. && long < track.1).then(|| {
++            let travel = track.1 - long;
++            let at = (offset * travel / max * scale).floor() / scale;
++            // Scrolled at all, it has left its end.
++            let at = if offset > 0. { at.max(1. / scale) } else { at };
++            (track.0 + at.min(travel), long)
++        });
++        Self {
++            axis,
++            look,
++            thin,
++            color,
++            bounds,
++            track,
++            thumb,
++            visible,
++            offset,
++            max,
++            alpha: 1.,
++            wide: 1.,
++        }
++    }
++
++    fn along(&self, position: Point<Pixels>) -> f32 {
++        f32::from(position.along(self.axis))
++    }
++
++    fn part_at(&self, position: Point<Pixels>) -> Part {
++        let at = self.along(position);
++        match self.thumb {
++            _ if at < self.track.0 => Part::Back,
++            _ if at >= self.track.0 + self.track.1 => Part::Forward,
++            Some((start, long)) if (start..start + long).contains(&at) => Part::Thumb,
++            _ => Part::Track,
++        }
++    }
++
++    /// How far the content goes for each px of the thumb.
++    fn ratio(&self) -> f32 {
++        self.thumb
++            .map_or(0., |(_, long)| self.max / (self.track.1 - long))
++    }
++
++    /// The box of a length of it, `inset` from its near side and `thick` across.
++    fn piece(&self, (start, long): (f32, f32), inset: f32, thick: f32) -> Bounds<Pixels> {
++        match self.axis {
++            Axis::Vertical => Bounds::new(
++                point(self.bounds.origin.x + px(inset), px(start)),
++                size(px(thick), px(long)),
++            ),
++            Axis::Horizontal => Bounds::new(
++                point(px(start), self.bounds.origin.y + px(inset)),
++                size(px(long), px(thick)),
++            ),
++        }
++    }
++
++    /// Where the thumb is painted: inside the length it moves by, and between the scrollbar's sides.
++    fn painted_thumb(&self, (start, long): (f32, f32), scale: f32) -> Bounds<Pixels> {
++        let whole = self.look.thickness(self.thin);
++        match self.look {
++            ScrollbarLook::Classic => {
++                let thick = if self.thin { 6. } else { 9. };
++                self.piece((start, long), (whole - thick) / 2., thick)
++            }
++            ScrollbarLook::Beside => {
++                let (near, far) = if self.thin { (2., 3.) } else { (4., 3.) };
++                self.piece((start + 3., long - 6.), near, whole - near - far)
++            }
++            ScrollbarLook::Overlay | ScrollbarLook::Hidden => {
++                let narrow = if self.thin { 10. } else { 12. };
++                let girth = ((narrow + (whole - narrow) * self.wide) * scale).round() / scale;
++                let thick = (girth - 5.).max(6.);
++                self.piece((start + 2., long - 4.), whole - 2. - thick, thick)
++            }
++        }
++    }
++
++    fn paint(&self, part: Option<Part>, held: Option<Part>, window: &mut Window) {
++        let scale = window.scale_factor();
++        if !self.color.track.is_transparent() && self.look != ScrollbarLook::Overlay {
++            window.paint_quad(fill(self.bounds, self.color.track));
++        }
++        let colour = |of: Part| {
++            // An overlay's thumb is the colour given, whatever the pointer does.
++            let lit = held == Some(of) || (held.is_none() && part == Some(of));
++            let colour = if lit && self.look != ScrollbarLook::Overlay {
++                standing_out(self.color)
++            } else {
++                self.color.thumb
++            };
++            colour.opacity(self.alpha)
++        };
++        if let Some(thumb) = self.thumb {
++            let bounds = self.painted_thumb(thumb, scale);
++            let round = bounds.size.width.min(bounds.size.height) / 2.;
++            window.paint_quad(fill(bounds, colour(Part::Thumb)).corner_radii(round));
++        }
++        let button = self.track.0 - f32::from(self.bounds.origin.along(self.axis));
++        if button > 0. {
++            let whole = self.look.thickness(self.thin);
++            for (arrow, start) in [
++                (Part::Back, self.track.0 - button),
++                (Part::Forward, self.track.0 + self.track.1),
++            ] {
++                let bounds = self.piece((start, button), 0., whole);
++                self.paint_arrow(
++                    arrow,
++                    bounds,
++                    held == Some(arrow),
++                    colour(arrow),
++                    scale,
++                    window,
++                );
++            }
++        }
++    }
++
++    /// The triangle of an arrow's button, as Chromium's Fluent theme draws it, in whole device pixels.
++    fn paint_arrow(
++        &self,
++        part: Part,
++        button: Bounds<Pixels>,
++        pressed: bool,
++        colour: Hsla,
++        scale: f32,
++        window: &mut Window,
++    ) {
++        let device = |length: Pixels| (f32::from(length) * scale).round();
++        let (wide, tall) = (device(button.size.width), device(button.size.height));
++        let factor = wide.max(tall) / 18.;
++        let mut side = ((if pressed { 7. } else { 9. }) * factor).ceil();
++        side += (wide.min(tall) - side).rem_euclid(2.);
++        let towards = if part == Part::Back { -1. } else { 1. } * factor.round();
++        let (mut left, mut top) = (
++            (device(button.origin.x) + (wide - side) / 2.).floor(),
++            (device(button.origin.y) + (tall - side) / 2.).floor(),
++        );
++        match self.axis {
++            Axis::Vertical => top += towards,
++            Axis::Horizontal => left += towards,
++        }
++        let deep = (side / 2.).floor() + 1.;
++        let half = (deep / 2.).floor();
++        // Up and right as Chromium writes them; down and left are those over the middle.
++        let (tip, base) = match (self.axis, part) {
++            (Axis::Vertical, Part::Back) => {
++                let base = top + side - half + 1.;
++                (base - deep, base)
++            }
++            (Axis::Vertical, _) => {
++                let base = top + half - 1.;
++                (base + deep, base)
++            }
++            (Axis::Horizontal, Part::Back) => {
++                let base = left + side - half;
++                (base - deep, base)
++            }
++            (Axis::Horizontal, _) => {
++                let base = left + half;
++                (base + deep, base)
++            }
++        };
++        let at = |along: f32, across: f32| match self.axis {
++            Axis::Vertical => point(px((left + across) / scale), px(along / scale)),
++            Axis::Horizontal => point(px(along / scale), px((top + across) / scale)),
++        };
++        let mut path = PathBuilder::fill();
++        path.move_to(at(base, 0.));
++        path.line_to(at(base, side));
++        path.line_to(at(tip, side / 2.));
++        path.close();
++        if let Ok(path) = path.build() {
++            window.paint_path(path, colour);
++        }
++    }
++}
++
++/// A thumb's colour, or an arrow's, under the pointer or pressed: what stands out from it as it rests, and from the
++/// track (Chromium's `GetContrastingColorForScrollbarPart`).
++fn standing_out(color: ScrollbarColor) -> Hsla {
++    if color.thumb.is_transparent() {
++        return color.thumb;
++    }
++    let thumb = channels(color.thumb);
++    let from_itself = blend_for_contrast(thumb, opaque(thumb), 1.8);
++    let shown = blend_for_contrast(from_itself, opaque(channels(color.track)), 1.31);
++    let part = |channel: f32| channel / 255.;
++    Rgba {
++        r: part(shown[0]),
++        g: part(shown[1]),
++        b: part(shown[2]),
++        a: part(shown[3]),
++    }
++    .into()
++}
++
++/// Red, green, blue and alpha, each a whole number to 255 as Skia keeps them.
++type Channels = [f32; 4];
++
++fn channels(colour: Hsla) -> Channels {
++    let colour = Rgba::from(colour);
++    [colour.r, colour.g, colour.b, colour.a].map(|channel| (channel * 255.).round())
++}
++
++fn opaque([r, g, b, _]: Channels) -> Channels {
++    [r, g, b, 255.]
++}
++
++fn luminance([r, g, b, _]: Channels) -> f32 {
++    let linear = |channel: f32| {
++        let channel = channel / 255.;
++        if channel <= 0.04045 {
++            channel / 12.92
++        } else {
++            ((channel + 0.055) / 1.055).powf(2.4)
++        }
++    };
++    0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
++}
++
++fn contrast(a: Channels, b: Channels) -> f32 {
++    let (a, b) = (luminance(a) + 0.05, luminance(b) + 0.05);
++    a.max(b) / a.min(b)
++}
++
++fn blend(over: Channels, under: Channels, share: f32) -> Channels {
++    let (over_alpha, under_alpha) = (over[3] * share, under[3] * (1. - share));
++    let alpha = over_alpha + under_alpha;
++    if alpha == 0. {
++        return [0.; 4];
++    }
++    let mix = |at: usize| ((over[at] * over_alpha + under[at] * under_alpha) / alpha).round();
++    [mix(0), mix(1), mix(2), alpha.round()]
++}
++
++/// `colour` over `ground`, moved as little towards white or near-black as gives the contrast asked
++/// (Chromium's `color_utils::BlendForMinContrast`).
++fn blend_for_contrast(colour: Channels, ground: Channels, least: f32) -> Channels {
++    let colour = blend(opaque(colour), ground, colour[3] / 255.);
++    if contrast(colour, ground) >= least {
++        return colour;
++    }
++    let target = if luminance(ground) < 0.211_692_04 {
++        [255.; 4]
++    } else {
++        [32., 33., 36., 255.]
++    };
++    let (mut low, mut high, mut best) = (0, 256, target);
++    while low < high {
++        let share = (low + high) / 2;
++        let mixed = blend(target, colour, share as f32 / 255.);
++        if contrast(mixed, ground) >= least {
++            best = mixed;
++            high = share;
++        } else {
++            low = share + 1;
++        }
++    }
++    best
++}
++
++/// CSS's `ease-in-out`.
++fn ease(at: f32) -> f32 {
++    let at = at.clamp(0., 1.);
++    let curve = |t: f32, a: f32, b: f32| {
++        let left = 1. - t;
++        3. * left * left * t * a + 3. * left * t * t * b + t * t * t
++    };
++    let (mut low, mut high) = (0., 1.);
++    for _ in 0..16 {
++        let middle = (low + high) / 2.;
++        if curve(middle, 0.42, 0.58) < at {
++            low = middle;
++        } else {
++            high = middle;
++        }
++    }
++    curve(high, 0., 1.)
++}
++
++/// An overlay scrollbar's showing: none has scrolled yet, or since when nothing has kept it.
++#[derive(Clone, Copy, Debug, Default, PartialEq)]
++struct Shown {
++    /// When it last scrolled, or the pointer last left it.
++    kept: Option<Instant>,
++    /// Since when the pointer has been over it, which widens it until it goes.
++    over: Option<Instant>,
++}
++
++impl Shown {
++    fn alpha(&self, now: Instant, under_pointer: bool) -> f32 {
++        let Some(kept) = self.kept else {
++            return 0.;
++        };
++        if under_pointer {
++            return 1.;
++        }
++        let gone = now.saturating_duration_since(kept + STAYS);
++        1. - ease(gone.as_secs_f32() / FADES.as_secs_f32())
++    }
++
++    fn wide(&self, now: Instant) -> f32 {
++        self.over.map_or(0., |over| {
++            ease(now.saturating_duration_since(over).as_secs_f32() / FADES.as_secs_f32())
++        })
++    }
++}
++
++/// A smooth scroll on its way.
++#[derive(Clone, Copy, Debug)]
++struct Glide {
++    axis: Axis,
++    from: f32,
++    to: f32,
++    since: Instant,
++    takes: Duration,
++}
++
++/// What the pointer holds.
++struct Hold {
++    axis: Axis,
++    part: Part,
++    /// Where the pointer took it, along the bar, and how far the content had scrolled.
++    at: f32,
++    offset: f32,
++    /// Goes on with the step while it is held.
++    _again: Option<Task<()>>,
++}
++
++/// What a box's scrollbars keep from one frame to the next.
++#[derive(Default)]
++pub(crate) struct ScrollbarState {
++    bars: SmallVec<[Bar; 2]>,
++    hold: Option<Hold>,
++    glide: Option<Glide>,
++    offset: Option<Point<Pixels>>,
++    shown: Point<Shown>,
++    fading: Option<Task<()>>,
++}
++
++pub(crate) type KeptScrollbars = Rc<RefCell<ScrollbarState>>;
++
++impl ScrollbarState {
++    fn bar(&self, axis: Axis) -> Option<&Bar> {
++        self.bars.iter().find(|bar| bar.axis == axis)
++    }
++}
++
++/// The scrollbars of a box in one frame, from prepaint to paint.
++pub struct DrawnScrollbars {
++    bars: SmallVec<[(Bar, Hitbox); 2]>,
++    state: KeptScrollbars,
++}
++
++/// Lays out the scrollbars of a box whose content is laid out, over it. None where nothing overflows.
++pub(crate) fn prepaint(
++    style: &Style,
++    scrolling: &Scrolling,
++    keep: impl FnOnce() -> Option<KeptScrollbars>,
++    window: &mut Window,
++    cx: &mut App,
++) -> Option<DrawnScrollbars> {
++    let (scrollbars, look) = cx.scrollbars?;
++    let size = scrollbars.size_in(style);
++    let shows = |axis: Axis| {
++        style.overflow.along(axis) == Overflow::Scroll && scrolling.max.along(axis) > px(0.)
++    };
++    if size == ScrollbarSize::None
++        || look == ScrollbarLook::Hidden
++        || !(shows(Axis::Vertical) || shows(Axis::Horizontal))
++    {
++        return None;
++    }
++    let state = keep()?;
++    let thin = size == ScrollbarSize::Thin;
++    let color = style.scrollbar_color.unwrap_or(scrollbars.color);
++    let thick = px(look.thickness(thin));
++    let inside = scrolling.inside;
++    let both = shows(Axis::Vertical) && shows(Axis::Horizontal);
++    let scale = window.scale_factor();
++    let now = Instant::now();
++    let mut kept = state.borrow_mut();
++    let before = kept.offset.replace(scrolling.offset);
++    let mut bars = SmallVec::<[(Bar, Hitbox); 2]>::new();
++    let mut fades = None::<Instant>;
++    let mut moving = false;
++    for axis in [Axis::Vertical, Axis::Horizontal] {
++        if !shows(axis) {
++            continue;
++        }
++        let other = if both { thick } else { px(0.) };
++        let bounds = match axis {
++            Axis::Vertical => Bounds::new(
++                point(inside.right() - thick, inside.top()),
++                crate::size(thick, inside.size.height - other),
++            ),
++            Axis::Horizontal => Bounds::new(
++                point(inside.left(), inside.bottom() - thick),
++                crate::size(inside.size.width - other, thick),
++            ),
++        };
++        let mut bar = Bar::new(axis, look, thin, color, bounds, scrolling, scale);
++        if look == ScrollbarLook::Overlay {
++            let holds = kept.hold.as_ref().is_some_and(|hold| hold.axis == axis);
++            let shown = match axis {
++                Axis::Vertical => &mut kept.shown.y,
++                Axis::Horizontal => &mut kept.shown.x,
++            };
++            let under = holds || bounds.contains(&window.mouse_position());
++            let scrolled =
++                before.is_some_and(|before| before.along(axis) != scrolling.offset.along(axis));
++            if scrolled {
++                if shown.alpha(now, false) == 0. {
++                    // The first scroll shows it at once, wide already where the pointer is over it.
++                    shown.over = under.then(|| now - FADES);
++                }
++                shown.kept = Some(now);
++            }
++            let alpha = shown.alpha(now, false);
++            if alpha == 0. {
++                *shown = Shown::default();
++            } else if under {
++                shown.over.get_or_insert(now);
++                shown.kept = Some(now);
++            }
++            bar.alpha = shown.alpha(now, under);
++            bar.wide = shown.wide(now);
++            if let Some(since) = shown.kept
++                && !under
++            {
++                fades = fades.max(Some(since + STAYS));
++            }
++            moving |= bar.alpha > 0. && bar.alpha < 1.;
++            moving |= shown.over.is_some() && bar.wide < 1.;
++            if bar.alpha == 0. {
++                continue;
++            }
++        }
++        // It takes the pointer from what is under it, and leaves the wheel to the box.
++        let hitbox = window.insert_hitbox(bounds, HitboxBehavior::BlockMouseExceptScroll);
++        bars.push((bar, hitbox));
++    }
++    kept.bars = bars.iter().map(|(bar, _)| bar.clone()).collect();
++    if moving {
++        window.request_animation_frame();
++    } else if let Some(at) = fades {
++        // One look again when it starts to go, rather than a frame drawn until then.
++        let view = window.current_view();
++        let wait = at.saturating_duration_since(now) + Duration::from_millis(1);
++        kept.fading = Some(cx.spawn(async move |cx| {
++            cx.background_executor().timer(wait).await;
++            cx.update(|cx| cx.notify(view));
++        }));
++    } else {
++        kept.fading = None;
++    }
++    drop(kept);
++    Some(DrawnScrollbars { bars, state })
++}
++
++impl DrawnScrollbars {
++    /// Paints them over the content, and hears the pointer on them.
++    pub(crate) fn paint(self, scrolls: Rc<dyn Scrolls>, window: &mut Window, cx: &mut App) {
++        let view = window.current_view();
++        let pointer = window.mouse_position();
++        let held = (self.state.borrow().hold.as_ref()).map(|hold| (hold.axis, hold.part));
++        for (bar, hitbox) in self.bars {
++            let axis = bar.axis;
++            let held = held.filter(|(on, _)| *on == axis).map(|(_, part)| part);
++            let over = hitbox
++                .is_hovered(window)
++                .then(|| bar.part_at(pointer))
++                .filter(|_| !cx.has_active_drag());
++            bar.paint(over, held, window);
++            window.set_cursor_style(CursorStyle::Arrow, &hitbox);
++            let target = Target {
++                scrolls: scrolls.clone(),
++                state: self.state.clone(),
++                view,
++                axis,
++            };
++            window.on_mouse_event({
++                let (target, hitbox) = (target.clone(), hitbox.clone());
++                move |event: &MouseDownEvent, phase, window, cx| {
++                    if phase == DispatchPhase::Bubble && hitbox.is_hovered(window) {
++                        target.pressed(event, &hitbox, window, cx);
++                    }
++                }
++            });
++            window.on_mouse_event({
++                let target = target.clone();
++                move |event: &MouseMoveEvent, phase, window, cx| {
++                    if phase != DispatchPhase::Capture {
++                        return;
++                    }
++                    let now = (hitbox.is_hovered(window))
++                        .then(|| bar.part_at(event.position))
++                        .filter(|_| !cx.has_active_drag());
++                    target.moved(event, window, cx);
++                    if now != over {
++                        cx.notify(view);
++                    }
++                }
++            });
++            window.on_mouse_event(move |_: &MouseUpEvent, phase, _, cx| {
++                if phase == DispatchPhase::Capture {
++                    target.let_go(cx);
++                }
++            });
++        }
++    }
++}
++
++/// One scrollbar's content, and what it keeps, for what hears the pointer.
++#[derive(Clone)]
++struct Target {
++    scrolls: Rc<dyn Scrolls>,
++    state: KeptScrollbars,
++    view: EntityId,
++    axis: Axis,
++}
++
++impl Target {
++    fn pressed(&self, event: &MouseDownEvent, hitbox: &Hitbox, window: &mut Window, cx: &mut App) {
++        cx.stop_propagation();
++        window.prevent_default();
++        let Some(bar) = self.state.borrow().bar(self.axis).cloned() else {
++            return;
++        };
++        let part = bar.part_at(event.position);
++        // Pressed with Shift (or Option on a Mac, or the middle button on Linux), the track brings the thumb there.
++        let brings = match event.button {
++            MouseButton::Left if cfg!(target_os = "macos") => event.modifiers.alt,
++            MouseButton::Left => event.modifiers.shift,
++            MouseButton::Middle => cfg!(any(target_os = "linux", target_os = "freebsd")),
++            _ => return,
++        };
++        if event.button == MouseButton::Middle && !brings {
++            return;
++        }
++        let at = bar.along(event.position);
++        self.state.borrow_mut().glide = None;
++        let mut offset = bar.offset;
++        let mut hold = part;
++        if let Some((_, long)) = bar.thumb
++            && part == Part::Track
++            && brings
++        {
++            offset = ((at - long / 2. - bar.track.0) * bar.ratio()).clamp(0., bar.max);
++            self.scroll_to(offset, window, cx);
++            hold = Part::Thumb;
++        }
++        let again = (hold != Part::Thumb).then(|| {
++            self.step(&bar, hold, window, cx);
++            let target = self.clone();
++            window.spawn(cx, async move |cx| {
++                let mut wait = HELD;
++                loop {
++                    cx.background_executor().timer(wait).await;
++                    wait = AGAIN;
++                    if !cx
++                        .update(|window, cx| target.again(window, cx))
++                        .unwrap_or(false)
++                    {
++                        break;
++                    }
++                }
++            })
++        });
++        if hold == Part::Thumb {
++            self.scrolls.held(true);
++        }
++        window.capture_pointer(hitbox.id);
++        self.state.borrow_mut().hold = Some(Hold {
++            axis: self.axis,
++            part: hold,
++            at,
++            offset,
++            _again: again,
++        });
++        cx.notify(self.view);
++    }
++
++    /// Goes on with what is held while the pointer is still on it. Whether to ask again.
++    fn again(&self, window: &mut Window, cx: &mut App) -> bool {
++        let state = self.state.borrow();
++        let Some((part, bar)) = (state.hold.as_ref())
++            .filter(|hold| hold.axis == self.axis)
++            .map(|hold| hold.part)
++            .zip(state.bar(self.axis).cloned())
++        else {
++            return false;
++        };
++        drop(state);
++        let pointer = window.mouse_position();
++        if bar.bounds.contains(&pointer) && bar.part_at(pointer) == part {
++            self.step(&bar, part, window, cx);
++        }
++        true
++    }
++
++    /// A line for an arrow, a page for the track, towards the pointer.
++    fn step(&self, bar: &Bar, part: Part, window: &mut Window, cx: &mut App) {
++        let by = match part {
++            Part::Back => -LINE,
++            Part::Forward => LINE,
++            Part::Track => {
++                let page = bar.look.page(bar.visible);
++                let before = bar
++                    .thumb
++                    .is_some_and(|(start, _)| bar.along(window.mouse_position()) < start);
++                if before { -page } else { page }
++            }
++            Part::Thumb => return,
++        };
++        let glide = self.state.borrow().glide;
++        let (from, to) = glide.map_or((bar.offset, bar.offset), |glide| (bar.offset, glide.to));
++        let to = (to + by).clamp(0., bar.max);
++        if cx.reduce_motion() {
++            return self.scroll_to(to, window, cx);
++        }
++        self.state.borrow_mut().glide = Some(Glide {
++            axis: self.axis,
++            from,
++            to,
++            since: Instant::now(),
++            // Chromium's: the root of the distance, in sixtieths of a second, to 0.72s.
++            takes: Duration::from_secs_f32(((to - from).abs().sqrt() / 60.).min(0.72)),
++        });
++        if glide.is_none() {
++            self.clone().glide(window);
++        }
++    }
++
++    fn glide(self, window: &mut Window) {
++        window.on_next_frame(move |window, cx| {
++            let Some(glide) = self.state.borrow().glide else {
++                return;
++            };
++            if glide.axis != self.axis {
++                return;
++            }
++            let along = glide.since.elapsed().as_secs_f32() / glide.takes.as_secs_f32().max(0.001);
++            self.scroll_to(
++                glide.from + (glide.to - glide.from) * ease(along),
++                window,
++                cx,
++            );
++            if along >= 1. {
++                self.state.borrow_mut().glide = None;
++            } else {
++                self.glide(window);
++            }
++        });
++    }
++
++    fn moved(&self, event: &MouseMoveEvent, window: &mut Window, cx: &mut App) {
++        let state = self.state.borrow();
++        let Some(hold) =
++            (state.hold.as_ref()).filter(|hold| hold.axis == self.axis && hold.part == Part::Thumb)
++        else {
++            return;
++        };
++        let Some(bar) = state.bar(self.axis) else {
++            return;
++        };
++        let gone = bar.along(event.position) - hold.at;
++        let offset = if strayed(bar, event.position) {
++            hold.offset
++        } else {
++            (hold.offset + gone * bar.ratio()).clamp(0., bar.max)
++        };
++        if offset == bar.offset {
++            return;
++        }
++        drop(state);
++        self.scroll_to(offset, window, cx);
++    }
++
++    fn let_go(&self, cx: &mut App) {
++        let mut state = self.state.borrow_mut();
++        if state
++            .hold
++            .as_ref()
++            .is_none_or(|hold| hold.axis != self.axis)
++        {
++            return;
++        }
++        let held = state.hold.take();
++        drop(state);
++        if held.is_some_and(|hold| hold.part == Part::Thumb) {
++            self.scrolls.held(false);
++        }
++        cx.notify(self.view);
++    }
++
++    fn scroll_to(&self, offset: f32, window: &mut Window, cx: &mut App) {
++        let to = self
++            .scrolls
++            .offset()
++            .apply_along(self.axis, |_| px(-offset));
++        self.scrolls.scroll_to(to, window, cx);
++        cx.notify(self.view);
++    }
++}
++
++/// Whether a thumb dragged on Windows is so far off its track that its content goes back to where it was.
++fn strayed(bar: &Bar, position: Point<Pixels>) -> bool {
++    const THICK: Pixels = px(17.);
++    if !cfg!(target_os = "windows") {
++        return false;
++    }
++    let across = match bar.axis {
++        Axis::Vertical => Edges {
++            left: THICK * 8.,
++            right: THICK * 8.,
++            top: THICK * 3.,
++            bottom: THICK * 3.,
++        },
++        Axis::Horizontal => Edges {
++            left: THICK * 3.,
++            right: THICK * 3.,
++            top: THICK * 8.,
++            bottom: THICK * 8.,
++        },
++    };
++    !bar.bounds.extend(across).contains(&position)
++}
++
++/// The app's scrollbars over what scrolls its content itself, as an editor does its text.
++pub struct ScrollbarsOver {
++    scrolling: Scrolling,
++    scroll_to: Rc<dyn Fn(Point<Pixels>)>,
++}
++
++/// The app's scrollbars, on the sides of `inside`, for content scrolled by `offset` (negative, as GPUI moves it) of
++/// `max` at the most; a press or a drag asks for another by `scroll_to`. The room beside the content is the caller's
++/// to leave, [`App::scrollbar_room`] wide.
++pub fn scrollbars_over(
++    inside: Bounds<Pixels>,
++    offset: Point<Pixels>,
++    max: Point<Pixels>,
++    scroll_to: impl Fn(Point<Pixels>) + 'static,
++) -> ScrollbarsOver {
++    ScrollbarsOver {
++        scrolling: Scrolling {
++            inside,
++            room: Size::default(),
++            offset,
++            max,
++        },
++        scroll_to: Rc::new(scroll_to),
++    }
++}
++
++struct Asked {
++    offset: Point<Pixels>,
++    scroll_to: Rc<dyn Fn(Point<Pixels>)>,
++}
++
++impl Scrolls for Asked {
++    fn offset(&self) -> Point<Pixels> {
++        self.offset
++    }
++
++    fn scroll_to(&self, offset: Point<Pixels>, _: &mut Window, _: &mut App) {
++        (self.scroll_to)(offset);
++    }
++}
++
++impl Element for ScrollbarsOver {
++    type RequestLayoutState = ();
++    type PrepaintState = Option<DrawnScrollbars>;
++
++    fn id(&self) -> Option<ElementId> {
++        Some("scrollbars".into())
++    }
++
++    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
++        None
++    }
++
++    fn request_layout(
++        &mut self,
++        _: Option<&GlobalElementId>,
++        _: Option<&InspectorElementId>,
++        window: &mut Window,
++        cx: &mut App,
++    ) -> (LayoutId, ()) {
++        let mut style = Style::default();
++        style.size = size(
++            self.scrolling.inside.size.width.into(),
++            self.scrolling.inside.size.height.into(),
++        );
++        (window.request_layout(style, None, cx), ())
++    }
++
++    fn prepaint(
++        &mut self,
++        id: Option<&GlobalElementId>,
++        _: Option<&InspectorElementId>,
++        _: Bounds<Pixels>,
++        _: &mut (),
++        window: &mut Window,
++        cx: &mut App,
++    ) -> Option<DrawnScrollbars> {
++        let mut style = Style::default();
++        style.overflow = point(Overflow::Scroll, Overflow::Scroll);
++        let kept = window.with_element_state(id?, |kept: Option<KeptScrollbars>, _| {
++            let kept = kept.unwrap_or_default();
++            (kept.clone(), kept)
++        });
++        prepaint(&style, &self.scrolling, || Some(kept), window, cx)
++    }
++
++    fn paint(
++        &mut self,
++        _: Option<&GlobalElementId>,
++        _: Option<&InspectorElementId>,
++        _: Bounds<Pixels>,
++        _: &mut (),
++        drawn: &mut Option<DrawnScrollbars>,
++        window: &mut Window,
++        cx: &mut App,
++    ) {
++        if let Some(drawn) = drawn.take() {
++            let asked = Asked {
++                offset: self.scrolling.offset,
++                scroll_to: self.scroll_to.clone(),
++            };
++            drawn.paint(Rc::new(asked), window, cx);
++        }
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use std::cell::Cell;
++
++    use super::*;
++    use crate::{
++        AnyElement, Context, InteractiveElement as _, IntoElement, ListAlignment, ListState,
++        Modifiers, ParentElement as _, Render, ScrollHandle, StatefulInteractiveElement as _,
++        Styled as _, TestAppContext, VisualTestContext, canvas, div, hsla, list, rgb,
++    };
++
++    /// What each thing measured was laid out as, by its name.
++    type Sizes = Rc<RefCell<std::collections::HashMap<&'static str, Size<Pixels>>>>;
++
++    struct Shows(Box<dyn Fn() -> AnyElement>);
++
++    impl Render for Shows {
++        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
++            (self.0)()
++        }
++    }
++
++    fn measured(sizes: &Sizes, name: &'static str) -> impl IntoElement + use<> {
++        let sizes = sizes.clone();
++        canvas(
++            move |bounds, _, _| {
++                sizes.borrow_mut().insert(name, bounds.size);
++            },
++            |_, _, _, _| {},
++        )
++        .absolute()
++        .size_full()
++    }
++
++    fn shown(
++        look: ScrollbarLook,
++        cx: &mut TestAppContext,
++        draws: impl Fn() -> AnyElement + 'static,
++    ) -> &mut VisualTestContext {
++        cx.update(|cx| {
++            cx.set_scrollbars(Some(Scrollbars {
++                look: Some(look),
++                size: ScrollbarSize::Thin,
++                color: ScrollbarColor {
++                    thumb: rgb(0xcc0000).into(),
++                    track: hsla(0., 0., 0., 0.),
++                },
++            }));
++            cx.set_reduce_motion(true);
++        });
++        let (_, cx) = cx.add_window_view(|_, _| Shows(Box::new(draws)));
++        cx.run_until_parked();
++        cx
++    }
++
++    fn at(x: f32, y: f32) -> Point<Pixels> {
++        point(px(x), px(y))
++    }
++
++    /// A scrollbar beside the content takes its room only where the content overflows; one over it takes none.
++    #[crate::test]
++    fn a_scrollbar_has_its_room_where_the_content_overflows(cx: &mut TestAppContext) {
++        let sizes = Sizes::default();
++        let boxes = {
++            let sizes = sizes.clone();
++            move || {
++                let scroller = |name: &'static str, tall: f32| {
++                    div()
++                        .id(name)
++                        .w(px(100.))
++                        .h(px(100.))
++                        .overflow_y_scroll()
++                        .child(div().relative().h(px(tall)).child(measured(&sizes, name)))
++                };
++                div()
++                    .child(scroller("fits", 100.))
++                    .child(scroller("overflows", 400.))
++                    // Scrolled across, a box as tall as its content grows by its scrollbar.
++                    .child(
++                        div()
++                            .relative()
++                            .w(px(100.))
++                            .child(measured(&sizes, "grows"))
++                            .child(
++                                div()
++                                    .id("across")
++                                    .overflow_x_scroll()
++                                    .child(div().w(px(300.)).h(px(20.))),
++                            ),
++                    )
++                    .into_any_element()
++            }
++        };
++        let cx = shown(ScrollbarLook::Classic, cx, boxes);
++        let size_of = |name| sizes.borrow()[name];
++        assert_eq!(size_of("fits").width, px(100.));
++        assert_eq!(size_of("overflows").width, px(90.));
++        assert_eq!(size_of("grows").height, px(30.));
++        cx.update(|_, cx| {
++            let (scrollbars, _) = cx.scrollbars.unwrap();
++            cx.set_scrollbars(Some(Scrollbars {
++                look: Some(ScrollbarLook::Overlay),
++                ..scrollbars
++            }));
++        });
++        cx.run_until_parked();
++        assert_eq!(size_of("overflows").width, px(100.));
++        assert_eq!(size_of("grows").height, px(20.));
++    }
++
++    /// `scrollbar-gutter: stable both-edges` keeps its room either side though nothing overflows, and though no
++    /// scrollbar is drawn.
++    #[crate::test]
++    fn a_stable_gutter_keeps_its_room(cx: &mut TestAppContext) {
++        let sizes = Sizes::default();
++        let boxes = {
++            let sizes = sizes.clone();
++            move || {
++                let mut scroller = div()
++                    .id("scroller")
++                    .w(px(100.))
++                    .h(px(100.))
++                    .overflow_y_scroll();
++                scroller.style().scrollbar_gutter = Some(ScrollbarGutter::StableBothEdges);
++                scroller
++                    .child(div().relative().h(px(50.)).child(measured(&sizes, "held")))
++                    .into_any_element()
++            }
++        };
++        shown(ScrollbarLook::Hidden, cx, boxes);
++        let room = if cfg!(target_os = "macos") { 0. } else { 20. };
++        assert_eq!(sizes.borrow()["held"].width, px(100. - room));
++    }
++
++    /// An arrow goes a line, the track a page, the thumb where it is dragged, and what is under the bar hears nothing.
++    #[crate::test]
++    fn the_pointer_scrolls_by_the_scrollbar(cx: &mut TestAppContext) {
++        let handle = ScrollHandle::new();
++        let heard = Rc::new(Cell::new(0));
++        let boxes = {
++            let (handle, heard) = (handle.clone(), heard.clone());
++            move || {
++                let heard = heard.clone();
++                div()
++                    .id("scroller")
++                    .w(px(100.))
++                    .h(px(200.))
++                    .overflow_y_scroll()
++                    .track_scroll(&handle)
++                    .on_mouse_down(MouseButton::Left, move |_, _, _| heard.set(heard.get() + 1))
++                    .child(div().h(px(800.)))
++                    .into_any_element()
++            }
++        };
++        let cx = shown(ScrollbarLook::Classic, cx, boxes);
++        let offset = || f32::from(-handle.offset().y);
++        cx.simulate_click(at(95., 195.), Modifiers::default());
++        assert_eq!(offset(), 40.);
++        cx.simulate_click(at(95., 5.), Modifiers::default());
++        assert_eq!(offset(), 0.);
++        cx.simulate_click(at(95., 180.), Modifiers::default());
++        assert_eq!(offset(), 175.);
++        cx.simulate_click(at(95., 15.), Modifiers::default());
++        assert_eq!(offset(), 0.);
++        // 600px of content for the 132px its 44px thumb goes.
++        cx.simulate_mouse_down(at(95., 20.), MouseButton::Left, Modifiers::default());
++        cx.simulate_mouse_move(at(40., 86.), MouseButton::Left, Modifiers::default());
++        assert_eq!(offset(), 300.);
++        cx.simulate_mouse_up(at(40., 86.), MouseButton::Left, Modifiers::default());
++        cx.simulate_mouse_move(at(40., 120.), None, Modifiers::default());
++        assert_eq!(offset(), 300.);
++        assert_eq!(heard.get(), 0);
++    }
++
++    /// A press held on an arrow goes on, until it is let go.
++    #[crate::test]
++    fn a_press_held_goes_on(cx: &mut TestAppContext) {
++        let handle = ScrollHandle::new();
++        let boxes = {
++            let handle = handle.clone();
++            move || {
++                div()
++                    .id("scroller")
++                    .w(px(100.))
++                    .h(px(200.))
++                    .overflow_y_scroll()
++                    .track_scroll(&handle)
++                    .child(div().h(px(800.)))
++                    .into_any_element()
++            }
++        };
++        let cx = shown(ScrollbarLook::Classic, cx, boxes);
++        cx.simulate_mouse_down(at(95., 195.), MouseButton::Left, Modifiers::default());
++        for _ in 0..3 {
++            cx.executor().advance_clock(HELD.max(AGAIN));
++            cx.run_until_parked();
++        }
++        let held = f32::from(-handle.offset().y);
++        assert!(held >= 160., "{held}");
++        cx.simulate_mouse_up(at(95., 195.), MouseButton::Left, Modifiers::default());
++        cx.executor().advance_clock(HELD * 4);
++        cx.run_until_parked();
++        assert_eq!(f32::from(-handle.offset().y), held);
++    }
++
++    /// A long list has its scrollbar as a box does: its rows beside it, and the thumb to drag.
++    #[crate::test]
++    fn a_list_has_its_scrollbar(cx: &mut TestAppContext) {
++        let sizes = Sizes::default();
++        let state = ListState::new(40, ListAlignment::Top, px(10.));
++        let boxes = {
++            let (sizes, state) = (sizes.clone(), state.clone());
++            move || {
++                let sizes = sizes.clone();
++                div()
++                    .w(px(100.))
++                    .h(px(200.))
++                    .child(
++                        list(state.clone(), move |_, _, _| {
++                            div()
++                                .relative()
++                                .h(px(20.))
++                                .w_full()
++                                .child(measured(&sizes, "row"))
++                                .into_any_element()
++                        })
++                        .size_full(),
++                    )
++                    .into_any_element()
++            }
++        };
++        let cx = shown(ScrollbarLook::Classic, cx, boxes);
++        assert_eq!(sizes.borrow()["row"].width, px(90.));
++        cx.simulate_mouse_down(at(95., 20.), MouseButton::Left, Modifiers::default());
++        cx.simulate_mouse_move(at(95., 86.), MouseButton::Left, Modifiers::default());
++        cx.simulate_mouse_up(at(95., 86.), MouseButton::Left, Modifiers::default());
++        assert_eq!(state.logical_scroll_top().item_ix, 15);
++        // Rows none has measured yet stand as tall as those that are, so the thumb is as long and goes as far.
++        state.reset(40);
++        state.remeasure();
++        cx.update(|window, _| window.refresh());
++        cx.run_until_parked();
++        cx.simulate_mouse_down(at(95., 20.), MouseButton::Left, Modifiers::default());
++        cx.simulate_mouse_move(at(95., 86.), MouseButton::Left, Modifiers::default());
++        cx.simulate_mouse_up(at(95., 86.), MouseButton::Left, Modifiers::default());
++        assert_eq!(state.logical_scroll_top().item_ix, 15);
++        // Fewer rows than fill it give its room back.
++        state.reset(3);
++        cx.update(|window, _| window.refresh());
++        cx.run_until_parked();
++        assert_eq!(sizes.borrow()["row"].width, px(100.));
++    }
++
++    fn bar(look: ScrollbarLook, thin: bool, offset: f32, content: f32) -> Bar {
++        let inside = Bounds::new(point(px(0.), px(0.)), size(px(200.), px(200.)));
++        let thick = px(look.thickness(thin));
++        let scrolling = Scrolling {
++            inside,
++            room: size(thick, px(0.)),
++            offset: point(px(0.), px(-offset)),
++            max: point(px(0.), px(content - 200.)),
++        };
++        let color = ScrollbarColor {
++            thumb: rgb(0xcc0000).into(),
++            track: hsla(0., 0., 0., 0.),
++        };
++        let bounds = Bounds::new(point(px(200.) - thick, px(0.)), size(thick, px(200.)));
++        Bar::new(Axis::Vertical, look, thin, color, bounds, &scrolling, 1.)
++    }
++
++    /// Between two arrows, the thumb is the share of the content that shows, and leaves its end once scrolled at all.
++    #[test]
++    fn a_thumb_is_the_share_that_shows() {
++        let top = bar(ScrollbarLook::Classic, true, 0., 800.);
++        assert_eq!(top.track, (12., 176.));
++        assert_eq!(top.thumb, Some((12., 44.)));
++        let scrolled = bar(ScrollbarLook::Classic, true, 1., 800.);
++        assert_eq!(scrolled.thumb, Some((13., 44.)));
++        let end = bar(ScrollbarLook::Classic, true, 600., 800.);
++        assert_eq!(end.thumb, Some((144., 44.)));
++        let long = bar(ScrollbarLook::Classic, false, 0., 1_000_000.);
++        assert_eq!(long.thumb, Some((18., 17.)));
++    }
++
++    #[test]
++    fn the_pointer_meets_the_part_under_it() {
++        let bar = bar(ScrollbarLook::Classic, true, 300., 800.);
++        let part = |y: f32| bar.part_at(point(px(195.), px(y)));
++        assert_eq!(part(3.), Part::Back);
++        assert_eq!(part(20.), Part::Track);
++        assert_eq!(part(100.), Part::Thumb);
++        assert_eq!(part(195.), Part::Forward);
++    }
++
++    /// As Electron paints a `#cc0000` thumb with the pointer over it.
++    #[test]
++    fn a_thumb_stands_out_under_the_pointer_as_chromium_has_it() {
++        let lit = standing_out(ScrollbarColor {
++            thumb: rgb(0xcc0000).into(),
++            track: hsla(0., 0., 0., 0.),
++        });
++        assert_eq!(channels(lit), [225., 105., 105., 255.]);
++    }
++
++    /// An overlay stays for half a second, goes in a quarter, and stays under the pointer.
++    #[test]
++    fn an_overlay_goes_once_nothing_scrolls() {
++        let now = Instant::now();
++        let shown = Shown {
++            kept: Some(now),
++            over: None,
++        };
++        let at = |millis| shown.alpha(now + Duration::from_millis(millis), false);
++        assert_eq!((at(0), at(500), at(750)), (1., 1., 0.));
++        assert!(at(625) > 0.4 && at(625) < 0.6);
++        assert_eq!(shown.alpha(now + Duration::from_secs(9), true), 1.);
++        assert_eq!(Shown::default().alpha(now, true), 0.);
++    }
++}
+diff --git a/gpui/src/style.rs b/gpui/src/style.rs
+index 7f3cd05..ce6b6ab 100644
+--- a/gpui/src/style.rs
++++ b/gpui/src/style.rs
+@@ -324,6 +324,12 @@ pub struct Style {
+     pub overflow: Point<Overflow>,
+     /// How much space (in points) should be reserved for the scrollbars of `Overflow::Scroll` and `Overflow::Auto` nodes.
+     pub scrollbar_width: AbsoluteLength,
++    /// How thick its scrollbars are (`scrollbar-width`), where the app shows any; the app's where it says none.
++    pub scrollbar_size: Option<crate::ScrollbarSize>,
++    /// What its scrollbars are painted with (`scrollbar-color`); the app's where it says none.
++    pub scrollbar_color: Option<crate::ScrollbarColor>,
++    /// When its vertical scrollbar has its room (`scrollbar-gutter`): once the content overflows, where it says none.
++    pub scrollbar_gutter: Option<crate::ScrollbarGutter>,
+     /// Whether both x and y axis should be scrollable at the same time.
+     pub allow_concurrent_scroll: bool,
+     /// Whether scrolling should be restricted to the input gesture's axis.
+@@ -1065,6 +1071,9 @@ impl Default for Style {
+             allow_concurrent_scroll: false,
+             restrict_scroll_to_axis: false,
+             scrollbar_width: AbsoluteLength::default(),
++            scrollbar_size: None,
++            scrollbar_color: None,
++            scrollbar_gutter: None,
+             position: Position::Relative,
+             box_sizing: BoxSizing::BorderBox,
+             inset: Edges::auto(),
+diff --git a/gpui/src/taffy.rs b/gpui/src/taffy.rs
+index 03e8979..3eef310 100644
+--- a/gpui/src/taffy.rs
++++ b/gpui/src/taffy.rs
+@@ -599,6 +599,20 @@ impl TaffyLayoutEngine {
+     // So a 10.5px line leaves the box after it at y 32.5, as Chromium does, rather than at 33,
+     // and a story's boxes don't drift from Chromium's by a pixel every few rows.
+ 
++    /// The room a box's scrollbars took beside its content: the vertical one's width and the horizontal one's height.
++    pub fn scrollbar_room(&self, id: LayoutId, scale_factor: f32) -> Size<Pixels> {
++        let style = self.taffy.style(id.into()).expect(EXPECT_MESSAGE);
++        let thick = Pixels(style.scrollbar_width / scale_factor);
++        let room = |way: taffy::style::Overflow| {
++            if way == taffy::style::Overflow::Scroll {
++                thick
++            } else {
++                Pixels::ZERO
++            }
++        };
++        size(room(style.overflow.y), room(style.overflow.x))
++    }
++
+     pub fn layout_bounds(&mut self, id: LayoutId, scale_factor: f32) -> Bounds<Pixels> {
+         if let Some(layout) = self.absolute_layout_bounds.get(&id).cloned() {
+             return layout;
+@@ -760,6 +774,7 @@ layout_style! {
+     display: crate::Display,
+     overflow: Point<crate::Overflow>,
+     scrollbar_width: AbsoluteLength,
++    scrollbar_gutter: Option<crate::ScrollbarGutter>,
+     position: crate::Position,
+     box_sizing: crate::BoxSizing,
+     inset: Edges<Length>,
+@@ -912,6 +927,15 @@ impl LayoutStyle {
+             display: self.display.into(),
+             overflow: self.overflow.into(),
+             scrollbar_width: self.scrollbar_width.to_taffy(rem_size, scale_factor),
++            // Said by what draws them; a `scrollbar_width` given alone has its room at all times.
++            auto_scrollbars: match self.scrollbar_gutter {
++                None => TaffyPoint { x: false, y: false },
++                Some(gutter) => TaffyPoint {
++                    x: self.overflow.x == crate::Overflow::Scroll,
++                    y: self.overflow.y == crate::Overflow::Scroll
++                        && gutter == crate::ScrollbarGutter::Auto,
++                },
++            },
+             position: self.position.into(),
+             box_sizing: self.box_sizing.into(),
+             inset: self.inset.to_taffy(rem_size, scale_factor),
+diff --git a/gpui/src/window.rs b/gpui/src/window.rs
+index b9a8324..c128e2b 100644
+--- a/gpui/src/window.rs
++++ b/gpui/src/window.rs
+@@ -4580,6 +4580,14 @@ impl Window {
+         debug_assert!(self.rendered_entity_stack.is_empty());
+         self.invalidator.set_dirty(false);
+         self.requested_autoscroll = None;
++        // The person can have the system show its scrollbars otherwise at any time.
++        if let Some((scrollbars, look)) = cx.scrollbars {
++            let now = crate::ScrollbarLook::of(&scrollbars, cx);
++            if now != look {
++                cx.scrollbars = Some((scrollbars, now));
++                self.refresh();
++            }
++        }
+ 
+         // Restore the previously-used input handler.
+         // Place it back into a None slot (left by a previous .take()) so that
+@@ -6984,11 +6992,12 @@ impl Window {
+     #[must_use]
+     pub fn request_layout(
+         &mut self,
+-        style: Style,
++        mut style: Style,
+         children: impl IntoIterator<Item = LayoutId>,
+         cx: &mut App,
+     ) -> LayoutId {
+         self.invalidator.debug_assert_prepaint();
++        crate::elements::reserve_scrollbars(&mut style, cx);
+ 
+         cx.layout_id_buffer.clear();
+         cx.layout_id_buffer.extend(children);
+@@ -7005,6 +7014,14 @@ impl Window {
+         )
+     }
+ 
++    /// The room a box's scrollbars took beside its content, once it is laid out.
++    pub(crate) fn scrollbar_room(&self, id: LayoutId) -> Size<Pixels> {
++        let scale_factor = self.scale_factor();
++        (self.layout_engine.as_ref()).map_or(Size::default(), |engine| {
++            engine.scrollbar_room(id, scale_factor)
++        })
++    }
++
+     /// Add a node to the layout tree for the current frame. Instead of taking a `Style` and children,
+     /// this variant takes a function that is invoked during layout so you can use arbitrary logic to
+     /// determine the element's size.
+diff --git a/taffy/src/style/mod.rs b/taffy/src/style/mod.rs
+index 5ccd136..58b45d2 100644
+--- a/taffy/src/style/mod.rs
++++ b/taffy/src/style/mod.rs
+@@ -731,6 +731,9 @@ pub struct Style<S: CheapCloneStr = DefaultCheapStr> {
+     pub overflow: Point<Overflow>,
+     /// How much space (in points) should be reserved for the scrollbars of `Overflow::Scroll` and `Overflow::Auto` nodes.
+     pub scrollbar_width: f32,
++    /// Which ways a scrollbar takes its space only where the content overflows, as `overflow: auto` has it: while the
++    /// node is laid out its `overflow` that way is `Scroll` where it does and `Hidden` where it doesn't.
++    pub auto_scrollbars: Point<bool>,
+     /// The layout-affecting parts of the CSS `contain` property
+     pub contain: Contain,
+ 
+@@ -883,6 +886,7 @@ impl<S: CheapCloneStr> Style<S> {
+         direction: Direction::Ltr,
+         overflow: Point { x: Overflow::Visible, y: Overflow::Visible },
+         scrollbar_width: 0.0,
++        auto_scrollbars: Point { x: false, y: false },
+         contain: Contain::NONE,
+         #[cfg(feature = "float_layout")]
+         float: Float::None,
+@@ -1646,6 +1650,7 @@ mod tests {
+             direction: Default::default(),
+             overflow: Default::default(),
+             scrollbar_width: 0.0,
++            auto_scrollbars: Default::default(),
+             contain: Default::default(),
+             position: Default::default(),
+             #[cfg(feature = "flexbox")]
+diff --git a/taffy/src/tree/taffy_tree.rs b/taffy/src/tree/taffy_tree.rs
+index b1e9f13..8a3f7b2 100644
+--- a/taffy/src/tree/taffy_tree.rs
++++ b/taffy/src/tree/taffy_tree.rs
+@@ -9,9 +9,11 @@ use slotmap::{DefaultKey, SlotMap};
+ 
+ #[cfg(feature = "block_layout")]
+ use crate::block::BlockContext;
+-use crate::geometry::Size;
+-use crate::style::{AvailableSpace, Display, Style};
++use crate::geometry::{Point, Size};
++use crate::style::{AvailableSpace, Display, Overflow, Style};
+ use crate::sys::DefaultCheapStr;
++use crate::tree::traits::LayoutPartialTreeExt as _;
++use crate::util::ResolveOrZero;
+ use crate::tree::{
+     Cache, ClearState, Layout, LayoutContainingBlock, LayoutInput, LayoutOutput, LayoutPartialTree, NodeId, PrintTree,
+     RoundTree, RunMode, TraversePartialTree, TraverseTree,
+@@ -309,31 +311,17 @@ where
+         //
+         // If there was no cache match and a new result needs to be computed then that result will be added to the cache
+         compute_cached_layout(self, node_id, inputs, |tree, node_id, inputs| {
+-            let display_mode = tree.taffy.nodes[node_id.into()].style.display;
+-            let has_children = tree.child_count(node_id) > 0;
+-
+-            debug_log!(display_mode);
+-            debug_log_node!(inputs);
+-
+-            // Dispatch to a layout algorithm based on the node's display style and whether the node has children or not.
+-            let mut output = match (display_mode, has_children) {
+-                (Display::None, _) => compute_hidden_layout(tree, node_id),
+-                #[cfg(feature = "block_layout")]
+-                (Display::Block, true) => compute_block_layout(tree, node_id, inputs, block_ctx),
++            let style = &tree.taffy.nodes[node_id.into()].style;
++            let waits = style.auto_scrollbars;
++            if (waits.x || waits.y) && style.scrollbar_width > 0.0 && tree.child_count(node_id) > 0 {
++                return tree.compute_with_auto_scrollbars(node_id, inputs);
++            }
++            let mut output = tree.compute_uncached_layout(
++                node_id,
++                inputs,
+                 #[cfg(feature = "block_layout")]
+-                (Display::FlowRoot, true) => compute_block_layout(tree, node_id, inputs, None),
+-                #[cfg(feature = "flexbox")]
+-                (Display::Flex, true) => compute_flexbox_layout(tree, node_id, inputs),
+-                #[cfg(feature = "grid")]
+-                (Display::Grid, true) => compute_grid_layout(tree, node_id, inputs),
+-                (_, false) => {
+-                    let node_key = node_id.into();
+-                    let style = &tree.taffy.nodes[node_key].style;
+-                    let has_context = tree.taffy.nodes[node_key].has_context;
+-                    let node_context = has_context.then(|| tree.taffy.node_context_data.get_mut(node_key)).flatten();
+-                    (tree.measure_function)(inputs, node_id, node_context, style)
+-                }
+-            };
++                block_ctx,
++            );
+ 
+             // Lay out any out-of-flow candidates for which this node is the containing block.
+             // The rest bubble up via `output.oof_candidates`. This runs inside the cache-miss
+@@ -347,6 +335,120 @@ where
+             output
+         })
+     }
++
++    /// Lays a node out by its display style, whatever the cache holds.
++    fn compute_uncached_layout(
++        &mut self,
++        node_id: NodeId,
++        inputs: LayoutInput,
++        #[cfg(feature = "block_layout")] block_ctx: Option<&mut BlockContext<'_>>,
++    ) -> LayoutOutput {
++        let display_mode = self.taffy.nodes[node_id.into()].style.display;
++        let has_children = self.child_count(node_id) > 0;
++
++        debug_log!(display_mode);
++        debug_log_node!(inputs);
++
++        // Dispatch to a layout algorithm based on the node's display style and whether the node has children or not.
++        match (display_mode, has_children) {
++            (Display::None, _) => compute_hidden_layout(self, node_id),
++            #[cfg(feature = "block_layout")]
++            (Display::Block, true) => compute_block_layout(self, node_id, inputs, block_ctx),
++            #[cfg(feature = "block_layout")]
++            (Display::FlowRoot, true) => compute_block_layout(self, node_id, inputs, None),
++            #[cfg(feature = "flexbox")]
++            (Display::Flex, true) => compute_flexbox_layout(self, node_id, inputs),
++            #[cfg(feature = "grid")]
++            (Display::Grid, true) => compute_grid_layout(self, node_id, inputs),
++            (_, false) => {
++                let node_key = node_id.into();
++                let style = &self.taffy.nodes[node_key].style;
++                let has_context = self.taffy.nodes[node_key].has_context;
++                let node_context = has_context.then(|| self.taffy.node_context_data.get_mut(node_key)).flatten();
++                (self.measure_function)(inputs, node_id, node_context, style)
++            }
++        }
++    }
++
++    /// Lays out a node whose scrollbars take their space only where its content overflows: without them first, then
++    /// again with each that is needed, as one's space can make the other needed.
++    fn compute_with_auto_scrollbars(&mut self, node_id: NodeId, inputs: LayoutInput) -> LayoutOutput {
++        let key = node_id.into();
++        let style = &self.taffy.nodes[key].style;
++        let waits = style.auto_scrollbars;
++        let final_pass = inputs.run_mode == RunMode::PerformLayout;
++        // Measured, a node can overflow only the ways something bounds it: its content makes the others.
++        let bounded = Point {
++            x: inputs.known_dimensions.width.is_some()
++                || inputs.available_space.width.is_definite()
++                || !style.size.width.is_auto()
++                || !style.max_size.width.is_auto(),
++            y: inputs.known_dimensions.height.is_some()
++                || !style.size.height.is_auto()
++                || !style.max_size.height.is_auto(),
++        };
++        let known = inputs.known_dimensions.width.is_some() && inputs.known_dimensions.height.is_some();
++        let asked = Point { x: waits.x && bounded.x, y: waits.y && bounded.y };
++        if !final_pass && (known || !(asked.x || asked.y)) {
++            return self.compute_uncached_layout(
++                node_id,
++                inputs,
++                #[cfg(feature = "block_layout")]
++                None,
++            );
++        }
++        let mut shown = Point { x: false, y: false };
++        loop {
++            let overflow = &mut self.taffy.nodes[key].style.overflow;
++            if waits.x {
++                overflow.x = if shown.x { Overflow::Scroll } else { Overflow::Hidden };
++            }
++            if waits.y {
++                overflow.y = if shown.y { Overflow::Scroll } else { Overflow::Hidden };
++            }
++            // What overflows is read off where the children stand, which only a full pass says.
++            let mut output = self.compute_uncached_layout(
++                node_id,
++                LayoutInput { run_mode: RunMode::PerformLayout, ..inputs },
++                #[cfg(feature = "block_layout")]
++                None,
++            );
++            if final_pass {
++                compute_oof_layout(self, node_id, &mut output);
++            }
++            let over = self.overflows(node_id, output.size, inputs.parent_size, final_pass);
++            let next = Point { x: shown.x || (asked.x && over.x), y: shown.y || (asked.y && over.y) };
++            if next == shown {
++                return output;
++            }
++            shown = next;
++        }
++    }
++
++    /// Which ways the children of a node just laid out reach past the room its borders and scrollbars leave them, by
++    /// more than half a pixel. Those out of flow count once they are laid out, on the final pass.
++    fn overflows(&self, node_id: NodeId, size: Size<f32>, parent: Size<Option<f32>>, final_pass: bool) -> Point<bool> {
++        let style = &self.taffy.nodes[node_id.into()].style;
++        let padding = style.padding.resolve_or_zero(parent.width, |val, basis| self.calc(val, basis)).sum_axes();
++        let border = style.border.resolve_or_zero(parent.width, |val, basis| self.calc(val, basis)).sum_axes();
++        let gutter = |way: Overflow| if way == Overflow::Scroll { style.scrollbar_width } else { 0.0 };
++        let (mut min, mut max) = (Point { x: f32::MAX, y: f32::MAX }, Point { x: 0.0f32, y: 0.0f32 });
++        for child in self.child_ids(node_id) {
++            let child = &self.taffy.nodes[child.into()];
++            if child.style.display == Display::None || (!final_pass && child.style.position.is_out_of_flow()) {
++                continue;
++            }
++            let layout = &child.unrounded_layout;
++            min.x = min.x.min(layout.location.x);
++            min.y = min.y.min(layout.location.y);
++            max.x = max.x.max(layout.location.x + layout.size.width);
++            max.y = max.y.max(layout.location.y + layout.size.height);
++        }
++        Point {
++            x: max.x - min.x + padding.width + border.width + gutter(style.overflow.y) > size.width + 0.5,
++            y: max.y - min.y + padding.height + border.height + gutter(style.overflow.x) > size.height + 0.5,
++        }
++    }
+ }
+ 
+ // TraversePartialTree impl for TaffyView

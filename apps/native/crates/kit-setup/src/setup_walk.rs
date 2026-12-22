@@ -191,8 +191,8 @@ fn wire(id: &ElementId, stage: SetupStage, how: SharedString, cx: &App) -> El {
             SetupStage::Checking => {
                 node.element(Spinner::new(sub(id, "checking")).size(SpinnerSize::Small))
             }
-            SetupStage::Refused => node.element(Icon::new(IconName::Close).size(11.)),
-            SetupStage::Connected => node.element(Icon::new(IconName::Check).size(12.)),
+            SetupStage::Refused => node.glyph(Icon::new(IconName::Close).size(11.)),
+            SetupStage::Connected => node.glyph(Icon::new(IconName::Check).size(12.)),
             _ => node,
         }))
 }
@@ -209,7 +209,7 @@ impl RenderOnce for SetupBoard {
                     .child(
                         el(&STYLES, "glyph")
                             .tag("span")
-                            .element(Icon::new(here.icon).size(15.)),
+                            .glyph(Icon::new(here.icon).size(15.)),
                     )
                     .child(
                         el(&STYLES, "words")
@@ -234,7 +234,7 @@ impl RenderOnce for SetupBoard {
                             .child(
                                 el(&STYLES, "glyph")
                                     .tag("span")
-                                    .element(Icon::new(there.icon).size(15.)),
+                                    .glyph(Icon::new(there.icon).size(15.)),
                             )
                             .child(
                                 el(&STYLES, "words")
@@ -469,10 +469,10 @@ impl RenderOnce for SetupSteps {
             let tick = el(&STYLES, "tick")
                 .tag("span")
                 .map(|tick| match step.state {
-                    SetupStepState::Done => tick.element(Icon::new(IconName::Check).size(10.)),
-                    SetupStepState::Failed => tick.element(Icon::new(IconName::Close).size(10.)),
+                    SetupStepState::Done => tick.glyph(Icon::new(IconName::Check).size(10.)),
+                    SetupStepState::Failed => tick.glyph(Icon::new(IconName::Close).size(10.)),
                     SetupStepState::Now if step.asks => {
-                        tick.element(Icon::new(IconName::Lock).size(10.))
+                        tick.glyph(Icon::new(IconName::Lock).size(10.))
                     }
                     SetupStepState::Now => tick.element(
                         Spinner::new(sub(&id, format!("now-{index}"))).size(SpinnerSize::Small),

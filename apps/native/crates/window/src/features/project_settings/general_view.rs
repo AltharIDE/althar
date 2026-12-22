@@ -59,7 +59,7 @@ pub fn general(
     .on_ink(move |ink, _, _| inking.set_ink(contract_ink(ink)));
     let computer = el(&STYLES, "computer")
         .tag("span")
-        .element(Icon::new(IconName::Computer).size(13.))
+        .glyph(Icon::new(IconName::Computer).size(13.))
         .text(home.to_owned());
     let folders: Said = match model.project().and_then(|project| project.worktrees) {
         None => t.no_folders.into(),

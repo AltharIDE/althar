@@ -4,7 +4,8 @@
 use althar_kit::primitives::Button;
 use althar_kit_chrome::finder::{Finder, FinderProps, FinderWords, FoundRow};
 use gpui_kit::{
-    AnyElement, App, IntoElement, ParentElement as _, Window, div, prelude::FluentBuilder as _,
+    AnyElement, App, IntoElement, ParentElement as _, Styled as _, Window, div,
+    prelude::FluentBuilder as _,
 };
 
 use crate::{
@@ -71,6 +72,9 @@ fn example(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
         window.refresh();
     };
     div()
+        // The web's button is inline in its block: as wide as its words.
+        .flex()
+        .items_start()
         .child(
             Button::new((id.clone(), "opener"), "Find a task")
                 .track_focus(&opener)

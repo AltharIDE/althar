@@ -521,7 +521,7 @@ impl Part {
                 .into_any_element()
             })
             .map(|part| match option.icon {
-                Some(icon) => part.element(Icon::new(icon).size(14.)),
+                Some(icon) => part.glyph(Icon::new(icon).size(14.)),
                 None => part
                     .when_some(self.inline_padding, |part, inline| {
                         part.style("padding-inline", format!("{inline}px"))

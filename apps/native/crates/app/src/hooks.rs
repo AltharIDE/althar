@@ -20,6 +20,7 @@
 //! - `canvas room <id>`: a canvas drawn as in its artifact's own room, its head's actions over it, answered once drawn;
 //! - `idle [ms]`: how many frames the window draws in `ms` (5000) with nothing asked of it, and the CPU they take;
 //! - `minimise` and `activate`: puts the window away, and brings it back before the others;
+//! - `served …`: a picture as the windows read it, and a screenshot as an agent asks for one (served.rs);
 //! - `running`: what moves for as long as work runs, beside the conversation on show;
 //! - `dictate [ms]`: hears the microphone for `ms` (500) and writes down what was said, as the window's dictation would:
 //!   how many moments it heard, how loud the loudest was, and the words;
@@ -56,6 +57,8 @@
 //! - `kept <key>`, `keep <key> <value>`: what the window keeps under a key between launches, as a page's `localStorage`;
 //! - `conversation [px]`: how far down the conversation on show is scrolled, a task's or a project's, or scrolls it there;
 //! - `conversation end`, `conversation by <px>`: brings it to its end, or scrolls it that far;
+//! - `back`, `back to <px>`, `back sweep <px>`: how much of the conversation on show is read and where it stands; turns the wheel
+//!   back to there, and what is drawn then (`tree`); goes up through it, that far a frame (hooks/back.rs);
 //! - `put away`: has the windows count as put away until the app brings itself forward (GPUI hides none);
 //! - `windows`: Althar's windows, parked ones among them, each by the name a line starts with to act on it
 //!   (`@<name> tree`); `@tray` is the tray's sheet, or the island. A line that names none acts on the one on show, and
@@ -71,7 +74,8 @@
 //! - `features`: the features the window is told are on, and whether it may change them;
 //! - `shown`: the files the app showed in the file manager, which opens nothing for a spec;
 //! - `quit`: quits as the menu's Quit does, answered before the app goes;
-//! - `menu`, `menu workspaces`: the app's menus, by their labels, and whether a bar shows them; or picks Workspaces;
+//! - `menu`, `menu workspaces`: the app's menus, by their labels, their items', and whether a bar shows them; or picks Workspaces;
+//! - `full screen in|out`: tells the windows they are in full screen, as the system does, without filling it;
 //! - `go <address>`: goes to an address as the window writes them (`state`'s `asked`);
 //! - `watch <label>`, `watched <label>`: whether a part by that label shows in any frame drawn from then on;
 //! - `timed <label>`, `took`: how long the last press took to show in the part by that label, in ms (timed.rs);
@@ -108,13 +112,15 @@
 //! `ALTHAR_WINDOW_CLOCK` fixes the window's clock from its first screen (watch.rs).
 
 mod app;
+mod back;
 mod hand;
 mod hold;
+mod served;
 mod timed;
 mod watch;
 
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::io::{BufRead, Write};
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -274,6 +280,28 @@ fn name_of(view: &Entity<WindowView>) -> String {
     view.entity_id().as_u64().to_string()
 }
 
+thread_local! {
+    /// Each window made again in its place, by its name before, and its name since.
+    static MADE_AGAIN: RefCell<HashMap<String, String>> = RefCell::default();
+}
+
+/// A window was made again in its place, as a page loads again: a line that names the one before acts on it.
+pub(crate) fn made_again(before: &Entity<WindowView>, since: &Entity<WindowView>) {
+    let (before, since) = (name_of(before), name_of(since));
+    MADE_AGAIN.with_borrow_mut(|made| made.insert(before, since));
+}
+
+/// The name a window goes by now.
+fn now_named(name: &str) -> String {
+    MADE_AGAIN.with_borrow(|made| {
+        let mut name = name;
+        while let Some(since) = made.get(name) {
+            name = since;
+        }
+        name.to_owned()
+    })
+}
+
 /// A line's window (`@<name> …`), and its command.
 fn named(line: &str) -> (Named<'_>, &str) {
     let line = line.trim();
@@ -317,9 +345,10 @@ async fn heard_line(
     let windows = shell.os_windows();
     let on = match &name {
         Named::One(name) => cx.update(|cx| {
+            let name = now_named(name);
             windows.iter().find_map(|window| {
                 let (workspace, view) =
-                    (window.views(cx).into_iter()).find(|(_, view)| name_of(view) == *name)?;
+                    (window.views(cx).into_iter()).find(|(_, view)| name_of(view) == name)?;
                 Some((window.handle, view, workspace))
             })
         }),
@@ -739,6 +768,15 @@ async fn run(
             )),
         },
         ["thread", "end"] => end(view, cx),
+        ["back"] => back::standing(view, cx),
+        ["back", "to", px] => match px.parse() {
+            Ok(px) => back::to(px, view, window, session, cx),
+            Err(_) => Err(format!("a place in px, not {px}")),
+        },
+        ["back", "sweep", step] => match step.parse() {
+            Ok(step) if step > 0. => back::sweep(step, view, window, cx).await,
+            _ => Err(format!("a sweep goes a number of px a frame, not {step}")),
+        },
         ["conversation"] => conversation(view, cx),
         ["conversation", "end"] => scroll(view, None, cx),
         ["conversation", "by", by] => match by.parse::<f32>() {
@@ -815,6 +853,7 @@ async fn run(
         ["page", "link", url] => page_link(view, url, cx).await,
         ["page", "state"] => Ok(cx.update(page_state)),
         ["page", "eval", ..] => page_eval(line.splitn(3, ' ').nth(2).unwrap_or(""), cx).await,
+        ["served", ..] => served::answer(line, cx).await,
         ["inside", what, ..] => {
             let rest = line.splitn(3, ' ').nth(2).unwrap_or("");
             crate::page_hooks::answer(what, rest, view, window, cx).await

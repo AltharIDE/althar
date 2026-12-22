@@ -302,10 +302,10 @@ fn session(
             .element(LiveDot::new((id.clone(), "dot"))),
         ComputerPhase::Paused => el(&STYLES, "mark")
             .tag("span")
-            .element(Icon::new(IconName::Pause).size(12.)),
+            .glyph(Icon::new(IconName::Pause).size(12.)),
         ComputerPhase::Stopped => el(&STYLES, "mark")
             .tag("span")
-            .element(Icon::new(IconName::Computer).size(13.)),
+            .glyph(Icon::new(IconName::Computer).size(13.)),
     };
     let mut head = el(&STYLES, "head").child(mark).child(
         el(&STYLES, "main")

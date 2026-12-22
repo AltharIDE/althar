@@ -186,7 +186,7 @@ impl RenderOnce for SkillSheet {
                 move |_, _, _| {
                     let mut line = el(&STYLES, "fromLine")
                         .tag("span")
-                        .element(BrandMark::new(Brand::GitHub).size(13.))
+                        .glyph(BrandMark::new(Brand::GitHub).size(13.))
                         .child(el(&STYLES, "runs truncate").tag("code").text(from));
                     if let (true, Some(on_update)) = update.clone() {
                         line = line.element(
@@ -319,7 +319,7 @@ impl RenderOnce for SkillSheet {
                         el(&STYLES, "fileMark")
                             .tag("span")
                             .attr("aria-hidden", "true")
-                            .element(Icon::new(IconName::File).size(12.)),
+                            .glyph(Icon::new(IconName::File).size(12.)),
                     )
                     .element(Tooltip::new(
                         (id.clone(), "tip"),

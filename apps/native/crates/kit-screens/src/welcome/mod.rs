@@ -932,7 +932,7 @@ fn makers(id: &ElementId, runtimes: Option<&[RuntimeEntry]>, label: &str) -> El 
                     .aria_label(one.name.clone()))
                 .observed();
             let mark = match one.brand {
-                Some(brand) => mark.element(BrandMark::new(brand).size(18.)),
+                Some(brand) => mark.glyph(BrandMark::new(brand).size(18.)),
                 None => mark.child(el(&STYLES, "makerName").tag("span").text(one.name.clone())),
             };
             El::new().tag("li").element(
