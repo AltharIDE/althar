@@ -15,7 +15,6 @@ use althar_contract::{
 };
 use althar_store::screens::Thread;
 use althar_store::store::Shown as Kept;
-use futures_lite::FutureExt as _;
 
 use super::model::{Conversation, Head};
 use crate::model::Scope;
@@ -141,7 +140,7 @@ pub struct LiveThread {
     /// Its items as last shown, for what took the place of the window's own copies since.
     followed: RefCell<Rc<Vec<ThreadItem>>>,
     /// What was sent waits for a session to read it, and is in the queue again where none comes.
-    unstarted: RefCell<UnstartedSend>,
+    unstarted: RefCell<Option<UnstartedSend>>,
     /// The moves of those it put back, not let go of yet.
     released: Rc<RefCell<Vec<String>>>,
 }
@@ -172,23 +171,10 @@ impl LiveThread {
                 }
             })
         };
-        let released: Rc<RefCell<Vec<String>>> = Rc::default();
-        let unstarted = {
-            let (released, scope) = (released.clone(), scope.clone());
-            // The store hears each change as it is made: there is nothing to read again first.
-            UnstartedSend::new(
-                &scope.clone(),
-                || async {}.boxed_local(),
-                move |moves| {
-                    released.borrow_mut().extend(moves);
-                    scope.changed();
-                },
-            )
-        };
         LiveThread {
             followed: RefCell::default(),
-            unstarted: RefCell::new(unstarted),
-            released,
+            unstarted: RefCell::default(),
+            released: Rc::default(),
             thread_id: thread_id.to_owned(),
             scope: scope.clone(),
             items: RefCell::default(),
@@ -287,15 +273,44 @@ impl LiveThread {
     }
 
     /// What the store's items say of what was sent: its copy took the window's place, or no session came to read it.
-    fn follow(&self, absent: bool, items: &Rc<Vec<ThreadItem>>, sendings: &mut Sendings) {
+    fn follow<S: Head>(
+        &self,
+        conversation: &Conversation<S>,
+        items: &Rc<Vec<ThreadItem>>,
+        sendings: &mut Sendings,
+    ) {
         let was = self.followed.replace(items.clone());
         if !Rc::ptr_eq(&was, items) {
             sendings.followed(&was, items);
         }
-        sendings.release(&self.released.take());
+        let absent = conversation.session_absent();
+        // Read again, its head may have the session that was waited for.
+        let released = self.released.take();
+        if absent {
+            sendings.release(&released);
+        }
         let mut unstarted = self.unstarted.borrow_mut();
-        if sendings.reads() || unstarted.waits() {
-            unstarted.see(absent, items, sendings);
+        if !sendings.reads() && unstarted.is_none() {
+            return;
+        }
+        (unstarted.get_or_insert_with(|| {
+            let (head, released, scope) = (
+                conversation.clone(),
+                self.released.clone(),
+                self.scope.clone(),
+            );
+            UnstartedSend::new(
+                &self.scope,
+                move || head.read_head(),
+                move |moves| {
+                    released.borrow_mut().extend(moves);
+                    scope.changed();
+                },
+            )
+        }))
+        .see(absent, items, sendings);
+        if !sendings.reads() {
+            *unstarted = None;
         }
     }
 
@@ -307,7 +322,7 @@ impl LiveThread {
         sendings: &mut Sendings,
     ) -> Rc<Vec<ThreadItem>> {
         let items = self.items();
-        self.follow(conversation.session_absent(), &items, sendings);
+        self.follow(conversation, &items, sendings);
         let with = own.and_then(|own| match with_heads_own(sendings, &items, own) {
             Cow::Borrowed(_) => None,
             Cow::Owned(with) => Some(Rc::new(with)),
