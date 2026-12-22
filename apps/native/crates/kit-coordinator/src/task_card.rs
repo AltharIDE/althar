@@ -75,6 +75,7 @@ pub struct TaskCardWords {
     pub status: std::collections::BTreeMap<String, SharedString>,
 }
 
+type OnJump = Rc<dyn Fn(&mut Window, &mut App)>;
 type OnOpen = Rc<dyn Fn(&str, &mut Window, &mut App)>;
 
 /// The card.
@@ -305,7 +306,7 @@ pub struct TaskMarkProps {
 pub struct TaskMark {
     id: ElementId,
     props: TaskMarkProps,
-    on_jump: Option<Rc<dyn Fn(&mut Window, &mut App)>>,
+    on_jump: Option<OnJump>,
 }
 
 impl TaskMark {

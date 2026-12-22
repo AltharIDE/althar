@@ -165,8 +165,12 @@ type Started = ReturnType<typeof start>
 const quit = async ({ child, main }: Started) => {
   // The AppImage's own process runs the app as its child: the signal is the app's, by the pid its log names.
   const pid = /message="Althar started".* pid=(\d+)/.exec(read(main))?.[1]
-  if (windows) spawnSync('taskkill', ['/PID', pid ?? String(child.pid)], { stdio: 'inherit' })
-  else process.kill(Number(pid ?? child.pid), 'SIGTERM')
+  // Its main window, as the taskbar closes it: `taskkill` asks a window of its own choosing.
+  if (windows) {
+    const close = `if (-not (Get-Process -Id ${pid ?? child.pid}).CloseMainWindow()) { exit 1 }`
+    const asked = spawnSync('powershell', ['-NoProfile', '-Command', close], { stdio: 'inherit' })
+    if (asked.status !== 0) return false
+  } else process.kill(Number(pid ?? child.pid), 'SIGTERM')
   return until(() => read(main).includes('message="Althar quit"') && (child.exitCode !== null || child.signalCode !== null), 60)
 }
 
