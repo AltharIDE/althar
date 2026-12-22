@@ -40,6 +40,7 @@ use crate::host::Hosted;
 use crate::model::{Scope, State};
 use crate::navigation::Place;
 use crate::shared::models::agents::{brand_of, pinned_of};
+use crate::shared::window::preferences::{PreferenceStore, PreferencesModel};
 use crate::shared::words::workspace_name;
 use crate::state::Saved;
 use crate::views::Goes;
@@ -73,7 +74,7 @@ pub struct StartScreen {
     made: Option<ProjectSummary>,
     /// Its last step opened the project, or it was left: the window shows its own screens again.
     ended: bool,
-    crash_reports: bool,
+    preferences: PreferencesModel,
     find: Rc<Cell<bool>>,
     _telling: Task<()>,
 }
@@ -147,6 +148,7 @@ impl StartScreen {
         host: Hosted,
         goes: Goes,
         saved: Saved,
+        preferences: &Rc<PreferenceStore>,
         cx: &mut Context<StartScreen>,
     ) -> StartScreen {
         let workspace = live.read(cx).workspace().clone();
@@ -166,7 +168,7 @@ impl StartScreen {
                 None,
                 &scope,
             )),
-            crash_reports: host.crash_reports(),
+            preferences: PreferencesModel::new(preferences, &scope),
             host,
             saved,
             goes,
@@ -295,20 +297,11 @@ impl StartScreen {
     }
 
     /// The agents' step's foot: crash reports, asked once.
-    fn foot(&self, cx: &mut Context<StartScreen>) -> CrashReportsLine {
-        let me = cx.entity().downgrade();
-        CrashReportsLine::new("crash-reports", self.crash_reports)
+    fn foot(&self) -> CrashReportsLine {
+        let model = self.preferences.clone();
+        CrashReportsLine::new("crash-reports", model.now().crash_reports)
             .do_not_track(self.host.do_not_track())
-            .on_change(move |on, _, cx| {
-                let _ = me.update(cx, |this, cx| {
-                    let was = std::mem::replace(&mut this.crash_reports, on);
-                    // Shown as pressed; back where the app couldn't keep it.
-                    if !this.host.set_crash_reports(on) {
-                        this.crash_reports = was;
-                    }
-                    cx.notify();
-                });
-            })
+            .on_change(move |on, _, _| model.set("crashReports", on))
     }
 
     /// The code hosts, or the trackers, to connect one; or the walk in to the one being connected, in their place.
@@ -507,7 +500,7 @@ impl Render for StartScreen {
             .on_create(on_this(|this, cx| this.make(cx)))
             .on_open(on_this(|this, cx| this.open(cx)))
             .hosts(self.services(ServiceKind::Hosts))
-            .foot(self.foot(cx));
+            .foot(self.foot());
         // Issues are a step only where a tracker can be connected; until the list is read, as though one can.
         if trackers_offered(list.as_ref()) {
             welcome = welcome.trackers(self.services(ServiceKind::Trackers));

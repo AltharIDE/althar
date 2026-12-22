@@ -59,10 +59,10 @@ use std::{
 };
 
 use gpui_kit::{
-    AnyElement, App, Bounds, BoxShadow, Div, Element, ElementId, Entity, FocusHandle, Global,
-    GlobalElementId, Hsla, InspectorElementId, InteractiveElement, IntoElement, LayoutId,
-    MouseButton, ParentElement, Pixels, Refineable as _, RenderOnce, SharedString, Stateful,
-    StatefulInteractiveElement, StyleRefinement, Styled, TextAlign, Window,
+    AbsoluteLength, AnyElement, App, Bounds, BoxShadow, DefiniteLength, Div, Element, ElementId,
+    Entity, FocusHandle, Global, GlobalElementId, Hsla, InspectorElementId, InteractiveElement,
+    IntoElement, LayoutId, Length, MouseButton, ParentElement, Pixels, Refineable as _, RenderOnce,
+    SharedString, Stateful, StatefulInteractiveElement, StyleRefinement, Styled, TextAlign, Window,
     base::{Interpolate, MotionStatus, Transition as Policy, transition_with_status},
     canvas, div, point, px,
 };
@@ -464,7 +464,11 @@ impl Element for Scoped {
         window: &mut Window,
         cx: &mut App,
     ) {
-        self.within(|child| child.paint(window, cx));
+        let slot = (self.above.as_ref()).map(|above| place_of(&above.tree, above.slot));
+        self.within(|child| match slot {
+            Some(slot) => crate::observe::in_slot(slot, window, |window| child.paint(window, cx)),
+            None => child.paint(window, cx),
+        });
     }
 }
 
@@ -540,6 +544,11 @@ pub fn inline_run(pieces: Vec<Piece>, run: Run) -> AnyElement {
         };
     }
     inline.into_any_element()
+}
+
+/// A place in a tree, as what is recorded of a frame names it.
+fn place_of(tree: &Rc<Tree>, node: u32) -> crate::observe::Place {
+    (tree.id.0, node)
 }
 
 /// A part's own words: its text children, joined, as Testing Library's `getNodeText` reads an element's.
@@ -706,6 +715,8 @@ struct Look {
     shadows: Option<Shadows>,
     opacity: f32,
     scale: f32,
+    /// `scaleX()`: the share of its width it is drawn at.
+    across: f32,
     dx: f32,
     dy: f32,
     /// A further move by shares of its own width and height: `translate: -50%`.
@@ -757,6 +768,7 @@ impl Look {
             shadows: css.shadows.clone().map(Shadows),
             opacity: css.opacity.unwrap_or(1.),
             scale: transform.map_or(1., |transform| transform.scale) * css.scale.unwrap_or(1.),
+            across: transform.map_or(1., |transform| transform.across),
             dx: moved(
                 transform.map(|transform| transform.x),
                 alone.map(|(x, _)| x),
@@ -833,6 +845,7 @@ impl Look {
             },
             opacity: motion::mix(self.opacity, to.opacity, progress),
             scale: motion::mix(self.scale, to.scale, progress),
+            across: motion::mix(self.across, to.across, progress),
             dx: motion::mix(self.dx, to.dx, progress),
             dy: motion::mix(self.dy, to.dy, progress),
             sx: motion::mix(self.sx, to.sx, progress),
@@ -924,7 +937,9 @@ fn sample(
         look.shadows = at.shadows.clone()
     });
     property(&declared.opacity, |look, at| look.opacity = at.opacity);
-    property(&declared.scale, |look, at| look.scale = at.scale);
+    property(&declared.scale, |look, at| {
+        (look.scale, look.across) = (at.scale, at.across)
+    });
     property(&declared.moved, |look, at| {
         (look.dx, look.dy, look.sx, look.sy) = (at.dx, at.dy, at.sx, at.sy);
         look.turns = at.turns;
@@ -1095,6 +1110,8 @@ struct Build {
     /// The spans set in the runs of the parts being emitted, as the web's elements they stand for: each part takes
     /// those from where it started.
     spans: Vec<crate::observe::DomSpan>,
+    /// Where its first element is drawn: the place in another's tree ([`Above::slot`]).
+    within: Option<crate::observe::Place>,
 }
 
 impl Build {
@@ -1106,6 +1123,9 @@ impl Build {
             Some(_) => None,
             None => above.as_ref().and_then(|above| above.name()),
         };
+        let within = above
+            .as_ref()
+            .map(|above| place_of(&above.tree, above.slot));
         let (tree, spot) = match above {
             Some(above) if above.under => {
                 (Tree::beneath(above.tree.clone()), Spot::Hung(above.slot))
@@ -1127,6 +1147,7 @@ impl Build {
             pseudos: Vec::new(),
             media,
             spans: Vec::new(),
+            within,
         };
         let root = build.plant(el, spot, named);
         build.resolve_all(window, cx);
@@ -1489,6 +1510,9 @@ impl Build {
             if let Some((id, policy)) = eased("css-scale", &["transform", "scale"]) {
                 look.scale = ease(&mut ran, id, look.scale, policy, window, cx);
             }
+            if let Some((id, policy)) = eased("css-scale-x", &["transform"]) {
+                look.across = ease(&mut ran, id, look.across, policy, window, cx);
+            }
             if let Some((id, policy)) = eased("css-move", &["transform", "translate"]) {
                 let Offset(dx, dy) =
                     ease(&mut ran, id, Offset(look.dx, look.dy), policy, window, cx);
@@ -1691,6 +1715,25 @@ impl Build {
             }
     }
 
+    /// What `kids` say, in the document's order, as `textContent` reads them: words, and the elements that say theirs.
+    /// What isn't drawn (`display: none`) says its words all the same; what stands in its parent's place (`display:
+    /// contents`) says them there.
+    fn says(&self, kids: &[Kid], out: &mut Vec<crate::observe::Says>) {
+        use crate::observe::Says;
+        for kid in kids {
+            match kid {
+                Kid::Text(text) => out.push(Says::Words(text.clone())),
+                Kid::Part(kid) => match self.styles[*kid].display {
+                    Some(Display::None | Display::Contents) => {
+                        self.says(&self.parts[*kid].kids, out)
+                    }
+                    _ => out.push(Says::Element(place_of(&self.tree, self.parts[*kid].node))),
+                },
+                Kid::Any { slot, .. } => out.push(Says::Slot(place_of(&self.tree, *slot))),
+            }
+        }
+    }
+
     /// The part `at`, a span, as pieces of its block's run.
     fn span(
         &mut self,
@@ -1703,9 +1746,13 @@ impl Build {
     ) {
         let css = self.styles[at].clone();
         let this = self.spans.len();
-        self.spans.push({
+        if crate::observe::READS {
             let node = self.tree.node(self.parts[at].node);
-            crate::observe::DomSpan {
+            let mut says = Vec::new();
+            self.says(&self.parts[at].kids, &mut says);
+            let span = crate::observe::DomSpan {
+                place: place_of(&self.tree, self.parts[at].node),
+                says,
                 tag: node.tag.clone(),
                 classes: node
                     .classes
@@ -1715,8 +1762,9 @@ impl Build {
                 attrs: node.attrs.clone(),
                 text: own_text(&self.parts[at].kids),
                 parent,
-            }
-        });
+            };
+            self.spans.push(span);
+        }
         let own = inherited.under(&css);
         let css = own.underlining(css);
         let mut span = css.apply_text(css.apply_box(Span::new(), own.font), own.font);
@@ -1924,8 +1972,15 @@ impl Build {
             };
         let eased = [ease_pseudo(&before, "before"), ease_pseudo(&after, "after")];
         let kids = std::mem::take(&mut self.parts[at].kids);
-        // Its own words, as Testing Library's `getNodeText` reads them, and where its spans start.
-        let text = own_text(&kids);
+        // Its own words, as Testing Library's `getNodeText` reads them, all it says, and where its spans start.
+        let (text, says) = match crate::observe::READS {
+            true => {
+                let mut says = Vec::new();
+                self.says(&kids, &mut says);
+                (own_text(&kids), says)
+            }
+            false => Default::default(),
+        };
         let spans_from = self.spans.len();
         let flow = matches!(
             css.display,
@@ -2276,9 +2331,31 @@ impl Build {
                 .flatten()
         };
         // The web element it stands for, as a play's `querySelector` finds it.
-        let dom = {
+        let dom = crate::observe::READS.then(|| {
             let node = self.tree.node(part.node);
+            let place = place_of(&self.tree, part.node);
+            let mut says = says;
+            // What a component draws for it is its words.
+            if matches!(host, Host::Styled(_)) {
+                says.push(crate::observe::Says::Slot(place));
+            }
+            let word = |value: gpui_kit::Overflow| match value {
+                gpui_kit::Overflow::Visible => "visible",
+                gpui_kit::Overflow::Clip => "clip",
+                gpui_kit::Overflow::Hidden => "hidden",
+                gpui_kit::Overflow::Scroll => "auto",
+            };
+            let (across, down) = css
+                .overflows()
+                .unwrap_or((gpui_kit::Overflow::Visible, gpui_kit::Overflow::Visible));
+            let overflow = match across == down {
+                true => word(across).to_owned(),
+                false => format!("{} {}", word(across), word(down)),
+            };
             crate::observe::DomSaid {
+                place,
+                within: self.within.filter(|_| at == 0),
+                says,
                 tag: node.tag.clone(),
                 classes: node
                     .classes
@@ -2289,17 +2366,38 @@ impl Build {
                 text,
                 spans: self.spans.split_off(spans_from),
                 style: node.inline.clone(),
-                computed: vec![(
-                    "text-align".into(),
-                    match own.run.align.unwrap_or(TextAlign::Left) {
-                        TextAlign::Left => "left",
-                        TextAlign::Center => "center",
-                        TextAlign::Right => "right",
-                    }
-                    .into(),
-                )],
+                computed: vec![
+                    (
+                        "text-align".into(),
+                        match own.run.align.unwrap_or(TextAlign::Left) {
+                            TextAlign::Left => "left",
+                            TextAlign::Center => "center",
+                            TextAlign::Right => "right",
+                        }
+                        .into(),
+                    ),
+                    ("overflow".into(), overflow.into()),
+                    ("overflow-x".into(), word(across).into()),
+                    ("overflow-y".into(), word(down).into()),
+                    (
+                        "text-overflow".into(),
+                        match css.ellipsis {
+                            Some(true) => "ellipsis",
+                            _ => "clip",
+                        }
+                        .into(),
+                    ),
+                    (
+                        "outline-style".into(),
+                        match css.extra.outline {
+                            Some((width, Some(_))) if width > 0. => "solid",
+                            _ => "none",
+                        }
+                        .into(),
+                    ),
+                ],
             }
-        };
+        });
         let element = match (host, followed, part.key()) {
             // What the component draws of its own is under this element, as far as selectors read it.
             (Host::Styled(component), ..) => Scoped {
@@ -2397,7 +2495,10 @@ impl Build {
             }
             _ => element,
         };
-        let element = crate::observe::dom_element(element, dom);
+        let element = match dom {
+            Some(dom) => crate::observe::dom_element(element, dom),
+            None => element,
+        };
         let element = match self.parts[at].focus.take() {
             Some(focus) => Scoped {
                 above: None,
@@ -2658,6 +2759,17 @@ fn follow_pointer(host: Stateful<Div>, followed: Entity<Followed>) -> Stateful<D
         })
 }
 
+/// A `share` of a length.
+fn scaled(length: DefiniteLength, share: f32) -> DefiniteLength {
+    match length {
+        DefiniteLength::Absolute(AbsoluteLength::Pixels(length)) => (length * share).into(),
+        DefiniteLength::Absolute(AbsoluteLength::Rems(length)) => {
+            AbsoluteLength::Rems(gpui_kit::rems(length.0 * share)).into()
+        }
+        DefiniteLength::Fraction(length) => DefiniteLength::Fraction(length * share),
+    }
+}
+
 /// An element's style and what it holds, to put on its host.
 struct Dress<'a> {
     css: &'a Css,
@@ -2693,6 +2805,17 @@ impl Dress<'_> {
         }
         if let Some(height) = look.height {
             style.size.height = Some(px(height).into());
+        }
+        // `transform: scaleX()`: GPUI scales the same both ways, so a box whose width is known is drawn that much
+        // narrower where it stands, the room it leaves shared either side by where its origin is.
+        if look.across != 1.
+            && let Some(Length::Definite(width)) = style.size.width
+        {
+            let left = css.extra.origin.map_or(0.5, |(x, _)| x);
+            let room = |share: f32| Some(scaled(width, (1. - look.across) * share).into());
+            style.margin.left = room(left);
+            style.margin.right = room(1. - left);
+            style.size.width = Some(scaled(width, look.across).into());
         }
         if let Some(background) = look.background {
             style.background = Some(background.into());
@@ -2883,6 +3006,7 @@ mod tests {
             shadows: None,
             opacity: 1.,
             scale: 1.,
+            across: 1.,
             dx: 0.,
             dy: 0.,
             sx: 0.,

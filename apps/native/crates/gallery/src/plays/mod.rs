@@ -17,6 +17,7 @@ mod script;
 mod selectors;
 mod targets;
 mod values;
+mod work;
 
 #[cfg(test)]
 mod tests;

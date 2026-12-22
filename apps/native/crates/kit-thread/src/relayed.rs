@@ -123,6 +123,12 @@ impl IntoEl for Relayed {
 
         let mut words_el = el(&STYLES, "words");
         if let Some(title) = self.title {
+            // `.title::first-letter`'s `text-transform: uppercase`, which the engine has no such part for.
+            let mut letters = title.chars();
+            let title: SharedString = match letters.next() {
+                Some(first) => format!("{}{}", first.to_uppercase(), letters.as_str()).into(),
+                None => title,
+            };
             words_el = words_el.child(el(&STYLES, "title").tag("p").text(title));
         }
         el(&STYLES, "relayed")
@@ -260,7 +266,7 @@ mod window_tests {
                 .in_column()
         });
         assert!(says("From the coordinator", cx));
-        assert!(says("ne more round", cx));
+        assert!(says("One more round", cx));
         assert!(says("they want it live", cx));
     }
 

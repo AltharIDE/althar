@@ -2,7 +2,8 @@
 //! thread and what the person does in it on the window's one conversation model, who it runs on, what its composer sends,
 //! and the presses on the plans its cards propose.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
+use std::collections::HashSet;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -16,14 +17,16 @@ use futures_lite::future::{BoxedLocal, FutureExt};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
-use crate::model::Scope;
+use crate::model::{Scope, State};
 use crate::shared::composer::attachments::{Attachments, Outgoing, Said};
 use crate::shared::composer::drafts::draft_key;
 use crate::shared::conversation::composer::{Composer, Queued as QueuedMessage};
 use crate::shared::conversation::lead::{Choose, Lead};
 use crate::shared::conversation::picks::Picks;
 use crate::shared::conversation::{Composing, Conversation, LiveThread, session_of, start_of};
-use crate::shared::items::model::{Accepting, reading_locally_of, reading_now};
+use crate::shared::items::model::{
+    Accepting, id_of, in_view, reading_locally_of, reading_now, sequence_of,
+};
 use crate::shared::models::Choice;
 use crate::shared::models::agents::can_pick;
 use crate::shared::models::model_names::ModelNames;
@@ -49,6 +52,32 @@ pub struct TalkModel {
     models: Watch<Vec<AgentModels>>,
     live: LiveThread,
     shown: Cell<bool>,
+    /// What a clear takes from the thread, gone from the press until its view is read rewritten: the view's version as
+    /// it was pressed on, and what goes, by id.
+    rewriting: State<Option<Rewriting>>,
+    /// The view as it was cut, by its version.
+    cut: RefCell<Option<(i64, Watch<CoordinatorSnapshot>)>>,
+    scope: Scope,
+}
+
+#[derive(Clone)]
+struct Rewriting {
+    version: i64,
+    gone: Rc<HashSet<String>>,
+}
+
+/// What may still be open in the thread, which a clear leaves: a task's card, a draft, a question.
+fn may_stay(item: &ThreadItem) -> bool {
+    matches!(
+        item,
+        ThreadItem::TaskItem(_)
+            | ThreadItem::IssueDraftItem(_)
+            | ThreadItem::IssueChangesItem(_)
+            | ThreadItem::QuestionItem(_)
+            | ThreadItem::TaskAskItem(_)
+            | ThreadItem::SettingItem(_)
+            | ThreadItem::AutomationItem(_)
+    )
 }
 
 fn accepting(head: &CoordinatorSnapshot) -> Option<Accepting> {
@@ -102,6 +131,9 @@ impl TalkModel {
             images,
             draft,
             shown: Cell::new(false),
+            rewriting: State::new(None, scope),
+            cut: RefCell::default(),
+            scope: scope.clone(),
             workspace,
         }
     }
@@ -111,6 +143,9 @@ impl TalkModel {
         self.shown.set(shown);
         self.status.set_shown(shown);
         self.models.set_shown(shown);
+        if let Some((_, watch)) = self.cut.borrow_mut().as_mut() {
+            watch.set_shown(shown);
+        }
         if !shown {
             self.live.forget();
         }
@@ -164,8 +199,13 @@ impl TalkModel {
         self.conversation.head()
     }
 
+    /// The thread has earlier items to read. A view cut at a clear is read a page of its own, and offers no more.
     pub fn earlier(&self) -> bool {
-        self.live.earlier()
+        let cut = self
+            .conversation
+            .head()
+            .is_some_and(|head| head.view.from.is_some());
+        !cut && self.live.earlier()
     }
 
     pub fn last_sequence(&self) -> f64 {
@@ -175,11 +215,109 @@ impl TalkModel {
     /// Its items, oldest first, with those the person took back marked so.
     pub fn items(&self) -> Rc<Vec<ThreadItem>> {
         let head = self.conversation.head();
-        self.live.shown(
+        let items = self.live.shown(
             &self.conversation,
             head.as_ref().map(|head| head.items.as_slice()),
             &mut self.composing.sendings.borrow_mut(),
+        );
+        let items = match head.as_ref().filter(|head| head.view.from.is_some()) {
+            None => items,
+            Some(head) => self.in_cut_view(head, &items),
+        };
+        let rewriting = self.rewriting.get().clone();
+        let Some(rewriting) = rewriting
+            .filter(|rewriting| head.is_some_and(|head| head.view.version == rewriting.version))
+        else {
+            return items;
+        };
+        Rc::new(
+            items
+                .iter()
+                .filter(|item| !rewriting.gone.contains(id_of(item)))
+                .cloned()
+                .collect(),
         )
+    }
+
+    /// The items of the view cut at its mark: the store's that are in it, and what it carries in from before the mark, as
+    /// the cut view's own read has them.
+    fn in_cut_view(
+        &self,
+        head: &CoordinatorSnapshot,
+        items: &Rc<Vec<ThreadItem>>,
+    ) -> Rc<Vec<ThreadItem>> {
+        let view = &head.view;
+        let mut cut = self.cut.borrow_mut();
+        if cut
+            .as_ref()
+            .is_none_or(|(version, _)| *version != view.version)
+        {
+            let scope = self.scope.clone();
+            let read = keys::coordinator_view(&head.project.id, view.version);
+            let watch = self
+                .workspace
+                .reads()
+                .watch(&read, self.shown.get(), move || scope.changed());
+            *cut = Some((view.version, watch));
+        }
+        let page = cut.as_ref().and_then(|(_, watch)| watch.data());
+        let carried = page.as_ref().map_or(&[][..], |page| page.items.as_slice());
+        let mut shown: Vec<ThreadItem> = items
+            .iter()
+            .filter(|item| in_view(view, carried, item))
+            .cloned()
+            .collect();
+        let there: HashSet<String> = items.iter().map(|item| id_of(item).to_owned()).collect();
+        shown.extend(
+            carried
+                .iter()
+                .filter(|item| !there.contains(id_of(item)))
+                .cloned(),
+        );
+        shown.sort_by(|a, b| sequence_of(a).total_cmp(&sequence_of(b)));
+        Rc::new(shown)
+    }
+
+    /// Clears the thread's view, or has the coordinator forget the conversation too: gone at once, but what may still be
+    /// open, and back where it didn't go through.
+    pub fn clear(&self, forget: bool) {
+        let Some(head) = self.conversation.head() else {
+            return;
+        };
+        let gone = self
+            .items()
+            .iter()
+            .filter(|item| !may_stay(item))
+            .map(|item| id_of(item).to_owned())
+            .collect();
+        self.rewriting.set(Some(Rewriting {
+            version: head.view.version,
+            gone: Rc::new(gone),
+        }));
+        let payload = json!({ "threadId": self.thread_id });
+        let clearing = if forget {
+            self.press::<calls::ForgetConversation>(payload)
+        } else {
+            self.press::<calls::ClearView>(payload)
+        };
+        let rewriting = self.rewriting.clone();
+        self.conversation.go(async move {
+            let went = clearing.await;
+            if !went {
+                rewriting.set(None);
+            }
+            went
+        }
+        .boxed_local());
+    }
+
+    /// Shows the conversation from before the clear, or goes back to now.
+    pub fn show_earlier(&self, open: bool) {
+        self.does::<calls::ShowEarlier>(json!({ "threadId": self.thread_id, "open": open }));
+    }
+
+    pub fn undo_clear(&self) {
+        self.does::<calls::UndoClearView>(json!({ "threadId": self.thread_id }));
     }
 
     /// Agents it could run on: signed in, or that don't say; none until they are read.

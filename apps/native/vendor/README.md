@@ -16,6 +16,7 @@ goes ([the plan](../../../docs/plans/native.md), "What GPUI lacks"; [the gates](
 | `gpui_platform_apple` | 0.3.0 | `gpui`'s commit, `crates/gpui_platform_apple` | Apache-2.0 |
 | `gpui_platform_macos` | 0.3.0 | the same, `crates/gpui_platform_macos` | Apache-2.0 |
 | `gpui_platform_windows` | 0.3.0 | the same, `crates/gpui_platform_windows` | Apache-2.0 |
+| `taffy` | 0.16.1 | [DioxusLabs/taffy](https://github.com/DioxusLabs/taffy) | MIT |
 
 The commit is the one each `.crate` names in its `.cargo_vcs_info.json`. Each crate keeps its licence files.
 
@@ -194,6 +195,27 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
    right rounded up, as `ShapeResult::SnappedWidth` rounds a text's width.
 32. **An element's address** (`gpui`). A link's node had no URL: elements gain `aria_url`, AccessKit's `url`,
    which the kit gives a link from its `href`, as a browser's link says where it goes.
+35. **An observed element says it is transparent** (`gpui-base`, `test-support` only). One with an opacity of 0 read
+   as hidden, as `visibility: hidden` does; Playwright counts it as visible, since it is there and takes a press, as
+   a tab's × does before it is pointed at. `ElementSnapshot::transparent` says so, and the app's driver reads it.
+
+33. **A row that shrinks to fit is no wider than what there is** (`taffy`). Taffy gave a flex row sized to its content
+   the length of its longest line, though there was less room: one in a column that aligns to its start, or placed
+   absolutely, ran past its box, and the text in it never wrapped. A row's width is now CSS's `fit-content`: what
+   there is where its items are wider, and no less than they need at their narrowest. A height isn't fitted.
+34. **A drop shadow is cut out of its box, and its corners grow with its spread** (`gpui`, `gpui_renderer_wgpu`,
+   `gpui_platform_apple`). GPUI painted a drop shadow whole, so a translucent box was darkened by its own. CSS paints
+   none of it inside the border box; under an opaque background it runs a pixel under the edge, as Chromium has it,
+   so no seam shows. A spread shadow's corners are its box's grown by the spread, where GPUI kept the box's.
+35. **What takes focus and what scrolls, kept for a test** (`gpui`, `test-support` only). An element that takes focus
+   with no id has no accessibility node, and nothing said how far one had scrolled. While lines of text are kept
+   (patch 7), `Window::kept_interactive` lists what a frame laid out that does either, each before what it holds: its
+   box, its focus handle, its scroll offset (shared, so setting it scrolls it) and how large its content is. The
+   gallery's plays focus and scroll by it.
+36. **When what is drawn shows, for a motion a test steps** (`gpui`, `test-support` only). A test draws what an event
+   or a timer changes at once, where a person's window draws it at the display's next frame, so a motion started a
+   fraction of a frame early. `BackgroundExecutor::draw_at` has `now()`, which motions read, answer when what is drawn
+   at a time shows; timers still run on the clock itself. The gallery's motion capture steps frames by it.
 
 ### What the patches don't do yet
 
