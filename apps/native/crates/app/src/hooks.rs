@@ -617,6 +617,7 @@ fn element(element: &ElementSnapshot, node: Option<&observe::Node>) -> Value {
     if let Some(node) = node {
         // The lines painted before it are of what is under it; and what it is seen through.
         said["from"] = node.lines.start.into();
+        said["to"] = node.lines.end.into();
         said["clip"] = bounds(node.clip);
         if let Some(level) = node.node.level() {
             said["level"] = level.into();
