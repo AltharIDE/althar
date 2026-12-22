@@ -213,7 +213,7 @@ fn direct3d_draws_what_the_other_platforms_do() {
         "the stripes"
     );
     assert_eq!(
-        (at(41., 11.), at(45., 11.)),
+        (at(41., 11.), at(44., 11.)),
         ([0; 3], [255; 3]),
         "past its corner"
     );

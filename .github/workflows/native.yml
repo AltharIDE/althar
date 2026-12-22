@@ -76,14 +76,23 @@ jobs:
           libwayland-dev libx11-xcb-dev libxcb1-dev libfontconfig-dev libfreetype-dev libzstd-dev
       - run: cargo clippy --locked -p althar-native -- -D warnings
         working-directory: apps/native
-      # And for Windows, which draws through a renderer of its own: what GPUI's other two learn, it has to as well.
-      - run: |
-          rustup target add x86_64-pc-windows-gnu
-          sudo apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64
-          scripts/crossCheck.sh windows --locked -p althar-native
-        working-directory: apps/native
       # The window's models without its views, as their own tests build them: none reaches for GPUI.
       - run: cargo clippy --locked -p althar-window --no-default-features -- -D warnings
+        working-directory: apps/native
+
+  # The app type-checked for Windows, which draws through a renderer of its own: what GPUI's other two learn, it has to as
+  # well. Beside `verify`, whose answers don't wait on the compiler this fetches.
+  windows-checked:
+    name: Native for Windows, type-checked
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+      - run: rustup show && rustup target add x86_64-pc-windows-gnu
+      - run: >-
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64-posix
+          g++-mingw-w64-x86-64-posix
+      - run: scripts/crossCheck.sh windows --locked -p althar-native
         working-directory: apps/native
 
   # The crates on GPUI, built and tested on each platform the app ships on, so a wave is checked on macOS and Windows

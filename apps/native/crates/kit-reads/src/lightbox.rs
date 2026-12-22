@@ -7,8 +7,7 @@
 //! The frame's size is worked out here as Lightbox.module.css works it out (`.image`'s `min()` of the picture's own
 //! width, the window's and the height the caption leaves, at the picture's shape): the engine reads neither
 //! `aspect-ratio` nor `calc()` of a custom property times a length. The caption's height is measured as it is drawn,
-//! as the web's observer measures it. Saving the one showing (`onSave`) and an animated picture's play aren't drawn
-//! yet; an animated one shows its poster.
+//! as the web's observer measures it.
 
 use std::{rc::Rc, sync::Arc};
 
@@ -37,7 +36,10 @@ use gpui_kit::{
     prelude::FluentBuilder as _, px,
 };
 
-use crate::shell::{ImageRef, ImageStatus, PictureSaved, SavePicture};
+use crate::{
+    save_picture::{self, savable},
+    shell::{ImageRef, ImageStatus, SavePicture},
+};
 
 static STYLES: Module = Module::new("thread/Lightbox/Lightbox.module.css");
 
@@ -162,6 +164,10 @@ impl ImageView {
             true => image.thumb.clone().or(image.src.clone()),
             false => image.src.clone(),
         };
+        let src = match image.animated {
+            true => src.map(|src| image.poster.clone().unwrap_or(src)),
+            false => src,
+        };
         if image.status == Some(ImageStatus::Loading) {
             let id = SharedString::from(format!("waiting-{}", image.name));
             return classed(
@@ -176,16 +182,10 @@ impl ImageView {
         }
         let failed = image.status == Some(ImageStatus::Failed);
         let shown = match (&src, failed) {
-            (Some(src), false) => {
-                let src = match image.animated {
-                    true => image.poster.clone().unwrap_or(src.clone()),
-                    false => src.clone(),
-                };
-                match addressed(&src) {
-                    Some(shot) => Some(Some(Drawn::Shot(Box::new(shot)))),
-                    None => Some(svg_of(&src).map(Drawn::Document)),
-                }
-            }
+            (Some(src), false) => Some(match addressed(src) {
+                Some(shot) => Some(Drawn::Shot(Box::new(shot))),
+                None => svg_of(src).map(Drawn::Document),
+            }),
             _ => None,
         };
         match shown {
@@ -195,6 +195,7 @@ impl ImageView {
                 classed(
                     el(&STYLES, "img")
                         .tag("img")
+                        .attr("src", src.clone().unwrap_or_default())
                         .when(fit == Fit::Cover, |img| img.class(&STYLES, "cover"))
                         .attr("data-state", "loaded")
                         .when_some(src.clone(), |img, src| img.attr("src", src.to_string()))
@@ -261,21 +262,6 @@ impl RenderOnce for ImageView {
     }
 }
 
-/// Saving the picture showing, as its button shows it.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub enum Saving {
-    #[default]
-    Idle,
-    Busy,
-    Saved,
-    Failed(SharedString),
-}
-
-/// A picture there is an original of to save: one with its address, neither still coming nor lost.
-pub fn savable(image: &ImageRef) -> bool {
-    image.src.is_some() && image.status.is_none()
-}
-
 /// What a lightbox keeps across frames.
 #[derive(Default)]
 struct Kept {
@@ -291,7 +277,6 @@ struct Kept {
     playing: Option<SharedString>,
     layer: Option<Layer>,
     focused: bool,
-    saving: Saving,
 }
 
 /// Something done, told nothing more.
@@ -469,6 +454,7 @@ impl Lightbox {
         let child =
             |what: &str| ElementId::NamedChild(Arc::new(id.clone()), what.to_owned().into());
         let kept: Entity<Kept> = window.use_keyed_state(child("kept"), cx, |_, _| Kept::default());
+        let saved = save_picture::saving(child("save"), window, cx);
         let count = images.len();
         if count == 0 {
             return WithOverlay::new(div().size(px(0.)), None, tokens::Z_DIALOG);
@@ -498,8 +484,8 @@ impl Lightbox {
                 }
                 kept.actual = None;
                 kept.playing = None;
-                kept.saving = Saving::Idle;
             });
+            saved.update(cx, |saved, _| saved.rest());
         }
         let zoomed = known.is_some() && kept.read(cx).actual.as_ref() == Some(&key);
         let viewport = window.viewport_size();
@@ -516,7 +502,7 @@ impl Lightbox {
 
         // Moves to another, as the parent drives it or as it keeps it.
         let go: OnIndex = {
-            let kept = kept.clone();
+            let (kept, saved) = (kept.clone(), saved.clone());
             let on_index_change = on_index_change.clone();
             Rc::new(move |to, window, cx| {
                 // another one showing starts fitted, still and unsaved, however soon it is moved from again
@@ -524,8 +510,8 @@ impl Lightbox {
                     kept.at = Some(to);
                     kept.actual = None;
                     kept.playing = None;
-                    kept.saving = Saving::Idle;
                 });
+                saved.update(cx, |saved, _| saved.rest());
                 if let Some(on) = &on_index_change {
                     on(to, window, cx);
                 }
@@ -572,7 +558,14 @@ impl Lightbox {
         // Each picture fades in as it first comes; one come back to is complete before it is drawn, as the browser
         // that has it says (`img.complete`), and is simply there.
         let had = kept.read(cx).had.contains(&key);
-        let picture = ImageView::new(image.clone()).loaded(had).el();
+        // An animated one is its poster until the person plays it: then its original, which moves.
+        let playing = image.animated && kept.read(cx).playing.as_ref() == Some(&key);
+        let picture = ImageView::new(ImageRef {
+            animated: image.animated && !playing,
+            ..image.clone()
+        })
+        .loaded(had || playing)
+        .el();
         let measured = known.is_some() && upfront.is_none() && !zoomed;
         let picture = match (zoomed, measured, known) {
             (true, _, Some((w, h))) => picture
@@ -641,7 +634,6 @@ impl Lightbox {
             .child(facts);
         let mut actions = el(&STYLES, "actions").tag("span");
         if image.animated {
-            let playing = kept.read(cx).playing.as_ref() == Some(&key);
             let (kept, key) = (kept.clone(), key.clone());
             actions = actions.element(
                 ActionButton::new(child("play"), if playing { t.pause } else { t.play })
@@ -677,40 +669,14 @@ impl Lightbox {
                 );
         }
         if let Some(save) = on_save.filter(|_| savable(&image)) {
-            let saving = kept.read(cx).saving.clone();
-            let said = words().kit.thread.save_picture;
-            let (icon, label): (IconName, SharedString) = match &saving {
-                Saving::Saved => (IconName::Check, said.saved.into()),
-                Saving::Failed(why) => (IconName::Problem, why.clone()),
-                Saving::Busy => (IconName::Download, said.busy.into()),
-                Saving::Idle => (IconName::Download, said.label.into()),
-            };
-            let (kept, image) = (kept.clone(), image.clone());
+            let (icon, label) = (saved.read(cx).saving).looks(&words().kit.thread.save_picture);
+            let (saved, image) = (saved.clone(), image.clone());
             actions = actions.element(
                 ActionButton::new(child("save"), label)
                     .icon(icon)
                     .tone(ActionTone::OnDark)
                     .on_click(move |_, window, cx| {
-                        if kept.read(cx).saving == Saving::Busy {
-                            return;
-                        }
-                        kept.update(cx, |kept, _| kept.saving = Saving::Busy);
-                        let task = save(image.clone(), window, cx);
-                        let kept = kept.clone();
-                        cx.spawn(async move |cx| {
-                            let done = task.await;
-                            kept.update(cx, |kept, cx| {
-                                kept.saving = match done {
-                                    PictureSaved::Saved => Saving::Saved,
-                                    PictureSaved::Cancelled => Saving::Idle,
-                                    PictureSaved::Failed { why } => Saving::Failed(
-                                        words().kit.thread.save_picture.failed(&why).into(),
-                                    ),
-                                };
-                                cx.notify();
-                            });
-                        })
-                        .detach();
+                        save_picture::start(&saved, &save, image.clone(), window, cx);
                         window.refresh();
                     }),
             );
@@ -739,6 +705,15 @@ impl Lightbox {
             kept.update(cx, |kept, _| kept.focused = true);
             let focus = close_focus.clone();
             after_frame(window, cx, move |window, cx| focus.focus(window, cx));
+        } else {
+            // The button pressed may go with the picture it was for (Play): its focus is the dialog's then, as Radix's
+            // gives it, or no key would be heard.
+            let content = althar_kit::control::focus_handle(&child("content"), window, cx);
+            after_frame(window, cx, move |window, cx| {
+                if (window.focused(cx)).is_none_or(|on| !on.is_rendered(window)) {
+                    content.focus(window, cx);
+                }
+            });
         }
         let told = kept.clone();
         let caption_el = el(&STYLES, "caption")
@@ -1124,5 +1099,158 @@ mod tests {
         settle(cx);
         keys("escape", cx);
         assert_eq!(closed.get(), 1);
+    }
+
+    /// What an SVG document `width` wide is addressed by.
+    fn drawing(width: u32) -> gpui_kit::SharedString {
+        format!("data:image/svg+xml,<svg width=\"{width}\" height=\"20\"></svg>").into()
+    }
+
+    /// The address of the picture drawn.
+    fn drawn(cx: &mut VisualTestContext) -> Option<String> {
+        cx.update(|window, _| althar_kit::observe::dom(window))
+            .into_iter()
+            .filter(|element| element.tag.as_ref() == "img")
+            .find_map(|element| {
+                (element.attrs.iter())
+                    .find(|(name, _)| name.as_ref() == "src")
+                    .map(|(_, src)| src.to_string())
+            })
+    }
+
+    fn click_on(name: &str, cx: &mut VisualTestContext) {
+        let at = button(name, cx).expect(name).bounds.center();
+        click(at, cx);
+        after(Duration::from_millis(20), cx);
+    }
+
+    #[test]
+    fn it_opens_a_gif_paused_plays_it_on_request_and_stops_when_another_opens() {
+        let t = words().kit.thread.lightbox;
+        let (poster, moving) = (drawing(40), drawing(60));
+        let mut app = app();
+        let cx = open(&mut app, {
+            let (poster, moving) = (poster.clone(), moving.clone());
+            move |_, _| {
+                let gif = ImageRef {
+                    animated: true,
+                    src: Some(moving.clone()),
+                    thumb: Some(poster.clone()),
+                    poster: Some(poster.clone()),
+                    ..shot("Opening")
+                };
+                Lightbox::new("shots", vec![gif, shot("Before")], |_, _| {}).into_any_element()
+            }
+        });
+        settle(cx);
+        assert_eq!(drawn(cx).as_deref(), Some(&*poster));
+        click_on(t.play, cx);
+        assert_eq!(drawn(cx).as_deref(), Some(&*moving));
+        click_on(t.pause, cx);
+        assert_eq!(drawn(cx).as_deref(), Some(&*poster));
+        click_on(t.play, cx);
+        // Play had the focus, and the next has none: the keys are heard all the same.
+        keys("right", cx);
+        after(Duration::from_millis(20), cx);
+        keys("left", cx);
+        assert!(button(t.play, cx).is_some());
+        assert_eq!(drawn(cx).as_deref(), Some(&*poster));
+    }
+
+    #[test]
+    fn it_takes_focus_and_keeps_it_inside_while_open() {
+        let behind: Rc<RefCell<Option<gpui_kit::FocusHandle>>> = Rc::default();
+        let mut app = app();
+        let cx = open(&mut app, {
+            let behind = behind.clone();
+            move |_, cx| {
+                let handle = (behind.borrow_mut())
+                    .get_or_insert_with(|| cx.focus_handle().tab_stop(true))
+                    .clone();
+                div()
+                    .child(div().id("behind").size_4().track_focus(&handle))
+                    .child(Lightbox::new(
+                        "shots",
+                        vec![shot("Before"), shot("After")],
+                        |_, _| {},
+                    ))
+                    .into_any_element()
+            }
+        });
+        settle(cx);
+        for _ in 0..5 {
+            cx.update(|window, cx| {
+                let on = window.focused(cx).expect("a control of its own");
+                assert!(Some(on) != *behind.borrow());
+            });
+            keys("tab", cx);
+        }
+        // The dialog hears its keys from wherever in it the focus went.
+        assert_eq!(showing(cx), "Before");
+        keys("right", cx);
+        assert_eq!(showing(cx), "After");
+    }
+
+    #[test]
+    fn it_saves_the_one_showing_and_a_late_answer_says_nothing_of_the_next() {
+        use crate::shell::PictureSaved;
+
+        let t = words().kit.thread.save_picture;
+        let asked: Rc<RefCell<Vec<String>>> = Rc::default();
+        let takes = Duration::from_millis(500);
+        let mut app = app();
+        let cx = open(&mut app, {
+            let asked = asked.clone();
+            move |_, _| {
+                let asked = asked.clone();
+                let addressed = |label| ImageRef {
+                    src: Some(drawing(40)),
+                    ..shot(label)
+                };
+                Lightbox::new(
+                    "shots",
+                    vec![addressed("Before"), addressed("After")],
+                    |_, _| {},
+                )
+                .on_save(Rc::new(move |image, _, cx| {
+                    asked.borrow_mut().push(image.name.to_string());
+                    cx.spawn(async move |cx| {
+                        cx.background_executor().timer(takes).await;
+                        PictureSaved::Saved
+                    })
+                }))
+                .into_any_element()
+            }
+        });
+        settle(cx);
+        // One kept says so for a moment, and is to download again after it.
+        click_on(t.label, cx);
+        assert!(button(t.busy, cx).is_some());
+        after(takes, cx);
+        assert!(button(t.saved, cx).is_some());
+        after(save_picture::SAID, cx);
+        assert!(button(t.label, cx).is_some());
+        // Moved on from while its save is under way, it leaves the next at rest however that goes.
+        click_on(t.label, cx);
+        keys("right", cx);
+        assert!(button(t.label, cx).is_some());
+        after(takes, cx);
+        assert!(button(t.label, cx).is_some());
+        click_on(t.label, cx);
+        assert_eq!(*asked.borrow(), ["before.png", "before.png", "after.png"]);
+    }
+
+    #[test]
+    fn it_offers_no_download_without_a_save() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            let image = ImageRef {
+                src: Some(drawing(40)),
+                ..shot("Before")
+            };
+            Lightbox::new("shots", vec![image], |_, _| {}).into_any_element()
+        });
+        settle(cx);
+        assert!(button(words().kit.thread.save_picture.label, cx).is_none());
     }
 }

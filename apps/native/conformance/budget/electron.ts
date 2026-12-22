@@ -96,6 +96,15 @@ export const electronDriver = (facts: Facts, size: { readonly width: number; rea
       await toConversation(page)
       await shownThread(page).locator('[data-item]').first().waitFor()
       current = task
+    } else if (one.do === 'changed file') {
+      await page
+        .getByRole('radiogroup', { name: 'Face' })
+        .getByRole('radio', { name: /Outputs/ })
+        .click()
+      await page.getByRole('button', { name: `Open the diff of ${one.path}` }).click()
+      const changes = page.getByRole('dialog', { name: 'Changes' })
+      await changes.getByRole('radio', { name: /Rendered/ }).click()
+      await changes.locator('img[src^="data:"]').first().waitFor()
     } else {
       if (current?.first === undefined) throw cannotTake(one, 'No thread on show whose first item the seed wrote')
       await scrollThrough(page, current.first)
