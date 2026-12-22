@@ -11,6 +11,7 @@ pub mod finder;
 pub mod foot;
 pub mod home;
 pub mod project;
+pub mod settings;
 pub mod start;
 pub mod tabs;
 pub mod workspaces;
