@@ -7,8 +7,10 @@ use althar_kit_setup::control_center::{
     ControlToggle, ControlTone, ControlWords, DockPreview, MarkGlance,
 };
 use gpui_kit::{AnyElement, App, IntoElement, ParentElement, Window, div};
+use serde::Deserialize as _;
 
 use crate::{
+    data::{ElementKind, Value},
     stories::primitives::popover::opener,
     tree::{Props, Registry},
 };
@@ -87,9 +89,59 @@ fn said(props: &Props, keys: &[&str]) -> String {
         .join(" ")
 }
 
+/// What a module's parts say in its name, as the web's button is named by its contents.
+fn contents(value: &Value, said: &mut Vec<String>) {
+    match value {
+        Value::String(words) => said.push(words.to_string()),
+        Value::Array(values) => values.iter().for_each(|value| contents(value, said)),
+        Value::Element(element) => {
+            let prop = |key: &str| element.props.get(key).unwrap_or(&Value::Null);
+            let component = match &element.kind {
+                ElementKind::Component(_) => &*element.name,
+                _ => "",
+            };
+            match component {
+                "ControlAgents" => said.extend(
+                    read::<AgentGlance>(prop("agents"))
+                        .iter()
+                        .map(AgentGlance::said),
+                ),
+                "ControlMarks" => said.extend(
+                    read::<MarkGlance>(prop("marks"))
+                        .iter()
+                        .map(MarkGlance::said),
+                ),
+                "ControlLine" => {
+                    let mut words = Vec::new();
+                    contents(prop("children"), &mut words);
+                    let tone = prop("tone")
+                        .str()
+                        .filter(|tone| *tone == "yours")
+                        .map(|_| ControlTone::Yours);
+                    said.push(ControlLine::said(tone, &words.join(" ")));
+                }
+                "ControlWords" => {
+                    contents(prop("title"), said);
+                    contents(prop("line"), said);
+                }
+                _ => contents(prop("children"), said),
+            }
+        }
+        _ => {}
+    }
+}
+
+fn read<T: serde::de::DeserializeOwned>(value: &Value) -> Vec<T> {
+    Vec::<T>::deserialize(value).unwrap_or_default()
+}
+
 fn control_module(props: &Props, _: &mut Window, _: &mut App) -> AnyElement {
+    let mut name = vec![said(props, &["title", "aside"])];
+    if let Some(children) = props.raw("children") {
+        contents(children, &mut name);
+    }
     let mut module = ControlModule::new(props.id(), props.text("title"))
-        .name(said(props, &["title", "aside", "children"]))
+        .name(name.join(" "))
         .place(props.get::<ControlPlace>("place"));
     if let Some(aside) = props.node("aside") {
         module = module.aside(aside);

@@ -4,9 +4,12 @@
 //! of links at its foot ([`ControlLink`]).
 //!
 //! The panel grows and shrinks to what it holds (`Fit`): on the web its height eases from one to the next, which the
-//! engine doesn't draw (a transition of a size); here it is what it holds at once.
+//! engine doesn't draw (a transition of a size); here it is what it holds at once, to the whole pixel.
 
-use std::{cell::RefCell, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
 
 use althar_kit::{
     control::focus_handle,
@@ -21,8 +24,9 @@ use althar_kit::{
 };
 use althar_words::words;
 use gpui_kit::{
-    AnyElement, App, ClickEvent, ElementId, IntoElement, ParentElement, RenderOnce, Role,
-    SharedString, StatefulInteractiveElement as _, StyleRefinement, Styled, Window,
+    AnyElement, App, Bounds, ClickEvent, Element, ElementId, GlobalElementId, InspectorElementId,
+    InteractiveElement as _, IntoElement, LayoutId, ParentElement, Pixels, RenderOnce, Role,
+    SharedString, StatefulInteractiveElement as _, StyleRefinement, Styled, Window, div,
     prelude::FluentBuilder as _,
 };
 use serde::Deserialize;
@@ -185,14 +189,96 @@ impl RenderOnce for ControlCenter {
             })
             .read(cx)
             .clone();
-        let mut inner = el(&STYLES, "inner");
+        // `Fit`: the panel is as tall as what is open, to the whole pixel (`offsetHeight`), from the frame after it
+        // is measured.
+        let height = window
+            .use_keyed_state((self.id.clone(), "fit"), cx, |_, _| {
+                Rc::new(Cell::new(None::<f32>))
+            })
+            .read(cx)
+            .clone();
+        let measured = height.clone();
+        let mut inner = el(&STYLES, "inner")
+            .on(div().id(sub(&self.id, "inner")))
+            .finish(move |host| {
+                gpui_kit::IntoElement::into_any_element(Measured {
+                    child: gpui_kit::IntoElement::into_any_element(host),
+                    height: measured,
+                })
+            });
         for child in self.children {
             inner = inner.element(child);
         }
-        el(&STYLES, "panel").styling(
-            self.popover
-                .child(Provide::new(opened, el(&STYLES, "fit").child(inner))),
-        )
+        // `.panel`'s own `open`: from a point 24px in from its right edge, 6px above its place.
+        el(&STYLES, "panel").styling(self.popover.entrance(24., -6.).child(Provide::new(opened, {
+            let mut fit = el(&STYLES, "fit");
+            if let Some(height) = height.get() {
+                fit = fit.style("height", format!("{}px", height.round()));
+            }
+            fit.child(inner)
+        })))
+    }
+}
+
+/// What `Fit` measures: the inner's box, kept as it is laid out, asking for another frame when it changes.
+struct Measured {
+    child: AnyElement,
+    height: Rc<Cell<Option<f32>>>,
+}
+
+impl Element for Measured {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        (self.child.request_layout(window, cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let height = f32::from(bounds.size.height);
+        if self
+            .height
+            .replace(Some(height))
+            .is_none_or(|was| (was - height).abs() > 0.01)
+        {
+            window.request_animation_frame();
+        }
+        self.child.prepaint(window, cx);
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.child.paint(window, cx);
     }
 }
 
@@ -613,6 +699,18 @@ impl RenderOnce for ControlLine {
     }
 }
 
+impl ControlLine {
+    /// What a line says to a screen reader, as part of its module's name: its words, and what a yours line adds.
+    pub fn said(tone: Option<ControlTone>, words_said: &str) -> String {
+        match tone {
+            Some(ControlTone::Yours) => {
+                format!("{words_said} , {}", words().kit.setup.control_line.yours)
+            }
+            _ => words_said.to_owned(),
+        }
+    }
+}
+
 /// An agent, as a module shows it at a glance.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 pub struct AgentGlance {
@@ -623,6 +721,13 @@ pub struct AgentGlance {
     pub line: SharedString,
     #[serde(default)]
     pub tone: Option<ControlTone>,
+}
+
+impl AgentGlance {
+    /// What it says in its module's name.
+    pub fn said(&self) -> String {
+        format!("{} {}", self.name, ControlLine::said(self.tone, &self.line))
+    }
 }
 
 /// The agents, each by its mark, its name and how it stands.
@@ -673,6 +778,17 @@ pub struct MarkGlance {
     pub yours: bool,
 }
 
+impl MarkGlance {
+    /// What it says in its module's name.
+    pub fn said(&self) -> String {
+        if self.yours {
+            format!("{}, {}", self.name, words().kit.setup.control_line.yours)
+        } else {
+            self.name.to_string()
+        }
+    }
+}
+
 /// Marks in a row, each named for whoever can't see it.
 #[derive(IntoElement)]
 pub struct ControlMarks {
@@ -687,18 +803,13 @@ impl ControlMarks {
 
 impl RenderOnce for ControlMarks {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        let yours = words().kit.setup.control_line.yours;
         el(&STYLES, "marks")
             .tag("span")
             .children(self.marks.into_iter().map(|mark| {
                 el(&STYLES, if mark.faint { "mark faint" } else { "mark" })
                     .tag("span")
                     .child(chip(mark.brand, 24.))
-                    .element(VisuallyHidden::new(if mark.yours {
-                        format!("{}, {yours}", mark.name)
-                    } else {
-                        mark.name.to_string()
-                    }))
+                    .element(VisuallyHidden::new(mark.said()))
                     .when(mark.yours, |part| {
                         part.child(el(&STYLES, "markDot").tag("span"))
                     })

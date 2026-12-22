@@ -271,12 +271,21 @@ fn fills(node: Option<&Value>) -> bool {
     }
 }
 
-/// Whether a cell's part is given its width as a number: its `width` prop, which a kit component sets on its root.
+/// Whether a cell's part is given its width as a number: its `width` prop, which a kit component sets on its root,
+/// or its own `style`'s.
 fn sized(node: Option<&Value>) -> bool {
     let Some(Value::Element(element)) = node else {
         return false;
     };
-    !element.is_html() && matches!(element.props.get("width"), Some(Value::Number(_)))
+    let width = if element.is_html() {
+        element
+            .props
+            .get("style")
+            .and_then(|style| style.get("width"))
+    } else {
+        element.props.get("width")
+    };
+    matches!(width, Some(Value::Number(_)))
 }
 
 /// Whether a cell's part grows in its stage: its own `style` sets `flex` (`flex: 1`), as a part as wide as its cell's.
