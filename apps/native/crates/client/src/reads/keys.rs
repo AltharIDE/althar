@@ -327,6 +327,40 @@ pub fn connections() -> Read<althar_contract::ConnectionList> {
     Read::call::<calls::ListConnections>(ReadKey::new("connections"), ())
 }
 
+/// What a project's artifacts' chats are drawing (`['artifactsDrawing', projectId]`).
+pub fn artifacts_drawing(project_id: &str) -> Read<Vec<althar_contract::ArtifactDrawing>> {
+    Read::call::<calls::ListArtifactsDrawing>(
+        ReadKey::new("artifactsDrawing").of(project_id.to_owned()),
+        althar_contract::ListArtifactsDrawingPayload {
+            project_id: project_id.to_owned(),
+            ..Default::default()
+        },
+    )
+}
+
+/// What a connection's sign-in can do for one project's repositories there (`['connection-check', …]`): never another
+/// project's answer, or one from before a repository was added.
+pub fn connection_check(
+    connection_id: &str,
+    project: &str,
+    repositories: &[String],
+) -> Read<althar_contract::ConnectionCheck> {
+    let mut there: Vec<String> = repositories.iter().map(|one| one.to_lowercase()).collect();
+    there.sort();
+    Read::call::<calls::CheckConnection>(
+        ReadKey::new("connection-check")
+            .of(connection_id.to_owned())
+            .of(project.to_owned())
+            .of(there.join(" ")),
+        althar_contract::CheckConnectionPayload {
+            connection_id: connection_id.to_owned(),
+            project: Some(project.to_owned()),
+            ..Default::default()
+        },
+    )
+    .stale_after(Some(5 * 60_000))
+}
+
 /// A project's repositories, as this Mac has them: read again whenever the project changes (`['repositories', projectId]`).
 pub fn repositories(project_id: &str) -> Read<Vec<althar_contract::ProjectRepository>> {
     Read::call::<calls::GetRepositories>(

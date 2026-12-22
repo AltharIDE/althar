@@ -9,8 +9,11 @@ pub mod card;
 pub mod card_view;
 pub mod clear_chat;
 pub mod drafting_card;
+#[cfg(feature = "views")]
+pub mod first_connections_card;
 pub mod first_connections_view;
 pub mod front;
+pub mod header_reads;
 pub mod hidden_cards;
 pub mod model;
 pub mod plan_card;

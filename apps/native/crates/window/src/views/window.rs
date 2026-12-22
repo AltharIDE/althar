@@ -1703,6 +1703,10 @@ impl Render for WindowView {
             }));
         let around = self.around.clone();
         let workspace = self.navigator.asked().workspace.clone();
+        if let (Some(Screen::Home(home)), Some(menu)) = (self.shown_screen(), &self.workspaces_menu)
+        {
+            home.update(cx, |home, _| home.set_elsewhere(menu.clone()));
+        }
         if let Some((opening, dressed)) = self.opening(&workspace, window, cx) {
             return root.child(opening).child(around).children(
                 self.chrome
