@@ -17,6 +17,8 @@ pub const SLACK: Pixels = px(90.);
 struct Pinned {
     pinned: bool,
     last: Pixels,
+    /// How far down it could go as it was last drawn.
+    end: Pixels,
 }
 
 /// Whether a scroller is at its bottom, and the way down.
@@ -39,6 +41,7 @@ pub fn stick_to_bottom(
     let state = window.use_keyed_state(id, cx, |_, _| Pinned {
         pinned: true,
         last: px(0.),
+        end: px(0.),
     });
     // How far down it is scrolled, and how far it can go: GPUI's offset grows negative downwards.
     let (top, end) = (-handle.offset().y, handle.max_offset().y);
@@ -48,7 +51,10 @@ pub fn stick_to_bottom(
         } else if top < state.last {
             state.pinned = false;
         }
-        if state.pinned && top < end {
+        // Only what is inside growing moves it: a little way up from the bottom, the reader stays where they went, though
+        // the bottom is followed still from there.
+        let grew = std::mem::replace(&mut state.end, end) != end;
+        if state.pinned && grew && top < end {
             handle.scroll_to_bottom();
             state.last = end;
         } else {
@@ -121,5 +127,35 @@ mod tests {
         click(inside(5., 5.), cx);
         frame(cx);
         assert_eq!(scroll.offset().y, px(-400.));
+    }
+
+    /// A trackpad's scroll is a few px at a time: each stands, though the bottom is near enough to be followed as more
+    /// comes in.
+    #[test]
+    fn a_little_way_up_stands_until_more_comes_in() {
+        let scroll = ScrollHandle::new();
+        let tall = std::rc::Rc::new(std::cell::Cell::new(500.));
+        let mut app = app();
+        let (handle, height) = (scroll.clone(), tall.clone());
+        let cx = open(&mut app, move |window, cx| {
+            stick_to_bottom("stick", &handle, super::SLACK, window, cx);
+            div()
+                .id("scroller")
+                .h(px(100.))
+                .overflow_y_scroll()
+                .track_scroll(&handle)
+                .child(div().h(px(height.get())))
+                .into_any_element()
+        });
+        (0..2).for_each(|_| frame(cx));
+        assert_eq!(scroll.offset().y, px(-400.));
+        for up in [397., 394., 350.] {
+            scroll.set_offset(point(px(0.), px(-up)));
+            (0..3).for_each(|_| frame(cx));
+            assert_eq!(scroll.offset().y, px(-up));
+        }
+        tall.set(540.);
+        (0..3).for_each(|_| frame(cx));
+        assert_eq!(scroll.offset().y, px(-440.));
     }
 }

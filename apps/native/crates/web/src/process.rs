@@ -155,6 +155,9 @@ fn program_beside(dir: &std::path::Path) -> PathBuf {
     dir.join(PROGRAM)
 }
 
+/// How long a helper asked to end has: three seconds are its pages' cookies' to be written (its `pages::ENDS`), and one more.
+pub const GRACE: Duration = Duration::from_secs(4);
+
 /// A running helper.
 pub struct Process {
     child: Mutex<Child>,
@@ -248,7 +251,7 @@ impl Process {
 
 impl Drop for Process {
     fn drop(&mut self) {
-        self.stop(Duration::from_secs(2));
+        self.stop(GRACE);
     }
 }
 

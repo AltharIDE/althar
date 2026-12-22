@@ -245,7 +245,7 @@ fn confined(context: &RequestContext, allowed: &[String]) -> bool {
 /// that keeps nothing. The page is made as the context is ready.
 fn context_for(purpose: Purpose, profile: Option<&str>, making: Making) {
     let cache_path = match (purpose, profile, CACHE.get()) {
-        (Purpose::Beside, Some(profile), Some(root)) => {
+        (Purpose::Beside | Purpose::Canvas, Some(profile), Some(root)) => {
             let path = Path::new(profile);
             // CEF keeps a profile only under its root, in a folder that is there already (it makes none: "Cannot
             // create profile"); anything else is kept in memory.

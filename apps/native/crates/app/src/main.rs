@@ -79,6 +79,7 @@ use althar_shell::preferences::read_app_preferences;
 use althar_shell::quit::{QuitAnswer, QuitTesting, Quitting};
 use althar_shell::runtime::{Runtime, RuntimeOptions, ToRuntime};
 use althar_shell::services::{Services, ServicesOptions, packaged};
+use althar_shell::windows::scheme::{Scheme, kept_scheme_in};
 use althar_window::features::report::words::About;
 use althar_window::features::tabs::link_drafts::{Drafted, Unread};
 use althar_window::features::workspaces::connect::Connect;
@@ -91,7 +92,7 @@ use althar_window::navigation::place::{At, Place};
 use althar_window::shared::composer::drafts::Drafts;
 use althar_window::state::{self, Saved};
 use althar_window::views::{Ask, WindowView};
-use althar_words::words;
+use althar_words::{dates, words};
 use futures_lite::future::{BoxedLocal, FutureExt as _};
 use gpui_kit::{AnyWindowHandle, App, AppContext, AsyncApp, Entity};
 
@@ -103,6 +104,9 @@ use menus::MenuDoes;
 use places::Places;
 use quitting::{AppQuit, QuitTold};
 use updating::UpdateAsk;
+
+/// How long after the last word typed a field's caret stops blinking.
+const CARET_RESTS: std::time::Duration = std::time::Duration::from_secs(10);
 
 fn main() {
     let started = Instant::now();
@@ -266,6 +270,9 @@ fn main() {
         // Asked before anything else, as a Mac says it in the event being heard now.
         let background = packaged() && althar_shell::preferences::login::opened_at_login(&argv);
         gpui_kit::base::init(cx);
+        // A field's caret rests, showing, once nothing was typed for ten seconds, as GTK's does: each blink draws the window.
+        let blink = gpui_kit::base::input::CursorBlink::default();
+        gpui_kit::base::Theme::global_mut(cx).cursor_blink = blink.with_idle_timeout(CARET_RESTS);
         // By which Windows keeps Althar's windows and its Start menu entry one in the taskbar.
         cx.set_app_identity(althar_shell::APP_ID, "Althar");
         althar_window::views::init(cx);
@@ -294,6 +301,14 @@ fn main() {
             Appearance::System => "system",
         };
         window_host::show_appearance(chosen, cx);
+        // On Linux the desktop says it a moment later: as it last said meanwhile, so the window never opens light on a
+        // dark desktop.
+        if cfg!(target_os = "linux")
+            && chosen == "system"
+            && let Some(scheme) = kept_scheme_in(&profile).read()
+        {
+            window_host::show_scheme(scheme, cx);
+        }
         let kept = Places::here();
         let data = window_host::DataPlaces {
             profile: kept.profile,
@@ -323,6 +338,7 @@ fn main() {
         );
         let (update_asks, update_asked) = async_channel::unbounded();
         let told_edge = window_host::ToldEdge::default();
+        let relays = elsewhere.clone();
         let host: Hosted = Rc::new(window_host::AppHost::new(
             services.clone(),
             data,
@@ -333,6 +349,7 @@ fn main() {
                 runtime: runtime.clone(),
                 updates: update_asks,
                 update_changes,
+                relays_off: Rc::new(move || relays.connections.relays_off()),
             },
             task_root,
             told_edge.clone(),
@@ -592,10 +609,10 @@ impl MenuDoes for Act {
         self.0.check_for_updates(None, cx);
     }
     fn report(&self, cx: &mut App) {
-        self.0.forward(cx);
-        if let Some((_, view)) = self.0.shown(cx) {
-            view.read(cx).report(About::Asked, cx);
-        }
+        // Only this computer's window reports a problem, opened where it is closed.
+        self.0.forward_here(cx);
+        self.0
+            .on_here(|view, cx| view.read(cx).report(About::Asked, cx), cx);
     }
     fn workspaces(&self, cx: &mut App) {
         self.0.show_workspaces(cx);
@@ -635,6 +652,9 @@ impl EdgeDoes for Act {
     }
     fn quit(&self, cx: &mut App) {
         self.0.ask_quit(cx);
+    }
+    fn scheme_said(&self, scheme: Option<Scheme>, cx: &mut App) {
+        self.0.scheme_said(scheme, cx);
     }
 }
 
@@ -1067,6 +1087,9 @@ impl Shell {
                     view.update(cx, |view, cx| view.go(thread, cx));
                 }
             }
+            Told::Forward => self.forward(cx),
+            // Settings reads both as it draws.
+            Told::SystemSaid => cx.refresh_windows(),
             Told::Waiting(count) => {
                 // The Dock's badge, while the count is on (a Mac's; Linux's launcher count is attention's own).
                 dock::badge(althar_shell::attention::notify::dock_count(
@@ -1078,6 +1101,25 @@ impl Shell {
                 }
             }
         }
+    }
+
+    /// The desktop said its colour scheme (Linux's portal): the windows follow it where the person has them do so, and
+    /// it is kept, so the next launch opens in it at once.
+    fn scheme_said(&self, scheme: Option<Scheme>, cx: &mut App) {
+        let Some(scheme) = scheme else { return };
+        if self.services.preferences().now().appearance == Appearance::System {
+            window_host::show_scheme(scheme, cx);
+        }
+        let kept = kept_scheme_in(Places::here().profile);
+        cx.background_executor()
+            .spawn(async move {
+                if kept.read() != Some(scheme)
+                    && let Err(error) = kept.write(scheme)
+                {
+                    eprintln!("the desktop's colour scheme wasn't kept: {error}");
+                }
+            })
+            .detach();
     }
 
     /// Shows the icon the person chose on the Dock (a Mac's), and Cobalt once a season's icon is over (dock.rs).
@@ -1221,11 +1263,16 @@ fn language(places: &Places) -> &'static str {
         .ok()
         .filter(|asked| !asked.is_empty())
         .unwrap_or(setting);
-    let system = system_languages(&|name| std::env::var(name).ok());
-    put_language_in_use(
-        &setting,
-        &system.iter().map(String::as_str).collect::<Vec<_>>(),
-    )
+    // A Mac and Windows list the person's languages themselves; elsewhere the environment does.
+    let system = if cfg!(any(target_os = "macos", target_os = "windows")) {
+        sys_locale::get_locales().collect()
+    } else {
+        system_languages(&|name| std::env::var(name).ok())
+    };
+    let system: Vec<&str> = system.iter().map(String::as_str).collect();
+    // While the words are English, dates keep to the system's own way of writing them.
+    dates::write_in(dates::shipped_for(&system));
+    put_language_in_use(&setting, &system)
 }
 
 /// Althar's icon, 128 pixels square: a full-size picture would silently overflow X11's property and leave the window

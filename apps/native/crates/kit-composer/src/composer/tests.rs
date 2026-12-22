@@ -1414,3 +1414,27 @@ mod on_the_edge {
         );
     }
 }
+
+/// The kit's `Quoted` and `UndoTakesItBack` stories: a quote put in from outside the field.
+mod quoted {
+    use super::*;
+
+    #[test]
+    fn undo_takes_back_what_was_written_after_a_quote_then_the_quote_whole() {
+        let log = log();
+        let history = SharedHistory::default();
+        log.borrow_mut().history = Some(history.clone());
+        let mut app = app();
+        let cx = open(&mut app, host(&log, |_, _| {}, |c, _| c));
+        let put = quote::quote_into(&mut history.borrow_mut(), "", "Queue them.");
+        assert_eq!(put.text, "> Queue them.\n\n");
+        give(&log, &put.text, cx);
+        focus(cx);
+        type_("Yes", cx);
+        assert_eq!(value(&log), "> Queue them.\n\nYes");
+        crate::harness::keys("secondary-z", cx);
+        assert_eq!(value(&log), "> Queue them.\n\n");
+        crate::harness::keys("secondary-z", cx);
+        assert_eq!(value(&log), "");
+    }
+}

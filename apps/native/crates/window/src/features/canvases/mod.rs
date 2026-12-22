@@ -5,6 +5,7 @@
 
 #[cfg(feature = "views")]
 pub mod actions;
+pub mod arrivals;
 pub mod artifacts;
 #[cfg(feature = "views")]
 pub mod artifacts_view;

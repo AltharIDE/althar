@@ -235,6 +235,7 @@ pub trait WorkerCopies {
 pub trait Host {
     /// Its window is drawn next, or pressed: what the app has one of for every window (what reads its pictures) is this
     /// window's.
+    #[cfg(feature = "views")]
     fn draws(&self, _cx: &mut gpui_kit::App) {}
 
     /// Says how far a first run's welcome came, for the usage data the person leaves on (`host.welcomeUsage`).
