@@ -401,10 +401,17 @@ impl RenderOnce for AccountSignIn {
                                 // The web's is a bare `<input>` under `.nameField`, not the kit's field: no frame of
                                 // its own, as tall as its line, and as wide as its `size` makes it.
                                 let style = field.style();
-                                style.size.height = Some(gpui_kit::Length::Auto);
+                                // Its box is the input's own, with the padding and the line under it that
+                                // `.nameField` draws round it.
+                                let line = NAME_FONT * 1.45;
+                                style.size.height = Some(gpui_kit::px(line + 3.).into());
+                                style.margin.top = Some(gpui_kit::px(-1.).into());
+                                style.margin.bottom = Some(gpui_kit::px(-2.).into());
+                                style.padding.top = Some(gpui_kit::px(1.).into());
+                                style.padding.bottom = Some(gpui_kit::px(2.).into());
                                 style.size.width = Some(gpui_kit::px(name_width(&now.name)).into());
                                 style.box_shadow = Some(Vec::new());
-                                field.line_height(gpui_kit::px(NAME_FONT * 1.45))
+                                field.line_height(gpui_kit::px(line))
                             }),
                     )
             }
