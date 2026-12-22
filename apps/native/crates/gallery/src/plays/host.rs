@@ -3,7 +3,13 @@
 //! keeps each operation on a tape; the headless app (the pixels) takes the same tape, so both end where the play
 //! left the story, and a press the tape aimed at a part is checked against where the pixels' window drew it.
 
-use std::{cell::Cell, time::Duration};
+use std::{
+    cell::{Cell, RefCell},
+    collections::HashMap,
+    ops::Range,
+    rc::Rc,
+    time::Duration,
+};
 
 use std::path::PathBuf;
 
@@ -11,8 +17,9 @@ use althar_kit::observe;
 use anyhow::{Result, bail};
 use gpui_kit::{
     AnyWindowHandle, App, AppContext as _, Bounds, ClipboardEntry, ClipboardItem, DispatchPhase,
-    ElementId, ExternalPaths, HeadlessAppContext, IntoElement, Keystroke, MouseMoveEvent,
-    PaintedText, Pixels, PlatformInput, Styled, TestAppContext, Window, canvas,
+    ElementId, ExternalPaths, FocusHandle, HeadlessAppContext, IntoElement, Keystroke,
+    MouseMoveEvent, PaintedText, Pixels, PlatformInput, Point, Styled, TestAppContext, Window,
+    canvas,
 };
 
 /// One thing done to a window.
@@ -27,6 +34,10 @@ pub enum Op {
     FocusPrev,
     /// Focus put down: what `blur()` does.
     Blur,
+    /// Focus put on an element: what `focus()` does.
+    Focus(Held),
+    /// An element scrolled to a place, across and down: what setting `scrollTop` and `scrollLeft` does.
+    ScrollTo(Held, Point<Pixels>),
     /// Text put on the clipboard, for a paste.
     Clipboard(String),
     /// Files put on the clipboard, as copying them in the system's file manager puts them.
@@ -45,6 +56,32 @@ pub enum Op {
         path: Vec<ElementId>,
         bounds: Bounds<Pixels>,
     },
+}
+
+/// Where an element that takes focus or scrolls is found in either app's window: among the elements the CSS engine
+/// drew, by its place in their order, or a node, by its path.
+#[derive(Clone, Debug)]
+pub enum Held {
+    Dom(usize),
+    Node(Vec<ElementId>),
+}
+
+impl Held {
+    fn focus(&self, published: &Published) -> Option<FocusHandle> {
+        match self {
+            Held::Dom(at) => published.dom.get(*at)?.interactive.as_ref()?.focus.clone(),
+            Held::Node(path) => (published.nodes.iter())
+                .find(|node| same_part(&node.path, path))
+                .and_then(|node| node.said.as_ref()?.focus.clone()),
+        }
+    }
+
+    fn scroll(&self, published: &Published) -> Option<Rc<RefCell<Point<Pixels>>>> {
+        match self {
+            Held::Dom(at) => published.dom.get(*at)?.interactive.as_ref()?.scroll.clone(),
+            Held::Node(_) => None,
+        }
+    }
 }
 
 /// What one operation did.
@@ -67,6 +104,11 @@ pub struct Published {
     pub parts: Vec<observe::Part>,
     /// The elements the kit's CSS engine drew, as the web's elements a selector finds (`observe::dom_element`).
     pub dom: Vec<observe::Dom>,
+    /// The lines painted at each place a foreign element was drawn at among them (`observe::Says::Slot`).
+    pub slots: HashMap<observe::Place, Range<usize>>,
+    /// Where focus is, and whether the last input was the keyboard's.
+    pub focused: Option<FocusHandle>,
+    pub keyboard: bool,
 }
 
 /// A window in one of the capture's apps, as the driver acts on it.
@@ -74,7 +116,14 @@ pub trait Host {
     fn apply(&mut self, op: &Op) -> Result<Done>;
     /// What the last frame published.
     fn published(&self) -> &Published;
+    /// How long until the display draws its next frame.
+    fn next_frame(&self) -> Duration {
+        FRAME
+    }
 }
+
+/// A frame of a 60 Hz display, as the capture steps its own.
+pub const FRAME: Duration = Duration::from_millis(16);
 
 thread_local! {
     /// Whether the page is deaf to the pointer: it moves, and nothing hears it.
@@ -119,7 +168,8 @@ fn apply(op: &Op, window: &mut Window, cx: &mut App, keep: Option<&mut Published
         Op::Deaf(deaf) => DEAF.set(*deaf),
         Op::Frame => {
             observe::begin_frame(window);
-            window.keep_painted_text(keep.is_some());
+            // Kept for either window: the elements that take focus and scroll are, beside the lines.
+            window.keep_painted_text(true);
             done.asked = window.simulate_next_frame(cx);
             crate::frame::frame_asked(done.asked);
             window.refresh();
@@ -131,13 +181,35 @@ fn apply(op: &Op, window: &mut Window, cx: &mut App, keep: Option<&mut Published
                     lines: observe::painted_text(window),
                     parts: observe::parts(window),
                     dom: observe::dom(window),
+                    slots: observe::slots(window),
+                    focused: window.focused(cx),
+                    keyboard: window.last_input_was_keyboard(),
                 };
-                window.keep_painted_text(false);
             }
+            window.keep_painted_text(false);
         }
-        Op::Tick(_) | Op::Park | Op::Aim { .. } => {}
+        Op::Tick(_) | Op::Park | Op::Aim { .. } | Op::Focus(_) | Op::ScrollTo(..) => {}
     }
     Ok(done)
+}
+
+/// What an operation on an element a frame published is done to: its focus given, or its scroll set, for `window` to
+/// draw from the next frame. An element the window didn't draw is left.
+fn hold(op: &Op, published: &Published, window: &mut Window, cx: &mut App) {
+    match op {
+        Op::Focus(held) => {
+            if let Some(focus) = held.focus(published) {
+                window.focus(&focus, cx);
+            }
+        }
+        Op::ScrollTo(held, to) => {
+            if let Some(scroll) = held.scroll(published) {
+                *scroll.borrow_mut() = Point::default() - *to;
+                window.refresh();
+            }
+        }
+        _ => {}
+    }
 }
 
 /// The capture's test app, where a screen reader is simulated: the play runs here.
@@ -167,6 +239,12 @@ impl Host for Tree<'_> {
             }
             Op::Park => {
                 self.cx.run_until_parked();
+                Ok(Done::default())
+            }
+            Op::Focus(_) | Op::ScrollTo(..) => {
+                let published = &self.published;
+                (self.cx.clone())
+                    .update_window(self.window, |_, window, cx| hold(op, published, window, cx))?;
                 Ok(Done::default())
             }
             _ => {
@@ -219,10 +297,17 @@ impl Host for Headless<'_> {
                 let done = self
                     .cx
                     .update_window(self.window, |_, window, cx| apply(op, window, cx, None))??;
-                self.published.nodes = self
-                    .cx
-                    .update_window(self.window, |_, window, _| observe::nodes(window))?;
+                (self.published.nodes, self.published.dom) =
+                    self.cx.update_window(self.window, |_, window, _| {
+                        (observe::nodes(window), observe::dom(window))
+                    })?;
                 Ok(done)
+            }
+            Op::Focus(_) | Op::ScrollTo(..) => {
+                let published = &self.published;
+                (self.cx)
+                    .update_window(self.window, |_, window, cx| hold(op, published, window, cx))?;
+                Ok(Done::default())
             }
             _ => self
                 .cx
@@ -257,6 +342,10 @@ impl<H: Host> Recording<H> {
 
     pub fn published(&self) -> &Published {
         self.host.published()
+    }
+
+    pub fn next_frame(&self) -> Duration {
+        self.host.next_frame()
     }
 }
 

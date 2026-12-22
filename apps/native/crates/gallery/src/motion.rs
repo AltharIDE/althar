@@ -12,12 +12,15 @@ use std::{
     collections::HashMap,
     hash::{DefaultHasher, Hash, Hasher},
     rc::Rc,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use althar_kit::Appearance;
 use anyhow::Result;
-use gpui_kit::{AppContext as _, Bounds, Hsla, Pixels, PlatformInput, Size, TestAppContext};
+use gpui_kit::{
+    AppContext as _, BackgroundExecutor, Bounds, DrawnAt, Hsla, Pixels, PlatformInput, Size,
+    TestAppContext,
+};
 use serde_json::{Value, json};
 
 use althar_kit::observe::{self, Looped, Moves};
@@ -70,9 +73,37 @@ enum Key {
     Kept(u64),
 }
 
+/// The first frame drawn from `now` on, or, `after` it, once what was drawn at `now` has been: the display's, every
+/// 1/60 s, and the one each sample draws.
+fn frame_from(now: Duration, after: bool) -> Duration {
+    // A frame a few nanoseconds from `now`, as 1/60 s falls short of its fraction, is at it.
+    let near = Duration::from_micros(10);
+    let from = if after {
+        now + near
+    } else {
+        now.saturating_sub(near)
+    };
+    let frame = Duration::from_nanos((from.as_nanos() as u64).div_ceil(FRAME_NS) * FRAME_NS);
+    let sample = (0..)
+        .map(|taken| Duration::from_millis(sample_time(taken)))
+        .find(|sample| *sample >= from)
+        .unwrap_or(frame);
+    frame.min(sample).max(now)
+}
+
+/// When the sample `taken` after the first is, in ms.
+fn sample_time(taken: usize) -> u64 {
+    match TIMES.get(taken) {
+        Some(&t) => t,
+        None => TIMES[TIMES.len() - 1] + EVERY * (taken + 1 - TIMES.len()) as u64,
+    }
+}
+
 struct Recorder {
     /// The clock, from the trigger.
     now: Duration,
+    /// The window's clock when the capture's was at the trigger.
+    began: Instant,
     /// Each sample's time, in ms, and what it read.
     samples: Vec<(u64, HashMap<Key, Row>)>,
     /// The order things were first drawn in.
@@ -102,11 +133,7 @@ struct Recorder {
 
 impl Recorder {
     fn next_sample(&self) -> u64 {
-        let taken = self.samples.len();
-        match TIMES.get(taken) {
-            Some(&t) => t,
-            None => TIMES[TIMES.len() - 1] + EVERY * (taken + 1 - TIMES.len()) as u64,
-        }
+        sample_time(self.samples.len())
     }
 
     fn until_sample(&self) -> Duration {
@@ -236,15 +263,33 @@ impl Recorder {
         loop {
             let until = self.until_sample();
             if until > left {
-                tree.apply(&Op::Tick(left))?;
+                self.tick(left, tree)?;
                 self.now += left;
                 return Ok(());
             }
-            tree.apply(&Op::Tick(until))?;
+            self.tick(until, tree)?;
             self.now += until;
             left -= until;
             self.sample(tree)?;
         }
+    }
+
+    /// The window's clock moved on. What a timer changes on the way shows from the first frame drawn after.
+    fn tick(&mut self, by: Duration, tree: &mut Tree) -> Result<()> {
+        self.showing(Some(false), || tree.apply(&Op::Tick(by)))?;
+        Ok(())
+    }
+
+    /// Runs `draw`, a motion it starts told when it shows: at the first frame from then on, or, `Some(true)`, the first
+    /// after; `None`, just then, as a frame that is due.
+    fn showing<R>(&self, after: Option<bool>, draw: impl FnOnce() -> R) -> R {
+        let began = self.began;
+        BackgroundExecutor::draw_at(after.map(|after| -> DrawnAt {
+            Rc::new(move |now| began + frame_from(now.saturating_duration_since(began), after))
+        }));
+        let drawn = draw();
+        BackgroundExecutor::draw_at(None);
+        drawn
     }
 
     /// Whether the last two samples read the same, with nothing asking for a frame.
@@ -350,39 +395,50 @@ fn read(published: &Published) -> Vec<(Key, Row)> {
 struct Sampled<'a, 'b> {
     tree: &'b mut Tree<'a>,
     recorder: &'b mut Recorder,
+    /// Whether nothing was done to the window since the clock last moved.
+    ticked: bool,
 }
 
 impl Host for Sampled<'_, '_> {
+    /// What the play does at a time, and what it starts, shows on the web at the next frame after. Here it is drawn as
+    /// it is done, so a motion it starts is told it is that frame already ([`Recorder::showing`]), while a timer it
+    /// starts runs from now. A frame the clock brought is drawn when it is.
     fn apply(&mut self, op: &Op) -> Result<plays::Done> {
-        let t = (self.recorder.now.as_secs_f64() * 1000.).round();
-        match op {
-            Op::Tick(by) => {
-                self.recorder.advance(*by, self.tree)?;
-                return Ok(plays::Done::default());
-            }
-            Op::Input(PlatformInput::MouseDown(_)) => self
-                .recorder
-                .interactions
-                .push(json!({ "t": t, "kind": "press" })),
-            Op::Input(PlatformInput::MouseUp(_)) => self
-                .recorder
-                .interactions
-                .push(json!({ "t": t, "kind": "release" })),
-            Op::Keystroke(keystroke) => self
-                .recorder
-                .interactions
-                .push(json!({ "t": t, "kind": "key", "key": keystroke.key })),
-            _ => {}
+        if let Op::Tick(by) = op {
+            self.ticked = true;
+            self.recorder.advance(*by, self.tree)?;
+            return Ok(plays::Done::default());
         }
-        let done = self.tree.apply(op)?;
-        if matches!(op, Op::Frame) {
-            self.recorder.watch(self.tree.published());
-        }
+        let now = self.recorder.now;
+        let due = matches!(op, Op::Frame) && self.ticked && frame_from(now, false) == now;
+        self.ticked &= matches!(op, Op::Frame);
+        let tree = &mut *self.tree;
+        let done = (self.recorder).showing((!due).then_some(true), || tree.apply(op))?;
+        self.note(op);
         Ok(done)
     }
 
     fn published(&self) -> &Published {
         self.tree.published()
+    }
+
+    fn next_frame(&self) -> Duration {
+        frame_from(self.recorder.now, true) - self.recorder.now
+    }
+}
+
+impl Sampled<'_, '_> {
+    /// Notes an input among the interactions, and a frame's boxes.
+    fn note(&mut self, op: &Op) {
+        let t = (self.recorder.now.as_secs_f64() * 1000.).round();
+        let said = match op {
+            Op::Input(PlatformInput::MouseDown(_)) => json!({ "t": t, "kind": "press" }),
+            Op::Input(PlatformInput::MouseUp(_)) => json!({ "t": t, "kind": "release" }),
+            Op::Keystroke(keystroke) => json!({ "t": t, "kind": "key", "key": keystroke.key }),
+            Op::Frame => return self.recorder.watch(self.tree.published()),
+            _ => return,
+        };
+        self.recorder.interactions.push(said);
     }
 }
 
@@ -415,6 +471,7 @@ pub fn capture(
     let (window, story_root) = open_in_tree(cx, drawing.clone(), story, shown, viewport, scale)?;
     let mut recorder = Recorder {
         now: Duration::ZERO,
+        began: cx.executor().now(),
         samples: Vec::new(),
         seen: Vec::new(),
         interactions: Vec::new(),
@@ -431,17 +488,12 @@ pub fn capture(
     recorder.sample(&mut tree)?;
     let played = plays::has_play(story)?;
     if played {
-        // The web runs a play's steps at the trigger's time, and what they change is styled at its next frame:
-        // what they set going starts a frame on. Natively a change is drawn as it is made, so the play starts a
-        // frame on, at the next sample's time, and what it sets going starts where the web's does.
-        let first_frame = Duration::from_millis(TIMES[1]);
-        tree.apply(&Op::Tick(first_frame))?;
-        recorder.now += first_frame;
         // The tree stays the play's, with what it last published: a new one has published nothing, and a story
         // that settles during its play, with all the samples taken, would then have no nodes to write.
         let host = Sampled {
             tree: &mut tree,
             recorder: &mut recorder,
+            ticked: false,
         };
         plays::play_in(story, &drawing, story_root, host, viewport)?;
     }
@@ -1117,6 +1169,7 @@ mod tests {
         let key = Key::Node(1);
         let recorded = |heights: &[f32]| Recorder {
             now: std::time::Duration::ZERO,
+            began: std::time::Instant::now(),
             samples: heights
                 .iter()
                 .enumerate()
@@ -1162,6 +1215,7 @@ mod tests {
         };
         let recorder = Recorder {
             now: Default::default(),
+            began: std::time::Instant::now(),
             samples: vec![
                 sample(0, 0., 0.),
                 sample(16, 112.25, 20.),

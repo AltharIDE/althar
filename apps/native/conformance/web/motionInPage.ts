@@ -273,6 +273,9 @@ export const virtualClock = (plan: MotionPlan) => {
    * Each running animation to where virtual time has it: from where it was when first seen (or last changed by the
    * page), at its rate. A new one is first seen on the frame it starts on, at 0, as a browser starts it.
    */
+  // Whether an animation ended in the last frame: the browser says so (`animationend`) as it draws the next, which it
+  // draws at 1/60 s whatever else moves, so what hears it (an overlay that goes once it has shut) does so then.
+  let ended = false
   const pseudoTargets = new Map<string, { host: Element; pseudo: string }>()
   // What an animation or a transition moved, and what a script set the style of: what can be said to move in place.
   // A script moves a thing's colours where it set a colour, and its size and offsets where it set anything else: a
@@ -312,6 +315,8 @@ export const virtualClock = (plan: MotionPlan) => {
         // One that can't be sought stays where it is.
       }
       track.last = timeOf(animation)
+      // Read again: the seek may have ended it.
+      if ((animation.playState as AnimationPlayState) === 'finished') ended = true
     }
   }
 
@@ -505,6 +510,7 @@ export const virtualClock = (plan: MotionPlan) => {
   const still = () => done() && frames.size === 0 && changes === 0
   const frame = (time: number) => {
     now = time
+    ended = false
     seek()
     const callbacks = [...frames.values()]
     frames.clear()
@@ -534,7 +540,7 @@ export const virtualClock = (plan: MotionPlan) => {
     const animating = phase === 'window' ? running().length > 0 : running().some(finite)
     const sample = nextSample()
     let frameAt: number | null = null
-    if (frames.size > 0 || animating) {
+    if (frames.size > 0 || animating || ended) {
       frameAt = start !== null && phase === 'window' ? start + Math.floor((now - start) / plan.frame + 1) * plan.frame : now + plan.frame
       // Floating point: a frame a hair after `now` is the one after it.
       if (frameAt - now < 0.001) frameAt += plan.frame
