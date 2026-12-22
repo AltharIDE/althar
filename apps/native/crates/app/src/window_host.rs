@@ -115,6 +115,19 @@ pub struct AppHost {
 /// The edge as the window's settings ask it, told once the app has started it, after the window's host is made.
 pub type ToldEdge = Rc<std::cell::OnceCell<Weak<crate::edge::Edge>>>;
 
+/// What the window in front draws, where GPUI reads a frame back: only in a build with its `test-support`.
+#[cfg(feature = "test-hooks")]
+fn shot_of_window(cx: &mut AsyncApp) -> Option<image::RgbaImage> {
+    let window = cx.update(|cx| cx.active_window().or(cx.windows().first().copied()))?;
+    let taken = window.update(cx, |_, window, _| window.render_to_image().ok());
+    taken.ok().flatten()
+}
+
+#[cfg(not(feature = "test-hooks"))]
+fn shot_of_window(_: &mut AsyncApp) -> Option<image::RgbaImage> {
+    None
+}
+
 impl AppHost {
     pub fn new(
         services: Arc<Services>,
@@ -725,11 +738,7 @@ impl Host for AppHost {
             // picture, and the dialog offers none.
             #[cfg(target_os = "macos")]
             cx.background_executor().timer(SETTLES).await;
-            let window = cx.update(|cx| cx.active_window().or(cx.windows().first().copied()));
-            let shot = window.and_then(|window| {
-                let taken = window.update(&mut cx, |_, window, _| window.render_to_image().ok());
-                taken.ok().flatten()
-            });
+            let shot = shot_of_window(&mut cx);
             let opening = cx.background_executor().spawn(async move {
                 let picture = shot.and_then(picture_of);
                 let screenshot = picture.as_ref().map(|picture| {
