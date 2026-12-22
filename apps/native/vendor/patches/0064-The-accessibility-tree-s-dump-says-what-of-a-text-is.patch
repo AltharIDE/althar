@@ -1,0 +1,33 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 22 Dec 2026 15:40:36 +0000
+Subject: [PATCH 64/65] The accessibility tree's dump says what of a text is
+ selected
+
+---
+ gpui/src/window/a11y/debug.rs | 12 ++++++++++++
+ 1 file changed, 12 insertions(+)
+
+diff --git a/gpui/src/window/a11y/debug.rs b/gpui/src/window/a11y/debug.rs
+index e184c3f..af49768 100644
+--- a/gpui/src/window/a11y/debug.rs
++++ b/gpui/src/window/a11y/debug.rs
+@@ -244,6 +244,18 @@ fn node_to_json(
+     if let Some(v) = node.value() {
+         aria.insert("value".into(), json!(v));
+     }
++    // A text's characters by their length in bytes, and what of them is selected: from the anchor to the focus, each a
++    // child's id and a character of its.
++    if !node.character_lengths().is_empty() {
++        aria.insert("character_lengths".into(), json!(node.character_lengths()));
++    }
++    if let Some(selection) = node.text_selection() {
++        let end = |at: &accesskit::TextPosition| json!([at.node.0.to_string(), at.character_index]);
++        aria.insert(
++            "text_selection".into(),
++            json!([end(&selection.anchor), end(&selection.focus)]),
++        );
++    }
+     if let Some(v) = node.keyboard_shortcut() {
+         aria.insert("keyboard_shortcut".into(), json!(v));
+     }
