@@ -31,6 +31,7 @@ use super::card_view::{CardAct, Cards, card, drafting};
 use super::clear_chat::{ClearKind, cleared_line_shown, command};
 use super::drafting_card::Placed;
 use super::talk::TalkModel;
+use crate::features::team::ChangesTeam;
 use crate::models::Earlier;
 use crate::navigation::{At, Place, place::ProjectSearch};
 use crate::shared::code::view::CodeBeside;
@@ -78,6 +79,8 @@ struct Made {
 pub struct Said;
 
 impl gpui_kit::EventEmitter<Said> for TalkScreen {}
+
+impl gpui_kit::EventEmitter<ChangesTeam> for TalkScreen {}
 
 /// The coordinator's conversation: its thread over its composer.
 pub struct TalkScreen {
@@ -409,6 +412,7 @@ impl TalkScreen {
 
     fn on_card(&mut self, act: CardAct, cx: &mut Context<TalkScreen>) {
         match act {
+            CardAct::ChangeTeam(task_id) => cx.emit(ChangesTeam { task_id }),
             CardAct::Open(thread) => self.goes.go(
                 Place::thread(thread).in_workspace(self.model.workspace().id.clone()),
                 cx,

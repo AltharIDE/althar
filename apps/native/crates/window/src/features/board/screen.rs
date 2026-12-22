@@ -2,13 +2,15 @@
 //! the window keeps of the person's habits on it (the lanes they collapsed, Running's order), and each press on it
 //! shown at once and sent behind. Drawn by `view::board` on the kit's board.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use althar_client::reads::Watch;
 use althar_client::reads::keys;
-use althar_contract::{BoardTask, Status};
+use althar_contract::{BoardTask, BoardTaskPlan, Status};
 use althar_kit::primitives::Problem;
+use althar_kit_chrome::abandon_task::{AbandonTask, AbandonTaskProps};
+use futures_lite::future::BoxedLocal;
 use gpui_kit::{
     App, Context, Entity, IntoElement, ParentElement, Render, SharedString, Styled, Subscription,
     Task, Window, div,
@@ -21,9 +23,10 @@ use super::folds::{BoardPlace, folds, keep_folds};
 use super::lanes::lanes_of;
 use super::model::BoardModel;
 use super::running_order::{keep_running_order, running_order};
-use super::view::{BoardIntent, BoardShown, On, Shelf, board};
+use super::view::{BoardIntent, BoardShown, On, Shelf, Teams, board};
 use crate::data::merges::Merges;
-use crate::model::Scope;
+use crate::features::team::ChangesTeam;
+use crate::model::{Scope, State};
 use crate::navigation::Place;
 use crate::state::Saved;
 use crate::views::Goes;
@@ -32,7 +35,28 @@ use crate::views::live::{Live, scope};
 /// A second: a card says how long its work has run, and a plan how long until it starts.
 const SECOND: u64 = 1_000;
 
+/// Sends a plan's start or hold, by its id: whether it went.
+pub type MovesPlan = Rc<dyn Fn(&str) -> BoxedLocal<bool>>;
+
+/// A plan's team in a line.
+pub type TeamLine = Rc<dyn Fn(&BoardTaskPlan, &App) -> Option<String>>;
+
+/// What a plan's row does with its team, as the project's front gives it.
+pub struct TeamWays {
+    pub start: MovesPlan,
+    pub hold: MovesPlan,
+    pub line: TeamLine,
+}
+
+impl gpui_kit::EventEmitter<ChangesTeam> for BoardScreen {}
+
 pub struct BoardScreen {
+    team: Option<TeamWays>,
+    /// Plans starting or being held from their rows.
+    starting: State<HashSet<String>>,
+    /// The row whose Abandon is being asked about, and the last one the runtime wouldn't abandon.
+    asking: Option<String>,
+    unabandoned: State<Option<String>>,
     workspace: String,
     model: BoardModel,
     status: Watch<Status>,
@@ -76,6 +100,10 @@ impl BoardScreen {
             })
         };
         BoardScreen {
+            team: None,
+            starting: State::new(HashSet::new(), &scope),
+            asking: None,
+            unabandoned: State::new(None, &scope),
             status: workspace.reads().watch(&keys::status(), false, told),
             workspace: workspace.id.clone(),
             model,
@@ -101,6 +129,23 @@ impl BoardScreen {
 
     pub fn model(&self) -> &BoardModel {
         &self.model
+    }
+
+    /// Its rows start a plan, hold it, and change its team.
+    pub fn set_team(&mut self, team: TeamWays) {
+        self.team = Some(team);
+    }
+
+    /// Starts or holds a plan from its row, which offers neither until it has.
+    fn moves_plan(&self, plan_id: String, going: Option<BoxedLocal<bool>>) {
+        let Some(going) = going else { return };
+        self.starting
+            .update(|starting| starting.insert(plan_id.clone()));
+        let starting = self.starting.clone();
+        self.scope.detach(async move {
+            going.await;
+            starting.update(|starting| starting.remove(&plan_id));
+        });
     }
 
     /// It shows, or no longer does: what it holds of the store goes as it hides.
@@ -183,7 +228,26 @@ impl BoardScreen {
             BoardIntent::OldestFirst => self.run(self.model.oldest_first()),
             BoardIntent::CancelTurn { thread_id } => self.run(self.model.cancel_turn(&thread_id)),
             BoardIntent::StartAnyway { task_id } => self.run(self.model.start_anyway(&task_id)),
-            BoardIntent::Abandon { task_id } => self.run(actions.abandon(&task_id)),
+            BoardIntent::AskAbandon { task_id } => self.asking = Some(task_id),
+            BoardIntent::StartPlan { plan_id } => {
+                let going = self.team.as_ref().map(|team| (team.start)(&plan_id));
+                self.moves_plan(plan_id, going);
+            }
+            BoardIntent::HoldPlan { plan_id } => {
+                let going = self.team.as_ref().map(|team| (team.hold)(&plan_id));
+                self.moves_plan(plan_id, going);
+            }
+            BoardIntent::ChangeTeam { task_id } => cx.emit(ChangesTeam { task_id }),
+            BoardIntent::Abandon { task_id } => {
+                self.asking = None;
+                self.unabandoned.set(None);
+                let (going, failed) = (actions.abandon(&task_id), self.unabandoned.clone());
+                self.scope.detach(async move {
+                    if !going.await {
+                        failed.set(Some(task_id));
+                    }
+                });
+            }
             BoardIntent::Resume { task_id, note } => {
                 if let Some(task) = self.task(&task_id) {
                     self.run(actions.send_back(&task, &note, true));
@@ -247,26 +311,60 @@ impl Render for BoardScreen {
             let _ = me.update(cx, |this, cx| this.asked(intent, cx));
         });
         let (older_error, line_failed) = (self.model.older_error(), self.model.line_failed());
-        page.child(div().flex_1().min_h_0().child(board(
-            &BoardShown {
-                lanes: &lanes,
-                acting: &acting,
-                agent_name: &agent_name,
-                now: &self.now(),
-                folds: &folds(&self.saved, BoardPlace::Alone),
-                order: running_order(&self.saved),
-                arrived: self.model.arrived(),
-                more_settled: self.model.more_settled(),
-                older_error: older_error.as_deref(),
-                line_failed: line_failed.as_deref(),
-                current: None,
-                can_sign_in: false,
-                shelf: self.shelf,
-                closing: None,
-                can_talk: false,
-                can_see_places: false,
-            },
-            on,
-        )))
+        // One the runtime wouldn't abandon says why over the line.
+        let unabandoned = self
+            .unabandoned
+            .cloned()
+            .and_then(|id| Some(failed.get(&id)?.message.clone()));
+        let team = self.team.as_ref().map(|ways| Teams {
+            lines: lanes
+                .next
+                .iter()
+                .filter_map(|work| {
+                    let line = (ways.line)(work.plan.as_ref()?, cx)?;
+                    Some((work.task_id.clone(), line))
+                })
+                .collect(),
+            starting: self.starting.cloned(),
+        });
+        // Abandoning a row up next, asked first: nothing of it has begun, so there is no branch, worktree or pull request
+        // to say.
+        let asking = self.asking.clone().map(|task_id| {
+            let (abandons, closes) = (on.clone(), cx.entity().downgrade());
+            AbandonTask::new("board-abandon", AbandonTaskProps::default())
+                .on_abandon(move |_, window, cx| {
+                    let task_id = task_id.clone();
+                    abandons(BoardIntent::Abandon { task_id }, window, cx)
+                })
+                .on_close(move |_, cx| {
+                    let _ = closes.update(cx, |this, cx| {
+                        this.asking = None;
+                        cx.notify();
+                    });
+                })
+        });
+        page.children(asking)
+            .child(div().flex_1().min_h_0().child(board(
+                &BoardShown {
+                    lanes: &lanes,
+                    acting: &acting,
+                    agent_name: &agent_name,
+                    now: &self.now(),
+                    folds: &folds(&self.saved, BoardPlace::Alone),
+                    order: running_order(&self.saved),
+                    arrived: self.model.arrived(),
+                    more_settled: self.model.more_settled(),
+                    older_error: older_error.as_deref(),
+                    line_failed: line_failed.as_deref().or(unabandoned.as_deref()),
+                    current: None,
+                    can_sign_in: false,
+                    shelf: self.shelf,
+                    closing: None,
+                    can_talk: false,
+                    can_see_places: false,
+                    team,
+                },
+                on,
+            )))
     }
 }

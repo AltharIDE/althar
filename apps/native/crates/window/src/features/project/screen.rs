@@ -7,6 +7,7 @@ use std::collections::HashSet;
 use std::rc::Rc;
 
 use althar_kit::primitives::{Edge, ResizeHandle, ResizeHandleProps};
+use althar_store::wire::CollectionKey;
 use althar_words::words;
 use gpui_kit::{
     AnyElement, App, AppContext, Context, Entity, IntoElement, Keystroke, Render, Styled,
@@ -22,10 +23,12 @@ use super::view::{On, ProjectIntent, ProjectShown, project};
 use crate::features::automations::view::AutomationsScreen;
 use crate::features::board::lanes::{lanes_of, yours_of};
 use crate::features::board::needs::{first_need_of, needs_of};
-use crate::features::board::screen::BoardScreen;
+use crate::features::board::screen::{BoardScreen, TeamWays};
 use crate::features::project_settings::page::{AskCoordinator, ProjectSettingsScreen};
 use crate::features::runs::model::with_ask;
 use crate::features::runs::running_view::RunsView;
+use crate::features::team::view::{team_dialog, team_not_yet};
+use crate::features::team::{ChangesTeam, TeamOf, TeamStands, team_line};
 use crate::model::Scope;
 use crate::navigation::Place;
 use crate::shared::code::bench::{BenchWidth, TALK_BENCH};
@@ -53,6 +56,9 @@ pub struct ProjectScreen {
     /// What it runs, once its coordinator's thread is known, which holds each run's card.
     runs: Option<RunsView>,
     ticks: Ticks,
+    /// A team opened from a card in the conversation or a row of the board, whichever of them shows.
+    team: Option<TeamOf>,
+    _changing: Vec<Subscription>,
     workspace: String,
     live: Entity<Live>,
     model: ProjectModel,
@@ -123,6 +129,10 @@ impl ProjectScreen {
             ticks: Ticks::new(&scope),
             scope: scope.clone(),
             runs: None,
+            team: None,
+            _changing: vec![cx.subscribe(&board, |this, _, asked: &ChangesTeam, cx| {
+                this.change_team(&asked.task_id, cx)
+            })],
             workspace: workspace.id.clone(),
             live,
             model,
@@ -191,6 +201,20 @@ impl ProjectScreen {
                 }),
                 &self.scope,
             ));
+            self._changing
+                .push(cx.subscribe(&talk, |this, _, asked: &ChangesTeam, cx| {
+                    this.change_team(&asked.task_id, cx)
+                }));
+            let ways = {
+                let plans = talk.read(cx).model().plans().room().clone();
+                let (starts, holds, names) = (plans.clone(), plans, talk.clone());
+                TeamWays {
+                    start: Rc::new(move |plan| starts.start_plan(plan, None)),
+                    hold: Rc::new(move |plan| holds.hold_plan(plan)),
+                    line: Rc::new(move |plan, cx| team_line(plan, &names.read(cx).model().names())),
+                }
+            };
+            self.board.update(cx, |board, _| board.set_team(ways));
             self.talk = Some(talk);
         }
         if let Some(runs) = &self.runs {
@@ -227,6 +251,56 @@ impl ProjectScreen {
             automations.set_shown(shows, cx);
         });
         self.claim(cx);
+    }
+
+    fn change_team(&mut self, task_id: &str, cx: &mut Context<ProjectScreen>) {
+        self.team = Some(TeamOf::new(task_id));
+        cx.notify();
+    }
+
+    /// The team being changed, over whichever of the conversation and the board shows, and before the board is read.
+    fn draw_team(&mut self, cx: &mut Context<ProjectScreen>) -> Option<AnyElement> {
+        // Saved, or closed: it goes.
+        self.team.take_if(|team| team.closed());
+        let team = self.team.as_ref()?;
+        let workspace = self.live.read(cx).workspace().clone();
+        let (board, error) = {
+            let model = self.board.read(cx).model();
+            (model.board(), model.error())
+        };
+        let tasks = board.as_deref().map(|board| board.tasks.as_slice());
+        let stands = team.stands(&workspace, tasks, error, &self.scope);
+        if let TeamStands::Team(open) = &stands {
+            let task = tasks.and_then(|all| all.iter().find(|one| one.task_id == open.task_id()));
+            let talk = self.talk.as_ref().map(|talk| talk.read(cx).model().clone());
+            let agents = talk.as_ref().and_then(|talk| talk.agents());
+            let models = talk.as_ref().and_then(|talk| talk.models());
+            let dialog = team_dialog(
+                open,
+                task,
+                &agents.unwrap_or_default(),
+                models.as_deref().map_or(&[], Vec::as_slice),
+                &self.saved,
+            );
+            return Some(dialog.into_any_element());
+        }
+        let (project_id, me) = (self.model.project_id().to_owned(), cx.entity().downgrade());
+        let scope = self.scope.clone();
+        let again = move |_: &mut Window, _: &mut App| {
+            // The store reads it again itself, in a moment: another try holds it again.
+            let (at, key) = (workspace.clone(), CollectionKey::open(project_id.clone()));
+            scope.detach(async move {
+                at.synced().hold(key.clone()).await;
+                at.synced().release(&key);
+            });
+        };
+        let dialog = team_not_yet(stands, again, move |_, cx| {
+            let _ = me.update(cx, |this, cx| {
+                this.team = None;
+                cx.notify();
+            });
+        });
+        dialog.map(IntoElement::into_any_element)
     }
 
     /// Takes what the window asks of this project's coordinator, once its conversation is read: the conversation shows,
@@ -429,6 +503,7 @@ impl Render for ProjectScreen {
             }
             None => (Vec::new(), None),
         };
+        let over = over.or_else(|| self.draw_team(cx));
         let conversation = match &self.talk {
             Some(talk) => talk.clone().into_any_element(),
             None => div().size_full().into_any_element(),
