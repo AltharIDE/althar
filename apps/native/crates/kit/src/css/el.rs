@@ -4464,7 +4464,13 @@ mod tests {
             let painted = crate::observe::painted_text(window);
             painted.iter().map(|line| line.text.to_string()).collect()
         });
-        assert_eq!(lines, ["Run npm test before.", "Copy", "Then push it."]);
+        // The line a button stands in is the words around it, and the button's its own.
+        let button = ["In , once.", "checkout.ts"];
+        assert_eq!(
+            lines[..3],
+            ["Run npm test before.", "Copy", "Then push it."]
+        );
+        assert_eq!(lines[3..], button);
         cx.update(|_, cx| {
             fn walk(all: &[Said], under: &str, found: &mut Vec<String>) {
                 for said in all {
