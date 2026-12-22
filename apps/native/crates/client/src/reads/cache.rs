@@ -90,7 +90,7 @@ pub struct Read<T> {
     pub stale_after: Option<u64>,
     /// How long it is kept once nobody watches it; none, for the window's life.
     pub kept_for: Option<u64>,
-    /// Whether two answers say the same ([`Read::polled`]).
+    /// Whether two answers say the same: a screen is told only of one that says something else.
     same: Option<Same>,
     _of: PhantomData<fn() -> T>,
 }
@@ -128,20 +128,22 @@ impl<T: 'static> Read<T> {
         }
     }
 
-    /// A call's answer as it is, the call made with `payload` each time.
+    /// A call's answer as it is, the call made with `payload` each time. One that says what the last did tells no one, as
+    /// TanStack's shared structure draws nothing again.
     pub fn call<C>(key: ReadKey, payload: C::Payload) -> Read<T>
     where
         C: Call<Success = T>,
         C::Payload: Clone,
+        T: PartialEq,
     {
-        Read::new(key, move |calls, lane| {
+        let read = Read::new(key, move |calls, lane| {
             calls.call_in::<C>(payload.clone(), lane)
-        })
+        });
+        read.compared()
     }
 
-    /// One read again and again while it shows: its watchers are told only of an answer that says something else than the
-    /// last, never that a read of it began.
-    pub fn polled(mut self) -> Read<T>
+    /// Its answers compared, as a call's are ([`Read::call`]).
+    pub fn compared(mut self) -> Read<T>
     where
         T: PartialEq,
     {
@@ -204,6 +206,8 @@ struct Watcher {
     id: u64,
     shown: bool,
     told: Rc<dyn Fn()>,
+    /// It has asked whether a read is under way ([`Watch::reading`]), and is told as one begins and ends; another isn't.
+    follows: bool,
 }
 
 struct Entry {
@@ -259,6 +263,15 @@ impl Entry {
     fn told(&self) -> Vec<Rc<dyn Fn()>> {
         self.watchers
             .iter()
+            .map(|watcher| watcher.told.clone())
+            .collect()
+    }
+
+    /// Those that show whether it is being read.
+    fn following(&self) -> Vec<Rc<dyn Fn()>> {
+        self.watchers
+            .iter()
+            .filter(|watcher| watcher.follows)
             .map(|watcher| watcher.told.clone())
             .collect()
     }
@@ -363,6 +376,7 @@ impl Reads {
                 id,
                 shown,
                 told: Rc::new(told),
+                follows: false,
             });
             let old = entry
                 .stale_after
@@ -580,7 +594,7 @@ impl Reads {
 
     /// Begins a read of `key`, which nothing is reading.
     fn read_now(&self, key: &ReadKey, lane: Lane) {
-        let (fetch, turn, quiet) = {
+        let (fetch, turn, following) = {
             let mut entries = self.inner.entries.borrow_mut();
             let Some(entry) = entries.get_mut(key) else {
                 return;
@@ -589,12 +603,11 @@ impl Reads {
                 return;
             };
             entry.reading = true;
-            let quiet = entry.same.is_some() && entry.data.is_some();
-            (fetch, entry.turn, quiet)
+            (fetch, entry.turn, entry.following())
         };
         self.tell(&ReadEvent::Began(key.clone()));
-        if !quiet {
-            self.tell_watchers(key);
+        for told in following {
+            told();
         }
         let read = fetch(&self.inner.calls, lane);
         let me = Rc::downgrade(&self.inner);
@@ -626,6 +639,8 @@ impl Reads {
                 (Some(same), Some(had), Ok(now)) => {
                     entry.failed.is_none() && same(had.as_ref(), now.as_ref())
                 }
+                // Failed again as it had: nothing new to say either.
+                (Some(_), _, Err(failed)) => entry.failed.as_ref() == Some(failed),
                 _ => false,
             };
             match &answer {
@@ -641,7 +656,11 @@ impl Reads {
                 }
                 Err(failed) => entry.failed = Some(failed.clone()),
             }
-            let told = if again { Vec::new() } else { entry.told() };
+            let told = if again {
+                entry.following()
+            } else {
+                entry.told()
+            };
             (std::mem::take(&mut entry.waiting), told, ok)
         };
         for slot in waiting {
@@ -654,19 +673,6 @@ impl Reads {
             told();
         }
         self.let_go_later(key);
-    }
-
-    fn tell_watchers(&self, key: &ReadKey) {
-        let told = self
-            .inner
-            .entries
-            .borrow()
-            .get(key)
-            .map(Entry::told)
-            .unwrap_or_default();
-        for told in told {
-            told();
-        }
     }
 
     fn unwatch(&self, key: &ReadKey, id: u64) {
@@ -769,11 +775,19 @@ impl<T: 'static> Watch<T> {
         self.reads()?.standing(&self.key)?.failed
     }
 
-    /// Whether a read is under way.
+    /// Whether a read is under way; it is told from then on as one begins and ends.
     pub fn reading(&self) -> bool {
-        self.reads()
-            .and_then(|reads| reads.standing(&self.key))
-            .is_some_and(|standing| standing.reading)
+        let Some(reads) = self.reads() else {
+            return false;
+        };
+        let mut entries = reads.inner.entries.borrow_mut();
+        let Some(entry) = entries.get_mut(&self.key) else {
+            return false;
+        };
+        for watcher in &mut entry.watchers {
+            watcher.follows |= watcher.id == self.id;
+        }
+        entry.reading
     }
 
     /// The screen shows, or is kept hidden: shown again, what the feed marked meanwhile is read at once.
