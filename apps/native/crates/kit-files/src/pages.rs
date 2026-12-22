@@ -45,6 +45,8 @@ const GAP: f32 = 14.;
 const EDGE: f32 = 20.;
 /// A page is never drawn larger than this to fit the width: a slide in a wide panel is no poster.
 const FITS: f32 = 1.6;
+/// Liberation Sans's ascent over its ascent and descent (1854 and 434 of its units).
+const EM_ASCENT: f32 = 1854. / (1854. + 434.);
 /// What three lines of a slide's notes take, and the gap over them.
 const NOTES: f32 = 62.;
 
@@ -96,9 +98,10 @@ fn paint(pages: &Pages, index: usize, size: &PageSize, scale: f32) -> String {
         format!("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{width}\" height=\"{height}\">");
     for span in &pages.text[index] {
         svg.push_str(&format!(
-            "<text x=\"{}\" y=\"{}\" font-family=\"Liberation Sans, Arial, sans-serif\" font-size=\"{}\" font-weight=\"{}\" fill=\"#26231f\" dominant-baseline=\"hanging\">{}</text>",
+            "<text x=\"{}\" y=\"{}\" font-family=\"Liberation Sans, Arial, sans-serif\" font-size=\"{}\" font-weight=\"{}\" fill=\"#26231f\">{}</text>",
             span.left * width,
-            span.top * height,
+            // `textBaseline = 'top'`, the em box's top: the font's ascent's share of it above the baseline.
+            span.top * height + span.size * width * EM_ASCENT,
             span.size * width,
             if span.size > 0.03 { 600 } else { 400 },
             span.text.replace('&', "&amp;").replace('<', "&lt;")
@@ -353,6 +356,8 @@ impl PagesView {
                     column = column.child(
                         el(&STYLES, "notes")
                             .tag("p")
+                            // The browser's own margin on a paragraph, `1em 0`, which the module leaves.
+                            .style("margin", "12px 0")
                             .style("top", format!("{}px", top + size.height * scale + 10.))
                             .style("width", format!("{}px", size.width * scale))
                             .attr("title", notes.clone())
