@@ -145,7 +145,9 @@ impl Page {
                 .and_then(|id| recorded.get(&id))
                 .filter(|record| modal.is_none_or(|modal| record.layer >= modal))
             {
-                nodes.push(node_of(&json["aria"], record, parent));
+                let mut node = node_of(&json["aria"], record, parent);
+                node.selection = selection_of(json, all);
+                nodes.push(node);
                 holds = id;
             }
             if let Some(children) = json["children"].as_array() {
@@ -443,6 +445,37 @@ fn blocks(lines: &[Line]) -> Vec<Block> {
         block.text = collapse(&block.text);
     }
     blocks
+}
+
+/// What is selected of a field's text, from where it was begun to where it was brought, in UTF-16 units from the start
+/// as a page counts them: read off the runs its text is published in.
+fn selection_of(field: &Value, all: &serde_json::Map<String, Value>) -> Option<(usize, usize)> {
+    let Some(selected) = field["aria"]["text_selection"].as_array() else {
+        // Said by what the field is made of, where it isn't the one that holds the text.
+        let inside = field["children"].as_array()?.iter();
+        return inside
+            .filter_map(|child| all.get(child.as_str()?))
+            .find_map(|child| selection_of(child, all));
+    };
+    let place = |end: &Value| {
+        let (run, characters) = (end[0].as_str()?, end[1].as_u64()? as usize);
+        let mut before = 0;
+        for child in field["children"].as_array()? {
+            let child = all.get(child.as_str()?)?;
+            let text = child["aria"]["value"].as_str().unwrap_or_default();
+            if child["accesskit_id"].as_str() != Some(run) {
+                before += text.encode_utf16().count();
+                continue;
+            }
+            let bytes: usize = (child["aria"]["character_lengths"].as_array()?.iter())
+                .take(characters)
+                .filter_map(Value::as_u64)
+                .sum::<u64>() as usize;
+            return Some(before + text.get(..bytes)?.encode_utf16().count());
+        }
+        None
+    };
+    Some((place(selected.first()?)?, place(selected.get(1)?)?))
 }
 
 fn node_of(aria: &Value, record: &observe::Node, parent: Option<u64>) -> Node {
