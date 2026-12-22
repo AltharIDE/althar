@@ -19,11 +19,11 @@
 //!   page kept, closing it).
 //! - From the window (`features/browser/PageView.tsx`): the bar is the kit's `PagePanel` (`althar-web-view`'s
 //!   `PagePane`); comments on the page, the run a page shows (stopped, run again, ask the lead), a tab of its own, and
-//!   the setting for how long cookies are kept aren't there yet, and a link in the conversation doesn't open a page
-//!   yet (the window doesn't hear links).
-//! - From the helper: the cursor's custom images, drag and drop, accessibility through the helper,
-//!   and the Linux sandbox (the helper runs CEF with `no_sandbox`). A page has no context menu, as Electron's had
-//!   none. File pickers are here, asked over DevTools ([`web::Web::open`]): CEF 158 never calls the helper's own
+//!   the setting for how long cookies are kept aren't there yet. A link or a run's address in a conversation opens
+//!   through the window's `features::browser`, which the app answers.
+//! - From the helper: the cursor's custom images, a drag out of the page into another app, accessibility through the helper, and Chromium's
+//!   sandbox on macOS and Windows. On Linux pages run in it wherever the system gives a program its own namespaces
+//!   (the helper's `sandbox` says where not). A page has no context menu, as Electron's had none. File pickers are here, asked over DevTools ([`web::Web::open`]): CEF 158 never calls the helper's own
 //!   dialog handler for a windowless page, since Chromium's `FileSelectHelper` ends a request whose page has no
 //!   window before the dialog CEF would ask it at is made (the handler stays, for a CEF that does). `<select>` lists,
 //!   input methods, JavaScript dialogs, the system's clipboard (on Linux, on the session's
@@ -64,7 +64,7 @@
 //!   no page drew on Apple silicon: V8 couldn't reserve the memory its code goes in (on Intel one did). The
 //!   framework loaded all the same, both signatures being ad hoc, so whether a helper signed with Althar's Developer
 //!   ID loads it without the other entitlement CI can't show; nor notarization, what Gatekeeper makes of a framework
-//!   the app downloaded, or the helper started from Althar's real bundle (the packaging isn't written). On macOS CEF
+//!   the app downloaded, or a page drawn by the helper of Althar's real bundle (`scripts/package`, whose check opens no page). On macOS CEF
 //!   makes a key from the Mac's own key code and AppKit's characters, which the helper fills in, and leaves
 //!   Command+C and its kin to the app, which the helper carries out on the frame with the focus ([`mac_keys`]).
 

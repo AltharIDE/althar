@@ -25,6 +25,10 @@ use crate::{
 
 static STYLES: Module = Module::new("thread/TaskFace/TaskFace.module.css");
 
+/// `scrollbar-gutter: stable both-edges`: the room a scrollbar takes, kept either side of the thread; none where the
+/// system draws its scrollbars over what scrolls.
+const GUTTER: f32 = if cfg!(target_os = "macos") { 0. } else { 10. };
+
 /// A task's face.
 #[derive(IntoElement)]
 pub struct TaskFace {
@@ -156,6 +160,8 @@ impl IntoEl for TaskFace {
                     .id((id.clone(), "scroller"))
                     .overflow_y_scroll()
                     .track_scroll(&scroll))
+                .style("padding-left", format!("{GUTTER}px"))
+                .style("padding-right", format!("{GUTTER}px"))
                 .element(ThreadMeasure::new().child(holding(El::new(), self.children)))
                 // Room for what floats on the composer's edge; a child of the scroller, so growing it is followed
                 // like the thread growing.

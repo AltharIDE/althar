@@ -2,10 +2,11 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { expect, test } from '@playwright/test'
+import { test } from '@playwright/test'
 
 import { repository } from '../tests/repository'
-import { launch, openFirstProject } from './support'
+import { expect, launch } from './driver/driver'
+import { openFirstProject } from './driver/flows'
 
 /*
  * A task's card shows from the moment the coordinator begins drafting it,
@@ -19,9 +20,10 @@ import { launch, openFirstProject } from './support'
 test('shows a task as it is drafted, then its plan, held as it was while drafted', async () => {
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
   const kestrel = repository(home, 'kestrel')
-  const { electronApp, page } = await launch(home)
+  const app = await launch(home)
+  const page = app.window
   try {
-    await openFirstProject(electronApp, page, kestrel)
+    await openFirstProject(app, kestrel)
     await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
     const conversation = page.getByRole('region', { name: 'Conversation' })
     const box = page.getByRole('textbox', { name: /^(Tell the coordinator something|Add to the queue)/ })
@@ -37,8 +39,8 @@ test('shows a task as it is drafted, then its plan, held as it was while drafted
     await expect(conversation.getByText('Choosing a lead')).toBeVisible()
     await page.screenshot({ path: 'test-results/drafting-2-lead.png' })
     // In dark, with reduced motion: the lead's node stands still while it's chosen.
-    await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' })
-    await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
+    await page.emulate({ colorScheme: 'dark', reducedMotion: 'reduce' })
+    await expect.poll(() => page.appearance()).toBe('dark')
     await page.screenshot({ path: 'test-results/drafting-2-lead-dark.png' })
     // Held while drafted.
     await conversation.getByRole('button', { name: 'Hold' }).click()
@@ -51,10 +53,10 @@ test('shows a task as it is drafted, then its plan, held as it was while drafted
     await expect(conversation.getByText(/^Starts in/)).toHaveCount(0)
     await expect(conversation.getByRole('button', { name: 'Start', exact: true })).toBeVisible()
     await page.screenshot({ path: 'test-results/drafting-3-planned-dark.png' })
-    await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'no-preference' })
-    await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
+    await page.emulate({ colorScheme: 'light', reducedMotion: 'no-preference' })
+    await expect.poll(() => page.appearance()).toBe('light')
     await page.screenshot({ path: 'test-results/drafting-3-planned.png' })
   } finally {
-    await electronApp.close()
+    await app.close()
   }
 })

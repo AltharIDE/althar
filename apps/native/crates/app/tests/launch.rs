@@ -202,19 +202,11 @@ fn starts_its_runtime_draws_its_window_from_what_the_runtime_answers_and_quits_c
 
 /// Windows ending the session, as it tells every top-level window: the app stops its runtime and quits by itself,
 /// before the system would end it.
+/// This app's own window that hears the session end, among any other Althar's.
 #[cfg(windows)]
-#[test]
-#[ignore = "starts the built app with the real runtime: needs a display, Node 24 and apps/desktop's runtime bundle"]
-fn quits_clean_as_windows_ends_the_session() {
-    use windows_sys::Win32::UI::WindowsAndMessaging::{
-        FindWindowExW, GetWindowThreadProcessId, PostMessageW, SendMessageW, WM_ENDSESSION,
-        WM_QUERYENDSESSION,
-    };
+fn session_window(app: &mut Launched) -> windows_sys::Win32::Foundation::HWND {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{FindWindowExW, GetWindowThreadProcessId};
 
-    let home = std::env::temp_dir().join(format!("althar-native-session-{}", std::process::id()));
-    let mut app = launch(&home);
-    app.ask("ready", READY);
-    // This app's own window that hears it, among any other Althar's.
     let mut window = std::ptr::null_mut();
     loop {
         let mut process = 0;
@@ -232,9 +224,23 @@ fn quits_clean_as_windows_ends_the_session() {
             GetWindowThreadProcessId(window, &mut process);
         }
         if process == app.child.id() {
-            break;
+            return window;
         }
     }
+}
+
+#[cfg(windows)]
+#[test]
+#[ignore = "starts the built app with the real runtime: needs a display, Node 24 and apps/desktop's runtime bundle"]
+fn quits_clean_as_windows_ends_the_session() {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        PostMessageW, SendMessageW, WM_ENDSESSION, WM_QUERYENDSESSION,
+    };
+
+    let home = std::env::temp_dir().join(format!("althar-native-session-{}", std::process::id()));
+    let mut app = launch(&home);
+    app.ask("ready", READY);
+    let window = session_window(&mut app);
     // SAFETY: a window's handle, and messages with no pointers in them.
     let may_end = unsafe { SendMessageW(window, WM_QUERYENDSESSION, 0, 0) };
     if may_end != 1 {
@@ -242,6 +248,23 @@ fn quits_clean_as_windows_ends_the_session() {
     }
     // SAFETY: as above; posted, as the window holds whoever tells it until the app has quit.
     unsafe { PostMessageW(window, WM_ENDSESSION, 1, 0) };
+    app.goes_clean();
+    let _ = fs::remove_dir_all(&home);
+}
+
+/// As `taskkill` and an installer ask: whichever window of the process they pick, this hidden one among them.
+#[cfg(windows)]
+#[test]
+#[ignore = "starts the built app with the real runtime: needs a display, Node 24 and apps/desktop's runtime bundle"]
+fn quits_clean_as_a_program_asks_its_hidden_window_to_close() {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_CLOSE};
+
+    let home = std::env::temp_dir().join(format!("althar-native-closed-{}", std::process::id()));
+    let mut app = launch(&home);
+    app.ask("ready", READY);
+    let window = session_window(&mut app);
+    // SAFETY: a window's handle, and a message with no pointers in it.
+    unsafe { PostMessageW(window, WM_CLOSE, 0, 0) };
     app.goes_clean();
     let _ = fs::remove_dir_all(&home);
 }

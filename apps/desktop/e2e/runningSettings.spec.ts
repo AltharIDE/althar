@@ -3,10 +3,11 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { expect, test } from '@playwright/test'
+import { test } from '@playwright/test'
 
 import { repository } from '../tests/repository'
-import { launch, openFirstProject, projectSettings } from './support'
+import { expect, launch } from './driver/driver'
+import { openFirstProject, projectSettings } from './driver/flows'
 
 /*
  * A project's Settings › Running with a long list, in a real window: dozens
@@ -54,11 +55,12 @@ for (const theme of ['light', 'dark'] as const)
     }
     execFileSync('git', ['add', '.'], { cwd: repo, env })
     execFileSync('git', ['commit', '-q', '-m', 'Scripts'], { cwd: repo, env })
-    const { electronApp, page } = await launch(home, {}, { scheme: 'system' })
+    const app = await launch(home, {}, { scheme: 'system' })
+    const page = app.window
     try {
-      await electronApp.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setSize(1280, 860))
-      await expect(page.locator('html')).toHaveAttribute('data-theme', theme)
-      await openFirstProject(electronApp, page, repo)
+      await page.setSize(1280, 860)
+      await expect.poll(() => page.appearance()).toBe(theme)
+      await openFirstProject(app, repo)
       await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
       // Something the person had begun to write to the coordinator.
       const composer = page.getByRole('textbox', { name: 'Tell the coordinator something' })
@@ -72,7 +74,7 @@ for (const theme of ['light', 'dark'] as const)
       await add.getByRole('radio', { name: 'From package.json' }).click()
       const boxes = add.getByRole('checkbox')
       await expect(boxes.first()).toBeVisible()
-      for (const box of await boxes.all()) if (!(await box.isChecked())) await box.check()
+      for (const box of await boxes.all()) if (!(await box.isChecked())) await box.click()
       await add.getByRole('button', { name: /^Add/ }).click()
       await expect(add).toBeHidden()
 
@@ -81,7 +83,7 @@ for (const theme of ['light', 'dark'] as const)
       const runs = list.getByRole('list', { name: 'What Run starts' })
       await expect(runs.getByRole('listitem')).toHaveCount(6)
       await page.mouse.move(1270, 850)
-      await page.screenshot({ path: `test-results/running-long-${theme}.png`, scale: 'css', animations: 'disabled' })
+      await page.screenshot({ path: `test-results/running-long-${theme}.png`, animations: 'disabled' })
       await list.getByRole('button', { name: /^All \d+$/ }).click()
       await expect(list.getByText('npm run prototype:handoff')).toBeVisible()
       expect(await runs.getByRole('listitem').count()).toBeGreaterThan(6)
@@ -91,13 +93,13 @@ for (const theme of ['light', 'dark'] as const)
       // A repository's setup, opened in place of the page: a task's folder through its life; and back.
       await list.getByRole('list', { name: 'Setup and teardown' }).getByRole('button').first().click()
       await expect(list.getByText('The lead starts, and the task works')).toBeVisible()
-      await page.screenshot({ path: `test-results/running-setup-${theme}.png`, scale: 'css', animations: 'disabled' })
+      await page.screenshot({ path: `test-results/running-setup-${theme}.png`, animations: 'disabled' })
       await list.getByRole('button', { name: 'Running', exact: true }).click()
 
       // Where its work goes: Change goes to the Tasks, where that is set.
       const where = list.getByText('Worktrees', { exact: true })
       await where.scrollIntoViewIfNeeded()
-      await page.screenshot({ path: `test-results/running-where-${theme}.png`, scale: 'css', animations: 'disabled' })
+      await page.screenshot({ path: `test-results/running-where-${theme}.png`, animations: 'disabled' })
       await list.getByRole('button', { name: 'Change', exact: true }).click()
       await expect(page.getByRole('region', { name: 'Start' })).toBeVisible()
 
@@ -110,8 +112,8 @@ for (const theme of ['light', 'dark'] as const)
       await expect(composer).toBeVisible()
       await expect(composer).toHaveValue(/^The login page looks off on Safari\.\nAnd please work out what this project runs/)
       await expect(composer).toBeFocused()
-      await page.screenshot({ path: `test-results/running-ask-${theme}.png`, scale: 'css', animations: 'disabled' })
+      await page.screenshot({ path: `test-results/running-ask-${theme}.png`, animations: 'disabled' })
     } finally {
-      await electronApp.close()
+      await app.close()
     }
   })
