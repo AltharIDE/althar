@@ -76,6 +76,7 @@
 //!   Command+C and its kin to the app, which the helper carries out on the frame with the focus ([`mac_keys`]).
 
 pub mod accessible;
+mod acting;
 pub mod addresses;
 pub mod agent;
 pub mod beside;
@@ -86,6 +87,7 @@ pub mod cookies;
 pub mod devices;
 pub mod diagrams;
 pub mod drive;
+mod driven;
 pub mod driving;
 pub mod element_words;
 pub mod frames;
