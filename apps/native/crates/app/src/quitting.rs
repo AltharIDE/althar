@@ -3,19 +3,16 @@
 //!
 //! Quitting runs on threads of its own; what it asks of the window goes to the window's thread as a [`QuitTold`].
 //!
-//! The question is the kit's `QuitWork` in Electron (a dialog round the window: what quitting stops, Cancel, Keep working
-//! in the background where Althar stays in reach, Quit). The kit hasn't ported it, so it is asked in GPUI's prompt
-//! with the same words and the same answers in the same order ([`question`]): the system's alert on a Mac, GPUI's own
-//! drawn over the window elsewhere. Its look is GPUI's, not the kit's, until the kit's dialog is ported.
+//! The question is the window's own dialog (`althar_window::features::quit`), as [`asked_of`] gives it.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
-use althar_shell::quit::{Edge, QuitAnswer, QuitHooks, QuitQuestion, Work};
+use althar_shell::quit::{Edge, QuitAnswer, QuitHooks, QuitQuestion};
 use althar_shell::runtime::Runtime;
 use althar_shell::services::Services;
-use althar_words::words;
+use althar_window::features::quit::{QuitAsked, QuitSaid, WorkUnderWay};
 use serde_json::Value;
 
 /// What quitting asks of the window's thread.
@@ -87,7 +84,7 @@ impl QuitHooks for AppQuit {
             answered(QuitAnswer::Cancel);
         }
     }
-    /// The prompt goes as it is answered.
+    /// The dialog goes as it is answered.
     fn asked(&self) {}
     fn window_count(&self) -> usize {
         self.windows.load(Ordering::SeqCst)
@@ -109,99 +106,56 @@ impl QuitHooks for AppQuit {
     }
 }
 
-/// The question as the kit's `QuitWork` says it: its title, what quitting stops (each part there is, in the order a
-/// person thinks of them, or that it may stop work where nothing could be counted), the update quitting installs, and
-/// its answers in its order: Cancel, Keep working in the background where on offer, Quit.
-pub fn question(asked: &QuitQuestion) -> (String, String, Vec<(String, QuitAnswer)>) {
-    let said = &words().kit.chrome.quit_work;
-    let parts = stopping_parts(&asked.work);
-    let mut detail = if parts.is_empty() {
-        said.may_stop.to_owned()
-    } else {
-        said.stops(&parts.iter().map(String::as_str).collect::<Vec<_>>())
-    };
-    if let Some(version) = &asked.update {
-        detail.push_str("\n\n");
-        detail.push_str(&said.update(version));
+/// The question as the window asks it (`althar_window::features::quit`).
+pub fn asked_of(question: &QuitQuestion) -> QuitAsked {
+    // More than the window counts is as many as it counts.
+    let count = |of: u64| u32::try_from(of).unwrap_or(u32::MAX);
+    let work = &question.work;
+    QuitAsked {
+        work: WorkUnderWay {
+            leads: count(work.leads),
+            reviews: count(work.reviews),
+            runs: count(work.runs),
+            left: count(work.left),
+            terminals: count(work.terminals),
+        },
+        background: question.background,
+        update: question.update.clone(),
     }
-    let mut answers = vec![(said.cancel.to_owned(), QuitAnswer::Cancel)];
-    if asked.background {
-        answers.push((said.background.to_owned(), QuitAnswer::Background));
-    }
-    answers.push((said.quit.to_owned(), QuitAnswer::Quit));
-    (said.title.to_owned(), detail, answers)
 }
 
-/// The parts of what stops, those there are none of left out (`stoppingParts`).
-fn stopping_parts(work: &Work) -> Vec<String> {
-    let said = &words().kit.chrome.quit_work;
-    [
-        (work.leads, said.leads(work.leads as f64)),
-        (work.reviews, said.reviews(work.reviews as f64)),
-        (work.runs, said.runs(work.runs as f64)),
-        (work.left, said.left(work.left as f64)),
-        (work.terminals, said.terminals(work.terminals as f64)),
-    ]
-    .into_iter()
-    .filter(|(count, _)| *count > 0)
-    .map(|(_, part)| part)
-    .collect()
+/// The person's answer, as quitting takes it.
+pub fn answer_of(said: QuitSaid) -> QuitAnswer {
+    match said {
+        QuitSaid::Quit => QuitAnswer::Quit,
+        QuitSaid::Background => QuitAnswer::Background,
+        QuitSaid::Cancel => QuitAnswer::Cancel,
+    }
 }
 
 #[cfg(test)]
 mod tests {
+    use althar_shell::quit::Work;
+
     use super::*;
 
-    fn asked(work: Work, background: bool, update: Option<&str>) -> QuitQuestion {
-        QuitQuestion {
-            work,
-            background,
-            update: update.map(str::to_owned),
-        }
-    }
-
     #[test]
-    fn names_what_quitting_stops_in_the_order_a_person_thinks_of_them() {
-        let said = &words().kit.chrome.quit_work;
-        let (title, detail, _) = question(&asked(
-            Work {
+    fn asks_the_window_what_quitting_would_stop() {
+        let asked = asked_of(&QuitQuestion {
+            work: Work {
                 leads: 2,
                 terminals: 1,
                 ..Work::default()
             },
-            false,
-            None,
-        ));
-        assert_eq!(title, said.title);
+            background: true,
+            update: Some("0.7.0".into()),
+        });
+        assert_eq!((asked.work.leads, asked.work.terminals), (2, 1));
         assert_eq!(
-            detail,
-            said.stops(&[&said.leads(2.0), &said.terminals(1.0)])
+            (asked.work.reviews, asked.work.runs, asked.work.left),
+            (0, 0, 0)
         );
-    }
-
-    #[test]
-    fn says_it_may_stop_work_where_nothing_could_be_counted_and_the_update_it_installs() {
-        let said = &words().kit.chrome.quit_work;
-        let (_, detail, _) = question(&asked(Work::default(), false, Some("0.7.0")));
-        assert_eq!(
-            detail,
-            format!("{}\n\n{}", said.may_stop, said.update("0.7.0"))
-        );
-    }
-
-    #[test]
-    fn offers_to_keep_working_only_where_althar_stays_in_reach_with_cancel_first() {
-        let answers = |background| {
-            question(&asked(Work::default(), background, None))
-                .2
-                .into_iter()
-                .map(|(_, answer)| answer)
-                .collect::<Vec<_>>()
-        };
-        assert_eq!(answers(false), [QuitAnswer::Cancel, QuitAnswer::Quit]);
-        assert_eq!(
-            answers(true),
-            [QuitAnswer::Cancel, QuitAnswer::Background, QuitAnswer::Quit]
-        );
+        assert!(asked.background);
+        assert_eq!(asked.update.as_deref(), Some("0.7.0"));
     }
 }

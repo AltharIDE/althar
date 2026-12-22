@@ -98,6 +98,7 @@ impl Here {
             }
             RuntimeEvent::Said(said) => self.said(&said),
             RuntimeEvent::Exited { launch, code, next } => {
+                crate::computer::stop(words().main.processes.computer.runtime_stopped);
                 // Its connection ended with it.
                 self.connected.exited(launch);
                 match next {
@@ -111,10 +112,8 @@ impl Here {
     }
 
     fn said(&self, said: &FromRuntime) {
+        crate::computer::hear(said, &self.runtime);
         match control::hear(said) {
-            Heard::Answer(answer) => {
-                self.runtime.post(answer);
-            }
             Heard::Pages(ask) => crate::pages::hear(ask, self.runtime.clone()),
             Heard::Stage(stage) => {
                 // Logged, as main logs each, and shown as the window opens.

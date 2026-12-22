@@ -304,7 +304,7 @@ impl RenderOnce for BoardCard {
         };
         let shell = card(&id, Shape::Card, props.current, self.on_open.clone())
             .class(&STYLES, "card")
-            .class(&STYLES, status_class(status))
+            .maybe_class(&STYLES, status_class(status))
             .refine(&self.style);
         let top = el(&BOARD, "top")
             .class(&STYLES, "top")

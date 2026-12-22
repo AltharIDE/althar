@@ -56,9 +56,13 @@ const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 /** How often a wait looks again at the window, in ms. */
 const LOOK = 100
 
-/** How many looks in a row a part stands where it did before it is clicked, and how many one that keeps moving is given. */
-const STILL = 2
-const LOOKS_TO_SETTLE = 20
+/**
+ * How often a part is looked at for whether it keeps its place, how many looks in a row it must before it is pressed (what is
+ * read a moment after a header shows moves it once), and how many it is given before it is pressed anyway.
+ */
+const STILL = 100
+const STILL_FOR = 2
+const STILL_LOOKS = 20
 
 /** How many Tab stops `focus` walks before it gives up on reaching a part. */
 const STOPS = 80
@@ -312,23 +316,21 @@ export const launchNative = async (home: string, env: Record<string, string>, op
     }
     const textNow = async () => normal(String(await now(textOf)))
     const attributeNow = (name: AriaAttribute) => () => now((_, found) => attributeOf(found, name))
+    /** Its middle, once it holds still: a part still coming in is pressed where it stops, as Playwright waits for it to. */
     const middle = async (timeout?: number) => {
-      const box = boundsOf((await one(steps, true, timeout)).found)
+      const seen = async () => boundsOf((await one(steps, true, timeout)).found)
+      let box = await seen()
+      for (let looks = 0, kept = 0; looks < STILL_LOOKS && kept < STILL_FOR; looks++) {
+        await sleep(STILL)
+        const next = await seen()
+        const still = next.x === box.x && next.y === box.y && next.width === box.width && next.height === box.height
+        kept = still ? kept + 1 : 0
+        box = next
+      }
       return { x: box.x + box.width / 2, y: box.y + box.height / 2 }
     }
-    /** Its middle once it holds still, as Playwright waits for: what loads beside it may move it from under the pointer. */
-    const settled = async (timeout?: number) => {
-      let at = await middle(timeout)
-      for (let look = 0, still = 0; look < LOOKS_TO_SETTLE && still < STILL; look++) {
-        await sleep(LOOK)
-        const next = await middle(timeout)
-        still = next.x === at.x && next.y === at.y ? still + 1 : 0
-        at = next
-      }
-      return at
-    }
     const click = async (options?: { readonly timeout?: number }) => {
-      pointer = await settled(options?.timeout)
+      pointer = await middle(options?.timeout)
       await hooks.ask(`click ${pointer.x} ${pointer.y}`)
     }
     /** Has the part take keys: a field by a click on it, where it hasn't focus already. */
