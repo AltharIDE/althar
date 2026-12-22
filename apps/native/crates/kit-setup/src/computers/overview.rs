@@ -562,7 +562,7 @@ pub(super) fn detail(
                 .tag("header")
                 .on(div().id(sub(id, "head")).role(Role::Banner))
                 .observed()
-                .child(el(&CONTROL, "back").tag("button").styling(button))
+                .child(el(&CONTROL, "back").styling(button))
                 .child(el(&CONTROL, "detailTitle").styling(Heading::new(
                     sub(id, "title"),
                     HeadingLevel::H2,
