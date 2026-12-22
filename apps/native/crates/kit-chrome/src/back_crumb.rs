@@ -250,7 +250,7 @@ impl RenderOnce for BackCrumb {
                 } else {
                     kept.update(cx, |kept, _| kept.was_editing = false);
                     match &self.on_rename {
-                        None => heading(el(&STYLES, "words").tag("span").text(shown)),
+                        None => heading(El::new().tag("span").text(shown)),
                         Some(_) => {
                             let on_edit = set_editing.clone();
                             let rename = Pressable {
@@ -339,7 +339,7 @@ fn edit(
         })
         .when(problem, |edit| {
             edit.child(
-                el(&STYLES, "alert")
+                El::new()
                     .tag("span")
                     .on(div().id((id.clone(), "alert")).role(Role::Alert))
                     .observed()

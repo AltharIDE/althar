@@ -254,7 +254,7 @@ impl RenderOnce for Markdown {
         let mut root = el(&STYLES, "md")
             .attr("data-thread-preview", "")
             .when(props.size == MarkdownSize::Panel, |root| {
-                root.class(&STYLES, "panel")
+                root.maybe_class(&STYLES, "panel")
             })
             .when(self.file.is_some(), |root| root.class(&STYLES, "file"))
             .when(props.streaming, |root| root.attr("aria-busy", "true"))
