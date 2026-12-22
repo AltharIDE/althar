@@ -12,11 +12,13 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use althar_client::reads::{Watch, keys};
-use althar_client::{Failed, Workspace};
+use althar_client::{Failed, Workspace, command_id};
 use althar_contract::{
-    AgentModels, AgentStatus, AlwaysScope, BoardTask, Call, SessionSummary, ShipRoute, ShipStop,
-    ShipUnderWay, Status, TaskAction, TaskPhase, ThreadGoalSetBy, ThreadItem, ThreadSnapshot,
-    ThreadSnapshotTask, calls,
+    AgentModels, AgentStatus, AlwaysScope, AttachPullRequestPayload, Attachment, BoardTask, Call,
+    ErrorCode, FileIssueDraftPayload, GetThreadPayload, SessionSummary, ShipRoute, ShipStop,
+    ShipUnderWay, Status, TaskAction, TaskIssue, TaskPhase, ThreadGoalSetBy, ThreadItem,
+    ThreadSnapshot, ThreadSnapshotTask, ThreadSnapshotTaskMovingSeen, ThreadSnapshotTaskPlacing,
+    WorksIn, calls,
 };
 use althar_store::screens::Thread;
 use althar_words::words;
@@ -24,8 +26,10 @@ use futures_lite::future::{BoxedLocal, FutureExt};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
+use super::changes::Changes;
 use super::goal::{GoalChange, next_goal};
-use super::outputs::Outputs;
+use super::issues::waiting_issues;
+use super::outputs::{Outputs, to_ship};
 use super::small_change::SmallChanges;
 use super::turn_undo::TurnUndo;
 use crate::data::boards::task_of;
@@ -34,8 +38,9 @@ use crate::features::team::ChangeTeam;
 use crate::model::{Scope, State};
 use crate::shared::calls::unmoved_why;
 use crate::shared::composer::attachments::{Attachments, Outgoing, Said};
+use crate::shared::composer::comments::GatheredComment;
 use crate::shared::composer::drafts::draft_key;
-use crate::shared::composer::steers::Steers;
+use crate::shared::computers::project_workers::ProjectWorkers;
 pub use crate::shared::conversation::Composing;
 use crate::shared::conversation::composer::{Composer, Queued as QueuedMessage};
 use crate::shared::conversation::lead::{Choose, Lead};
@@ -53,12 +58,16 @@ use crate::shared::thread::rounds::{RoundBlock, rounds_of};
 use crate::shared::thread::turn_time::turns_by_id;
 use crate::shared::words::{ago, clock};
 
+/// Where a task runs that isn't on one of the workspace's workers.
+pub const WORKSPACE: &str = "workspace";
+
 /// The task's own presses that show as busy, each by its key.
 pub mod presses {
     pub const UNDO: &str = "undo";
     pub const ABANDON: &str = "abandon";
     pub const ATTACH: &str = "attach";
     pub const FILE_ISSUES: &str = "file-issues";
+    pub const COMMENTS: &str = "send-comments";
     /// Any other: what it changes is read again, and nothing shows it as working.
     pub const ACT: &str = "act";
 }
@@ -104,7 +113,6 @@ pub struct TaskModel {
     composing: Composing,
     draft: String,
     status: Watch<Status>,
-    steers: Steers,
     models: Models,
     /// While it shows, it hears the models, read again as it comes up.
     watching: RefCell<Option<Watching>>,
@@ -113,6 +121,9 @@ pub struct TaskModel {
     small: SmallChanges,
     turn_undo: TurnUndo,
     outputs: Outputs,
+    changes: Changes,
+    /// The workers of its project, once its head says which.
+    workers: RefCell<Option<ProjectWorkers>>,
     shows: State<Vec<Showing>>,
     pressed: Cell<u64>,
     ship_pressed: State<Option<ShipUnderWay>>,
@@ -163,6 +174,8 @@ impl TaskModel {
         let models = Models::of(&workspace);
         TaskModel {
             small: SmallChanges::new(workspace.clone(), scope),
+            workers: RefCell::default(),
+            changes: Changes::new(workspace.clone(), composing.comments.clone(), &draft, scope),
             turn_undo: TurnUndo::new(
                 workspace.clone(),
                 thread_id,
@@ -179,7 +192,6 @@ impl TaskModel {
             images,
             composing: composing.clone(),
             draft,
-            steers: Steers::new(&workspace, scope),
             status,
             models,
             watching: RefCell::default(),
@@ -201,8 +213,10 @@ impl TaskModel {
         self.shown.set(shown);
         self.conversation.set_shown(shown);
         self.status.set_shown(shown);
-        self.steers.set_shown(shown);
         self.live.set_shown(shown);
+        if let Some(workers) = &*self.workers.borrow() {
+            workers.set_shown(shown);
+        }
         *self.watching.borrow_mut() = shown.then(|| {
             let scope = self.scope.clone();
             self.models.watch(move || scope.changed())
@@ -301,11 +315,6 @@ impl TaskModel {
         )
     }
 
-    /// Whether what is sent while its agent works steers it.
-    pub fn steers(&self) -> bool {
-        self.steers.now()
-    }
-
     /// Agents that could lead: signed in, or that don't say; none until they are read.
     pub fn agents(&self) -> Option<Vec<AgentStatus>> {
         let status = self.status.data()?;
@@ -328,6 +337,52 @@ impl TaskModel {
             .cards_by_id(&[task_id.to_owned()])
             .read(&synced.snapshot());
         cards.first()?.as_ref().and_then(task_of)
+    }
+
+    /// Its project's workers, read while it shows.
+    pub fn workers(&self, project_id: &str) -> ProjectWorkers {
+        let mut kept = self.workers.borrow_mut();
+        let known = kept.take().filter(|kept| kept.project_id() == project_id);
+        let workers = known.unwrap_or_else(|| {
+            ProjectWorkers::new(self.workspace.clone(), project_id, &self.scope)
+        });
+        workers.set_shown(self.shown.get());
+        kept.insert(workers).clone()
+    }
+
+    /// What it changed, over the window.
+    pub fn changes(&self) -> &Changes {
+        &self.changes
+    }
+
+    /// The comments gathered on its lines go to the lead in one message of their own, the composer left as it is; given
+    /// back where Althar doesn't take them.
+    pub fn send_comments(&self) {
+        let batch = self.composing.comments.take_comments(&self.draft, true);
+        let comments: Vec<_> = batch
+            .taken
+            .iter()
+            .filter_map(GatheredComment::to_line_comment)
+            .collect();
+        let Some(head) = self.head().filter(|_| !comments.is_empty()) else {
+            return;
+        };
+        let held = head.session.as_ref().is_some_and(|session| session.held);
+        let start = (!held).then(|| self.chosen(&head, &self.items())).flatten();
+        let outgoing = Outgoing {
+            comments,
+            ..Outgoing::default()
+        };
+        let sending = self.send("", false, start, outgoing);
+        let (changes, going) = (self.changes.clone(), self.conversation.clone());
+        going.go(going.act(presses::COMMENTS, async move {
+            let accepted = sending.await;
+            batch.finish(accepted);
+            if accepted {
+                changes.reread();
+            }
+            Ok(())
+        }));
     }
 
     /// Taking its thread back to before a message.
@@ -1113,13 +1168,33 @@ impl TaskModel {
         .boxed_local()
     }
 
-    /// Attaches it to an open pull request it didn't open, by its link or number.
-    pub fn attach(&self, pull_request: &str, start: bool) -> BoxedLocal<bool> {
-        self.on_task::<calls::AttachPullRequest>(
-            presses::ATTACH,
-            None,
-            json!({ "pullRequest": pull_request, "start": start }),
-        )
+    /// Attaches it to an open pull request it didn't open, by its link or number: what came of it, or none where it was
+    /// refused. One whose branch isn't based on that one's head asks first whether to start it there.
+    pub fn attach(&self, pull_request: &str, start: bool) -> BoxedLocal<Option<Attachment>> {
+        let Some(head) = self.conversation.head() else {
+            return async { None }.boxed_local();
+        };
+        let call =
+            self.workspace
+                .calls()
+                .call::<calls::AttachPullRequest>(AttachPullRequestPayload {
+                    task_id: head.task.id.clone(),
+                    pull_request: pull_request.to_owned(),
+                    start: Some(start),
+                    command_id: command_id(),
+                    extra: Default::default(),
+                });
+        let done: Rc<RefCell<Option<Attachment>>> = Rc::default();
+        let hears = done.clone();
+        let press = self.press(presses::ATTACH, None, async move {
+            *hears.borrow_mut() = Some(call.await?);
+            Ok(())
+        });
+        async move {
+            press.await;
+            done.borrow_mut().take()
+        }
+        .boxed_local()
     }
 
     /// The presses on what it made.
@@ -1225,7 +1300,203 @@ impl TaskModel {
 
     /// Opens the pull request of a task whose work ended on its branch.
     pub fn open_change(&self) {
-        self.go(self.on_task::<calls::OpenChange>(doing::OPEN_CHANGE, None, json!({})));
+        let ships = self
+            .conversation
+            .head()
+            .is_some_and(|head| to_ship(&head.task) > 0.);
+        // What waits on its branch goes up as Ship sends it, its review first.
+        if ships {
+            self.go(self.on_task::<calls::Ship>(doing::SHIP, None, json!({})));
+        } else {
+            self.go(self.on_task::<calls::OpenChange>(doing::OPEN_CHANGE, None, json!({})));
+        }
+    }
+
+    /// Reads the files the task changed from git, past what the runtime keeps: for the person looking at them, hand edits
+    /// and all.
+    pub fn read_files(&self) {
+        let read = self
+            .workspace
+            .calls()
+            .call::<calls::GetThread>(GetThreadPayload {
+                thread_id: self.thread_id.clone(),
+                limit: Some(0),
+                fresh: Some(true),
+                ..GetThreadPayload::default()
+            });
+        let (reads, conversation) = (self.workspace.reads().clone(), self.conversation.clone());
+        let key = keys::thread(&self.thread_id).key;
+        self.scope.detach(async move {
+            match read.await {
+                Ok(head) => reads.set::<ThreadSnapshot>(&key, move |current| {
+                    // One read before the head it would take the place of says less than it.
+                    let older = current.is_some_and(|now| now.cursor > head.cursor);
+                    (!older).then_some(head)
+                }),
+                Err(failed) => conversation.fail(&failed),
+            }
+        });
+    }
+
+    /// Moves the running task between a worktree and Local, between its lead's turns; with what it asked about the
+    /// person's checkout, Switch it.
+    pub fn move_to_checkout(&self, to: WorksIn, consent: Option<&ThreadSnapshotTaskMovingSeen>) {
+        let mut more = json!({ "to": to });
+        if let Some(seen) = consent {
+            more["consent"] = json!({ "branch": seen.branch, "head": seen.head });
+        }
+        self.told::<calls::MoveTask>(more);
+    }
+
+    /// Calls off a move that waits: the task stays where it works.
+    pub fn drop_move(&self) {
+        self.told::<calls::DropMove>(json!({}));
+    }
+
+    /// Moves it to one of the workspace's workers, or back, with its work, its lead on `lead`'s model and effort where its
+    /// own isn't offered there. Back where it runs calls off a move that waits.
+    pub fn move_to(&self, place: &str, lead: Option<(Option<&str>, Option<&str>)>) {
+        let mut more = json!({ "to": place });
+        if let Some((model, effort)) = lead {
+            let mut on = serde_json::Map::new();
+            on.extend(model.map(|model| ("model".to_owned(), json!(model))));
+            on.extend(effort.map(|effort| ("effort".to_owned(), json!(effort))));
+            more["lead"] = Value::Object(on);
+        }
+        let place = place.to_owned();
+        self.go(self.on_task::<calls::MoveTaskTo>(
+            presses::ACT,
+            Some((
+                Some("place"),
+                // Going there at once; the runtime's word says whether it is there or waits for its lead's turn.
+                Rc::new(move |task: &mut ThreadSnapshotTask| {
+                    let stays = place == task.worker_id.as_deref().unwrap_or(WORKSPACE);
+                    task.placing = (!stays).then(|| ThreadSnapshotTaskPlacing {
+                        to: place.clone(),
+                        ..ThreadSnapshotTaskPlacing::default()
+                    });
+                }),
+            )),
+            more,
+        ));
+    }
+
+    /// Points it at another branch to work toward: why it was refused, for the field it was asked from.
+    pub fn work_toward(&self, branch: &str) -> BoxedLocal<Option<String>> {
+        let Some(head) = self.conversation.head() else {
+            return async { None }.boxed_local();
+        };
+        let call = self
+            .conversation
+            .call::<calls::WorkToward>(json!({ "taskId": head.task.id, "toward": branch }));
+        let refused: Rc<RefCell<Option<String>>> = Rc::default();
+        let hears = refused.clone();
+        let press = self.press(presses::ACT, None, async move {
+            if let Err(failed) = call.await {
+                *hears.borrow_mut() = Some(failed.words());
+            }
+            Ok(())
+        });
+        async move {
+            press.await;
+            refused.borrow_mut().take()
+        }
+        .boxed_local()
+    }
+
+    pub fn stop_helper(&self, helper: &str) {
+        self.told::<calls::StopHelper>(json!({ "helper": helper }));
+    }
+
+    /// Ships one of its several changes, by name, with what waits beneath it.
+    pub fn ship_change(&self, change: &str) {
+        self.go(self.on_task::<calls::Ship>(doing::SHIP, None, json!({ "change": change })));
+    }
+
+    /// Removes a settled task's folder.
+    pub fn remove_folder(&self) {
+        self.told::<calls::RemoveTaskFolder>(json!({ "seen": null }));
+    }
+
+    /// Runs a reviewed pull request's code: an outside author's `safe` or `full`, the team's at once.
+    pub fn run_it(&self, how: Option<&str>) {
+        self.told::<calls::RunIt>(how.map_or_else(|| json!({}), |how| json!({ "how": how })));
+    }
+
+    /// Takes that back: its copy read only again, and its lead a reader.
+    pub fn stop_running(&self) {
+        self.told::<calls::StopRunning>(json!({}));
+    }
+
+    /// Posts its screenshots to a pull request's comment without the views left out: what went wrong, none once they're up.
+    pub fn post_screenshots(&self, url: &str, left_out: Vec<String>) -> BoxedLocal<Option<String>> {
+        let Some(head) = self.conversation.head() else {
+            return async { None }.boxed_local();
+        };
+        let post = self.conversation.call::<calls::PostScreenshots>(json!({
+            "taskId": head.task.id, "url": url, "leftOut": left_out,
+        }));
+        async move { post.await.err().map(|failed| failed.words()) }.boxed_local()
+    }
+
+    /// Files every issue its lead drafted, each as its card showed it: one changed since is left, and the rest are filed;
+    /// then it says which.
+    pub fn file_issues(&self) {
+        let drafts = waiting_issues(&self.items());
+        let calls = self.workspace.calls().clone();
+        self.go(self.press(presses::FILE_ISSUES, None, async move {
+            let mut changed: Vec<&str> = Vec::new();
+            for draft in &drafts {
+                let filed = calls
+                    .call::<calls::FileIssueDraft>(FileIssueDraftPayload {
+                        draft_id: draft.draft_id.clone(),
+                        revision: draft.revision,
+                        command_id: command_id(),
+                        extra: Default::default(),
+                    })
+                    .await;
+                match filed {
+                    Ok(_) => {}
+                    Err(failed)
+                        if matches!(failed.error().code, Some(ErrorCode::DraftChanged(_))) =>
+                    {
+                        changed.push(&draft.title);
+                    }
+                    Err(failed) => return Err(failed),
+                }
+            }
+            if changed.is_empty() {
+                return Ok(());
+            }
+            let others = changed.len() < drafts.len();
+            Err(Failed::said(
+                &words().app.task.use_task.changed(&changed, others),
+            ))
+        }));
+    }
+
+    /// Whether its merge closes the issue it came from, or leaves it open: shown at once on the issue it names.
+    pub fn set_issue_part(&self, part_of: bool, issue: &str) {
+        let named = issue.to_owned();
+        self.go(self.on_task::<calls::SetTaskIssuePart>(
+            presses::ACT,
+            Some((
+                None,
+                Rc::new(move |task: &mut ThreadSnapshotTask| {
+                    let is = |one: &TaskIssue| {
+                        one.link.as_deref() == Some(named.as_str()) || one.r#ref == named
+                    };
+                    let issues = task.from_issues.as_deref();
+                    if issues.and_then(<[_]>::first).is_none_or(is) {
+                        task.issue_part_of = Some(part_of);
+                    }
+                    for one in task.from_issues.iter_mut().flatten().filter(|one| is(one)) {
+                        one.part_of = Some(part_of);
+                    }
+                }),
+            )),
+            json!({ "partOf": part_of, "issue": issue }),
+        ));
     }
 
     /// Try again, where its worker's last push failed: shown gone at once, as the push it asks for would leave it.

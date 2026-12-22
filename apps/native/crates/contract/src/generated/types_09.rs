@@ -365,8 +365,8 @@ pub struct WorkspaceWorker {
     pub readiness: Option<WorkerReadiness>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub release: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub seen: Option<WorkspaceWorkerSeen>,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "crate::wire::tri")]
+    pub seen: Option<Option<WorkspaceWorkerSeen>>,
     #[serde(rename = "signedIn", default, skip_serializing_if = "Option::is_none")]
     pub signed_in: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

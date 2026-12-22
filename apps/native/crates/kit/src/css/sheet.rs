@@ -127,12 +127,12 @@ impl Sheet {
         &self.declarations[range.start as usize..range.end as usize]
     }
 
-    /// The last `@keyframes` of that name that `holds`.
+    /// The last `@keyframes` of that name that `holds`. A value's words are read in lower case, and so
+    /// the name an `animation` gives is, while the rule's is as the module has it (`eventIn`).
     pub fn keyframes(&self, name: &str, holds: impl Fn(&[u16]) -> bool) -> Option<&Keyframes> {
-        self.keyframes
-            .iter()
-            .rev()
-            .find(|keyframes| keyframes.name == name && holds(&keyframes.conditions))
+        self.keyframes.iter().rev().find(|keyframes| {
+            keyframes.name.eq_ignore_ascii_case(name) && holds(&keyframes.conditions)
+        })
     }
 
     /// Whether the module has a class `name`.
@@ -496,6 +496,16 @@ impl Module {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Read as a value's word is, in lower case, a name in camel case still finds its keyframes.
+    #[test]
+    fn keyframes_are_found_whatever_case_their_name_is_in() {
+        let picture = sheet("screens/ComingNext/RoadmapPicture.module.css").expect("its module");
+        let named = |name| picture.keyframes(name, |_| true).map(|found| found.name);
+        assert_eq!(named("eventin"), Some("eventIn"));
+        assert_eq!(named("join"), Some("join"));
+        assert_eq!(named("nothing"), None);
+    }
 
     #[test]
     fn reads_a_module_as_it_is_written() {

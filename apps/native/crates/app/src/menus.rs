@@ -42,12 +42,12 @@ actions!(
 
 /// What the app does for the items that need more than the window in front: the shell's own.
 pub trait MenuDoes: 'static {
+    /// Opens the workspaces' menu in Althar's window, brought forward.
+    fn workspaces(&self, cx: &mut App);
     fn quit(&self, cx: &mut App);
     fn check_for_updates(&self, cx: &mut App);
     /// Report a problem, in Althar's window, brought forward.
     fn report(&self, cx: &mut App);
-    /// Opens the workspaces' menu on Althar's window.
-    fn workspaces(&self, cx: &mut App);
     /// The window an item acts on: the one in front, else Althar's own (a desktop with no window manager, as a test's
     /// display, makes none active).
     fn in_front(&self, cx: &App) -> Option<gpui_kit::AnyWindowHandle>;

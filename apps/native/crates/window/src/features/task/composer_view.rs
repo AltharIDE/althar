@@ -3,10 +3,15 @@
 
 use std::rc::Rc;
 
-use althar_contract::{TaskKind, TaskPhase, ThreadItem, ThreadSnapshot};
-use althar_kit::css::{Module, el};
+use althar_client::reads::{Watch, keys};
+use althar_contract::{
+    AgentModels, AgentStatus, AppSettings, AppSettingsSendMidTurn, TaskKind, TaskPhase, ThreadItem,
+    ThreadSnapshot,
+};
+use althar_kit::css::{El, Module, el};
 use althar_kit::foundations::brands::Brand;
-use althar_kit::primitives::{LinkButton, Problem};
+use althar_kit::foundations::{Icon, IconName};
+use althar_kit::primitives::{LinkButton, Problem, Tooltip};
 use althar_kit_composer::behind::{Behind, BehindProps};
 use althar_kit_composer::composer::{Composer, ComposerHandlers, ComposerProps};
 use althar_kit_composer::context_ring::{ContextRing, ContextRingProps};
@@ -16,19 +21,23 @@ use althar_kit_composer::merging_pill::{
 };
 use althar_words::words;
 use gpui_kit::{
-    AnyElement, App, AppContext, Context, Entity, IntoElement, ParentElement, Render, SharedString,
-    Styled, Task, WeakEntity, Window, div,
+    AnyElement, App, AppContext, Context, Entity, InteractiveElement, IntoElement, ParentElement,
+    Render, Role, SharedString, StatefulInteractiveElement, Styled, Task, WeakEntity, Window, div,
+    px,
 };
 
+use super::away::{is_put_aside, put_aside};
 use super::background_output::BackgroundOutput;
 use super::behind::{Hearing, listening_of, wait_of};
 use super::goal::GoalChange;
 use super::model::{Composing, TaskModel, doing};
 use super::standing::reviewing_of;
+use crate::features::team::team_change_of;
 use crate::model::Scope;
 use crate::navigation::Place;
 use crate::shared::calls::{is_settleable, takes_done, takes_keep};
 use crate::shared::composer::attachments::{Receiver, takes_images};
+use crate::shared::composer::comments::GatheredComment;
 use crate::shared::composer::composer_commands::{
     ComposerCommand, GoalCommand, commands_of, compact_command_of, goal_command, goal_command_of,
     interrupt_command_of, model_command_of, press_of, rename_command_of, run_command_of,
@@ -41,15 +50,26 @@ use crate::shared::dictation::{Destination, Voice, voice_of};
 use crate::shared::items::model::with_queued;
 use crate::shared::merges::merging::MergingRow;
 use crate::shared::merges::pinned_merges::PinnedMerges;
-use crate::shared::models::view::model_choice;
+use crate::shared::models::browser::{Browse, ModelsBrowser};
+use crate::shared::models::view::{choice_picked, model_choice};
+use crate::shared::models::{Choice, key_of, upcoming_on};
 use crate::shared::tasks::running::{pill_of, run_id_of};
 use crate::shared::thread::kit as thread_kit;
+use crate::shared::words::clock;
 use crate::state::Saved;
 use crate::styles;
 use crate::views::live::scope;
 use crate::views::{Goes, host};
 
 static STYLES: Module = styles::module("renderer/features/task/Task.module.css");
+static LOCAL: Module = styles::module("renderer/shared/tasks/LocalPlace.module.css");
+static STAND_IN: Module = styles::module("renderer/shared/tasks/StandInPlace.module.css");
+
+/// Opens where a comment is: a canvas, a page, a line of the change.
+type OpenComment = Rc<dyn Fn(&GatheredComment, &mut App)>;
+
+/// Opens everyone on the task's team.
+type OpenTeam = Rc<dyn Fn(&mut App)>;
 
 /// How long a goal may be, as the runtime keeps it (the contract's `GOAL_LENGTH`).
 const GOAL_LENGTH: f64 = 4000.0;
@@ -85,7 +105,15 @@ pub struct ComposerPane {
     hearing: Hearing,
     /// The command its lead left running whose output is shown.
     output: Option<BackgroundOutput>,
+    /// Every model its lead can be on, over the window.
+    browsing: bool,
+    browser: ModelsBrowser,
+    /// Opens everyone on the task's team.
+    team: Option<OpenTeam>,
     scope: Scope,
+    settings: Watch<AppSettings>,
+    /// Opens where a comment gathered in the composer is.
+    open_comment: Option<OpenComment>,
     /// The person's message is sent: the thread follows it to its end.
     sent: Rc<dyn Fn(&mut App)>,
     _telling: Task<()>,
@@ -115,16 +143,142 @@ impl ComposerPane {
                 voice: voice_of(&saved, model.draft(), &scope, cx),
                 goes,
                 model,
-                saved,
+                saved: saved.clone(),
                 goal_note: None,
+                settings: {
+                    let told = scope.clone();
+                    workspace
+                        .reads()
+                        .watch(&keys::settings(), true, move || told.changed())
+                },
+                open_comment: None,
                 pinned: PinnedMerges::new(&scope),
                 hearing: Hearing::default(),
                 output: None,
+                browsing: false,
+                browser: ModelsBrowser::new(&workspace, &saved, &scope),
+                team: None,
                 scope,
                 sent: Rc::new(sent),
                 _telling: telling,
             }
         })
+    }
+
+    /// Opens the task's team, as its screen does.
+    pub fn on_team(&mut self, open: impl Fn(&mut App) + 'static) {
+        self.team = Some(Rc::new(open));
+    }
+
+    /// Every model its lead can be on: the one picked leads next.
+    fn models_browser(
+        &self,
+        known: &[AgentModels],
+        agents: &[AgentStatus],
+        choice: &Choice,
+        me: &WeakEntity<ComposerPane>,
+    ) -> AnyElement {
+        let current = key_of(&choice.agent_id, choice.model.as_deref());
+        let browse = Browse {
+            agents,
+            without: None,
+            value: &current,
+        };
+        let close = |this: &mut ComposerPane, cx: &mut Context<ComposerPane>| {
+            this.browsing = false;
+            cx.notify();
+        };
+        let (picks, closes) = (me.clone(), me.clone());
+        let (known, agents, choice) = (known.to_vec(), agents.to_vec(), choice.clone());
+        self.browser
+            .view(
+                "task-models",
+                &browse,
+                move |key, _, cx| {
+                    let next = choice_picked(&known, &agents, &choice, key);
+                    let _ = picks.update(cx, |this, cx| {
+                        let session = this.model.conversation().session();
+                        this.model.lead().choose(session.as_ref(), next);
+                        close(this, cx);
+                    });
+                },
+                move |_, cx| {
+                    let _ = closes.update(cx, close);
+                },
+            )
+            .into_any_element()
+    }
+
+    /// Opens where a comment gathered in the composer is, as its screen can.
+    pub fn on_open_comment(&mut self, open: impl Fn(&GatheredComment, &mut App) + 'static) {
+        self.open_comment = Some(Rc::new(open));
+    }
+
+    /// The comments gathered for the message, each as its chip.
+    fn comments(&self) -> Vec<AnyElement> {
+        let comments = self.model.composing().comments.clone();
+        let draft = self.model.draft().to_owned();
+        let gathered = comments.comments_of(&draft);
+        gathered
+            .iter()
+            .enumerate()
+            .map(|(at, comment)| {
+                let (comments, draft, id) = (comments.clone(), draft.clone(), comment.id.clone());
+                let mut chip = kit::comment(comment, at + 1)
+                    .on_remove(move |_, _| comments.take_off(&draft, &id));
+                if let Some(open) = self.open_comment.clone() {
+                    let on = comment.clone();
+                    chip = chip.on_open(move |_, cx| open(&on, cx));
+                }
+                chip.into_any_element()
+            })
+            .collect()
+    }
+
+    /// Whose place its lead holds, where a usage limit handed the task to it: pressed, that one is picked again.
+    fn stand_in(&self, head: &ThreadSnapshot) -> Option<AnyElement> {
+        let session = head.session.as_ref().filter(|session| session.held)?;
+        let lead = self.model.lead();
+        if lead.waiting(Some(session)).is_some()
+            || lead.moving().is_some()
+            || upcoming_on(session).is_some()
+        {
+            return None;
+        }
+        let given = session.stands_in.as_ref()?;
+        let names = self.model.names();
+        let name = names
+            .model(Some(&given.agent_id), given.model.as_deref(), None)
+            .name;
+        let text = &words().app.shared.stand_in;
+        let now = jiff::Timestamp::now();
+        let until = given.until.as_deref().map(|until| clock(until, now));
+        let why = text.why(
+            &name,
+            until.as_deref().unwrap_or_default(),
+            given.why.as_ref().map(|why| why.as_str()),
+        );
+        let (picks, choice) = (
+            self.model.clone(),
+            Choice {
+                agent_id: given.agent_id.clone(),
+                model: given.model.clone(),
+                effort: given.effort.clone(),
+            },
+        );
+        let label = SharedString::from(text.place(&name));
+        let place = el(&STAND_IN, "place")
+            .tag("button")
+            .on(div()
+                .id("stand-in-place")
+                .role(Role::Button)
+                .aria_label(label.clone())
+                .on_click(move |_, _, _| {
+                    let session = picks.conversation().session();
+                    picks.lead().choose(session.as_ref(), choice.clone());
+                }))
+            .text(label);
+        Some(Tooltip::new("stand-in", place.into_any_element(), why).into_any_element())
     }
 
     pub fn model(&self) -> &Rc<TaskModel> {
@@ -288,7 +442,10 @@ impl ComposerPane {
                     let undo = self.model.turn_undo().clone();
                     move || undo.dismiss()
                 })),
-                lines_kept: None,
+                lines_kept: Some(Box::new({
+                    let changes = self.model.changes().clone();
+                    move || changes.reread()
+                })),
             },
         );
         (self.sent)(cx);
@@ -333,7 +490,19 @@ impl ComposerPane {
         let runs = model.clone();
         commands_of(vec![
             Some(goal_command_of(task.goal.as_ref(), goal)),
-            self.model_command(head),
+            model_command_of(
+                &model.models().unwrap_or_default(),
+                words().app.task.view.lead_noun,
+                &model.agents().unwrap_or_default(),
+                model.choice(head, &model.items()).as_ref(),
+                {
+                    let picks = model.clone();
+                    Rc::new(move |choice| {
+                        let session = picks.conversation().session();
+                        picks.lead().choose(session.as_ref(), choice);
+                    })
+                },
+            ),
             compact_command_of(
                 head.session.as_ref(),
                 does(|model| model.conversation().compact()),
@@ -401,22 +570,6 @@ impl ComposerPane {
                 renames.rename(title)
             }))),
         ])
-    }
-
-    /// `/model`: who leads it, as its picker chooses it.
-    fn model_command(&self, head: &ThreadSnapshot) -> Option<ComposerCommand> {
-        let (known, agents) = (self.model.models(), self.model.agents()?);
-        let picks = self.model.clone();
-        model_command_of(
-            known.as_ref().map_or(&[][..], |known| known.as_slice()),
-            words().app.task.view.lead_noun,
-            &agents,
-            &self.model.choice(head, &self.model.items())?,
-            Rc::new(move |choice| {
-                let session = picks.conversation().session();
-                picks.lead().choose(session.as_ref(), choice);
-            }),
-        )
     }
 
     /// The lines over the composer: what went wrong, what waits on the person, and who takes over.
@@ -487,12 +640,18 @@ impl ComposerPane {
         }
         // Its lead's work on its worker hasn't come back: why, until it has; Try again where trying can help.
         if let Some(why) = &task.not_in_workspace {
-            if task.not_in_workspace_away_since.is_some() {
-                lines.push(
-                    div()
-                        .child(SharedString::from(why.clone()))
-                        .into_any_element(),
-                );
+            if let Some(since) = &task.not_in_workspace_away_since {
+                if !is_put_aside(&task.id, since) {
+                    let (task, since, scope) = (task.id.clone(), since.clone(), self.scope.clone());
+                    let dismiss = Rc::new(move || {
+                        put_aside(&task, &since);
+                        scope.changed();
+                    });
+                    lines.push(row(
+                        why.clone(),
+                        link("dismiss-away", text.dismiss.to_owned(), dismiss),
+                    ));
+                }
             } else {
                 let busy = model
                     .conversation()
@@ -707,6 +866,24 @@ impl ComposerPane {
     }
 }
 
+/// Where a task works, said under its composer: one quiet word beside the lead's model, Local, named in full on pointing.
+fn local_place(path: Option<&str>) -> AnyElement {
+    let text = &words().app.shared.local;
+    let label = path.map_or_else(
+        || text.in_checkout.to_owned(),
+        |path| text.in_checkout_at(path),
+    );
+    let place = el(&LOCAL, "place")
+        .tag("span")
+        .child(
+            El::new()
+                .tag("svg")
+                .styling(Icon::new(IconName::Folder).size(12.)),
+        )
+        .text(text.place);
+    Tooltip::new("local-place", place.into_any_element(), label).into_any_element()
+}
+
 /// One on its way, as the kit draws it.
 /// A pill for each branch's merges on its way in, or just in, over a composer.
 pub fn merging_pills(
@@ -858,13 +1035,20 @@ impl Render for ComposerPane {
         let (images, files, note) = kit::attachments(&model.images().props(&receiver));
         // What a task that finished and isn't a change is likely told next, for Tab to take.
         let way = Ways::of(&head);
+        let steers = self
+            .settings
+            .data()
+            .is_some_and(|settings| settings.send_mid_turn == Some(AppSettingsSendMidTurn::Steer));
         let props = ComposerProps {
             value: drafts.text(&draft).into(),
-            steer: model.steers(),
-            placeholder: if busy && model.steers() {
-                text.placeholder_busy_steer.into()
-            } else if busy {
-                text.placeholder_busy.into()
+            steer: steers,
+            placeholder: if busy {
+                if steers {
+                    text.placeholder_busy_steer
+                } else {
+                    text.placeholder_busy
+                }
+                .into()
             } else if self.within {
                 text.reply.into()
             } else {
@@ -950,7 +1134,8 @@ impl Render for ComposerPane {
                     .map(kit::command)
                     .collect(),
             )
-            .picks(model.composer().picks().iter().map(kit::picks).collect());
+            .picks(model.composer().picks().iter().map(kit::picks).collect())
+            .comments(self.comments());
         if let Some(notice) = self.notice(&head) {
             composer = composer.notice(notice);
         }
@@ -998,15 +1183,22 @@ impl Render for ComposerPane {
             .on_compact(move |_, _| compacts.conversation().compact());
             composer = composer.meter(ring);
         }
+        let mut over: Vec<AnyElement> = Vec::new();
+        let mut pickers: Vec<AnyElement> = Vec::new();
         if let Some(agents) = model.agents().filter(|agents| !agents.is_empty())
             && let Some(choice) = model.choice(&head, &items)
         {
             let known = model.models();
             let picks = model.clone();
-            composer = composer.picker(model_choice(
+            let known = known.as_ref().map_or(&[][..], |known| known.as_slice());
+            let current = key_of(&choice.agent_id, choice.model.as_deref());
+            if self.browsing {
+                over.push(self.models_browser(known, &agents, &choice, &me));
+            }
+            let mut picker = model_choice(
                 "task-model",
                 text.lead,
-                known.as_ref().map_or(&[][..], |known| known.as_slice()),
+                known,
                 &agents,
                 &choice,
                 &self.saved,
@@ -1014,10 +1206,51 @@ impl Render for ComposerPane {
                     let session = picks.conversation().session();
                     picks.lead().choose(session.as_ref(), choice);
                 }),
-            ));
+            );
+            picker = picker.on_browse({
+                let me = me.clone();
+                move |_, cx| {
+                    let _ = me.update(cx, |this, cx| {
+                        this.browsing = true;
+                        cx.notify();
+                    });
+                }
+            });
+            if choice.model.is_some() {
+                let browser = self.browser.clone();
+                picker = picker
+                    .on_make_default(move |effort, _, _| browser.make_default(&current, &effort));
+            }
+            if let Some(team) = self.team.clone().filter(|_| {
+                let on_board = model.on_board(&head.task.id);
+                on_board.is_some_and(|task| team_change_of(&task).is_some())
+            }) {
+                picker = picker.on_team(move |_, cx| team(cx));
+            }
+            pickers.push(picker.into_any_element());
+        }
+        if let Some(place) = self.stand_in(&head) {
+            pickers.push(place);
+        }
+        // Where it works, under its composer: Local, in the person's own checkout.
+        if head.task.local == Some(true) {
+            pickers.push(local_place(head.task.worktree.as_deref()));
+        }
+        if !pickers.is_empty() {
+            composer = composer.picker(
+                div()
+                    .flex()
+                    .items_center()
+                    .min_w_0()
+                    .gap(px(4.))
+                    .children(pickers),
+            );
         }
         let composer = dictating(composer, self.voice.as_ref(), &self.goes, window, cx);
         let mut pane = el(&STYLES, "composer").element(composer);
+        for one in over {
+            pane = pane.element(one);
+        }
         if let Some(output) = &self.output {
             let me = me.clone();
             pane = pane.element(output.dialog(move |_, cx| {

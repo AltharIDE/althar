@@ -97,6 +97,7 @@ pub struct ProjectScreen {
     room: Room,
     home: HomeRoom,
     tabs: Tabs,
+    preferences: Rc<PreferenceStore>,
     /// The visit whose address it took what it asks of, of the times its place was shown.
     visit: u32,
     swapped: bool,
@@ -224,6 +225,7 @@ impl ProjectScreen {
             room,
             home: home_of(room).unwrap_or(HomeRoom::Both),
             tabs: rooms.tabs,
+            preferences: rooms.preferences,
             visit: 0,
             swapped: saved.get(SWAPPED).as_deref() == Some("true"),
             width: BenchWidth::new(saved.clone(), TALK_BENCH, 1280., &scope),
@@ -254,8 +256,19 @@ impl ProjectScreen {
             let (live, goes, saved) = (self.live.clone(), self.goes.clone(), self.saved.clone());
             let conversation = self.model.conversation().clone();
             let board = self.board.clone();
-            let talk = cx
-                .new(|cx| TalkScreen::new(&thread_id, conversation, live, goes, saved, board, cx));
+            let preferences = self.preferences.clone();
+            let talk = cx.new(|cx| {
+                TalkScreen::new(
+                    &thread_id,
+                    conversation,
+                    live,
+                    goes,
+                    saved,
+                    &preferences,
+                    board,
+                    cx,
+                )
+            });
             // Said from under the board, the conversation comes back for the answer.
             let saying = cx.subscribe(&talk, |this, _, _: &Said, cx| {
                 let panes = shown_of(this.room);
@@ -500,7 +513,10 @@ impl ProjectScreen {
         }
         if let Some(automation) = &search.automation {
             self.automations
-                .update(cx, |all, cx| all.open(automation, cx));
+                .update(cx, |all, cx| match automation.as_str() {
+                    "new" => all.open_new(None, cx),
+                    one => all.open(one, cx),
+                });
         }
     }
 

@@ -220,6 +220,8 @@ fn note(line: Option<El>, plain: &str, other: Option<gpui_kit::AnyElement>) -> O
             let mut el = El::new().tag("span");
             el = match line {
                 Some(line) => el.child(line),
+                // Nothing for no words, as the web draws nothing for `''`: an empty run would take a line.
+                None if plain.is_empty() => el,
                 None => el.text(plain.to_owned()),
             };
             if both && other.is_some() {

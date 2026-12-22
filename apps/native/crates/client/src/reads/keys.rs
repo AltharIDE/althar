@@ -4,10 +4,10 @@
 //! A key's name is the renderer's, so the feed's rules (which reads a change touches) read the same here.
 
 use althar_contract::{
-    AgentTools, AppSettings, CoordinatorSnapshot, GetAgentToolsPayload, GetCoordinatorPayload,
-    GetInstructionsPayload, GetServerDetailPayload, GetThreadPayload, Instructions,
-    ListRepositoryOwnersPayload, NoPayload, RepositoryOwner, ServerDetail, SkillList,
-    ThreadSnapshot, calls,
+    AcpCatalog, AgentTools, AppSettings, CoordinatorSnapshot, GetAgentCatalogPayload,
+    GetAgentToolsPayload, GetCoordinatorPayload, GetInstructionsPayload, GetServerDetailPayload,
+    GetThreadPayload, Instructions, ListRepositoryOwnersPayload, NoPayload, RepositoryOwner,
+    ServerDetail, SkillList, ThreadSnapshot, calls,
 };
 
 use std::cell::RefCell;
@@ -62,6 +62,14 @@ pub fn settings() -> Read<AppSettings> {
 }
 
 /// The person's MCP servers and skills, for every project: read again after each change from Settings.
+/// The agents the person can connect, and the commands they saved (`GetAgentCatalog`).
+pub fn agent_catalog() -> Read<AcpCatalog> {
+    Read::call::<calls::GetAgentCatalog>(
+        ReadKey::new("agentCatalog"),
+        GetAgentCatalogPayload::default(),
+    )
+}
+
 pub fn agent_tools() -> Read<AgentTools> {
     Read::call::<calls::GetAgentTools>(
         ReadKey::new("agentTools").of(None::<String>),
@@ -140,6 +148,17 @@ pub fn coordinator_view(project_id: &str, version: i64) -> Read<CoordinatorSnaps
         GetCoordinatorPayload {
             project_id: project_id.to_owned(),
             limit: Some(VIEW_PAGE),
+            ..Default::default()
+        },
+    )
+}
+
+/// A project's canvases, its artifacts' among them (`['canvases', projectId]`).
+pub fn canvases(project_id: &str) -> Read<Vec<althar_contract::CanvasSummary>> {
+    Read::call::<calls::ListCanvases>(
+        ReadKey::new("canvases").of(project_id.to_owned()),
+        althar_contract::ListCanvasesPayload {
+            project_id: project_id.to_owned(),
             ..Default::default()
         },
     )
@@ -477,17 +496,6 @@ pub fn plan_usage() -> Read<althar_contract::PlanUsage> {
     )
 }
 
-/// A project's canvases (`['canvases', projectId]`), each with its latest version.
-pub fn canvases(project_id: &str) -> Read<Vec<althar_contract::CanvasSummary>> {
-    Read::call::<calls::ListCanvases>(
-        ReadKey::new("canvases").of(project_id.to_owned()),
-        althar_contract::ListCanvasesPayload {
-            project_id: project_id.to_owned(),
-            ..Default::default()
-        },
-    )
-}
-
 /// This computer, and where its person's chats on no project are kept (`['machine']`).
 pub fn machine() -> Read<althar_contract::Machine> {
     Read::call::<calls::GetMachine>(ReadKey::new("machine"), NoPayload)
@@ -495,12 +503,34 @@ pub fn machine() -> Read<althar_contract::Machine> {
 
 /// How many agents work at once on this computer, and how many may for now (`['places']`).
 pub fn places() -> Read<althar_contract::Places> {
-    Read::call::<calls::GetPlaces>(ReadKey::new("places"), NoPayload)
+    Read::call::<calls::GetPlaces>(ReadKey::new("places"), NoPayload).polled()
+}
+
+/// What agents changed of Althar's settings, or of a project's (`['settingChanges', projectId]`), while it stands as
+/// they left it.
+pub fn setting_changes(project_id: Option<&str>) -> Read<Vec<althar_contract::SettingChanged>> {
+    Read::call::<calls::GetSettingChanges>(
+        ReadKey::new("settingChanges").of(project_id.map(str::to_owned)),
+        althar_contract::GetSettingChangesPayload {
+            project_id: project_id.map(str::to_owned),
+            extra: Default::default(),
+        },
+    )
+}
+
+/// Finished tasks' folders on the workspace's disk (`['folders']`), and that disk.
+pub fn folders() -> Read<althar_contract::TaskFolders> {
+    Read::call::<calls::GetTaskFolders>(ReadKey::new("folders"), NoPayload)
+}
+
+/// How hard the workspace's computer works (`['load']`), and its last two minutes.
+pub fn load() -> Read<althar_contract::Load> {
+    Read::call::<calls::GetLoad>(ReadKey::new("load"), NoPayload).polled()
 }
 
 /// The workspace's workers (`['workers']`), each as it stands now.
 pub fn workers() -> Read<althar_contract::WorkspaceWorkers> {
-    Read::call::<calls::GetWorkers>(ReadKey::new("workers"), NoPayload)
+    Read::call::<calls::GetWorkers>(ReadKey::new("workers"), NoPayload).polled()
 }
 
 /// Whether the workspace lets phones in, and where they reach it (`['phones', 'access']`): out of date as soon as it is
@@ -539,9 +569,4 @@ pub fn phone_devices() -> Read<Vec<althar_contract::RegisteredClient>> {
             }
         })
     })
-}
-
-/// How hard the workspace's computer works (`['load']`), and its last two minutes.
-pub fn load() -> Read<althar_contract::Load> {
-    Read::call::<calls::GetLoad>(ReadKey::new("load"), NoPayload)
 }

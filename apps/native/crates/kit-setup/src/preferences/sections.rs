@@ -182,6 +182,18 @@ pub struct Microphone {
     pub label: SharedString,
 }
 
+/// What the screen says in its own words for the system it is on, in place of the kit's.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct DictationSettingsText {
+    /// The model isn't on this computer.
+    pub absent: Option<SharedString>,
+    /// Only part of it is.
+    pub partial: Option<SharedString>,
+    pub denied: Option<SharedString>,
+    pub open_settings: Option<SharedString>,
+}
+
 /// What a story's JSON gives dictation's settings, beside its handlers.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -195,6 +207,9 @@ pub struct DictationSettingsProps {
     pub model: DictationModel,
     #[serde(default)]
     pub removing: bool,
+    /// The words for this system.
+    #[serde(skip)]
+    pub text: DictationSettingsText,
 }
 
 type Mic = Rc<dyn Fn(Option<SharedString>, &mut Window, &mut App)>;
@@ -255,19 +270,26 @@ impl RenderOnce for DictationSettings {
             permission,
             model,
             removing,
+            text,
         } = self.props;
         let there = microphone
             .as_ref()
             .is_some_and(|chosen| microphones.iter().any(|one| &one.id == chosen));
         let model_note = match model.state {
             ModelState::Present => t.present(&model.name, &model.on_disk),
-            ModelState::Partial => t.partial(&model.name, &model.on_disk, &model.size),
+            ModelState::Partial => match text.partial {
+                Some(said) => said.to_string(),
+                None => t.partial(&model.name, &model.on_disk, &model.size),
+            },
             ModelState::Downloading => t.downloading(
                 &model.name,
                 model.got.as_ref().unwrap_or(&model.on_disk),
                 &model.size,
             ),
-            ModelState::Absent => t.absent(&model.name, &model.size),
+            ModelState::Absent => match text.absent {
+                Some(said) => said.to_string(),
+                None => t.absent(&model.name, &model.size),
+            },
         };
         let kept = matches!(model.state, ModelState::Present | ModelState::Partial);
 
@@ -303,16 +325,18 @@ impl RenderOnce for DictationSettings {
             .glyph(Icon::new(IconName::Mic).size(15.)),
         );
         if let Some(permission) = permission {
-            let (said, state, name) = match permission {
-                DictationPermission::Allowed => (t.allowed, t.states.allowed, "allowed"),
-                DictationPermission::Denied => (t.denied, t.states.denied, "denied"),
-                DictationPermission::Ask => (t.ask, t.states.ask, "ask"),
+            let denied = text.denied.unwrap_or(t.denied.into());
+            let open_label = text.open_settings.unwrap_or(t.open_settings.into());
+            let (said, state, name): (SharedString, _, _) = match permission {
+                DictationPermission::Allowed => (t.allowed.into(), t.states.allowed, "allowed"),
+                DictationPermission::Denied => (denied, t.states.denied, "denied"),
+                DictationPermission::Ask => (t.ask.into(), t.states.ask, "ask"),
             };
             let note = match (permission, self.on_open_settings) {
                 (DictationPermission::Denied, Some(open)) => Said::Line(vec![
                     Bit::Words(format!("{said} ").into()),
                     Bit::Inline(
-                        LinkButton::new((id.clone(), "settings"), t.open_settings)
+                        LinkButton::new((id.clone(), "settings"), open_label)
                             .on_click(move |_, window, cx| open(window, cx))
                             .into_any_element(),
                     ),

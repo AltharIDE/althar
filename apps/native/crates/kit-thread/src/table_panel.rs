@@ -5,7 +5,6 @@ use std::{rc::Rc, sync::Arc};
 
 use althar_kit::{
     css::{El, Module, el},
-    fonts::Family,
     foundations::IconName,
     primitives::{
         ActionButton, CopyButton, OptionTip, Problem, Segmented, SegmentedOption, SidePanel,
@@ -20,7 +19,7 @@ use althar_kit_reads::{
 use althar_words::{types::TablePanelText, words};
 use gpui_kit::{
     AnyElement, App, ElementId, InteractiveElement as _, IntoElement, ParentElement as _,
-    RenderOnce, ScrollHandle, SharedString, Styled as _, TextRun, Window, div, font, px,
+    RenderOnce, ScrollHandle, SharedString, Styled as _, Window, div, px,
 };
 use serde::Deserialize;
 
@@ -144,9 +143,6 @@ fn reads_on(more: bool, scroll: &ScrollHandle) -> bool {
         )
 }
 
-/// `.path`'s size: `font: 11px var(--mono)`.
-const PATH: f32 = 11.;
-
 /// Its name: the last part of its path.
 fn name_of(path: &str) -> &str {
     path.rsplit('/').next().unwrap_or(path)
@@ -262,23 +258,11 @@ impl RenderOnce for TablePanel {
             );
         }
 
-        // `max-width: max-content`, which the engine doesn't read: its words as wide as they are set.
-        let wide = {
-            let run = TextRun {
-                len: props.path.len(),
-                font: font(Family::Mono.name()),
-                color: Default::default(),
-                background_color: None,
-                underline: None,
-                strikethrough: None,
-            };
-            let text = window.text_system();
-            text.shape_line(props.path.clone(), px(PATH), &[run], None)
-                .width
-        };
+        // `flex: 1 1 0; max-width: max-content`, a cap the engine doesn't read: as wide as its words, and the first to
+        // give way, all of it before its name does.
         let head = el(&STYLES, "path")
             .tag("span")
-            .style("max-width", format!("{}px", f32::from(wide).ceil()))
+            .style("flex", "0 100000 auto")
             .text(props.path.clone());
         let count = shown
             .and_then(|shown| shown.total)

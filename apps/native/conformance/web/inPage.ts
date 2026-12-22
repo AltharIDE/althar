@@ -149,6 +149,42 @@ export const renderPhase = (storyId: string) => {
   return ['finished', 'errored', 'aborted'].includes(phase) ? phase : null
 }
 
+/*
+ * What both captures need of a page from its start: its pictures' styles as they come, and what a worker was asked and hasn't answered (the syntax colours): by the id asked under, until an answer that isn't
+ * said to be one of several (`done: false`), or it is told to drop it.
+ */
+export const watchPage = () => {
+  const page = window as any
+  // A picture takes longer than a frame to load for a person, and none at all here, where it is part of the page: its
+  // style is read as it was put there, so what its load eases (`[data-state='loading']`) always eases.
+  new MutationObserver((records) => {
+    for (const { addedNodes } of records)
+      for (const node of addedNodes)
+        if (node instanceof Element)
+          for (const image of node.matches('img') ? [node] : node.querySelectorAll('img')) void getComputedStyle(image).opacity
+  }).observe(document, { childList: true, subtree: true })
+  const asked: Set<string> = (page.__askedOfWorkers = new Set<string>())
+  let workers = 0
+  page.Worker = class extends Worker {
+    readonly #name = (workers += 1)
+    constructor(url: string | URL, given?: WorkerOptions) {
+      super(url, given)
+      this.addEventListener('message', ({ data }) => {
+        if (data?.done !== false) asked.delete(`${this.#name} ${data?.id}`)
+      })
+      this.addEventListener('error', () => {
+        for (const one of asked) if (one.startsWith(`${this.#name} `)) asked.delete(one)
+      })
+    }
+    override postMessage(message: any, ...rest: any[]) {
+      const id = `${this.#name} ${message?.id}`
+      if (message?.type === 'drop') asked.delete(id)
+      else asked.add(id)
+      super.postMessage(message, ...(rest as []))
+    }
+  }
+}
+
 /** What the story's play threw, where it did (watchFrames). */
 export const playThrew = () => (window as any).__conformance.threw as string | null
 
@@ -161,10 +197,15 @@ export const shownError = () => {
   return { shown, missing, text: [message, stack].filter(Boolean).join('\n\n') }
 }
 
-/** Waits for the story's fonts and pictures, so nothing is measured or shot in a fallback face or half drawn. */
+/** Waits for the story's fonts, pictures and workers, so nothing is measured or shot in a fallback face or half drawn. */
 export const loaded = async (timeout: number) => {
   const pictures = [...document.images].map((image) => (image.complete ? null : image.decode().catch(() => null)))
-  await Promise.race([Promise.all([document.fonts.ready, ...pictures]), new Promise((resolve) => setTimeout(resolve, timeout))])
+  // Code is coloured by a worker, whose answer eases in once it comes.
+  const answered = async () => {
+    const asked = (window as any).__askedOfWorkers as ReadonlySet<string>
+    while (asked.size > 0) await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+  await Promise.race([Promise.all([document.fonts.ready, answered(), ...pictures]), new Promise((resolve) => setTimeout(resolve, timeout))])
   return document.fonts.status === 'loaded' && [...document.images].every((image) => image.complete)
 }
 
@@ -563,6 +604,8 @@ export const readTexts = (extras: readonly ExtraPiece[]): Line[] => {
     readonly end?: number
     readonly element?: Element
     readonly color?: string | null
+    /** Whether it is all past its side of what clips it. */
+    readonly past?: boolean
   }
   const pieces: Piece[] = []
   // The blocks with lines clipped away under them, which a line clamp's own count of lines misses.
@@ -666,7 +709,8 @@ export const readTexts = (extras: readonly ExtraPiece[]): Line[] => {
       if (gone(intersect(rect, clip))) {
         // A line under its block's clip: where a clamp hid it, the line before it is the one cut with "…".
         if (rect.top >= clip.bottom - 0.5) hiddenBelow.add(block)
-        continue
+        // One past its side is still of its line, which is left out only where all of it is past.
+        if (Math.min(rect.bottom, clip.bottom) - Math.max(rect.top, clip.top) < 0.5 || clip.right - clip.left < 0.5) continue
       }
       const said = transform(text, element)
       pieces.push({
@@ -679,6 +723,7 @@ export const readTexts = (extras: readonly ExtraPiece[]): Line[] => {
         end,
         element,
         color: inkOf(element),
+        past: gone(intersect(rect, clip)),
       })
     }
   }
@@ -753,6 +798,12 @@ export const readTexts = (extras: readonly ExtraPiece[]): Line[] => {
       line.pieces.push(piece)
       line.box = unite(line.box, piece.rect)
     } else lines.push({ pieces: [piece], box: piece.rect })
+  }
+
+  // A line none of which is seen is left out; one partly past what clips it is whole, as it is painted.
+  for (const [key, lines] of blocks) {
+    const seen = lines.filter((line) => line.pieces.some((piece) => piece.rect && !piece.past))
+    blocks.set(key, seen)
   }
 
   // How much a block is scaled by the transforms on it and above it: its laid-out width against its painted one.

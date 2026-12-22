@@ -9,11 +9,11 @@
 
 use std::rc::Rc;
 
-use althar_contract::{ApiError, Call, Client, Lane};
+use althar_contract::{AnswerPayload, ApiError, Call, Client, Lane, calls};
 use futures_lite::future::{BoxedLocal, FutureExt};
 use serde_json::Value;
 
-use crate::connected::Connected;
+use crate::connected::{Answers, Connected};
 use crate::errors::Failed;
 
 /// Where a workspace's calls go.
@@ -29,6 +29,10 @@ pub trait CallPort {
         payload: Value,
         lane: Lane,
     ) -> BoxedLocal<Result<Value, Failed>>;
+    /// How a permission is answered there, where not by its call.
+    fn answers(&self) -> Option<Answers> {
+        None
+    }
     /// Whether the workspace has `tag`: where a client is open, as its connection's information says.
     fn can_call(&self, tag: &str) -> bool {
         self.client().is_none_or(|client| {
@@ -74,6 +78,11 @@ impl Calls {
         payload: C::Payload,
         lane: Lane,
     ) -> BoxedLocal<Result<C::Success, Failed>> {
+        if C::RULES.tag == calls::Answer::RULES.tag
+            && let Some(answers) = self.port.answers()
+        {
+            return answered::<C>(&answers, payload);
+        }
         if let Some(client) = self.port.client() {
             return async move { client.call_in::<C>(payload, lane).await.map_err(Failed::of) }
                 .boxed_local();
@@ -115,12 +124,34 @@ impl Calls {
     }
 }
 
+/// A permission's answer, given another way than its call.
+fn answered<C: Call>(
+    answers: &Answers,
+    payload: C::Payload,
+) -> BoxedLocal<Result<C::Success, Failed>> {
+    let unread =
+        |error: serde_json::Error| Failed::unsent(ApiError::request_failed(error.to_string()));
+    let answer = (serde_json::to_value(payload))
+        .and_then(serde_json::from_value::<AnswerPayload>)
+        .map_err(unread);
+    let answering = answer.map(|answer| answers(&answer));
+    async move {
+        answering?.await?;
+        serde_json::from_value(Value::Null).map_err(unread)
+    }
+    .boxed_local()
+}
+
 /// The calls of a workspace's connection.
 struct ThroughConnection(Connected);
 
 impl CallPort for ThroughConnection {
     fn client(&self) -> Option<Client> {
         self.0.client()
+    }
+
+    fn answers(&self) -> Option<Answers> {
+        self.0.answers()
     }
 
     fn request(&self, _: &'static str, _: Value, _: Lane) -> BoxedLocal<Result<Value, Failed>> {

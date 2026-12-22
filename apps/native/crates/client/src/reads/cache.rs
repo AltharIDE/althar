@@ -90,6 +90,8 @@ pub struct Read<T> {
     pub stale_after: Option<u64>,
     /// How long it is kept once nobody watches it; none, for the window's life.
     pub kept_for: Option<u64>,
+    /// Whether two answers say the same ([`Read::polled`]).
+    same: Option<Same>,
     _of: PhantomData<fn() -> T>,
 }
 
@@ -100,6 +102,7 @@ impl<T> Clone for Read<T> {
             fetch: self.fetch.clone(),
             stale_after: self.stale_after,
             kept_for: self.kept_for,
+            same: self.same.clone(),
             _of: PhantomData,
         }
     }
@@ -120,6 +123,7 @@ impl<T: 'static> Read<T> {
             fetch,
             stale_after: None,
             kept_for: Some(KEPT_FOR),
+            same: None,
             _of: PhantomData,
         }
     }
@@ -135,6 +139,21 @@ impl<T: 'static> Read<T> {
         })
     }
 
+    /// One read again and again while it shows: its watchers are told only of an answer that says something else than the
+    /// last, never that a read of it began.
+    pub fn polled(mut self) -> Read<T>
+    where
+        T: PartialEq,
+    {
+        self.same = Some(Rc::new(|one, other| {
+            match (one.downcast_ref::<T>(), other.downcast_ref::<T>()) {
+                (Some(one), Some(other)) => one == other,
+                _ => false,
+            }
+        }));
+        self
+    }
+
     pub fn stale_after(mut self, ms: Option<u64>) -> Read<T> {
         self.stale_after = ms;
         self
@@ -145,6 +164,8 @@ impl<T: 'static> Read<T> {
         self
     }
 }
+
+type Same = Rc<dyn Fn(&dyn Any, &dyn Any) -> bool>;
 
 /// What the cache says of a read as it moves, for the feed to follow what is under way.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -197,6 +218,7 @@ struct Entry {
     stale: bool,
     stale_after: Option<u64>,
     kept_for: Option<u64>,
+    same: Option<Same>,
     watchers: Vec<Watcher>,
     /// Who waits on the read under way, or the first.
     waiting: Vec<Rc<Slot>>,
@@ -205,9 +227,17 @@ struct Entry {
 }
 
 impl Entry {
+    fn read<T>(read: &Read<T>) -> Entry {
+        Entry {
+            same: read.same.clone(),
+            ..Entry::new(Some(read.fetch.clone()), read.stale_after, read.kept_for)
+        }
+    }
+
     fn new(fetch: Option<Fetch>, stale_after: Option<u64>, kept_for: Option<u64>) -> Entry {
         Entry {
             fetch,
+            same: None,
             data: None,
             read_at: 0,
             failed: None,
@@ -322,11 +352,12 @@ impl Reads {
         let now = self.inner.runtime.clock.now();
         let wanted = {
             let mut entries = self.inner.entries.borrow_mut();
-            let entry = entries.entry(read.key.clone()).or_insert_with(|| {
-                Entry::new(Some(read.fetch.clone()), read.stale_after, read.kept_for)
-            });
+            let entry = entries
+                .entry(read.key.clone())
+                .or_insert_with(|| Entry::read(read));
             if entry.fetch.is_none() {
                 entry.fetch = Some(read.fetch.clone());
+                entry.same = read.same.clone();
             }
             entry.watchers.push(Watcher {
                 id,
@@ -379,9 +410,9 @@ impl Reads {
     pub fn read_ahead<T: 'static>(&self, read: &Read<T>) {
         let wanted = {
             let mut entries = self.inner.entries.borrow_mut();
-            let entry = entries.entry(read.key.clone()).or_insert_with(|| {
-                Entry::new(Some(read.fetch.clone()), read.stale_after, read.kept_for)
-            });
+            let entry = entries
+                .entry(read.key.clone())
+                .or_insert_with(|| Entry::read(read));
             !entry.reading && (entry.data.is_none() || entry.stale)
         };
         if wanted {
@@ -522,11 +553,12 @@ impl Reads {
         let slot = Rc::new(Slot::default());
         let start = {
             let mut entries = self.inner.entries.borrow_mut();
-            let entry = entries.entry(read.key.clone()).or_insert_with(|| {
-                Entry::new(Some(read.fetch.clone()), read.stale_after, read.kept_for)
-            });
+            let entry = entries
+                .entry(read.key.clone())
+                .or_insert_with(|| Entry::read(read));
             if entry.fetch.is_none() {
                 entry.fetch = Some(read.fetch.clone());
+                entry.same = read.same.clone();
             }
             entry.waiting.push(slot.clone());
             !entry.reading && (again || entry.data.is_none())
@@ -548,7 +580,7 @@ impl Reads {
 
     /// Begins a read of `key`, which nothing is reading.
     fn read_now(&self, key: &ReadKey, lane: Lane) {
-        let (fetch, turn) = {
+        let (fetch, turn, quiet) = {
             let mut entries = self.inner.entries.borrow_mut();
             let Some(entry) = entries.get_mut(key) else {
                 return;
@@ -557,10 +589,13 @@ impl Reads {
                 return;
             };
             entry.reading = true;
-            (fetch, entry.turn)
+            let quiet = entry.same.is_some() && entry.data.is_some();
+            (fetch, entry.turn, quiet)
         };
         self.tell(&ReadEvent::Began(key.clone()));
-        self.tell_watchers(key);
+        if !quiet {
+            self.tell_watchers(key);
+        }
         let read = fetch(&self.inner.calls, lane);
         let me = Rc::downgrade(&self.inner);
         let key = key.clone();
@@ -587,7 +622,17 @@ impl Reads {
             }
             entry.reading = false;
             let ok = answer.is_ok();
+            let again = match (&entry.same, &entry.data, &answer) {
+                (Some(same), Some(had), Ok(now)) => {
+                    entry.failed.is_none() && same(had.as_ref(), now.as_ref())
+                }
+                _ => false,
+            };
             match &answer {
+                Ok(_) if again => {
+                    entry.read_at = now;
+                    entry.stale = false;
+                }
                 Ok(data) => {
                     entry.data = Some(data.clone());
                     entry.read_at = now;
@@ -596,7 +641,8 @@ impl Reads {
                 }
                 Err(failed) => entry.failed = Some(failed.clone()),
             }
-            (std::mem::take(&mut entry.waiting), entry.told(), ok)
+            let told = if again { Vec::new() } else { entry.told() };
+            (std::mem::take(&mut entry.waiting), told, ok)
         };
         for slot in waiting {
             slot.fill(answer.clone());

@@ -7,5 +7,7 @@ pub mod model;
 pub mod schedule;
 pub mod thread;
 #[cfg(feature = "views")]
+pub mod thread_view;
+#[cfg(feature = "views")]
 pub mod view;
 pub mod words;

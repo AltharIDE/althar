@@ -5,7 +5,8 @@ name: native-budget
 # the native app held to 45% of Electron's, and to 220 MB with ten tasks open. On Linux each page is counted once among
 # an app's own processes (so it runs as root, which alone may tell pages apart), and frames are drawn by the processor,
 # whose driver is counted with the app; macOS and Windows count as their own tools show a person, with ten tasks alone,
-# as a runner there costs far more. The figures are the run's summary, and its artifact.
+# as a runner there costs far more. Then the frames the native app draws while nothing is asked of it, held to a budget
+# of their own. The figures are the run's summary, and its artifact.
 #
 # Run by hand, from the branch the native port is checked from, and nightly once this is on main.
 on:
@@ -93,11 +94,20 @@ jobs:
           { echo '```'; bun run budget --compare ${{ matrix.scenario }}; } 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
       - if: ${{ !cancelled() }}
         run: echo '```' >> "$GITHUB_STEP_SUMMARY"
+      # What its window draws and what that costs while nothing is asked of it (budget/frames.ts), a budget of its own.
+      - name: Frames while idle
+        if: ${{ !cancelled() && matrix.scenario == 'ten-tasks' }}
+        run: |
+          set -o pipefail
+          eval "$ROOT bun run budget:frames --window $WINDOW --node '$(node -p process.execPath)'" 2>&1 | tee "$RUNNER_TEMP/frames.txt" || failed=1
+          { echo '```'; cat "$RUNNER_TEMP/frames.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          exit "${failed:-0}"
       - if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v6
         with:
           name: native-budget-${{ matrix.scenario }}-${{ matrix.os }}
           path: |
+            apps/native/conformance/out/budget/frames*
             apps/native/conformance/out/budget/${{ matrix.scenario }}/*.json
             apps/native/conformance/out/budget/${{ matrix.scenario }}/*.png
             apps/native/conformance/out/budget/${{ matrix.scenario }}/*.log
