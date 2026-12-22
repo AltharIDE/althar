@@ -299,6 +299,12 @@ impl ProjectScreen {
                 .push(cx.subscribe(&talk, |this, _, asked: &ChangesTeam, cx| {
                     this.change_team(&asked.task_id, cx)
                 }));
+            let helped = talk.read(cx).composer().downgrade();
+            self.foot.update(cx, |foot, _| {
+                foot.set_on_help(Rc::new(move |fix, printed, cx| {
+                    let _ = helped.update(cx, |composer, _| composer.help(&fix, Some(printed)));
+                }));
+            });
             let ways = {
                 let plans = talk.read(cx).model().plans().room().clone();
                 let (starts, holds, names) = (plans.clone(), plans, talk.clone());

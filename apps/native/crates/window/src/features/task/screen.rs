@@ -92,7 +92,7 @@ use crate::features::canvases::model::OpenCanvas;
 use crate::features::canvases::view::{CanvasDraft, CanvasScreen};
 use crate::features::connections::panel_view::connect_panel;
 use crate::features::connections::walk::{Connect, Opens as Walks};
-use crate::features::foot::view::{FootAt, FootView};
+use crate::features::foot::view::{FootAt, FootView, OnHelp};
 use crate::features::project::worker_placement::{worker_name, worker_name_of};
 use crate::features::report::words::About;
 use crate::features::runs::dialogs_view::{RunDialog, RunDialogs};
@@ -109,7 +109,7 @@ use crate::shared::calls::reply_of;
 use crate::shared::cards::put_on_host::{
     HostConnection, PutOnHost, host_choices, service_of_product, thing_on,
 };
-use crate::shared::cards::run_of::RunOpen;
+use crate::shared::cards::run_of::{RunOpen, fix_of, printed_by};
 use crate::shared::code::bench::{BENCH, BenchWidth};
 use crate::shared::code::open_in::{
     At, Editor, EditorChoice, EditorKept, Editors, text_in, text_more,
@@ -869,6 +869,16 @@ impl TaskScreen {
                 .detach();
             }
             ThreadAct::StopRun(id) => model.conversation().stop_launch(&id),
+            ThreadAct::HelpRun(run) => {
+                let printed = printed_by(model.workspace(), &run.launch_id);
+                let composer = self.composer.downgrade();
+                cx.spawn(async move |_, cx| {
+                    let printed = printed.await;
+                    let _ =
+                        composer.update(cx, |composer, _| composer.help(&fix_of(&run), printed));
+                })
+                .detach();
+            }
             ThreadAct::RunAgain(runnable) => model.run_project(runnable.as_deref()),
             ThreadAct::Push { head, url } => model.push(&head, &url),
             ThreadAct::JoinChange(change) => model.join_changes(&change),
@@ -2808,7 +2818,12 @@ impl TaskScreen {
             }
             mine
         });
-        let foot = cx.new(|cx| FootView::new(&workspace, &project, at, &saved, None, again, cx));
+        let composer = self.composer.downgrade();
+        let help: OnHelp = Rc::new(move |fix, printed, cx| {
+            let _ = composer.update(cx, |composer, _| composer.help(&fix, Some(printed)));
+        });
+        let foot =
+            cx.new(|cx| FootView::new(&workspace, &project, at, &saved, Some(help), again, cx));
         self.foot = Some(foot.clone());
         foot
     }
