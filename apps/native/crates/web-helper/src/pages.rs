@@ -86,8 +86,24 @@ fn quit_if_done() {
     }
 }
 
+/// How long the helper, told to end, waits for its pages to close and their cookies to be kept.
+const ENDS: i64 = 3_000;
+
+wrap_task! {
+    struct End;
+
+    impl Task {
+        fn execute(&self) {
+            quit_message_loop();
+        }
+    }
+}
+
 wrap_completion_callback! {
-    struct Kept;
+    // Holds the profile until it is told: gone before, it never would be.
+    struct Kept {
+        context: RequestContext,
+    }
 
     impl CompletionCallback {
         fn on_complete(&self) {
@@ -99,10 +115,14 @@ wrap_completion_callback! {
 
 /// Writes the cookies of a page's profile to disk, as the page closes.
 fn keep_cookies(host: &BrowserHost) {
-    let cookies = (host.request_context()).and_then(|context| context.cookie_manager(None));
-    let Some(cookies) = cookies else { return };
+    let Some(context) = host.request_context() else {
+        return;
+    };
+    let Some(cookies) = context.cookie_manager(None) else {
+        return;
+    };
     KEEPING.with(|keeping| keeping.set(keeping.get() + 1));
-    let mut kept = Kept::new();
+    let mut kept = Kept::new(context);
     // Not asked, it is never told.
     if cookies.flush_store(Some(&mut kept)) == 0 {
         KEEPING.with(|keeping| keeping.set(keeping.get().saturating_sub(1)));
@@ -617,6 +637,8 @@ fn handle(message: ToHelper) {
         }),
         ToHelper::Quit => {
             QUITTING.with(|quitting| quitting.set(true));
+            // However a page takes it, the helper goes: the one started next has its profiles only then.
+            post_delayed_task(ThreadId::UI, Some(&mut End::new()), ENDS);
             let hosts: Vec<BrowserHost> = PAGES.with(|pages| {
                 pages
                     .borrow()
