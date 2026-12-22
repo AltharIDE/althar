@@ -6,6 +6,9 @@
 use std::collections::HashSet;
 use std::rc::Rc;
 
+use althar_client::reads::cache::Watch;
+use althar_client::reads::keys;
+use althar_contract::ProjectRepository;
 use althar_kit::primitives::{Edge, ResizeHandle, ResizeHandleProps};
 use althar_store::wire::CollectionKey;
 use althar_words::words;
@@ -24,6 +27,7 @@ use crate::features::automations::view::AutomationsScreen;
 use crate::features::board::lanes::{lanes_of, yours_of};
 use crate::features::board::needs::{first_need_of, needs_of};
 use crate::features::board::screen::{BoardScreen, Talk, TeamWays};
+use crate::features::foot::view::{FootAt, FootView};
 use crate::features::project_settings::page::{AskCoordinator, ProjectSettingsScreen};
 use crate::features::runs::model::with_ask;
 use crate::features::runs::running_view::RunsView;
@@ -73,6 +77,10 @@ pub struct ProjectScreen {
     /// Which project's coordinator the window asks for: words said to this one from elsewhere (Home's place to ask) are
     /// taken here, and said in its conversation.
     coordinators: Coordinators,
+    /// What the project runs, its tasks' too, and its terminals, along its foot.
+    foot: Entity<FootView>,
+    /// A new terminal opens in its first repository, by its name.
+    repositories: Watch<Vec<ProjectRepository>>,
     /// While it shows, the window knows a screen of this project can take words.
     showing: Option<Showing>,
     goes: Goes,
@@ -111,6 +119,27 @@ impl ProjectScreen {
             let (live, goes, saved) = (live.clone(), goes.clone(), saved.clone());
             cx.new(|cx| BoardScreen::new(project_id, live, goes, saved, cx))
         };
+        let foot = {
+            cx.new(|cx| {
+                FootView::new(
+                    &workspace,
+                    model.project_id(),
+                    FootAt::default(),
+                    &saved,
+                    None,
+                    // Its card in the coordinator's thread comes with the thread's own Run again.
+                    Rc::new(|_, _| false),
+                    cx,
+                )
+            })
+        };
+        let told = scope.clone();
+        let repositories =
+            workspace
+                .reads()
+                .watch(&keys::repositories(model.project_id()), false, move || {
+                    told.changed()
+                });
         let observing = [
             cx.observe(&live, |this: &mut ProjectScreen, _, cx| {
                 if this.shown {
@@ -148,6 +177,8 @@ impl ProjectScreen {
             makes_settings: rooms.settings,
             automations: rooms.automations,
             coordinators,
+            foot,
+            repositories,
             showing: None,
             goes,
             room: Room::Both,
@@ -383,6 +414,7 @@ impl ProjectScreen {
     pub fn set_shown(&mut self, shown: bool, cx: &mut Context<ProjectScreen>) {
         self.shown = shown;
         self.model.set_shown(shown);
+        self.repositories.set_shown(shown);
         self.follow(cx);
         self.ready = self.board.read(cx).ready();
         cx.notify();
@@ -418,6 +450,12 @@ impl ProjectScreen {
         window: &mut Window,
         cx: &mut Context<ProjectScreen>,
     ) -> bool {
+        // The terminal's key, wherever the focus is: in the terminal too, and in what is typed.
+        if FootView::is_key(keystroke) {
+            let foot = self.foot.clone();
+            foot.update(cx, |foot, cx| foot.pressed(keystroke, window, cx));
+            return true;
+        }
         let modifiers = keystroke.modifiers;
         if modifiers.control || modifiers.alt || modifiers.platform || taken(window, cx) {
             return false;
@@ -434,6 +472,10 @@ impl ProjectScreen {
         let pane = match keystroke.key.as_str() {
             "c" => Pane::Talk,
             "b" => Pane::Board,
+            "t" => {
+                self.asked(ProjectIntent::ToggleFoot, cx);
+                return true;
+            }
             _ => return false,
         };
         self.asked(ProjectIntent::TogglePane(pane), cx);
@@ -491,6 +533,7 @@ impl ProjectScreen {
                 self.swapped = !self.swapped;
                 self.saved.set(SWAPPED, self.swapped.to_string());
             }
+            ProjectIntent::ToggleFoot => self.foot.read(cx).toggle_shown(cx),
             ProjectIntent::OpenNeed { thread_id } => self.goes.go(
                 Place::thread(thread_id).in_workspace(self.workspace.clone()),
                 cx,
@@ -559,6 +602,15 @@ impl Render for ProjectScreen {
             .as_ref()
             .filter(|_| panes.board && !panes.talk)
             .map(|talk| talk.read(cx).composer().clone().into_any_element());
+        let place = (self.repositories.data())
+            .and_then(|all| all.first().map(|one| one.name.clone()))
+            .unwrap_or_else(|| name.clone());
+        self.foot.update(cx, |foot, _| {
+            foot.set_at(FootAt {
+                task_id: None,
+                place,
+            });
+        });
         self.width
             .resized(f64::from(f32::from(window.viewport_size().width)));
         let width = self.width.width(None) as f32;
@@ -590,6 +642,8 @@ impl Render for ProjectScreen {
                     _ => None,
                 },
                 automations_need_you: self.automations.read(cx).needs_you(),
+                foot_shown: self.foot.read(cx).shown(cx),
+                foot: self.foot.clone().into_any_element(),
             },
             on,
         )
