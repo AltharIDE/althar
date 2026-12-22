@@ -657,11 +657,13 @@ name = "althar-web-helper"
 version = "0.0.0"
 dependencies = [
  "althar-web",
+ "althar-words",
  "base64 0.22.1",
  "cef",
  "libc",
  "libloading 0.8.9",
  "objc2 0.6.5",
+ "png",
  "serde_json",
  "sha2",
  "tempfile",
