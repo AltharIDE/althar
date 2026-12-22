@@ -40,21 +40,20 @@ pub struct ThreadStop {
 
 /// A text as a preview holds it: its white space collapsed, trimmed, and at most [`PREVIEW`] characters.
 pub fn words(text: &str) -> String {
-    // No more of it is read than is kept: a message may be a whole file.
-    let mut kept = String::new();
-    let mut room = PREVIEW;
-    for word in text.split_whitespace() {
-        if !kept.is_empty() {
-            kept.push(' ');
-            room -= 1;
+    let mut said = String::new();
+    let mut left = PREVIEW;
+    // Word by word, so a long message is read no further than it is kept.
+    for (at, word) in text.split_whitespace().enumerate() {
+        let spaced = (at > 0).then_some(' ').into_iter().chain(word.chars());
+        for letter in spaced.take(left) {
+            said.push(letter);
+            left -= 1;
         }
-        kept.extend(word.chars().take(room));
-        room = room.saturating_sub(word.chars().take(room).count());
-        if room == 0 {
+        if left == 0 {
             break;
         }
     }
-    kept
+    said
 }
 
 /// The stops of a thread drawn in part, in order.
@@ -204,6 +203,7 @@ mod tests {
     fn a_stops_words_are_collapsed_and_cut() {
         assert_eq!(words("  one \n two\t three  "), "one two three");
         assert_eq!(words(&"x".repeat(400)).len(), 280);
+        assert_eq!(words(&"abc ".repeat(100)), "abc ".repeat(70));
         assert_eq!(words(&"ab ".repeat(400)).len(), 280);
         assert_eq!(words(""), "");
     }

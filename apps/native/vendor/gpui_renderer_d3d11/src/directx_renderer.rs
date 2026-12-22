@@ -456,7 +456,7 @@ impl D3D11Renderer {
             .filter(|annotation| unsafe { annotation.GetStatus().as_bool() });
 
         if let Some(backdrops) = &mut self.backdrops {
-            backdrops.begin(scene.backdrops.len());
+            backdrops.begin(scene.backdrops.len(), scene.kept);
         }
         // A frame is one pass, but where a backdrop shows what is drawn before it: that ends the pass it is met in, and
         // starts the next.
@@ -648,26 +648,33 @@ impl D3D11Renderer {
             Some(backdrops) => backdrops,
             none => {
                 let mut made = Backdrops::new(&devices.device)?;
-                made.begin(scene.backdrops.len());
+                made.begin(scene.backdrops.len(), scene.kept);
                 none.insert(made)
             }
         };
-        backdrops.draw(
-            &devices.device,
-            &devices.device_context,
-            &self.globals.sampler,
-            resources
-                .render_target
-                .as_ref()
-                .context("missing render target")?,
-            &resources.render_target_view,
-            index,
-            &scene.backdrops[index],
-            Size {
-                width: DevicePixels(resources.viewport.Width as i32),
-                height: DevicePixels(resources.viewport.Height as i32),
-            },
-        )?;
+        let (device, context) = (&devices.device, &devices.device_context);
+        let (sampler, target) = (&self.globals.sampler, &resources.render_target_view);
+        let frame = resources
+            .render_target
+            .as_ref()
+            .context("missing render target")?;
+        let size = Size {
+            width: DevicePixels(resources.viewport.Width as i32),
+            height: DevicePixels(resources.viewport.Height as i32),
+        };
+        let backdrop = &scene.backdrops[index];
+        match backdrop.kind {
+            gpui::BackdropKind::Blur => backdrops.draw(
+                device, context, sampler, frame, target, index, backdrop, size,
+            )?,
+            gpui::BackdropKind::Keep(group) => {
+                backdrops.keep(device, context, frame, backdrop, group, size)?
+            }
+            gpui::BackdropKind::LayBack { group, .. } => {
+                let strips = scene.strips_of(backdrop);
+                backdrops.lay_back(context, sampler, target, backdrop, group, strips, size)?
+            }
+        }
         unsafe {
             devices.device_context.ClearDepthStencilView(
                 resources

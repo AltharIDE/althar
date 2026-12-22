@@ -250,7 +250,7 @@ fn out(
                 )
             })
             .text(label)
-            .element(Icon::new(IconName::External).size(11.)),
+            .glyph(Icon::new(IconName::External).size(11.)),
     )
 }
 
