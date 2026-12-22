@@ -6,7 +6,7 @@ use std::rc::Rc;
 use althar_client::Workspace;
 use althar_contract::{AgentModels, AgentStatus};
 use althar_kit_composer::model_browser::{
-    Failed, ModelBrowser, ModelBrowserProps, RuntimeInfo as KitRuntime,
+    Failed, ModelBrowser, ModelBrowserProps, ModelBrowserWords, RuntimeInfo as KitRuntime,
 };
 use althar_kit_composer::model_pick::ModelPick;
 use althar_words::words;
@@ -140,7 +140,10 @@ impl ModelsBrowser {
             failed: failed.as_ref().map(|(text, _)| Failed {
                 text: text.clone().into(),
             }),
-            ..ModelBrowserProps::default()
+            text: ModelBrowserWords {
+                runtime_column: Some(words().app.conversation.model_choice.columns.runtime.into()),
+                ..ModelBrowserWords::default()
+            },
         };
         let name_of = {
             let every = every.clone();

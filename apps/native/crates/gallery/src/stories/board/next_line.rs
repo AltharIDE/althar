@@ -15,6 +15,7 @@ use crate::tree::{Props, Registry};
 const STORIES: &str = "src/board/NextLine/NextLine.stories.tsx";
 
 pub fn register(registry: &mut Registry) {
+    registry.component("src/board/NextLine/NextLine.tsx", "NextLine", busy_line);
     registry.local(STORIES, "Line", line);
     registry.local(STORIES, "UpNext", up_next);
 }
@@ -31,6 +32,8 @@ struct Entry {
     group: Option<SharedString>,
     #[serde(default)]
     continues: Option<SharedString>,
+    #[serde(default)]
+    kind: Option<SharedString>,
 }
 
 /// Next in line, 2nd in line, 3rd, 4th, 11th, 12th, 13th, 21st…
@@ -54,6 +57,7 @@ fn row(
     kind: Option<&str>,
     reason: String,
     wait: Wait,
+    opens: bool,
 ) -> AnyElement {
     let mut row = NextRow::new(
         (id.clone(), SharedString::from(format!("row-{}", entry.id))),
@@ -71,6 +75,9 @@ fn row(
     .task_words(|_| String::new());
     if let Some(foot) = &entry.foot {
         row = row.foot(foot.clone());
+    }
+    if opens {
+        row = row.on_open(|_, _| {});
     }
     row.into_any_element()
 }
@@ -112,7 +119,15 @@ fn line(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
         let Some(entry) = drawn.iter().find(|entry| *entry.id == *row_id) else {
             return div().into_any_element();
         };
-        row(&ids, entry, place, None, in_line(place), Wait::Workers)
+        row(
+            &ids,
+            entry,
+            place,
+            None,
+            in_line(place),
+            Wait::Workers,
+            false,
+        )
     })
     .on_move({
         let order = order.clone();
@@ -147,6 +162,50 @@ fn line(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
     }
 }
 
+/// The line as `Board.stories.tsx`' `BusyUpNext` draws it, after the two tasks that continue: its rows are data, and
+/// each is drawn as the story's `render` draws it.
+fn busy_line(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
+    let id = props.id();
+    let order = window.use_keyed_state((id.clone(), "order"), cx, {
+        let entries: Vec<Entry> = props.get("rows").unwrap_or_default();
+        move |_, _| entries
+    });
+    let now = order.read(cx).clone();
+    let on_move = props.handler("onMove");
+    let drawn = now.clone();
+    let ids = id.clone();
+    NextLine::new(id, rows_of(&now), move |row_id, place, _, _| {
+        let Some(entry) = drawn.iter().find(|entry| *entry.id == *row_id) else {
+            return div().into_any_element();
+        };
+        let place = 2 + place;
+        let suffix = if place == 3 { "rd" } else { "th" };
+        row(
+            &ids,
+            entry,
+            place,
+            entry.kind.as_deref(),
+            format!("{place}{suffix} in line"),
+            Wait::Workers,
+            true,
+        )
+    })
+    .on_move(move |moved, to, cx| {
+        if let Some(on_move) = &on_move {
+            on_move.call((moved, to));
+        }
+        order.update(cx, |order, _| {
+            let Some(at) = order.iter().position(|entry| *entry.id == *moved) else {
+                return;
+            };
+            let entry = order.remove(at);
+            order.insert(to.min(order.len()), entry);
+        });
+        None
+    })
+    .into_any_element()
+}
+
 /// The board's Up next, kept in the story's own state: a plan moved among what waits starts there, as the runtime
 /// starts it.
 fn up_next(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
@@ -166,7 +225,15 @@ fn up_next(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
             (true, None) => in_line(place),
             (true, Some(_)) => "4 of 4 agents busy on this Mac".to_string(),
         };
-        row(&ids, entry, place, Some("Change"), reason, Wait::Workers)
+        row(
+            &ids,
+            entry,
+            place,
+            Some("Change"),
+            reason,
+            Wait::Workers,
+            false,
+        )
     })
     .head("planned", |_, _| {
         el(&BOARD, "divider")
@@ -214,6 +281,7 @@ fn up_next_rows() -> Vec<Entry> {
         foot: None,
         group: Some(group.to_string().into()),
         continues: continues.map(|step| step.to_string().into()),
+        kind: None,
     };
     vec![
         entry(

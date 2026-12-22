@@ -10,6 +10,7 @@ license.workspace = true
 althar-kit = { path = "../kit" }
 althar-tokens = { path = "../tokens" }
 althar-words = { path = "../words" }
+base64 = "=0.22.1"
 gpui-kit.workspace = true
 jiff.workspace = true
 serde.workspace = true
