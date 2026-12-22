@@ -832,7 +832,9 @@ export const readTexts = (extras: readonly ExtraPiece[]): Line[] => {
   // How much a block is scaled by the transforms on it and above it: its laid-out width against its painted one.
   const scaleOf = (block: Element) => {
     const laidOut = block instanceof HTMLElement ? block.offsetWidth : 0
-    return laidOut > 0 ? block.getBoundingClientRect().width / laidOut : 1
+    const painted = block.getBoundingClientRect().width
+    // `offsetWidth` is whole: one that rounds to it isn't scaled.
+    return laidOut > 0 && Math.abs(painted - laidOut) > 0.5 ? painted / laidOut : 1
   }
   /*
    * The width of the "…" a block paints, in its own face: measured in a span outside the story with the block's font

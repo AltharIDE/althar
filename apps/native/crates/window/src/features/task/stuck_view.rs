@@ -180,7 +180,10 @@ fn words_of(stuck: &StuckStep, agent: &str) -> StuckWords {
     // What it says of the person's answer has no place of its own in the kit's card but the way's name.
     if stuck.why == Why::WaitingOnPerson {
         return StuckWords {
+            kicker: Some(text.waiting.kicker.into()),
             tell: Some(text.waiting.tell.into()),
+            tell_placeholder: Some(text.waiting.tell_placeholder.into()),
+            send: Some(text.waiting.send.into()),
             ..StuckWords::default()
         };
     }

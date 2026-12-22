@@ -32,7 +32,7 @@ use althar_words::words;
 use gpui_kit::{
     AnyElement, App, ElementId, InteractiveElement, IntoElement, KeyDownEvent, ParentElement,
     RenderOnce, SharedString, StatefulInteractiveElement, Styled, Window, div,
-    prelude::FluentBuilder as _, px,
+    prelude::FluentBuilder as _, px, relative,
 };
 use serde::Deserialize;
 
@@ -767,7 +767,7 @@ impl RenderOnce for RunList {
                         .bg(colour(althar_tokens::Rgba::TRANSPARENT))
                         .shadow(Vec::new())
                         .text_size(px(13.))
-                        .line_height(px(13. * althar_tokens::root::LINE_HEIGHT)),
+                        .line_height(relative(althar_tokens::root::LINE_HEIGHT)),
                 )
         });
 
