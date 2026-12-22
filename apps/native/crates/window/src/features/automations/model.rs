@@ -197,6 +197,10 @@ impl AutomationModel {
         &self.automation_id
     }
 
+    pub fn set_shown(&self, shown: bool) {
+        self.read.set_shown(shown);
+    }
+
     /// None until it is read.
     pub fn view(&self) -> Option<HeardAutomationView> {
         let mut view = self.read.data()?.automation.clone();
