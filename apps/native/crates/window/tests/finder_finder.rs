@@ -11,7 +11,9 @@ use std::rc::Rc;
 use althar_client::Failed;
 use althar_contract::{ErrorCode, ErrorCodeNotFound};
 use althar_window::features::finder::entries::Borrowed;
-use althar_window::features::finder::finder::{FinderModel, FinderOpen, Opens, Row, Shown};
+use althar_window::features::finder::finder::{
+    FinderFrom, FinderModel, FinderOpen, Opens, Row, Shown,
+};
 use althar_window::shared::composer::drafts::{Drafts, draft_key};
 use althar_window::state::Saved;
 use serde_json::{Value, json};
@@ -89,6 +91,13 @@ fn thread() -> Value {
     })
 }
 
+fn from(project_id: Option<&str>, thread: Option<&str>) -> FinderFrom {
+    FinderFrom {
+        project_id: project_id.map(str::to_owned),
+        thread: thread.map(str::to_owned),
+    }
+}
+
 struct Open {
     opened: Opened,
     model: FinderModel,
@@ -120,8 +129,7 @@ fn open_with(
         opened.workspace.clone(),
         &saved,
         FinderOpen {
-            project_id: project_id.map(str::to_owned),
-            thread: thread_id.map(str::to_owned),
+            from: from(project_id, thread_id),
             placing: false,
             remote: false,
             https_answers: false,
@@ -199,7 +207,7 @@ fn waits_until_the_palette_opens_to_read_search_opens_a_result_and_closes_on_esc
     assert!(finder.opened.calls.made_of("SearchTasks").is_empty());
     finder.model.escape();
     assert!(finder.model.closed());
-    finder.model.reopen();
+    finder.model.reopen(from(Some("p1"), None));
     finder.type_text("retry");
     assert!(finder.row("Retry checkout deliveries").is_some());
     finder.model.enter();
@@ -552,7 +560,7 @@ fn finds_project_names_and_returns_all_home_search_results_from_home() {
         finder.model.take_opens().as_slice(),
         [Opens::Project { project_id, .. }] if project_id == "p1"
     ));
-    finder.model.reopen();
+    finder.model.reopen(from(Some("p1"), None));
     finder.settle();
     finder.type_text(">home");
     let at = finder
@@ -568,4 +576,29 @@ fn finds_project_names_and_returns_all_home_search_results_from_home() {
 #[allow(dead_code)]
 fn failed() -> Option<Failed> {
     None
+}
+
+#[test]
+fn opens_again_where_the_person_is_now() {
+    let finder = open_with(Some("p1"), None, |opened| {
+        opened.calls.answer("ListProjects", |_| {
+            let mut other = project();
+            other["id"] = json!("p2");
+            other["name"] = json!("heron");
+            Ok(json!({ "cursor": 0, "projects": [project(), other] }))
+        });
+    });
+    finder.settle();
+    finder.model.escape();
+    finder.model.reopen(from(Some("p2"), None));
+    finder.settle();
+    finder.type_text("why is it slow?");
+    finder.model.tab();
+    finder.settle();
+    finder.model.enter();
+    assert_eq!(finder.drafts.text(&draft_key::coordinator("p1")), "");
+    assert_eq!(
+        finder.drafts.text(&draft_key::coordinator("p2")),
+        "why is it slow?"
+    );
 }

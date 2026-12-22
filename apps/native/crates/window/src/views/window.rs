@@ -8,14 +8,17 @@
 //! were, saying so; and where it couldn't open or stopped, why, with what the person can do (`Ask`), which the app
 //! does.
 
+use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use althar_client::{HERE, NotMoved, Standing, Stop, Workspaces};
 use althar_contract::ProjectSummary;
 use althar_kit::text::Typed as _;
 use althar_kit::theme::ActiveTheme as _;
+use althar_store::store::{CollectionView, ShownById};
 use althar_store::wire::CollectionKey;
 use althar_words::words;
 use futures_lite::future::{BoxedLocal, FutureExt};
@@ -55,6 +58,13 @@ pub enum Ask {
 
 /// A saved workspace elsewhere, by the id the app keeps it by: what its window shows while it opens.
 pub type Elsewhere = Rc<dyn Fn(&str) -> Option<althar_client::elsewhere::model::RemoteWorkspace>>;
+
+/// A workspace's projects, and the store's objects they were read from.
+struct ProjectsRead {
+    listed: Arc<CollectionView>,
+    objects: Arc<ShownById>,
+    projects: Rc<Vec<ProjectSummary>>,
+}
 
 /// The workspaces' menu at the end of the bar, for the workspace the window is on, where the app gives one.
 pub type MenuOf =
@@ -125,6 +135,8 @@ pub struct WindowView {
     tabs: Tabs,
     /// What the window keeps on disk, for the screens that keep the person's habits (the board's lanes and order).
     saved: Saved,
+    /// Each workspace's projects as last read ([`WindowView::projects_of`]).
+    projects_read: RefCell<HashMap<String, ProjectsRead>>,
     /// What the screens ask of the app itself.
     host: Hosted,
     /// The first screen, while this computer has no project yet, and over the one made on its way until it opens it.
@@ -199,6 +211,7 @@ impl WindowView {
             lives: HashMap::new(),
             navigator: Navigator::new(),
             tabs: Tabs::new(saved.clone()),
+            projects_read: RefCell::default(),
             saved,
             preferences: PreferenceStore::new(host.clone()),
             settings: HashMap::new(),
@@ -582,15 +595,22 @@ impl WindowView {
         );
     }
 
-    /// A workspace's projects, once its store has read them whole.
-    pub fn projects_of(&self, workspace: &str, cx: &App) -> Option<Vec<ProjectSummary>> {
+    /// A workspace's projects, once its store has read them whole: read from the store's objects again only as they
+    /// change, since this is asked as anything in the window moves, each streamed word among it.
+    pub fn projects_of(&self, workspace: &str, cx: &App) -> Option<Rc<Vec<ProjectSummary>>> {
         let (live, _) = self.lives.get(workspace)?;
         let snapshot = live.read(cx).workspace().synced().snapshot();
         let listed = snapshot.collections.get(&CollectionKey::Projects.name())?;
         if !(listed.read && listed.whole) {
             return None;
         }
-        Some(
+        if let Some(read) = self.projects_read.borrow().get(workspace)
+            && Arc::ptr_eq(&read.listed, listed)
+            && Arc::ptr_eq(&read.objects, &snapshot.projects)
+        {
+            return Some(read.projects.clone());
+        }
+        let projects: Rc<Vec<ProjectSummary>> = Rc::new(
             listed
                 .members
                 .iter()
@@ -599,7 +619,16 @@ impl WindowView {
                     serde_json::from_value(project.field("project")?.clone()).ok()
                 })
                 .collect(),
-        )
+        );
+        self.projects_read.borrow_mut().insert(
+            workspace.to_owned(),
+            ProjectsRead {
+                listed: listed.clone(),
+                objects: snapshot.projects.clone(),
+                projects: projects.clone(),
+            },
+        );
+        Some(projects)
     }
 
     /// Once this computer's projects are read: the tabs a window opens with where it kept none (the busy projects, else
@@ -1155,10 +1184,17 @@ impl WindowView {
 
     /// The finder of the workspace on show, made the first time it is asked for: opened, or closed where it is open.
     pub fn toggle_finder(&mut self, cx: &mut Context<WindowView>) {
+        // Before there is a project there is nothing to find, and only the first screen is drawn.
+        if self.starting().is_some() {
+            return;
+        }
         let place = self.navigator.asked().clone();
+        let Some(live) = self.live_of(&place.workspace).cloned() else {
+            return;
+        };
         if let Some(finder) = self.finders.get(&place.workspace) {
-            finder.update(cx, |finder, cx| finder.toggle(cx));
-        } else if let Some(live) = self.live_of(&place.workspace).cloned() {
+            finder.update(cx, |finder, cx| finder.toggle(&place, &live, cx));
+        } else {
             let (goes, saved) = (self.goes.clone(), self.saved.clone());
             let finder = cx.new(|cx| FinderOverlay::new(live, goes, saved, &place, cx));
             self.finders.insert(place.workspace.clone(), finder);
