@@ -52,7 +52,9 @@ fn ink(cx: &App) -> SealInk {
 fn pictured(class: &'static str, style: SealStyle, facts: &SealFacts, ink: SealInk) -> El {
     let img = el(&STYLES, class).tag("img");
     match seal_svg(style, facts, ink) {
-        Ok(svg) => img.element(Picture::new(svg)),
+        Ok(svg) => {
+            (img.attr("src", format!("data:image/svg+xml;utf8,{svg}"))).element(Picture::new(svg))
+        }
         Err(_) => img,
     }
 }

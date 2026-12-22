@@ -237,6 +237,8 @@ wrap_resource_request_handler! {
                 Some("it would reach one of Althar's own listeners")
             } else if self.navigation && self.shared.purpose == Purpose::Shot && !rules::may_draw(&url, &self.shared.allowed) {
                 Some("a screenshot's page stays where it was asked to be")
+            } else if self.shared.purpose == Purpose::Preview && !rules::may_draw(&url, &self.shared.allowed) {
+                Some("a preview reaches its own run alone")
             } else {
                 None
             };
@@ -339,13 +341,17 @@ impl PageRequests {
         let main = frame.as_ref().is_none_or(|frame| frame.is_main() != 0);
         let frame = frame.map(|frame| CefString::from(&frame.url()).to_string());
         let referrer = CefString::from(&request.referrer_url()).to_string();
+        // A preview goes nowhere but its own run, which each of its pages is sent to.
+        let own = (self.shared.purpose == Purpose::Preview)
+            .then(|| tunnels::host_of(url))
+            .flatten();
         let sent = (self.shared.sent.lock()).unwrap_or_else(|poison| poison.into_inner());
         let asked = tunnels::Asked {
             url,
             main_frame: self.navigation && main,
             frame: frame.as_deref().filter(|url| !url.is_empty()),
             referrer: Some(referrer.as_str()).filter(|url| !url.is_empty()),
-            sent: sent.as_deref(),
+            sent: own.as_deref().or(sent.as_deref()),
         };
         if let Some(secret) = tunnels::carries(&ways, &asked) {
             request.set_header_by_name(

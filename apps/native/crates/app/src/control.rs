@@ -33,6 +33,8 @@ pub enum PagesAsk {
         owner: serde_json::Value,
         call: serde_json::Value,
     },
+    /// The runtime gave up on a call: its agent stopped, or it waited too long.
+    PageCancel(String),
     /// A screenshot of a page, offscreen.
     Shot {
         request_id: String,
@@ -68,6 +70,9 @@ pub fn hear(said: &FromRuntime) -> Heard {
             owner: owner.clone(),
             call: call.clone(),
         }),
+        FromRuntime::PageCancel { request_id } => {
+            Heard::Pages(PagesAsk::PageCancel(request_id.clone()))
+        }
         FromRuntime::Listening { ports } => Heard::Pages(PagesAsk::Listening(ports.clone())),
         FromRuntime::Settled { owners } => Heard::Pages(PagesAsk::Settled(owners.clone())),
         FromRuntime::ProfileInUse { reason } => Heard::Stopped(Stop::ProfileInUse {

@@ -3,13 +3,13 @@
 //! [`crate::acting`]. Whatever can't be done is said in words.
 //!
 //! Calls on one page go one at a time: two made together would press over each other. One that waited behind an action the
-//! person's own input stopped isn't done.
-//!
-//! Not ported: a call the runtime gave up on (`page-cancel`) is carried out all the same.
+//! person's own input stopped isn't done, nor is one the runtime gave up on before its turn; an action under way as it
+//! does stops at its next step.
 //!
 //! Blocking: each call is carried out on a thread of the shell's own.
 
 use std::collections::HashSet;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -26,10 +26,10 @@ use crate::devices::Viewport;
 use crate::drive::PACE;
 use crate::drive::logs::{Logs, MOST_READ, Which, log_words, read_logs, trouble_since};
 use crate::drive::words::{
-    self, Cause, LEFT_UNSAVED, NO_DIALOG, NO_TUNNEL, NOT_AN_ADDRESS, POINTING, PageFacts, PageLine,
-    Place, STILL_LOADING, Whose, YIELDED_QUEUED, answered_words, dialog_words, line_words,
-    no_window, nothing_open, place_words, refusal_words, shown, sign_in_words, stale_ref,
-    state_words, viewport_words,
+    self, Cause, GAVE_UP, LEFT_UNSAVED, NO_DIALOG, NO_TUNNEL, NOT_AN_ADDRESS, POINTING, PageFacts,
+    PageLine, Place, STILL_LOADING, Whose, YIELDED_QUEUED, answered_words, dialog_words,
+    line_words, no_window, nothing_open, place_words, refusal_words, shown, sign_in_words,
+    stale_ref, state_words, viewport_words,
 };
 use crate::protocol::{PageId, ToHelper};
 use crate::web::Devtools;
@@ -49,9 +49,46 @@ pub(crate) struct Desk {
     refs: Mutex<Option<Option<u64>>>,
     /// It asked to stay, as an agent's action left it.
     pub(crate) left_unsaved: AtomicBool,
-    /// The sites it and its frames have shown, whose storage goes as it is cleared.
+    /// The sites its owner's pages and their frames have shown, whose storage goes as it is cleared; kept in the profile's
+    /// own folder, so those of an earlier launch are known.
     pub(crate) origins: Mutex<HashSet<String>>,
+    pub(crate) kept_in: Option<PathBuf>,
 }
+
+impl Desk {
+    /// The desk of a page whose profile is in `folder`.
+    pub(crate) fn of(folder: Option<String>) -> Desk {
+        let kept_in = folder.map(|folder| PathBuf::from(folder).join(SITES));
+        let kept = (kept_in.as_ref()).and_then(|path| std::fs::read(path).ok());
+        let origins = kept.and_then(|kept| serde_json::from_slice(&kept).ok());
+        Desk {
+            origins: Mutex::new(origins.unwrap_or_default()),
+            kept_in,
+            ..Desk::default()
+        }
+    }
+
+    /// Keeps the site of an address a page showed.
+    pub(crate) fn shows(&self, address: &str) {
+        let origin = url::Url::parse(address).map(|url| url.origin());
+        let Ok(origin @ url::Origin::Tuple(..)) = origin else {
+            return;
+        };
+        let mut origins = locked(&self.origins);
+        if !origins.insert(origin.ascii_serialization()) {
+            return;
+        }
+        if let Some(path) = &self.kept_in
+            && let Ok(said) = serde_json::to_vec(&*origins)
+        {
+            let _ = path.parent().map(std::fs::create_dir_all);
+            let _ = std::fs::write(path, said);
+        }
+    }
+}
+
+/// The file in a profile's folder that says which sites its pages have shown.
+const SITES: &str = "althar-sites.json";
 
 /// A page's DevTools for an agent: a call stops where the page opens a dialog, which holds everything in it.
 struct Watched {
@@ -93,6 +130,7 @@ struct Desked<'a> {
     standing: Arc<Mutex<Standing>>,
     logs: Arc<Mutex<Logs>>,
     desk: Arc<Desk>,
+    gave_up: &'a AtomicBool,
 }
 
 impl Around for Desked<'_> {
@@ -129,6 +167,14 @@ impl Around for Desked<'_> {
 
     fn trouble(&self, since: u64) -> String {
         trouble_since(&locked(&self.logs), since)
+    }
+
+    fn gave_up(&self) -> bool {
+        self.gave_up.load(Ordering::SeqCst)
+    }
+
+    fn stands(&self) {
+        self.beside.stood(self.owner);
     }
 
     fn yields(&self) {
@@ -253,6 +299,9 @@ impl Desked<'_> {
     fn alone(&self, call: &PageCall, work: impl FnOnce() -> Done) -> Done {
         let yields = self.desk.yields.load(Ordering::SeqCst);
         let _turn = locked(&self.desk.turn);
+        if self.gave_up() {
+            return Err(GAVE_UP.to_owned());
+        }
         if self.desk.yields.load(Ordering::SeqCst) != yields {
             return Err(YIELDED_QUEUED.to_owned());
         }
@@ -456,7 +505,7 @@ impl Desked<'_> {
 }
 
 impl Beside {
-    fn desked<'a>(&'a self, owner: &'a str) -> Option<Desked<'a>> {
+    fn desked<'a>(&'a self, owner: &'a str, gave_up: &'a AtomicBool) -> Option<Desked<'a>> {
         let pages = locked(&self.pages);
         let held = pages.get(owner)?;
         Some(Desked {
@@ -466,6 +515,7 @@ impl Beside {
             standing: held.standing.clone(),
             logs: held.logs.clone(),
             desk: held.desk.clone(),
+            gave_up,
         })
     }
 
@@ -476,6 +526,7 @@ impl Beside {
 
     /// What is open beside a conversation, without waking or opening anything.
     fn facts(&self, owner: &Owner) -> PageFacts {
+        let going = AtomicBool::new(false);
         let none = PageFacts {
             whose: whose(owner),
             window: self.has_window(),
@@ -491,7 +542,7 @@ impl Beside {
             mark: 0,
             dialog: None,
         };
-        if let Some(desked) = self.desked(&owner.id) {
+        if let Some(desked) = self.desked(&owner.id, &going) {
             let now = desked.now();
             let (back, forward) = {
                 let standing = locked(&desked.standing);
@@ -537,8 +588,8 @@ impl Beside {
         }
     }
 
-    fn opens(&self, owner: &Owner, call: &PageCall, url: &str) -> Done {
-        if let Some(desked) = self.desked(&owner.id) {
+    fn opens(&self, owner: &Owner, call: &PageCall, url: &str, gave_up: &AtomicBool) -> Done {
+        if let Some(desked) = self.desked(&owner.id, gave_up) {
             desked.held_up(call)?;
         }
         // A run on a worker opens through its tunnel, at the tunnel's own address.
@@ -562,13 +613,13 @@ impl Beside {
             self.open(owner, &typed)?;
         }
         let desked = self
-            .desked(&owner.id)
+            .desked(&owner.id, gave_up)
             .ok_or_else(|| words::could_not("it closed"))?;
         desked.alone(call, || desked.opening(&typed, opened))
     }
 
     /// Carries out a call on its owner's page, one asleep woken first where it was.
-    pub(crate) fn driven(&self, owner: &Owner, call: &PageCall) -> Done {
+    pub(crate) fn driven(&self, owner: &Owner, call: &PageCall, gave_up: &AtomicBool) -> Done {
         if matches!(call, PageCall::State) {
             return said(state_words(&self.facts(owner)));
         }
@@ -576,7 +627,7 @@ impl Beside {
             return Err(no_window(whose(owner)));
         }
         if let PageCall::Open { url } = call {
-            return self.opens(owner, call, url);
+            return self.opens(owner, call, url, gave_up);
         }
         let asleep = locked(&self.asleep).get(&owner.id).cloned();
         if let (Some(asleep), None) = (asleep, self.page_of(&owner.id)) {
@@ -586,7 +637,7 @@ impl Beside {
             self.offer(&owner.id, page);
         }
         let desked = self
-            .desked(&owner.id)
+            .desked(&owner.id, gave_up)
             .ok_or_else(|| nothing_open(whose(owner)))?;
         self.drawing(&owner.id, || desked.run(call))
     }

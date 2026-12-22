@@ -76,6 +76,9 @@ jobs:
           libwayland-dev libx11-xcb-dev libxcb1-dev libfontconfig-dev libfreetype-dev libzstd-dev
       - run: cargo clippy --locked -p althar-native -- -D warnings
         working-directory: apps/native
+      # The window's models without its views, as their own tests build them: none reaches for GPUI.
+      - run: cargo clippy --locked -p althar-window --no-default-features -- -D warnings
+        working-directory: apps/native
 
   # The crates on GPUI, built and tested on each platform the app ships on, so a wave is checked on macOS and Windows
   # without a person at each (docs/plans/native.md, open question 8). Run by hand or from claude/native-ci until they
