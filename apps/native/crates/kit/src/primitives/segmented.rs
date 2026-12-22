@@ -338,8 +338,13 @@ impl RenderOnce for Segmented {
                     .id((id.clone(), "indicator"))
                     .style("left", format!("{left}px"))
                     .style("width", format!("{width}px"))
+                    // The slide is worked out here: the module's own transition, under `.sliding`, would ease it again.
+                    .style("transition", "none")
                     .into_any_element()
-                    .part("indicator"),
+                    .map(|indicator| match sliding {
+                        true => indicator.sized_part("indicator"),
+                        false => indicator.part("indicator"),
+                    }),
             );
         }
 

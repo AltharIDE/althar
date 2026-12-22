@@ -120,7 +120,7 @@ pub trait Host {
     fn next_frame(&self) -> Duration {
         FRAME
     }
-    /// The play is over: what is done from now on is what Storybook does after it, as its animations end.
+    /// The play is over and something still moves: what is done from now on is done as an animation ends.
     fn over(&mut self) {}
 }
 
