@@ -51,6 +51,8 @@
 //! - `choose folder ["<path>", …]`: what the folder picker answers from now on, as the specs answer Electron's
 //!   (`dialog.showOpenDialog` replaced), taken by [`chosen_folders`].
 
+use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::io::{BufRead, Write};
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -58,6 +60,7 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use althar_client::Standing;
+use althar_client::reads::ReadEvent;
 use althar_kit::foundations::{ProjectInk, ProjectMark, TaskStatus};
 use althar_kit::observe;
 use althar_kit::primitives::{LiveDot, Skeleton, Spinner, StepTrack, TaskGlyph, track_of};
@@ -65,7 +68,7 @@ use althar_kit::theme::{ActiveTheme, Appearance, Theme};
 use althar_kit_thread::reasoning::thinking;
 use althar_window::features::canvases::model::OpenCanvas;
 use althar_window::features::canvases::view::CanvasScreen;
-use althar_window::navigation::{At, Place};
+use althar_window::navigation::Place;
 use althar_window::views::{Screen, TaskScreen, WindowView};
 use gpui_kit::driver::Session;
 use gpui_kit::test::{ElementSnapshot, TestQueryExt, TestWindowExt};
@@ -309,12 +312,7 @@ async fn run(
         ["open", "home"] => open(Place::home(), view, cx).await,
         ["open", "project", id] => open(Place::project(*id), view, cx).await,
         ["open", "thread", id] => open(Place::thread(*id), view, cx).await,
-        ["open", "settings", section] => {
-            let settings = At::Settings {
-                section: (*section).to_owned(),
-            };
-            open(Place::on(althar_client::HERE, settings), view, cx).await
-        }
+        ["open", "settings", section] => open(Place::settings(*section), view, cx).await,
         ["finder"] => {
             view.update(cx, |window, cx| window.toggle_finder(cx));
             Ok(cx.update(|cx| state(view, cx)))
@@ -415,9 +413,9 @@ async fn run(
         ["canvas", "open", id] => canvas_open(view, id, None, cx).await,
         ["canvas", "open", id, version] => canvas_open(view, id, version.parse().ok(), cx).await,
         ["canvas", "room", id] => canvas_room(view, id, cx).await,
-        ["idle"] => idle(window, 5000, cx).await,
+        ["idle"] => idle(view, window, 5000, cx).await,
         ["idle", ms] => match ms.parse() {
-            Ok(ms) => idle(window, ms, cx).await,
+            Ok(ms) => idle(view, window, ms, cx).await,
             Err(_) => Err(format!("a time in ms, not {ms}")),
         },
         ["running"] => running(view, cx),
@@ -505,8 +503,12 @@ fn tree(window: AnyWindowHandle, cx: &mut AsyncApp) -> Result<Value, String> {
             let nodes = observe::nodes(window);
             let viewport = window.viewport_size();
             // Read before the frame is forgotten, and a line's runs with it.
-            let texts: Vec<Value> = (lines.iter())
-                .map(|line| text(line, Bounds::new(Default::default(), viewport)))
+            let texts: Vec<Value> = (lines.iter().enumerate())
+                .map(|(at, line)| {
+                    let mut said = text(line, Bounds::new(Default::default(), viewport));
+                    said["at"] = at.into();
+                    said
+                })
                 .collect();
             observe::begin_frame(window);
             observe::record(false);
@@ -569,6 +571,9 @@ fn element(element: &ElementSnapshot, node: Option<&observe::Node>) -> Value {
         said["number"] = number.into();
     }
     if let Some(node) = node {
+        // The lines painted before it are of what is under it; and what it is seen through.
+        said["from"] = node.lines.start.into();
+        said["clip"] = bounds(node.clip);
         if let Some(level) = node.node.level() {
             said["level"] = level.into();
         }
@@ -610,6 +615,7 @@ fn text(line: &PaintedText, viewport: Bounds<Pixels>) -> Value {
     json!({
         "runs": runs,
         "text": line.text.as_ref(),
+        "whole": observe::whole_of(line),
         "bounds": bounds(drawn),
         "visible": line.opacity > 0. && shows(drawn, line.content_mask, viewport),
     })
@@ -845,7 +851,7 @@ async fn page_link(
             thread.task().unwrap_or(thread.thread_id()).to_owned()
         };
         let links = host::links(Some(&owner), cx);
-        host::open_link(Some(&owner), url, None, cx);
+        host::open_link(Some(&owner), url, None, Box::new(|_, _| {}), cx);
         opener::link_opens_beside(links, url)
     });
     if !beside {
@@ -973,8 +979,28 @@ async fn canvas_room(
 }
 
 /// `idle [ms]`: what the window does while nothing is asked of it: how many frames it drew in `ms`, how many it showed
-/// (more, where the scene alone moves something), and the CPU this process took for them, in ms.
-async fn idle(window: AnyWindowHandle, ms: u64, cx: &mut AsyncApp) -> Result<Value, String> {
+/// (more, where the scene alone moves something), and the CPU this process took for them, in ms; and what was read
+/// meanwhile, each read by its name and how often, as what draws a still window is what it hears.
+async fn idle(
+    view: &Entity<WindowView>,
+    window: AnyWindowHandle,
+    ms: u64,
+    cx: &mut AsyncApp,
+) -> Result<Value, String> {
+    let landed: Rc<RefCell<BTreeMap<String, u32>>> = Rc::default();
+    let reads = cx.update(|cx| {
+        let live = view.read(cx).live().cloned()?;
+        Some(live.read(cx).workspace().reads().clone())
+    });
+    let hearing = reads.as_ref().map(|reads| {
+        let landed = landed.clone();
+        reads.listen(move |event| {
+            if let ReadEvent::Landed(key) = event {
+                let mut landed = landed.borrow_mut();
+                *landed.entry(key.name.to_string()).or_default() += 1;
+            }
+        })
+    });
     let drawn = || althar_window::views::DRAWN.load(std::sync::atomic::Ordering::Relaxed);
     let shown = |cx: &mut AsyncApp| {
         cx.update(|cx| {
@@ -988,7 +1014,11 @@ async fn idle(window: AnyWindowHandle, ms: u64, cx: &mut AsyncApp) -> Result<Val
         .timer(Duration::from_millis(ms))
         .await;
     let took = crate::cpu::spent().saturating_sub(spent);
+    if let Some((reads, id)) = reads.zip(hearing) {
+        reads.unlisten(id);
+    }
     Ok(json!({
+        "reads": *landed.borrow(),
         "drawn": drawn() - before,
         "shown": shown(cx)? - presented,
         "cpuMs": took.as_secs_f64() * 1000.,
