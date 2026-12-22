@@ -29,7 +29,7 @@ use crate::cookies::{
 use crate::devices::{Viewport, browser_agent, device_of, mobile_agent};
 use crate::drive::PACE;
 use crate::drive::logs::{CAPACITY, LogKind, Logs, logs_of};
-use crate::drive::words::{PageDialog, Place, dialog_of};
+use crate::drive::words::{DialogType, PageDialog, Place, dialog_of};
 use crate::driven::Desk;
 use crate::protocol::{FromHelper, PageId, Purpose, ToHelper};
 use crate::tunnels::{Tunnels, target_of};
@@ -393,6 +393,20 @@ impl Beside {
             page: held.page,
             title: standing.title.clone(),
         }));
+        // One it asks already waits for whoever comes to see it.
+        if let Some(asks) = &standing.dialog {
+            let _ = tell.send(PageEvent::Said(FromHelper::Dialog {
+                page: held.page,
+                kind: match asks.r#type {
+                    DialogType::Alert => "alert",
+                    DialogType::Confirm => "confirm",
+                    DialogType::Prompt => "prompt",
+                }
+                .to_owned(),
+                message: asks.message.clone(),
+                default: asks.default_prompt.clone(),
+            }));
+        }
         drop(standing);
         locked(&held.watchers).push(tell);
         Some((held.page, heard))
