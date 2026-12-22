@@ -978,6 +978,22 @@ impl PageHost for Opening {
         )
     }
 
+    fn forget_canvas(&self, project_id: &str, canvas_id: &str, cx: &mut App) {
+        let Some(core) = CORE.get() else { return };
+        let (canvases, project, canvas) = (
+            core.canvases.clone(),
+            project_id.to_owned(),
+            canvas_id.to_owned(),
+        );
+        cx.background_executor()
+            .spawn(async move {
+                if let Err(why) = canvases.forget(&project, &canvas) {
+                    eprintln!("a deleted canvas's storage wasn't cleared: {why}");
+                }
+            })
+            .detach();
+    }
+
     fn downloads(&self) -> bool {
         (CORE.get()).is_some_and(|core| core.web.has_cef() || this_pin().is_some())
     }
