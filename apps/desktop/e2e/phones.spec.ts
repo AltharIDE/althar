@@ -4,11 +4,12 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { completeDevicePairing, createDeviceKey, decodePairingCode } from '@althar/transport-node'
-import { expect, type Page, test } from '@playwright/test'
+import { test } from '@playwright/test'
 import { Effect } from 'effect'
 
 import { repository } from '../tests/repository'
-import { launch, openFirstProject, still } from './support'
+import { expect, launch, type Win } from './driver/driver'
+import { openFirstProject } from './driver/flows'
 
 /*
  * Pairing a phone with This Mac in the built app, as a phone does it over the
@@ -29,18 +30,19 @@ const freePort = () =>
     })
   })
 
-const shoot = async (page: Page, name: string) => {
-  await still(page)
-  await page.screenshot({ path: `test-results/phones/${name}.png`, scale: 'css' })
+const shoot = async (page: Win, name: string) => {
+  await page.still()
+  await page.screenshot({ path: `test-results/phones/${name}.png` })
 }
 
 test('pairs a phone with This Mac from the workspaces menu, over HTTPS, and takes it off', async () => {
   mkdirSync('test-results/phones', { recursive: true })
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
   const port = await freePort()
-  const { electronApp, page } = await launch(home, { ALTHAR_PHONE_HOST: 'localhost', ALTHAR_PHONE_PORT: String(port) })
+  const app = await launch(home, { ALTHAR_PHONE_HOST: 'localhost', ALTHAR_PHONE_PORT: String(port) })
+  const page = app.window
   try {
-    await openFirstProject(electronApp, page, repository(home))
+    await openFirstProject(app, repository(home))
     const openPairing = async () => {
       await page.getByRole('button', { name: 'Computers', exact: true }).click()
       await page.getByRole('menuitem', { name: 'Pair a phone…', exact: true }).click()
@@ -53,9 +55,9 @@ test('pairs a phone with This Mac from the workspaces menu, over HTTPS, and take
     await expect(dialog.getByText('Scan it with your phone’s camera')).toBeVisible()
     await expect(dialog.getByText(`Phones reach it at localhost.`)).toBeVisible()
     await shoot(page, '2-code')
-    await page.emulateMedia({ colorScheme: 'dark' })
+    await page.emulate({ colorScheme: 'dark' })
     await shoot(page, '2-code-dark')
-    await page.emulateMedia({ colorScheme: 'light' })
+    await page.emulate({ colorScheme: 'light' })
 
     // The phone: the link its camera read, back into the code, then pairing with the Mac's listener, pinned to its certificate.
     const shown = await dialog.getByText(/^althar-pairing1\./).textContent()
@@ -93,6 +95,6 @@ test('pairs a phone with This Mac from the workspaces menu, over HTTPS, and take
     await page.keyboard.press('Escape')
     await expect(phones.getByRole('button', { name: /^Pair a phone\s*Answer your tasks/ })).toBeVisible()
   } finally {
-    await electronApp.close()
+    await app.close()
   }
 })

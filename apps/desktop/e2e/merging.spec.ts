@@ -3,10 +3,11 @@ import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { expect, test } from '@playwright/test'
+import { test } from '@playwright/test'
 
 import { repository } from '../tests/repository'
-import { connectGitHub, launch, openFirstProject, say, showPanes } from './support'
+import { expect, launch } from './driver/driver'
+import { connectGitHub, openFirstProject, say, showPanes } from './driver/flows'
 
 /*
  * Merged in its task, and Back pressed at once, a task's card is out of
@@ -28,14 +29,15 @@ test('a task merged in its task view settles on the board as soon as GitHub merg
   execFileSync('git', ['init', '-q', '--bare', '-b', 'main', remote])
   execFileSync('git', ['remote', 'add', 'origin', 'https://github.test/kestrel/api.git'], { cwd: repo })
   execFileSync('git', ['push', '-q', remote, 'main'], { cwd: repo })
-  const { electronApp, page } = await launch(home, {
+  const app = await launch(home, {
     ALTHAR_FAKE_REMOTE: remote,
     ALTHAR_FAKE_HELD: JSON.stringify({ merge: merged }),
   })
+  const page = app.window
   const title = 'Cap parallel agents per machine'
   try {
-    await electronApp.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setSize(1440, 900))
-    await openFirstProject(electronApp, page, repo)
+    await page.setSize(1440, 900)
+    await openFirstProject(app, repo)
     await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
     await connectGitHub(page)
 
@@ -53,15 +55,15 @@ test('a task merged in its task view settles on the board as soon as GitHub merg
     const merging = lane('Running').getByRole('article').filter({ hasText: title })
     await expect(merging.getByText('Merging')).toBeVisible()
     await expect(lane('Needs you').getByText(title)).toHaveCount(0)
-    await merging.screenshot({ path: 'test-results/merging-card.png', animations: 'disabled', scale: 'css' })
+    await merging.screenshot({ path: 'test-results/merging-card.png', animations: 'disabled' })
     writeFileSync(merged, '')
 
     // Put in Settled, it travels there from Running and shows when it lands (ADR-068): it is there when placed.
     await expect(lane('Settled').getByText(title)).toBeAttached()
     await expect(lane('Settled').getByText(title)).toBeVisible()
     await expect(lane('Running').getByText(title)).toHaveCount(0)
-    await lane('Settled').screenshot({ path: 'test-results/merging-settled.png', animations: 'disabled', scale: 'css' })
+    await lane('Settled').screenshot({ path: 'test-results/merging-settled.png', animations: 'disabled' })
   } finally {
-    await electronApp.close()
+    await app.close()
   }
 })

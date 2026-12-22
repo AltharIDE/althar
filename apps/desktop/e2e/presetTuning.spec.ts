@@ -2,10 +2,11 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { expect, test } from '@playwright/test'
+import { test } from '@playwright/test'
 
 import { repository } from '../tests/repository'
-import { launch, openFirstProject } from './support'
+import { expect, launch } from './driver/driver'
+import { openFirstProject } from './driver/flows'
 
 /*
  * A built-in preset names no model, and the person tunes it as their own, in a real window: Settings › Tasks › Presets,
@@ -17,17 +18,18 @@ test('a built-in preset names no model, is tuned as the person’s own, and rese
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
   mkdirSync(join(home, 'profile'), { recursive: true })
   writeFileSync(join(home, 'profile', 'desktop.json'), JSON.stringify({ appearance: 'light' }))
-  const { electronApp, page } = await launch(home, {}, { scheme: 'system' })
+  const app = await launch(home, {}, { scheme: 'system' })
+  const page = app.window
   try {
-    await page.setViewportSize({ width: 1180, height: 1000 })
-    await openFirstProject(electronApp, page, repository(home))
+    await page.setSize(1180, 1000)
+    await openFirstProject(app, repository(home))
     await page.keyboard.press('ControlOrMeta+Shift+Comma')
     await page
       .getByRole('navigation', { name: 'Settings' })
       .getByRole('button', { name: /^Tasks/ })
       .click()
     const presets = page.getByRole('main').getByRole('region', { name: 'Presets' })
-    const shoot = (name: string) => presets.screenshot({ path: `test-results/preset-${name}.png`, scale: 'css', animations: 'disabled' })
+    const shoot = (name: string) => presets.screenshot({ path: `test-results/preset-${name}.png`, animations: 'disabled' })
     // As built in: Prototype names no lead.
     await expect(presets.getByText('a worktree, no review, ends here, the coordinator picks its lead')).toHaveCount(1)
     await expect(presets.getByText('Tuned')).toHaveCount(0)
@@ -54,6 +56,6 @@ test('a built-in preset names no model, is tuned as the person’s own, and rese
     await expect(presets.getByText('a worktree, no review, ends here, the coordinator picks its lead')).toHaveCount(1)
     await shoot('reset')
   } finally {
-    await electronApp.close()
+    await app.close()
   }
 })
