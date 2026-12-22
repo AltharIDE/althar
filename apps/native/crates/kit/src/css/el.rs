@@ -4015,7 +4015,7 @@ impl Dress<'_> {
             style.border_color = Some(border);
         }
         if let Some(shadows) = &look.shadows {
-            style.box_shadow = Some(shadows.0.clone());
+            style.box_shadow = Some(value::back_to_front(&shadows.0));
         }
         if look.opacity != 1. || css.opacity.is_some() {
             style.opacity = Some(look.opacity);
@@ -4465,13 +4465,17 @@ mod tests {
             let painted = crate::observe::painted_text(window);
             painted.iter().map(|line| line.text.to_string()).collect()
         });
-        // The line a button stands in is the words around it, and the button's its own.
-        let button = ["In , once.", "checkout.ts"];
+        // The button's own words are painted by it, out of the line they stand in.
         assert_eq!(
-            lines[..3],
-            ["Run npm test before.", "Copy", "Then push it."]
+            lines,
+            [
+                "Run npm test before.",
+                "Copy",
+                "Then push it.",
+                "In , once.",
+                "checkout.ts"
+            ]
         );
-        assert_eq!(lines[3..], button);
         cx.update(|_, cx| {
             fn walk(all: &[Said], under: &str, found: &mut Vec<String>) {
                 for said in all {

@@ -21,6 +21,8 @@ pub enum Told {
     Forward,
     /// How many things wait on the person.
     Waiting(u64),
+    /// The count on the Dock: every workspace's things waiting, none while the person has it off.
+    Badge(u64),
     /// What Settings says of the system changed: whether it shows notifications, or refused to keep this computer awake.
     SystemSaid,
 }
@@ -85,6 +87,9 @@ impl AttentionHooks for WindowHooks {
     fn working(&self, _now: bool) {}
     fn waiting(&self, count: u64) {
         let _ = self.told.try_send(Told::Waiting(count));
+    }
+    fn badge(&self, count: u64) {
+        let _ = self.told.try_send(Told::Badge(count));
     }
     fn notifications(&self, _state: &NotificationsState) {
         let _ = self.told.try_send(Told::SystemSaid);

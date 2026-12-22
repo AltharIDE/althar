@@ -72,7 +72,7 @@ impl RenderOnce for AppVersion {
         let href = safe_href(notes.as_deref());
         let tail = if let Some(on_notes) = self.on_notes {
             Some(
-                el(&STYLES, "notes").tag("button").styling(
+                el(&STYLES, "notes").styling(
                     LinkButton::new((id.clone(), "notes"), text.notes)
                         .on_click(move |_: &ClickEvent, window, cx| on_notes(window, cx)),
                 ),

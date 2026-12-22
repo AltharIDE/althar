@@ -37,7 +37,8 @@ pub(super) async fn answer(line: &str, cx: &mut AsyncApp) -> Result<Value, Strin
 }
 
 async fn picture(address: &str, cx: &mut AsyncApp) -> Result<Value, String> {
-    let bytes = (crate::save_picture::original(address, cx).await)
+    let client = cx.update(|cx| cx.http_client());
+    let bytes = (crate::save_picture::original(address, client).await)
         .ok_or_else(|| format!("no picture is served at {address}"))?;
     let kind = match Kind::of(&bytes).ok_or("what is served there is no picture")? {
         Kind::Png => "image/png",

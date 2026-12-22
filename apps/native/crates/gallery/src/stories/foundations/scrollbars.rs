@@ -1,8 +1,8 @@
 //! `foundations/Scrollbars`: what scrolls, drawn by the kit's CSS engine as everything of the app's that scrolls is, with
 //! its scrollbars shown (`capture`, as the web's shots of these have them).
 
-use althar_kit::css::El;
-use gpui_kit::{AnyElement, App, IntoElement as _, Window};
+use althar_kit::{css::El, primitives::Field, theme::colour};
+use gpui_kit::{AnyElement, App, IntoElement as _, Styled as _, Window, px};
 
 use crate::tree::{Props, Registry};
 
@@ -13,6 +13,7 @@ pub fn register(registry: &mut Registry) {
     registry.story("foundations-scrollbars--shown", shown);
     registry.story("foundations-scrollbars--widths", widths);
     registry.story("foundations-scrollbars--said", said);
+    registry.story("foundations-scrollbars--written", written);
 }
 
 fn scroller(name: &'static str) -> El {
@@ -75,4 +76,32 @@ fn said(_: &Props, _: &mut Window, _: &mut App) -> AnyElement {
             .style("height", "20px")
             .child(held(None, 600)),
     ])
+}
+
+/// The story's `LINES`.
+const LINES: &str = "Refunds go out twice when the webhook is retried. Keep the key the provider sends, look it up \
+                     before a refund is made, and answer the second call with the first one’s result. Leave the \
+                     export as it is, and say in the changelog which versions had it.";
+
+/// `<textarea>`, as base.css and the story's style leave it: no edge, no padding, in the page's type.
+fn written(props: &Props, _: &mut Window, _: &mut App) -> AnyElement {
+    let ground = colour(props.theme().n_1);
+    row(
+        [("long", LINES), ("short", &LINES[..49])].map(|(name, words)| {
+            El::new().style("width", "200px").element(
+                Field::area(name)
+                    .rows(4)
+                    .aria_label("Tell the lead")
+                    .default_value(words)
+                    .w(px(200.))
+                    .h(px(80.))
+                    .p(px(0.))
+                    .rounded(px(0.))
+                    .bg(ground)
+                    .shadow(Vec::new())
+                    .text_size(px(13.))
+                    .line_height(px(20.)),
+            )
+        }),
+    )
 }

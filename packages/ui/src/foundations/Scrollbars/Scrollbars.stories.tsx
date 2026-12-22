@@ -84,3 +84,31 @@ export const Said: Story = {
     </Row>
   ),
 }
+
+const LINES =
+  'Refunds go out twice when the webhook is retried. Keep the key the provider sends, look it up before a refund is made, and answer the second call with the first one’s result. Leave the export as it is, and say in the changelog which versions had it.'
+
+/** Words written in a field wrap beside its scrollbar once they are taller than it, and to its edge where they fit. */
+export const Written: Story = {
+  render: () => (
+    <Row>
+      {[LINES, LINES.slice(0, 49)].map((words) => (
+        <textarea
+          key={words.length}
+          aria-label="Tell the lead"
+          defaultValue={words}
+          style={{
+            display: 'block',
+            width: 200,
+            height: 80,
+            padding: 0,
+            fontSize: 13,
+            lineHeight: '20px',
+            resize: 'none',
+            background: 'var(--n-1)',
+          }}
+        />
+      ))}
+    </Row>
+  ),
+}

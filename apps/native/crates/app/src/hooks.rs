@@ -75,6 +75,7 @@
 //! - `shown`: the files the app showed in the file manager, which opens nothing for a spec;
 //! - `quit`: quits as the menu's Quit does, answered before the app goes;
 //! - `menu`, `menu workspaces`: the app's menus, by their labels, their items', and whether a bar shows them; or picks Workspaces;
+//! - `menu fill`: picks the menu's full screen, which the system answers in its own time (`window`'s `fullScreen`);
 //! - `full screen in|out`: tells the windows they are in full screen, as the system does, without filling it;
 //! - `go <address>`: goes to an address as the window writes them (`state`'s `asked`);
 //! - `watch <label>`, `watched <label>`: whether a part by that label shows in any frame drawn from then on;
@@ -364,7 +365,8 @@ async fn heard_line(
     };
     if let Some(asked) = line.trim().strip_prefix("save picture ") {
         let (address, name) = asked.split_once(' ').unwrap_or((asked, "picture"));
-        let kept = crate::save_picture::save(address.into(), name.into(), cx.clone()).await;
+        let client = cx.update(|cx| cx.http_client());
+        let kept = crate::save_picture::save(address.into(), name.into(), client, cx.clone()).await;
         return said(match kept {
             PictureKept::Failed(why) => Err(why),
             kept => Ok(json!({ "kept": kept == PictureKept::Kept })),
@@ -1115,6 +1117,7 @@ fn window_facts(window: &Window, cx: &App) -> Value {
         "width": f32::from(size.width),
         "height": f32::from(size.height),
         "scale": window.scale_factor(),
+        "fullScreen": window.is_fullscreen(),
         "appearance": cx.theme().appearance.name(),
         "reducedMotion": cx.reduce_motion(),
         "visibility": format!("{:?}", window.visibility()).to_lowercase(),

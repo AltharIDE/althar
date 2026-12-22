@@ -164,7 +164,7 @@ impl NativeInteractive {
     pub fn new(executable: Option<&Path>) -> NativeInteractive {
         let environment = ssh_environment(&process_environment());
         NativeInteractive {
-            program: ssh_program(executable, &environment),
+            program: ssh_program(executable, &process_environment()),
             environment,
         }
     }

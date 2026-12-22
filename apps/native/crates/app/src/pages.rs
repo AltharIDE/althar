@@ -15,12 +15,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use althar_kit::ActiveTheme as _;
+use althar_kit::theme::{Appearance, Theme};
 use althar_kit_reads::markdown::{DiagramColours, Diagrams as KitDiagrams, DrawnDiagram};
 use althar_shell::preferences::{CookieKeep as KeptFor, LinksOpen, Preferences};
 use althar_shell::resources::or_built;
 use althar_shell::runtime::{Answer, Runtime, ToRuntime};
-use althar_shell::services::packaged;
-use althar_shell::windows::external::thread_link_address;
+use althar_shell::services::{Services, packaged};
 use althar_tokens::Rgba;
 use althar_web::addresses::shown_address;
 use althar_web::beside::Beside;
@@ -33,14 +33,14 @@ use althar_web::canvases::tokens::canvas_tokens;
 use althar_web::canvases::views::CanvasTarget;
 use althar_web::cookies::{CookieKeep, owner_of_str};
 use althar_web::diagrams::{Diagrams, Face};
-use althar_web::install::{CDN, Installer, State, this_pin, url_of};
+use althar_web::install::{CDN, Installer, State, Why, this_pin, url_of};
 use althar_web::process::Launch;
 use althar_web::protocol::PageId;
 use althar_web::shots;
 use althar_web::tunnels::Way;
 use althar_web::viewer::Viewed;
 use althar_web::web::Web;
-use althar_web_view::{CanvasPage, Docked, FilePage, PageComments, PagePane, PageView};
+use althar_web_view::{Act, CanvasPage, Docked, FilePage, PageComments, PagePane, PageView};
 use althar_window::features::browser::host::{
     CanvasAt, CanvasDownload, CanvasHand, CanvasNews, CanvasPlace, CanvasPointed, FileAt,
     HearsCanvas, PageHost, set_page_host,
@@ -158,8 +158,8 @@ pub fn set_up(profile: &Path, cx: &mut App) {
             data.join("artifacts"),
             canvas_tokens(TOKENS, NIGHT),
         );
-        let diagrams = std::fs::read_to_string(or_built("overlay/diagram.js"))
-            .ok()
+        let diagrams = Some(or_built("overlay/diagram.js"))
+            .filter(|script| script.is_file())
             .map(|script| Diagrams::new(web.clone(), script, diagram_faces()));
         Core {
             web,
@@ -174,10 +174,22 @@ pub fn set_up(profile: &Path, cx: &mut App) {
     cx.set_global(Pages {
         web: core.web.clone(),
     });
+    // Pages and canvases are light or dark as Althar is.
+    core.web.set_dark(is_dark(cx));
+    cx.observe_global::<Theme>(|cx| {
+        if let Some(core) = CORE.get() {
+            core.web.set_dark(is_dark(cx));
+        }
+    })
+    .detach();
     crate::stills::set_up(profile, cx);
     if core.diagrams.is_some() {
         draw_diagrams(cx);
     }
+}
+
+fn is_dark(cx: &App) -> bool {
+    cx.global::<Theme>().appearance == Appearance::Dark
 }
 
 /// The faces a diagram's words are measured in, at the weights mermaid sets.
@@ -400,11 +412,8 @@ fn ensure_cef(core: &Core) -> Result<(), String> {
 
 /// Fetches CEF (blocking), saying how it stands as it comes.
 fn fetch_cef(core: &Core, told: &mut dyn FnMut(State)) -> Result<(), String> {
-    let installer =
-        installer(&core.data).ok_or("Althar has no browser engine for this computer")?;
-    let dir = installer
-        .install(told)
-        .map_err(|why| format!("Althar couldn't fetch its browser engine: {why:?}"))?;
+    let installer = installer(&core.data).ok_or_else(|| Why::Unsupported.words())?;
+    let dir = installer.install(told).map_err(|why| why.words())?;
     core.web.set_cef(dir);
     Ok(())
 }
@@ -524,6 +533,24 @@ pub fn quit() {
     if let Some(beside) = CORE.get().and_then(|core| core.beside.as_ref()) {
         beside.quit();
     }
+}
+
+/// How long the runtime may take to say which owners are over.
+const SETTLED_WITHIN: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// The runtime is ready: what pages kept for tasks settled while Althar wasn't running goes, off the window's thread.
+pub fn look_for_settled(services: Arc<Services>) {
+    let Some(beside) = CORE.get().and_then(|core| core.beside.clone()) else {
+        return;
+    };
+    let _ = std::thread::Builder::new()
+        .name("althar-pages-settled".into())
+        .spawn(move || {
+            let owners = beside.owners_kept();
+            if !owners.is_empty() && beside.knows_keep() {
+                beside.settle(&services.settled_among(owners, SETTLED_WITHIN));
+            }
+        });
 }
 
 /// Althar's window went: agents drive no page until one opens again.
@@ -736,6 +763,13 @@ fn open_on(
 ) -> Option<Entity<PagePane>> {
     let core = CORE.get()?;
     let pane = pane_beside(shown, owner, cx)?;
+    pane.update(cx, |pane, cx| pane.set_unopened(None, cx));
+    let again: Act = {
+        let (shown, url, owner) = (shown.clone(), url.clone(), owner.to_owned());
+        Rc::new(move |_, cx| {
+            open_on(&shown, url.clone(), &owner, cx);
+        })
+    };
     let (shown, owner) = (pane.downgrade(), owner.to_owned());
     cx.spawn(async move |cx: &mut AsyncApp| {
         // The engine's download, said as it comes: off the window's thread, its progress heard on it.
@@ -761,10 +795,13 @@ fn open_on(
                 let _ = fetching.update(cx, |pane, cx| pane.set_fetching(Some(fraction), cx));
             }
         });
-        let _ = opening.await;
+        let opened = opening.await;
         progress.await;
         let _ = shown.update(cx, |pane, cx| {
             pane.set_fetching(None, cx);
+            if let Err(why) = opened {
+                pane.set_unopened(Some((why.into(), again)), cx);
+            }
             pane.watch(cx);
         });
     })
@@ -918,9 +955,7 @@ impl PageHost for Opening {
             return;
         }
         // As the window it is pressed in may: one on a workspace elsewhere opens only what the web reaches.
-        if let Some(address) = thread_link_address(address) {
-            althar_window::views::host(cx).open_page(&address);
-        }
+        althar_window::views::host(cx).open_thread_link(address);
     }
 
     fn canvas(&self, at: CanvasAt, hears: HearsCanvas, cx: &mut App) -> Option<CanvasPlace> {
@@ -1327,6 +1362,19 @@ pub fn open_from(view: &Entity<WindowView>, preferences: Arc<Preferences>, cx: &
         beside.set_keep(Arc::new(move || keep_of(&kept)));
     }
     set_page_host(Rc::new(Opening { view, preferences }), cx);
+}
+
+/// What clears what every page beside a conversation kept, run off the window's thread: whether it all went. None where
+/// this Althar has no pages.
+pub fn clears_all() -> Option<impl FnOnce() -> bool + Send + 'static> {
+    let beside = CORE.get()?.beside.clone()?;
+    Some(move || match beside.clear_all() {
+        Ok(()) => true,
+        Err(why) => {
+            eprintln!("Not all that the pages kept was cleared: {why}");
+            false
+        }
+    })
 }
 
 /// The agents' pages, for the test hooks.
