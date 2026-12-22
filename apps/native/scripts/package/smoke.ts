@@ -161,14 +161,35 @@ const start = (program: string, profile: string, feed?: string) => {
 
 type Started = ReturnType<typeof start>
 
-/** Quits it as the system asks an app to: its window closed on Windows, a signal elsewhere. Whether it said it quit. */
+/** Asks the window of a process that hears Windows end the session to close, as a program that wants the app gone does. */
+const closeSession = (pid: number) => `
+$user = Add-Type -PassThru -Name User -Namespace Althar -MemberDefinition @'
+[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string name, IntPtr title);
+[DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
+[DllImport("user32.dll")] public static extern bool PostMessage(IntPtr window, uint message, IntPtr w, IntPtr l);
+'@
+$window = [IntPtr]::Zero
+while ($true) {
+  $window = $user::FindWindowEx([IntPtr]::Zero, $window, 'AltharSession', [IntPtr]::Zero)
+  if ($window -eq [IntPtr]::Zero) { Write-Error 'No window of Althar hears the session end'; exit 1 }
+  $process = 0
+  [void]$user::GetWindowThreadProcessId($window, [ref]$process)
+  if ($process -eq ${pid}) { break }
+}
+# WM_CLOSE
+if (-not $user::PostMessage($window, 0x10, [IntPtr]::Zero, [IntPtr]::Zero)) { exit 1 }
+exit 0
+`
+
+/** Quits it as the system asks an app to: the window that hears it on Windows, a signal elsewhere. Whether it said it quit. */
 const quit = async ({ child, main }: Started) => {
   // The AppImage's own process runs the app as its child: the signal is the app's, by the pid its log names.
   const pid = /message="Althar started".* pid=(\d+)/.exec(read(main))?.[1]
-  // Its main window, as the taskbar closes it: `taskkill` asks a window of its own choosing.
+  // Closing its window would leave it in the tray: Windows, an installer or a task manager asks this one, which nobody
+  // sees (crates/app/src/signals.rs).
   if (windows) {
-    const close = `if (-not (Get-Process -Id ${pid ?? child.pid}).CloseMainWindow()) { exit 1 }`
-    const asked = spawnSync('powershell', ['-NoProfile', '-Command', close], { stdio: 'inherit' })
+    const script = Buffer.from(closeSession(Number(pid ?? child.pid)), 'utf16le').toString('base64')
+    const asked = spawnSync('powershell', ['-NoProfile', '-EncodedCommand', script], { stdio: 'inherit' })
     if (asked.status !== 0) return false
   } else process.kill(Number(pid ?? child.pid), 'SIGTERM')
   return until(() => read(main).includes('message="Althar quit"') && (child.exitCode !== null || child.signalCode !== null), 60)

@@ -3,10 +3,12 @@
 
 use std::rc::Rc;
 
-use gpui_kit::{App, Global};
+use gpui_kit::{AnyView, App, Global, Task};
 
 use super::opener::{ConversationRuns, Goes, Links, PageRun, link_goes, run_goes};
+use crate::features::canvases::model::{BoardPart, Pin};
 use crate::shared::cards::run_of::RunOpen;
+use crate::shared::composer::picked::{Picked, Rect};
 
 /// The app's pages, as a conversation opens them.
 pub trait PageHost {
@@ -17,6 +19,78 @@ pub trait PageHost {
     fn beside(&self, owner: &str, address: &str, run: Option<&RunOpen>, cx: &mut App) -> bool;
     /// Opens a conversation's link in the person's browser: plain http to the web too, as a thread's link may.
     fn outside(&self, address: &str, cx: &mut App);
+    /// Draws a version of a canvas, a page or boards; none where this computer can draw no page.
+    fn canvas(&self, _: CanvasAt, _: HearsCanvas, _: &mut App) -> Option<CanvasPlace> {
+        None
+    }
+    /// A file of a version of a canvas, read from the artifact store where it is on this computer.
+    fn canvas_file(&self, _: &str, _: &str, _: &mut App) -> Task<Option<Vec<u8>>> {
+        Task::ready(None)
+    }
+}
+
+/// A version of a canvas to draw.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CanvasAt {
+    pub project_id: String,
+    pub canvas_id: String,
+    pub version: u32,
+    pub manifest: String,
+    /// A canvas of boards, laid out on Althar's ground, with what its chip there says.
+    pub boards: Option<Chip>,
+}
+
+/// What a canvas's chip says beside a conversation, where the canvas's own view draws it: its title, and whether it
+/// takes a comment on all of it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Chip {
+    pub title: String,
+    pub comment: bool,
+}
+
+/// What a canvas's view says.
+#[derive(Clone, Debug, PartialEq)]
+pub enum CanvasNews {
+    /// There to be looked at.
+    Drawn,
+    /// A part of a board pointed at, for a comment on it.
+    Pointed(Box<CanvasPointed>),
+    /// A comment's pin pressed.
+    Pin(u32),
+    /// A key the window acts on: `escape`, `older`, `newer`, or its chip's `open`, `close` and `comment`.
+    Key(String),
+}
+
+/// A part of a board the person pointed at.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CanvasPointed {
+    pub part: BoardPart,
+    pub picked: Picked,
+    /// Where it shows in the view, in points.
+    pub at: Rect,
+    /// A picture of it, a PNG.
+    pub crop: Option<Vec<u8>>,
+}
+
+pub type HearsCanvas = Rc<dyn Fn(CanvasNews, &mut App)>;
+
+/// A canvas as the app draws it: it goes as this is dropped.
+#[derive(Clone)]
+pub struct CanvasPlace {
+    pub view: AnyView,
+    pub hand: Rc<dyn CanvasHand>,
+}
+
+/// What the window does to a canvas drawn.
+pub trait CanvasHand {
+    /// Loads it again.
+    fn reload(&self, cx: &mut App);
+    /// On a canvas of boards: the pins on its parts.
+    fn pins(&self, pins: &[Pin], cx: &mut App);
+    /// Brings a part into view.
+    fn find(&self, part: &BoardPart, cx: &mut App);
+    /// Takes away the outline of what was pointed at.
+    fn clear(&self, cx: &mut App);
 }
 
 struct Host(Rc<dyn PageHost>);
@@ -28,7 +102,7 @@ pub fn set_page_host(host: Rc<dyn PageHost>, cx: &mut App) {
     cx.set_global(Host(host));
 }
 
-fn host(cx: &App) -> Option<Rc<dyn PageHost>> {
+pub(crate) fn host(cx: &App) -> Option<Rc<dyn PageHost>> {
     cx.try_global::<Host>().map(|host| host.0.clone())
 }
 

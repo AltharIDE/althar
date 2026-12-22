@@ -21,18 +21,21 @@
 //!   `PagePane`); comments on the page, the run a page shows (stopped, run again, ask the lead), a tab of its own, and
 //!   the setting for how long cookies are kept aren't there yet. A link or a run's address in a conversation opens
 //!   through the window's `features::browser`, which the app answers.
-//! - From the helper: the cursor's custom images, a drag out of the page into another app, accessibility through the helper, and Chromium's
-//!   sandbox on macOS and Windows. On Linux pages run in it wherever the system gives a program its own namespaces
-//!   (the helper's `sandbox` says where not). A page has no context menu, as Electron's had none. File pickers are here, asked over DevTools ([`web::Web::open`]): CEF 158 never calls the helper's own
-//!   dialog handler for a windowless page, since Chromium's `FileSelectHelper` ends a request whose page has no
+//! - From the helper: the cursor's custom images, a drag out of the page into another app, and Chromium's sandbox on
+//!   macOS and Windows. On Linux pages run in it wherever the system gives a program its own namespaces (the helper's
+//!   `sandbox` says where not). What a page holds for assistive technology is said to the window ([`accessible`]),
+//!   which draws it as nodes of its own over the page; a frame of another site isn't joined to its page's there, and no
+//!   screen reader has been tried. A page has no context menu, as Electron's had none. File pickers are here, asked
+//!   over DevTools ([`web::Web::open`]): CEF 158 never calls the helper's own dialog handler for a windowless page, since Chromium's `FileSelectHelper` ends a request whose page has no
 //!   window before the dialog CEF would ask it at is made (the handler stays, for a CEF that does). `<select>` lists,
 //!   input methods, JavaScript dialogs, the system's clipboard (on Linux, on the session's
 //!   own platform, headless where there is no display; on macOS and Windows as Chromium has it) and the guards on a
 //!   page's navigations and pop-ups are here.
 //! - Canvases: [`canvases::shown`] draws one in the helper, served from the artifact store, steered as
-//!   `canvasNavigation` steers it, and `althar-web-view`'s `CanvasPane` shows it in a panel (the kit's `SidePanel`,
-//!   standing in for its `CanvasPanel`). The app doesn't open one beside a conversation yet (it has no read of a
-//!   canvas's versions); versions' steps, comments, the boards' bar and the kinds drawn without a page aren't there.
+//!   `canvasNavigation` steers it, a canvas of boards laid out by [`canvases::ground`]; the window shows one beside a
+//!   conversation (`althar-window`'s `features::canvases`, `althar-web-view`'s `CanvasPage`), with its versions, its
+//!   comments and their pins. Not here yet: the comment box for a part of a board pointed at (the kit has none yet), a
+//!   comment on words selected in a document, a file in the viewer, and saving and downloading.
 //! - CEF's H.264, HEVC and AAC: its standard build plays none (the gate's note).
 //! - A dialog an agent answers goes through the window's protocol, not DevTools: CEF doesn't hand DevTools'
 //!   `Page.handleJavaScriptDialog` to the dialog the helper holds. CEF's Alloy runtime denies notifications and the
@@ -42,8 +45,7 @@
 //!
 //! Built, linted and run live on both by CI (`.github/workflows/native-web.yml`, on macOS 15 on Apple silicon and
 //! Windows Server 2025), with CEF fetched as the app fetches it: every live test passes on both, the agents' and the
-//! system clipboard's among them. Nobody has looked at a page on either, and the GPUI view (`althar-web-view`) isn't
-//! built there: what the live tests assert of the helper is what is known. The three other platforms a CEF is pinned
+//! system clipboard's among them. Nobody has looked at a page on either: what the live tests assert of the helper is what is known. The three other platforms a CEF is pinned
 //! for (Linux and Windows on ARM, macOS on Intel) passed the same job in one run, and aren't run on each push; on
 //! Windows on ARM the in-page driver didn't build, so the agents' tests were skipped there.
 //!
@@ -68,6 +70,7 @@
 //!   makes a key from the Mac's own key code and AppKit's characters, which the helper fills in, and leaves
 //!   Command+C and its kin to the app, which the helper carries out on the frame with the focus ([`mac_keys`]).
 
+pub mod accessible;
 pub mod addresses;
 pub mod agent;
 pub mod beside;

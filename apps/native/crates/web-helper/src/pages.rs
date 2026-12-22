@@ -229,6 +229,7 @@ fn page_in(message: &ToHelper) -> Option<PageId> {
         | ToHelper::Navigate { page, .. }
         | ToHelper::Move { page, .. }
         | ToHelper::Mouse { page, .. }
+        | ToHelper::Accessible { page, .. }
         | ToHelper::Drag { page, .. }
         | ToHelper::Wheel { page, .. }
         | ToHelper::Key { page, .. }
@@ -388,6 +389,9 @@ fn handle(message: ToHelper) {
                     );
                 }
             }
+        }),
+        ToHelper::Accessible { page, on } => host(page, |host| {
+            host.set_accessibility_state(if on { State::ENABLED } else { State::DISABLED });
         }),
         ToHelper::Drag {
             page,

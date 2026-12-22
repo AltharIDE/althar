@@ -14,6 +14,7 @@
 //! - `thread end`: or there at once;
 //! - `page open <url>`, `page link <url>`: opens a page beside the conversation on show, whatever the setting, or as a link
 //!   pressed in it goes; `page state`, `page eval <script>`, `page close`: what it shows, what a script says in it, gone;
+//! - `canvas open <id> [version]`: opens a canvas beside the conversation on show, answered once it is drawn;
 //! - `still [ms]`: answered once nothing moves (no place opening, no read under way), or fails after `ms`;
 //! - `workspaces`: the workspaces saved, how each window's stands, and the window on show;
 //! - `check <ssh target> [launcher] [profile]`: checks a host over SSH, as Add a workspace does, for the window on show: its check's id;
@@ -52,7 +53,10 @@ use althar_window::navigation::{At, Place};
 use althar_window::views::{Screen, ThreadScreen, WindowView};
 use gpui_kit::driver::Session;
 use gpui_kit::test::{ElementSnapshot, TestQueryExt, TestWindowExt};
-use gpui_kit::{AnyWindowHandle, App, AsyncApp, Bounds, Entity, PaintedText, Pixels, Window, px};
+use gpui_kit::{
+    AnyWindowHandle, App, AppContext as _, AsyncApp, Bounds, Entity, PaintedText, Pixels, Window,
+    px,
+};
 use serde_json::{Value, json};
 
 use crate::Shell;
@@ -387,7 +391,10 @@ async fn run(
         ["page", "link", url] => page_link(view, url, cx).await,
         ["page", "state"] => Ok(cx.update(page_state)),
         ["page", "eval", ..] => page_eval(line.splitn(3, ' ').nth(2).unwrap_or(""), cx).await,
+        ["page", "accessible"] => page_accessible(cx).await,
         ["page", "close"] => page_close(view, cx),
+        ["canvas", "open", id] => canvas_open(view, id, None, cx).await,
+        ["canvas", "open", id, version] => canvas_open(view, id, version.parse().ok(), cx).await,
         ["agent", owner, ..] => agent(owner, line.splitn(3, ' ').nth(2).unwrap_or(""), cx).await,
         _ => {
             return cx
@@ -790,6 +797,105 @@ async fn page_drawn(
             return Err("the page didn't draw".into());
         }
         cx.background_executor().timer(LOOK).await;
+    }
+}
+
+/// `canvas open <id> [version]`: opens one of the project's canvases beside the conversation on show, and is answered
+/// once what is on it is there to be looked at, or with why it isn't.
+async fn canvas_open(
+    view: &Entity<WindowView>,
+    id: &str,
+    version: Option<u32>,
+    cx: &mut AsyncApp,
+) -> Result<Value, String> {
+    use althar_window::features::canvases::{model::OpenCanvas, view::CanvasScreen};
+    let (thread, live) = cx
+        .update(|cx| {
+            let view = view.read(cx);
+            Some((view.shown_thread()?, view.live()?.clone()))
+        })
+        .ok_or("no conversation on show")?;
+    let open = OpenCanvas {
+        canvas_id: id.to_owned(),
+        version,
+        follow: false,
+    };
+    let canvas = cx.update(|cx| {
+        let closed = thread.downgrade();
+        let canvas = cx.new(|cx| {
+            let close = move |_: &mut Window, cx: &mut App| {
+                let _ = closed.update(cx, |thread, cx| thread.set_beside(None, cx));
+            };
+            CanvasScreen::new(live, open, None, close, cx)
+        });
+        thread.update(cx, |thread, cx| {
+            thread.set_beside(Some(canvas.clone().into()), cx);
+        });
+        canvas
+    });
+    let by = cx.background_executor().now() + Duration::from_secs(60);
+    loop {
+        let (drawn, failed, said) = cx.update(|cx| {
+            let canvas = canvas.read(cx);
+            let model = canvas.model();
+            let version = model.version();
+            let said = json!({ "canvas": {
+                "version": version.as_ref().map(|version| version.number.get()),
+                "title": version.map(|version| version.title),
+                "latest": model.latest(),
+                "newer": model.newer(),
+            } });
+            (canvas.is_drawn(), model.failed(), said)
+        });
+        if drawn {
+            return Ok(said);
+        }
+        if let Some(why) = failed {
+            return Err(why);
+        }
+        if cx.background_executor().now() >= by {
+            return Err("the canvas didn't draw".into());
+        }
+        cx.background_executor()
+            .timer(Duration::from_millis(50))
+            .await;
+    }
+}
+
+/// `page accessible`: what the page says it holds for assistive technology, each part with its role and name, from now
+/// on drawn over it as nodes of the window's (so `find` finds them).
+async fn page_accessible(cx: &mut AsyncApp) -> Result<Value, String> {
+    use althar_web::accessible::Part;
+    fn outline(part: &Part, deep: usize, into: &mut Vec<Value>) {
+        into.push(json!({
+            "deep": deep, "role": part.role, "name": part.name, "value": part.value, "focused": part.focused,
+            "x": part.place.x, "y": part.place.y, "width": part.place.width, "height": part.place.height,
+        }));
+        for child in &part.children {
+            outline(child, deep + 1, into);
+        }
+    }
+    let page = cx
+        .update(|cx| {
+            PAGE.with(|shown| shown.borrow().clone())?
+                .read(cx)
+                .page()
+                .cloned()
+        })
+        .ok_or("no page open")?;
+    let by = cx.background_executor().now() + Duration::from_secs(10);
+    loop {
+        if let Some(said) = cx.update(|cx| page.update(cx, |page, cx| page.accessible(cx))) {
+            let mut parts = Vec::new();
+            outline(&said, 0, &mut parts);
+            return Ok(json!({ "parts": parts }));
+        }
+        if cx.background_executor().now() >= by {
+            return Err("the page said nothing of itself".into());
+        }
+        cx.background_executor()
+            .timer(Duration::from_millis(50))
+            .await;
     }
 }
 

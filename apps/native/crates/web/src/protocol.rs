@@ -128,6 +128,12 @@ pub enum ToHelper {
         #[serde(default)]
         modifiers: u32,
     },
+    /// Whether the page says what it holds for assistive technology ([`FromHelper::Accessible`]): it costs, so only while
+    /// something listens.
+    Accessible {
+        page: PageId,
+        on: bool,
+    },
     /// Files dragged over the page from outside Althar, by their paths.
     Drag {
         page: PageId,
@@ -248,6 +254,13 @@ pub enum FromHelper {
     Title {
         page: PageId,
         title: String,
+    },
+    /// What the page holds for assistive technology, as Chromium says it (JSON, read by [`crate::accessible`]): changes
+    /// to its tree, or where its parts are now.
+    Accessible {
+        page: PageId,
+        places: bool,
+        said: String,
     },
     /// The cursor the page asks for, by CSS's name (`pointer`, `text`, `default`, …).
     Cursor {
