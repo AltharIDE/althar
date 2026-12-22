@@ -855,7 +855,11 @@ impl RenderOnce for ShipButton {
             .element(menu);
 
         let open = *guide.read(cx);
-        let mut shown = div().child(group);
+        // A consumer's `> *` (`.actions > * { flex: 1 1 0 }`) reaches it through this box, which it fills.
+        let mut shown = El::new()
+            .style("display", "flex")
+            .style("flex-direction", "column")
+            .element(group);
         if open {
             let off = guide.clone();
             let mut dialog = ShipGuide::new(
@@ -878,7 +882,7 @@ impl RenderOnce for ShipButton {
                     dialog = dialog.on_ship(move |window, cx| ship(window, cx));
                 }
             }
-            shown = shown.child(dialog);
+            shown = shown.element(dialog);
         }
         shown
     }

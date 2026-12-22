@@ -208,7 +208,8 @@ pub fn picture_of(image: &ReadImage) -> Picture {
 }
 
 /// What goes for an image: its bytes, or, for one the store keeps already, its digest.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(untagged)]
 pub enum SentImage {
     Data { data: String, name: String },
     Digest { digest: String, name: String },

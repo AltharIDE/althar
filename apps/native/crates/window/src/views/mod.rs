@@ -3,11 +3,12 @@
 //! the kit (`features::home::view`, `features::project::screen` with `features::board::screen` in it); the rest are on plain GPUI elements, the tokens'
 //! colours and the words' words, until the kit's components take their place (`thread`, `settings`).
 
+pub mod brands;
+pub mod chrome;
 pub mod frame;
 pub mod live;
 pub mod settings;
 pub mod style;
-pub mod thread;
 pub mod window;
 
 use std::collections::HashMap;
@@ -23,10 +24,11 @@ use crate::navigation::Place;
 pub use crate::features::board::screen::BoardScreen;
 pub use crate::features::home::view::HomeScreen;
 pub use crate::features::project::screen::ProjectScreen;
+pub use crate::features::task::screen::TaskScreen;
+pub use chrome::WindowChrome;
 pub use frame::Frame;
 pub use live::{Holds, Live, scope};
 pub use settings::SettingsScreen;
-pub use thread::ThreadScreen;
 pub use window::{Ask, Screen, WindowView};
 
 /// Puts in place what the window's views draw with: the kit's fonts and theme. Once, as the app starts.
@@ -148,4 +150,12 @@ pub fn opener(
         .on_mouse_down(MouseButton::Left, move |_, _, cx| {
             pressing.tell(Going::Pressed(pressed_on.clone()), cx)
         })
+}
+
+/// Whether what has the focus takes what is typed: a screen's keys leave it alone.
+pub fn typing(window: &gpui_kit::Window) -> bool {
+    window
+        .context_stack()
+        .iter()
+        .any(|context| context.contains("Input"))
 }

@@ -244,12 +244,55 @@ pub fn composite(
     }
 }
 
+/// Lays a picture over the page's own frame where it is dragged, at `at` in the frame's pixels: what it covers shows
+/// through it by its alpha, which its colour is multiplied by already. Sizes are width and height.
+pub fn blend(base: &mut [u8], size: (u32, u32), top: &[u8], top_size: (u32, u32), at: (i32, i32)) {
+    let (width, height) = (size.0 as i32, size.1 as i32);
+    for row in 0..top_size.1 as i32 {
+        for column in 0..top_size.0 as i32 {
+            let (x, y) = (at.0 + column, at.1 + row);
+            if x < 0 || y < 0 || x >= width || y >= height {
+                continue;
+            }
+            let from = (row * top_size.0 as i32 + column) as usize * 4;
+            let to = (y * width + x) as usize * 4;
+            let (Some(over), Some(under)) = (top.get(from..from + 4), base.get_mut(to..to + 4))
+            else {
+                continue;
+            };
+            let shows = 255 - u16::from(over[3]);
+            for (under, over) in under.iter_mut().zip(over) {
+                let through = (u16::from(*under) * shows + 127) / 255;
+                *under = (through + u16::from(*over)).min(255) as u8;
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn temp(name: &str) -> PathBuf {
         folder(&format!("test-{}", std::process::id())).join(name)
+    }
+
+    #[test]
+    fn a_dragged_picture_shows_what_it_covers_by_its_alpha_and_is_cut_at_the_edge() {
+        let mut base = [200u8, 100, 0, 255].repeat(4);
+        // One pixel clear, one half white, one whole blue; the last past the frame's edge.
+        let top = [[0, 0, 0, 0], [128, 128, 128, 128], [255, 0, 0, 255]].concat();
+        blend(&mut base, (2, 2), &top, (3, 1), (0, 1));
+        assert_eq!(
+            base[..8],
+            [200, 100, 0, 255, 200, 100, 0, 255],
+            "the row above"
+        );
+        assert_eq!(base[8..12], [200, 100, 0, 255], "clear");
+        assert_eq!(base[12..16], [228, 178, 128, 255], "half white");
+        blend(&mut base, (2, 2), &top, (3, 1), (-2, -1));
+        blend(&mut base, (2, 2), &top, (3, 1), (-2, 0));
+        assert_eq!(base[..4], [255, 0, 0, 255], "cut on the left");
     }
 
     #[test]

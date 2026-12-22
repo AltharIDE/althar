@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
-use althar_web::protocol::{Button, FromHelper, KeyKind, MouseKind, Purpose, ToHelper};
+use althar_web::protocol::{Button, DragKind, FromHelper, KeyKind, MouseKind, Purpose, ToHelper};
 use althar_web::web::{Opening, PageEvent, Web};
 use base64::Engine;
 use serde_json::json;
@@ -101,6 +101,143 @@ fn until_it_takes_a_press(web: &Web, page: althar_web::protocol::PageId, x: f32,
         }
     }
     panic!("the page took no press within {WAIT:?}");
+}
+
+/// Every process under `root`, by its command line.
+#[cfg(target_os = "linux")]
+fn under(root: u32) -> Vec<(u32, String)> {
+    let mut found: Vec<(u32, String)> = Vec::new();
+    let mut parents = vec![root];
+    while let Some(parent) = parents.pop() {
+        let children = std::fs::read_dir(format!("/proc/{parent}/task"))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|thread| std::fs::read_to_string(thread.path().join("children")).ok())
+            .flat_map(|said| {
+                said.split_whitespace()
+                    .filter_map(|pid| pid.parse::<u32>().ok())
+                    .collect::<Vec<_>>()
+            });
+        for child in children {
+            let command = std::fs::read(format!("/proc/{child}/cmdline")).unwrap_or_default();
+            found.push((child, String::from_utf8_lossy(&command).replace('\0', " ")));
+            parents.push(child);
+        }
+    }
+    found
+}
+
+/// What a page runs is in Chromium's sandbox, as Electron's was: its renderer under a filter of the system calls it may
+/// make, in namespaces of its own, where it finds no other process. `ALTHAR_WEB_SANDBOX=1` says this system allows it,
+/// so a run where it should be there fails without it.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_page_runs_in_chromiums_sandbox_where_the_system_allows_one() {
+    let Some(cef) = cef() else {
+        eprintln!("skipped: ALTHAR_CEF_DIR doesn't hold CEF");
+        return;
+    };
+    if std::env::var_os("ALTHAR_WEB_SANDBOX").is_none() {
+        eprintln!("skipped: ALTHAR_WEB_SANDBOX doesn't say this system allows one");
+        return;
+    }
+    let cache = tempfile::tempdir().unwrap();
+    let web = Web::new(
+        helper(),
+        cache.path().into(),
+        format!("live-sandbox-{}", std::process::id()),
+    );
+    web.set_cef(cef);
+    let (tell, events) = mpsc::channel();
+    let page = web
+        .open(
+            Opening {
+                url: "data:text/html,<p>Kept in".into(),
+                width: 200,
+                height: 100,
+                scale: 1.0,
+                purpose: Purpose::Beside,
+                profile: Some("task-sandbox".into()),
+                listening: vec![],
+                allowed: vec![],
+            },
+            move |event| {
+                let _ = tell.send(event);
+            },
+        )
+        .unwrap();
+    wait_for(&events, "frame", |event| {
+        matches!(event, PageEvent::Frame { .. })
+    });
+    // The other tests' helpers are this process's children too: this one's is known by its cache.
+    let helper = under(std::process::id())
+        .into_iter()
+        .find(|(pid, _)| {
+            std::fs::read(format!("/proc/{pid}/environ")).is_ok_and(|environ| {
+                String::from_utf8_lossy(&environ)
+                    .contains(&format!("ALTHAR_WEB_CACHE={}", cache.path().display()))
+            })
+        })
+        .expect("the helper")
+        .0;
+    // Chromium forks its renderers from a process it keeps ready in the sandbox (its zygote's child there), whose
+    // command line they keep: the helper starts another for what runs without one.
+    let renderers = || -> Vec<u32> {
+        under(helper)
+            .into_iter()
+            .filter(|(_, command)| {
+                command.contains("--type=zygote") && !command.contains("--no-zygote-sandbox")
+            })
+            .flat_map(|(zygote, _)| under(zygote))
+            .flat_map(|(inside, _)| under(inside))
+            .map(|(pid, _)| pid)
+            .collect::<std::collections::BTreeSet<u32>>()
+            .into_iter()
+            .collect()
+    };
+    let status = |pid: u32| std::fs::read_to_string(format!("/proc/{pid}/status"));
+    let field = |status: &str, name: &str| {
+        status
+            .lines()
+            .find_map(|line| line.strip_prefix(name))
+            .unwrap_or_default()
+            .trim()
+            .to_owned()
+    };
+    // One just forked, ahead of the next page, takes its filter a moment after.
+    let by = Instant::now() + WAIT;
+    let kept = loop {
+        let all: Vec<(u32, String)> = renderers()
+            .into_iter()
+            .filter_map(|pid| Some((pid, status(pid).ok()?)))
+            .collect();
+        if !all.is_empty()
+            && all
+                .iter()
+                .all(|(_, status)| field(status, "Seccomp:") == "2")
+        {
+            break all;
+        }
+        assert!(
+            Instant::now() < by,
+            "its renderers aren't sandboxed: {all:?} of {:?}",
+            under(helper)
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    let own = std::fs::read_link("/proc/self/ns/user").unwrap();
+    for (renderer, status) in kept {
+        // Its number among the processes it can see, after the one it has here.
+        assert!(
+            field(&status, "NSpid:").split_whitespace().count() > 1,
+            "it sees every process here: {status}"
+        );
+        if let Ok(theirs) = std::fs::read_link(format!("/proc/{renderer}/ns/user")) {
+            assert_ne!(theirs, own);
+        }
+    }
+    web.close(page);
 }
 
 #[test]
@@ -807,6 +944,185 @@ fn the_runtime_s_page_calls_are_carried_out_on_its_owner_s_page() {
         beside.page_of("task_0123456789abcdef0123456789abcdef"),
         None
     );
+    web.stop();
+}
+
+/// A page drags what it has with the pointer the window passes on, its picture under it, and takes files dropped on it;
+/// words are selected by the button held; and what the page doesn't take opens nothing in its place.
+#[test]
+fn a_page_drags_what_it_has_and_takes_files_dropped_on_it() {
+    let cache = tempfile::tempdir().unwrap();
+    let Some(web) = web_for("drag", cache.path()) else {
+        eprintln!("skipped: ALTHAR_CEF_DIR doesn't hold CEF");
+        return;
+    };
+    let page_html = "<html><body style='margin:0;background:#fff;font:16px monospace'>\
+        <div id=card draggable=true style='position:absolute;left:20px;top:20px;width:80px;height:40px;background:#00f'></div>\
+        <div id=tray style='position:absolute;left:200px;top:20px;width:80px;height:100px;background:#eee'></div>\
+        <p id=words style='position:absolute;left:20px;top:140px;margin:0'>one two three</p>\
+        <a id=away href='https://example.com/' style='position:absolute;left:20px;top:80px;width:80px;height:30px;background:#0a0'></a>\
+        <script>var log=[];\
+        card.ondragstart=e=>e.dataTransfer.setData('text/plain','the card');\
+        card.ondragend=e=>log.push('end '+e.dataTransfer.dropEffect);\
+        tray.ondragover=e=>{e.preventDefault();e.dataTransfer.dropEffect=e.dataTransfer.types.includes('Files')?'copy':'move'};\
+        tray.ondragleave=e=>log.push('left');\
+        tray.ondrop=async e=>{e.preventDefault();var f=e.dataTransfer.files[0];\
+        log.push('took '+(f?f.name+': '+await f.text():e.dataTransfer.getData('text/plain')))};\
+        </script></body></html>";
+    let (tell, events) = mpsc::channel();
+    let page = web
+        .open(
+            Opening {
+                url: serve(page_html),
+                width: 300,
+                height: 200,
+                scale: 1.0,
+                purpose: Purpose::Beside,
+                profile: Some("task-drag".into()),
+                listening: vec![],
+                allowed: vec![],
+            },
+            move |event| {
+                let _ = tell.send(event);
+            },
+        )
+        .unwrap();
+    let devtools = web.devtools(page).unwrap();
+    let evaluate = |script: &str| {
+        devtools
+            .call(
+                "Runtime.evaluate",
+                json!({ "expression": script, "returnByValue": true }),
+                WAIT,
+            )
+            .unwrap()["result"]["value"]
+            .clone()
+    };
+    let until = |what: &str, script: &str, expected: &str| {
+        let deadline = Instant::now() + WAIT;
+        loop {
+            let now = evaluate(script);
+            if now == expected {
+                return;
+            }
+            assert!(Instant::now() < deadline, "{what}: {now} isn't {expected}");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    };
+    until("loaded", "document.readyState", "complete");
+    until_it_takes_a_press(&web, page, 150.0, 180.0);
+    let mouse = |kind, x, y| {
+        web.send(ToHelper::Mouse {
+            page,
+            kind,
+            x,
+            y,
+            button: (kind != MouseKind::Move).then_some(Button::Left),
+            clicks: 1,
+            modifiers: 0,
+        });
+        // As a hand moves: a drag begins once the renderer has heard the button and how far it was pulled.
+        std::thread::sleep(Duration::from_millis(60));
+    };
+    let pull = |from: (f32, f32), to: (f32, f32)| {
+        mouse(MouseKind::Move, from.0, from.1);
+        mouse(MouseKind::Down, from.0, from.1);
+        for step in 1..=8 {
+            let part = step as f32 / 8.0;
+            mouse(
+                MouseKind::Move,
+                from.0 + (to.0 - from.0) * part,
+                from.1 + (to.1 - from.1) * part,
+            );
+        }
+    };
+
+    // The button held, words are selected as the pointer passes over them.
+    pull((21.0, 150.0), (143.0, 150.0));
+    mouse(MouseKind::Up, 143.0, 150.0);
+    until("selected", "getSelection().toString()", "one two three");
+    evaluate("getSelection().removeAllRanges()");
+
+    // The card, onto the tray: its picture is under the pointer on the way, over the tray's own grey.
+    pull((60.0, 40.0), (240.0, 60.0));
+    let blue = |pixels: &[u8]| {
+        let at = (60 * 300 + 240) * 4;
+        pixels[at] > pixels[at + 1].saturating_add(40)
+    };
+    wait_for(
+        &events,
+        "the card's picture over the tray",
+        |event| matches!(event, PageEvent::Frame { pixels, width: 300, .. } if blue(pixels)),
+    );
+    mouse(MouseKind::Up, 240.0, 60.0);
+    until("dropped", "log.join(', ')", "took the card, end move");
+    wait_for(
+        &events,
+        "its picture gone",
+        |event| matches!(event, PageEvent::Frame { pixels, width: 300, .. } if !blue(pixels)),
+    );
+
+    // Given up on the way with Escape: the page hears that nothing came of it.
+    evaluate("log=[]");
+    pull((60.0, 40.0), (240.0, 60.0));
+    for kind in [KeyKind::Down, KeyKind::Up] {
+        web.send(ToHelper::Key {
+            page,
+            kind,
+            key_code: 0x1b,
+            native: 0,
+            character: None,
+            modifiers: 0,
+        });
+    }
+    until("given up", "log.join(', ')", "left, end none");
+    mouse(MouseKind::Up, 240.0, 60.0);
+
+    // Files from the person's desktop: out again, then let go on the tray.
+    evaluate("log=[]");
+    let file = cache.path().join("notes.txt");
+    std::fs::write(&file, "buy milk").unwrap();
+    let files = |kind, x, y| {
+        web.send(ToHelper::Drag {
+            page,
+            kind,
+            x,
+            y,
+            files: vec![file.display().to_string()],
+            modifiers: 0,
+        });
+        std::thread::sleep(Duration::from_millis(60));
+    };
+    files(DragKind::Over, 240.0, 60.0);
+    files(DragKind::Leave, 0.0, 0.0);
+    until("left", "log.join(', ')", "left");
+    files(DragKind::Over, 230.0, 60.0);
+    files(DragKind::Over, 240.0, 60.0);
+    files(DragKind::Drop, 240.0, 60.0);
+    until(
+        "the file taken",
+        "log.join(', ')",
+        "left, took notes.txt: buy milk",
+    );
+
+    // Where the page takes nothing, neither a file nor its own link opens in its place, and nothing is said of it.
+    files(DragKind::Over, 150.0, 180.0);
+    files(DragKind::Drop, 150.0, 180.0);
+    pull((60.0, 95.0), (150.0, 180.0));
+    mouse(MouseKind::Up, 150.0, 180.0);
+    std::thread::sleep(Duration::from_millis(500));
+    until("still there", "String(log.length)", "2");
+    for event in events.try_iter() {
+        if let PageEvent::Said(said) = event {
+            assert!(
+                !matches!(
+                    said,
+                    FromHelper::Refused { .. } | FromHelper::Outside { .. }
+                ),
+                "{said:?}"
+            );
+        }
+    }
     web.stop();
 }
 

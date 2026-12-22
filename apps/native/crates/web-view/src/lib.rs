@@ -21,16 +21,18 @@ use std::sync::Arc;
 
 use althar_tokens::{Rgba as TokenRgba, Theme};
 use althar_web::install::{Installer, State};
-use althar_web::protocol::{Button, FromHelper, KeyKind, MouseKind, PageId, Purpose, ToHelper};
+use althar_web::protocol::{
+    Button, DragKind, FromHelper, KeyKind, MouseKind, PageId, Purpose, ToHelper,
+};
 use althar_web::web::{Opening, PageEvent, Web};
 use althar_words::words;
 use gpui_kit::{
-    App, Bounds, Context, Corners, CursorStyle, ElementInputHandler, EntityInputHandler,
-    FocusHandle, Focusable, Hsla, InteractiveElement, IntoElement, KeyDownEvent, KeyUpEvent,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, PathPromptOptions,
-    Pixels, Point, Render, RenderImage, Rgba, Role, ScrollDelta, ScrollEvent, SharedString,
-    StatefulInteractiveElement, Styled, Task, TestSupportExt, UTF16Selection, Window, canvas, div,
-    px,
+    App, Bounds, Context, Corners, CursorStyle, DragMoveEvent, ElementInputHandler,
+    EntityInputHandler, ExternalPaths, FocusHandle, Focusable, Hsla, InteractiveElement,
+    IntoElement, KeyDownEvent, KeyUpEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, ParentElement, PathPromptOptions, Pixels, Point, Render, RenderImage, Rgba, Role,
+    ScrollDelta, ScrollEvent, SharedString, StatefulInteractiveElement, Styled, Task,
+    TestSupportExt, UTF16Selection, Window, canvas, div, px,
 };
 
 /// How the page stands, as its bar shows it.
@@ -61,6 +63,10 @@ pub struct PageView {
     caret: Option<Bounds<Pixels>>,
     /// The pointer the page asks for over itself.
     cursor: CursorStyle,
+    /// Files are dragged over the page.
+    files_over: bool,
+    /// The left button went down on the page and hasn't come up.
+    pressed: bool,
     /// The dialog the page shows, until it is answered: its kind, words and a prompt's own answer.
     dialog: Option<(String, String, String)>,
     standing: Standing,
@@ -125,6 +131,8 @@ impl PageView {
             marked: None,
             caret: None,
             cursor: CursorStyle::Arrow,
+            files_over: false,
+            pressed: false,
             dialog: None,
             standing,
             frame: None,
@@ -166,6 +174,8 @@ impl PageView {
             marked: None,
             caret: None,
             cursor: CursorStyle::Arrow,
+            files_over: false,
+            pressed: false,
             dialog: None,
             standing: Standing::Open,
             frame: None,
@@ -368,6 +378,26 @@ impl PageView {
                             "pointer" => CursorStyle::PointingHand,
                             "text" => CursorStyle::IBeam,
                             "crosshair" => CursorStyle::Crosshair,
+                            "vertical-text" => CursorStyle::IBeamCursorForVerticalLayout,
+                            "move" | "grab" => CursorStyle::OpenHand,
+                            "grabbing" => CursorStyle::ClosedHand,
+                            "e-resize" => CursorStyle::ResizeRight,
+                            "w-resize" => CursorStyle::ResizeLeft,
+                            "ew-resize" => CursorStyle::ResizeLeftRight,
+                            "n-resize" => CursorStyle::ResizeUp,
+                            "s-resize" => CursorStyle::ResizeDown,
+                            "ns-resize" => CursorStyle::ResizeUpDown,
+                            "nw-resize" | "se-resize" | "nwse-resize" => {
+                                CursorStyle::ResizeUpLeftDownRight
+                            }
+                            "ne-resize" | "sw-resize" | "nesw-resize" => {
+                                CursorStyle::ResizeUpRightDownLeft
+                            }
+                            "col-resize" => CursorStyle::ResizeColumn,
+                            "row-resize" => CursorStyle::ResizeRow,
+                            "no-drop" | "not-allowed" => CursorStyle::OperationNotAllowed,
+                            "alias" => CursorStyle::DragLink,
+                            "copy" => CursorStyle::DragCopy,
                             _ => CursorStyle::Arrow,
                         };
                     }
@@ -478,6 +508,30 @@ impl PageView {
             y,
             button,
             clicks: clicks as u32,
+            modifiers,
+        });
+    }
+
+    /// Files dragged over the page from outside Althar, as the window hears them.
+    fn dragged(
+        &mut self,
+        kind: DragKind,
+        at: Point<Pixels>,
+        files: &[std::path::PathBuf],
+        modifiers: u32,
+    ) {
+        self.files_over = kind == DragKind::Over;
+        let Some(page) = self.page else { return };
+        let (x, y) = self.inside(at);
+        self.web.send(ToHelper::Drag {
+            page,
+            kind,
+            x,
+            y,
+            files: files
+                .iter()
+                .map(|path| path.to_string_lossy().into_owned())
+                .collect(),
             modifiers,
         });
     }
@@ -636,6 +690,10 @@ impl Drop for PageView {
 impl Render for PageView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::light();
+        // The files went out of the window, which the window says only by drawing again without them.
+        if self.files_over && !cx.has_active_drag() {
+            self.dragged(DragKind::Leave, window.mouse_position(), &[], 0);
+        }
         // The frames drawn before the newest leave the atlas now that it is drawn in their place.
         for old in self.stale.drain(..) {
             cx.drop_image(old, Some(window));
@@ -736,6 +794,7 @@ impl Render for PageView {
                                     focused: true,
                                 });
                             }
+                            this.pressed = true;
                             this.mouse(
                                 MouseKind::Down,
                                 event.position,
@@ -760,6 +819,7 @@ impl Render for PageView {
                     .on_mouse_up(
                         MouseButton::Left,
                         cx.listener(|this, event: &MouseUpEvent, _, _| {
+                            this.pressed = false;
                             this.mouse(
                                 MouseKind::Up,
                                 event.position,
@@ -769,6 +829,44 @@ impl Render for PageView {
                             );
                         }),
                     )
+                    // Let go off the page, where a selection or a drag was pulled past its edge: the page hears it, or it
+                    // would hold on.
+                    .on_mouse_up_out(
+                        MouseButton::Left,
+                        cx.listener(|this, event: &MouseUpEvent, _, _| {
+                            if std::mem::take(&mut this.pressed) {
+                                this.mouse(
+                                    MouseKind::Up,
+                                    event.position,
+                                    Some(event.button),
+                                    event.click_count,
+                                    keys::flags(&event.modifiers),
+                                );
+                            }
+                        }),
+                    )
+                    // Off the page, nothing of it is under the pointer.
+                    .on_hover(cx.listener(|this, over: &bool, window, _| {
+                        if !over && !this.pressed {
+                            this.mouse(MouseKind::Leave, window.mouse_position(), None, 0, 0);
+                        }
+                    }))
+                    .on_drag_move(cx.listener(
+                        |this, event: &DragMoveEvent<ExternalPaths>, _, cx| {
+                            let at = event.event.position;
+                            let held = keys::flags(&event.event.modifiers);
+                            if event.bounds.contains(&at) {
+                                let files = event.drag(cx).paths().to_vec();
+                                this.dragged(DragKind::Over, at, &files, held);
+                            } else if this.files_over {
+                                this.dragged(DragKind::Leave, at, &[], held);
+                            }
+                        },
+                    ))
+                    .on_drop(cx.listener(|this, files: &ExternalPaths, window, _| {
+                        let at = window.mouse_position();
+                        this.dragged(DragKind::Drop, at, files.paths(), 0);
+                    }))
                     .on_mouse_up(
                         MouseButton::Right,
                         cx.listener(|this, event: &MouseUpEvent, _, _| {

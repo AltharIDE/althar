@@ -4,14 +4,15 @@ import { join } from 'node:path'
 
 import { configureWorkers, withWorkerStore, workerCertificate } from '@althar/runtime/workerWorkspace'
 import { apiClient, openLocalConnection, readLocalEndpoint } from '@althar/transport-node'
-import { expect, type Page, test } from '@playwright/test'
+import { test } from '@playwright/test'
 import { Effect } from 'effect'
 
 import { WORKER_PROTOCOL_VERSION } from '../../../packages/worker-protocol/src/handshake/handshake'
 import { testAgentWorker } from '../../../packages/worker-protocol/integration/workerAgentClient'
 import { workerCertificates } from '../../../packages/worker-protocol/integration/workerCertificates'
 import { repository } from '../tests/repository'
-import { launch, openFirstProject, sizeWindow, still } from './support'
+import { expect, launch, type Win } from './driver/driver'
+import { openFirstProject } from './driver/flows'
 
 /*
  * Settings › Computers in the built app, on a workspace that takes no workers yet: the workspace with its live readings and
@@ -24,9 +25,9 @@ const THIS = process.platform === 'darwin' ? 'This Mac' : process.platform === '
 
 const RELEASE = 'https://releases.althar.invalid/host-v0.2.0'
 
-const shoot = async (page: Page, name: string) => {
-  await still(page)
-  await page.screenshot({ path: `test-results/computers/${name}.png`, scale: 'css', animations: 'disabled' })
+const shoot = async (page: Win, name: string) => {
+  await page.still()
+  await page.screenshot({ path: `test-results/computers/${name}.png`, animations: 'disabled' })
 }
 
 test('lists the workspace with its readings, opens it to its Agents at once, and says what adding a worker takes', async () => {
@@ -34,11 +35,12 @@ test('lists the workspace with its readings, opens it to its Agents at once, and
   const projects = join(home, 'Projects')
   mkdirSync(projects)
   // A release of its own, so the dialog asks nothing of GitHub: the code's line takes its files from beside its manifest.
-  const { electronApp, page } = await launch(home, { ALTHAR_HOST_RELEASE_MANIFEST: `${RELEASE}/althar-host-linux-x64.json` })
+  const app = await launch(home, { ALTHAR_HOST_RELEASE_MANIFEST: `${RELEASE}/althar-host-linux-x64.json` })
+  const page = app.window
   const main = page.getByRole('main')
   try {
-    await sizeWindow(electronApp, page, 1180, 760)
-    await openFirstProject(electronApp, page, repository(projects))
+    await page.setSize(1180, 760)
+    await openFirstProject(app, repository(projects))
     await page.keyboard.press('ControlOrMeta+Shift+Comma')
     await page.getByRole('navigation', { name: 'Settings' }).getByRole('button', { name: 'Computers' }).click()
     await expect(main.getByRole('heading', { name: 'Computers', level: 1 })).toBeVisible()
@@ -53,10 +55,10 @@ test('lists the workspace with its readings, opens it to its Agents at once, and
     await expect(add).toContainText('A Linux computer this workspace runs tasks on')
 
     for (const scheme of ['light', 'dark'] as const) {
-      await page.emulateMedia({ colorScheme: scheme })
+      await page.emulate({ colorScheme: scheme })
       await shoot(page, `section-${scheme}`)
     }
-    await page.emulateMedia({ colorScheme: 'light' })
+    await page.emulate({ colorScheme: 'light' })
 
     // Opened out: its readings beside what it has, and its Agents at once.
     await workspaceModule.click()
@@ -70,20 +72,20 @@ test('lists the workspace with its readings, opens it to its Agents at once, and
     const dialog = page.getByRole('dialog', { name: `Add a worker to ${THIS}` })
     await expect(dialog.getByLabel('SSH address')).toBeFocused()
     await expect(dialog.getByRole('button', { name: 'Add worker' })).toBeDisabled()
-    await still(page)
-    await dialog.screenshot({ path: 'test-results/computers/add.png', scale: 'css', animations: 'disabled' })
+    await page.still()
+    await dialog.screenshot({ path: 'test-results/computers/add.png', animations: 'disabled' })
     await dialog.getByRole('radio', { name: 'With a code' }).click()
     await expect(
       dialog.getByText(`curl -fsSL ${RELEASE}/althar-worker.sh | ALTHAR_RELEASE_BASE=${RELEASE} sh -s -- join 'althar-worker1.`, {
         exact: false,
       }),
     ).toBeVisible()
-    await still(page)
-    await dialog.screenshot({ path: 'test-results/computers/add-with-a-code.png', scale: 'css', animations: 'disabled' })
+    await page.still()
+    await dialog.screenshot({ path: 'test-results/computers/add-with-a-code.png', animations: 'disabled' })
     await dialog.getByRole('button', { name: 'Close' }).click()
     await expect(dialog).toHaveCount(0)
   } finally {
-    await electronApp.close()
+    await app.close()
   }
 })
 
@@ -110,12 +112,13 @@ test('shows an enrolled worker in the popover and Computers as it connects and d
     }),
   )
   // Its private API socket is on from the start, as `althar workers enroll` reaches it.
-  const { electronApp, page } = await launch(home)
+  const app = await launch(home)
+  const page = app.window
   const main = page.getByRole('main')
   const workers: Array<{ close: () => void }> = []
   try {
-    await sizeWindow(electronApp, page, 1180, 760)
-    await openFirstProject(electronApp, page, repository(projects))
+    await page.setSize(1180, 760)
+    await openFirstProject(app, repository(projects))
 
     // Enroll its certificate for the project, as `althar workers enroll` does, on the running workspace.
     const { workspaceId, projectId } = await Effect.runPromise(
@@ -250,6 +253,6 @@ test('shows an enrolled worker in the popover and Computers as it connects and d
     expect(refused).not.toBe('hello')
   } finally {
     for (const worker of workers) worker.close()
-    await electronApp.close()
+    await app.close()
   }
 })

@@ -8,9 +8,14 @@
 //! opens shows beside its conversation whenever that conversation is on show.
 
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::{Arc, Mutex, OnceLock};
 
+use althar_shell::preferences::{LinksOpen, Preferences};
+use althar_shell::resources::or_built;
 use althar_shell::runtime::{Answer, Runtime, ToRuntime};
+use althar_shell::services::packaged;
+use althar_shell::windows::external::thread_link_address;
 use althar_web::beside::Beside;
 use althar_web::cookies::owner_of_str;
 use althar_web::install::{CDN, Installer, State, this_pin, url_of};
@@ -19,8 +24,11 @@ use althar_web::protocol::PageId;
 use althar_web::shots;
 use althar_web::web::Web;
 use althar_web_view::PagePane;
-use althar_window::views::{ThreadScreen, WindowView};
-use gpui_kit::{App, AppContext, AsyncApp, Entity, Global};
+use althar_window::features::browser::host::{PageHost, set_page_host};
+use althar_window::features::browser::opener::Links;
+use althar_window::shared::cards::run_of::RunOpen;
+use althar_window::views::{TaskScreen, WindowView};
+use gpui_kit::{App, AppContext, AsyncApp, Entity, Global, WeakEntity};
 
 use crate::control::PagesAsk;
 
@@ -51,26 +59,12 @@ static CORE: OnceLock<Core> = OnceLock::new();
 /// An owner's page opened (`Some`) or gone (`None`), for the window.
 type Shown = (String, Option<PageId>);
 
-/// Where the in-page driver is: `ALTHAR_OVERLAY`, else beside the app's binary as a packaged app keeps its resources,
-/// else, in development, the desktop's build (as the runtime's bundle is found, althar_shell::runtime::launch).
+/// The in-page driver: the one a packaged app carries, else `ALTHAR_OVERLAY`'s, else the desktop's build.
 fn overlay() -> Option<String> {
-    let mut places: Vec<PathBuf> = Vec::new();
-    if let Some(given) = std::env::var_os("ALTHAR_OVERLAY") {
-        places.push(given.into());
-    }
-    if let Some(folder) = std::env::current_exe()
-        .ok()
-        .and_then(|exe| exe.parent().map(Path::to_path_buf))
-    {
-        places.push(folder.join("resources/overlay/overlay.js"));
-        places.push(folder.join("../Resources/overlay/overlay.js"));
-    }
-    places.push(
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../desktop/dist/overlay/overlay.js"),
-    );
-    places
-        .iter()
-        .find_map(|place| std::fs::read_to_string(place).ok())
+    let given = std::env::var_os("ALTHAR_OVERLAY")
+        .filter(|_| !packaged())
+        .map(PathBuf::from);
+    std::fs::read_to_string(given.unwrap_or_else(|| or_built("overlay/overlay.js"))).ok()
 }
 
 /// Sets up web content for the profile; nothing starts until a page opens.
@@ -278,7 +272,7 @@ pub fn show_beside(view: Entity<WindowView>, cx: &mut App) {
 }
 
 /// The pane beside a conversation, where it is a page's.
-fn pane_of(thread: &Entity<ThreadScreen>, cx: &App) -> Option<Entity<PagePane>> {
+pub fn pane_of(thread: &Entity<TaskScreen>, cx: &App) -> Option<Entity<PagePane>> {
     thread
         .read(cx)
         .beside()
@@ -286,11 +280,7 @@ fn pane_of(thread: &Entity<ThreadScreen>, cx: &App) -> Option<Entity<PagePane>> 
 }
 
 /// The pane for `owner`'s page beside `thread`: the one there already, else a new one put there.
-fn pane_beside(
-    thread: &Entity<ThreadScreen>,
-    owner: &str,
-    cx: &mut App,
-) -> Option<Entity<PagePane>> {
+fn pane_beside(thread: &Entity<TaskScreen>, owner: &str, cx: &mut App) -> Option<Entity<PagePane>> {
     if let Some(pane) = pane_of(thread, cx).filter(|pane| pane.read(cx).owner() == owner) {
         return Some(pane);
     }
@@ -337,15 +327,8 @@ fn attach(view: &Entity<WindowView>, owner: &str, page: Option<PageId>, cx: &mut
 /// Opens an address beside the conversation on show at the person's word, on its owner's page (a task's or a
 /// project's id), as a link in the conversation or an address typed opens one: the pane shows at once, the browser
 /// engine is fetched first where it isn't there yet, and the page goes there. `None` where the owner gets no page.
-#[cfg_attr(
-    not(feature = "test-hooks"),
-    expect(
-        dead_code,
-        reason = "a link in the conversation opens it once the window hears links (wave 4); the driver opens it now"
-    )
-)]
 pub fn open_beside(
-    thread: &Entity<ThreadScreen>,
+    thread: &Entity<TaskScreen>,
     url: String,
     owner: &str,
     cx: &mut App,
@@ -386,6 +369,49 @@ pub fn open_beside(
     })
     .detach();
     Some(pane)
+}
+
+/// What opens a page from a conversation, as the window's screens ask it (`features::browser`).
+struct Opening {
+    view: WeakEntity<WindowView>,
+    preferences: Arc<Preferences>,
+}
+
+impl PageHost for Opening {
+    fn links(&self) -> Links {
+        match self.preferences.now().browser_links {
+            LinksOpen::Local => Links::Local,
+            LinksOpen::Beside => Links::Beside,
+            LinksOpen::Outside => Links::Outside,
+        }
+    }
+
+    fn beside(&self, owner: &str, address: &str, _: Option<&RunOpen>, cx: &mut App) -> bool {
+        // This build has no in-page driver, or no engine is made for this computer: the person's browser has it.
+        let draws = CORE.get().is_some_and(|core| {
+            core.beside.is_some() && (core.web.has_cef() || this_pin().is_some())
+        });
+        if !draws {
+            return false;
+        }
+        let Some(thread) = (self.view.upgrade()).and_then(|view| view.read(cx).shown_thread())
+        else {
+            return false;
+        };
+        open_beside(&thread, address.to_owned(), owner, cx).is_some()
+    }
+
+    fn outside(&self, address: &str, cx: &mut App) {
+        if let Some(address) = thread_link_address(address) {
+            cx.open_url(&address);
+        }
+    }
+}
+
+/// Gives the window's conversations the app's pages: what a link or a run's address pressed in one opens.
+pub fn open_from(view: &Entity<WindowView>, preferences: Arc<Preferences>, cx: &mut App) {
+    let view = view.downgrade();
+    set_page_host(Rc::new(Opening { view, preferences }), cx);
 }
 
 /// The agents' pages, for the test hooks.

@@ -12,6 +12,7 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
+use crate::chrome::with_edges;
 use althar_window::views::Frame;
 use gpui_kit::{
     Context, Entity, IntoElement, ParentElement, Render, Styled, Window, div, point, scaled,
@@ -69,11 +70,17 @@ pub fn zoomed(now: f32, change: Zoom) -> f32 {
 pub struct Zoomed {
     pub frame: Entity<Frame>,
     zoom: Rc<Cell<f32>>,
+    /// The system draws the window's frame, and resizes it by that.
+    framed: bool,
 }
 
 impl Zoomed {
-    pub fn new(frame: Entity<Frame>, zoom: Rc<Cell<f32>>) -> Zoomed {
-        Zoomed { frame, zoom }
+    pub fn new(frame: Entity<Frame>, zoom: Rc<Cell<f32>>, framed: bool) -> Zoomed {
+        Zoomed {
+            frame,
+            zoom,
+            framed,
+        }
     }
 }
 
@@ -81,14 +88,22 @@ impl Render for Zoomed {
     fn render(&mut self, window: &mut Window, _cx: &mut Context<Zoomed>) -> impl IntoElement {
         let zoom = self.zoom.get();
         if (zoom - 1.0).abs() < f32::EPSILON {
-            return div().size_full().child(self.frame.clone());
+            return with_edges(
+                div().size_full().child(self.frame.clone()),
+                self.framed,
+                window,
+            );
         }
         let size = window.viewport_size();
-        div().size_full().child(
-            div()
-                .w(size.width / zoom)
-                .h(size.height / zoom)
-                .child(scaled(self.frame.clone(), zoom).origin(point(0.0, 0.0))),
+        with_edges(
+            div().size_full().child(
+                div()
+                    .w(size.width / zoom)
+                    .h(size.height / zoom)
+                    .child(scaled(self.frame.clone(), zoom).origin(point(0.0, 0.0))),
+            ),
+            self.framed,
+            window,
         )
     }
 }
