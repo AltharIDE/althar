@@ -351,6 +351,9 @@ impl ProjectScreen {
             automations.set_read(read);
             automations.set_shown(shows, cx);
         });
+        let sees = self.preferences.now().show_load;
+        self.board
+            .update(cx, |board, cx| board.set_sees_places(sees, cx));
         self.claim(cx);
     }
 
