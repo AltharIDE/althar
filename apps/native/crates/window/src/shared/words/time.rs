@@ -2,12 +2,13 @@
 //! components take them already written. A time that isn't one, such as an empty one, says nothing: never "Invalid
 //! Date" or "NaN".
 //!
-//! Dates are said as English (`en-GB`, the words' own tag) says them: "12 Oct", a 24-hour clock, "Fri". Each that says a
+//! Dates are said as the system's locale says them (`althar_words::dates`): "12 Oct" and 20:07, or "Oct 12" and 8:07 PM. Each that says a
 //! day or a clock has a form that takes the time zone (`ago_in`, `clock_in`), and a plain one in the system's.
 //!
 //! Not ported: `useNow` and its shared per-pace timers (`SECOND`, `MINUTE` are the paces): a view's scope owns the
 //! timer that reads the clock again.
 
+use althar_words::dates::{self, Day};
 use althar_words::words;
 use jiff::{Timestamp, tz::TimeZone};
 
@@ -23,9 +24,7 @@ fn read(iso: &str) -> Option<Timestamp> {
 
 /// A day and its month (12 Oct).
 pub fn day_and_month(at: Timestamp, zone: &TimeZone) -> String {
-    at.to_zoned_datetime(zone.clone())
-        .strftime("%-d %b")
-        .to_string()
+    dates::day(at.to_zoned_datetime(zone.clone()).date(), Day::Month)
 }
 
 /// How long ago, in the system's time zone.
@@ -67,7 +66,7 @@ pub fn clock_in(iso: &str, now: Timestamp, zone: &TimeZone) -> String {
         return String::new();
     };
     let here = at.to_zoned_datetime(zone.clone());
-    let time = here.strftime("%H:%M").to_string();
+    let time = dates::time(here.time());
     if here.date() == now.to_zoned_datetime(zone.clone()).date() {
         return time;
     }
@@ -75,7 +74,7 @@ pub fn clock_in(iso: &str, now: Timestamp, zone: &TimeZone) -> String {
     let ahead = at.as_millisecond() - now.as_millisecond();
     let soon = (0..6 * 24 * 60 * 60 * 1000).contains(&ahead);
     let day = if soon {
-        here.strftime("%a").to_string()
+        dates::day(here.date(), Day::Weekday)
     } else {
         day_and_month(at, zone)
     };

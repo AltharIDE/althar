@@ -37,7 +37,7 @@ jobs:
   verify:
     name: Native, generated and checked
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
       - uses: oven-sh/setup-bun@v2
@@ -68,6 +68,13 @@ jobs:
         working-directory: apps/native
       # The shell's end-to-end test starts the runtime from a desktop build, which this job doesn't make: it is ignored here.
       - run: cargo test --locked -p althar-tokens -p althar-words -p althar-contract -p althar-store -p althar-shell
+        working-directory: apps/native
+      # The app as a release has it, without the tests' hooks, which bring GPUI's own test support with them: what only
+      # they reach is dead here, and what only they have is missing, long before a package is built.
+      - run: >-
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends libxkbcommon-dev libxkbcommon-x11-dev
+          libwayland-dev libx11-xcb-dev libxcb1-dev libfontconfig-dev libfreetype-dev libzstd-dev
+      - run: cargo clippy --locked -p althar-native -- -D warnings
         working-directory: apps/native
 
   # The crates on GPUI, built and tested on each platform the app ships on, so a wave is checked on macOS and Windows

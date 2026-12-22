@@ -14,13 +14,14 @@ use althar_kit::{
 };
 use gpui_kit::{
     AnyElement, App, ElementId, InteractiveElement as _, IntoElement, ParentElement as _,
-    RenderOnce, ScrollHandle, StatefulInteractiveElement as _, Window, div,
+    RenderOnce, ScrollHandle, StatefulInteractiveElement as _, Styled as _, Window, div,
     prelude::FluentBuilder as _, px,
 };
 
 use crate::{
     furniture::JumpToLatest,
     part::{Held, IntoEl},
+    selecting::Selecting,
     thread::ThreadMeasure,
     thread_navigator::ThreadNavigator,
     virtual_blocks::{Blocks, VirtualBlocks},
@@ -44,6 +45,7 @@ pub struct TaskFace {
     under: bool,
     navigator: Option<ThreadNavigator>,
     blocks: Option<(Blocks, VirtualBlocks)>,
+    selecting: Option<Selecting>,
 }
 
 /// Room over a thread drawn in part, as `.scroll` pads one drawn whole.
@@ -70,6 +72,7 @@ impl TaskFace {
             under: false,
             navigator: None,
             blocks: None,
+            selecting: None,
         }
     }
 
@@ -77,6 +80,12 @@ impl TaskFace {
     /// that takes the person back to the latest follows it.
     pub fn blocks(mut self, blocks: &Blocks, drawn: VirtualBlocks) -> TaskFace {
         self.blocks = Some((blocks.clone(), drawn));
+        self
+    }
+
+    /// The thread's words can be selected, and what can be done with those an agent said stands over them.
+    pub fn selecting(mut self, selecting: Selecting) -> TaskFace {
+        self.selecting = Some(selecting);
         self
     }
 
@@ -192,8 +201,18 @@ impl IntoEl for TaskFace {
         let mut main = el(&STYLES, "main")
             .attr("data-floats-host", "")
             .style("--composer-floats", format!("{over}px"))
-            .id((id.clone(), "main"))
-            .child(area);
+            .id((id.clone(), "main"));
+        main = match self.selecting {
+            None => main.child(area),
+            // What shows of the thread, in the room it has over the composer.
+            Some(selecting) => main.element(
+                div()
+                    .flex_1()
+                    .min_h(px(0.))
+                    .w_full()
+                    .child(selecting.over((id.clone(), "words"), area)),
+            ),
+        };
         if let Some(composer) = self.composer {
             main = main.child(
                 el(&STYLES, "composer")

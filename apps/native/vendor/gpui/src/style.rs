@@ -434,6 +434,9 @@ pub struct Style {
     /// Box shadow of the element
     pub box_shadow: Vec<BoxShadow>,
 
+    /// What is behind this element shown through it blurred, as CSS's `backdrop-filter`
+    pub backdrop: Option<BackdropFilter>,
+
     /// The text style of this element
     #[refineable]
     pub text: TextStyleRefinement,
@@ -843,6 +846,15 @@ impl Hash for HighlightStyle {
     }
 }
 
+/// What is behind an element, as it shows through it: CSS's `backdrop-filter: blur() saturate()`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct BackdropFilter {
+    /// The standard deviation of the blur.
+    pub blur: Pixels,
+    /// How saturated it is: 1 as it was.
+    pub saturation: f32,
+}
+
 impl Style {
     /// Returns true if the style is visible and the background is opaque.
     pub fn has_opaque_background(&self) -> bool {
@@ -979,6 +991,10 @@ impl Style {
             .is_some_and(|background| background.is_opaque());
         window.paint_drop_shadows_under(bounds, corner_radii, &self.box_shadow, opaque);
 
+        if let Some(backdrop) = self.backdrop {
+            window.paint_backdrop(bounds, corner_radii, backdrop);
+        }
+
         let background_color = self.background.as_ref().and_then(Fill::color);
         if background_color.is_some_and(|color| !color.is_transparent()) {
             let mut border_color = match background_color {
@@ -1076,6 +1092,7 @@ impl Default for Style {
             border_style: BorderStyle::default(),
             corner_radii: Corners::default(),
             corner_shares: Corners::default(),
+            backdrop: None,
             box_shadow: Default::default(),
             text: TextStyleRefinement::default(),
             mouse_cursor: None,

@@ -89,6 +89,10 @@ test('walks a first run from the tour to the project, which asks for its code ho
     await expect(found.getByRole('checkbox', { name: /kestrel/ })).toBeChecked()
     await expect(page.getByRole('textbox', { name: 'Project name' })).toHaveValue('kestrel')
     await shoot(page, '3-project-found')
+    // The folder's way fills the room the ways are given: the field and what it finds stand apart, not packed at its top.
+    const field = await page.getByRole('searchbox').boundingBox()
+    const tick = await found.getByRole('checkbox').boundingBox()
+    playwrightExpect((tick?.y ?? 0) - ((field?.y ?? 0) + (field?.height ?? 0))).toBeGreaterThan(48)
     await page.getByRole('button', { name: /Make the project/ }).click()
 
     // Made, the welcome stays: where its code is, then a tracker, each can wait.

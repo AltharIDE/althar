@@ -113,6 +113,11 @@ impl CanvasPage {
         }
     }
 
+    /// The canvas's page, by its id in the helper, where it opened.
+    pub fn id(&self) -> Option<PageId> {
+        self.page.as_ref().map(|(_, page)| *page)
+    }
+
     /// The canvas's page as drawn, where it opened.
     pub fn page(&self) -> Option<&Entity<PageView>> {
         self.page.as_ref().map(|(view, _)| view)
