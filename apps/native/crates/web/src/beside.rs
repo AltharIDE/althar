@@ -860,6 +860,32 @@ impl Beside {
         Ok(())
     }
 
+    /// Clears what every page beside a conversation kept, at the person's word (pages.ts's `clearAll`): each open page's
+    /// through its DevTools, loaded again after, and the folder whole of every one with no page open. Blocking.
+    pub fn clear_all(&self) -> Result<(), String> {
+        let open: Vec<String> = locked(&self.pages).keys().cloned().collect();
+        let mut failed = Ok(());
+        for owner in open {
+            // One closed meanwhile has its folder below.
+            if let Err(why) = self.clear(&owner)
+                && self.page_of(&owner).is_some()
+            {
+                failed = Err(why);
+            }
+        }
+        // Held as they go, so a page opened then opens on what is left of it: nothing.
+        let _opens = locked(&self.opens);
+        for (folder, name) in self.web.profiles() {
+            if owner_of_folder(&name).is_some_and(|owner| self.page_of(&owner.id).is_none())
+                && let Err(why) = std::fs::remove_dir_all(folder)
+                && why.kind() != std::io::ErrorKind::NotFound
+            {
+                failed = Err(why.to_string());
+            }
+        }
+        failed
+    }
+
     /// The folder of an owner's profile.
     fn folder_of(&self, owner: &str) -> Option<String> {
         let owner = owner_of_str(owner)?;
@@ -1183,5 +1209,30 @@ fn page_in(event: &PageEvent) -> Option<PageId> {
     match event {
         PageEvent::Said(FromHelper::Closed { page }) => Some(*page),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Settings' Clear all: what every page kept goes, those of a launch before this one among them, and nothing else.
+    #[test]
+    fn clears_what_every_page_kept_and_nothing_elses() {
+        let cache = std::env::temp_dir().join(format!("althar-clear-all-{}", std::process::id()));
+        let of = |name: &str| cache.join(name);
+        let (task, project) = (
+            format!("task-{}", "a".repeat(32)),
+            format!("project-{}", "b".repeat(32)),
+        );
+        for name in [task.as_str(), project.as_str(), "canvases"] {
+            std::fs::create_dir_all(of(name)).unwrap();
+            std::fs::write(of(name).join("Cookies"), "kept").unwrap();
+        }
+        let beside = Beside::new(Web::new("x".into(), cache.clone(), "t"), String::new());
+        assert_eq!(beside.clear_all(), Ok(()));
+        assert!(!of(&task).exists() && !of(&project).exists());
+        assert!(of("canvases").join("Cookies").exists());
+        let _ = std::fs::remove_dir_all(cache);
     }
 }

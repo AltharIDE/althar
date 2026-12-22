@@ -1543,7 +1543,7 @@ impl RenderOnce for Composer {
                     .when_some(on.on_remove_image.clone(), |li, remove| {
                         let image_id = image.id.clone();
                         li.child(
-                            el(&STYLES, "imageRemove").element(
+                            el(&STYLES, "imageRemove").styling(
                                 IconButton::new(
                                     (item.clone(), "remove"),
                                     IconName::Close,

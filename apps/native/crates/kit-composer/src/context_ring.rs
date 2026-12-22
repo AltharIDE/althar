@@ -248,7 +248,7 @@ impl RenderOnce for ContextRing {
                                         li.child(
                                             El::new()
                                                 .tag("svg")
-                                                .glyph(BrandMark::new(mark).size(12.)),
+                                                .styling(BrandMark::new(mark).size(12.)),
                                         )
                                     })
                                     .child(
