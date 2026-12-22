@@ -911,6 +911,29 @@ impl Style {
         }
     }
 
+    /// How round the corners of [`Self::overflow_mask`] are: inside its border, as CSS rounds what `overflow: hidden`
+    /// clips to. None where it hides one way alone, whose content shows past it the other.
+    pub fn overflow_radii(&self, size: Size<Pixels>, rem_size: Pixels) -> Corners<Pixels> {
+        if self.overflow.x == Overflow::Visible || self.overflow.y == Overflow::Visible {
+            return Corners::default();
+        }
+        let radii = self.corner_radii_in(size, rem_size);
+        if radii.max() == Pixels::ZERO
+            || (self.border_color).is_none_or(|color| color.is_transparent())
+        {
+            return radii;
+        }
+        let edges = self.border_widths.to_pixels(rem_size);
+        let inside =
+            |radius: Pixels, one: Pixels, two: Pixels| (radius - one.max(two)).max(Pixels::ZERO);
+        Corners {
+            top_left: inside(radii.top_left, edges.top, edges.left),
+            top_right: inside(radii.top_right, edges.top, edges.right),
+            bottom_right: inside(radii.bottom_right, edges.bottom, edges.right),
+            bottom_left: inside(radii.bottom_left, edges.bottom, edges.left),
+        }
+    }
+
     /// The radius of each corner of a box of `size` with this style: its share of the box
     /// where it has one (`corner_shares`), else its length, and none more than half the box's
     /// shorter side. A corner here is a circle's, so a share is of the shorter side: of a
@@ -919,7 +942,8 @@ impl Style {
     pub fn corner_radii_in(&self, size: Size<Pixels>, rem_size: Pixels) -> Corners<Pixels> {
         let lengths = self.corner_radii.to_pixels(rem_size);
         let side = size.width.min(size.height);
-        let radius = |share: Option<f32>, length: Pixels| share.map_or(length, |share| side * share);
+        let radius =
+            |share: Option<f32>, length: Pixels| share.map_or(length, |share| side * share);
         Corners {
             top_left: radius(self.corner_shares.top_left, lengths.top_left),
             top_right: radius(self.corner_shares.top_right, lengths.top_right),

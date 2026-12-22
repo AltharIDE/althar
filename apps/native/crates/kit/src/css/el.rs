@@ -6004,6 +6004,43 @@ mod tests {
         assert_eq!(f32::from(bounds_of(cx, Role::Group).size.width), 500.);
     }
 
+    /// `overflow: hidden` under a `border-radius` cuts what a box holds to its round corners, inside its border, as deep as
+    /// it is; what comes to none of them is drawn as it was.
+    #[test]
+    fn a_round_box_that_hides_its_overflow_cuts_its_corners() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            let filled = |height: &'static str, colour: &'static str| {
+                El::new()
+                    .style("height", height)
+                    .style("flex", "none")
+                    .style("background", colour)
+            };
+            El::new()
+                .style("display", "flex")
+                .style("flex-direction", "column")
+                .style("width", "100px")
+                .style("height", "60px")
+                .style("border", "2px solid #000")
+                .style("border-radius", "12px")
+                .style("overflow", "hidden")
+                .child(El::new().child(filled("16px", "#f00")))
+                .child(filled("20px", "#0f0"))
+                .into_any_element()
+        });
+        let quads = cx.update(|window, _| window.painted_quads());
+        let scale = cx.update(|window, _| window.scale_factor());
+        let rounding = |colour: u32| {
+            let quad = quads
+                .iter()
+                .find(|quad| quad.background.as_solid() == Some(gpui_kit::rgb(colour).into()))
+                .expect("what the box holds");
+            (quad.rounding.corner_radii.top_left.as_f32() / scale).round()
+        };
+        assert_eq!(rounding(0xff0000), 10.);
+        assert_eq!(rounding(0x00ff00), 0.);
+    }
+
     /// The engine follows the focus into what it didn't make. A part that stands for a control a foreign element
     /// draws (`tag("input")`) has `:focus` and `:focus-visible` while that element has the focus, so Question's
     /// `.option:has(.input:focus-visible)` rings its option; a foreign element itself is asked them from around it,

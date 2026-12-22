@@ -747,7 +747,11 @@ impl Shell {
         // With no window left to draw, the background work starts all the same (Electron's `window-all-closed`).
         self.services.launch().first_screen();
         // Another is on its way, asked for as this one went: Althar isn't left without one.
-        if asked || !self.windows.opening.borrow().is_empty() {
+        if !self.windows.opening.borrow().is_empty() {
+            return;
+        }
+        pages::window_closed();
+        if asked {
             return;
         }
         if !self.quit_testing.without_asking {
