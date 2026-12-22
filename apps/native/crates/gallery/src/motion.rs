@@ -840,6 +840,13 @@ fn file(
 /// Whether a thing moved by its own opacity or transform, not only with a node around it, as the web lists what moves:
 /// its opacity against its parent's changed, or its box did, other than where its parent's move and scale took it.
 fn moves_itself(recorder: &Recorder, key: &Key) -> bool {
+    // Nothing to see move: out of sight the whole while, as what a shut fold holds.
+    if (recorder.samples.iter())
+        .filter_map(|(_, read)| read.get(key))
+        .all(|row| row.opacity * row.looped.and_then(|looped| looped.opacity).unwrap_or(1.) == 0.)
+    {
+        return false;
+    }
     let pairs: Vec<(&Row, Option<&Row>)> = recorder
         .samples
         .iter()

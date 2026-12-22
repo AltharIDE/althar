@@ -454,11 +454,15 @@ impl RenderOnce for AccountSignIn {
             )
             .child(el(&ACCOUNTS, "menu").tag("span").element(cancel));
 
-        // Named as the web's motion names it, by its class: it comes in under the line as the step changes.
+        // It comes in under the line as the step changes: where the web's turns from a `div` into a `form`, it is
+        // another element, which comes in anew.
+        let is_form = naming.is_some()
+            || matches!(&step, AccountSignInStep::Choose { enterprise, .. } if ways.enterprise
+                && now.enterprise.unwrap_or(enterprise.is_some()));
+        let under_id: ElementId = (id.clone(), if is_form { "form" } else { "under" }).into();
         let under = el(&STYLES, "under")
-            .id((id.clone(), "under"))
-            .on(div().id((id.clone(), "under")))
-            .finish(|under| under.part("under").into_any_element());
+            .id(under_id.clone())
+            .on(div().id(under_id));
         // The web's `CopyButton` is its button and, after it, the span that says what became of the copy: empty,
         // it still stands in the row, a gap after the button.
         let said_copy = || El::new().tag("span").attr("aria-live", "polite");
