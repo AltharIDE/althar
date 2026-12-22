@@ -3,10 +3,11 @@ import type { Page } from '@playwright/test'
 import type { App } from './app'
 import { expect } from './driver'
 import { ELECTRON } from './electron'
+import { stillNative } from './hooks'
 
 /*
- * What stillThread.spec.ts hears and reads of the coordinator's thread, frame by frame, from Electron's page. The native
- * app says nothing of its frames or of what animates in them: it needs a test hook of its own.
+ * What stillThread.spec.ts hears and reads of the coordinator's thread, frame by frame, from Electron's page, or by the
+ * native app itself (hooks.ts).
  */
 
 /**
@@ -85,14 +86,16 @@ const listen = (page: Page, changing: string) =>
 
 /** The coordinator's thread, to be watched for moving; `still` is the window's own. */
 export const stillWatch = (app: App) => {
+  if (app.kind === 'native') return stillNative(app)
   const found = ELECTRON.get(app)
-  if (found === undefined)
-    throw new Error('The native app’s frames aren’t read: the driver needs hooks for what animates and where each block stands')
+  if (found === undefined) throw new Error('Not an Electron app of the driver')
   const { page, locate } = found
   const card = (slug: string) => page.locator(`article[data-task="${slug}"]`)
   return {
     /** A task's card, by its task's slug. */
     card: (slug: string) => locate(card(slug)),
+    /** Brings a card to where it can be read: the page has the whole thread, drawn or not. */
+    reveal: async (_slug: string) => {},
     /** A card that grows as its task moves on, as one does when a line comes under its title: here, once it isn't at work. */
     growFinishedCards: async () => {
       await page.addStyleTag({ content: 'article[data-task]:not([class*="running"]) { padding-bottom: 40px !important; }' })
