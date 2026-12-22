@@ -670,9 +670,13 @@ fn file(
                     // A loop's own scale and opacity are its keyframes', as the web reads a transform's own.
                     // A pseudo-element's are its own transform's alone, as the web reads them: what scales or moves
                     // the part it is in (a panel's entrance) isn't its move.
-                    // One that loops is drawn at its scale, and settles at the size its round starts at.
+                    // One that loops is drawn at its scale, and settles at the size its round starts at; one that
+                    // turns has no box to read a scale from, so its own is said.
                     let (scale, opacity) = (
-                        match (looped.scale, looped.pseudo || looped.settles) {
+                        match (
+                            looped.scale,
+                            looped.pseudo || looped.settles || looped.rotate.is_some(),
+                        ) {
                             (Some(own), true) => own,
                             (None, _) if looped.pseudo => 1.,
                             _ => scale * rest.looped.and_then(|looped| looped.scale).unwrap_or(1.),
