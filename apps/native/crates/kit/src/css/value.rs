@@ -217,7 +217,7 @@ pub struct Css {
     pub opacity: Option<f32>,
     pub overflow: Option<(Overflow, Overflow)>,
     pub flex_direction: Option<gpui_kit::FlexDirection>,
-    pub flex_wrap: Option<bool>,
+    pub flex_wrap: Option<gpui_kit::FlexWrap>,
     pub grow: Option<f32>,
     pub shrink: Option<f32>,
     pub basis: Option<Len>,
@@ -568,6 +568,7 @@ impl Css {
             "transform-origin" => extra.origin = None,
             "outline" => extra.outline = None,
             "outline-offset" => extra.outline_offset = None,
+            "scroll-padding-top" => extra.scroll_padding_top = None,
             "outline-color" => {
                 if let Some((_, colour)) = &mut extra.outline {
                     *colour = None;
@@ -868,8 +869,9 @@ impl Css {
             }
             "flex-wrap" => {
                 self.flex_wrap = Some(match ident() {
-                    Some("wrap") => true,
-                    Some("nowrap") => false,
+                    Some("wrap") => gpui_kit::FlexWrap::Wrap,
+                    Some("wrap-reverse") => gpui_kit::FlexWrap::WrapReverse,
+                    Some("nowrap") => gpui_kit::FlexWrap::NoWrap,
                     _ => return false,
                 })
             }

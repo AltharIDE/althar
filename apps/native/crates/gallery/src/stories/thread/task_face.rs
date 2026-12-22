@@ -282,7 +282,7 @@ fn prompts_of(nodes: &[Node], prompts: &mut Vec<String>) {
         } else if (node.is("src/thread/Thread/Thread.tsx", "Thread")
             || node
                 .element()
-                .is_some_and(|element| &*element.name == "Fragment"))
+                .is_some_and(|element| matches!(&*element.name, "Fragment" | "div")))
             && let Some(props) = node.props()
         {
             prompts_of(&props.nodes("children"), prompts);

@@ -146,6 +146,8 @@ pub enum Action {
         top: Option<Measure>,
         left: Option<Measure>,
         into: bool,
+        /// Into the middle of what scrolls it, not to its top (`block: 'center'`).
+        centre: bool,
     },
     /// The pointer moved, pressed and let go, a button held from one to the next (`user.pointer([…])`).
     Pointer(Vec<Pointing>),
@@ -732,6 +734,7 @@ fn action(value: &Value) -> Result<Action> {
             top: value.get("top").map(measure).transpose()?,
             left: value.get("left").map(measure).transpose()?,
             into: value.get("into").and_then(Value::as_bool) == Some(true),
+            centre: value.get("centre").and_then(Value::as_bool) == Some(true),
         },
         "pointer" => Action::Pointer(
             (value["actions"].as_array())

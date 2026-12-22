@@ -666,7 +666,10 @@ fn flex(mut part: Div, css: &Css, nodes: Vec<Node>, em: f32) -> Div {
     part = part.flex();
     let style = part.style();
     style.flex_direction = Some(css.flex_direction.unwrap_or(FlexDirection::Row));
-    if css.flex_wrap == Some(true) {
+    if css
+        .flex_wrap
+        .is_some_and(|wrap| wrap != gpui_kit::FlexWrap::NoWrap)
+    {
         style.flex_wrap = Some(gpui_kit::FlexWrap::Wrap);
     }
     if let Some(align) = css.align_items {

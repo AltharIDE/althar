@@ -2499,7 +2499,9 @@ const callMethod = (owner: V, method: string, args: readonly TS.Expression[], en
       return { k: 'prop', t: owner.t, prop: method === 'getAttribute' ? 'attribute' : 'hasAttribute', attribute: name.v }
     }
     if (method === 'scrollIntoView') {
-      out.push({ do: 'scroll', target: owner.t as Json, into: true })
+      const how = args[0] ? evaluate(args[0], env, run, out) : undefined
+      const block = how?.k === 'static' ? (how.v as { block?: string } | undefined)?.block : undefined
+      out.push({ do: 'scroll', target: owner.t as Json, into: true, ...(block === 'center' ? { centre: true } : {}) })
       return { k: 'static', v: undefined }
     }
     if (method === 'setSelectionRange') {

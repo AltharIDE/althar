@@ -237,7 +237,12 @@ impl<H: Host> Driver<'_, H> {
                 }
             }
             Assert::Count { count, min, max } => {
-                let found = self.many(&target()?)?.len();
+                // The children of an element that may not be there: none (`floats?.childElementCount ?? 0`).
+                let found = match self.find(&target()?, true)? {
+                    Found::Many(list) => list.len(),
+                    Found::One(None) => 0,
+                    Found::One(Some(_)) => return fails("one element, not a list"),
+                };
                 let is = count.is_none_or(|count| found == count)
                     && min.is_none_or(|min| found >= min)
                     && max.is_none_or(|max| found <= max);

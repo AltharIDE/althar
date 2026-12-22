@@ -23,6 +23,7 @@
     "stories": "bun scripts/stories.ts",
     "stories:check": "bun scripts/stories.ts --check",
     "diagrams": "bun scripts/diagrams.ts",
+    "diagrams:script": "vp build --config vite.diagram.config.ts",
     "package": "node scripts/package/package.ts",
     "smoke": "node scripts/package/smoke.ts",
     "plays": "bun scripts/plays.ts",

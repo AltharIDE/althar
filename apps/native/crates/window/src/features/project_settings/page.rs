@@ -1,0 +1,540 @@
+//! A project's settings (the renderer's `ProjectSettingsPage.tsx`), as a view of the project under its header, laid out as
+//! Althar's own Settings are: down the side, its sections by what each is about, a violet dot by Code and issues where a
+//! connection waits on the person, and at the foot, apart and in red, taking the project out of Althar, which asks first;
+//! beside them, the section open. Each change goes out at once, and one that didn't hold says why where it was made.
+//! Connecting a code host or tracker opens over the page.
+//!
+//! Not ported: what an agent changed of a section (`ChangedBy`), and what another computer's workspace keeps to itself
+//! (`WorkspaceHolds`).
+
+use std::collections::HashSet;
+use std::rc::Rc;
+
+use althar_client::{HERE, Workspace};
+use althar_contract::{ConnectionList, ProjectNoteKeptBy};
+use althar_kit::css::{El, Module, el};
+use althar_kit::foundations::IconName;
+use althar_kit::primitives::HeadingLevel;
+use althar_kit_chrome::remove_project::{RemoveProject, RemoveProjectProps};
+use althar_kit_setup::project_notes::{KeptNote, ProjectNotes, ProjectNotesProps};
+use althar_kit_setup::{
+    SettingsGroup, SettingsLayout, SettingsNav, SettingsNavAction, SettingsNavProps,
+    SettingsNavText, SettingsSection,
+};
+use althar_words::words;
+use gpui_kit::{
+    AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, SharedString, Styled as _, Task, Window, div,
+};
+use jiff::Timestamp;
+
+use super::artifacts::ArtifactsModel;
+use super::code_view::{Trackers, artifacts, fork_offer};
+use super::general_view::general;
+use super::model::ProjectSettingsModel;
+use super::sections::{FIRST_PROJECT_SECTION, PROJECT_GROUPS, section_text};
+use super::standing::connections_need_you;
+use super::tasks_view::{Tasks, TasksLook};
+use super::tracker::ProjectTrackerModel;
+use crate::data::setting::Setting;
+use crate::features::board::lanes::lanes_of;
+use crate::features::board::screen::BoardScreen;
+use crate::features::connections::dialog_view::ConnectDialog;
+use crate::features::connections::model::ConnectionsModel;
+use crate::features::project::front::{Tracker, tasks_of, trackers_of, trackers_with_binding};
+use crate::features::repositories::clone_into::CloneInto;
+use crate::features::repositories::model::RepositoriesModel;
+use crate::features::repositories::page_view::RepositoryPage;
+use crate::features::repositories::view::{OnConnect, repositories};
+use crate::features::rules::model::RulesModel;
+use crate::features::rules::view::{Rules, RulesLook};
+use crate::host::Hosted;
+use crate::model::{Scope, State};
+use crate::navigation::Place;
+use crate::shared::cards::put_on_host::{HostConnection, PutOnHost, host_choices};
+use crate::shared::instructions::view::InstructionsSection;
+use crate::shared::repositories::work_toward::WorkToward;
+use crate::shared::words::{ago, short_folder, workspace_name};
+use crate::views::live::{Live, scope};
+use crate::views::{Goes, Going};
+
+static STYLES: Module = Module::new("renderer/features/project/Project.module.css");
+
+/// How long a note may be (the contract's `NOTE_LENGTH`).
+const NOTE_LENGTH: usize = 300;
+
+/// What of the page is the person's look at it: it goes with the page.
+#[derive(Default)]
+struct Look {
+    /// The repository whose page is open in place of the section's, and the one last closed, whose card has the focus
+    /// again.
+    opened: Option<String>,
+    closed: Option<SharedString>,
+    /// The panel that chooses a repository to clone.
+    putting: Option<Rc<PutOnHost>>,
+}
+
+/// The settings of a project, kept while its screen is.
+pub struct ProjectSettingsScreen {
+    workspace: Rc<Workspace>,
+    host: Hosted,
+    goes: Goes,
+    /// The computer it is kept on, as the person knows it: This Mac, or a workspace's name.
+    home: String,
+    section: String,
+    /// The project's board: its tasks say what trackers it is on.
+    board: Entity<BoardScreen>,
+    model: Rc<ProjectSettingsModel>,
+    repositories: RepositoriesModel,
+    toward: Rc<WorkToward>,
+    bound: Rc<ProjectTrackerModel>,
+    artifacts: Rc<ArtifactsModel>,
+    /// Its rules, here and not in their section, so a change on its way outlasts a look at another.
+    rules: RulesModel,
+    /// Althar's own settings: whether its seal goes on pull requests.
+    althar: Setting,
+    tasks: State<TasksLook>,
+    ruling: State<RulesLook>,
+    connections: Rc<ConnectionsModel>,
+    dialog: Rc<ConnectDialog>,
+    instructions: Entity<InstructionsSection>,
+    look: State<Look>,
+    cloning: State<Option<Rc<CloneInto>>>,
+    /// It was asked to be removed: once it is no longer listed, the window goes home.
+    leaving: bool,
+    scope: Scope,
+    _telling: Task<()>,
+}
+
+impl ProjectSettingsScreen {
+    /// `elsewhere`: the workspace, by name, where the window is on another computer's.
+    pub fn new(
+        project_id: &str,
+        live: &Entity<Live>,
+        board: Entity<BoardScreen>,
+        host: Hosted,
+        elsewhere: Option<&str>,
+        goes: Goes,
+        cx: &mut Context<ProjectSettingsScreen>,
+    ) -> ProjectSettingsScreen {
+        let workspace = live.read(cx).workspace().clone();
+        let (scope, _telling) = scope(&workspace, cx);
+        let connections = ConnectionsModel::new(workspace.clone(), &scope, true);
+        let (writing, of) = (workspace.clone(), project_id.to_owned());
+        ProjectSettingsScreen {
+            home: workspace_name(workspace.id != HERE, elsewhere).title,
+            section: FIRST_PROJECT_SECTION.to_owned(),
+            board,
+            model: ProjectSettingsModel::new(workspace.clone(), project_id, &scope),
+            repositories: RepositoriesModel::new(
+                workspace.clone(),
+                host.clone(),
+                project_id,
+                &scope,
+            ),
+            toward: Rc::new(WorkToward::new(workspace.clone(), &scope, project_id)),
+            bound: ProjectTrackerModel::new(workspace.clone(), project_id, &scope),
+            rules: RulesModel::new(workspace.clone(), project_id, &scope),
+            althar: Setting::new(workspace.clone(), &scope, true),
+            tasks: State::new(TasksLook::default(), &scope),
+            ruling: State::new(RulesLook::default(), &scope),
+            artifacts: ArtifactsModel::new(workspace.clone(), project_id, &scope),
+            dialog: ConnectDialog::new(
+                workspace.clone(),
+                host.clone(),
+                connections.clone(),
+                &scope,
+            ),
+            connections,
+            instructions: cx.new(|cx| {
+                let everywhere = goes.clone();
+                InstructionsSection::new(writing, Some(of), cx).on_everywhere(move |_, cx| {
+                    everywhere.tell(Going::OpenSettings(Some("instructions".to_owned())), cx);
+                })
+            }),
+            look: State::new(Look::default(), &scope),
+            cloning: State::new(None, &scope),
+            leaving: false,
+            scope,
+            goes,
+            host,
+            workspace,
+            _telling,
+        }
+    }
+
+    pub fn section(&self) -> &str {
+        &self.section
+    }
+
+    /// Opens a section; what was open in the one before is put away, but what the person is writing.
+    pub fn open(&mut self, section: &str, cx: &mut Context<ProjectSettingsScreen>) {
+        if section == self.section {
+            return;
+        }
+        section.clone_into(&mut self.section);
+        self.look.set(Look::default());
+        self.tasks.set(TasksLook::default());
+        self.ruling.set(RulesLook::default());
+        if let Some(panel) = self.cloning.update(Option::take) {
+            panel.put_away();
+        }
+        cx.notify();
+    }
+
+    pub fn set_shown(&self, shown: bool, cx: &App) {
+        self.model.set_shown(shown);
+        self.repositories.set_shown(shown);
+        self.instructions.read(cx).set_shown(shown);
+    }
+
+    /// The window came back to the front, as from a service's page a token was made on.
+    pub fn came_forward(&self) {
+        self.dialog.came_forward();
+        if let Some(panel) = self.cloning.cloned() {
+            panel.came_forward();
+        }
+    }
+
+    /// The trackers it is on: the one it is bound to first, then those its tasks' issues are on.
+    fn trackers(&self, list: Option<&ConnectionList>, cx: &App) -> Vec<Tracker> {
+        let board = self.board.read(cx);
+        let learned = board.model().board().map(|snapshot| {
+            let lanes = lanes_of(
+                &snapshot,
+                &board.model().actions().merging(),
+                &HashSet::new(),
+            );
+            trackers_of(&tasks_of(&lanes), list)
+        });
+        trackers_with_binding(
+            &learned.unwrap_or_default(),
+            self.bound.bound().as_ref(),
+            list,
+            self.bound.container_key(list).as_deref(),
+        )
+    }
+
+    fn on_connect(&self) -> OnConnect {
+        let dialog = self.dialog.clone();
+        Rc::new(move |opening, _, _| dialog.open(opening))
+    }
+
+    /// Goes to a section of Althar's own settings.
+    fn to_settings(&self, section: &'static str) -> impl Fn(&mut Window, &mut App) + 'static {
+        let goes = self.goes.clone();
+        move |_, cx| goes.tell(Going::OpenSettings(Some(section.to_owned())), cx)
+    }
+
+    /// A repository's own page, where one is open.
+    fn repository(&self, list: Option<&ConnectionList>) -> Option<AnyElement> {
+        let opened = self.look.read(|look| look.opened.clone())?;
+        let all = self.repositories.repositories()?;
+        let repository = all.iter().find(|one| one.id == opened)?;
+        let (look, back) = (self.look.clone(), self.look.clone());
+        let (workspace, scope) = (self.workspace.clone(), self.scope.clone());
+        let project_id = self.model.project_id().to_owned();
+        let (one, known) = (repository.clone(), list.cloned());
+        let closed = SharedString::from(opened);
+        Some(
+            RepositoryPage {
+                repository,
+                model: &self.repositories,
+                toward: &self.toward,
+                list,
+                host: &self.host,
+                putting: self.look.read(|look| look.putting.clone()),
+                on_put: Rc::new(move |connection_id| {
+                    let choices = host_choices(known.as_ref());
+                    let Some(connection) =
+                        choices.ready.iter().find(|each| each.id == connection_id)
+                    else {
+                        return;
+                    };
+                    let thing = choices
+                        .hosts
+                        .iter()
+                        .find(|each| each.id == connection_id)
+                        .map_or("", |each| each.thing);
+                    let branch = one
+                        .branch
+                        .clone()
+                        .or_else(|| one.default_branch.clone())
+                        .unwrap_or_else(|| "main".to_owned());
+                    let ends = || {
+                        let look = look.downgrade();
+                        move || {
+                            if let Some(look) = look.upgrade() {
+                                look.update(|look| look.putting = None);
+                            }
+                        }
+                    };
+                    let form = PutOnHost::new(
+                        workspace.clone(),
+                        &scope,
+                        &project_id,
+                        &one.id,
+                        &one.name,
+                        &branch,
+                        HostConnection {
+                            id: connection.id.clone(),
+                            name: connection.name.clone(),
+                            product: connection.product,
+                            thing: thing.to_owned(),
+                        },
+                        ends(),
+                        ends(),
+                    );
+                    look.update(|look| look.putting = Some(Rc::new(form)));
+                }),
+                on_connect: self.on_connect(),
+                on_back: Rc::new(move || {
+                    back.set(Look {
+                        closed: Some(closed.clone()),
+                        ..Look::default()
+                    });
+                }),
+            }
+            .draw(),
+        )
+    }
+
+    fn code(&self, trackers: &[Tracker], list: Option<&ConnectionList>) -> Vec<AnyElement> {
+        if let Some(page) = self.repository(list) {
+            return vec![page];
+        }
+        let (cloning, scope) = (self.cloning.clone(), self.scope.clone());
+        let (workspace, host) = (self.workspace.clone(), self.host.clone());
+        let (model, look) = (self.repositories.clone(), self.look.clone());
+        let mut body = fork_offer(&self.repositories);
+        body.push(repositories(
+            &self.repositories,
+            list,
+            &self.cloning,
+            move |_, _| {
+                // Open, it is put away; put away, or never opened, it opens.
+                let open = cloning.update(Option::take).filter(|panel| !panel.done());
+                match open {
+                    Some(panel) => panel.put_away(),
+                    None => cloning.set(Some(CloneInto::new(
+                        workspace.clone(),
+                        host.clone(),
+                        model.clone(),
+                        &scope,
+                    ))),
+                }
+            },
+            self.on_connect(),
+            Rc::new(move |id, _, _| {
+                look.set(Look {
+                    opened: Some(id.to_string()),
+                    ..Look::default()
+                });
+            }),
+            self.look.read(|look| look.closed.clone()),
+        ));
+        body.push(
+            Trackers {
+                trackers,
+                list,
+                bound: &self.bound,
+                host: &self.host,
+                on_connect: self.on_connect(),
+                on_manage: Rc::new(self.to_settings("code-hosts")),
+            }
+            .draw(),
+        );
+        let all = self.repositories.repositories().unwrap_or_default();
+        body.push(artifacts(&self.artifacts, &all));
+        body
+    }
+
+    /// The notes its coordinator keeps, newest first, each saying who kept it and when.
+    fn notes(&self) -> Vec<AnyElement> {
+        let Some(notes) = self.model.notes() else {
+            return Vec::new();
+        };
+        let kept = &words().app.settings.notes.kept;
+        let now = Timestamp::now();
+        let (editing, dropping) = (self.model.clone(), self.model.clone());
+        let notes = notes
+            .iter()
+            .rev()
+            .map(|note| KeptNote {
+                id: note.id.clone().into(),
+                body: note.body.clone().into(),
+                kept: Some(
+                    format!(
+                        "{} · {}",
+                        match note.kept_by {
+                            ProjectNoteKeptBy::Coordinator => kept.coordinator,
+                            ProjectNoteKeptBy::Person => kept.person,
+                        },
+                        ago(&note.created_at, now)
+                    )
+                    .into(),
+                ),
+            })
+            .collect();
+        vec![
+            ProjectNotes::new(
+                "project-notes",
+                ProjectNotesProps {
+                    notes,
+                    limit: Some(NOTE_LENGTH),
+                    error: self.model.note_failed().map(Into::into),
+                    ..ProjectNotesProps::default()
+                },
+            )
+            .on_edit(move |id, body, _, _| editing.edit_note(id, body))
+            .on_remove(move |id, _, _| dropping.drop_note(id))
+            .into_any_element(),
+        ]
+    }
+
+    /// Down the side: the sections, and taking the project out of Althar.
+    fn side(&self, needs_you: bool, cx: &Context<ProjectSettingsScreen>) -> SettingsNav {
+        let t = &words().app.settings.project_page;
+        let groups = PROJECT_GROUPS
+            .iter()
+            .map(|group| {
+                SettingsGroup::Plain(
+                    group
+                        .iter()
+                        .map(|id| {
+                            let (title, icon) = section_text(id);
+                            SettingsSection {
+                                id: (*id).into(),
+                                title: title.into(),
+                                icon,
+                                yours: *id == "code" && needs_you,
+                            }
+                        })
+                        .collect(),
+                )
+            })
+            .collect();
+        let (opening, asking) = (cx.entity().downgrade(), self.model.clone());
+        SettingsNav::new(
+            "project-settings-nav",
+            SettingsNavProps {
+                label: t.label.into(),
+                groups,
+                value: self.section.clone().into(),
+                action: Some(SettingsNavAction {
+                    title: t.remove.into(),
+                    icon: IconName::Close,
+                    danger: true,
+                }),
+                text: SettingsNavText::default(),
+            },
+        )
+        .on_change(move |section, _, cx| {
+            let _ = opening.update(cx, |this, cx| this.open(section, cx));
+        })
+        .on_select(move |_, _| asking.ask_remove(true))
+    }
+
+    /// Asks whether to take it out of Althar.
+    fn removing(&self, cx: &Context<ProjectSettingsScreen>) -> Option<AnyElement> {
+        let project = self.model.project().filter(|_| self.model.removing())?;
+        let (model, closing) = (self.model.clone(), self.model.clone());
+        let me = cx.entity().downgrade();
+        Some(
+            RemoveProject::new(
+                "remove-project",
+                RemoveProjectProps {
+                    project: project.name.clone().into(),
+                    working: project.working.0 as u32,
+                    worktrees: project
+                        .worktrees
+                        .as_deref()
+                        .map(|at| short_folder(at).into()),
+                    busy: self.model.busy(),
+                    error: self.model.error().map(Into::into),
+                },
+            )
+            .on_remove(move |_, cx| {
+                let _ = me.update(cx, |this, _| this.leaving = true);
+                model.remove();
+            })
+            .on_close(move |_, _| closing.ask_remove(false))
+            .into_any_element(),
+        )
+    }
+}
+
+impl Render for ProjectSettingsScreen {
+    fn render(
+        &mut self,
+        _: &mut Window,
+        cx: &mut Context<ProjectSettingsScreen>,
+    ) -> impl IntoElement {
+        // Taken out of Althar: nothing of it is left to show.
+        if self.leaving && !self.model.busy() {
+            self.leaving = false;
+            if self.model.project().is_none() {
+                self.goes
+                    .go(Place::home().in_workspace(self.workspace.id.clone()), cx);
+            }
+        }
+        let list = self.connections.list();
+        let trackers = self.trackers(list.as_ref(), cx);
+        let all = self.repositories.repositories();
+        let needs_you = connections_need_you(
+            all.as_ref().map(|all| all.as_slice()),
+            &trackers,
+            list.as_ref(),
+        );
+        let body = match self.section.as_str() {
+            "code" => self.code(&trackers, list.as_ref()),
+            "instructions" => vec![self.instructions.clone().into_any_element()],
+            "notes" => self.notes(),
+            "rules" => Rules {
+                model: &self.rules,
+                look: &self.ruling,
+            }
+            .draw(),
+            "tasks" => {
+                let me = cx.entity().downgrade();
+                Tasks {
+                    model: &self.model,
+                    rules: &self.rules,
+                    toward: &self.toward,
+                    repositories: all.clone(),
+                    look: &self.tasks,
+                    seal: self.althar.settings().is_none_or(|all| all.review_seal.on),
+                    on_code: Rc::new(move |_, cx| {
+                        let _ = me.update(cx, |this, cx| this.open("code", cx));
+                    }),
+                }
+                .draw()
+            }
+            "general" => general(&self.model, &self.home, self.to_settings("computers")),
+            // Not ported yet.
+            _ => Vec::new(),
+        };
+        // As the page's `.body` sets its sections apart.
+        let body = body.into_iter().fold(
+            El::new().style("display", "grid").style("gap", "30px"),
+            El::element,
+        );
+        let side = El::new().element(self.side(needs_you, cx));
+        let layout = SettingsLayout::new(
+            "project-settings",
+            self.section.clone(),
+            section_text(&self.section).0,
+            side,
+            body,
+        )
+        .heading_level(HeadingLevel::H2);
+        let page = el(&STYLES, "settings")
+            .on(div().id("project-settings-page").size_full())
+            .element(layout);
+        div()
+            .size_full()
+            .child(page)
+            .children(self.dialog.draw("connect", &self.home))
+            .children(self.removing(cx))
+    }
+}
