@@ -568,6 +568,7 @@ dependencies = [
  "althar-contract",
  "althar-kit",
  "althar-kit-chrome",
+ "althar-kit-coordinator",
  "althar-kit-home",
  "althar-kit-reads",
  "althar-kit-thread",

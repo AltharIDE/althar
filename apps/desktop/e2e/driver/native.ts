@@ -199,6 +199,9 @@ const xShot = (pid: number, path: string) => {
 /** What asks a native app's driver, for the little a spec reads past it (page.ts). */
 export const NATIVE = new WeakMap<App, (command: string) => Promise<Record<string, unknown>>>()
 
+/** Each app's environment besides the specs' own, which its next start is given (hooks.ts, `setClock`). */
+export const ENV = new WeakMap<App, Record<string, string>>()
+
 /** The native app on `home`, launched with the environment the specs give Electron's. */
 export const launchNative = async (home: string, env: Record<string, string>, options: LaunchOptions): Promise<App> => {
   if (process.platform === 'linux' && process.env.DISPLAY === undefined && process.env.WAYLAND_DISPLAY === undefined)
@@ -223,10 +226,11 @@ export const launchNative = async (home: string, env: Record<string, string>, op
     for (const name of readdirSync(engines))
       if (name.startsWith('cef-') && !existsSync(join(web, name))) symlinkSync(join(engines, name), join(web, name))
   }
+  const kept = { ...env }
   /** Starts the app on the home, until its first screen shows. */
   const start = async (link?: string) => {
     rmSync(socket, { force: true })
-    const given = appEnv(home, env)
+    const given = appEnv(home, kept)
     const child = spawn(program(), link === undefined ? [] : [link], {
       env: {
         ...given,
@@ -949,5 +953,6 @@ export const launchNative = async (home: string, env: Record<string, string>, op
     },
   }
   NATIVE.set(made, (command) => hooks.ask(command))
+  ENV.set(made, kept)
   return made
 }
