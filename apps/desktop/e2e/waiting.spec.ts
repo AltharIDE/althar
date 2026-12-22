@@ -2,21 +2,26 @@ import { mkdirSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { expect, test } from '@playwright/test'
+import { test } from '@playwright/test'
 
 import { repository } from '../tests/repository'
-import { launch, openFirstProject, sizeWindow, startTask, still, toConversation, showPanes } from './support'
+import { expect, launch } from './driver/driver'
+import { openFirstProject, showPanes, startTask, toConversation } from './driver/flows'
 
 /* A finished preview leaves capacity free; real work names the place it holds. */
+
+/** What the composer keeps around its field, each side: its own edge is that far out. */
+const PADDING = 16
 
 test('says over the composer why the task waits, and in the load popover how many agents work and wait, and moves it to the front and frees the place from there', async () => {
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
   const projects = join(home, 'Projects')
   mkdirSync(projects)
-  const { electronApp, page } = await launch(home)
+  const app = await launch(home)
+  const page = app.window
   try {
-    await electronApp.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setSize(1440, 900))
-    await openFirstProject(electronApp, page, repository(projects))
+    await page.setSize(1440, 900)
+    await openFirstProject(app, repository(projects))
     // One agent at a time.
     const tabs = page.getByRole('navigation', { name: 'Projects' })
     await page.getByRole('button', { name: /^Althar settings/ }).click()
@@ -41,41 +46,43 @@ test('says over the composer why the task waits, and in the load popover how man
       .getByText(/^Waiting · 1 agent busy$/)
       .last()
       .scrollIntoViewIfNeeded()
-    await still(page)
-    await page.screenshot({ path: 'test-results/slots-holders-light.png', scale: 'css', animations: 'disabled' })
-    await page.evaluate(() => document.documentElement.setAttribute('data-theme', 'dark'))
-    await still(page)
-    await page.screenshot({ path: 'test-results/slots-holders-dark.png', scale: 'css', animations: 'disabled' })
-    await page.evaluate(() => document.documentElement.setAttribute('data-theme', 'light'))
-    await sizeWindow(electronApp, page, 880, 700)
+    await page.still()
+    await page.screenshot({ path: 'test-results/slots-holders-light.png', animations: 'disabled' })
+    await page.emulate({ colorScheme: 'dark' })
+    await page.still()
+    await page.screenshot({ path: 'test-results/slots-holders-dark.png', animations: 'disabled' })
+    await page.emulate({ colorScheme: 'light' })
+    await page.setSize(880, 700)
     const holderLine = page.getByText(/^Waiting · 1 agent busy$/).last()
     await holderLine.scrollIntoViewIfNeeded()
     await expect(holderLine).toBeVisible()
-    await still(page)
-    await page.screenshot({ path: 'test-results/slots-holders-narrow.png', scale: 'css', animations: 'disabled' })
-    await sizeWindow(electronApp, page, 1440, 900)
+    await page.still()
+    await page.screenshot({ path: 'test-results/slots-holders-narrow.png', animations: 'disabled' })
+    await page.setSize(1440, 900)
 
     // Up next keeps no line of the places: the load popover has them beside CPU and memory, the one at work of one and
     // the two that wait for it.
     await showPanes(page, { conversation: false, board: true })
     const next = page.getByRole('region', { name: 'The project’s work' }).getByRole('region', { name: 'Up next' })
     await expect(next.getByText(/agent places/)).toHaveCount(0)
-    await still(page)
-    await next.screenshot({ path: 'test-results/up-next-light.png', scale: 'css', animations: 'disabled' })
+    await page.still()
+    await next.screenshot({ path: 'test-results/up-next-light.png', animations: 'disabled' })
     await page.getByRole('button', { name: /^CPU \d+%, MEM \d+%$/ }).click()
     const load = page.getByRole('dialog', { name: /’s load$/ })
     await expect(load.getByText('Agents', { exact: true })).toBeVisible()
     await expect(load.getByText('1 of 1', { exact: true })).toBeVisible()
     await expect(load.getByText('2 tasks waiting', { exact: true })).toBeVisible()
-    await still(page)
-    await load.screenshot({ path: 'test-results/load-agents-light.png', scale: 'css', animations: 'disabled' })
-    await page.evaluate(() => document.documentElement.setAttribute('data-theme', 'dark'))
-    await still(page)
-    await load.screenshot({ path: 'test-results/load-agents-dark.png', scale: 'css', animations: 'disabled' })
-    await page.evaluate(() => document.documentElement.setAttribute('data-theme', 'light'))
+    await page.still()
+    await load.screenshot({ path: 'test-results/load-agents-light.png', animations: 'disabled' })
+    await page.emulate({ colorScheme: 'dark' })
+    await page.still()
+    await load.screenshot({ path: 'test-results/load-agents-dark.png', animations: 'disabled' })
+    await page.emulate({ colorScheme: 'light' })
     await page.keyboard.press('Escape')
     // The second in line, opened from the board.
-    await expect(next.locator('[data-row]')).toContainText(['Check links', 'Tidy the docs'])
+    await expect(next.getByRole('listitem')).toHaveCount(2)
+    await expect(next.getByRole('listitem').nth(0)).toContainText('Check links')
+    await expect(next.getByRole('listitem').nth(1)).toContainText('Tidy the docs')
     await next.getByRole('button', { name: 'Tidy the docs', exact: true }).click()
     await toConversation(page)
 
@@ -83,10 +90,7 @@ test('says over the composer why the task waits, and in the load popover how man
     const chip = page.getByRole('button', { name: 'Waiting for a place, 2nd in Up next' })
     await expect(chip).toBeVisible()
     await expect(chip).toHaveText(/^Waiting for a place\s*2nd in Up next$/)
-    const composer = page
-      .locator('form')
-      .filter({ has: page.getByRole('textbox') })
-      .last()
+    const composer = page.getByRole('textbox', { name: /^(Tell .* something|Add to the queue)/ }).last()
     // The chip floats over the composer's top edge: a shot of the two together.
     const shoot = async (path: string) => {
       const [top, box] = await Promise.all([chip.boundingBox(), composer.boundingBox()])
@@ -95,30 +99,34 @@ test('says over the composer why the task waits, and in the load popover how man
       await page.screenshot({
         path,
         clip: { x: box.x - 12, y, width: box.width + 24, height: box.y + box.height + 12 - y },
-        scale: 'css',
         animations: 'disabled',
       })
     }
     await page.mouse.move(1400, 300)
-    await still(page)
+    await page.still()
     await shoot('test-results/waiting-chip.png')
 
     // It opens who holds the place by title, with the way to the front.
     await chip.click()
     const behind = page.getByRole('dialog', { name: 'Behind this task' })
     await expect(behind.getByText('Add a retry')).toBeVisible()
-    await still(page)
-    await behind.screenshot({ path: 'test-results/waiting-open.png', scale: 'css', animations: 'disabled' })
+    await page.still()
+    await behind.screenshot({ path: 'test-results/waiting-open.png', animations: 'disabled' })
     await page.keyboard.press('Escape')
 
     // At the window's narrowest, the chip still sits whole on the composer's edge, over nothing else.
-    await sizeWindow(electronApp, page, 880, 700)
-    await still(page)
+    await page.setSize(880, 700)
+    await page.still()
     const [edge, field] = await Promise.all([chip.boundingBox(), composer.boundingBox()])
     if (edge === null || field === null) throw new Error('The chip isn’t laid out')
-    expect(edge.x).toBeGreaterThanOrEqual(field.x)
-    expect(edge.x + edge.width).toBeLessThanOrEqual(field.x + field.width)
-    expect(await chip.evaluate((one) => one.scrollWidth <= one.clientWidth)).toBe(true)
+    expect(edge.x).toBeGreaterThanOrEqual(field.x - PADDING)
+    expect(edge.x + edge.width).toBeLessThanOrEqual(field.x + field.width + PADDING)
+    // Whole: its words within it, none cut.
+    const words = await chip
+      .getByText(/2nd in Up next/)
+      .last()
+      .boundingBox()
+    expect((words?.x ?? Number.NaN) + (words?.width ?? 0)).toBeLessThanOrEqual(edge.x + edge.width)
     await shoot('test-results/waiting-narrow.png')
 
     // To the front of the line, from here.
@@ -138,6 +146,6 @@ test('says over the composer why the task waits, and in the load popover how man
     await showPanes(page, { conversation: false, board: true })
     await expect(page.getByRole('region', { name: 'Running' }).getByText('Tidy the docs')).toBeVisible()
   } finally {
-    await electronApp.close()
+    await app.close()
   }
 })
