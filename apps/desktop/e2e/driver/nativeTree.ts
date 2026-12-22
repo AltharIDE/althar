@@ -143,9 +143,11 @@ const UNSEEN = 2
 const startsIn = (box: Box, line: Box) =>
   holds({ x: box.x - UNSEEN, y: box.y - UNSEEN, width: box.width + UNSEEN * 2, height: box.height + UNSEEN * 2 }, line)
 
+/** Whether a line is a part's to be read: over it, or kept in it for a screen reader. */
+const readIn = (element: Element, line: Line) => paintedIn(element, line) || (!line.visible && startsIn(element.bounds, line.bounds))
+
 /** The lines of text painted inside a part. */
-const linesIn = (tree: Tree, element: Element) =>
-  tree.texts.flatMap(runsOf).filter((line) => paintedIn(element, line) || (!line.visible && startsIn(element.bounds, line.bounds)))
+const linesIn = (tree: Tree, element: Element) => tree.texts.flatMap(runsOf).filter((line) => readIn(element, line))
 
 /** Whether a line of a part is scrolled or cut out of its sight, which the web's text content has too. */
 const outOfSight = ({ bounds }: Element, line: Line) => !line.visible || !holds(bounds, centre(line.bounds))
@@ -185,7 +187,7 @@ export const textOf = (tree: Tree, found: Found): string =>
  * scrolled away lies on the rows of what is over it.
  */
 const allIn = (tree: Tree, element: Element): ReadonlyArray<Line> => {
-  const lines = linesIn(tree, element)
+  const lines = tree.texts.flatMap(runsOf).filter((line) => readIn(element, line) || paintedAs(element, line))
   if (!lines.some((line) => outOfSight(element, line))) return inReadingOrder(lines)
   return lines.toSorted((one, other) => (one.at ?? 0) - (other.at ?? 0))
 }
@@ -263,7 +265,7 @@ const inside = (tree: Tree, outer: Found | undefined, inner: Found): boolean => 
   const { element } = outer
   if (!('line' in inner)) return under(element, inner.element)
   const { line } = inner
-  if (paintedIn(element, line)) return true
+  if (paintedIn(element, line) || paintedAs(element, line)) return true
   // Scrolled out of it, a line stands past its box: it is still inside where a part of it that scrolled out holds it.
   return !line.visible && tree.elements.some((part) => !part.visible && under(element, part) && paintedIn(part, line))
 }
