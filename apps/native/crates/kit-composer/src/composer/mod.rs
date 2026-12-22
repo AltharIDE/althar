@@ -1367,7 +1367,7 @@ impl RenderOnce for Composer {
                             .label(t.reading_image(&image.name)),
                     )
                 } else {
-                    picture(image, &item)
+                    picture(image, &item, true)
                 };
                 el(&STYLES, "image")
                     .tag("li")
@@ -1812,17 +1812,19 @@ fn percent_decoded(text: &str) -> Vec<u8> {
     out
 }
 
-/// An image attached, as it shows: itself, or a mark in its place where its source isn't one drawn here.
-fn picture(image: &ComposerImage, item: &ElementId) -> El {
-    match image.src.as_deref().and_then(svg_data) {
+/// An image attached, as it shows: itself, or a mark in its place where its source isn't one drawn here. `named`, a
+/// screen reader reads it; the copy of one that goes is only seen.
+fn picture(image: &ComposerImage, item: &ElementId, named: bool) -> El {
+    let host = |own: &'static str| {
+        div().id((item.clone(), own)).when(named, |host| {
+            host.role(Role::Image).aria_label(image.name.clone())
+        })
+    };
+    let shown = match image.src.as_deref().and_then(svg_data) {
         Some(picture) => el(&STYLES, "imageThumb")
             .tag("img")
             .attr("src", image.src.clone().unwrap_or_default())
-            .on(div()
-                .id((item.clone(), "thumb"))
-                .role(Role::Image)
-                .aria_label(image.name.clone()))
-            .observed()
+            .on(host("thumb"))
             .element(
                 // Out of flow, so its own size takes no part in the box's: the box is `.imageThumb`'s.
                 gpui_kit::img(picture)
@@ -1832,17 +1834,14 @@ fn picture(image: &ComposerImage, item: &ElementId) -> El {
             ),
         None => el(&STYLES, "imagePlaceholder")
             .tag("span")
-            .on(div()
-                .id((item.clone(), "placeholder"))
-                .role(Role::Image)
-                .aria_label(image.name.clone()))
-            .observed()
+            .on(host("placeholder"))
             .child(
                 El::new()
                     .tag("svg")
                     .styling(Icon::new(IconName::Image).size(14.)),
             ),
-    }
+    };
+    if named { shown.observed() } else { shown }
 }
 
 /// An image taken off, as it stood, for the list to fade.
@@ -1858,7 +1857,7 @@ fn image_still(
             .id(still.clone())
             .on(div().id(still.clone()))
             .finish(|host| host.part("image").into_any_element())
-            .child(picture(&image, &still).attr("aria-hidden", "true"))
+            .child(picture(&image, &still, false))
             .when_some(remove.clone(), |li, label| {
                 li.child(
                     el(&STYLES, "imageRemove").element(
