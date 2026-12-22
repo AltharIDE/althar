@@ -536,6 +536,21 @@ impl WindowView {
         self.screens.get(self.navigator.shown()?).cloned()
     }
 
+    /// Goes to a thread that asks the person something itself (computer use), unless what shows has its aside open: the
+    /// question shows there, and the window stays where it was.
+    pub fn go_to_asking(&mut self, thread_id: &str, cx: &mut Context<Self>) {
+        if let Some(Screen::Board(project)) = self.shown_screen()
+            && let Some(talk) = project.read(cx).talk()
+            && talk.read(cx).shows_aside(thread_id, cx)
+        {
+            return;
+        }
+        let at = At::Thread {
+            thread_id: thread_id.to_owned(),
+        };
+        self.go(Place::on(HERE.to_owned(), at), cx);
+    }
+
     /// The task's conversation on show, where one is.
     pub fn shown_thread(&self) -> Option<Entity<TaskScreen>> {
         let shown = self.navigator.shown()?;
