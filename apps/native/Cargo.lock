@@ -602,6 +602,7 @@ dependencies = [
  "raw-window-handle",
  "serde_json",
  "sha2",
+ "sys-locale",
  "tray-icon",
  "uuid",
  "windows-sys 0.61.2",
@@ -781,6 +782,7 @@ dependencies = [
 name = "althar-words"
 version = "0.0.0"
 dependencies = [
+ "jiff 1.1.1",
  "ryu-js",
  "serde_json",
 ]

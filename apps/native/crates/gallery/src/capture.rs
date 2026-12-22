@@ -50,6 +50,8 @@ pub fn run(options: Options) -> Result<()> {
             .parse()
             .with_context(|| format!("the export's now, {now}"))?;
         clock::fix(now, jiff::tz::TimeZone::UTC);
+        // The browser the web's stories are drawn in writes its dates so.
+        althar_words::dates::write_in("en-US");
     }
     // As the web's capture draws: on a Mac, as Storybook is anywhere without the preload, with every loop (a running
     // project's arc, the light's drift) held at its start.

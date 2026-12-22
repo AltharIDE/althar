@@ -89,7 +89,7 @@ use althar_window::navigation::place::{At, Place};
 use althar_window::shared::composer::drafts::Drafts;
 use althar_window::state::{self, Saved};
 use althar_window::views::{Ask, WindowView};
-use althar_words::words;
+use althar_words::{dates, words};
 use futures_lite::future::{BoxedLocal, FutureExt as _};
 use gpui_kit::{AnyWindowHandle, App, AppContext, AsyncApp, Entity};
 
@@ -1198,11 +1198,16 @@ fn language(places: &Places) -> &'static str {
         .ok()
         .filter(|asked| !asked.is_empty())
         .unwrap_or(setting);
-    let system = system_languages(&|name| std::env::var(name).ok());
-    put_language_in_use(
-        &setting,
-        &system.iter().map(String::as_str).collect::<Vec<_>>(),
-    )
+    // A Mac and Windows list the person's languages themselves; elsewhere the environment does.
+    let system = if cfg!(any(target_os = "macos", target_os = "windows")) {
+        sys_locale::get_locales().collect()
+    } else {
+        system_languages(&|name| std::env::var(name).ok())
+    };
+    let system: Vec<&str> = system.iter().map(String::as_str).collect();
+    // While the words are English, dates keep to the system's own way of writing them.
+    dates::write_in(dates::shipped_for(&system));
+    put_language_in_use(&setting, &system)
 }
 
 /// Althar's icon, 128 pixels square: a full-size picture would silently overflow X11's property and leave the window
