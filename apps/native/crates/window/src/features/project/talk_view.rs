@@ -17,7 +17,6 @@ use althar_kit::foundations::{Icon, IconName};
 use althar_kit::primitives::{IconButton, IconButtonSize, LinkButton, Problem};
 use althar_kit_composer::behind::{Behind, BehindProps};
 use althar_kit_composer::composer::{Composer, ComposerHandlers, ComposerProps};
-use althar_kit_composer::context_ring::{ContextRing, ContextRingProps};
 use althar_kit_reads::shell::{CanvasRef, ThreadShellProvider};
 use althar_kit_thread::asides::{Aside as KitAside, AsideMoves as KitMoves, AsidePill};
 use althar_kit_thread::clear_chat::{ClearChatDialog, ClearKind as KitClear, ClearedLine};
@@ -32,8 +31,9 @@ use althar_store::screens::Thread;
 use althar_store::wire::CollectionKey;
 use althar_words::words;
 use gpui_kit::{
-    AnyElement, AnyView, App, AppContext as _, Context, Entity, IntoElement, ListScrollEvent,
-    ParentElement, Render, SharedString, Styled, Subscription, Task, WeakEntity, Window, div,
+    AnyElement, AnyView, App, AppContext as _, Context, Entity, FocusHandle, IntoElement,
+    ListOffset, ListScrollEvent, ParentElement, Render, SharedString, Styled, Subscription, Task,
+    WeakEntity, Window, div, px,
 };
 use jiff::Timestamp;
 
@@ -57,6 +57,7 @@ use crate::features::canvases::opening::ask_to_open;
 use crate::features::canvases::view::{CanvasDraft, CanvasScreen};
 use crate::features::elsewhere::unsent::UnsentBringIns;
 use crate::features::elsewhere::unsent_bring_in::UnsentBringIn;
+use crate::features::finder::reveal_search::{Hears as HearsWanted, on_wanted, take_for};
 use crate::features::task::changes::ran_last;
 use crate::features::task::composer_view::{AsideParts, RUNS, merging_back, merging_pills};
 use crate::features::task::screen::{TaskScreen, open_artifacts};
@@ -85,12 +86,12 @@ use crate::shared::merges::pinned_merges::PinnedMerges;
 use crate::shared::models::agents::can_pick;
 use crate::shared::models::browser::Browsing;
 use crate::shared::models::choice::Choice;
+use crate::shared::models::context_meter::{Compacting, Used, context_meter};
 use crate::shared::models::view::{OnChoice, model_choice};
 use crate::shared::tasks::running::{pill_of, run_id_of};
 use crate::shared::thread::artifact_view::newest_in_blocks;
 use crate::shared::thread::blocks::Block;
 use crate::shared::thread::host_view::{Over, ThreadHost, on_workbench};
-use crate::shared::thread::kit as thread_kit;
 use crate::shared::thread::view::{
     Answering, DrawAutomation, Draws, PartReads, ThreadAct, althar_mark, earlier_turns, ending_of,
 };
@@ -101,6 +102,12 @@ use crate::state::Saved;
 use crate::styles;
 use crate::views::live::{Holds, Live, scope};
 use crate::views::{Goes, Going, host};
+
+/// How many earlier pages are read for an item a search found, at most.
+const PAGES: usize = 10;
+
+/// Long enough for a frame, which makes the blocks of what was read.
+const FRAME: std::time::Duration = std::time::Duration::from_millis(50);
 
 static STYLES: Module = styles::module("renderer/features/project/Project.module.css");
 static ASIDES: Module = styles::module("renderer/features/project/Asides.module.css");
@@ -126,6 +133,11 @@ struct Made {
 pub struct Said;
 
 impl gpui_kit::EventEmitter<Said> for TalkScreen {}
+
+/// The conversation takes the room, as something in it is shown to the person.
+pub struct ShowsTalk;
+
+impl gpui_kit::EventEmitter<ShowsTalk> for TalkScreen {}
 
 impl gpui_kit::EventEmitter<ChangesTeam> for TalkScreen {}
 
@@ -182,6 +194,11 @@ pub struct TalkScreen {
     asked: Rc<RefCell<PlansAsked>>,
     saved: Saved,
     preferences: Rc<PreferenceStore>,
+    /// The block a search found, by its id, and the focus it takes; and whether it has yet to take it.
+    found: Option<(String, FocusHandle)>,
+    focuses_found: bool,
+    /// Hears an item a search wants shown.
+    _wanted: HearsWanted,
     earlier: Earlier,
     at_top: bool,
     ticks: Ticks,
@@ -249,6 +266,7 @@ impl TalkScreen {
                     asides,
                     docked: false,
                     pinned: PinnedMerges::new(&own),
+                    compacting: Rc::new(Compacting::new(&own)),
                     browsing: Browsing::new(&workspace, &saved, &own),
                     opens: {
                         let me = me.clone();
@@ -351,6 +369,12 @@ impl TalkScreen {
             answers: BTreeMap::new(),
             asked: Rc::default(),
             saved: kept,
+            found: None,
+            focuses_found: false,
+            _wanted: {
+                let told = scope.clone();
+                on_wanted(move || told.changed())
+            },
             earlier: Earlier::default(),
             at_top: false,
             ticks,
@@ -691,11 +715,11 @@ impl TalkScreen {
         let again = self.earlier.failed().is_none() || arrived;
         let ready = self.thread.is_some() && self.model.head().is_some();
         if ready && again && self.earlier.wants(at_top, !self.model.earlier()) {
-            self.read_earlier(cx);
+            self.read_earlier(cx).detach();
         }
     }
 
-    fn read_earlier(&mut self, cx: &mut Context<TalkScreen>) {
+    fn read_earlier(&mut self, cx: &mut Context<TalkScreen>) -> Task<()> {
         let workspace = self.live.read(cx).workspace().clone();
         self.earlier.begin();
         cx.notify();
@@ -711,7 +735,48 @@ impl TalkScreen {
                 cx.notify();
             });
         })
+    }
+
+    /// Takes the person to an item of the conversation, one a search found: earlier pages are read until one has it.
+    fn show_item(&self, item: String, cx: &mut Context<TalkScreen>) {
+        cx.emit(ShowsTalk);
+        cx.spawn(async move |this, cx| {
+            for _ in 0..PAGES {
+                // Its blocks are made as it is drawn.
+                cx.background_executor().timer(FRAME).await;
+                let Ok(Some(reading)) = this.update(cx, |this, cx| {
+                    let done = this.reveal(&item, cx) || !this.model.earlier();
+                    cx.notify();
+                    (!done && this.earlier.failed().is_none()).then(|| this.read_earlier(cx))
+                }) else {
+                    return;
+                };
+                reading.await;
+            }
+        })
         .detach();
+    }
+
+    /// Scrolls to an item's block, where the conversation holds it.
+    fn reveal(&mut self, item: &str, cx: &mut Context<TalkScreen>) -> bool {
+        let Some((at, id)) = self.made.as_ref().and_then(|made| {
+            let at = (made.blocks.iter()).position(|block| holds_item(block, item))?;
+            Some((at, made.blocks[at].id().to_owned()))
+        }) else {
+            return false;
+        };
+        self.found = Some((id, cx.focus_handle()));
+        self.focuses_found = true;
+        // Made anew, as what it draws the block with changed.
+        self.made_of = None;
+        let list = self.blocks.list();
+        list.pause_following_tail();
+        // Its first row is what opens the conversation.
+        list.scroll_to(ListOffset {
+            item_ix: at + 1,
+            offset_in_item: px(0.),
+        });
+        true
     }
 
     fn go(&self, at: At, cx: &mut App) {
@@ -1116,6 +1181,7 @@ impl TalkScreen {
                 previews: self.model.composing().previews.clone(),
                 pushing: false,
                 opens_comments: false,
+                found: self.found.clone(),
                 here: None,
                 now,
                 versions: Rc::new(|_| String::new()),
@@ -1165,6 +1231,13 @@ impl Render for TalkScreen {
             }
             .into_any_element();
         };
+        // A message found by a search: the conversation opens on it.
+        if self.shown
+            && let Some(item) = take_for(self.model.thread_id())
+        {
+            self.asides.back();
+            self.show_item(item, cx);
+        }
         self.ticks.shown(self.shown, self.model.moves(&head));
         self.see();
         let open = self.asides.open();
@@ -1191,6 +1264,11 @@ impl Render for TalkScreen {
         // With a stand-in for each draft that is a task, its card not read yet, where it will be.
         let placed = self.model.drafting().placed(&self.model.items());
         let made = self.made(&head, &placed, now, cx);
+        if std::mem::take(&mut self.focuses_found)
+            && let Some((_, focus)) = &self.found
+        {
+            focus.focus(window, cx);
+        }
         let count = made.blocks.len();
         let earlier = (
             self.earlier.reading(),
@@ -1220,7 +1298,7 @@ impl Render for TalkScreen {
                     .into_iter()
                     .collect();
                 opening.extend(earlier_turns(&earlier, move |cx| {
-                    let _ = me.update(cx, |this, cx| this.read_earlier(cx));
+                    let _ = me.update(cx, |this, cx| this.read_earlier(cx).detach());
                 }));
                 opening.extend(cleared.as_ref().map(cleared_line));
                 return opening;
@@ -1282,6 +1360,12 @@ impl Render for TalkScreen {
                 .into_any_element(),
         )
     }
+}
+
+/// Whether a block of the conversation's shows an item: its own, or a part of its turn.
+fn holds_item(block: &Block, item: &str) -> bool {
+    block.id() == item
+        || matches!(block, Block::Turn(turn) if turn.parts.iter().any(|part| part.id() == item))
 }
 
 /// The coordinator's composer's pick, as who leads a new aside.
@@ -1428,6 +1512,8 @@ pub struct TalkComposer {
     /// What is open on the composer's edge, one at a time: the runs' chip, or a merging pill, pinned there while the thread
     /// scrolls on.
     pinned: PinnedMerges,
+    /// Its agent's context, being compacted from the ring.
+    compacting: Rc<Compacting>,
     browsing: Browsing,
     /// Opens a run's address beside the conversation.
     opens: OnAddress,
@@ -1794,11 +1880,6 @@ fn said(words: String, way: LinkButton) -> AnyElement {
         .into_any_element()
 }
 
-/// Tokens as the context's ring says them, in thousands.
-fn thousands(tokens: f64) -> f64 {
-    (tokens / 1000.0).round()
-}
-
 impl Render for TalkComposer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<TalkComposer>) -> impl IntoElement {
         let text = &words().app.projects.project_view;
@@ -1948,34 +2029,23 @@ impl Render for TalkComposer {
             }
         }
         // A new aside has used nothing of the coordinator's context.
-        if let Some(session) = session.filter(|_| !new)
-            && let Some(context) = session
-                .context
-                .as_ref()
-                .filter(|context| context.size.get() > 0.0)
-        {
-            let (used, total) = (thousands(context.used.get()), thousands(context.size.get()));
-            let compacts = model.clone();
-            composer = composer.meter(
-                ContextRing::new("coordinator-context", used, total)
-                    .props(ContextRingProps {
-                        used,
-                        total,
-                        model: Some(thread_kit::model(&model.names().model(
-                            Some(&session.agent_id),
-                            session.model.as_deref(),
-                            session.account.as_deref(),
-                        ))),
-                        ..ContextRingProps::default()
-                    })
-                    .on_compact(move |_, _| compacts.conversation().compact())
-                    .on_clear({
-                        let me = me.clone();
-                        move |_, cx| {
-                            let _ = me.update(cx, |this, cx| this.ask(ClearKind::Forget, cx));
-                        }
-                    }),
-            );
+        let compacts = model.clone();
+        let ring = context_meter(
+            "coordinator-context",
+            session.filter(|_| !new),
+            &model.names(),
+            Used {
+                usage: head.usage.as_deref(),
+                heading: words().app.projects.project_view.usage_heading,
+            },
+            &self.compacting,
+            move || compacts.conversation().compacts(),
+        );
+        if let Some(ring) = ring {
+            let me = me.clone();
+            composer = composer.meter(ring.on_clear(move |_, cx| {
+                let _ = me.update(cx, |this, cx| this.ask(ClearKind::Forget, cx));
+            }));
         }
         if let Some(agents) = model.agents().filter(|agents| !agents.is_empty())
             && let Some(choice) = lead.or_else(|| model.chosen(&head))

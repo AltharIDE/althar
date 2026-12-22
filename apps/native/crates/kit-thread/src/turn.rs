@@ -11,9 +11,9 @@ use althar_kit::{
 };
 use althar_words::words;
 use gpui_kit::{
-    AnyElement, App, ElementId, InteractiveElement as _, IntoElement, ParentElement, RenderOnce,
-    Role, SharedString, StatefulInteractiveElement as _, StyleRefinement, Styled, Window, div,
-    prelude::FluentBuilder as _,
+    AnyElement, App, ElementId, FocusHandle, InteractiveElement as _, IntoElement, ParentElement,
+    RenderOnce, Role, SharedString, StatefulInteractiveElement as _, StyleRefinement, Styled,
+    Window, div, prelude::FluentBuilder as _,
 };
 
 use althar_kit::foundations::IconName;
@@ -45,10 +45,17 @@ pub struct Turn {
     copy: Option<SharedString>,
     on_quote: Option<OnQuote>,
     bare: bool,
+    focus: Option<FocusHandle>,
     style: StyleRefinement,
 }
 
 impl Turn {
+    /// Can be given focus, as the block a search found is; no Tab stops at it.
+    pub fn focus(mut self, focus: FocusHandle) -> Turn {
+        self.focus = Some(focus);
+        self
+    }
+
     pub fn new(id: impl Into<ElementId>, speaker: Speaker) -> Turn {
         Turn {
             id: id.into(),
@@ -59,6 +66,7 @@ impl Turn {
             copy: None,
             on_quote: None,
             bare: false,
+            focus: None,
             style: StyleRefinement::default(),
         }
     }
@@ -168,7 +176,13 @@ impl IntoEl for Turn {
             .when(forced.hover, |turn| turn.state(State::Hover, true))
             .attr("data-arrivals", "")
             .attr("data-turn", "")
-            .on(div().id(self.id).role(Role::Article).aria_label(name))
+            .on(div()
+                .id(self.id)
+                .role(Role::Article)
+                .aria_label(name)
+                .when_some(self.focus, |turn, focus| {
+                    turn.track_focus(&focus.tab_stop(false))
+                }))
             .observed()
             .refine(&self.style);
         if !self.bare {
