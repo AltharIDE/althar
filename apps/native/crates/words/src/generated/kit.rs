@@ -45,7 +45,7 @@ pub struct KitFoundations {
 }
 impl KitFoundations {
     pub fn task_kept_here(&self, this_device: &str) -> KitFoundationsTaskKeptHereAnswer {
-        (self.task_kept_here)(this_device)
+        crate::pseudo::table((self.task_kept_here)(this_device))
     }
 }
 
@@ -3233,15 +3233,15 @@ pub struct KitComposer {
 }
 impl KitComposer {
     pub fn composer(&self, keys: &KitComposerComposerKeys<'_>) -> ComposerText {
-        (self.composer)(keys)
+        crate::pseudo::table((self.composer)(keys))
     }
 
     pub fn dictation_tray(&self, computer: &str) -> DictationTrayText {
-        (self.dictation_tray)(computer)
+        crate::pseudo::table((self.dictation_tray)(computer))
     }
 
     pub fn model_browser(&self, pin_chord: &str) -> ModelBrowserText {
-        (self.model_browser)(pin_chord)
+        crate::pseudo::table((self.model_browser)(pin_chord))
     }
 }
 
@@ -7637,7 +7637,7 @@ pub struct KitSetup {
 }
 impl KitSetup {
     pub fn project_setup(&self, this_device: &str) -> ProjectSetupText {
-        (self.project_setup)(this_device)
+        crate::pseudo::table((self.project_setup)(this_device))
     }
 
     pub fn project_setup_hosts(&self, names: &[&str]) -> String {
@@ -7645,19 +7645,19 @@ impl KitSetup {
     }
 
     pub fn repository_files(&self, device: Option<&str>) -> RepositoryFilesText {
-        (self.repository_files)(device)
+        crate::pseudo::table((self.repository_files)(device))
     }
 
     pub fn repository_map(&self, this_device: &str) -> RepositoryMapText {
-        (self.repository_map)(this_device)
+        crate::pseudo::table((self.repository_map)(this_device))
     }
 
     pub fn repository_pick(&self, this_device: &str, chord: &str) -> RepositoryPickText {
-        (self.repository_pick)(this_device, chord)
+        crate::pseudo::table((self.repository_pick)(this_device, chord))
     }
 
     pub fn task_folder_place(&self, file_manager: &str) -> TaskFolderPlaceText {
-        (self.task_folder_place)(file_manager)
+        crate::pseudo::table((self.task_folder_place)(file_manager))
     }
 
     pub fn task_folder_place_size(&self, bytes: f64) -> String {
@@ -7669,19 +7669,19 @@ impl KitSetup {
     }
 
     pub fn keep_awake(&self, this_device: &str) -> KeepAwakeText {
-        (self.keep_awake)(this_device)
+        crate::pseudo::table((self.keep_awake)(this_device))
     }
 
     pub fn agents_at_once(&self, this_device: &str) -> AgentsAtOnceText {
-        (self.agents_at_once)(this_device)
+        crate::pseudo::table((self.agents_at_once)(this_device))
     }
 
     pub fn open_files_in(&self, file_manager: &str) -> OpenFilesInText {
-        (self.open_files_in)(file_manager)
+        crate::pseudo::table((self.open_files_in)(file_manager))
     }
 
     pub fn new_project_defaults(&self, this_device: &str) -> KitSetupNewProjectDefaultsAnswer {
-        (self.new_project_defaults)(this_device)
+        crate::pseudo::table((self.new_project_defaults)(this_device))
     }
 }
 
@@ -10223,7 +10223,7 @@ impl ComputersText {
 
     /// Its Agents at once, as the workspace's is, said of it.
     pub fn at_once(&self, name: &str) -> KitSetupComputersAtOnceAnswer {
-        (self.at_once)(name)
+        crate::pseudo::table((self.at_once)(name))
     }
 
     /// A repository it can't fetch, from where; what signs its git in there; and that it checks again by itself.
@@ -11206,31 +11206,31 @@ pub struct KitScreens {
 }
 impl KitScreens {
     pub fn account_door(&self, this_device: &str) -> AccountDoorText {
-        (self.account_door)(this_device)
+        crate::pseudo::table((self.account_door)(this_device))
     }
 
     pub fn cloud_account_panel(&self, this_device: &str) -> CloudAccountPanelText {
-        (self.cloud_account_panel)(this_device)
+        crate::pseudo::table((self.cloud_account_panel)(this_device))
     }
 
     pub fn your_account(&self, on: &KitScreensYourAccountOn<'_>) -> YourAccountText {
-        (self.your_account)(on)
+        crate::pseudo::table((self.your_account)(on))
     }
 
     pub fn welcome(&self, on: &KitScreensWelcomeOn<'_>) -> WelcomeText {
-        (self.welcome)(on)
+        crate::pseudo::table((self.welcome)(on))
     }
 
     pub fn workspace_welcome(&self, this_device: &str) -> WorkspaceWelcomeText {
-        (self.workspace_welcome)(this_device)
+        crate::pseudo::table((self.workspace_welcome)(this_device))
     }
 
     pub fn new_project(&self, on: &KitScreensNewProjectOn<'_>) -> NewProjectText {
-        (self.new_project)(on)
+        crate::pseudo::table((self.new_project)(on))
     }
 
     pub fn project_rules(&self, this_device: &str) -> ProjectRulesText {
-        (self.project_rules)(this_device)
+        crate::pseudo::table((self.project_rules)(this_device))
     }
 }
 

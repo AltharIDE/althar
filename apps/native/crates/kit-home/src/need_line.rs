@@ -147,7 +147,7 @@ impl Styled for NeedLine {
 }
 
 /// The command a permission asks for, once and short: its first command or two, and what they leave out.
-fn glance(command: &str) -> El {
+fn glance(id: &ElementId, command: &str) -> El {
     let glance = command_glance(command);
     el(&STYLES, "glance")
         .children(glance.lines.into_iter().map(|line| {
@@ -155,7 +155,7 @@ fn glance(command: &str) -> El {
                 el(&CODE, "code")
                     .class(&STYLES, "command")
                     .tag("code")
-                    .on(div().id(SharedString::from(format!("glance-{line}"))))
+                    .on(div().id((id.clone(), SharedString::from(format!("glance-{line}")))))
                     // The part the capture follows as its colour eases, once the line is answered.
                     .finish(|host| host.part("code").into_any_element())
                     .text(line),
@@ -245,7 +245,7 @@ impl RenderOnce for NeedLine {
         let main = el(&STYLES, "main")
             .child(title)
             .map(|main| match (command, self.brief) {
-                (Some(command), _) => main.child(glance(&command)),
+                (Some(command), _) => main.child(glance(&self.id, &command)),
                 (None, Some(Brief::Words(brief))) => {
                     main.child(el(&STYLES, "brief body").tag("p").text(brief))
                 }
@@ -268,7 +268,7 @@ impl RenderOnce for NeedLine {
                 el(&STYLES, "actions").child(
                     el(&STYLES, "said")
                         .tag("span")
-                        .element(
+                        .glyph(
                             Icon::new(if answer.denied {
                                 IconName::Close
                             } else {

@@ -418,7 +418,7 @@ impl RenderOnce for Item {
                         .id(mark.clone())
                         .on(div().id(mark))
                         .finish(|mark| mark.part("mark").into_any_element())
-                        .element(Icon::new(IconName::Terminal).size(12.)),
+                        .glyph(Icon::new(IconName::Terminal).size(12.)),
                 )
             }
         };

@@ -246,7 +246,7 @@ impl RenderOnce for CommandComposer {
                         el(&STYLES, "prompt")
                             .tag("span")
                             .attr("aria-hidden", "true")
-                            .element(Icon::new(IconName::Terminal).size(14.)),
+                            .glyph(Icon::new(IconName::Terminal).size(14.)),
                     )
                     .element(Provide::new(
                         Rc::new(Form::new(add.clone())),
@@ -385,7 +385,7 @@ fn outcomes(value: CommandRuleDecision, choose: Choose, window: &mut Window, cx:
                     el(&STYLES, "choiceDisc")
                         .tag("span")
                         .attr("aria-hidden", "true")
-                        .element(Icon::new(icon).size(13.)),
+                        .glyph(Icon::new(icon).size(13.)),
                 )
                 .child(
                     el(&STYLES, "choiceName")
