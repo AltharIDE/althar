@@ -172,6 +172,7 @@ impl RenderOnce for Instructions {
         .default_value(self.value.to_string())
         .placeholder(text.placeholder)
         .rows(5)
+        .max_length(self.limit)
         .on_change({
             let (typed, on_change) = (typed.clone(), self.on_change.clone());
             move |value, window, cx| {

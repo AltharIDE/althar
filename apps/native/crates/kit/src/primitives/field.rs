@@ -540,7 +540,18 @@ impl RenderOnce for Field {
                 }
                 Kept::Lines(state) => {
                     window.subscribe(state, cx, move |state, event, window, cx| match event {
-                        InputEvent::Change => on_change(state.read(cx).value(), window, cx),
+                        InputEvent::Change => {
+                            let mut value = state.read(cx).value();
+                            let over = handler.upgrade().and_then(|listening| {
+                                let listening = listening.read(cx);
+                                within_length(listening.longest?, &listening.last, &value)
+                            });
+                            if let Some(held) = over {
+                                value = held.clone();
+                                state.update(cx, |input, cx| input.set_value(held, window, cx));
+                            }
+                            on_change(value, window, cx)
+                        }
                         InputEvent::PressEnter {
                             secondary: true, ..
                         } => {
@@ -1040,6 +1051,26 @@ mod tests {
             wide.set(whole[0].1.floor() + 19.);
             assert_eq!(rows(cx).len(), 2, "{words:?}");
         }
+    }
+
+    /// An area holds to its longest as a line does, as a browser's `maxLength` on a `<textarea>` does.
+    #[test]
+    fn an_area_stops_at_its_longest() {
+        let mut app = app();
+        let held = Rc::new(RefCell::new(SharedString::default()));
+        let typed = held.clone();
+        let cx = open(&mut app, move |_, _| {
+            let typed = typed.clone();
+            Field::area("notes")
+                .aria_label("Notes")
+                .max_length(3)
+                .on_change(move |value, _, _| *typed.borrow_mut() = value.clone())
+                .into_any_element()
+        });
+        keys("tab", cx);
+        cx.simulate_input("abcde");
+        frame(cx);
+        assert_eq!(held.borrow().as_ref(), "abc");
     }
 
     /// The line a parent asks for is the one the field draws: what it puts there shows, first drawn or later, and the
