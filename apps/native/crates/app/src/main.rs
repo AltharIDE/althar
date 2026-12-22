@@ -1234,6 +1234,7 @@ impl Shell {
         self.app_quit
             .quitting
             .store(true, std::sync::atomic::Ordering::SeqCst);
+        pages::quitting();
         self.here.close();
         self.elsewhere.close();
         dictation::stop(cx);

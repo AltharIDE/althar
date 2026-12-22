@@ -155,6 +155,8 @@ pub(crate) struct Asleep {
     /// The size it was laid out at, and where its log stood: a mark an agent holds goes on from there.
     pub(crate) viewport: Viewport,
     pub(crate) mark: u64,
+    /// It didn't go to sleep: what drew it stopped, which its bar says until it is loaded again.
+    pub(crate) stopped: bool,
 }
 
 impl Asleep {
@@ -164,6 +166,7 @@ impl Asleep {
             title: standing.title.clone(),
             viewport: standing.viewport,
             mark,
+            stopped: false,
         }
     }
 }
@@ -507,10 +510,9 @@ impl Beside {
         let asleep = locked(&self.asleep).get(owner).cloned();
         if let (true, Some(asleep), Some(named)) = (shown, asleep, owner_of_str(owner))
             && self.page_of(owner).is_none()
+            && let Ok((page, standing)) = self.wake(&named, &asleep)
         {
-            if let Ok((page, standing)) = self.wake(&named, &asleep) {
-                self.emulates(page, standing);
-            }
+            self.emulates(page, standing);
         }
         let told = locked(&self.pages).get_mut(owner).map(|held| {
             if held.shown && !shown {
@@ -755,7 +757,26 @@ impl Beside {
     /// How an owner's page stands, as its bar shows it; `None` where none is open.
     pub fn state(&self, owner: &str) -> Option<PageState> {
         let pages = locked(&self.pages);
-        let held = pages.get(owner)?;
+        let Some(held) = pages.get(owner) else {
+            let asleep = locked(&self.asleep);
+            let stopped = asleep.get(owner).filter(|asleep| asleep.stopped)?;
+            return Some(PageState {
+                address: if stopped.url == BLANK {
+                    String::new()
+                } else {
+                    stopped.url.clone()
+                },
+                title: stopped.title.clone(),
+                loading: false,
+                back: false,
+                forward: false,
+                viewport: stopped.viewport,
+                line: Some(Line::Gone),
+                working: false,
+                pointing: false,
+                preview_files: None,
+            });
+        };
         let standing = locked(&held.standing);
         Some(PageState {
             address: if standing.url == BLANK {
@@ -833,6 +854,14 @@ impl Beside {
     /// Sends an owner's page back, forward, to load again or to stop loading (pages.ts's `going`).
     pub fn person_move(&self, owner: &str, to: PageMove) {
         let Some((page, standing)) = self.held(owner) else {
+            // What drew it stopped: loaded again, it opens where it was.
+            let stopped = locked(&self.asleep)
+                .get(owner)
+                .is_some_and(|asleep| asleep.stopped);
+            if stopped && to == PageMove::Reload {
+                self.shown(owner, true);
+                self.tell(owner, self.page_of(owner));
+            }
             return;
         };
         let to = match to {
@@ -1206,7 +1235,10 @@ impl Beside {
                                 // The whole helper went, not the page: it opens again where it was, as one asleep does.
                                 if matches!(event, PageEvent::Gone) {
                                     let mark = locked(logs).mark();
-                                    let kept = Asleep::of(&locked(&keep), mark);
+                                    let kept = Asleep {
+                                        stopped: true,
+                                        ..Asleep::of(&locked(&keep), mark)
+                                    };
                                     locked(&asleep).insert(owner_id.clone(), kept);
                                 }
                             }

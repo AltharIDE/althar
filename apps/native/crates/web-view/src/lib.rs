@@ -27,6 +27,7 @@ pub use pane::{
 use std::sync::Arc;
 use std::time::Duration;
 
+use althar_kit::primitives::Field;
 use althar_tokens::{Rgba as TokenRgba, Theme};
 use althar_web::accessible::{Part, Tree};
 use althar_web::canvases::pan::{self, Hold, Panning};
@@ -94,6 +95,8 @@ pub struct PageView {
     pan: Option<(Panning, Pans)>,
     /// The dialog the page shows, until it is answered: its kind, words and a prompt's own answer.
     dialog: Option<(String, String, String)>,
+    /// How many it has shown: each prompt's field is its own.
+    dialogs: usize,
     standing: Standing,
     frame: Option<Arc<RenderImage>>,
     /// Frames painted before the newest, dropped from the atlas as the next frame is drawn.
@@ -168,6 +171,7 @@ impl PageView {
             pressed: None,
             pan: None,
             dialog: None,
+            dialogs: 0,
             standing,
             frame: None,
             stale: Vec::new(),
@@ -233,6 +237,7 @@ impl PageView {
             pressed: None,
             pan: None,
             dialog: None,
+            dialogs: 0,
             standing: Standing::Open,
             frame: None,
             stale: Vec::new(),
@@ -380,7 +385,10 @@ impl PageView {
                         message,
                         default,
                         ..
-                    } => self.dialog = Some((kind, message, default)),
+                    } => {
+                        self.dialogs += 1;
+                        self.dialog = Some((kind, message, default));
+                    }
                     FromHelper::DialogClosed { .. } => self.dialog = None,
                     // The system's own picker, as the page asked; what the person chose goes back to it.
                     FromHelper::Choose {
@@ -923,7 +931,7 @@ impl Render for PageView {
             cx.drop_image(old, Some(window));
         }
         // A dialog the page shows, over it, until the person or an agent answers it.
-        let dialog = self.dialog.as_ref().map(|(kind, message, _)| {
+        let dialog = self.dialog.as_ref().map(|(kind, message, default)| {
             let words = &words().kit.browser.page_dialog;
             let button =
                 |id: &'static str, label: &'static str, accept: bool, cx: &mut Context<Self>| {
@@ -964,6 +972,20 @@ impl Render for PageView {
                 .text_size(px(13.))
                 .text_color(colour(theme.t_1))
                 .child(SharedString::from(message.clone()))
+                // A prompt's own answer, as the page offers it until the person writes theirs.
+                .children((kind == "prompt").then(|| {
+                    let me = cx.entity().downgrade();
+                    Field::new(("page-dialog-answer", self.dialogs))
+                        .aria_label(message.clone())
+                        .default_value(default.clone())
+                        .on_change(move |words, _, cx| {
+                            let _ = me.update(cx, |this, _| {
+                                if let Some((_, _, answer)) = &mut this.dialog {
+                                    *answer = words.to_string();
+                                }
+                            });
+                        })
+                }))
                 .child(
                     div()
                         .flex()

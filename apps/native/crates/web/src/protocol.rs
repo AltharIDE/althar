@@ -208,6 +208,10 @@ pub enum ToHelper {
         page: PageId,
         shown: bool,
     },
+    /// A page nobody looks at makes no sound.
+    Muted {
+        page: PageId,
+    },
     /// Whether a page that asks to stay as it is left is left all the same, as when an agent acts on it.
     Leaves {
         page: PageId,
