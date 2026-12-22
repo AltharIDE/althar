@@ -66,10 +66,10 @@ pub fn set_update_hosts(of: impl Fn(&str) -> Option<Rc<dyn UpdateHost>> + 'stati
 }
 
 /// One workspace's update, and the copy of its command.
-struct Updating {
-    model: WorkspaceUpdating,
+pub struct Updating {
+    pub model: Rc<WorkspaceUpdating>,
     /// The release it was looked at on; none before the workspace said.
-    release: Option<String>,
+    pub release: Option<String>,
     copied: bool,
     scope: Scope,
     _putting_back: Option<Task<()>>,
@@ -98,7 +98,8 @@ fn release_of(workspace: &Workspace) -> Option<String> {
     Some(client.info()?.app_version.clone())
 }
 
-fn updating_of(workspace: &Rc<Workspace>, cx: &mut App) -> Option<Entity<Updating>> {
+/// The workspace's update, the window's one: none where the window can't ask after it, as on this computer's own.
+pub fn updating_of(workspace: &Rc<Workspace>, cx: &mut App) -> Option<Entity<Updating>> {
     let release = release_of(workspace);
     let updates = cx.try_global::<Updates>()?;
     let kept = updates.kept.borrow().get(&workspace.id).cloned();
@@ -112,7 +113,7 @@ fn updating_of(workspace: &Rc<Workspace>, cx: &mut App) -> Option<Entity<Updatin
     let made = cx.new(|cx| {
         let (scope, _hearing) = scope(workspace, cx);
         Updating {
-            model: WorkspaceUpdating::new(host, &scope),
+            model: Rc::new(WorkspaceUpdating::new(host, &scope)),
             release,
             copied: false,
             scope,

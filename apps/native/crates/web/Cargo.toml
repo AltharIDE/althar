@@ -7,6 +7,10 @@ rust-version.workspace = true
 license.workspace = true
 description = "Web content for the native app, without GPUI or CEF: the helper's protocol, its frames over shared memory, CEF's first-use download, the helper's lifetime, and the rules Electron's main process kept for pages and canvases."
 
+[features]
+# What the specs hold an agent's typing by (`held`). A release never has it.
+test-hooks = []
+
 [dependencies]
 althar-words = { path = "../words" }
 base64 = "=0.22.1"

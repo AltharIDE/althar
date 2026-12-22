@@ -25,6 +25,10 @@ pub trait WorkspacesHost {
     fn here(&self) -> Option<WorkspaceState>;
     /// Opens a workspace (`local` or a saved one's id) in this window's place, on a project where one is given.
     fn open(&self, id: &str, project_id: Option<&str>);
+    /// Opens a workspace in a window of its own, beside this one.
+    fn open_apart(&self, id: &str) {
+        self.open(id, None);
+    }
     /// Renames a saved workspace.
     fn rename(&self, id: &str, name: &str) -> Result<(), String>;
     fn forget(&self, id: &str) -> BoxedLocal<Result<(), String>>;
@@ -256,6 +260,11 @@ impl Manage {
     /// Opens a workspace in this window's place.
     pub fn open(&self, id: &str, project_id: Option<&str>) {
         self.host.open(id, project_id);
+    }
+
+    /// Opens a workspace in a window of its own, beside this one.
+    pub fn open_apart(&self, id: &str) {
+        self.host.open_apart(id);
     }
 
     /// Forgets a saved workspace: gone at once, with Undo; put back where the app couldn't forget it. `then` runs once

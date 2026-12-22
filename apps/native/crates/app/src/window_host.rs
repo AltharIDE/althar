@@ -32,7 +32,7 @@ use althar_shell::system::sounds::{SOUNDS, alert_sounds, play_sound};
 use althar_window::host::{
     AddedFrom, AppIconChoice, ClonePlace, EdgePlace, EdgeRoom, Feature, FoundRepositories,
     FoundRepository, Host, ImageRefused, NotificationsShown, OpenedReport, PickFor, PictureKept,
-    ReportChoices, SentReport, StoragePlace, TaskFoldersHost, UpdateGlance,
+    ReportChoices, SentReport, StoragePlace, TaskFoldersHost, UpdateGlance, WelcomeMilestone,
 };
 use althar_window::shared::account::cloud_account::{
     CLOUD_PICTURE_BYTES, Picture as Portrait, choose_picture_words,
@@ -292,6 +292,18 @@ fn picture_of(image: image::RgbaImage) -> Option<Picture> {
 }
 
 impl Host for AppHost {
+    fn welcome_usage(&self, milestone: WelcomeMilestone) {
+        let usage = self.services.usage();
+        match milestone {
+            WelcomeMilestone::Step(step) => usage.welcome("step", Some(step), None),
+            WelcomeMilestone::Project { way, created } => {
+                let outcome = if created { "created" } else { "not_created" };
+                usage.welcome("project", Some(way), Some(outcome));
+            }
+            WelcomeMilestone::Completed => usage.welcome("completed", None, None),
+        }
+    }
+
     fn app_version(&self) -> Option<String> {
         Some(env!("ALTHAR_VERSION").to_owned())
     }
