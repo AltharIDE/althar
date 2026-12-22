@@ -1,6 +1,6 @@
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { delimiter, join } from 'node:path'
+import { join } from 'node:path'
 
 import type { PageCall, PageDone } from '@althar/runtime/pageBridge'
 import { budget } from '@althar/testing/budget'
@@ -9,7 +9,7 @@ import sharp from 'sharp'
 import type { App, Box, LaunchOptions, Loc, Win } from './app'
 import { appKind, expect, launch } from './driver'
 import { ELECTRON } from './electron'
-import { NATIVE } from './native'
+import { NAMED, NATIVE } from './native'
 
 /*
  * The web page beside a conversation, or in its tab, from the inside: what a script comes to in it, the person's pointer
@@ -91,24 +91,20 @@ const nativeInside = async (home: string, camera: boolean, options: LaunchOption
   const kept = join(home, 'profile', 'desktop.json')
   mkdirSync(join(home, 'profile'), { recursive: true })
   if (!existsSync(kept)) writeFileSync(kept, JSON.stringify({ keepWorkingOnClose: true }))
-  // What would go to the person's browser is written down instead. (Where the system opens one by a program on the path.)
-  const folder = mkdtempSync(join(tmpdir(), 'althar-outside-'))
-  const outside = join(folder, 'opened')
-  writeFileSync(outside, '')
-  writeFileSync(join(folder, 'xdg-open'), `#!/bin/sh\nprintf '%s\\n' "$1" >> '${outside}'\n`)
-  chmodSync(join(folder, 'xdg-open'), 0o755)
+  const folder = mkdtempSync(join(tmpdir(), 'althar-page-'))
   const app = await launch(
     home,
     {
       ALTHAR_QUIT_WITHOUT_ASKING: '0',
-      PATH: `${folder}${delimiter}${process.env.PATH ?? ''}`,
       ...(camera ? { ALTHAR_WEB_FAKE_MEDIA: '1' } : {}),
     },
     options,
   )
   const asks = NATIVE.get(app)
   if (asks === undefined) throw new Error('Not a native app of the driver')
-  let { window } = app
+  const { window } = app
+  /** What went to the person's browser, which the driver catches. */
+  const opened: Array<string> = []
   type Shown = { readonly owner: string; readonly bounds: Box | null; readonly focused: boolean } | null
   const shown = async () => (await asks('inside shown')).page as Shown
   const run = async <T>(script: string) => (await asks(`inside eval ${JSON.stringify(script)}`)).value as T
@@ -144,12 +140,10 @@ const nativeInside = async (home: string, camera: boolean, options: LaunchOption
       const { width } = await sharp(picture).metadata()
       return width === box.width ? picture : sharp(picture).resize({ width: box.width }).png().toBuffer()
     },
-    outside: () =>
-      Promise.resolve(
-        readFileSync(outside, 'utf8')
-          .split('\n')
-          .filter((line) => line !== ''),
-      ),
+    outside: async () => {
+      opened.push(...(await app.outside()))
+      return opened
+    },
     // Started, then asked after: the driver answers one thing at a time, and a call may wait on what the spec does next.
     drive: async (owner, call) => {
       const { number } = await asks(`inside drive ${owner} ${JSON.stringify(call)}`)
@@ -176,7 +170,10 @@ const nativeInside = async (home: string, camera: boolean, options: LaunchOption
       // Back where it was, at its size, as a page's reload comes back to its own address.
       const [{ asked }, { width, height }] = [await asks('state'), await asks('window')]
       await app.closeWindow({ reopening: 'destroyed' })
-      window = await app.windowAgain()
+      // The one opened in its place is the same to a spec, and the parts it holds are found there, as in a page's reload.
+      const [named, again] = [NAMED.get(window), NAMED.get(await app.windowAgain())]
+      if (named === undefined || again === undefined) throw new Error('Not a window of the native driver')
+      named.name = again.name
       await window.setSize(Number(width), Number(height))
       await asks(`inside at ${String(asked)}`)
       await window.still()

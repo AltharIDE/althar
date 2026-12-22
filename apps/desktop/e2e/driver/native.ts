@@ -197,6 +197,9 @@ const xShot = (pid: number, path: string) => {
 }
 
 /** What asks a native app's driver, for the little a spec reads past it (page.ts). */
+/** Each window's name in the app, as the driver asks after it: another window opened in its place takes it on, and its parts with it. */
+export const NAMED = new WeakMap<Win, { name: string }>()
+
 export const NATIVE = new WeakMap<App, (command: string) => Promise<Record<string, unknown>>>()
 
 /** The native app on `home`, launched with the environment the specs give Electron's. */
@@ -791,6 +794,7 @@ export const launchNative = async (home: string, env: Record<string, string>, op
       },
       openApart: async (id) => void (await ask(`apart ${id}`)),
     }
+    NAMED.set(window, named)
     return window
   }
 
