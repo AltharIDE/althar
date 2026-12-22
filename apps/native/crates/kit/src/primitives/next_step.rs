@@ -16,7 +16,10 @@ use crate::{
     css::{El, Module, el},
     foundations::{Icon, IconName},
     primitives::{
-        Button, ButtonSize, ButtonVariant, SplitButton, handlers::Then, overlay::OpenWith,
+        Button, ButtonSize, ButtonVariant, SplitButton,
+        handlers::Then,
+        overlay::OpenWith,
+        provide::{Provide, provided},
     },
     theme::colour,
 };
@@ -75,13 +78,17 @@ impl RenderOnce for NextSteps {
                                 ..edge(0., line)
                             }])
                         })
-                        .child(step),
+                        .child(Provide::new(Rc::new(InStrip), step)),
                 )
             })
     }
 }
 
 static STYLES: Module = Module::new("primitives/NextStep/NextStep.module.css");
+
+/// Said by a strip to the steps in it: what its module says of them is for the steps in a strip (`.steps .press`),
+/// and one standing alone is a small quiet button of its own size.
+struct InStrip;
 
 type MakeMenu = Box<dyn FnOnce(OpenWith) -> AnyElement>;
 
@@ -212,6 +219,12 @@ impl RenderOnce for NextStep {
             cx.stop_propagation();
             on_press(window, cx);
         };
+        let in_strip = provided::<InStrip>().is_some();
+        // The module's classes, as the web gives them.
+        let (classes, more) = match self.signal {
+            true => ("press signal", "press more signal"),
+            false => ("press", "press more"),
+        };
         let act = step.relative();
         match self.menu {
             Some((menu, more_label)) => {
@@ -221,10 +234,11 @@ impl RenderOnce for NextStep {
                     .variant(ButtonVariant::Quiet)
                     .busy(self.busy)
                     .disabled(self.disabled)
-                    .strip(self.signal)
+                    .when(in_strip, |split| split.strip(self.signal).flex_1())
                     .on_click(move |_, window, cx| press(window, cx))
                     .menu(menu)
-                    .flex_1()
+                    .main_class(&STYLES, classes)
+                    .more_class(&STYLES, more)
                     .min_w(px(0.));
                 act.child(split).into_any_element()
             }
@@ -232,19 +246,23 @@ impl RenderOnce for NextStep {
                 let mut button = Button::new(self.id, words)
                     .size(ButtonSize::Small)
                     .variant(ButtonVariant::Quiet)
+                    .class(&STYLES, classes)
                     .busy(self.busy)
                     .disabled(self.disabled)
-                    .strip(self.signal)
                     .on_click(move |_, window, cx| press(window, cx))
                     .when(self.arrow, |button| button.trailing_icon(IconName::Arrow))
-                    .flex_1()
-                    .justify_center()
-                    .min_w(px(0.))
-                    .h(px(36.))
-                    .px(px(14.))
-                    .rounded(px(0.))
-                    .text_size(px(12.))
-                    .font_weight(FontWeight::SEMIBOLD);
+                    .when(in_strip, |button| {
+                        button
+                            .strip(self.signal)
+                            .flex_1()
+                            .justify_center()
+                            .min_w(px(0.))
+                            .h(px(36.))
+                            .px(px(14.))
+                            .rounded(px(0.))
+                            .text_size(px(12.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                    });
                 if let Some(label) = self.label {
                     button = button.aria_label(label);
                 }
