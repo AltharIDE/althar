@@ -141,7 +141,7 @@ impl ControlCenter {
         }
     }
 
-    /// Its name, where it isn't Settings.
+    /// Its panel's name for a screen reader, in place of "Settings".
     pub fn label(mut self, label: impl Into<SharedString>) -> ControlCenter {
         self.popover = self.popover.label(label);
         self
