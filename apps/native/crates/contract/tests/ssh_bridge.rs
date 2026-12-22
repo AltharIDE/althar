@@ -253,6 +253,82 @@ fn says_the_host_didnt_become_ready_where_openssh_ends_saying_nothing() {
     assert_eq!(refused.reason, "HostUnavailable");
 }
 
+/// A program that says `words` on its stderr and ends, as OpenSSH and wsl.exe do where they fail.
+fn failing(words: &str) -> (tempfile::TempDir, PathBuf) {
+    let folder = tempfile::tempdir().unwrap();
+    let program = folder.path().join("ssh");
+    std::fs::write(
+        &program,
+        format!("#!/bin/sh\necho '{words}' >&2\nexit 255\n"),
+    )
+    .unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    (folder, program)
+}
+
+#[test]
+fn says_why_openssh_or_wsl_failed_and_nothing_of_what_it_printed() {
+    let _one = one_at_a_time();
+    for (words, reason) in [
+        ("Host key verification failed.", "SshHostKeyRejected"),
+        (
+            "me@secret-host: Permission denied (publickey).",
+            "SshAuthenticationFailed",
+        ),
+    ] {
+        let (_folder, program) = failing(words);
+        let refused = block_on(ssh::open(&program, &HashMap::new(), &target(), HOME))
+            .err()
+            .expect("refused");
+        assert_eq!(refused.reason, reason);
+        assert!(!format!("{refused:?}").contains("secret-host"));
+    }
+    let distro = WslTarget {
+        distro: "Ubuntu".into(),
+        user: None,
+    };
+    let (_folder, program) = failing("Error code: Wsl/Service/WSL_E_DISTRO_NOT_FOUND");
+    let refused = block_on(wsl::open(&program, &HashMap::new(), &distro, HOME))
+        .err()
+        .expect("refused");
+    assert_eq!(refused.reason, "WslDistroMissing");
+    let nowhere = PathBuf::from("/nowhere/ssh");
+    let refused = block_on(ssh::open(&nowhere, &HashMap::new(), &target(), HOME))
+        .err()
+        .expect("refused");
+    assert_eq!(refused.reason, "SshUnavailable");
+}
+
+#[test]
+fn goes_on_as_the_socket_of_a_release_that_knows_no_owner() {
+    let _one = one_at_a_time();
+    let key = DeviceKey::create().unwrap();
+    // It refuses the option and ends; asked again without it, it is the account's socket.
+    let (folder, socket) = playing(&[
+        Step::Write(authenticated(HOME, "socket")),
+        Step::Write("[0]".into()),
+    ]);
+    let program = folder.path().join("older");
+    std::fs::write(
+        &program,
+        format!(
+            "#!/bin/sh\ncase \"$*\" in *--device-id*) echo '--device-id requires revoke-device' >&2; exit 2;; esac\nexec '{}' \"$@\"\n",
+            socket.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let bridged = block_on(ssh::connect(
+        &program,
+        &HashMap::new(),
+        &target(),
+        HOME,
+        Some((OWNER, &key)),
+    ))
+    .unwrap();
+    assert_eq!(bridged.identity.role, ClientRole::Socket);
+}
+
 #[test]
 fn takes_a_distros_workspace_through_wsl_exes_bridge_as_its_socket() {
     let _one = one_at_a_time();

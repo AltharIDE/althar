@@ -675,9 +675,11 @@ impl ChangeView {
 
         // ---- The layer it opens in: Escape and a press outside close it. ----
         let close: Act = {
-            let (kept, on_close) = (kept.clone(), on_close.clone());
+            // Weakly: the layer it keeps keeps this, and would otherwise never be let go, so the window's keys would
+            // stay the view's once it has closed.
+            let (kept, on_close) = (kept.downgrade(), on_close.clone());
             Rc::new(move |window, cx| {
-                let opener = kept.read(cx).opener.clone();
+                let opener = kept.upgrade().and_then(|kept| kept.read(cx).opener.clone());
                 on_close(window, cx);
                 after_frame(window, cx, move |window, cx| {
                     if let Some(opener) = opener.and_then(|opener| opener.upgrade()) {
@@ -687,11 +689,11 @@ impl ChangeView {
             })
         };
         let on_escape: althar_kit::primitives::OnEscape = {
-            let (close, kept, box_focus) = (close.clone(), kept.clone(), box_focus.clone());
+            let (close, kept, box_focus) = (close.clone(), kept.downgrade(), box_focus.clone());
             Rc::new(move |_, window, cx| {
                 // Escape in a comment's box leaves the box, not the view.
                 if box_focus.contains_focused(window, cx) {
-                    kept.update(cx, |kept, _| {
+                    let _ = kept.update(cx, |kept, _| {
                         kept.picking = None;
                         kept.editing = None;
                     });
@@ -1868,7 +1870,11 @@ mod tests {
     //! `packages/ui/tests/outputs/ChangeView`, and what the stories' plays hold it to: the files down the side, the one
     //! you're on beside them, and j and k to go through them.
 
-    use std::{cell::RefCell, rc::Rc, time::Duration};
+    use std::{
+        cell::{Cell, RefCell},
+        rc::Rc,
+        time::Duration,
+    };
 
     use althar_kit::observe;
     use gpui_kit::{Modifiers, MouseButton, VisualTestContext, accesskit, div, point};
@@ -2391,5 +2397,38 @@ mod tests {
         );
         shown.keys("up");
         assert_eq!(shown.heard.last(), "select src/charges/limit.ts");
+    }
+
+    /// Closed, it lets the window's keys go: nothing is open over the page any more.
+    #[test]
+    fn leaves_nothing_over_the_page_once_it_is_gone() {
+        let app = Box::leak(Box::new(app()));
+        let open_now = Rc::new(Cell::new(true));
+        let shown = open_now.clone();
+        let cx = open(app, move |_, _| {
+            let mut page = div();
+            if shown.get() {
+                let props: ChangeViewProps =
+                    serde_json::from_value(props(json!({}))).expect("props");
+                let closes = shown.clone();
+                page = page.child(ChangeView::new(
+                    "view",
+                    props,
+                    |_, _, _| {},
+                    move |window, _| {
+                        closes.set(false);
+                        window.refresh();
+                    },
+                ));
+            }
+            page.into_any_element()
+        });
+        after(Duration::from_secs(1), cx);
+        assert!(cx.update(|window, cx| althar_kit::primitives::overlaid(window, cx)));
+        keys("escape", cx);
+        after(Duration::from_secs(1), cx);
+        after(Duration::from_secs(1), cx);
+        assert!(!open_now.get());
+        assert!(!cx.update(|window, cx| althar_kit::primitives::overlaid(window, cx)));
     }
 }

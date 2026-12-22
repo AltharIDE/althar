@@ -5,7 +5,7 @@
 use std::rc::Rc;
 
 use althar_shell::updates::CheckSaid;
-use gpui_kit::{App, AsyncApp, PromptButton, PromptLevel};
+use gpui_kit::{AnyWindowHandle, App, AsyncApp, PromptButton, PromptLevel};
 
 use crate::Shell;
 
@@ -14,6 +14,10 @@ pub enum UpdateAsk {
     Check(Done),
     Restart(Done),
 }
+
+/// How many times, and how far apart, a window being opened for a question is looked for: ten seconds in all.
+const OPENS_WITHIN: u32 = 200;
+const EACH: std::time::Duration = std::time::Duration::from_millis(50);
 
 /// Dropped as what was asked is over, which the window hears.
 pub type Done = async_channel::Sender<()>;
@@ -37,19 +41,40 @@ impl Shell {
             let found = finding.recv().await;
             drop(done);
             if let Ok(Some(said)) = found {
-                cx.update(|cx| shell.say_check(&said, cx));
+                // Asked from a Mac's menu with no window open: one opens to say it in.
+                if let Some(window) = shell.window_to_ask_in(cx).await {
+                    cx.update(|cx| shell.say_check(&said, window, cx));
+                }
             }
         })
         .detach();
     }
 
-    fn say_check(self: &Rc<Shell>, said: &CheckSaid, cx: &mut App) {
-        let Some(window) = cx
-            .active_window()
-            .or_else(|| self.front(cx).map(|window| window.handle))
-        else {
-            return;
+    /// The window a question of the app's stands in: the one in front, or one opened for it; none where none opens.
+    pub(crate) async fn window_to_ask_in(
+        self: &Rc<Shell>,
+        cx: &mut AsyncApp,
+    ) -> Option<AnyWindowHandle> {
+        let front = |shell: &Rc<Shell>, cx: &mut AsyncApp| {
+            cx.update(|cx| {
+                let ours = shell.front(cx).map(|window| window.handle);
+                ours.map(|ours| cx.active_window().unwrap_or(ours))
+            })
         };
+        if let Some(window) = front(self, cx) {
+            return Some(window);
+        }
+        cx.update(|cx| self.forward(cx));
+        for _ in 0..OPENS_WITHIN {
+            cx.background_executor().timer(EACH).await;
+            if let Some(window) = front(self, cx) {
+                return Some(window);
+            }
+        }
+        None
+    }
+
+    fn say_check(self: &Rc<Shell>, said: &CheckSaid, window: AnyWindowHandle, cx: &mut App) {
         let level = if said.warning {
             PromptLevel::Warning
         } else {

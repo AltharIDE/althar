@@ -121,6 +121,12 @@ pub enum ToHelper {
         page: PageId,
         url: String,
     },
+    /// An agent is at work on it, or no longer: a page that asks to stay is left all the same as an agent's action leaves
+    /// it, where the person's own leaving is the page's to stop.
+    Working {
+        page: PageId,
+        working: bool,
+    },
     /// `back`, `forward`, `reload` or `stop`.
     Move {
         page: PageId,
@@ -303,9 +309,14 @@ pub enum FromHelper {
     },
     /// An address that opens in the person's own browser, not here: a sign-in of one of Althar's services, as
     /// Electron's `goOutside` sent it.
+    ///
+    /// `from` is what the browser opens instead, where the sign-in was come to by a redirect or by the page's own script:
+    /// where that set out from.
     Outside {
         page: PageId,
         url: String,
+        #[serde(default)]
+        from: Option<String>,
     },
     /// A download the page started, refused: never kept here (Electron's `will-download`). One from a web address
     /// is `offered` to the person's own browser, which keeps it where they keep downloads.

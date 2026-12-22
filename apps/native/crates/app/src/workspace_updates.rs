@@ -10,6 +10,8 @@ use std::time::{Duration, Instant};
 use althar_client::elsewhere::model::{
     ConnectionState, HostReleaseNews, RemoteWorkspace, WorkspaceUpdateCheck, WorkspaceUpdated,
 };
+use althar_contract::transport::ssh::process_environment;
+use althar_contract::transport::wsl::wsl_program;
 use althar_shell::services::Services;
 use althar_shell::workspaces::release::{find_newest_release, newest_host_version};
 use althar_shell::workspaces::run::{Cancel, run_program};
@@ -64,7 +66,7 @@ impl AppUpdates {
             .log(log)
             .claim(claim);
         if cfg!(windows) {
-            updates = updates.wsl(PathBuf::from("wsl.exe"));
+            updates = updates.wsl(wsl_program(None, &process_environment()));
         }
         Rc::new(AppUpdates {
             updates: Box::leak(Box::new(updates)),
@@ -132,8 +134,7 @@ impl UpdatesOf {
 
 impl UpdateHost for UpdatesOf {
     fn workspace(&self) -> Option<RemoteWorkspace> {
-        let saved = self.elsewhere.controller().list().ok()?;
-        saved.into_iter().find(|one| one.id == self.id)
+        self.elsewhere.saved_of(&self.id)
     }
 
     fn connected(&self) -> bool {

@@ -5,6 +5,7 @@
 use std::collections::HashSet;
 use std::sync::OnceLock;
 
+use althar_client::elsewhere::model::WorkspaceProject;
 use althar_contract::{
     ConnectionList, ConnectionSummary, ConnectionSummaryState, HeardConnectionSummary, Product,
 };
@@ -25,26 +26,6 @@ pub struct ProjectHere {
     /// The host's address and its path there, as Althar knows them: github.com, acme/site.
     pub host: String,
     pub path: String,
-}
-
-/// A remote of one of this computer's projects, as its window told main.
-// host: the workspaces overview's `projects.local.list`, once the host port carries it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct LocalRemote {
-    pub product: String,
-    pub url: String,
-    pub host: String,
-    pub path: String,
-}
-
-/// One of this computer's projects, as its window told main.
-// host: the workspaces overview's `projects.local.list`, once the host port carries it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct LocalProject {
-    pub id: String,
-    pub name: String,
-    pub ink: String,
-    pub remotes: Vec<LocalRemote>,
 }
 
 /// An address as a server's base is compared: its origin and path, no trailing slash, whatever its case. None for no
@@ -165,7 +146,7 @@ fn source_key(source: &CloneFrom) -> String {
 /// workspace can clone (`clone_from_here`) as its connections in `list` stand; none elsewhere (`on_a_workspace` is false in
 /// this computer's own window).
 pub fn projects_here(
-    local: &[LocalProject],
+    local: &[WorkspaceProject],
     list: Option<&ConnectionList>,
     on_a_workspace: bool,
 ) -> Vec<ProjectHere> {
@@ -175,8 +156,9 @@ pub fn projects_here(
     let mut seen = HashSet::new();
     let mut here = Vec::new();
     for project in local {
-        for remote in &project.remotes {
-            let Ok(product) = serde_json::from_value::<Product>(remote.product.clone().into())
+        for remote in project.remotes.iter().flatten() {
+            let named = remote.product.clone();
+            let Some(product) = named.and_then(|named| serde_json::from_value(named.into()).ok())
             else {
                 continue;
             };
@@ -204,6 +186,7 @@ pub fn projects_here(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use althar_client::elsewhere::model::WorkspaceProjectRemote;
     use serde_json::json;
 
     fn here(product: Product, url: &str, path: &str) -> ProjectHere {
@@ -305,32 +288,36 @@ mod tests {
 
     #[test]
     fn offers_each_repository_once_and_only_on_another_computers_workspace() {
-        let remote = |url: &str| LocalRemote {
-            product: "github".into(),
+        let remote = |url: &str| WorkspaceProjectRemote {
+            product: Some("github".into()),
             url: url.into(),
             host: "github.com".into(),
             path: "acme/site".into(),
         };
         let local = vec![
-            LocalProject {
+            WorkspaceProject {
                 id: "p1".into(),
                 name: "Site".into(),
                 ink: "blue".into(),
-                remotes: vec![remote("https://github.com/acme/site")],
+                working: 0,
+                yours: 0,
+                remotes: Some(vec![remote("https://github.com/acme/site")]),
             },
-            LocalProject {
+            WorkspaceProject {
                 id: "p2".into(),
                 name: "Site again".into(),
                 ink: "red".into(),
-                remotes: vec![
+                working: 0,
+                yours: 0,
+                remotes: Some(vec![
                     remote("https://github.com/acme/site.git/"),
-                    LocalRemote {
-                        product: "other".into(),
+                    WorkspaceProjectRemote {
+                        product: Some("other".into()),
                         url: "x".into(),
                         host: "x".into(),
                         path: "a/b".into(),
                     },
-                ],
+                ]),
             },
         ];
         assert!(projects_here(&local, None, false).is_empty());

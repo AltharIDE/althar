@@ -8,7 +8,7 @@ import { join, resolve } from 'node:path'
 import { artifactPath } from '@althar/runtime/artifacts'
 import { test } from '@playwright/test'
 import { expect, launch, type Win } from './driver/driver'
-import { openFirstProject, say, toConversation } from './driver/flows'
+import { openFirstProject, say, startTask, toConversation } from './driver/flows'
 import { repository } from '../tests/repository'
 
 /*
@@ -52,6 +52,9 @@ const refusingHost = async () => {
   return { url: `http://127.0.0.1:${port}/kestrel/api.git`, close: () => new Promise((done) => server.close(done)) }
 }
 
+/** One pixel, as a PNG. */
+const PICTURE = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='
+
 const shoot = async (window: Win, name: string) => {
   await window.mouse.move(1400, 880)
   await window.still()
@@ -89,6 +92,10 @@ const onTheWorkspace = async () => {
   const host = await refusingHost()
   const repo = repository(root)
   execFileSync('git', ['remote', 'add', 'origin', 'https://github.test/kestrel/api.git'], { cwd: repo })
+  // A picture of the repository's, for a lead there to publish.
+  writeFileSync(join(repo, 'receipt.png'), Buffer.from(PICTURE, 'base64'))
+  execFileSync('git', ['add', 'receipt.png'], { cwd: repo })
+  execFileSync('git', ['-c', 'user.name=E2E', '-c', 'user.email=e2e@example.test', 'commit', '-q', '-m', 'A receipt'], { cwd: repo })
   const app = await launch(root, { ALTHAR_FAKE_REMOTE: host.url }).catch(async (error: unknown) => {
     daemon.kill('SIGTERM')
     await ended
@@ -216,6 +223,32 @@ test('a workspace’s window shows its lead’s pictures, and says why its host 
     await remote.keyboard.press('Escape')
     await stuck.scrollIntoViewIfNeeded()
     await shoot(remote, 'workspace-work-stuck')
+  } finally {
+    await close()
+  }
+})
+
+// The workspace here is this computer under another name, with the same store: this holds that the picture shows, not that
+// it came through the workspace's connection.
+test('a workspace’s window shows a picture its lead publishes', async () => {
+  test.skip(
+    process.platform === 'win32' || !existsSync('/usr/sbin/sshd') || !existsSync('/usr/bin/ssh-keygen'),
+    'Needs an OpenSSH daemon to stand in for the workspace.',
+  )
+  const { remote, close } = await onTheWorkspace()
+  try {
+    await startTask(remote, 'Keep the receipt')
+    await remote
+      .getByRole('button', { name: /Keep the receipt/ })
+      .first()
+      .click()
+    await toConversation(remote)
+    await say(remote, 'Publish the receipt. [lead:canvas-file receipt.png]')
+    const panel = remote.getByRole('complementary', { name: 'receipt' })
+    await expect(panel).toBeVisible()
+    await expect(panel.getByRole('img', { name: 'receipt' })).toBeVisible()
+    await expect(panel.getByText('Althar couldn’t read this canvas.')).toHaveCount(0)
+    await shoot(remote, 'workspace-work-picture')
   } finally {
     await close()
   }

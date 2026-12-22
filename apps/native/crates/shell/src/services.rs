@@ -11,6 +11,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::RecvTimeoutError;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -31,6 +32,7 @@ use crate::preferences::{AppPreferences, Preferences};
 use crate::quit::{Work, work_in};
 use crate::report::bundle::ReportApp;
 use crate::report::facts::facts_in;
+use crate::report::store::store_facts;
 use crate::report::{Reports, ReportsOptions, WAIT_RUNTIME};
 use crate::runtime::{
     AfterExit, FromRuntime, RESTARTS_PER_MINUTE, Runtime, RuntimeEvent, ToRuntime,
@@ -129,6 +131,7 @@ impl AttentionHooks for NoWindow {
     }
     fn working(&self, _now: bool) {}
     fn waiting(&self, _count: u64) {}
+    fn badge(&self, _count: u64) {}
     fn notifications(&self, _state: &NotificationsState) {}
     fn awake_refused(&self, _refused: bool) {}
 }
@@ -159,6 +162,9 @@ impl AttentionHooks for Told {
     fn waiting(&self, count: u64) {
         self.window.waiting(count);
     }
+    fn badge(&self, count: u64) {
+        self.window.badge(count);
+    }
     fn notifications(&self, state: &NotificationsState) {
         self.window.notifications(state);
     }
@@ -170,11 +176,20 @@ impl AttentionHooks for Told {
 /// The system and its version, as a report names it: `Linux 6.8.0`.
 pub fn system_name() -> String {
     match platform() {
-        "darwin" => format!("macOS {}", os_release()),
+        "darwin" => format!("macOS {}", mac_version().unwrap_or_else(os_release)),
         "win32" => format!("Windows {}", os_release()),
         "linux" => format!("Linux {}", os_release()),
         other => format!("{other} {}", os_release()),
     }
+}
+
+/// A Mac's version as people say it, `26.5`, from the system's own list; none elsewhere.
+fn mac_version() -> Option<String> {
+    let list = "/System/Library/CoreServices/SystemVersion.plist";
+    let said = std::fs::read_to_string(list).ok()?;
+    let after = said.split_once("<key>ProductVersion</key>")?.1;
+    let version = after.split_once("<string>")?.1.split_once("</string>")?.0;
+    Some(version.trim().to_owned())
 }
 
 /// Where a report goes, and its mail: the environment's, else the build's (`ALTHAR_REPORT_URL`, `ALTHAR_REPORT_EMAIL`),
@@ -253,10 +268,28 @@ impl Services {
             app: app.clone(),
             preferences: preferences.clone(),
             names: {
-                let ask = ask.clone();
+                let (runtime, asks) = (runtime.clone(), asks.clone());
+                let preferences = preferences.clone();
                 Arc::new(move || {
-                    let said = ask(&|request_id| ToRuntime::Names { request_id }, WAIT_NAMES)?;
-                    facts_in(&said).map(|facts| facts.names())
+                    // The runtime holds the store while it runs, and one that can't say yet adds no name; the store
+                    // itself is read only where none runs.
+                    let said = match runtime.get() {
+                        None => None,
+                        Some(runtime) => {
+                            let asked = asks.ask(
+                                |request_id| ToRuntime::Names { request_id },
+                                |message| runtime.post(message),
+                            );
+                            match asked.recv_timeout(WAIT_NAMES) {
+                                Err(RecvTimeoutError::Timeout) => return None,
+                                Err(RecvTimeoutError::Disconnected) => None,
+                                Ok(said) => value_of(&said),
+                            }
+                        }
+                    };
+                    said.and_then(|said| facts_in(&said))
+                        .or_else(|| store_facts(&preferences.profile()))
+                        .map(|facts| facts.names())
                 })
             },
             mask: mask.clone(),
@@ -586,6 +619,21 @@ impl Services {
             .ok()
             .and_then(|said| value_of(&said))
             .and_then(|value| work_in(&value))
+    }
+
+    /// Asks the runtime which of these owners' tasks are over, waiting at most `wait`; none where it isn't there or
+    /// didn't say. Blocking.
+    pub fn settled_among(&self, owners: Vec<String>, wait: Duration) -> Vec<String> {
+        self.runtime()
+            .and_then(|runtime| {
+                self.asks.ask_value(
+                    |request_id| ToRuntime::SettledAmong { request_id, owners },
+                    |message| runtime.post(message),
+                    wait,
+                )
+            })
+            .and_then(|settled| serde_json::from_value(settled).ok())
+            .unwrap_or_default()
     }
 
     /// Tells the runtime a folder the person chose, and gives the grant the window opens it by (Electron's

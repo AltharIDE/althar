@@ -25,7 +25,7 @@ use althar_client::elsewhere::connections::{self, Connections};
 use althar_client::elsewhere::controller::{self, Controller, Opening, Owner};
 use althar_client::elsewhere::glances::WorkspaceGlances;
 use althar_client::elsewhere::model::{
-    PairingInfo, RemoteWorkspace, SetupAction, SetupTarget, WindowWorkspace, WorkspaceSetup,
+    PairingInfo, Reach, RemoteWorkspace, SetupAction, SetupTarget, WindowWorkspace, WorkspaceSetup,
     WslLook,
 };
 use althar_client::elsewhere::pairing::{Pairing, pairer};
@@ -34,10 +34,15 @@ use althar_client::elsewhere::store::SavedWorkspaces;
 use althar_client::{HERE, Standing, Workspaces};
 use althar_contract::HeardAttention;
 use althar_contract::transport::https::decode_pairing_code;
+use althar_contract::transport::ssh::process_environment;
+use althar_shell::diagnostics::crashes::host_name;
 use althar_shell::preferences::flags::HeldFlags;
 use althar_shell::services::Services;
 use althar_shell::system::open::open_external;
+use althar_shell::workspaces::run;
 use althar_shell::workspaces::transports::ShellTransports;
+use althar_shell::workspaces::wsl::distros::{look_at_wsl, native_run};
+use althar_shell::workspaces::wsl::keeper::{WslKeepers, native_keeper};
 use althar_shell::workspaces::wsl::paths::WslFolders;
 use althar_store::sync::{Options, Pages, Runtime};
 use althar_window::features::workspaces::connect::same_distro;
@@ -47,6 +52,7 @@ use gpui_kit::App;
 
 use crate::keys::ThreadedKeys;
 use crate::setups::AppSetups;
+use crate::workers::apart;
 use crate::workspace_updates::AppUpdates;
 
 /// How many items a page of a thread reads, as this computer's workspace reads them.
@@ -63,30 +69,68 @@ fn unopened() -> String {
 
 /// This computer's name, as a workspace it pairs with lists the device: its host name, 120 characters at most.
 fn computer_name() -> String {
-    #[cfg(unix)]
-    {
-        let mut name = [0u8; 256];
-        // SAFETY: the buffer is as long as said; gethostname NUL-terminates what fits.
-        if unsafe { libc::gethostname(name.as_mut_ptr().cast(), name.len()) } == 0 {
-            let end = name
-                .iter()
-                .position(|byte| *byte == 0)
-                .unwrap_or(name.len());
-            let name: String = String::from_utf8_lossy(&name[..end])
-                .chars()
-                .take(120)
-                .collect();
-            if !name.is_empty() {
-                return name;
-            }
+    let name: String = (host_name().unwrap_or_default().trim().chars())
+        .take(120)
+        .collect();
+    if name.is_empty() {
+        let said = &words().main.app.workspace_connections;
+        return said.computer_name.to_owned();
+    }
+    name
+}
+
+/// The distros in WSL kept running while Althar is open, each with a workspace set up or opened in this run; none off
+/// Windows. What starts or stops one runs on a thread of its own, as each is a program run.
+#[derive(Clone)]
+struct Distros(Option<Arc<WslKeepers>>);
+
+impl Distros {
+    fn on_a_thread(&self, does: impl FnOnce(&WslKeepers) + Send + 'static) {
+        if let Some(keepers) = self.0.clone() {
+            let _ = std::thread::Builder::new()
+                .name("althar-wsl-keeper".into())
+                .spawn(move || does(&keepers));
         }
     }
-    words()
-        .main
-        .app
-        .workspace_connections
-        .computer_name
-        .to_owned()
+
+    fn keep(&self, distro: &str) {
+        let distro = distro.to_owned();
+        self.on_a_thread(move |keepers| keepers.keep(&distro));
+    }
+
+    fn release(&self, distro: &str) {
+        let distro = distro.to_owned();
+        self.on_a_thread(move |keepers| keepers.release(&distro));
+    }
+
+    /// As Althar starts: those running already that have a workspace saved, so their tasks go on with no window on them.
+    /// None is started for it.
+    fn keep_running(&self, saved: Vec<String>) {
+        if saved.is_empty() {
+            return;
+        }
+        self.on_a_thread(move |keepers| {
+            let look = look_at_wsl(
+                &native_run,
+                &run::Cancel::new(),
+                &process_environment(),
+                true,
+            );
+            for distro in look.distros {
+                if distro.running && saved.contains(&distro.name) {
+                    keepers.keep(&distro.name);
+                }
+            }
+        });
+    }
+}
+
+/// The distro a saved workspace is in, where it is in one.
+fn distro_of(workspace: &RemoteWorkspace) -> Option<&str> {
+    match &workspace.reach {
+        Reach::Wsl { wsl } => Some(&wsl.distro),
+        _ => None,
+    }
 }
 
 /// A workspace elsewhere heard through its own connection, the one its windows' screens read through.
@@ -118,7 +162,8 @@ impl HomeAttentionEvents for Told {
 
     fn failed(&self, id: &str, reason: &str) {
         self.0.attention().workspace_gone(id);
-        eprintln!("a workspace elsewhere isn't heard: {reason}");
+        let line = format!("Couldn't hear what {id} says needs you: {reason}");
+        self.0.log().warn(&line, &[]);
     }
 }
 
@@ -136,6 +181,7 @@ pub struct Elsewhere {
     pub updates: Rc<AppUpdates>,
     /// The WSL folders picked or dropped in this run, by the ids the windows hold them by.
     pub folders: Arc<WslFolders>,
+    distros: Distros,
 }
 
 /// The first window's owner: this computer's.
@@ -155,6 +201,7 @@ impl Elsewhere {
         overview_changed: async_channel::Sender<()>,
         cx: &App,
     ) -> (Rc<Elsewhere>, async_channel::Receiver<Opening>) {
+        let distros = Distros(cfg!(windows).then(|| Arc::new(WslKeepers::new(native_keeper()))));
         let threaded = ThreadedKeys::start(profile.to_owned(), window.to_owned());
         let setups = AppSetups::new(
             profile.to_owned(),
@@ -162,6 +209,7 @@ impl Elsewhere {
             threaded.owners(),
             computer_name(),
             services.clone(),
+            distros.0.clone(),
             cx,
         );
         let updates = AppUpdates::new(
@@ -170,6 +218,7 @@ impl Elsewhere {
             computer_name(),
             services.clone(),
         );
+        let usage = services.clone();
         let attention = WorkspaceAttention::new(
             Rc::new(OwnConnection(workspaces.clone())),
             Rc::new(Told(services)),
@@ -215,7 +264,7 @@ impl Elsewhere {
                 cancel
                     .or(checked)
                     .await
-                    .ok_or_else(unopened)?
+                    .ok_or_else(|| words().main.app.workspace_process.cancelled.to_owned())?
                     .map_err(|error| althar_client::Failed::of(error).words())
             })
         });
@@ -230,6 +279,10 @@ impl Elsewhere {
         options.wsl_folder = Rc::new(move |id, distro| {
             let (of, path) = held.of(id.as_str()?)?;
             (of == distro).then_some(path)
+        });
+        options.usage = Rc::new(move |event| {
+            let now = std::time::SystemTime::now();
+            usage.usage().record(&event.said(), now);
         });
         let keys: Rc<dyn Keys> = Rc::new(threaded);
         // The controller, once it's made: what pairing and the glances ask of it.
@@ -260,6 +313,35 @@ impl Elsewhere {
         options.glances = Some(glances);
         let controller = Controller::new(options);
         *made.borrow_mut() = Rc::downgrade(&controller);
+        {
+            // A distro runs while Althar is open, once a window connected to its workspace.
+            let (distros, following) = (distros.clone(), Rc::downgrade(&controller));
+            let standing = Rc::downgrade(&workspaces);
+            workspaces.subscribe(move |id| {
+                let (Some(workspaces), Some(controller)) =
+                    (standing.upgrade(), following.upgrade())
+                else {
+                    return;
+                };
+                if workspaces.standing(id) != Some(Standing::Connected) {
+                    return;
+                }
+                let saved = controller.list().unwrap_or_default();
+                if let Some(distro) = saved.iter().find(|one| one.id == id).and_then(distro_of) {
+                    distros.keep(distro);
+                }
+            });
+        }
+        {
+            let saved = controller.list().unwrap_or_default();
+            distros.keep_running(
+                saved
+                    .iter()
+                    .filter_map(distro_of)
+                    .map(str::to_owned)
+                    .collect(),
+            );
+        }
         let connections = Connections::new(connections::Options {
             controller,
             workspaces,
@@ -271,11 +353,8 @@ impl Elsewhere {
             // The system's opener is told on a thread of its own: it may wait on the browser.
             open_page: Rc::new(|url| {
                 let url = url.to_owned();
-                std::thread::spawn(move || {
-                    if let Err(why) = open_external(&url) {
-                        eprintln!("a confirmation's page didn't open: {why}");
-                    }
-                });
+                let opening = apart(move || open_external(&url).map_err(|why| why.to_string()));
+                Box::pin(opening)
             }),
             store: Rc::new(|| Options {
                 kept: None,
@@ -296,6 +375,7 @@ impl Elsewhere {
             setups,
             updates,
             folders,
+            distros,
         });
         (elsewhere, openings)
     }
@@ -361,7 +441,11 @@ impl Elsewhere {
         self.attention.stop();
         self.updates.stop();
         self.setups.stop();
+        if let Some(keepers) = &self.distros.0 {
+            keepers.stop();
+        }
         self.connections.close();
+        self.controller().flush();
     }
 }
 
@@ -451,8 +535,23 @@ impl althar_window::features::workspaces::manage::WorkspacesHost for AppWorkspac
 
     fn forget(&self, id: &str) -> BoxedLocal<Result<(), String>> {
         let connections = self.elsewhere.connections.clone();
+        // Its distro isn't kept running for it any more, unless another saved workspace is there.
+        let saved = self.elsewhere.controller().list().unwrap_or_default();
+        let distro = (saved.iter().find(|one| one.id == id))
+            .and_then(distro_of)
+            .filter(|distro| {
+                !(saved.iter()).any(|one| one.id != id && distro_of(one) == Some(*distro))
+            })
+            .map(str::to_owned);
+        let distros = self.elsewhere.distros.clone();
         let (owner, id) = (self.owner, serde_json::json!(id));
-        Box::pin(async move { connections.forget(owner, &id).await })
+        Box::pin(async move {
+            connections.forget(owner, &id).await?;
+            if let Some(distro) = distro {
+                distros.release(&distro);
+            }
+            Ok(())
+        })
     }
 
     fn restore(&self, id: &str) -> BoxedLocal<Result<(), String>> {
@@ -520,8 +619,8 @@ impl althar_window::features::workspaces::connect::ConnectHost for AppWorkspaces
         self.elsewhere.setups.act(action);
     }
 
-    fn wsl(&self, _fresh: bool) -> Option<BoxedLocal<Result<WslLook, String>>> {
-        self.elsewhere.setups.wsl()
+    fn wsl(&self, fresh: bool) -> Option<BoxedLocal<Result<WslLook, String>>> {
+        self.elsewhere.setups.wsl(fresh)
     }
 
     fn saved_distros(&self) -> HashSet<String> {

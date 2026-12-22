@@ -25,14 +25,14 @@ use althar_shell::preferences::consent::do_not_track;
 use althar_shell::preferences::flags::HeldFlags;
 use althar_shell::preferences::language::languages_offered;
 use althar_shell::report::bundle::Picture;
-use althar_shell::report::{Sent, Via, WIDEST_SENT};
+use althar_shell::report::{LARGEST_PNG, Sent, Via, WIDEST_SENT};
 use althar_shell::runtime::{Runtime, ToRuntime};
 use althar_shell::services::{Services, packaged};
 use althar_shell::system::clipboard::token_in;
 use althar_shell::system::icons;
 use althar_shell::system::open::open_external;
 use althar_shell::system::sounds::{SOUNDS, alert_sounds, play_sound};
-use althar_shell::windows::external::outside_address;
+use althar_shell::windows::external::{outside_address, thread_link_address};
 use althar_shell::windows::scheme::Scheme;
 use althar_shell::workspaces::wsl::paths::{WslFolders, wsl_path_of};
 use althar_window::features::workspaces::connect::ConnectHost;
@@ -53,7 +53,7 @@ use althar_window::shared::window::preferences::Preferences;
 use althar_words::words;
 use base64::Engine as _;
 use futures_lite::future::{BoxedLocal, FutureExt};
-use gpui_kit::{App, AsyncApp, PathPromptOptions, SharedString, Task};
+use gpui_kit::{App, AsyncApp, PathPromptOptions, SharedString, Task, WindowAppearance};
 use serde_json::Value;
 
 use crate::chrome::Chrome;
@@ -82,11 +82,18 @@ fn as_the_window_reads(now: &AppPreferences) -> Preferences {
 
 /// Shows the windows light or dark, as Settings › Appearance says: `light`, `dark`, or as the system is.
 pub fn show_appearance(chosen: &str, cx: &mut App) {
-    let shows = match chosen {
-        "light" => Appearance::Light,
-        "dark" => Appearance::Dark,
-        _ => Appearance::of(cx.window_appearance()),
+    let given = match chosen {
+        "light" => Some(Appearance::Light),
+        "dark" => Some(Appearance::Dark),
+        _ => None,
     };
+    // A Mac's own parts, its menus, dialogs and pickers, are as Althar is (Electron's `nativeTheme.themeSource`); given
+    // back to the system before it is asked what it is.
+    cx.set_window_appearance(given.map(|given| match given {
+        Appearance::Light => WindowAppearance::Light,
+        Appearance::Dark => WindowAppearance::Dark,
+    }));
+    let shows = given.unwrap_or_else(|| Appearance::of(cx.window_appearance()));
     Theme::set(shows, cx);
 }
 
@@ -316,6 +323,15 @@ fn portrait_at(path: &Path) -> Option<Portrait> {
     })
 }
 
+/// Opens an address read already in the person's browser.
+fn browse(address: Option<String>) {
+    if let Some(address) = address
+        && let Err(error) = open_external(&address)
+    {
+        eprintln!("the browser didn't open: {error}");
+    }
+}
+
 /// A place as the person knows it, from ~: `path` has its links followed, as their home may not.
 fn shown_real(path: &Path, home: &Path) -> String {
     let real = std::fs::canonicalize(home).unwrap_or_else(|_| home.to_owned());
@@ -364,6 +380,18 @@ fn picture_of(image: image::RgbaImage) -> Option<Picture> {
         .write_header()
         .and_then(|mut writer| writer.write_image_data(image.as_raw()))
         .ok()?;
+    // The Worker takes no more: one too large goes as a JPEG.
+    if bytes.len() > LARGEST_PNG {
+        let opaque = image::DynamicImage::ImageRgba8(image).into_rgb8();
+        let mut bytes = Vec::new();
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut bytes, 85)
+            .encode_image(&opaque)
+            .ok()?;
+        return Some(Picture {
+            bytes,
+            kind: "image/jpeg",
+        });
+    }
     Some(Picture {
         bytes,
         kind: "image/png",
@@ -616,14 +644,12 @@ impl Host for AppHost {
     }
 
     fn open_page(&self, url: &str) {
-        // Web pages alone, and plain http on this computer only: a thread's own link, which may be any page's, is sent
-        // out by `pages`.
-        let Some(url) = outside_address(url) else {
-            return;
-        };
-        if let Err(error) = open_external(&url) {
-            eprintln!("the browser didn't open: {error}");
-        }
+        // Web pages alone, and plain http on this computer only.
+        browse(outside_address(url));
+    }
+
+    fn open_thread_link(&self, url: &str) {
+        browse(thread_link_address(url));
     }
 
     fn clipboard_token(&self) -> Option<String> {
@@ -957,5 +983,26 @@ impl Host for AppHost {
 
     fn do_not_track(&self) -> bool {
         do_not_track(&|name| std::env::var(name).ok())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_picture_too_large_for_a_report_goes_as_a_jpeg_and_any_other_as_it_was_drawn() {
+        let plain = image::RgbaImage::from_pixel(40, 30, image::Rgba([250, 250, 246, 255]));
+        assert_eq!(picture_of(plain).unwrap().kind, "image/png");
+        // Noise, which no PNG makes smaller.
+        let mut state = 7u32;
+        let noise = image::RgbaImage::from_fn(1600, 1000, |_, _| {
+            state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            let [_, r, g, b] = state.to_be_bytes();
+            image::Rgba([r, g, b, 255])
+        });
+        let picture = picture_of(noise).unwrap();
+        assert_eq!(picture.kind, "image/jpeg");
+        assert!(picture.bytes.len() < 4_000_000, "{}", picture.bytes.len());
     }
 }

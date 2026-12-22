@@ -22,7 +22,7 @@ use std::{cell::Cell, rc::Rc};
 use althar_kit::{
     ActiveTheme as _,
     aria::{Aria, AriaCurrent, AriaExt as _, Live},
-    control::{Pointer, focus_handle},
+    control::{Pointer, focus_as_drawn, focus_handle},
     css::{El, Module, State, el},
     forced::{self, Kind},
     foundations::{Brand, BrandMark, Icon, IconName, keys},
@@ -318,8 +318,7 @@ impl RenderOnce for ModelBrowser {
         };
         if !kept.read(cx).arrived {
             kept.update(cx, |kept, _| kept.arrived = true);
-            let focus = search_focus.clone();
-            window.on_next_frame(move |window, cx| focus.focus(window, cx));
+            focus_as_drawn(&search_focus, window, cx);
         }
 
         let rows = rows_of(&p, &query, &filter);
@@ -1261,6 +1260,29 @@ mod tests {
         assert_eq!(uses(cx), ["Use GPT-5.2 Codex"]);
         let (cx, _) = shown(props(&["gpt-5.2-codex"], &[], &[]));
         assert_eq!(uses(cx)[0], "Use GPT-5.2 Codex");
+    }
+
+    /// The first key after what opens it: the window draws it, and gives the key out at once, to its search.
+    #[test]
+    fn a_key_typed_in_the_frame_it_opens_is_its_searchs() {
+        let mut app = app();
+        let opened = Rc::new(std::cell::Cell::new(false));
+        let cx = open(&mut app, {
+            let opened = opened.clone();
+            move |_, _| match opened.get() {
+                true => ModelBrowser::new("browser", props(&[], &[], &[])).into_any_element(),
+                false => gpui_kit::div().into_any_element(),
+            }
+        });
+        opened.set(true);
+        cx.update(|window, cx| {
+            window.refresh();
+            let key = gpui_kit::Keystroke::parse("k").expect("a key");
+            window.dispatch_keystroke(key, cx);
+        });
+        frame(cx);
+        let search = with_role(Role::SearchInput, cx);
+        assert_eq!(search[0].node.value(), Some("k"));
     }
 
     #[test]

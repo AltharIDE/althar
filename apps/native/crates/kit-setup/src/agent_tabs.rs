@@ -375,7 +375,8 @@ impl RenderOnce for AgentTabPanel {
             })
             .when_some(self.on_use, |head, on_use| {
                 head.child(
-                    el(&STYLES, "use").tag("button").styling(
+                    // No `button` tag here: the reset a bare button takes would draw over the switch its own track.
+                    el(&STYLES, "use").styling(
                         Switch::new((id.clone(), "use"), !off)
                             .label(text.r#use(&agent.name))
                             .on_change(move |on, window, cx| on_use(on, window, cx)),
