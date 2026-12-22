@@ -245,10 +245,17 @@ fn a_page_runs_in_chromiums_sandbox_as_packaged() {
         .into_iter()
         .map(|pid| (pid, integrity::of(pid)))
         .collect();
-    assert!(
-        trust.iter().any(|(_, level)| *level == Some(0)),
-        "no process of the page's is untrusted: {trust:?}"
-    );
+    if !trust.iter().any(|(_, level)| *level == Some(0)) {
+        let lines = std::process::Command::new("powershell")
+            .args([
+                "-NoProfile",
+                "-Command",
+                "Get-CimInstance Win32_Process -Filter \"Name='althar-web-helper.exe'\" | ForEach-Object { \"$($_.ProcessId) of $($_.ParentProcessId): $($_.CommandLine)\" }",
+            ])
+            .output()
+            .map(|said| String::from_utf8_lossy(&said.stdout).into_owned());
+        panic!("no process of the page's is untrusted: {trust:?}, of {lines:?}");
+    }
     web.close(page);
 }
 
