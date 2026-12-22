@@ -209,7 +209,7 @@ fn says_when_it_runs_next_and_when_a_run_was() {
     assert_eq!(was(29, 9, 2), "Today 9:02");
     assert_eq!(was(28, 9, 0), "Yesterday 9:00");
     assert_eq!(was(25, 16, 0), "Fri 16:00");
-    assert_eq!(was(10, 9, 0), "10 Sep 9:00");
+    assert_eq!(was(10, 9, 0), "10 Sept 9:00");
 }
 
 /* ---- what came of a run ---- */
