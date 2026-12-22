@@ -11,32 +11,10 @@ use std::f64::consts::PI;
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::thread;
 
-/// What the speech model hears.
-pub const RATE: u32 = 16_000;
+use althar_client::dictation::{Frame, RATE, Records, Refused};
+
 /// About 64 ms: often enough for the bars to follow a voice.
 pub const FRAME: usize = 1024;
-
-/// A moment of the recording.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Frame {
-    /// How loud it looks, 0 to 1, for the bars.
-    pub level: f32,
-    /// How loud it is.
-    pub rms: f32,
-    /// How many samples there are so far, `RATE` a second.
-    pub end: usize,
-}
-
-/// Why a microphone can't be heard.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Refused {
-    /// The system doesn't let Althar.
-    Denied,
-    /// There is none, or not the one asked for.
-    Missing,
-    /// Anything else, as the system says it.
-    Broken(String),
-}
 
 /// What a microphone gives its samples to, mono at whatever rate it has, and says it is gone to.
 pub struct Hearing {
@@ -105,23 +83,23 @@ impl Recording {
         inner.hear(chosen)?;
         Ok(Recording(inner))
     }
+}
 
-    /// What has been heard from sample `from` on, while it goes on.
-    pub fn peek(&self, from: usize) -> Vec<f32> {
+impl Records for Recording {
+    fn peek(&self, from: usize) -> Vec<f32> {
         let heard = locked(&self.0.heard);
         heard.samples.get(from..).unwrap_or_default().to_vec()
     }
 
-    /// Stops, and hands over all that was heard.
-    pub fn stop(self) -> Vec<f32> {
+    fn stop(self: Box<Self>) -> Vec<f32> {
         self.0.end();
         std::mem::take(&mut locked(&self.0.heard).samples)
     }
 
-    /// Goes on from another microphone, or the system's default, keeping what was heard. Where it can't be had, it goes
-    /// on as it was.
-    pub fn use_microphone(&self, chosen: Option<&str>) {
-        self.0.switch(chosen);
+    fn use_microphone(&self, chosen: Option<String>) {
+        let inner = self.0.clone();
+        // A system can take a moment to open one.
+        thread::spawn(move || inner.switch(chosen.as_deref()));
     }
 }
 
@@ -418,6 +396,7 @@ mod tests {
         let recording = Recording::start(by_hand, None, move |frame| {
             let _ = tell.send(frame);
         })
+        .map(Box::new)
         .unwrap();
         let (id, mut hearing) = opened.recv().unwrap();
         assert_eq!(id, None);
@@ -440,16 +419,18 @@ mod tests {
     #[test]
     fn goes_on_from_another_microphone_and_keeps_what_was_heard() {
         let opened = opened();
-        let recording = Recording::start(by_hand, Some("one"), |_| {}).unwrap();
+        let recording = Recording::start(by_hand, Some("one"), |_| {})
+            .map(Box::new)
+            .unwrap();
         let (_, mut one) = opened.recv().unwrap();
         one.heard(&[0.1; 10], RATE);
-        recording.use_microphone(Some("two"));
+        recording.0.switch(Some("two"));
         let (id, mut two) = opened.recv().unwrap();
         assert_eq!(id.as_deref(), Some("two"));
         one.heard(&[0.9; 10], RATE);
         two.heard(&[0.2; 10], RATE);
         // One that won't open leaves it as it was.
-        recording.use_microphone(Some("refused"));
+        recording.0.switch(Some("refused"));
         assert!(opened.try_recv().is_err());
         two.heard(&[0.3; 10], RATE);
         let heard = recording.stop();
@@ -459,7 +440,9 @@ mod tests {
     #[test]
     fn hears_the_default_where_the_one_chosen_is_gone_and_refuses_as_the_system_does() {
         let opened = opened();
-        let recording = Recording::start(by_hand, Some("gone"), |_| {}).unwrap();
+        let recording = Recording::start(by_hand, Some("gone"), |_| {})
+            .map(Box::new)
+            .unwrap();
         assert_eq!(opened.recv().unwrap().0, None);
         drop(recording);
         assert_eq!(
@@ -482,7 +465,9 @@ mod tests {
     fn hands_over_to_the_default_where_the_one_heard_is_pulled_out() {
         let (tell, opened) = mpsc::channel();
         *locked(&TAKEN_OVER) = Some(tell);
-        let recording = Recording::start(anywhere, Some("one"), |_| {}).unwrap();
+        let recording = Recording::start(anywhere, Some("one"), |_| {})
+            .map(Box::new)
+            .unwrap();
         let (_, mut one) = opened.recv().unwrap();
         one.heard(&[0.1; 4], RATE);
         one.lost();

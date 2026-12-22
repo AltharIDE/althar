@@ -29,15 +29,18 @@ import { productName, version } from './stage.ts'
  * - installed: Windows' installer run silently, and what it leaves checked (the person's own folder, Start menu, Apps list and
  *   althar:// links); a Mac's app out of its zip, its signature checked; Linux's AppImage as it is;
  * - its own Node runs, and loads the speech engine, the computer's driver and a terminal's shell from its packages; no agent's own
- *   program ships;
- * - Althar opens on a profile of its own, with no Node on its PATH, until its first screen is drawn from its runtime;
+ *   program ships; its speech process answers over the pipes the app asks it by;
+ * - Althar opens on a profile of its own, with no Node on its PATH, until its first screen is drawn from its runtime,
+ *   and `althar` on the command line reaches it there;
  * - a newer version on a feed on this computer is found, downloaded, checked and in place once Althar quits;
  * - uninstalled, on Windows, it leaves nothing it put there.
  *
- * It needs a display (`xvfb-run` on Linux). It says nothing of signing in, a task or dictation. `--no-update` leaves out the update.
+ * It needs a display (`xvfb-run` on Linux). It says nothing of signing in, a task, or what dictation writes down. `--no-update` leaves out the update.
  */
 
 const dist = join(import.meta.dirname, '..', '..', 'out', 'dist')
+/** `althar` on the command line, built by `bun run build` in apps/cli. */
+const commandLine = join(import.meta.dirname, '..', '..', '..', 'cli', 'dist', 'althar.js')
 const mac = process.platform === 'darwin'
 const windows = process.platform === 'win32'
 const updating = !process.argv.includes('--no-update')
@@ -286,6 +289,16 @@ const first = start(installed.program, join(home, 'profile'))
 const opened = await drawn(first)
 check('Althar opens, its first screen drawn from its runtime', opened)
 check(`it is a packaged ${version}`, read(first.main).includes(`version=${version} `) && read(first.main).includes('packaged=true'))
+/** What `althar` on the command line says of the workspace open in the app, over the runtime's private socket. */
+const inspected = spawnSync(node, [commandLine, 'inspect', '--profile', join(home, 'profile')], {
+  encoding: 'utf8',
+  timeout: 60_000,
+})
+check(
+  '`althar` on the command line reaches it',
+  inspected.status === 0 && /home_[0-9a-f]{32}/.test(inspected.stdout),
+  `${inspected.stdout}${inspected.stderr}${inspected.error?.message ?? ''}`,
+)
 check('it quits when asked, its runtime stopped', await quit(first))
 if (failed > 0) logs(first)
 

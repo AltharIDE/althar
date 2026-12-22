@@ -128,6 +128,78 @@ fn under(root: u32) -> Vec<(u32, String)> {
     found
 }
 
+/// On a Mac each renderer shut itself in as it started, as the system says of it.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_page_runs_in_chromiums_sandbox() {
+    unsafe extern "C" {
+        /// Whether the process is in a sandbox (libsandbox's, which has no header): with no operation asked about, 1
+        /// where it is in any.
+        fn sandbox_check(pid: i32, operation: *const std::ffi::c_char, kind: i32, ...) -> i32;
+    }
+    let Some(cef) = cef() else {
+        eprintln!("skipped: ALTHAR_CEF_DIR doesn't hold CEF");
+        return;
+    };
+    let cache = tempfile::tempdir().unwrap();
+    let web = Web::new(
+        helper(),
+        cache.path().into(),
+        format!("live-sandbox-{}", std::process::id()),
+    );
+    web.set_cef(cef);
+    let (tell, events) = mpsc::channel();
+    let page = web
+        .open(
+            Opening {
+                url: "data:text/html,<p>Kept in".into(),
+                width: 200,
+                height: 100,
+                scale: 1.0,
+                purpose: Purpose::Beside,
+                profile: Some("task-sandbox".into()),
+                listening: vec![],
+                allowed: vec![],
+            },
+            move |event| {
+                let _ = tell.send(event);
+            },
+        )
+        .unwrap();
+    wait_for(&events, "frame", |event| {
+        matches!(event, PageEvent::Frame { .. })
+    });
+    let said = std::process::Command::new("ps")
+        .args(["-axo", "pid=,ppid=,command="])
+        .output()
+        .unwrap();
+    let processes: Vec<(i32, i32, String)> = String::from_utf8_lossy(&said.stdout)
+        .lines()
+        .filter_map(|line| {
+            let mut parts = line.split_whitespace();
+            let (pid, parent) = (parts.next()?.parse().ok()?, parts.next()?.parse().ok()?);
+            Some((pid, parent, parts.collect::<Vec<_>>().join(" ")))
+        })
+        .collect();
+    let own = std::process::id() as i32;
+    let renderers: Vec<&(i32, i32, String)> = processes
+        .iter()
+        .filter(|(_, parent, command)| {
+            command.contains("--type=renderer")
+                && processes
+                    .iter()
+                    .any(|(pid, of, _)| pid == parent && *of == own)
+        })
+        .collect();
+    assert!(!renderers.is_empty(), "no renderer among {processes:?}");
+    for (pid, _, command) in renderers {
+        // SAFETY: with no operation named, nothing more is read of the call's arguments.
+        let kept = unsafe { sandbox_check(*pid, std::ptr::null(), 0) };
+        assert_eq!(kept, 1, "a renderer runs outside it: {command}");
+    }
+    web.close(page);
+}
+
 /// What a page runs is in Chromium's sandbox, as Electron's was: its renderer under a filter of the system calls it may
 /// make, in namespaces of its own, where it finds no other process. `ALTHAR_WEB_SANDBOX=1` says this system allows it,
 /// so a run where it should be there fails without it.

@@ -12,6 +12,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use althar_client::dictation::{Going, Presence, Stopped};
 use althar_words::words;
 use base64::Engine;
 use serde_json::{Value, json};
@@ -45,14 +46,6 @@ impl Model {
     }
 }
 
-/// How much of the model is here, and whether all of it is, checked.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Presence {
-    pub ready: bool,
-    pub got: u64,
-    pub size: u64,
-}
-
 /// Reads how much of the model is in `folder`, which never starts the speech process.
 pub fn presence(folder: &Path) -> Presence {
     let size = MODEL.size();
@@ -77,27 +70,6 @@ pub fn presence(folder: &Path) -> Presence {
         got,
         size,
     }
-}
-
-/// Why a download stopped short, other than being cancelled (`Stop`).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Stopped {
-    /// The connection dropped, or nothing answered.
-    Network,
-    /// The disk hasn't the room: how much it needs, and how much there is.
-    Space { need: u64, free: u64 },
-    /// What came down isn't the model.
-    Damaged,
-}
-
-/// How a download goes, or that the model went.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Going {
-    Progress { got: u64, size: u64 },
-    Downloaded,
-    Stopped { why: Stopped, got: u64, size: u64 },
-    Cancelled,
-    Removed,
 }
 
 fn going_of(said: &Value) -> Option<Going> {
@@ -401,7 +373,11 @@ impl Speech {
             state.downloading = true;
             state.got = 0;
         }
-        wait_for(self.ask("download", json!({}))).map(|_| ())
+        let asked = wait_for(self.ask("download", json!({}))).map(|_| ());
+        if asked.is_err() {
+            self.state().downloading = false;
+        }
+        asked
     }
 
     /// Calls the download off, keeping nothing of it.
@@ -493,7 +469,7 @@ fn leave(state: &mut State) {
     }
 }
 
-fn stopped_words() -> String {
+pub(super) fn stopped_words() -> String {
     words().main.processes.dictation.process_stopped.to_owned()
 }
 

@@ -2,16 +2,16 @@
 
 use std::str::FromStr;
 
+use althar_client::dictation::{Microphone, Refused};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{Device, DeviceId, ErrorKind, FromSample, SampleFormat, SizedSample};
 
-use super::Microphone;
-use crate::dictation::recording::{Hearing, Refused, Source};
+use crate::dictation::recording::{Hearing, Source};
 
 #[cfg(target_os = "macos")]
 pub use mac::{ask, permission};
 #[cfg(not(target_os = "macos"))]
-pub use windows::{ask, permission};
+pub use pc::{ask, permission};
 
 fn refused(why: &cpal::Error) -> Refused {
     match why.kind() {
@@ -105,12 +105,11 @@ where
 mod mac {
     use std::sync::mpsc;
 
+    use althar_client::dictation::Permission;
     use block2::RcBlock;
     use objc2::runtime::Bool;
     use objc2::{class, msg_send};
     use objc2_foundation::NSString;
-
-    use crate::dictation::microphone::Permission;
 
     #[link(name = "AVFoundation", kind = "framework")]
     unsafe extern "C" {
@@ -149,10 +148,9 @@ mod mac {
 }
 
 #[cfg(not(target_os = "macos"))]
-mod windows {
+mod pc {
+    use althar_client::dictation::Permission;
     use windows::Devices::Enumeration::{DeviceAccessInformation, DeviceAccessStatus, DeviceClass};
-
-    use crate::dictation::microphone::Permission;
 
     /// Whether Windows lets desktop apps use the microphone.
     pub fn permission() -> Permission {

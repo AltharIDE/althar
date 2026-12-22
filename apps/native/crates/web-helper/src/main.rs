@@ -8,8 +8,8 @@
 //! It is given, in its environment: `ALTHAR_CEF_DIR`, where CEF was unpacked ([`althar_web::install`]), and
 //! `ALTHAR_WEB_CACHE`, the root every page's profile goes under.
 //!
-//! Not here yet: a drag out of the page into another app, the cursor's custom images, and the sandbox on macOS and
-//! Windows ([`sandbox`]).
+//! Not here yet: a drag out of the page into another app, the cursor's custom images, and the sandbox on Windows
+//! ([`sandbox`]).
 
 // On Windows the helper has no console, nor have the subprocesses Chromium starts from it: started by a window, a
 // console program would open one of its own. Its lines still go through the pipes it is started with.
@@ -112,10 +112,15 @@ fn main() {
     #[cfg(target_os = "macos")]
     {
         use std::os::unix::ffi::OsStrExt;
-        let framework = std::env::var_os("ALTHAR_CEF_DIR")
+        let cef_dir = std::env::var_os("ALTHAR_CEF_DIR")
             .map(PathBuf::from)
-            .unwrap_or_default()
-            .join("Chromium Embedded Framework.framework/Chromium Embedded Framework");
+            .unwrap_or_default();
+        if let Err(why) = sandbox::enter(&cef_dir, args.as_main_args()) {
+            eprintln!("althar-web-helper: a page's process couldn't be shut in its sandbox: {why}");
+            std::process::exit(2);
+        }
+        let framework =
+            cef_dir.join("Chromium Embedded Framework.framework/Chromium Embedded Framework");
         let path = std::ffi::CString::new(framework.as_os_str().as_bytes()).unwrap_or_default();
         // SAFETY: a NUL-terminated path, read by CEF's loader during the call.
         if load_library(Some(unsafe { &*path.as_ptr() })) != 1 {
@@ -154,8 +159,8 @@ fn main() {
         .unwrap_or_else(|| std::env::temp_dir().join("althar-web-cache"));
     let _ = std::fs::create_dir_all(&cache);
     let exe = std::env::current_exe().unwrap_or_default();
-    let sandboxed = sandbox::usable();
-    if cfg!(target_os = "linux") && !sandboxed {
+    let sandboxed = sandbox::usable(&cef_dir);
+    if !cfg!(windows) && !sandboxed {
         eprintln!(
             "althar-web-helper: this system gives Chromium no sandbox: pages run without one"
         );
