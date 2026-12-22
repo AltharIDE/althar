@@ -244,7 +244,8 @@ wrap_resource_request_handler! {
             };
             match why {
                 Some(why) => {
-                    say(&FromHelper::Refused { page: self.shared.page, url, why: why.into() });
+                    let going = request.resource_type() == ResourceType::MAIN_FRAME;
+                    say(&FromHelper::Refused { page: self.shared.page, url, why: why.into(), going });
                     ReturnValue::CANCEL
                 }
                 None => {
@@ -406,7 +407,7 @@ wrap_request_handler! {
                         1
                     }
                     Verdict::Refuse(refusal) => {
-                        say(&FromHelper::Refused { page: self.shared.page, url, why: refusal.as_str().into() });
+                        say(&FromHelper::Refused { page: self.shared.page, url, why: refusal.as_str().into(), going: main });
                         1
                     }
                 };
@@ -426,7 +427,7 @@ wrap_request_handler! {
                     1
                 }
                 rules::Steer::Refuse => {
-                    say(&FromHelper::Refused { page: self.shared.page, url, why: "a canvas stays within its own version".into() });
+                    say(&FromHelper::Refused { page: self.shared.page, url, why: "a canvas stays within its own version".into(), going: main });
                     1
                 }
             }
