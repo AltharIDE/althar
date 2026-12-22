@@ -8,6 +8,8 @@ pub mod brands;
 pub mod chrome;
 pub mod frame;
 pub mod live;
+pub mod parts;
+mod settling;
 pub mod style;
 pub mod window;
 

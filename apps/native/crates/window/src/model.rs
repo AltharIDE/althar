@@ -24,6 +24,17 @@ use std::task::{Context, Poll, Waker};
 use althar_store::sync::Runtime;
 use futures_lite::future::{BoxedLocal, FutureExt};
 
+thread_local! {
+    /// How many times a model on this thread, the window's, said it changed.
+    static MOVED: Cell<u64> = const { Cell::new(0) };
+}
+
+/// How many times any model said it changed ([`Scope::changed`]): a part of a view drawn at one count is as its models
+/// have it for as long as the count stands (`views::parts`).
+pub fn moved() -> u64 {
+    MOVED.get()
+}
+
 /// What a view model runs on: the app's executor and clock (a test's in a test), and how it tells its view it changed.
 /// Clones are the same; the models a view holds share its scope.
 #[derive(Clone)]
@@ -71,6 +82,7 @@ impl Scope {
 
     /// Tells the view a model on it changed.
     pub fn changed(&self) {
+        MOVED.set(MOVED.get() + 1);
         (self.changed)();
     }
 
