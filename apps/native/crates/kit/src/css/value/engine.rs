@@ -9,7 +9,7 @@ use gpui_kit::{BorderStyle, CursorStyle, GridTrack, Hsla, OverflowWrap, SharedSt
 use crate::text::inline::{TextWrap, VerticalAlign, WhiteSpace, WordBreak};
 
 use super::{
-    Css, Fade, Len, Reading, Term, colour_of, expand,
+    Css, Fade, Len, Reading, Term, calc, colour_of, expand,
     layout::{auto_tracks, grid_tracks},
     length, line_of, number, sides, terms, tracks,
 };
@@ -880,6 +880,9 @@ impl Css {
                 match one {
                     Some(Term::Number(level)) => Some(Some(*level as i32)),
                     Some(Term::Token(Token::Z(level))) => Some(Some(*level)),
+                    Some(Term::Function(name, inner)) if name == "calc" => {
+                        calc::calc_level(inner, reading).map(Some)
+                    }
                     Some(Term::Ident(auto)) if auto == "auto" => Some(None),
                     _ => None,
                 },
