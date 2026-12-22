@@ -36,9 +36,10 @@ use althar_web::install::{CDN, Installer, State, this_pin, url_of};
 use althar_web::process::Launch;
 use althar_web::protocol::PageId;
 use althar_web::shots;
+use althar_web::tunnels::Way;
 use althar_web::viewer::Viewed;
 use althar_web::web::Web;
-use althar_web_view::{CanvasPage, Docked, FilePage, PageComments, PagePane};
+use althar_web_view::{CanvasPage, Docked, FilePage, PageComments, PagePane, PageView};
 use althar_window::features::browser::host::{
     CanvasAt, CanvasDownload, CanvasHand, CanvasNews, CanvasPlace, CanvasPointed, FileAt,
     HearsCanvas, PageHost, set_page_host,
@@ -313,6 +314,17 @@ pub fn hear(ask: PagesAsk, runtime: Arc<Runtime>) {
                 });
         }
     }
+}
+
+/// A page confined to one run on a worker, its tunnel's `ways` its own; none where this computer has no engine for it.
+pub fn confined(url: String, ways: Vec<Way>, cx: &mut App) -> Option<Entity<PageView>> {
+    let core = CORE.get()?;
+    let installer = installer(&core.data);
+    if !core.web.has_cef() && installer.is_none() {
+        return None;
+    }
+    let web = core.web.clone();
+    Some(cx.new(|cx| PageView::new(web, url, None, installer, cx).confined(ways)))
 }
 
 /// CEF, fetched first where it isn't there yet (blocking, on the call's own thread).
@@ -809,6 +821,10 @@ impl PageHost for Opening {
     }
 
     fn outside(&self, address: &str, cx: &mut App) {
+        // A run on a worker, in a window with no page beside its conversations: a window of its own.
+        if althar_window::views::host(cx).open_preview(address, cx) {
+            return;
+        }
         // As the window it is pressed in may: one on a workspace elsewhere opens only what the web reaches.
         if let Some(address) = thread_link_address(address) {
             althar_window::views::host(cx).open_page(&address);

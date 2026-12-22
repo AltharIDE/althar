@@ -491,7 +491,7 @@ wrap_life_span_handler! {
                     }
                 },
                 Purpose::Canvas => say(&FromHelper::Popup { page: self.shared.page, url }),
-                Purpose::Shot => {}
+                Purpose::Shot | Purpose::Preview => {}
             }
             1
         }

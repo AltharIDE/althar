@@ -1,0 +1,233 @@
+//! A run on a worker, seen from the window of a workspace elsewhere, in a window of its own (Electron's
+//! `main/browser/workerPreview.ts`): such a window has no page beside its conversations. Its page knows one live run: it
+//! reaches the tunnel to it and nothing else, keeps nothing, and opens, downloads and asks for nothing. The tunnel goes
+//! through that workspace's connection, asked of the window's thread as a run is reached, so one connected again since is
+//! the one used. The preview closes with its workspace's window.
+
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::io;
+use std::rc::Rc;
+use std::sync::Arc;
+
+use althar_client::Workspaces;
+use althar_contract::Client;
+use althar_web::tunnels::{Tunnels, target_of};
+use althar_web_view::PageView;
+use althar_words::words;
+use gpui_kit::{
+    AnyWindowHandle, App, AppContext as _, Bounds, Context, Entity, IntoElement,
+    ParentElement as _, PromptButton, PromptLevel, Render, Styled as _, TitlebarOptions, Window,
+    WindowBounds, WindowOptions, div, px, size, white,
+};
+
+use crate::{pages, tunnels};
+
+/// How many previews may be open at once.
+const LIMIT: usize = 4;
+/// How big one opens, in pixels of the page's (Electron's `workerPreview.ts`).
+const OPENS_AT: (f32, f32) = (1080., 740.);
+
+/// A client asked of the window's thread, by the workspace's id, and where it goes.
+type Wanted = (String, async_channel::Sender<Option<Client>>);
+
+struct Open {
+    /// The workspace it is of, as its window knows it, and the run.
+    workspace: String,
+    launch: String,
+    window: AnyWindowHandle,
+}
+
+/// The previews open, and the tunnels each workspace's runs are reached through.
+pub struct Previews {
+    wants: async_channel::Sender<Wanted>,
+    tunnels: RefCell<HashMap<String, Arc<Tunnels>>>,
+    open: RefCell<Vec<Open>>,
+    next: Cell<u64>,
+}
+
+impl Previews {
+    pub fn new(workspaces: Rc<Workspaces>, cx: &App) -> Rc<Previews> {
+        let (wants, wanted) = async_channel::unbounded::<Wanted>();
+        cx.spawn(async move |_| {
+            while let Ok((id, tell)) = wanted.recv().await {
+                let client = (workspaces.workspace(&id))
+                    .and_then(|workspace| workspace.calls().client().clone());
+                let _ = tell.send(client).await;
+            }
+        })
+        .detach();
+        Rc::new(Previews {
+            wants,
+            tunnels: RefCell::default(),
+            open: RefCell::default(),
+            next: Cell::new(0),
+        })
+    }
+
+    /// The tunnels to a workspace's runs.
+    fn tunnels_of(&self, workspace: &str) -> Arc<Tunnels> {
+        let made = || {
+            let (wants, id) = (self.wants.clone(), workspace.to_owned());
+            Arc::new(tunnels::elsewhere(move || {
+                let gone = || io::Error::other("the workspace isn't connected");
+                let (tell, told) = async_channel::bounded(1);
+                (wants.send_blocking((id.clone(), tell))).map_err(|_| gone())?;
+                told.recv_blocking().ok().flatten().ok_or_else(gone)
+            }))
+        };
+        let mut all = self.tunnels.borrow_mut();
+        all.entry(workspace.to_owned()).or_insert_with(made).clone()
+    }
+
+    /// Opens a run's preview for the window on a workspace elsewhere, or brings forward the one open; whether `address` is
+    /// a run's.
+    pub fn open(self: &Rc<Self>, workspace: &str, address: &str, cx: &mut App) -> bool {
+        let Some(target) = target_of(address) else {
+            return false;
+        };
+        let there = cx.windows();
+        (self.open.borrow_mut()).retain(|one| there.contains(&one.window));
+        let shown = (self.open.borrow().iter())
+            .find(|one| one.workspace == workspace && one.launch == target.launch_id)
+            .map(|one| one.window);
+        if let Some(window) = shown {
+            let _ = window.update(cx, |_, window, _| window.activate_window());
+            return true;
+        }
+        if self.open.borrow().len() >= LIMIT {
+            return true;
+        }
+        let number = self.next.get();
+        self.next.set(number + 1);
+        let owner = format!("preview-{number}");
+        let tunnels = self.tunnels_of(workspace);
+        let Ok(address) = tunnels.reach(&owner, &target) else {
+            return true;
+        };
+        let bounds = Bounds::centered(None, size(px(OPENS_AT.0), px(OPENS_AT.1)), cx);
+        let options = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            titlebar: Some(TitlebarOptions {
+                title: Some(words().main.app.preview.title.into()),
+                ..Default::default()
+            }),
+            app_id: Some("althar".into()),
+            icon: crate::window_icon(),
+            ..Default::default()
+        };
+        let ways = tunnels.ways(&owner);
+        let held = Held { owner, tunnels };
+        let opening = gpui_kit::open_window(options, cx, move |_, cx| {
+            cx.new(|cx| Preview::new(address, ways, held, cx))
+        });
+        let (this, workspace) = (Rc::downgrade(self), workspace.to_owned());
+        cx.spawn(async move |_| match opening.await {
+            Ok((window, _)) => {
+                if let Some(this) = this.upgrade() {
+                    this.open.borrow_mut().push(Open {
+                        workspace,
+                        launch: target.launch_id,
+                        window,
+                    });
+                }
+            }
+            Err(error) => eprintln!("a preview didn't open: {error}"),
+        })
+        .detach();
+        true
+    }
+
+    /// A workspace's window has gone, and its previews with it.
+    pub fn closed(&self, workspace: &str, cx: &mut App) {
+        let gone: Vec<Open> = {
+            let mut open = self.open.borrow_mut();
+            let (gone, kept) = (open.drain(..)).partition(|one| one.workspace == workspace);
+            *open = kept;
+            gone
+        };
+        for one in gone {
+            let _ = (one.window).update(cx, |_, window, _| window.remove_window());
+        }
+        self.tunnels.borrow_mut().remove(workspace);
+    }
+}
+
+/// The tunnel a preview opened, let go with it.
+struct Held {
+    owner: String,
+    tunnels: Arc<Tunnels>,
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        // Closing one waits on its own threads: never the window's.
+        let (owner, tunnels) = (std::mem::take(&mut self.owner), self.tunnels.clone());
+        std::thread::spawn(move || tunnels.release(&owner));
+    }
+}
+
+/// What a preview's window holds: the page, and nothing round it.
+struct Preview {
+    page: Option<Entity<PageView>>,
+    /// The page's own dialog is being asked.
+    asking: bool,
+    _held: Held,
+}
+
+impl Preview {
+    fn new(
+        address: String,
+        ways: Vec<althar_web::tunnels::Way>,
+        held: Held,
+        cx: &mut Context<Preview>,
+    ) -> Preview {
+        let page = pages::confined(address, ways, cx);
+        if let Some(page) = &page {
+            cx.observe(page, |_, _, cx| cx.notify()).detach();
+        }
+        Preview {
+            page,
+            asking: false,
+            _held: held,
+        }
+    }
+
+    /// A dialog the page shows (`alert`, `confirm`), asked over the window: the page waits for it.
+    fn ask(&mut self, window: &mut Window, cx: &mut Context<Preview>) {
+        let Some(page) = self.page.clone().filter(|_| !self.asking) else {
+            return;
+        };
+        let said = page.read(cx).dialog();
+        let Some((kind, message)) = said.map(|(kind, says)| (kind.to_owned(), says.to_owned()))
+        else {
+            return;
+        };
+        let ok = PromptButton::ok(words().main.app.updates.ok);
+        let buttons = match kind.as_str() {
+            "alert" => vec![ok],
+            _ => vec![
+                ok,
+                PromptButton::cancel(words().main.app.worker_snapshot.cancel),
+            ],
+        };
+        let asked = window.prompt(PromptLevel::Info, &message, None, &buttons, cx);
+        self.asking = true;
+        cx.spawn(async move |this, cx| {
+            let pressed = asked.await;
+            let _ = page.update(cx, |page, cx| page.answer(pressed == Ok(0), cx));
+            let _ = this.update(cx, |this, cx| {
+                this.asking = false;
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+}
+
+impl Render for Preview {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Preview>) -> impl IntoElement {
+        self.ask(window, cx);
+        div().size_full().bg(white()).children(self.page.clone())
+    }
+}
