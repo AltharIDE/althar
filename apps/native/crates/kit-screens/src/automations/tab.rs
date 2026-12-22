@@ -375,7 +375,10 @@ impl Automations {
                     ),
             );
         if !self.props.starters.is_empty() && self.on_new.is_some() {
-            let mut starters = el(&STYLES, "starters").tag("ul");
+            let mut starters = el(&STYLES, "starters")
+                .tag("ul")
+                .on(div().id(self.sub("starters")).role(Role::List))
+                .observed();
             for one in &self.props.starters {
                 let starter = self
                     .starter(one, "starter", window, cx)
@@ -395,7 +398,15 @@ impl Automations {
                             .tag("span")
                             .text(one.prompt.clone()),
                     );
-                starters = starters.child(el(&STYLES, "starterItem").tag("li").child(starter));
+                starters = starters.child(
+                    el(&STYLES, "starterItem")
+                        .tag("li")
+                        .on(div()
+                            .id(self.sub(format!("starter-item-{}", one.id)))
+                            .role(Role::ListItem))
+                        .observed()
+                        .child(starter),
+                );
             }
             none = none
                 .child(el(&STYLES, "startersHead").styling(Heading::new(

@@ -7,6 +7,8 @@ pub mod composer;
 pub mod lead;
 pub mod live_thread;
 pub mod model;
+#[cfg(feature = "views")]
+pub mod moving;
 pub mod picks;
 #[cfg(feature = "views")]
 pub mod quote_selected;
