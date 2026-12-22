@@ -3,6 +3,7 @@
 //! draws: the window's view asks it what to show.
 
 pub mod kept;
+pub mod origins;
 pub mod place;
 pub mod tabs;
 pub mod timing;

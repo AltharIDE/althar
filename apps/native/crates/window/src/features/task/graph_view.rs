@@ -83,9 +83,10 @@ fn detail(face: &Face, id: &str, window: &mut Window, cx: &mut App) -> AnyElemen
             }
         }
         Some(report) => match facts.step.key {
-            HomeEventStepResultStep::Review => {
-                holding(all, review_report(&report.id, &report.content, window, cx))
-            }
+            HomeEventStepResultStep::Review => holding(
+                all,
+                review_report(&report.id, &report.content, &face.on, window, cx),
+            ),
             HomeEventStepResultStep::Publish => {
                 all.child(published(&report.id, &report.content, &face.on, window, cx))
             }

@@ -9,6 +9,7 @@ use althar_contract::{
 };
 use althar_kit::foundations as kit;
 use althar_kit::primitives::LinkButton;
+use althar_kit::primitives::ModelInfo;
 use althar_kit_thread::checkout_ask::{
     CheckoutAsk, CheckoutAskProps, CheckoutHoldup, CheckoutUntracked,
 };
@@ -29,6 +30,24 @@ use crate::shared::calls::{
 };
 use crate::shared::thread::kit as thread_kit;
 use crate::shared::thread::view::id_of;
+
+pub type HandTo = Rc<dyn Fn(ModelInfo, &mut Window, &mut App)>;
+
+/// Hands a step on to a model picked.
+#[derive(Clone)]
+pub struct Take(pub HandTo);
+
+impl std::fmt::Debug for Take {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Take")
+    }
+}
+
+impl PartialEq for Take {
+    fn eq(&self, other: &Take) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
+}
 
 /// What the person answers.
 #[derive(Clone, Debug, PartialEq)]
@@ -53,6 +72,19 @@ pub enum CallAct {
     SkipReview,
     /// Opens Settings where what stops a step is put right.
     Settings(&'static str),
+    /// An agent's sign-in, started, in Settings.
+    SignIn(String),
+    /// An agent's page in Settings, where it is installed.
+    Install(String),
+    /// The computers in Settings: the worker a step ran on is put right there.
+    Computer(String),
+    /// Reports a problem with a step, by its name on the card.
+    Report(String),
+    /// Every model a step can be handed to, over the window: `take` hands it to the one picked.
+    Browse {
+        without: Option<String>,
+        take: Take,
+    },
     AllowEverything,
     Rules,
 }
@@ -178,6 +210,16 @@ fn held(call: &AttentionRequest, head: &ThreadSnapshot, on: &OnCall) -> AnyEleme
         .into_any_element()
 }
 
+/// How long a call has waited, and where else it reached the person.
+fn waited(call: &AttentionRequest, now: Timestamp) -> Option<SharedString> {
+    waited_words(
+        &call.created_at,
+        call.reached.as_ref(),
+        now.as_millisecond(),
+    )
+    .map(Into::into)
+}
+
 /// The calls waiting, in order: the first permission takes focus where the person was brought here to answer it
 /// (`permitting`), else only while nothing else has it. `rounds` counts the answers that didn't go through, by call: its
 /// card starts afresh, to be answered again.
@@ -266,6 +308,10 @@ pub fn calls(
             .iter()
             .filter_map(|call| rounds.get(&call.id))
             .sum();
+        let waits: HashMap<String, SharedString> = permissions
+            .iter()
+            .filter_map(|call| Some((call.id.clone(), waited(call, now)?)))
+            .collect();
         let holding: Vec<AttentionRequest> = permissions
             .iter()
             .filter(|call| call.held == Some(true))
@@ -280,6 +326,7 @@ pub fn calls(
                 head.project.name.clone(),
             )
             .focus_on_mount(focus(round))
+            .waited(move |request| waits.get(request.id.as_ref()).cloned())
             .held(move |request| {
                 let call = holding.iter().find(|call| request.id == call.id)?;
                 Some(held(call, &of, &ways))
@@ -303,12 +350,7 @@ pub fn calls(
             request: request_of(call),
             project: head.project.name.clone().into(),
             focus_on_mount: Some(focus(round)),
-            waited: waited_words(
-                &call.created_at,
-                call.reached.as_ref(),
-                now.as_millisecond(),
-            )
-            .map(Into::into),
+            waited: waited(call, now),
             ..PermissionProps::default()
         };
         let (on_answer, id) = (on.clone(), call.id.clone());

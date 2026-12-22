@@ -70,6 +70,8 @@ pub enum Going {
         agent: String,
         account: Option<String>,
     },
+    /// An agent's page in Settings, where it is installed.
+    OpenAgent(String),
     /// The plans' peek, from the finder.
     Usage,
     /// The load meter's peek, from what else says how this computer's agents stand.

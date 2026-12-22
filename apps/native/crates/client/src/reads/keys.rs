@@ -153,6 +153,17 @@ pub fn coordinator_view(project_id: &str, version: i64) -> Read<CoordinatorSnaps
     )
 }
 
+/// A project's canvases, its artifacts' among them (`['canvases', projectId]`).
+pub fn canvases(project_id: &str) -> Read<Vec<althar_contract::CanvasSummary>> {
+    Read::call::<calls::ListCanvases>(
+        ReadKey::new("canvases").of(project_id.to_owned()),
+        althar_contract::ListCanvasesPayload {
+            project_id: project_id.to_owned(),
+            ..Default::default()
+        },
+    )
+}
+
 /// The owners a new repository on a code host may be put under (`['repository-owners', connectionId]`), kept five minutes.
 pub fn repository_owners(connection_id: &str) -> Read<Vec<RepositoryOwner>> {
     Read::call::<calls::ListRepositoryOwners>(
@@ -482,17 +493,6 @@ pub fn plan_usage() -> Read<althar_contract::PlanUsage> {
     Read::call::<calls::GetPlanUsage>(
         ReadKey::new("planUsage"),
         althar_contract::GetPlanUsagePayload::default(),
-    )
-}
-
-/// A project's canvases (`['canvases', projectId]`), each with its latest version.
-pub fn canvases(project_id: &str) -> Read<Vec<althar_contract::CanvasSummary>> {
-    Read::call::<calls::ListCanvases>(
-        ReadKey::new("canvases").of(project_id.to_owned()),
-        althar_contract::ListCanvasesPayload {
-            project_id: project_id.to_owned(),
-            ..Default::default()
-        },
     )
 }
 

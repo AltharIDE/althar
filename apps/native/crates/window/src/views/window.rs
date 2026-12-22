@@ -58,6 +58,7 @@ use crate::features::tabs::bar_end::BarEnd;
 use crate::features::workspaces::window_workspace::Away;
 use crate::host::Hosted;
 use crate::model::Scope;
+use crate::navigation::origins::Origins;
 use crate::navigation::tabs::{self, TabPlace, Tabs};
 use crate::navigation::{At, Navigator, Place, REST, Resting, Shows, key_of};
 use crate::shared::composer::open_coordinator::Coordinators;
@@ -182,6 +183,9 @@ pub struct WindowView {
     around: Entity<Around>,
     /// Pair a phone, while it is open.
     phones: Option<Entity<PhonesDialog>>,
+    /// Where each task was opened from, and whether a tab opens the place gone to next.
+    origins: Origins,
+    by_tab: bool,
     /// The app's own preferences, one store for every screen.
     preferences: Rc<PreferenceStore>,
     /// What the settings hold from one section to another, in each workspace, while their tab is open.
@@ -269,6 +273,8 @@ impl WindowView {
             tabs: Tabs::new(saved.clone()),
             projects_read: RefCell::default(),
             saved,
+            origins: Origins::default(),
+            by_tab: false,
             phones: None,
             around: cx.new(|cx| Around::new(runtime, host.clone(), cx)),
             preferences: PreferenceStore::new(host.clone()),
@@ -422,8 +428,15 @@ impl WindowView {
             return;
         };
         let screen_key = key.clone();
+        let by_tab = std::mem::take(&mut self.by_tab);
+        let from = self.navigator.asked().clone();
+        self.origins.went(Some(&from), &place, by_tab);
         let ready = match self.screen(&key, &place, cx) {
             Some(screen) => {
+                if let (Screen::Thread(thread), At::Thread { thread_id }) = (&screen, &place.at) {
+                    let origin = self.origins.of(&place.workspace, thread_id).cloned();
+                    thread.update(cx, |thread, cx| thread.set_origin(origin, cx));
+                }
                 screen.set_shown(true, cx);
                 self.shown.insert(key, true);
                 screen.ready(cx)
@@ -546,6 +559,7 @@ impl WindowView {
             }
             Going::AddWorker => self.add_worker(cx),
             Going::SignIn { agent, account } => self.sign_in(agent, account, cx),
+            Going::OpenAgent(agent) => self.open_agent(agent, cx),
             Going::Dictate => {
                 if let Some(over) = &self.dictation {
                     over.read(cx).dictations().shortcut_down();
@@ -1021,7 +1035,10 @@ impl WindowView {
             }
             At::Thread { thread_id } => {
                 let (thread_id, saved) = (thread_id.clone(), self.saved.clone());
-                Screen::Thread(cx.new(|cx| TaskScreen::new(thread_id, live, goes, saved, cx)))
+                let preferences = self.preferences.clone();
+                Screen::Thread(
+                    cx.new(|cx| TaskScreen::new(thread_id, live, goes, saved, &preferences, cx)),
+                )
             }
             At::Settings { section, .. } => {
                 let state = self.settings_state(&place.workspace, &live, cx);
@@ -1040,7 +1057,9 @@ impl WindowView {
             _ => {
                 let (saved, coordinators) =
                     (self.saved.clone(), self.coordinators_of(place, &live, cx));
-                Screen::Home(cx.new(|cx| HomeScreen::new(live, goes, saved, coordinators, cx)))
+                Screen::Home(cx.new(|cx| {
+                    HomeScreen::new(live, goes, saved, &self.preferences, coordinators, cx)
+                }))
             }
         };
         let observing = match &screen {
@@ -1163,6 +1182,17 @@ impl WindowView {
         let settings = self.settings_state(&workspace, &live, cx);
         settings.update(cx, |settings, cx| settings.add_worker(cx));
         self.open_settings(Some("computers".to_owned()), cx);
+    }
+
+    /// Settings, on an agent's page.
+    fn open_agent(&mut self, agent: String, cx: &mut Context<WindowView>) {
+        let workspace = self.navigator.asked().workspace.clone();
+        let Some(live) = self.live_of(&workspace).cloned() else {
+            return;
+        };
+        let settings = self.settings_state(&workspace, &live, cx);
+        settings.read(cx).open_agent(agent);
+        self.open_settings(Some("agents".to_owned()), cx);
     }
 
     /// The outline of the place opening, from 150 ms: what a screen reader hears it is reading.
