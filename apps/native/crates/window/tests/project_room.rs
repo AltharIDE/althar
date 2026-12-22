@@ -445,8 +445,8 @@ fn planned(phase: &str) -> TaskCard {
         "phase": phase, "queued": null, "slug": "add-a-retry", "startedAt": null, "step": null,
         "summary": null, "taskId": "t1", "threadId": "th1", "title": "Add a retry", "waits": null,
         "waitsFor": [
-            { "taskId": "t2", "threadId": "th2", "title": "Pairing", "stands": "working" },
-            { "taskId": "t3", "threadId": "th3", "title": "Seal", "stands": "abandoned" },
+            { "taskId": "t2", "threadId": "th2", "title": "Pairing", "slug": "pairing", "stands": "working" },
+            { "taskId": "t3", "threadId": "th3", "title": "Seal", "slug": "seal", "stands": "abandoned" },
         ],
     });
     card["plan"] = serde_json::to_value(plan()).unwrap();
