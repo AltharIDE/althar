@@ -128,17 +128,14 @@ impl Moved {
         (whole, offset - whole)
     }
 
-    /// Paints `draw` moved by `rest`, a fraction of a pixel, and scaled about `origin`, at paint time.
     /// `offset` as the whole device pixels it is laid out by, and the rest, which it is painted by.
-    pub(super) fn whole(
-        offset: Point<Pixels>,
-        scale_factor: f32,
-    ) -> (Point<Pixels>, Point<Pixels>) {
+    pub fn whole(offset: Point<Pixels>, scale_factor: f32) -> (Point<Pixels>, Point<Pixels>) {
         let whole = offset.map(|at| px((f32::from(at) * scale_factor).trunc() / scale_factor));
         (whole, offset - whole)
     }
 
-    pub(super) fn painted<R>(
+    /// Paints `draw` moved by `rest`, a fraction of a pixel, and scaled about `origin`, at paint time.
+    pub fn painted<R>(
         scale: f32,
         rest: Point<Pixels>,
         origin: Point<Pixels>,

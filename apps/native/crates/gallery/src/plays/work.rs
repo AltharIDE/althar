@@ -567,11 +567,20 @@ impl<H: Host> Driver<'_, H> {
         let Some(at) = targets::dom_of(page, element) else {
             return fails("native has no style for it: the CSS engine didn't draw it");
         };
-        let dom = &page.dom[at];
-        let kept = if inline { &dom.style } else { &dom.computed };
-        let value = (kept.iter())
-            .find(|(name, _)| name.as_ref() == property)
-            .map(|(_, value)| value.trim().to_owned());
+        let of = |at: usize| {
+            let dom = &page.dom[at];
+            let kept = if inline { &dom.style } else { &dom.computed };
+            (kept.iter())
+                .find(|(name, _)| name.as_ref() == property)
+                .map(|(_, value)| value.trim().to_owned())
+        };
+        // A component drawn as an element of its consumer's wears that element's style: one element on the page.
+        let value = match page.worn(at) {
+            Some(worn) if !inline && matches!(property, "overflow" | "text-overflow") => of(worn)
+                .filter(|value| !matches!(value.as_str(), "visible" | "clip"))
+                .or_else(|| of(at)),
+            _ => of(at),
+        };
         match (value, inline) {
             (Some(value), _) => Ok(Val::text(value)),
             (None, true) => Ok(Val::text("")),

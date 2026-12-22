@@ -129,6 +129,8 @@ fn main() {
     let started = Instant::now();
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     give_back_what_is_freed();
+    #[cfg(feature = "test-hooks")]
+    hooks::fix_clock();
     let places = Places::here();
     // One Althar for each profile: a second launch hands its arguments to the first, which comes forward, and goes.
     let launches = match instance::claim(

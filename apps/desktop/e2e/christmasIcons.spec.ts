@@ -8,7 +8,8 @@ import { CHRISTMAS_ENDS } from '../src/main/system/appIcons'
 import { repository } from '../tests/repository'
 import { expect, launch, type Loc, type Win } from './driver/driver'
 import { openFirstProject } from './driver/flows'
-import { setClock, shootPickerRow, watchDock } from './driver/internals'
+import { setClock, watchDock } from './driver/hooks'
+import { shootPickerRow } from './driver/internals'
 
 /*
  * Christmas's icons in Settings › Appearance: until 15 January 2027 the six
