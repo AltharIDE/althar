@@ -399,8 +399,7 @@ impl RenderOnce for Button {
                         ..Default::default()
                     });
                 }
-                button.observe()
-                    .into_any_element()
+                button.observe().into_any_element()
             })
             .refine(&self.style);
         if let Some(signal) = self.strip {
