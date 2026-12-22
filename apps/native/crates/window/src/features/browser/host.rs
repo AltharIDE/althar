@@ -38,6 +38,12 @@ pub trait PageHost {
     fn title(&self, _: &str) -> Option<String> {
         None
     }
+    /// Puts the owner's page beside its conversation, on show, or takes it away again, still there: whether it has one.
+    fn toggle(&self, _: &str, _: &mut App) -> bool {
+        false
+    }
+    /// Takes the owner's page away from beside its conversation, still there, as something else opens in its place.
+    fn hide(&self, _: &str, _: &mut App) {}
     /// Closes the owner's page.
     fn close(&self, _: &str, _: &mut App) {}
     /// Opens a conversation's link in the person's browser: plain http to the web too, as a thread's link may.
@@ -221,6 +227,27 @@ pub fn opens(
         Some(run) => open_run(owner, address, Some(run), runs, cx),
         None => open_link(owner, address, runs, again, cx),
     }
+}
+
+/// What a key that puts the owner's page beside its conversation, and takes it away again, does once its press is over;
+/// `first` where it has none yet.
+pub(crate) fn toggle(owner: &str, first: impl FnOnce(&mut App) + 'static, cx: &mut App) {
+    let owner = owner.to_owned();
+    cx.defer(move |cx| {
+        if !host(cx).is_some_and(|host| host.toggle(&owner, cx)) {
+            first(cx);
+        }
+    });
+}
+
+/// Takes the owner's page away from beside its conversation, still there, once what is drawing is drawn.
+pub(crate) fn hide(owner: &str, cx: &mut App) {
+    let owner = owner.to_owned();
+    cx.defer(move |cx| {
+        if let Some(host) = host(cx) {
+            host.hide(&owner, cx);
+        }
+    });
 }
 
 /// What opens a comment on `owner`'s page again, from its chip in the composer.

@@ -37,6 +37,8 @@ mod island;
 mod keys;
 mod menus;
 mod page_comments;
+#[cfg(feature = "test-hooks")]
+mod page_hooks;
 mod page_runs;
 mod pages;
 mod picture;
@@ -266,6 +268,7 @@ fn main() {
         althar_window::views::init(cx);
         let workspaces = Workspaces::new();
         let opened = state::open(&window_folder);
+        althar_window::shared::composer::crops::keep_in(&opened.saved, &window_folder);
         let stores = executor::runtime(
             cx.background_executor().clone(),
             cx.foreground_executor().clone(),
