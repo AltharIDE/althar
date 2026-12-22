@@ -10,7 +10,9 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use althar_client::Workspace;
-use althar_kit_screens::update_workspace::{UpdateWorkspace, WorkspaceUpdateBrings};
+use althar_kit_screens::update_workspace::{
+    UpdateWorkspace, WorkspaceUpdateBrings, WorkspaceUpdateOffer,
+};
 use althar_words::words;
 use gpui_kit::{
     App, AppContext as _, ClipboardItem, Context, Entity, Global, IntoElement, RenderOnce, Task,
@@ -121,6 +123,30 @@ fn updating_of(workspace: &Rc<Workspace>, cx: &mut App) -> Option<Entity<Updatin
     let updates = cx.global::<Updates>();
     (updates.kept.borrow_mut()).insert(workspace.id.clone(), made.clone());
     Some(made)
+}
+
+/// The workspace's update, as a screen that says it its own way offers it: none before the app gives one.
+pub fn update_offered(
+    workspace: &Rc<Workspace>,
+    since: &str,
+    cx: &mut App,
+) -> Option<WorkspaceUpdateOffer> {
+    let updating = updating_of(workspace, cx)?;
+    let model = &updating.read(cx).model;
+    model.look();
+    Some(model.offer(since))
+}
+
+/// What a press on that offer does.
+pub fn update_does(
+    workspace: &Rc<Workspace>,
+    does: fn(&WorkspaceUpdating, &str),
+    since: &str,
+    cx: &mut App,
+) {
+    if let Some(updating) = updating_of(workspace, cx) {
+        does(&updating.read(cx).model, since);
+    }
 }
 
 /// The strip, at the head of what the workspace can't do yet.

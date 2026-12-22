@@ -120,10 +120,20 @@ pub enum Bar {
     CloseAlthar,
     /// A new project, in a tab of its own: the one being made, or one started now, with the folders dropped for it.
     NewProject(Vec<PathBuf>),
+    /// A new project, begun from a workspace's welcome: with the way chosen, or a repository's address pasted.
+    NewFrom(NewStart),
     /// Its tab closes: nothing is made.
     CloseNew,
     /// It was made, by its id: its tab becomes the project's.
     Made(Place),
+}
+
+/// Where a new project begins, asked from a workspace's welcome.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NewStart {
+    Way(crate::features::new_project::draft::Way),
+    /// A repository's address, chosen to clone.
+    Pasted(String),
 }
 
 /// The window's way, as its screens have it: asked from inside a screen's own update, it moves once that is over.
@@ -145,6 +155,17 @@ impl Goes {
 
     pub fn go(&self, place: Place, cx: &mut App) {
         self.tell(Going::To(place), cx);
+    }
+
+    /// The way for a view model, which has no app at hand: it may tell while the app is being changed or its window drawn,
+    /// where changing the app again would end it, so it is told once that is over.
+    pub fn later(&self, cx: &App) -> impl Fn(Going) + 'static {
+        let (goes, cx) = (self.clone(), cx.to_async());
+        move |going| {
+            let goes = goes.clone();
+            cx.spawn(async move |cx| cx.update(|cx| goes.tell(going, cx)))
+                .detach();
+        }
     }
 }
 
@@ -250,4 +271,27 @@ pub fn taken(window: &gpui_kit::Window, cx: &gpui_kit::App) -> bool {
             .iter()
             // A terminal's keys are its shell's.
             .any(|context| context.contains("Input") || context.contains("AltharTerminal"))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+
+    use gpui_kit::TestAppContext;
+
+    use super::*;
+
+    #[gpui_kit::test]
+    fn a_way_told_while_the_app_is_being_changed_goes_once_that_is_over(cx: &mut TestAppContext) {
+        let went = Rc::new(Cell::new(0));
+        let hears = went.clone();
+        let goes = Goes::new(move |_, _| hears.set(hears.get() + 1));
+        cx.update(|cx| {
+            let later = goes.later(cx);
+            later(Going::OpenComputer(None));
+            assert_eq!(went.get(), 0, "never within the change");
+        });
+        cx.run_until_parked();
+        assert_eq!(went.get(), 1);
+    }
 }

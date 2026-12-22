@@ -13,7 +13,7 @@ use althar_client::elsewhere::model::{RemoteWorkspace, WorkspaceProjects};
 use althar_kit::css::{El, Module, el};
 use althar_kit::foundations::{Icon, IconName, ProjectInk, ProjectMark};
 use althar_kit::primitives::{
-    Button, ButtonSize, ButtonVariant, Dialog, EscapeKey, Field, IconButton, IconButtonSize,
+    Align, Button, ButtonSize, ButtonVariant, Dialog, EscapeKey, Field, IconButton, IconButtonSize,
     LinkButton, LiveDot, Menu, MenuItem, MenuSeparator, MenuTone, Problem, ProblemSize, Spinner,
     SpinnerSize,
 };
@@ -35,6 +35,9 @@ static STYLES: Module = Module::new("renderer/features/workspaces/ManageWorkspac
 /// What closes the dialog.
 type Close = Rc<dyn Fn(&mut Window, &mut App)>;
 
+/// Opens a workspace's window on New project, by its id.
+type OnNew = Rc<dyn Fn(&str, &mut Window, &mut App)>;
+
 /// Manage workspaces, as a window shows it over its screens.
 pub struct ManageWorkspaces {
     model: Rc<Manage>,
@@ -52,8 +55,8 @@ pub struct ManageWorkspaces {
     copied: Option<(String, Task<()>)>,
     /// A security key's setup, by the workspace it is for.
     key: Option<(String, KeySetup)>,
-    /// What opens this computer's window on New project, where the app gives it.
-    new_project: Option<Close>,
+    /// What opens a workspace's window on New project, by its id (`local` this computer's), where the app gives it.
+    new_project: Option<OnNew>,
 }
 
 /// How setting a security key up is going, in the browser.
@@ -68,6 +71,12 @@ enum KeySetup {
 const COPIED: std::time::Duration = std::time::Duration::from_millis(1_600);
 
 impl ManageWorkspaces {
+    /// What New project does on the shelf of the workspace `id`.
+    fn new_on(&self, id: &str) -> Option<Close> {
+        let (opens, id) = (self.new_project.clone()?, id.to_owned());
+        Some(Rc::new(move |window, cx| opens(&id, window, cx)))
+    }
+
     pub fn new(
         model: Rc<Manage>,
         close: impl Fn(&mut Window, &mut App) + 'static,
@@ -92,10 +101,10 @@ impl ManageWorkspaces {
         self
     }
 
-    /// What opens this computer's window on New project.
+    /// What opens a workspace's window on New project, by its id: `local`, this computer's.
     pub fn on_new_project(
         mut self,
-        opens: impl Fn(&mut Window, &mut App) + 'static,
+        opens: impl Fn(&str, &mut Window, &mut App) + 'static,
     ) -> ManageWorkspaces {
         self.new_project = Some(Rc::new(opens));
         self
@@ -252,7 +261,8 @@ impl ManageWorkspaces {
             )
             .size(IconButtonSize::Small),
             workspace.name.clone(),
-        );
+        )
+        .align(Align::End);
         if !row.own {
             let opening = opening.clone();
             let close = close.clone();
@@ -467,7 +477,7 @@ impl ManageWorkspaces {
                                 opening(project)
                             })
                         },
-                        None,
+                        self.new_on(&id),
                     ),
                 }
             })
@@ -623,7 +633,7 @@ impl Render for ManageWorkspaces {
                         let model = model.clone();
                         Rc::new(move |project| model.open("local", project.as_deref()))
                     },
-                    self.new_project.clone(),
+                    self.new_on("local"),
                 )),
         );
         for row in rows {

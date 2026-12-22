@@ -332,6 +332,7 @@ fn main() {
             zoom: Rc::new(Cell::new(zoom::kept(&opened.saved))),
             stores,
             connecting: Cell::new(false),
+            new_on: RefCell::default(),
             saved: opened.saved,
             written: opened.written,
             edge: RefCell::new(None),
@@ -480,6 +481,8 @@ pub(crate) struct Shell {
     waiting_ask: RefCell<Option<WaitingAsk>>,
     /// Connect a workspace is open: a setup under way is said there.
     connecting: Cell<bool>,
+    /// The workspace whose window opens on New project, asked from Manage workspaces.
+    new_on: RefCell<Option<String>>,
     /// What the window's stores run on.
     stores: althar_store::sync::Runtime,
     /// What the window keeps of its own (its tabs, drafts, folds, widths), in the window folder: moved from Electron's
@@ -865,13 +868,30 @@ impl Shell {
                 .saying(Experimental::claim(claiming, cx))
                 .on_connect(move |_, cx| connecting.connect_dialog(cx))
                 .on_edit(host)
-                .on_new_project(move |_, cx| making.new_project_here(cx))
+                .on_new_project(move |id, _, cx| making.new_project_on(id, cx))
         });
         frame.update(cx, |frame, cx| frame.show_over(Some(view.into()), cx));
     }
 
-    /// This computer's window, on New project.
-    fn new_project_here(self: &Rc<Shell>, cx: &mut App) {
+    /// A workspace's window, on New project: another computer's once it has opened, in the place of the one shown.
+    fn new_project_on(self: &Rc<Shell>, id: &str, cx: &mut App) {
+        if id != "local" {
+            let shown = self.shown(cx).map(|(shown, _)| shown);
+            let Some(owner) = shown.and_then(|shown| self.elsewhere.owner_of(&shown)) else {
+                return;
+            };
+            self.manage(false, cx);
+            let host = elsewhere::AppWorkspaces {
+                elsewhere: self.elsewhere.clone(),
+                owner,
+            };
+            *self.new_on.borrow_mut() = Some(id.to_owned());
+            if let Err(why) = host.go(id, None) {
+                self.new_on.borrow_mut().take();
+                eprintln!("a workspace didn't open: {why}");
+            }
+            return;
+        }
         self.manage(false, cx);
         let Some(frame) = self.frame.borrow().clone() else {
             return;
@@ -908,17 +928,7 @@ impl Shell {
                 owner,
             });
             let state = host.here();
-            let remote = (id != HERE)
-                .then(|| {
-                    shell
-                        .elsewhere
-                        .controller()
-                        .list()
-                        .ok()?
-                        .into_iter()
-                        .find(|one| one.id == id)
-                })
-                .flatten();
+            let remote = shell.elsewhere.saved_of(id);
             let coming_back = state.as_ref().is_some_and(|state| {
                 state.connection == althar_client::elsewhere::model::ConnectionState::Connecting
             });
@@ -1121,14 +1131,7 @@ impl Shell {
                 view.set_chrome(bar, cx);
                 view.on_workspaces_menu(asked.workspaces_menu());
                 view.on_ask(move |ask, cx| asked.ask(ask, cx));
-                view.on_elsewhere(move |id| {
-                    elsewhere
-                        .controller()
-                        .list()
-                        .ok()?
-                        .into_iter()
-                        .find(|one| one.id == id)
-                });
+                view.on_elsewhere(move |id| elsewhere.saved_of(id));
                 let shell = self.clone();
                 let async_cx = cx.to_async();
                 view.on_tools_here(move |id| shell.tools_here(id, &async_cx));
@@ -1139,6 +1142,12 @@ impl Shell {
         frame.update(cx, |frame, cx| {
             frame.show(&id, cx);
         });
+        // Asked for New project; another workspace opened meanwhile takes its place.
+        if self.new_on.take().as_ref() == Some(&id)
+            && let Some((_, view)) = self.shown(cx)
+        {
+            return view.update(cx, |view, cx| view.new_project(cx));
+        }
         if let Some(project_id) = opening.project_id
             && let Some((_, view)) = self.shown(cx)
         {

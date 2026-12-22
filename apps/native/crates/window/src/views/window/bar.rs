@@ -99,6 +99,13 @@ impl WindowView {
                     new.read(cx).drop_in(&folders);
                 }
             }
+            Bar::NewFrom(from) => {
+                self.on_bar(Bar::NewProject(Vec::new()), cx);
+                let on = &self.navigator.asked().workspace;
+                if let Some(new) = self.new_projects.get(on) {
+                    new.read(cx).begin_from(&from);
+                }
+            }
             Bar::CloseNew => self.close_new(cx),
             Bar::Made(project) => {
                 self.leaving_new.insert(project.workspace.clone());
