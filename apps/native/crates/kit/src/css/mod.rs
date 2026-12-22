@@ -11,6 +11,7 @@
 //!   theme's tokens and the custom properties set above it.
 
 pub mod el;
+mod gradient;
 mod marker;
 pub mod resolve;
 pub mod select;

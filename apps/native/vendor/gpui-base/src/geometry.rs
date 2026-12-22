@@ -113,7 +113,10 @@ pub trait LengthExt {
 impl LengthExt for Length {
     fn to_pixels(&self, base_size: AbsoluteLength, rem_size: Pixels) -> Option<Pixels> {
         match self {
-            Length::Auto => None,
+            Length::Auto | Length::MaxContent | Length::MinContent | Length::FitContent => None,
+            Length::Calc(length, fraction) => {
+                Some(*length + base_size.to_pixels(rem_size) * *fraction)
+            }
             Length::Definite(len) => Some(len.to_pixels(base_size, rem_size)),
         }
     }
