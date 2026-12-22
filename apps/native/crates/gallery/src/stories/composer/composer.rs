@@ -459,7 +459,7 @@ fn example(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
     if takes_files {
         composer = composer.history(history);
     }
-    if let Some(above) = props.node("above") {
+    for above in props.nodes("above") {
         composer = composer.above(above);
     }
     if let Some(notice) = line(props, "notice") {
@@ -588,7 +588,7 @@ pub fn composer(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement 
     if let Some(meter) = props.node("meter") {
         composer = composer.meter(meter);
     }
-    if let Some(above) = props.node("above") {
+    for above in props.nodes("above") {
         composer = composer.above(above);
     }
     if let Some(notice) = line(props, "notice") {

@@ -66,6 +66,45 @@ pub struct Moves {
     /// Whether an animation or a transition of its own runs, or has just ended: its size and its colours moved only
     /// where one did.
     pub ran: bool,
+    /// Whether what moves it is the `translate` and `scale` of an animation that takes it away, which the web's
+    /// capture doesn't undo where it reads a gone element's box.
+    pub kept: bool,
+}
+
+impl Moves {
+    /// This, moved by what holds it too.
+    pub fn with(self, by: Moves) -> Moves {
+        let mut shift = self.shift;
+        shift
+            .iter_mut()
+            .zip(by.shift)
+            .for_each(|(one, two)| *one += two);
+        Moves {
+            opacity: self.opacity * by.opacity,
+            scale: self.scale * by.scale,
+            shift,
+            turns: self.turns + by.turns,
+            ran: self.ran || by.ran,
+            kept: self.kept || by.kept,
+        }
+    }
+}
+
+/// Says that the first thing recorded while `draw` lays it out is moved so, by what holds it: an item of a list that
+/// moves, whose own style the web's list animates.
+pub fn moved_by<R>(moves: Moves, draw: impl FnOnce() -> R) -> R {
+    #[cfg(feature = "test-support")]
+    {
+        let was = recording::MOVED.replace(Some(moves));
+        let drawn = draw();
+        recording::MOVED.set(was);
+        drawn
+    }
+    #[cfg(not(feature = "test-support"))]
+    {
+        let _ = moves;
+        draw()
+    }
 }
 
 impl Default for Moves {
@@ -76,6 +115,7 @@ impl Default for Moves {
             shift: [0.; 4],
             turns: 0.,
             ran: false,
+            kept: false,
         }
     }
 }
@@ -515,6 +555,9 @@ mod recording {
         /// What was said of the part observed next ([`super::say`]).
         pub(crate) static SAID: std::cell::Cell<Option<super::Said>> =
             const { std::cell::Cell::new(None) };
+        /// What moves the thing recorded next ([`super::moved_by`]).
+        pub(crate) static MOVED: std::cell::Cell<Option<super::Moves>> =
+            const { std::cell::Cell::new(None) };
         /// The overlay being laid out now, and how many the frame has drawn so far.
         static LAYER: std::cell::Cell<(usize, usize)> = const { std::cell::Cell::new((0, 0)) };
     }
@@ -836,6 +879,18 @@ mod recording {
                     .prepaint(id, inspector, bounds, layout, window, cx);
                 return (prepainted, None);
             }
+            let mut laid = bounds;
+            if let Some(by) = MOVED.take() {
+                laid.origin -=
+                    gpui_kit::point(gpui_kit::px(by.shift[0]), gpui_kit::px(by.shift[1]));
+                match self.part {
+                    Some(_) => self.own = Some(self.own.unwrap_or_default().with(by)),
+                    None => {
+                        let said = self.said.get_or_insert_default();
+                        said.moves = Some(said.moves.unwrap_or_default().with(by));
+                    }
+                }
+            }
             let index = match (id, self.inner.a11y_role(), self.part) {
                 (_, _, Some(name)) => FRAMES.with(|frames| {
                     let mut frames = frames.borrow_mut();
@@ -843,7 +898,7 @@ mod recording {
                     frame.parts.push(Part {
                         name,
                         bounds: drawn,
-                        laid: bounds,
+                        laid,
                         looped: self.looping,
                         kept: self.kept,
                         colours: self.said.as_ref().map(|said| (said.background, said.color)),
@@ -868,7 +923,7 @@ mod recording {
                             path,
                             node,
                             bounds: drawn,
-                            laid: bounds,
+                            laid,
                             visible: false,
                             layer: LAYER.get().0,
                             lines: 0..0,

@@ -78,7 +78,7 @@ pub struct Driver<'a, H: Host> {
     /// Whether files are being dragged over the window.
     pub(super) dragging: bool,
     /// How far a scroller has been scrolled by the play, by the part scrolled.
-    pub(super) scrolled: HashMap<u64, (f32, f32)>,
+    pub(super) scrolled: HashMap<String, (f32, f32)>,
     /// How long a target a step needs is looked for: none inside a `waitFor`, which tries again itself.
     patience: Duration,
     pub(super) played: Played,

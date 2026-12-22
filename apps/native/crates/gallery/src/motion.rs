@@ -576,7 +576,8 @@ fn file(
         // Where it rests: as last drawn, or, gone by the end, its box as laid out, which the web reads a gone
         // element's own transform against.
         let mut rest = **drawn.last()?;
-        if !stays {
+        // One a list takes away stays as its animation left it: the web undoes a transform alone.
+        if !stays && !rest.moves.is_some_and(|moves| moves.kept) {
             rest.bounds = rest.laid;
             // Its laid box is where its own move had taken it: undone too.
             if let Some(moves) = rest.moves {
@@ -604,7 +605,15 @@ fn file(
             let drawn: Vec<Value> = moving
                 .iter()
                 .filter_map(|(key, rest)| {
-                    let row = read.get(key)?;
+                    // What a list takes away is a copy here, and on the web a clone that goes by what it was cloned
+                    // from: drawn before it was let go, where it stood.
+                    let before = || {
+                        let copied = played && *t == 0 && rest.moves.is_some_and(|it| it.kept);
+                        copied
+                            .then(|| recorder.samples.get(1)?.1.get(key))
+                            .flatten()
+                    };
+                    let row = read.get(key).or_else(before)?;
                     let mut entry = keyed(key);
                     let (here, there) = (centre(row.bounds), centre(rest.bounds));
                     let scale = if f32::from(rest.bounds.size.width) > 0. {

@@ -789,6 +789,7 @@ impl Look {
     /// What of it the web's motion capture reads a move by.
     fn moves(&self) -> crate::observe::Moves {
         crate::observe::Moves {
+            kept: false,
             opacity: self.opacity,
             scale: self.scale,
             shift: [self.dx, self.dy, self.sx, self.sy],
@@ -2284,6 +2285,7 @@ impl Build {
                 .then(|| node.attr("href").cloned())
                 .flatten()
         };
+        let scrolls_down = (css.overflows()).is_some_and(|(_, y)| y == gpui_kit::Overflow::Scroll);
         // The web element it stands for, as a play's `querySelector` finds it.
         let dom = {
             let node = self.tree.node(part.node);
@@ -2298,7 +2300,14 @@ impl Build {
                 text,
                 spans: self.spans.split_off(spans_from),
                 style: node.inline.clone(),
-                computed: vec![(
+                computed: (scrolls_down
+                    .then(|| ("overflow-y".into(), "auto".into()))
+                    .into_iter())
+                .chain(
+                    (css.extra.scroll_padding_top)
+                        .map(|top| ("scroll-padding-top".into(), format!("{top}px").into())),
+                )
+                .chain([(
                     "text-align".into(),
                     match own.run.align.unwrap_or(TextAlign::Left) {
                         TextAlign::Left => "left",
@@ -2306,7 +2315,8 @@ impl Build {
                         TextAlign::Right => "right",
                     }
                     .into(),
-                )],
+                )])
+                .collect(),
             }
         };
         let element = match (host, followed, part.key()) {

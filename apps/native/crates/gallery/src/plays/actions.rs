@@ -25,6 +25,9 @@ use crate::{
     tree::Content,
 };
 
+/// Further than any scroller of a story goes.
+const WHOLE: f32 = 1e6;
+
 /// Where a mock's calls are read.
 pub(super) enum Mock {
     /// Under this name in the story's log, and only its own are.
@@ -147,7 +150,8 @@ impl<H: Host> Driver<'_, H> {
                 top,
                 left,
                 into,
-            } => self.scroll(target, *top, *left, *into),
+                centre,
+            } => self.scroll(target, *top, *left, (*into, *centre)),
             Action::Caret { target, start, end } => {
                 let element = self.one(target)?;
                 self.focus(&element)?;
@@ -536,14 +540,21 @@ impl<H: Host> Driver<'_, H> {
     }
 
     /// A scroller's `scrollTop` or `scrollLeft` set, as a person sets it: the wheel turned over it by as far as the
-    /// play scrolls it from where it scrolled it last. `scrollIntoView()` of what already shows moves nothing.
+    /// play scrolls it from where it scrolled it last, or as far as it goes where it goes to its top and the play
+    /// never scrolled it (a thread opens at its end). `scrollIntoView()` puts it at the top of what scrolls it, or in its middle (`block: 'center'`), and
+    /// of what already shows moves nothing.
     fn scroll(
         &mut self,
         target: &Target,
         top: Option<f32>,
         left: Option<f32>,
-        into: bool,
+        (into, centre): (bool, bool),
     ) -> Run<()> {
+        // A thread that keeps to its end goes there on the frames after it is laid out, and marks where it is: a page's
+        // play scrolls it once that is done.
+        if self.scrolled.is_empty() {
+            self.still()?;
+        }
         let element = self.one(target)?;
         let page = self.page()?;
         let Some(bounds) = targets::bounds(page, &element) else {
@@ -552,15 +563,25 @@ impl<H: Host> Driver<'_, H> {
         if into {
             let shows = page.viewport.contains(&bounds.origin)
                 && page.viewport.contains(&bounds.bottom_right());
-            return match shows {
-                true => Ok(()),
-                false => fails("native can't scroll a part into view as `scrollIntoView()` does"),
+            if shows {
+                return Ok(());
+            }
+            let Some(scroller) = targets::scroll_view(page, &element) else {
+                return fails("nothing holding it scrolls, to scroll it into view");
             };
+            let off = match centre {
+                true => scroller.center().y - bounds.center().y,
+                false => scroller.top() - bounds.top(),
+            };
+            return self.wheel(scroller.center(), point(px(0.), off));
         }
-        let Element::Node(id) = element else {
+        if !matches!(element, Element::Node(_) | Element::Dom(_)) {
             return fails("only a part of the page scrolls");
-        };
-        let (was_top, was_left) = self.scrolled.get(&id).copied().unwrap_or_default();
+        }
+        let id = format!("{element:?}");
+        let from = self.scrolled.get(&id).copied();
+        let to_top = from.is_none() && top == Some(0.);
+        let (was_top, was_left) = from.unwrap_or((if to_top { WHOLE } else { 0. }, 0.));
         let (top, left) = (top.unwrap_or(was_top), left.unwrap_or(was_left));
         self.wheel(
             bounds.center(),
@@ -635,16 +656,9 @@ impl<H: Host> Driver<'_, H> {
             }
             "focus" | "focusIn" => self.focus(&element),
             "blur" | "focusOut" => self.blur(&element),
-            "transitionEnd" | "animationEnd" => {
-                let until = self.elapsed + PATIENCE;
-                while self.elapsed < until {
-                    self.op(Op::Tick(FRAME))?;
-                    if self.frame()? == 0 {
-                        break;
-                    }
-                }
-                Ok(())
-            }
+            // Said again after a scroll, for a page that lays nothing out: the scroll itself told what listens.
+            "scroll" => Ok(()),
+            "transitionEnd" | "animationEnd" => self.still(),
             "dragEnter" | "dragOver" | "drop" | "dragLeave" => self.drag(event, &element, init),
             // A paste of files, as a person makes it: the files copied, the element given focus, and the shortcut.
             // One that carries no files and no text pastes nothing a play can read back, so it is words of none.
@@ -670,6 +684,18 @@ impl<H: Host> Driver<'_, H> {
                 "native can't fire {other}: no input a person makes is that event alone"
             )),
         }
+    }
+
+    /// Lets what moves come to rest, or as long as a play waits for anything.
+    fn still(&mut self) -> Run<()> {
+        let until = self.elapsed + PATIENCE;
+        while self.elapsed < until {
+            self.op(Op::Tick(FRAME))?;
+            if self.frame()? == 0 {
+                break;
+            }
+        }
+        Ok(())
     }
 
     /// Files dragged over the element from outside the window, and dropped, or taken away.
