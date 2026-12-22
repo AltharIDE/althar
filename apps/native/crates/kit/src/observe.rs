@@ -113,6 +113,28 @@ pub fn say_focus(focus: gpui_kit::FocusHandle) {
     let _ = focus;
 }
 
+#[cfg(feature = "test-support")]
+thread_local! {
+    static SAID_X: std::cell::Cell<Option<f32>> = const { std::cell::Cell::new(None) };
+}
+
+/// Where a press the gallery's play makes says it is across the window (`clientX`), until said `None`: Testing
+/// Library's `userEvent.click` presses the element but says 0, and a part that reads where it was pressed reads that.
+pub fn say_press_x(x: Option<f32>) {
+    #[cfg(feature = "test-support")]
+    SAID_X.set(x);
+    #[cfg(not(feature = "test-support"))]
+    let _ = x;
+}
+
+/// Where a press at `x` says it is: `x`, unless a play says otherwise ([`say_press_x`]).
+pub fn press_x(x: f32) -> f32 {
+    #[cfg(feature = "test-support")]
+    return SAID_X.get().unwrap_or(x);
+    #[cfg(not(feature = "test-support"))]
+    x
+}
+
 /// Forgets what was said for a part that wasn't observed after all.
 pub fn unsay() {
     #[cfg(feature = "test-support")]
