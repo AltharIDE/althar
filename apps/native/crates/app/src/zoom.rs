@@ -6,13 +6,14 @@
 //! size divided by the zoom and painted scaled by it from its top left (GPUI's paint scale, which maps the pointer
 //! back), which is the same picture, text shaped at the size it is drawn.
 //!
-//! Not as Electron's: Chromium remembers a zoom for the origin in the profile, so Electron's window may open zoomed as
-//! it was left; here each launch starts at 100%.
+//! Kept with what the window keeps, as Chromium remembers a zoom for the origin in the profile, so it opens zoomed as it
+//! was left.
 
 use std::cell::Cell;
 use std::rc::Rc;
 
 use crate::chrome::with_edges;
+use althar_window::state::Saved;
 use althar_window::views::Frame;
 use gpui_kit::{
     Context, Entity, IntoElement, ParentElement, Render, Styled, Window, div, point, scaled,
@@ -38,6 +39,24 @@ pub const STEPS: [f32; 17] = [
     4.0,
     5.0,
 ];
+
+/// What the window keeps it under.
+const KEPT: &str = "althar.zoom";
+
+/// The zoom as it was left: one of the steps, or 100% where none is kept.
+pub fn kept(saved: &Saved) -> f32 {
+    let zoom = saved.get_json::<f32>(KEPT);
+    let step = |zoom: f32| STEPS.into_iter().find(|step| (step - zoom).abs() < 0.001);
+    zoom.and_then(step).unwrap_or(1.0)
+}
+
+/// Keeps it for the next launch.
+pub fn keep(saved: &Saved, zoom: f32) {
+    match (zoom - 1.0).abs() < f32::EPSILON {
+        true => saved.remove(KEPT),
+        false => saved.set_json(KEPT, &zoom),
+    }
+}
 
 /// A change of zoom, as the menu asks it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -124,5 +143,19 @@ mod tests {
         // A zoom between steps goes to the next one either way.
         assert_eq!(zoomed(1.2, Zoom::In), 1.25);
         assert_eq!(zoomed(1.2, Zoom::Out), 1.1);
+    }
+
+    #[test]
+    fn opens_zoomed_as_it_was_left() {
+        let saved = Saved::in_memory();
+        assert_eq!(kept(&saved), 1.0);
+        for zoom in STEPS {
+            keep(&saved, zoom);
+            assert_eq!(kept(&saved), zoom);
+        }
+        saved.set(KEPT, "12");
+        assert_eq!(kept(&saved), 1.0);
+        keep(&saved, 1.0);
+        assert_eq!(saved.get(KEPT), None);
     }
 }

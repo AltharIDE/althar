@@ -328,8 +328,7 @@ impl BoardScreen {
                 self.run(self.model.close_pull_request(&task_id, &url))
             }
             BoardIntent::Talk => cx.emit(Talk),
-            // This computer's load comes with its meter, in the window's bar.
-            BoardIntent::Places => {}
+            BoardIntent::Places => self.goes.tell(Going::Load, cx),
         }
         cx.notify();
     }

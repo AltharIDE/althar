@@ -41,7 +41,7 @@ const CHANGELOG: &str = "https://althar.ai/changelog";
 /// What the quick settings are drawn from.
 pub struct QuickSettings {
     pub open: State<bool>,
-    /// It was left for a dialog, which has the focus from there: it doesn't take it back as it closes.
+    /// It was left for the Settings tab or a dialog, which has the focus then: the gear doesn't take it back.
     pub left: Rc<Cell<bool>>,
     pub preferences: PreferencesModel,
     pub choices: Rc<Choices>,
@@ -104,8 +104,9 @@ fn failed(id: &'static str) -> El {
 pub fn quick_settings(quick: &QuickSettings, version: Option<String>) -> ControlCenter {
     let t = &words().app.settings.setting;
     // Leaving for the Settings tab closes the panel.
-    let (opened, goes) = (quick.open.clone(), quick.goes.clone());
+    let (opened, goes, left) = (quick.open.clone(), quick.goes.clone(), quick.left.clone());
     let settings: OnSection<Option<&'static str>> = Rc::new(move |section, cx| {
+        left.set(true);
         opened.set(false);
         goes.tell(Going::OpenSettings(section.map(str::to_owned)), cx);
     });
@@ -166,30 +167,29 @@ pub fn quick_settings(quick: &QuickSettings, version: Option<String>) -> Control
             },
         ));
     }
-    // Report a problem: the panel closes, and its dialog, which has the focus from there, opens over the window.
-    let left = quick.left.clone();
-    if *quick.open.get() {
-        left.set(false);
-    }
-    let (reported, leaving, goes) = (quick.open.clone(), left.clone(), quick.goes.clone());
+    let (closes, reports, away) = (quick.open.clone(), quick.goes.clone(), quick.left.clone());
     start = start.child(
         LinkButton::new("report", t.report).on_click(move |_, _, cx| {
-            leaving.set(true);
-            reported.set(false);
-            goes.tell(Going::Report(About::Asked), cx);
+            // The panel closes, and the dialog opens over the window.
+            away.set(true);
+            closes.set(false);
+            reports.tell(Going::Report(About::Asked), cx);
         }),
     );
-    let opens = quick.open.clone();
+    let (opens, left, leaving) = (quick.open.clone(), quick.left.clone(), quick.left.clone());
     ControlCenter::new(
         "quick-settings",
         IconButton::new("gear", IconName::Gear, t.gear)
             .kbd(mod_key(","))
             .size(IconButtonSize::Small),
     )
-    .label(t.quick)
     .open(*quick.open.get())
-    .return_focus(move |_| !left.get())
-    .on_open_change(move |open, _, _| opens.set(open))
+    .label(t.quick)
+    .return_focus(move |_| !leaving.get())
+    .on_open_change(move |open, _, _| {
+        left.set(false);
+        opens.set(open);
+    })
     .child(sheet)
     .child(
         ControlPart::foot().child(start).child(

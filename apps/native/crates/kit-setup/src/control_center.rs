@@ -141,7 +141,7 @@ impl ControlCenter {
         }
     }
 
-    /// The window's own name for the panel (`text.label`).
+    /// Its name, where it isn't Settings.
     pub fn label(mut self, label: impl Into<SharedString>) -> ControlCenter {
         self.popover = self.popover.label(label);
         self

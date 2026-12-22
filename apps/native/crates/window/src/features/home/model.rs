@@ -140,11 +140,7 @@ impl HomeModel {
     /// tasks its actions act on, and where what the loop did is read from.
     pub fn refresh(&mut self) {
         if self.shown {
-            // Every project's open cards, held while the home shows: its cards and calls, the person's presses over
-            // them.
-            let mut wanted = vec![CollectionKey::Projects];
-            wanted.extend(self.project_ids().into_iter().map(CollectionKey::open));
-            self.holds.set(wanted);
+            self.holds.set(self.wanted());
         }
         let home = self.home();
         self.actions.set_tasks(
@@ -159,6 +155,21 @@ impl HomeModel {
             && !self.read.reading()
         {
             self.since.or(&home.read.since);
+        }
+    }
+
+    /// Every project's open cards, held while the home shows: its cards and calls, the person's presses over them.
+    fn wanted(&self) -> Vec<CollectionKey> {
+        let mut wanted = vec![CollectionKey::Projects];
+        wanted.extend(self.project_ids().into_iter().map(CollectionKey::open));
+        wanted
+    }
+
+    /// Its reads moved: where they name other projects than it holds, their cards are held too. The store may say nothing
+    /// more until they are, as on a launch whose projects land after everything it had said.
+    pub fn read_moved(&mut self) {
+        if self.shown && self.holds.held() != self.wanted() {
+            self.refresh();
         }
     }
 

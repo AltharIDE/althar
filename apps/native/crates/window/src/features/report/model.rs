@@ -1,9 +1,8 @@
 //! Report a problem's view model (`useReport.ts`). Asked to open, it asks the app to open a report; what goes with it is
 //! read while the person writes. Sent, or saved for their mail app, it says so; not sent, it says why and keeps what they
 //! wrote. One report at a time: asked again while one is open, it stays on that one.
-//!
-//! Not ported: the picture of the window, which GPUI takes only in a test build, so a report goes without one.
 
+use std::cell::Cell;
 use std::rc::Rc;
 
 use althar_words::words;
@@ -35,6 +34,8 @@ pub enum Done {
 pub struct ReportModel {
     host: Hosted,
     open: State<Option<OpenReport>>,
+    /// One is being opened: its picture is taken first.
+    opening: Rc<Cell<bool>>,
     scope: Scope,
 }
 
@@ -43,6 +44,7 @@ impl ReportModel {
         Rc::new(ReportModel {
             host,
             open: State::new(None, scope),
+            opening: Rc::default(),
             scope: scope.clone(),
         })
     }
@@ -53,32 +55,30 @@ impl ReportModel {
 
     /// Opens a report about `about`, the window at `place`; nothing where one is open, or the app can't.
     pub fn ask(&self, about: About, place: &Place) {
-        if self.open.read(Option::is_some) {
+        if self.open.read(Option::is_some) || self.opening.replace(true) {
             return;
         }
         let context = serde_json::to_value(context_of(&about, place)).unwrap_or_default();
-        let Some(opened) = self.host.open_report(context) else {
-            return;
-        };
-        let id = opened.report_id.clone();
-        self.open.set(Some(OpenReport {
-            about,
-            opened,
-            preview: None,
-            sending: false,
-            error: None,
-            done: None,
-        }));
-        let (reading, open) = (self.host.report_preview(&id), self.open.clone());
+        let asked = self.host.open_report(context);
+        let (host, open, opening) = (self.host.clone(), self.open.clone(), self.opening.clone());
         self.scope.detach(async move {
+            let opened = asked.await;
+            opening.set(false);
+            let Some(opened) = opened else { return };
+            let id = opened.report_id.clone();
+            open.set(Some(OpenReport {
+                about,
+                opened,
+                preview: None,
+                sending: false,
+                error: None,
+                done: None,
+            }));
             // What goes couldn't be read: the list says what it can, which is nothing more.
-            let Some(preview) = reading
-                .await
-                .and_then(|preview| serde_json::from_value(preview).ok())
-            else {
-                return;
-            };
-            on(&open, &id, |report| report.preview = Some(preview));
+            let preview = host.report_preview(&id).await;
+            if let Some(preview) = preview.and_then(|read| serde_json::from_value(read).ok()) {
+                on(&open, &id, |report| report.preview = Some(preview));
+            }
         });
     }
 

@@ -52,6 +52,7 @@ use std::rc::Rc;
 use std::sync::Mutex;
 use std::time::Duration;
 
+use althar_client::Standing;
 use althar_kit::observe;
 use althar_kit::theme::{ActiveTheme, Appearance, Theme};
 use althar_window::navigation::{At, Place};
@@ -578,9 +579,12 @@ async fn ready(
     window: AnyWindowHandle,
     cx: &mut AsyncApp,
 ) -> Result<Value, String> {
-    wait(LONG_WAIT, cx, |cx| shows_itself(view.read(cx), cx))
-        .await
-        .map_err(|_| "the first screen didn't show".to_owned())?;
+    wait(LONG_WAIT, cx, |cx| {
+        let view = view.read(cx);
+        shows_itself(view, cx) || stopped(view)
+    })
+    .await
+    .map_err(|_| "the first screen didn't show".to_owned())?;
     next_frame(window, cx, |_| {}).await?;
     Ok(cx.update(|cx| state(view, cx)))
 }
@@ -598,6 +602,15 @@ fn shows_itself(view: &WindowView, cx: &App) -> bool {
             Screen::New(new) => new.read(cx).ready(),
             Screen::Page(_) => true,
         })
+}
+
+/// Whether the window shows why its workspace can't open, which is then its first screen.
+fn stopped(view: &WindowView) -> bool {
+    let workspace = &view.navigator().asked().workspace;
+    matches!(
+        view.workspaces().standing(workspace),
+        Some(Standing::Stopped(_) | Standing::Failed { .. })
+    )
 }
 
 /// Runs `then` as the window's next frame starts, answered once that frame is drawn.
