@@ -359,7 +359,7 @@ impl WindowView {
             self.workspaces.standing(workspace),
             Some(Standing::Connected | Standing::Reconnecting | Standing::Disconnected { .. })
         ) && self.lives.contains_key(workspace);
-        if !up || self.starting().is_some() {
+        if !up {
             return false;
         }
         self.workspaces_open = true;
@@ -1639,7 +1639,12 @@ impl Render for WindowView {
         }
         // Before there is a project the window is all page.
         if let Some(start) = self.starting() {
-            return root.child(start.clone()).child(around);
+            return root
+                .relative()
+                .child(start.clone())
+                .child(self.bar_over_start(window, cx))
+                .child(around)
+                .children(self.phones.clone());
         }
         // Where the bar has the workspaces' chip, it says these itself, with Reconnect beside it.
         let standing = self

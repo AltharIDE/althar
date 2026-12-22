@@ -251,7 +251,7 @@ pub fn place_rows(places: &[CloudPlace], now: Timestamp) -> Vec<SignedInPlace> {
                         .device
                         .clone()
                         .unwrap_or_else(|| device().This.to_owned()),
-                    note: text.here(device().this, &day_of(&place.signed_in_at, false, now)),
+                    note: text.here(device().This, &day_of(&place.signed_in_at, false, now)),
                 };
             }
             let seen = text.seen(&ago(&place.last_seen_at, now), how);
