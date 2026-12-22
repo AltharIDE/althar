@@ -3,11 +3,12 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { apiClient, authenticateApiClient, openApiSocket, openLocalConnection, readLocalEndpoint } from '@althar/transport-node'
-import { expect, type Page, test } from '@playwright/test'
+import { test } from '@playwright/test'
 import { Effect } from 'effect'
 
 import { repository } from '../tests/repository'
-import { launch, openFirstProject, still } from './support'
+import { expect, launch, type Win } from './driver/driver'
+import { openFirstProject } from './driver/flows'
 
 /*
  * The command line reaches the desktop's workspace while Althar is open, as nothing has to be set for it (ADR-048): on a
@@ -21,7 +22,7 @@ import { launch, openFirstProject, still } from './support'
 const SWITCH = 'Let the command line reach Althar'
 
 /** Settings › Work on this computer, in the Settings tab, once the window has its tabs and so hears the shortcut. */
-const thisComputer = async (page: Page) => {
+const thisComputer = async (page: Win) => {
   await expect(page.getByRole('navigation', { name: 'Projects' })).toBeVisible()
   await page.keyboard.press('ControlOrMeta+Shift+Comma')
   await page
@@ -30,15 +31,6 @@ const thisComputer = async (page: Page) => {
     .click()
   return page.getByRole('main').getByRole('switch', { name: SWITCH })
 }
-
-/** The switch's row, for its shot: the innermost block that holds both its name and the switch. */
-const rowOf = (page: Page) =>
-  page
-    .getByRole('main')
-    .locator('div')
-    .filter({ has: page.getByRole('switch', { name: SWITCH }) })
-    .filter({ hasText: SWITCH })
-    .last()
 
 /** What a client on the socket reads of the workspace, as `althar inspect --profile` does: its projects, by name. */
 const projectsOver = (profile: string) =>
@@ -56,9 +48,10 @@ test('the command line reaches Althar from the start, until the person turns it 
   const profile = join(home, 'profile')
   const descriptor = join(profile, 'api', 'endpoint.json')
   mkdirSync('test-results/commandLine', { recursive: true })
-  let { electronApp, page } = await launch(home)
+  let app = await launch(home)
+  let page = app.window
   try {
-    await openFirstProject(electronApp, page, repository(home))
+    await openFirstProject(app, repository(home))
 
     // Nothing set: the socket listens, and a client on it lists the project.
     await expect.poll(() => existsSync(descriptor)).toBe(true)
@@ -104,12 +97,12 @@ test('the command line reaches Althar from the start, until the person turns it 
     const line = await thisComputer(page)
     await expect(line).toHaveAttribute('aria-checked', 'true')
     for (const scheme of ['light', 'dark'] as const) {
-      await page.emulateMedia({ colorScheme: scheme })
+      await page.emulate({ colorScheme: scheme })
       await line.scrollIntoViewIfNeeded()
-      await still(page)
-      await rowOf(page).screenshot({ path: `test-results/commandLine/on-${scheme}.png`, scale: 'css' })
+      await page.still()
+      await page.screenshot({ path: `test-results/commandLine/on-${scheme}.png` })
     }
-    await page.emulateMedia({ colorScheme: 'light' })
+    await page.emulate({ colorScheme: 'light' })
 
     // Turned off, the socket shuts, its descriptor goes, and the command line says how to let it in again.
     await line.click()
@@ -118,13 +111,14 @@ test('the command line reaches Althar from the start, until the person turns it 
     const shut = await Effect.runPromise(Effect.flip(Effect.scoped(openLocalConnection(profile))))
     expect(shut.why).toBe('not_listening')
     expect(shut.message).toContain('turn on Let the command line reach Althar in Settings › Work on this')
-    await still(page)
-    await rowOf(page).screenshot({ path: 'test-results/commandLine/off-light.png', scale: 'css' })
+    await page.still()
+    await page.screenshot({ path: 'test-results/commandLine/off-light.png' })
     expect(JSON.parse(readFileSync(join(profile, 'desktop.json'), 'utf8'))).toMatchObject({ commandLine: false })
 
     // After a restart it stays off: Settings reads it so, and as main has read it so, the runtime never opened the socket.
-    await electronApp.close()
-    ;({ electronApp, page } = await launch(home))
+    await app.close()
+    app = await launch(home)
+    page = app.window
     const again = await thisComputer(page)
     await expect(again).toHaveAttribute('aria-checked', 'false')
     expect(existsSync(descriptor)).toBe(false)
@@ -135,6 +129,6 @@ test('the command line reaches Althar from the start, until the person turns it 
     expect((await Effect.runPromise(readLocalEndpoint(profile))).secret).not.toBe(endpoint.secret)
     expect(await projectsOver(profile)).toEqual(['kestrel'])
   } finally {
-    await electronApp.close()
+    await app.close()
   }
 })
