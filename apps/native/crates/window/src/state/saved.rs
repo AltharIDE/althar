@@ -27,6 +27,13 @@ struct Inner {
     writer: Option<Writer>,
     /// What is made once over it, by its type ([`Saved::once`]).
     made: RefCell<BTreeMap<TypeId, Rc<dyn Any>>>,
+    /// What each workspace elsewhere's window keeps of its own, by the workspace's identity ([`Saved::of_workspace`]).
+    workspaces: RefCell<BTreeMap<String, Saved>>,
+}
+
+/// What a workspace elsewhere's keys begin with here: kept in the same file, and never read as this computer's.
+fn of_workspace(workspace_id: &str) -> String {
+    format!("{workspace_id}/")
 }
 
 /// What the window keeps by key. Clones are the same.
@@ -50,8 +57,43 @@ impl Saved {
                 next: RefCell::new(0),
                 writer,
                 made: RefCell::default(),
+                workspaces: RefCell::default(),
             }),
         }
+    }
+
+    /// What the window on a workspace elsewhere keeps, apart from this computer's and every other's, as Electron gave
+    /// each workspace's window a storage of its own. Asked for again, the same.
+    pub fn of_workspace(&self, workspace_id: &str) -> Saved {
+        if let Some(known) = self.inner.workspaces.borrow().get(workspace_id) {
+            return known.clone();
+        }
+        let prefix = of_workspace(workspace_id);
+        let values = (self.inner.values.borrow().iter())
+            .filter_map(|(key, value)| Some((key.strip_prefix(&prefix)?.to_owned(), value.clone())))
+            .collect();
+        let all = Rc::downgrade(&self.inner);
+        let writer: Writer = Rc::new(move |values| {
+            let Some(all) = all.upgrade() else { return };
+            {
+                let mut kept = all.values.borrow_mut();
+                kept.retain(|key, _| !key.starts_with(&prefix));
+                kept.extend(
+                    (values.iter()).map(|(key, value)| (format!("{prefix}{key}"), value.clone())),
+                );
+            }
+            if let Some(writer) = &all.writer {
+                writer(&all.values.borrow());
+            }
+        });
+        let saved = Saved::with(values, Some(writer));
+        (self.inner.workspaces.borrow_mut()).insert(workspace_id.to_owned(), saved.clone());
+        saved
+    }
+
+    /// Each workspace elsewhere's kept apart so far.
+    pub fn workspaces(&self) -> Vec<Saved> {
+        self.inner.workspaces.borrow().values().cloned().collect()
     }
 
     /// The one `T` over what is kept here, `make` making it the first time it is asked for: the renderer's
@@ -173,6 +215,36 @@ mod tests {
     use std::cell::Cell;
 
     use super::*;
+
+    #[test]
+    fn keeps_a_workspace_elsewheres_apart_and_with_the_rest() {
+        let written: Rc<RefCell<BTreeMap<String, String>>> = Rc::default();
+        let writes = written.clone();
+        let saved = Saved::with(
+            BTreeMap::from([("home_1/althar.tabs".to_owned(), "theirs".to_owned())]),
+            Some(Rc::new(move |values| *writes.borrow_mut() = values.clone())),
+        );
+        saved.set("althar.tabs", "ours");
+        let away = saved.of_workspace("home_1");
+        assert_eq!(away.get("althar.tabs").as_deref(), Some("theirs"));
+        away.set("althar.lanes", "wide");
+        away.remove("althar.tabs");
+        assert_eq!(saved.get("althar.tabs").as_deref(), Some("ours"));
+        assert_eq!(saved.get("althar.lanes"), None);
+        assert_eq!(saved.of_workspace("home_2").keys(), Vec::<String>::new());
+        // The same one each time it is asked for, and in the one file.
+        assert_eq!(
+            saved.of_workspace("home_1").get("althar.lanes").as_deref(),
+            Some("wide")
+        );
+        assert_eq!(
+            written.borrow().clone(),
+            BTreeMap::from([
+                ("althar.tabs".to_owned(), "ours".to_owned()),
+                ("home_1/althar.lanes".to_owned(), "wide".to_owned()),
+            ])
+        );
+    }
 
     #[test]
     fn keeps_text_by_key_and_says_what_changed() {
