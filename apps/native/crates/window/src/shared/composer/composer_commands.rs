@@ -8,8 +8,15 @@
 
 use std::rc::Rc;
 
-use althar_contract::{Runnable, SessionSummary, ThreadGoal, ThreadGoalStatus};
+use althar_contract::{
+    AgentModels, AgentStatus, Runnable, SessionSummary, ThreadGoal, ThreadGoalStatus,
+};
 use althar_words::words;
+
+use crate::shared::models::catalog::{
+    Keeping, ModelInfo, catalog_of, default_effort_of, effort_name, info_of, offers_effort,
+};
+use crate::shared::models::choice::{Choice, choice_of};
 
 /// A goal lasts this many rounds (the contract's `GOAL_ROUNDS`).
 pub const GOAL_ROUNDS: f64 = 12.0;
@@ -404,6 +411,66 @@ pub fn aside_command_of(on_ask: Rc<dyn Fn(&str)>) -> ComposerCommand {
         })
     }));
     command
+}
+
+/// `/model`: every model of every agent it offers, found by name, the current one said; picked, it is chosen as the model
+/// picker chooses it, with the person's default effort for it, or the one in use where it keeps it.
+pub fn model_command_of(
+    known: &[AgentModels],
+    owner: &str,
+    agents: &[AgentStatus],
+    value: &Choice,
+    on_change: Rc<dyn Fn(Choice)>,
+) -> Option<ComposerCommand> {
+    if agents.is_empty() {
+        return None;
+    }
+    let t = &words().app.conversation.composer_commands.model;
+    let catalog = Rc::new(catalog_of(known, agents, Keeping::default()));
+    if catalog.models.is_empty() {
+        return None;
+    }
+    let current = info_of(&catalog, &value.agent_id, value.model.as_deref());
+    let effort = effort_name(&catalog, &current.id, value.effort.as_deref())
+        .or_else(|| default_effort_of(&catalog, &current));
+    let twice = |info: &ModelInfo| {
+        let same = |one: &&ModelInfo| typed(&one.name) == typed(&info.name);
+        catalog.models.iter().filter(same).count() > 1
+    };
+    let options = (catalog.models.iter())
+        .map(|info| CommandOption {
+            // The same model from two places is told apart by where it runs.
+            name: match info.route.as_ref().filter(|_| twice(info)) {
+                Some(route) => typed(&format!("{} {route}", info.name)),
+                None => typed(&info.name),
+            },
+            label: Some(info.name.clone()),
+            does: (info.route.clone().or_else(|| info.via.clone())).unwrap_or_default(),
+            icon: None,
+            now: (info.id == current.id).then(|| t.current.to_owned()),
+            run: Some({
+                let (catalog, key) = (catalog.clone(), info.id.clone());
+                let (value, on_change) = (value.clone(), on_change.clone());
+                Rc::new(move || {
+                    let (agent_id, model) = choice_of(&key);
+                    let kept = (value.effort.as_deref()).filter(|effort| {
+                        agent_id == value.agent_id && offers_effort(&catalog, &key, Some(effort))
+                    });
+                    let effort = catalog.defaults.get(&key).map(String::as_str).or(kept);
+                    on_change(Choice::new(&agent_id, model.as_deref(), effort));
+                })
+            }),
+            fill: None,
+        })
+        .collect();
+    let mut command = ComposerCommand::new("model", t.does(owner), "agents", Rc::new(|_: &str| {}));
+    command.now = Some(match effort {
+        None => current.name.clone(),
+        Some(effort) => format!("{} · {effort}", current.name),
+    });
+    command.takes = Some(t.takes.to_owned());
+    command.options = Some(options);
+    Some(command)
 }
 
 /// The commands there are, without those that can't be done now.

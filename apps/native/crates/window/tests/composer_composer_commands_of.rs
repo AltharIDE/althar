@@ -2,14 +2,22 @@
 //! it, by where things stand: a goal's options by its status, what Enter does with the words typed, and a command left
 //! out where it can't be done now.
 
+#[allow(
+    dead_code,
+    reason = "each file that takes the fixtures uses some of them"
+)]
+mod models_fixtures;
+
 use std::cell::RefCell;
 use std::rc::Rc;
 
 use althar_contract::{Runnable, RunnableFrom, SessionSummary, ThreadGoal, ThreadGoalStatus};
 use althar_window::shared::composer::composer_commands::{
     ComposerCommand, aside_command_of, commands_of, compact_command_of, coordinator_goal_of,
-    goal_command_of, interrupt_command_of, press_of, rename_command_of, run_command_of,
+    goal_command_of, interrupt_command_of, model_command_of, press_of, rename_command_of,
+    run_command_of,
 };
+use althar_window::shared::models::choice::Choice;
 use althar_words::words;
 use serde_json::json;
 
@@ -328,4 +336,48 @@ fn run_offers_each_way_to_run_it_named_as_it_is_named() {
     assert_eq!(*ran.borrow(), [Some("r2".to_owned())]);
     (command.run)("");
     assert_eq!(ran.borrow().len(), 1);
+}
+
+#[test]
+fn offers_every_model_there_is_the_current_one_said_and_picks_one_as_the_picker_does() {
+    let picked: Rc<RefCell<Vec<Choice>>> = Rc::default();
+    let kept = picked.clone();
+    let on = Choice::new("claude-code", Some("opus"), Some("high"));
+    let (models, agents) = (models_fixtures::models(), models_fixtures::signed_in());
+    let command = model_command_of(
+        &models,
+        "the coordinator",
+        &agents,
+        &on,
+        Rc::new(move |choice| kept.borrow_mut().push(choice)),
+    )
+    .expect("a command");
+    assert_eq!(command.name, "model");
+    assert!(
+        command
+            .now
+            .as_ref()
+            .is_some_and(|now| now.ends_with(" · High")),
+        "{:?}",
+        command.now
+    );
+    let options = command.options.as_ref().expect("its models");
+    // The one it is on says so, and no other.
+    let current: Vec<&str> = (options.iter())
+        .filter(|one| one.now.is_some())
+        .map(|one| one.name.as_str())
+        .collect();
+    assert_eq!(current.len(), 1);
+    assert!(options.iter().all(|one| !one.name.contains(' ')));
+    // Another of the same agent keeps the effort in use, where it offers it; another agent's starts on its own.
+    let sonnet = (options.iter())
+        .find(|one| one.name.contains("sonnet"))
+        .expect("Sonnet");
+    (sonnet.run.as_ref().expect("a pick"))();
+    assert_eq!(
+        *picked.borrow(),
+        [Choice::new("claude-code", Some("sonnet"), Some("high"))]
+    );
+    // With no agent that can work, there is none to pick.
+    assert!(model_command_of(&models, "the lead", &[], &on, Rc::new(|_| {})).is_none());
 }

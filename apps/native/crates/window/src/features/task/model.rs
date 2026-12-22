@@ -35,6 +35,7 @@ use crate::model::{Scope, State};
 use crate::shared::calls::unmoved_why;
 use crate::shared::composer::attachments::{Attachments, Outgoing, Said};
 use crate::shared::composer::drafts::draft_key;
+use crate::shared::composer::steers::Steers;
 pub use crate::shared::conversation::Composing;
 use crate::shared::conversation::composer::{Composer, Queued as QueuedMessage};
 use crate::shared::conversation::lead::{Choose, Lead};
@@ -103,6 +104,7 @@ pub struct TaskModel {
     composing: Composing,
     draft: String,
     status: Watch<Status>,
+    steers: Steers,
     models: Models,
     /// While it shows, it hears the models, read again as it comes up.
     watching: RefCell<Option<Watching>>,
@@ -177,6 +179,7 @@ impl TaskModel {
             images,
             composing: composing.clone(),
             draft,
+            steers: Steers::new(&workspace, scope),
             status,
             models,
             watching: RefCell::default(),
@@ -198,6 +201,7 @@ impl TaskModel {
         self.shown.set(shown);
         self.conversation.set_shown(shown);
         self.status.set_shown(shown);
+        self.steers.set_shown(shown);
         self.live.set_shown(shown);
         *self.watching.borrow_mut() = shown.then(|| {
             let scope = self.scope.clone();
@@ -295,6 +299,11 @@ impl TaskModel {
             head.as_ref().map(|head| head.items.as_slice()),
             &mut self.composing.sendings.borrow_mut(),
         )
+    }
+
+    /// Whether what is sent while its agent works steers it.
+    pub fn steers(&self) -> bool {
+        self.steers.now()
     }
 
     /// Agents that could lead: signed in, or that don't say; none until they are read.
