@@ -162,7 +162,7 @@ impl ParentElement for HoverCardProvider {
 }
 
 impl RenderOnce for HoverCardProvider {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let skipping =
             window.use_keyed_state((self.id, "skipping"), cx, |_, _| Skipping::default());
         Provide::new(
@@ -170,7 +170,11 @@ impl RenderOnce for HoverCardProvider {
                 delay: self.delay,
                 skipping,
             }),
-            div().size_full().children(self.children),
+            // No element of its own, as the web's has none: one child stands where it would without it.
+            match self.children.len() {
+                1 => self.children.remove(0),
+                _ => div().size_full().children(self.children).into_any_element(),
+            },
         )
     }
 }
