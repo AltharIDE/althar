@@ -63,6 +63,15 @@ const pageView = {
     plural(n, { one: 'Loading preview… 1 file received', other: `Loading preview… ${number(n)} files received` }),
   previewFailed: 'The preview couldn’t load a file it needs. Check the run’s output.',
   gone: 'The page stopped.',
+  /** Why the built-in browser's engine, downloaded the first time a page opens, isn't there, or couldn't start or show the page. */
+  engine: {
+    unsupported: 'Althar’s built-in browser doesn’t run on this computer.',
+    network: 'Althar couldn’t download its built-in browser. Check your connection.',
+    checksum: 'Althar’s built-in browser arrived damaged, so it was thrown away.',
+    disk: 'Althar couldn’t save its built-in browser. Check that this computer has room for it.',
+    start: 'Althar’s built-in browser couldn’t start.',
+  },
+  tryAgain: 'Try again',
   reload: 'Reload',
   /** A run the page shows, once it ended or was stopped: where it answered no longer does. */
   runStopped: (shown: string | null) => (shown === null ? 'This run has stopped.' : `This run has stopped, so ${shown} doesn’t answer.`),

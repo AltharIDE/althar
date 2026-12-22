@@ -140,7 +140,7 @@ impl Diagrams {
                     }
                 },
             )
-            .map_err(|why| format!("Althar couldn't open a page to draw it in: {why:?}"))?;
+            .map_err(|why| why.words())?;
         let opened = self.prepare(page, &heard, by);
         match opened {
             Ok(devtools) => Ok(Open {
