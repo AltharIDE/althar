@@ -974,6 +974,20 @@ fn inside(outer: Bounds<Pixels>, inner: Bounds<Pixels>) -> bool {
         && inner.bottom() <= outer.bottom()
 }
 
+/// How far the words an element cuts short with "…" would run on whole. The frame painted only what shows, so it is by
+/// their letters: as wide each as those that show. `None` where it cuts none of its own.
+pub fn cut_short(page: &Page, element: &Element) -> Option<Pixels> {
+    let own = &page.dom[dom_of(page, element)?];
+    let whole = super::script::collapse(&own.text).chars().count();
+    let block = (page.blocks.iter()).find(|block| {
+        block.cut && block.lines.start >= own.lines.start && block.lines.end <= own.lines.end
+    })?;
+    let shown = block.text.chars().count();
+    (whole > shown).then(|| {
+        block.bounds.left() + block.bounds.size.width * (whole as f32 / shown.max(1) as f32)
+    })
+}
+
 /// The box round everything an element holds, drawn or laid out out of sight: the nodes and the CSS engine's
 /// elements in it, and the lines painted in it. `None` where it holds nothing.
 pub fn extent(page: &Page, element: &Element) -> Option<Bounds<Pixels>> {
