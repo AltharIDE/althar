@@ -404,11 +404,7 @@ impl RenderOnce for WorkerSheet {
             t.facts.id,
             el(&STYLES, "inline")
                 .tag("span")
-                .child(
-                    el(&STYLES, "id")
-                        .tag("code")
-                        .styling(Code::new().child(worker.id.clone())),
-                )
+                .child(Code::el(worker.id.clone()).class(&STYLES, "id"))
                 .element(CopyButton::new(sub(&id, "copy-id"), worker.id.clone()).ghost(true))
                 .child(El::new().tag("span")),
         ));

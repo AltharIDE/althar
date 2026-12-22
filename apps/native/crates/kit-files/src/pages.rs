@@ -273,7 +273,10 @@ impl PagesView {
                 &(current + 1).to_string(),
                 "",
                 t.page,
-                field::Line::default(),
+                field::Line {
+                    centred: true,
+                    ..field::Line::default()
+                },
                 window,
                 cx,
             ))

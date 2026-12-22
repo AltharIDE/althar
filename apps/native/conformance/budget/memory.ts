@@ -12,8 +12,9 @@
  * same build) takes a share too. So on Linux a sample also counts every page the window side's processes map once,
  * however many of them map it, and divides none with any process outside them (`alone`, from each process's pagemap):
  * what the window side holds, whatever runs beside it. The budget holds to that (budget/README.md says why). The same
- * is counted for the window and the runtime together (`whole`), what the person's computer pays for the app. Beside
- * them, each process's PSS and its parts, and what is its alone (USS). A sample still counts the programs outside the
+ * is counted for the window and the runtime together (`whole`), what the person's computer pays for the app. The
+ * software graphics driver's files are among those pages, and are left out of what the budget holds to (`held`), for
+ * both apps: a computer with a graphics card maps none of them. Beside them, each process's PSS and its parts, and what is its alone (USS). A sample still counts the programs outside the
  * app that run its executable (`foreign`), as PSS reads low while they run.
  *
  * Linux reads /proc; macOS asks `ps` and `footprint`, and Windows its own management classes, through PowerShell.
@@ -57,6 +58,10 @@ export interface Once {
   /** Shared memory: what processes hand each other, and the display. */
   readonly shmem: number
   readonly total: number
+  /** What of `file` is the software graphics driver's. */
+  readonly driver: number
+  /** The total without the driver's files: what the budget holds to. */
+  readonly held: number
 }
 
 export interface Sample {
@@ -78,7 +83,7 @@ export interface Sample {
 /** How this platform counts a process's memory, as the results say it. */
 export const MEASURE: string =
   process.platform === 'linux'
-    ? 'each page once among the window side’s processes (/proc/<pid>/pagemap), beside PSS (smaps_rollup)'
+    ? 'each page once among the window side’s processes, less the software graphics driver’s files (/proc/<pid>/pagemap), beside PSS (smaps_rollup)'
     : process.platform === 'darwin'
       ? 'phys_footprint'
       : process.platform === 'win32'
@@ -116,7 +121,7 @@ const DRIVER = /\/lib(vulkan_lvp|LLVM|gallium|GLX_mesa|EGL_mesa|vk_swiftshader)[
 
 /**
  * How much of what a process holds is the software graphics driver's files, its code and data as mapped, in MiB: a fact
- * said beside the figures, which all count it (budget/README.md).
+ * said beside the figures, of which only `held` leaves it out (budget/README.md).
  */
 const linuxDriver = (pid: number): number => {
   let name = ''
@@ -164,6 +169,8 @@ interface Frames {
   readonly anon: ReadonlyArray<number>
   readonly file: ReadonlyArray<number>
   readonly shmem: ReadonlyArray<number>
+  /** Those of `file` that are the software graphics driver's. */
+  readonly driver: ReadonlyArray<number>
 }
 
 const PAGE = 4096
@@ -185,7 +192,7 @@ const sharedKind = (name: string): 'file' | 'shmem' =>
 const linuxFrames = (pid: number): Frames | undefined => {
   let fd: number | undefined
   try {
-    const mappings: Array<{ start: number; end: number; shared: 'file' | 'shmem' }> = []
+    const mappings: Array<{ start: number; end: number; shared: 'file' | 'shmem'; driver: boolean }> = []
     let last: { start: number; end: number; name: string } | undefined
     for (const line of readFileSync(`/proc/${pid}/smaps`, 'utf8').split('\n')) {
       const head = /^([0-9a-f]+)-([0-9a-f]+) \S{4} \S+ \S+ \d+\s*(.*)$/.exec(line)
@@ -193,15 +200,15 @@ const linuxFrames = (pid: number): Frames | undefined => {
         last = { start: Number.parseInt(head[1] ?? '0', 16), end: Number.parseInt(head[2] ?? '0', 16), name: head[3] ?? '' }
       } else if (last !== undefined && line.startsWith('Rss:')) {
         if (!/^Rss:\s+0 kB/.test(line) && !KERNELS.includes(last.name))
-          mappings.push({ start: last.start, end: last.end, shared: sharedKind(last.name) })
+          mappings.push({ start: last.start, end: last.end, shared: sharedKind(last.name), driver: DRIVER.test(last.name) })
         last = undefined
       }
     }
-    const frames = { anon: [] as number[], file: [] as number[], shmem: [] as number[] }
+    const frames = { anon: [] as number[], file: [] as number[], shmem: [] as number[], driver: [] as number[] }
     fd = openSync(`/proc/${pid}/pagemap`, 'r')
     const buffer = Buffer.alloc(READ_PAGES * 8)
     let seen = 0
-    for (const { start, end, shared } of mappings) {
+    for (const { start, end, shared, driver } of mappings) {
       for (let page = start / PAGE; page < end / PAGE; page += READ_PAGES) {
         const count = Math.min(READ_PAGES, end / PAGE - page)
         const read = readSync(fd, buffer, 0, count * 8, page * 8)
@@ -211,7 +218,9 @@ const linuxFrames = (pid: number): Frames | undefined => {
           if ((high & 0x8000_0000) === 0) continue
           const frame = buffer.readUInt32LE(at) + (high & 0x7f_ffff) * 0x1_0000_0000
           if (frame !== 0) seen += 1
-          frames[(high & 0x2000_0000) === 0 ? 'anon' : shared].push(frame)
+          const kind = (high & 0x2000_0000) === 0 ? 'anon' : shared
+          frames[kind].push(frame)
+          if (driver && kind === 'file') frames.driver.push(frame)
         }
       }
     }
@@ -243,7 +252,9 @@ const once = (each: ReadonlyArray<Frames | undefined>): Once | undefined => {
   const anon = distinct(known.map((one) => one.anon))
   const file = distinct(known.map((one) => one.file))
   const shmem = distinct(known.map((one) => one.shmem))
-  return { anon, file, shmem, total: anon + file + shmem }
+  const driver = distinct(known.map((one) => one.driver))
+  const total = anon + file + shmem
+  return { anon, file, shmem, total, driver, held: total - driver }
 }
 
 /* macOS */

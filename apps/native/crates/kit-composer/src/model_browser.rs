@@ -79,6 +79,8 @@ pub struct ModelBrowserWords {
     pub connected: Option<SharedString>,
     pub connect: Option<SharedString>,
     pub no_context: Option<SharedString>,
+    /// The heading over whose each model is.
+    pub runtime_column: Option<SharedString>,
     pub r#move: Option<SharedString>,
     pub choose: Option<SharedString>,
     pub pin_verb: Option<SharedString>,
@@ -542,15 +544,11 @@ impl RenderOnce for ModelBrowser {
         // The columns: a heading to a column that has something in it.
         let cols = el(&STYLES, "cols")
             .attr("aria-hidden", "true")
-            .child(
-                el(&STYLES, "colModel")
-                    .tag("span")
-                    .text(base.columns.model.clone()),
-            )
+            .child(El::new().tag("span").text(base.columns.model.clone()))
             .child(
                 el(&STYLES, "colAgent")
                     .tag("span")
-                    .text(base.columns.runtime.clone()),
+                    .text(text(&p.text.runtime_column, &base.columns.runtime)),
             )
             .when(has_context, |cols| {
                 cols.child(
@@ -559,11 +557,7 @@ impl RenderOnce for ModelBrowser {
                         .text(base.columns.context.clone()),
                 )
             })
-            .child(
-                el(&STYLES, "colEffort")
-                    .tag("span")
-                    .text(base.columns.effort.clone()),
-            )
+            .child(El::new().tag("span").text(base.columns.effort.clone()))
             .child(El::new().tag("span"));
 
         // The rows.

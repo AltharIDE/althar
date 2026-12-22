@@ -111,8 +111,6 @@ pub struct Button {
     focus: Option<FocusHandle>,
     /// What the gallery forces on it, taken as it is made.
     forced: Forced,
-    /// In a card's strip of next steps (`NextStep`'s `.press`), and whether in violet.
-    strip: Option<bool>,
     /// `aria-disabled` alone ([`Button::aria_disabled`]).
     aria_disabled: bool,
     /// `type="submit"`: pressed, it submits the form it is in.
@@ -143,20 +141,11 @@ impl Button {
             tab_index: None,
             focus: None,
             forced: forced::take(Kind::new("button")),
-            strip: None,
             aria_disabled: false,
             submit: false,
             slot: Slotted::default(),
             style: StyleRefinement::default(),
         }
-    }
-
-    /// As a step in a card's strip (`.steps .press`): no shape of its own, its words in ink, or violet (`signal`),
-    /// washed in violet under the pointer; its focus ring inside its edge, as the strip clips. The strip's sizes are
-    /// the consumer's to set.
-    pub(crate) fn strip(mut self, signal: bool) -> Button {
-        self.strip = Some(signal);
-        self
     }
 
     /// Everything a story's JSON gives it at once.
@@ -208,7 +197,6 @@ impl Button {
         self
     }
 
-    /// What it shows in place of its words: its name is still its words.
     /// A class of the module of a part made of it, as a `className` it is given (`.split .main`).
     pub fn class(mut self, module: &'static Module, class: &'static str) -> Button {
         self.classes.push((module, class));
@@ -221,6 +209,7 @@ impl Button {
         self
     }
 
+    /// What it shows in place of its words: its name is still its words.
     pub fn content(mut self, content: impl IntoElement) -> Button {
         self.content = Some(content.into_any_element());
         self
@@ -366,7 +355,7 @@ impl RenderOnce for Button {
         .build(window, cx);
         let on_fill = variant.filled();
 
-        let mut button = el(&STYLES, "button")
+        let button = el(&STYLES, "button")
             .tag("button")
             .class(&STYLES, variant.class())
             .when(small, |button| button.class(&STYLES, "small"))
@@ -416,30 +405,6 @@ impl RenderOnce for Button {
                 button.observe().into_any_element()
             })
             .refine(&self.style);
-        if let Some(signal) = self.strip {
-            // What `NextStep`'s module says of a button in its strip, until the strip is drawn from that module and
-            // gives the button its class: `.steps .press`, `.steps .step .press.signal` and its `:hover` and
-            // `:active`, which wash it busy too, and `.steps .press:focus-visible`, the ring inside the strip, which
-            // clips.
-            let (over, held) = (pointer.hovered && !disabled, pointer.held && !disabled);
-            button = button.style("outline-offset", "-2px");
-            match signal {
-                true => {
-                    button = button.style("color", "var(--signal)");
-                    if held {
-                        button = button.style("background", "var(--signal-hover)");
-                    } else if over {
-                        button = button.style("background", "var(--signal-dim)");
-                    }
-                }
-                // `.steps .press { color: var(--t-2) }`, under `.quiet:hover:not(:disabled, .busy)`'s.
-                false if !(pointer.hovered && !disabled && !busy) => {
-                    button = button.style("color", "var(--t-2)");
-                }
-                false => {}
-            }
-        }
-
         button
             .when(busy, |button| {
                 button.element(

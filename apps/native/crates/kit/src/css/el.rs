@@ -133,6 +133,7 @@ pub struct El {
     supplied: u16,
     observed: bool,
     finish: Option<Finish>,
+    around: Option<Around>,
     sampled: Option<(&'static str, u64)>,
     refine: Option<StyleRefinement>,
     children: Vec<Child>,
@@ -140,6 +141,9 @@ pub struct El {
 
 /// What a component makes of its host once it is dressed.
 type Finish = Box<dyn FnOnce(Stateful<Div>) -> AnyElement>;
+
+/// What a component draws an element in.
+type Around = Box<dyn FnOnce(AnyElement) -> AnyElement>;
 
 impl Default for El {
     fn default() -> El {
@@ -157,6 +161,7 @@ impl El {
             supplied: 0,
             observed: false,
             finish: None,
+            around: None,
             sampled: None,
             refine: None,
             children: Vec::new(),
@@ -278,6 +283,21 @@ impl El {
     /// what wraps it, as `.aria(…).observe()` does.
     pub fn finish(mut self, finish: impl FnOnce(Stateful<Div>) -> AnyElement + 'static) -> El {
         self.finish = Some(Box::new(finish));
+        self
+    }
+
+    /// Draws it, dressed, in what `around` makes of it: what measures where it stands, or glides it there. It takes the
+    /// element's place in its line or its grid, so it is laid out as the element is. For one that is a box, not words
+    /// in a line.
+    pub fn around(mut self, around: impl FnOnce(AnyElement) -> AnyElement + 'static) -> El {
+        self.around = Some(Box::new(around));
+        self
+    }
+
+    /// Ends the entrances of it and of what is under it, as the web's `finish()` on each does: what plays once stands
+    /// as it ends, and what loops goes on.
+    pub fn settled(mut self) -> El {
+        self.node.settled = true;
         self
     }
 
@@ -1414,6 +1434,7 @@ struct Part {
     supplied: u16,
     observed: bool,
     finish: Option<Finish>,
+    around: Option<Around>,
     sampled: Option<(&'static str, u64)>,
     refine: Option<StyleRefinement>,
     kids: Vec<Kid>,
@@ -1523,6 +1544,11 @@ impl Build {
             list: passed.and_then(|passed| passed.list),
             offset: passed.and_then(|passed| passed.offset),
         };
+        crate::text::inline::say_align(|| {
+            let css = &build.styles[root];
+            let font = css.font_px(inherited.font);
+            Some(css.vertical_align?.of(font, inherited.line.px(font)))
+        });
         // `display: none`: nothing, not even a gap in the row it is an item of.
         (build.emit(root, inherited, window, cx)).unwrap_or_else(|| build.nothing())
     }
@@ -1552,6 +1578,7 @@ impl Build {
             supplied: el.supplied,
             observed: el.observed,
             finish: el.finish,
+            around: el.around,
             sampled: el.sampled,
             refine: el.refine,
             kids: Vec::new(),
@@ -1936,7 +1963,12 @@ impl Build {
                 look.spans = (now != own).then(|| Box::new(now));
             }
         }
+        let settled = !animations.is_empty() && self.tree.settled(node);
         for (index, animation) in animations.iter().enumerate() {
+            let count = css.extra.animation_count.unwrap_or(animation.count);
+            if settled && !count.is_infinite() && !animation.forwards {
+                continue;
+            }
             // Two on one element are mixed here: the scene moves it by one.
             let alone = animations.len() == 1;
             if let Some(animated) = self.animated(
@@ -3215,6 +3247,23 @@ impl Build {
                 .is_empty();
         let moved = !observed && (moves || look.drawn_apart());
         let element = match (moved, part_name(&self.tree, part.node)) {
+            // Moved by its component, whose name for it holds.
+            _ if crate::observe::READS && part.sampled.is_some() => {
+                let (name, kept) = part.sampled.unwrap_or_default();
+                let moves = crate::observe::Moves {
+                    ran: true,
+                    ..look.moves()
+                };
+                crate::observe::styled_part(
+                    element,
+                    name,
+                    Some(kept),
+                    look.background,
+                    look.colour,
+                    None,
+                    moves,
+                )
+            }
             (true, Some(name)) => {
                 // What it is from one frame to the next, as its kept state is found: its name changes with its
                 // classes, and the web samples the element.
@@ -3275,6 +3324,10 @@ impl Build {
         }
         let element = self.titled(at, element);
         let element = placed(element, &css, &look);
+        let element = match self.parts[at].around.take() {
+            Some(around) => around(element),
+            None => element,
+        };
         let item = || {
             (self.tree.node(self.parts[at].node).parent)
                 .is_some_and(|parent| self.tree.node(parent).items)
@@ -5697,6 +5750,96 @@ mod tests {
         );
     }
 
+    /// A component in a line sits where its own root's CSS puts it, whoever makes the line: CommandToken's
+    /// `vertical-align: 1px` among a clause's words. What the line is told wins, and an element inside it says nothing.
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn a_box_in_a_line_sits_where_its_own_css_says() {
+        use crate::text::inline::{Atom, Inline, VerticalAlign};
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            let token =
+                |id: &'static str, role: Role| seen(id, role, "10px").style("width", "10px");
+            Inline::new()
+                .text("a")
+                .atom(token("still", Role::Heading))
+                .atom(token("raised", Role::Note).style("vertical-align", "3px"))
+                .atom_with(
+                    Atom::new(token("told", Role::Image).style("vertical-align", "3px"))
+                        .vertical_align(VerticalAlign::Baseline),
+                )
+                .atom(
+                    El::new().style("display", "inline-block").child(
+                        token("inside", Role::Article)
+                            .style("display", "block")
+                            .style("vertical-align", "3px"),
+                    ),
+                )
+                .into_any_element()
+        });
+        let top = |role: Role, cx: &mut _| f32::from(bounds_of(cx, role).origin.y);
+        let still = top(Role::Heading, cx);
+        assert_eq!(still - top(Role::Note, cx), 3.);
+        assert_eq!(top(Role::Image, cx), still);
+        assert_eq!(top(Role::Article, cx), still);
+    }
+
+    /// The same, of what LoadPeek's holds: a column of rows, each a grid whose first column is `1fr`, as wide as its name
+    /// at least, and whose bar lies across both.
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn a_content_s_width_counts_a_grid_s_fraction_by_its_words() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            div()
+                .w(px(400.))
+                .child(
+                    El::new()
+                        .id("along")
+                        .style("display", "grid")
+                        .style("grid-template-columns", "repeat(3, minmax(0, 1fr))")
+                        .style("width", "300px")
+                        .child(
+                            seen("memory", Role::Article, "auto")
+                                .style("display", "flex")
+                                .style("flex-direction", "column")
+                                .style("justify-self", "start")
+                                .style("width", "max-content")
+                                .style("min-width", "100%")
+                                .child(
+                                    seen("row", Role::Note, "auto")
+                                        .style("display", "grid")
+                                        .style("grid-template-columns", "1fr auto")
+                                        .style("column-gap", "10px")
+                                        .style("min-width", "0")
+                                        .child(El::new().tag("span").text("Memory"))
+                                        .child(
+                                            seen("figure", Role::Heading, "auto")
+                                                .tag("span")
+                                                .text("1.7 GB of 15.7 GB"),
+                                        )
+                                        .child(
+                                            El::new()
+                                                .style("grid-column", "1 / -1")
+                                                .style("height", "4px"),
+                                        ),
+                                ),
+                        ),
+                )
+                .into_any_element()
+        });
+        let (memory, row, figure) = (
+            bounds_of(cx, Role::Article),
+            bounds_of(cx, Role::Note),
+            bounds_of(cx, Role::Heading),
+        );
+        assert_eq!(memory.size.width, row.size.width);
+        assert_eq!(figure.right(), row.right());
+        // The name is as wide as its words, and the figure clear of it.
+        let name = f32::from(figure.left() - row.left()) - 10.;
+        assert!(name > 40., "{name}: {memory:?} {figure:?}");
+    }
+
     /// LoadPeek's `.along .memory`: `width: max-content` with `min-width: 100%` is as wide as what it holds where its
     /// column is narrower, past the column, and as wide as the column where that is wider. A `calc()` is so much of
     /// what holds it and so many px, in a row's item and a grid's as in a block, and its margins and insets too.
@@ -6156,6 +6299,36 @@ mod tests {
 
     /// A part whose animation runs for ever loops for the motion capture, and while it samples, asks for no frames.
     #[cfg(feature = "test-support")]
+    /// What is settled stands as its entrance ends, and so does what is under it; what loops goes on.
+    #[test]
+    fn what_is_settled_plays_no_entrance() {
+        use crate::observe::ObservePart as _;
+        let drawn = |settled: bool| {
+            let mut app = app();
+            let cx = open(&mut app, move |_, _| {
+                let word = El::new()
+                    .id("word")
+                    .on(div().id("word"))
+                    .finish(|word| word.part("word").into_any_element())
+                    .style("animation", "ping 1s linear backwards")
+                    .style("animation-delay", "1s")
+                    .text("word");
+                let page = el(&DOT, "dot").id("page").child(word);
+                match settled {
+                    true => page.settled(),
+                    false => page,
+                }
+                .into_any_element()
+            });
+            frame(cx);
+            let parts = cx.update(|window, _| crate::observe::parts(window));
+            let word = parts.into_iter().find(|part| part.name == "word");
+            word.expect("the word").moves.expect("its moves").ran
+        };
+        assert!(drawn(false));
+        assert!(!drawn(true));
+    }
+
     #[test]
     fn an_animation_that_runs_for_ever_loops() {
         use crate::observe::ObservePart as _;

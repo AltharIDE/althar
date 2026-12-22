@@ -57,6 +57,12 @@ fn control_center(props: &Props, _: &mut Window, _: &mut App) -> AnyElement {
     if let Some(width) = props.f32("width") {
         center = center.width(width);
     }
+    if let Some(label) = props
+        .at("text")
+        .and_then(|text| text.get::<String>("label"))
+    {
+        center = center.label(label);
+    }
     if let Some(open) = props.get::<bool>("open") {
         center = center.open(open);
     }

@@ -59,7 +59,7 @@ use althar_words::args::{
     AppConversationThreadBlocksSetupFailedSetup, SetupShown, WorkerCantFetchItem,
 };
 use althar_words::words;
-use gpui_kit::{AnyElement, App, IntoElement, SharedString, Window};
+use gpui_kit::{AnyElement, App, FocusHandle, IntoElement, SharedString, Window};
 use indexmap::IndexMap;
 
 use super::blocks::{ArrivalBlock, Block, Delivery, TurnBlock, YouBlock};
@@ -84,7 +84,7 @@ use crate::shared::cards::run_of::RunOpen;
 use crate::shared::cards::run_of::run_failed;
 use crate::shared::code::view::SaidIn;
 use crate::shared::composer::kit::commented_lines;
-use crate::shared::files::own_app::{OwnApp, viewed_in};
+use crate::shared::files::own_app::OwnApp;
 use crate::shared::files::shown::shows_file;
 use crate::shared::items::files::file_attachments;
 use crate::shared::items::handed::{Handed, HandedFile, Ran, bytes_text, is_table, lines_of};
@@ -289,6 +289,8 @@ pub type DrawAutomation = Rc<dyn Fn(&str, &althar_contract::HeardAutomationCard)
 
 /// What every block of a thread is drawn with.
 pub struct Draws {
+    /// Opens a file handed back in the app its kind has, where it is on this computer.
+    pub own_app: Option<Rc<OwnApp>>,
     pub thread_id: String,
     /// The task whose thread it is: its own run there doesn't say where it runs.
     pub task_id: Option<String>,
@@ -320,8 +322,6 @@ pub struct Draws {
     pub asking: Option<String>,
     /// Files open in the person's editor here.
     pub editor: bool,
-    /// The app each kind of file has here, where the thread's files are on this computer.
-    pub own_app: Option<Rc<OwnApp>>,
     pub reads: PartReads,
     pub previews: Rc<std::cell::RefCell<Previews>>,
     /// The person's own connection, where this window's workspace is on another computer.
@@ -335,6 +335,8 @@ pub struct Draws {
     pub pushing: bool,
     /// The person's comments on lines open what the task changed there: it changed something.
     pub opens_comments: bool,
+    /// The block a search found, by its id, and the focus it takes.
+    pub found: Option<(String, FocusHandle)>,
     pub on: OnAct,
 }
 
@@ -551,6 +553,7 @@ pub(crate) fn canvas_kind(kind: &str, entry: Option<&str>) -> CanvasKind {
         "svg" => CanvasKind::Svg,
         "picture" => CanvasKind::Picture,
         "file" => CanvasKind::File,
+        "boards" => CanvasKind::Boards,
         "html" if entry.is_some_and(|entry| entry.ends_with(".canvas")) => CanvasKind::Boards,
         _ => CanvasKind::Html,
     }
@@ -1128,43 +1131,35 @@ impl Draws {
             )));
         }
         for file in &handed.files {
-            held.push(Held::any(self.file(file)));
+            if file.local.is_some() && is_table(&file.shown) {
+                held.push(Held::any(self.table(file)));
+                continue;
+            }
+            // One Althar shows, a PDF, a workbook, a film, opens beside the thread as what it is.
+            let shows = file.local.is_some() && shows_file(&file.shown);
+            let own_app = (self.own_app.as_ref()).filter(|app| shows && app.opens(&file.whole));
+            let text = &words().kit.files.file_viewer;
+            let props = FileArtifactProps {
+                path: file.shown.clone().into(),
+                source: shows.then(|| file.whole.clone().into()),
+                kind: file.kind.clone().into(),
+                size: file.size.clone().map(Into::into),
+                error: own_app
+                    .filter(|app| app.unopened(&file.whole))
+                    .map(|_| text.unopened.into()),
+                shows,
+                ..FileArtifactProps::default()
+            };
+            let artifact = FileArtifact::new(id_of("file", &file.id), props);
+            held.push(Held::any(match own_app {
+                Some(app) => {
+                    let (app, whole) = (app.clone(), file.whole.clone());
+                    (artifact.opens_in(text.open_app)).on_open(move |_, _| app.open(&whole))
+                }
+                None => self.opens(artifact, file),
+            }));
         }
         held
-    }
-
-    /// A file that isn't a document: one Althar shows, a PDF, a workbook, a film, opens beside the thread as what it is,
-    /// and elsewhere in its own app, or, a drawing, in the editor; any other is a plain card.
-    fn file(&self, file: &HandedFile) -> FileArtifact {
-        if file.local.is_some() && is_table(&file.shown) {
-            return self.table(file);
-        }
-        let mut props = FileArtifactProps {
-            path: file.shown.clone().into(),
-            kind: file.kind.clone().into(),
-            size: file.size.clone().map(Into::into),
-            ..FileArtifactProps::default()
-        };
-        let id = id_of("file", &file.id);
-        if file.local.is_none() || !shows_file(&file.shown) {
-            return self.opens(FileArtifact::new(id, props), file);
-        }
-        props.shows = true;
-        props.source = Some(file.whole.clone().into());
-        let Some(viewed) = viewed_in(self.own_app.as_deref().filter(|_| self.editor), &file.whole)
-        else {
-            return self.opens(FileArtifact::new(id, props), file);
-        };
-        let t = words().kit.files.file_viewer;
-        props.error = viewed.unopened.then(|| t.unopened.into());
-        let (app, whole) = (self.own_app.clone(), file.whole.clone());
-        FileArtifact::new(id, props)
-            .open_text(t.open_app)
-            .on_open(move |_, _| {
-                if let Some(app) = &app {
-                    app.open(&whole);
-                }
-            })
     }
 
     /// A CSV or TSV the agent pointed at, read from where it is now: its first page's first rows as a small table, and how
@@ -1343,7 +1338,16 @@ impl Draws {
         if !copy.is_empty() && !block.live {
             turn = turn.copy(copy);
         }
+        if let Some(focus) = self.found(&block.id) {
+            turn = turn.focus(focus);
+        }
         Held::part(turn, window, cx)
+    }
+
+    /// The focus a block takes, where a search found it.
+    fn found(&self, id: &str) -> Option<FocusHandle> {
+        let found = self.found.as_ref().filter(|(found, _)| found == id);
+        found.map(|(_, focus)| focus.clone())
     }
 
     /// What the person said, with what was sent with it. `on_failed`: the failed last turn's Try again is the one for it.
@@ -1351,6 +1355,9 @@ impl Draws {
         let mut you = You::new(id_of("you", &block.id))
             .at(block.at.clone())
             .delivery(kit::delivery(block.delivery));
+        if let Some(focus) = self.found(&block.id) {
+            you = you.focus(focus);
+        }
         if !block.text.is_empty() {
             you = you.said(block.text.clone());
         }
