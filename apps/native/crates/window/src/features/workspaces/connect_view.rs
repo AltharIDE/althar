@@ -881,7 +881,9 @@ fn chunked(identity: &str) -> AnyElement {
             .tag("code")
             .on(div()
                 .id("workspace-identity")
+                .role(gpui_kit::Role::Code)
                 .aria_label(identity.to_owned()))
+            .observed()
             .child(el(&CONNECT, "kind").tag("span").text(format!("{kind}_"))),
         |shown, group| {
             let group: String = group.iter().collect();

@@ -159,6 +159,7 @@ pub fn run_program(program: &Path, args: &[String], options: RunOptions<'_>) -> 
         };
     };
     let pid = child.id();
+    let _running = Running::of(pid);
     if let Some(mut stdin) = child.stdin.take() {
         let input = input.unwrap_or_default();
         std::thread::spawn(move || {
@@ -208,7 +209,8 @@ pub fn run_program(program: &Path, args: &[String], options: RunOptions<'_>) -> 
             }
         })
     };
-    let mut stdout = String::new();
+    // Kept as bytes and read once whole: a letter of several bytes may come in two reads.
+    let mut stdout: Vec<u8> = Vec::new();
     let mut partial: Vec<u8> = Vec::new();
     if let Some(mut out) = child.stdout.take() {
         let mut buffer = [0u8; 8192];
@@ -218,7 +220,7 @@ pub fn run_program(program: &Path, args: &[String], options: RunOptions<'_>) -> 
             }
             let chunk = &buffer[..read];
             if stdout.len() < STDOUT_KEPT {
-                stdout.push_str(&String::from_utf8_lossy(chunk));
+                stdout.extend_from_slice(chunk);
             }
             partial.extend_from_slice(chunk);
             while let Some(end) = partial.iter().position(|byte| *byte == b'\n') {
@@ -245,7 +247,7 @@ pub fn run_program(program: &Path, args: &[String], options: RunOptions<'_>) -> 
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     Ran {
         code: status.and_then(|status| status.code()),
-        stdout,
+        stdout: String::from_utf8_lossy(&stdout).into_owned(),
         stderr,
         timed_out,
     }
@@ -285,6 +287,38 @@ pub fn stop(pid: u32) {
     }
 }
 
+/// The programs running now, each stopped as the app quits.
+static RUNNING: Mutex<Vec<u32>> = Mutex::new(Vec::new());
+
+fn running() -> std::sync::MutexGuard<'static, Vec<u32>> {
+    RUNNING
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// A program running, until this goes.
+pub(in crate::workspaces) struct Running(u32);
+
+impl Running {
+    pub(in crate::workspaces) fn of(pid: u32) -> Running {
+        running().push(pid);
+        Running(pid)
+    }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        running().retain(|one| *one != self.0);
+    }
+}
+
+/// The app quits: every program still running is stopped now, as nothing is left to wait for one called off to go.
+pub fn stop_all() {
+    for pid in running().drain(..) {
+        stop(pid);
+    }
+}
+
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
@@ -319,6 +353,15 @@ mod tests {
         assert_eq!(ran.stdout, "one\ntwo\nlast");
         assert_eq!(ran.stderr, "oops\n");
         assert!(!ran.timed_out);
+    }
+
+    #[test]
+    fn a_letter_split_between_two_reads_is_whole() {
+        let ran = sh(
+            "printf 'caf\\303'; sleep 0.3; printf '\\251\\n'",
+            RunOptions::new(Cancel::new(), Duration::from_secs(10)),
+        );
+        assert_eq!(ran.stdout, "café\n");
     }
 
     #[test]

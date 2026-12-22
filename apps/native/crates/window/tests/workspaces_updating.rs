@@ -293,3 +293,25 @@ fn asks_first_where_it_moves_the_workspaces_data_and_goes_for_that_release_only(
     opened.runtime.run();
     assert_eq!(model.offer(SINCE).run, Some(confirm));
 }
+
+#[test]
+fn asks_for_the_newest_release_once_whatever_it_runs_and_says_it() {
+    let opened = opened();
+    let own = json!({ "ssh": { "target": "studio", "launcher": "/srv/launcher" } });
+    for (reach, looks) in [
+        (own, vec!["release false"]),
+        (ssh(), vec!["release false", "check"]),
+    ] {
+        let studio = Rc::new(Studio::new(reach, "0.4.0"));
+        let model = WorkspaceUpdating::new(studio.clone(), &opened.scope);
+        model.look_released();
+        assert_eq!(model.newest(), None);
+        opened.runtime.run();
+        assert_eq!(model.newest().as_deref(), Some("0.4.0"));
+        assert_eq!(model.name().as_deref(), Some("studio"));
+        model.look_released();
+        model.look();
+        opened.runtime.run();
+        assert_eq!(*studio.asked.borrow(), looks);
+    }
+}
