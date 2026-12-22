@@ -3872,6 +3872,77 @@ mod tests {
         assert_eq!(steps[0].size.height, px(3.), "{steps:?}");
     }
 
+    /// What a host is called, it is called too, for what the engine keeps of it from frame to frame, unless it is
+    /// given a name of its own.
+    #[test]
+    fn an_element_goes_by_its_hosts_id() {
+        let host = || div().id("host");
+        assert_eq!(El::new().on(host()).id, Some("host".into()));
+        assert_eq!(El::new().id("own").on(host()).id, Some("own".into()));
+        assert_eq!(El::new().on(host()).id("own").id, Some("own".into()));
+    }
+
+    /// A row sized to what it holds, in a column that aligns to its start, is no wider than the column: its items
+    /// wrap onto another line (vendor patch 0033).
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn a_row_that_shrinks_to_fit_wraps_in_the_room_there_is() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            let item = || El::new().style("width", "40px").style("height", "10px");
+            El::new()
+                .style("display", "flex")
+                .style("flex-direction", "column")
+                .style("align-items", "flex-start")
+                .style("width", "100px")
+                .child(
+                    El::new()
+                        .id("row")
+                        .on(div().id("row").role(Role::Group))
+                        .observed()
+                        .style("display", "flex")
+                        .style("flex-wrap", "wrap")
+                        .child(item())
+                        .child(item())
+                        .child(item()),
+                )
+                .into_any_element()
+        });
+        let row = bounds_of(cx, Role::Group);
+        assert!(row.size.width <= px(100.), "{:?}", row.size);
+        assert_eq!(row.size.height, px(20.));
+    }
+
+    /// `padding-inline: min(14px, 12%)` of a container is the length where there is room for it, and the share of
+    /// the room it fills where there is not.
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn a_containers_padding_is_the_lesser_of_a_length_and_a_share() {
+        let inset = |width: &'static str| {
+            let mut app = app();
+            let cx = open(&mut app, move |_, _| {
+                El::new()
+                    .style("width", width)
+                    .child(
+                        El::new()
+                            .id("container")
+                            .on(div().id("container").role(Role::Group))
+                            .observed()
+                            .style("container-type", "inline-size")
+                            .style("padding-inline", "min(14px, 12%)")
+                            .child(seen("inside", Role::Image, "10px")),
+                    )
+                    .into_any_element()
+            });
+            // Its width is measured as it is drawn: what goes by it is there the frame after.
+            frame(cx);
+            frame(cx);
+            f32::from(bounds_of(cx, Role::Image).left() - bounds_of(cx, Role::Group).left())
+        };
+        assert_eq!(inset("300px"), 14.);
+        assert!((inset("50px") - 6.).abs() < 0.02, "{}", inset("50px"));
+    }
+
     /// A button made taller than its words has them in its middle.
     #[cfg(feature = "test-support")]
     #[test]
