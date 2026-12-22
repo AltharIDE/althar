@@ -109,7 +109,13 @@ export const launchElectron = async (home: string, env: Record<string, string>, 
       click: (x, y) => page.mouse.click(x, y),
       wheel: (x, y) => page.mouse.wheel(x, y),
     },
-    setSize: (width, height) => sizeWindow(electronApp, page, width, height),
+    setSize: async (width, height, { below = false } = {}) => {
+      if (below)
+        await (
+          await electronApp.browserWindow(page)
+        ).evaluate((one, [wide, high]) => one.setMinimumSize(wide, high), [width, height] as const)
+      await sizeWindow(electronApp, page, width, height)
+    },
     emulate: (media) => page.emulateMedia(media),
     appearance: async () => ((await page.locator('html').getAttribute('data-theme')) === 'dark' ? 'dark' : 'light'),
     still: () => still(page).then(() => {}),
@@ -117,6 +123,18 @@ export const launchElectron = async (home: string, env: Record<string, string>, 
     kept: (key) => page.evaluate((key) => localStorage.getItem(key), key),
     keep: (key, value) => page.evaluate(([key, value]) => localStorage.setItem(key, value), [key, value] as const),
     reload: () => page.reload().then(() => {}),
+  }
+  const runtimePid = () =>
+    electronApp.evaluate(
+      ({ app }) => app.getAppMetrics().find((metric) => metric.type === 'Utility' && metric.name === 'Althar runtime')?.pid ?? null,
+    )
+  const crashRuntime = async () => {
+    const killed = await runtimePid()
+    if (killed === null) throw new Error('No runtime runs')
+    await page.evaluate(() => Object.assign(window, { beforeCrash: true }))
+    await electronApp.evaluate((_electron, pid) => process.kill(pid, 'SIGKILL'), killed)
+    await expect.poll(runtimePid).not.toBe(killed)
+    await expect.poll(() => page.evaluate(() => 'beforeCrash' in window).catch(() => true)).toBe(false)
   }
   return {
     kind: 'electron',
@@ -135,6 +153,7 @@ export const launchElectron = async (home: string, env: Record<string, string>, 
     savesOffered: () => electronApp.evaluate(() => (globalThis as { offered?: Array<string> }).offered ?? []),
     // As a second launch of Althar on it, whose arguments Windows and Linux hand to the one running.
     openLink: (link) => electronApp.evaluate(({ app }, argv) => void app.emit('second-instance', {}, argv, ''), ['althar', link]),
+    crashRuntime,
     close: () => electronApp.close(),
   }
 }

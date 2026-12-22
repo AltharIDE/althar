@@ -12,7 +12,7 @@ use althar_contract::{
     CoordinatorSnapshot, FinderQuery, FinderQueryKind, PlanStep, PlanStepKey, SearchDocuments,
     TaskPhase, ThreadItem, ThreadSnapshot,
 };
-use althar_kit::css::{El, Module, el};
+use althar_kit::css::{Module, el};
 use althar_kit::foundations::{Icon, IconName};
 use althar_kit::primitives::{IconButton, IconButtonSize, LinkButton, Problem};
 use althar_kit_composer::behind::{Behind, BehindProps};
@@ -78,8 +78,8 @@ use crate::shared::models::view::model_choice;
 use crate::shared::tasks::running::{pill_of, run_id_of};
 use crate::shared::thread::artifact_view::newest_in_blocks;
 use crate::shared::thread::blocks::Block;
+use crate::shared::thread::host_view::ThreadHost;
 use crate::shared::thread::kit as thread_kit;
-use crate::shared::thread::pictures_over::PicturesOver;
 use crate::shared::thread::view::{
     Answering, DrawAutomation, Draws, PartReads, ThreadAct, althar_mark, earlier_turns, ending_of,
 };
@@ -148,10 +148,8 @@ pub struct TalkScreen {
     made_of: Option<MadeOf>,
     heard: u64,
     parts: PartReads,
-    /// The pictures of its thread, opened at full size.
-    pictures: PicturesOver,
     automations: Rc<AutomationCards>,
-    code: CodeBeside,
+    opened: ThreadHost,
     answers: BTreeMap<String, Answering>,
     /// The drafts whose plan the person asked for.
     asked: Rc<RefCell<PlansAsked>>,
@@ -268,21 +266,23 @@ impl TalkScreen {
                 cx.notify();
             }),
         ];
+        let parts = PartReads::new(workspace.clone(), &scope);
+        let code = CodeBeside::new(
+            workspace.clone(),
+            editors_elsewhere(&workspace.id, cx),
+            thread_id,
+            Rc::new(EditorKept(PreferencesModel::new(preferences, &scope))),
+            &scope,
+        );
+        let opened = ThreadHost::new(workspace.clone(), thread_id, code, parts.clone(), &scope);
         let mut screen = TalkScreen {
             beside: None,
             project_id: project_id.to_owned(),
             preferences: preferences.clone(),
             holds: Holds::new(workspace.clone()),
-            parts: PartReads::new(workspace.clone(), &scope),
-            pictures: PicturesOver::new(&scope),
+            parts,
             automations: Rc::new(AutomationCards::new(workspace.clone(), project_id, &scope)),
-            code: CodeBeside::new(
-                workspace.clone(),
-                editors_elsewhere(&workspace.id, cx),
-                thread_id,
-                Rc::new(EditorKept(PreferencesModel::new(preferences, &scope))),
-                &scope,
-            ),
+            opened,
             live,
             goes,
             model,
@@ -1085,12 +1085,14 @@ impl Render for TalkScreen {
         if let Some(beside) = &self.beside {
             face = face.panel(div().size_full().child(beside.clone()).into_any_element());
         }
-        let mut shell = self.code.shell();
-        self.pictures.give(&mut shell);
         under(
             el(&STYLES, "coordinatorFace")
-                .element(ThreadShellProvider::new(shell, face))
-                .children(self.pictures.over().map(|over| El::new().element(over)))
+                .element(ThreadShellProvider::new(self.opened.shell(false), face))
+                .children(
+                    self.opened
+                        .lightbox()
+                        .map(|open| althar_kit::css::El::new().element(open)),
+                )
                 .into_any_element(),
         )
     }

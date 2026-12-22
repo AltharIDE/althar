@@ -8,13 +8,15 @@ pub mod cards;
 pub mod cards_view;
 pub mod evidence;
 #[cfg(feature = "views")]
+pub mod host_view;
+#[cfg(feature = "views")]
 pub mod kit;
 pub mod lines;
 pub mod model;
 pub mod parts;
-#[cfg(feature = "views")]
-pub mod pictures_over;
 pub mod rounds;
+#[cfg(feature = "views")]
+pub mod save_pictures;
 pub mod tool_words;
 pub mod turn_time;
 #[cfg(feature = "views")]

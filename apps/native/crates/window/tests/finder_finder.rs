@@ -222,6 +222,20 @@ fn waits_until_the_palette_opens_to_read_search_opens_a_result_and_closes_on_esc
 }
 
 #[test]
+fn narrows_once_by_a_prefix_the_field_still_holds_as_the_next_letters_come() {
+    let finder = open();
+    finder.settle();
+    // Typed faster than the box is drawn: the field says the prefix still.
+    finder.type_text("!");
+    finder.type_text("!re");
+    finder.type_text("!rebase");
+    let shown = finder.shown();
+    assert_eq!(shown.chip.as_ref().expect("a chip").text, "Notes");
+    assert_eq!(shown.field, "rebase");
+    assert!(finder.row("Always merge main").is_some());
+}
+
+#[test]
 fn uses_prefixes_backs_out_of_actions_and_puts_a_question_in_the_coordinator_draft() {
     let finder = open();
     finder.settle();
