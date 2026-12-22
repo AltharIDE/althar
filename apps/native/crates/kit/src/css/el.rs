@@ -163,6 +163,18 @@ impl El {
         self
     }
 
+    /// `className={styles[name]}` where `name` is made of data: what of `class` the module has, and no class where it
+    /// has none, as the web's `styles.name` is `undefined` there.
+    pub fn maybe_class(mut self, module: &'static Module, class: &'static str) -> El {
+        let sheet = module.sheet();
+        for name in class.split_ascii_whitespace() {
+            if sheet.has_class(name) {
+                self.node.class(sheet, name);
+            }
+        }
+        self
+    }
+
     /// Adds a class of the page's, which a module reads with `:global()`.
     pub fn global(mut self, class: &'static str) -> El {
         self.node.classes.push((super::tree::GLOBAL, class));
