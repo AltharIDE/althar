@@ -4,7 +4,7 @@
 //!
 //! Not ported yet: of the agents' section, the catalog and what of the person's own setup wasn't loaded; the computers, the
 //! person's Althar account; of Appearance, where Althar shows in other apps and the app's icon; of this computer, the task
-//! folders and dictation; of Tasks, the presets and the projects that differ; `ChangedBy`; and what a window on an older
+//! folders and dictation; of Tasks, the projects that differ; `ChangedBy`; and what a window on an older
 //! workspace elsewhere offers in a section's place (`WorkspaceBehind`).
 
 pub mod agent_tools;
@@ -16,6 +16,9 @@ pub mod choices;
 pub mod code_hosts_view;
 #[cfg(feature = "views")]
 pub mod page;
+pub mod presets;
+#[cfg(feature = "views")]
+pub mod presets_view;
 #[cfg(feature = "views")]
 pub mod quick_view;
 pub mod sections;

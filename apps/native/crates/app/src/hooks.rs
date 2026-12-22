@@ -596,6 +596,7 @@ fn shows_itself(view: &WindowView, cx: &App) -> bool {
             Screen::Thread(thread) => thread.read(cx).ready(),
             Screen::Settings(settings) => settings.read(cx).ready(),
             Screen::New(new) => new.read(cx).ready(),
+            Screen::Page(_) => true,
         })
 }
 

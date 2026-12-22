@@ -39,6 +39,8 @@ use super::{
     TaskScreen,
 };
 use crate::features::automations::view::AutomationsScreen;
+use crate::features::browser::pages::Pages;
+use crate::features::browser::tab_view::PageTabScreen;
 use crate::features::finder::screen::FinderOverlay;
 use crate::features::project::screen::{MakesSettings, Rooms};
 use crate::features::project_settings::page::ProjectSettingsScreen;
@@ -86,6 +88,8 @@ pub enum Screen {
     Thread(Entity<TaskScreen>),
     Settings(Entity<SettingsScreen>),
     New(Entity<NewProjectScreen>),
+    /// A web page in a tab of its own.
+    Page(Entity<PageTabScreen>),
 }
 
 impl Screen {
@@ -96,6 +100,7 @@ impl Screen {
             Screen::Thread(thread) => thread.read(cx).ready(),
             Screen::Settings(settings) => settings.read(cx).ready(),
             Screen::New(new) => new.read(cx).ready(),
+            Screen::Page(_) => true,
         }
     }
 
@@ -109,6 +114,7 @@ impl Screen {
             }
             // What it holds is the person's, read on whether it shows or not.
             Screen::New(_) => {}
+            Screen::Page(page) => page.update(cx, |page, cx| page.set_shown(shown, cx)),
         }
     }
 
@@ -119,6 +125,7 @@ impl Screen {
             Screen::Thread(thread) => thread.clone().into(),
             Screen::Settings(settings) => settings.clone().into(),
             Screen::New(new) => new.clone().into(),
+            Screen::Page(page) => page.clone().into(),
         }
     }
 }
@@ -261,6 +268,18 @@ impl WindowView {
             _hearing,
         };
         window.tabs_kept();
+        let (tell, told) = async_channel::unbounded();
+        window.pages().listen(move || {
+            let _ = tell.try_send(());
+        });
+        cx.spawn(async move |this, cx| {
+            while told.recv().await.is_ok() {
+                if this.update(cx, |this, cx| this.pages_moved(cx)).is_err() {
+                    return;
+                }
+            }
+        })
+        .detach();
         for id in workspaces.ids() {
             window.workspace_moved(&id, cx);
         }
@@ -386,6 +405,29 @@ impl WindowView {
         let shown = self.navigator.shown()?;
         match self.screens.get(shown)? {
             Screen::Thread(thread) => Some(thread.clone()),
+            _ => None,
+        }
+    }
+
+    /// Where this window's web pages show.
+    pub fn pages(&self) -> Pages {
+        Pages::of(&self.saved)
+    }
+
+    /// A page moved, to a tab or from one: the bar's tabs are as they are now, and a tab left goes back where it came
+    /// from.
+    fn pages_moved(&mut self, cx: &mut Context<WindowView>) {
+        if let Some(Screen::Page(page)) = self.shown_screen() {
+            page.clone().update(cx, |page, cx| page.leaves(cx));
+        }
+        cx.notify();
+    }
+
+    /// The project on show.
+    pub fn shown_project(&self) -> Option<Entity<ProjectScreen>> {
+        let shown = self.navigator.shown()?;
+        match self.screens.get(shown)? {
+            Screen::Board(project) => Some(project.clone()),
             _ => None,
         }
     }
@@ -778,7 +820,8 @@ impl WindowView {
         }
         let elsewhere = self.name_of(workspace);
         let (host, preferences) = (self.host.clone(), self.preferences.clone());
-        let state = cx.new(|cx| SettingsState::new(live, host, &preferences, elsewhere, cx));
+        let saved = self.saved.clone();
+        let state = cx.new(|cx| SettingsState::new(live, host, &preferences, saved, elsewhere, cx));
         self.settings.insert(workspace.to_owned(), state.clone());
         state
     }
@@ -832,6 +875,10 @@ impl WindowView {
                 self.new_project = Some(new.clone());
                 Screen::New(new)
             }
+            At::Page { owner } => {
+                let page = PageTabScreen::new(owner, &place.workspace, self.pages(), goes);
+                Screen::Page(cx.new(|_| page))
+            }
             _ => {
                 let (saved, coordinators) =
                     (self.saved.clone(), self.coordinators_of(place, &live, cx));
@@ -851,6 +898,7 @@ impl WindowView {
             }
             // Its tab is named and coloured as it is.
             Screen::New(new) => cx.observe(new, |_: &mut WindowView, _, cx| cx.notify()),
+            Screen::Page(page) => cx.observe(page, |_: &mut WindowView, _, cx| cx.notify()),
         };
         self.screens.insert(key.to_owned(), screen.clone());
         self.shown.insert(key.to_owned(), false);
