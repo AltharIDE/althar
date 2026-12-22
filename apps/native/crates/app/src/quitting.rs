@@ -3,7 +3,7 @@
 //!
 //! Quitting runs on threads of its own; what it asks of the window goes to the window's thread as a [`QuitTold`].
 //!
-//! The question is the kit's `QuitWork`, over the window whatever it shows (reports.rs).
+//! The question is the window's own dialog (`althar_window::features::quit`), as [`asked_of`] gives it.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -12,6 +12,7 @@ use std::time::Duration;
 use althar_shell::quit::{Edge, QuitAnswer, QuitHooks, QuitQuestion};
 use althar_shell::runtime::Runtime;
 use althar_shell::services::Services;
+use althar_window::features::quit::{QuitAsked, QuitSaid, WorkUnderWay};
 use serde_json::Value;
 
 /// What quitting asks of the window's thread.
@@ -83,7 +84,7 @@ impl QuitHooks for AppQuit {
             answered(QuitAnswer::Cancel);
         }
     }
-    /// The prompt goes as it is answered.
+    /// The dialog goes as it is answered.
     fn asked(&self) {}
     fn window_count(&self) -> usize {
         self.windows.load(Ordering::SeqCst)
@@ -102,5 +103,59 @@ impl QuitHooks for AppQuit {
     }
     fn say_in_tray(&self, title: &str, body: &str) {
         self.services.attention().say_quietly(title, body);
+    }
+}
+
+/// The question as the window asks it (`althar_window::features::quit`).
+pub fn asked_of(question: &QuitQuestion) -> QuitAsked {
+    // More than the window counts is as many as it counts.
+    let count = |of: u64| u32::try_from(of).unwrap_or(u32::MAX);
+    let work = &question.work;
+    QuitAsked {
+        work: WorkUnderWay {
+            leads: count(work.leads),
+            reviews: count(work.reviews),
+            runs: count(work.runs),
+            left: count(work.left),
+            terminals: count(work.terminals),
+        },
+        background: question.background,
+        update: question.update.clone(),
+    }
+}
+
+/// The person's answer, as quitting takes it.
+pub fn answer_of(said: QuitSaid) -> QuitAnswer {
+    match said {
+        QuitSaid::Quit => QuitAnswer::Quit,
+        QuitSaid::Background => QuitAnswer::Background,
+        QuitSaid::Cancel => QuitAnswer::Cancel,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use althar_shell::quit::Work;
+
+    use super::*;
+
+    #[test]
+    fn asks_the_window_what_quitting_would_stop() {
+        let asked = asked_of(&QuitQuestion {
+            work: Work {
+                leads: 2,
+                terminals: 1,
+                ..Work::default()
+            },
+            background: true,
+            update: Some("0.7.0".into()),
+        });
+        assert_eq!((asked.work.leads, asked.work.terminals), (2, 1));
+        assert_eq!(
+            (asked.work.reviews, asked.work.runs, asked.work.left),
+            (0, 0, 0)
+        );
+        assert!(asked.background);
+        assert_eq!(asked.update.as_deref(), Some("0.7.0"));
     }
 }

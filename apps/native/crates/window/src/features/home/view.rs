@@ -13,9 +13,10 @@ use std::rc::Rc;
 
 use althar_client::reads::Watch;
 use althar_client::reads::keys;
-use althar_contract::Status;
+use althar_contract::{AttentionRequest, Status};
 use althar_kit::code::command_glance::command_glance;
 use althar_kit::foundations::{IconName, ProjectMark, TaskStatus as KitStatus};
+use althar_kit::observe::Observe as _;
 use althar_kit::primitives::{
     Button, ButtonSize, ButtonVariant, Heading, HeadingLevel, LinkButton, MergeButton,
     MergeStanding, Problem,
@@ -28,9 +29,10 @@ use althar_kit_home::{
     Ideas, IdeasProps, NeedAnswer, NeedLine, NeedLineProps, NeedList, ProjectList, ProjectListItem,
     ProjectListProps, ProjectListTask, ProjectRef as KitProject, SinceRow, SinceRowProps,
 };
+use althar_kit_thread::permission_answers::{PermissionAnswers, PermissionAnswersProps};
 use althar_words::words;
 use gpui_kit::{
-    AnyElement, App, Context, Entity, InteractiveElement, IntoElement, ParentElement, Render,
+    AnyElement, App, Context, Entity, InteractiveElement, IntoElement, ParentElement, Render, Role,
     SharedString, StatefulInteractiveElement, Styled, Subscription, Task, WeakEntity, Window, div,
     px,
 };
@@ -45,8 +47,10 @@ use super::screen::{Line, ProjectRow, Run, line_of, looked_of, queued_words_of, 
 use crate::data::boards::{HomeAsked, HomeWork};
 use crate::data::merges::Merges;
 use crate::features::board::work_actions::{Action, ActionFailure};
+use crate::features::settings::choices::alike;
+use crate::features::task::calls_view::{answer_of, request_of};
 use crate::navigation::Place;
-use crate::shared::calls::{Glance, Reply};
+use crate::shared::calls::{Glance, Reply, reply_of};
 use crate::shared::composer::drafts::{Drafts, Listening, draft_key};
 use crate::shared::composer::open_coordinator::Coordinators;
 use crate::shared::models::agents::can_pick;
@@ -278,18 +282,17 @@ impl HomeScreen {
 
     /// A permission answered where it is: its line goes quiet at once, where it was; one whose answer didn't go
     /// through comes back, with what went wrong.
-    fn answer(&mut self, call: HomeAsked, allow: bool, cx: &mut Context<HomeScreen>) {
+    fn answer(&mut self, call: HomeAsked, reply: Reply, cx: &mut Context<HomeScreen>) {
         let id = call.call.id.clone();
         self.answered.push(AnsweredCall {
             call,
-            reply: Reply {
-                allow,
-                reason: None,
-                always: None,
-            },
+            reply: reply.clone(),
         });
         cx.notify();
-        let went = self.model.actions().answer(&id, allow, None, None);
+        let went =
+            self.model
+                .actions()
+                .answer(&id, reply.allow, reply.reason.as_deref(), reply.always);
         cx.spawn(async move |this, cx| {
             if !went.await {
                 let _ = this.update(cx, |this, cx| {
@@ -495,22 +498,24 @@ impl HomeScreen {
                 }
             }
         } else if let Some(asked) = &need.permission {
-            // kit: thread/PermissionAnswers once ported: every answer the call offers, the rest in a menu beside these.
-            let answer = |allow: bool| {
-                let (me, asked) = (me.clone(), asked.clone());
-                move |_: &gpui_kit::ClickEvent, _: &mut Window, cx: &mut App| {
-                    let _ = me.update(cx, |this, cx| this.answer(asked.clone(), allow, cx));
-                }
-            };
+            // Every answer the call offers: Deny and Allow once, the rest in a menu beside them.
+            let request = alike::<_, AttentionRequest>(&asked.call)
+                .map(|call| request_of(&call))
+                .unwrap_or_default();
+            let (me, asked) = (me.clone(), asked.clone());
             vec![
-                button("deny", text.deny.to_owned())
-                    .on_click(answer(false))
-                    .into_any_element(),
-                // The answer Enter gives, where a place puts focus on it as it opens.
-                button("allow", text.allow.to_owned())
-                    .variant(ButtonVariant::Signal)
-                    .on_click(answer(true))
-                    .into_any_element(),
+                PermissionAnswers::new(
+                    SharedString::from(format!("answers-{}", need.id)),
+                    PermissionAnswersProps {
+                        request,
+                        project: need.project.name.clone().into(),
+                    },
+                )
+                .on_answer(move |given, _, cx| {
+                    let reply = reply_of(&answer_of(&given));
+                    let _ = me.update(cx, |this, cx| this.answer(asked.clone(), reply, cx));
+                })
+                .into_any_element(),
             ]
         } else {
             let question = need.kind == kind_words::question();
@@ -747,18 +752,25 @@ impl Render for HomeScreen {
             .p(px(EDGE * 2.));
         stream = stream.children(self.ask(&shown, &me));
         if !shown.glance.needs.is_empty() {
-            stream = stream.child(Heading::new("home-needs", HeadingLevel::H2, text.needs));
+            let mut section = div()
+                .id("home-needs-section")
+                .role(Role::Region)
+                .aria_label(text.needs)
+                .flex()
+                .flex_col()
+                .gap(px(GAP))
+                .child(Heading::new("home-needs", HeadingLevel::H2, text.needs));
             for (project, needs) in groups_of(&shown.glance.needs) {
                 let lines = needs
                     .into_iter()
                     .filter_map(|need| self.need_line(need, &failed, &me))
                     .collect();
-                stream = stream.children(self.group(project, lines));
+                section = section.children(self.group(project, lines));
             }
             if !shown.lines.is_empty() {
                 // kit: primitives/Disclosure and Fold once a line of its own opens them: the line, then a row each.
                 let toggle = me.clone();
-                stream = stream.child(
+                section = section.child(
                     LinkButton::new(
                         "home-since",
                         text.since(shown.lines.len() as f64, &shown.looked),
@@ -793,10 +805,11 @@ impl Render for HomeScreen {
                                 let _ = me.update(cx, |this, cx| this.open(&thread, cx));
                             });
                         }
-                        stream = stream.child(row);
+                        section = section.child(row);
                     }
                 }
             }
+            stream = stream.child(section.observe());
         }
         // Each project with its mark, what waits in it, and a tick for each task in progress in it.
         let working = &shown.glance.working;

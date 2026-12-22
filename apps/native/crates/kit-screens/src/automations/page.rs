@@ -13,7 +13,7 @@
 use std::{cell::Cell, rc::Rc};
 
 use althar_kit::{
-    css::{El, Module, el},
+    css::{El, Module, State, el},
     forced::{self, Kind},
     foundations::{Icon, IconName, vocabulary::AutomationRunState},
     observe::Observe as _,
@@ -25,10 +25,12 @@ use althar_kit::{
 };
 use althar_words::words;
 use gpui_kit::{
-    AnyElement, App, ElementId, Entity, InteractiveElement as _, IntoElement, KeyDownEvent,
-    ParentElement as _, RenderOnce, Role, ScrollHandle, SharedString,
+    AnyElement, App, ElementId, Entity, Focusable as _, InteractiveElement as _, IntoElement,
+    KeyDownEvent, ParentElement as _, RenderOnce, Role, ScrollHandle, SharedString,
     StatefulInteractiveElement as _, Window, div, prelude::FluentBuilder as _, px,
 };
+
+use serde::Deserialize;
 
 use super::marks::{AutomationRunMark, AutomationTone, AutomationTrigger, chip, run_mark};
 
@@ -66,14 +68,17 @@ pub struct AutomationLimit {
 }
 
 /// One run, as its row shows it: where it has a task, it opens it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 pub struct RunRow {
+    #[serde(flatten)]
     pub run: AutomationRunMark,
+    #[serde(default)]
     pub opens: bool,
 }
 
 /// The dot: filled while it is on, hollow while it isn't, violet once it paused itself.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub enum StatusTone {
     On,
     #[default]
@@ -81,7 +86,8 @@ pub enum StatusTone {
     Yours,
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
 pub struct AutomationPageProps {
     pub name: SharedString,
     /// A new one, not made yet: its name is a field, and Save and Turn on make it.
@@ -97,6 +103,7 @@ pub struct AutomationPageProps {
     pub on: bool,
     /// Why it paused itself, in a sentence: a violet band under its head, with what to do.
     pub paused_itself: Option<SharedString>,
+    #[serde(skip)]
     pub limits: Vec<AutomationLimit>,
     /// Its runs, newest first; none for a new one.
     pub runs: Option<Vec<RunRow>>,
@@ -222,6 +229,46 @@ impl AutomationPage {
     }
 }
 
+/// A new one's name: a field the size of the title it becomes, drawn as one with the page until it has the focus.
+#[derive(IntoElement)]
+struct Naming {
+    id: ElementId,
+    name: SharedString,
+    missing: bool,
+    focus: Rc<Cell<bool>>,
+    on: Option<Says>,
+}
+
+impl RenderOnce for Naming {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let t = &words().kit.screens.automation_page;
+        let focused = Field::state(self.id.clone(), window, cx)
+            .read(cx)
+            .focus_handle(cx)
+            .is_focused(window);
+        let on = self.on;
+        let field = Field::new(self.id)
+            .size(FieldSize::Large)
+            .aria_label(t.name)
+            .placeholder(t.name_placeholder)
+            .default_value(self.name.to_string())
+            .invalid(self.missing)
+            .focus_when(self.focus)
+            .on_change(move |name, window, cx| {
+                if let Some(on) = &on {
+                    let name: String = name.chars().take(LONGEST).collect();
+                    on(name.into(), window, cx);
+                }
+            });
+        let naming = el(&STYLES, "naming").state(State::Focus, focused);
+        if self.missing {
+            naming.attr("aria-invalid", "true").styling(field)
+        } else {
+            naming.styling(field)
+        }
+    }
+}
+
 /// Which of a new one's actions was asked, so only it shows it is on its way.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Asked {
@@ -325,22 +372,14 @@ impl AutomationPage {
         };
         if props.making {
             let missing = missing && props.name.trim().is_empty();
-            let on = self.on.name.clone();
-            let field = Field::new(self.sub("name"))
-                .size(FieldSize::Large)
-                .aria_label(t.name)
-                .placeholder(t.name_placeholder)
-                .default_value(props.name.to_string())
-                .invalid(missing)
-                .focus_when(focus)
-                .on_change(move |name, window, cx| {
-                    if let Some(on) = &on {
-                        let name: String = name.chars().take(LONGEST).collect();
-                        on(name.into(), window, cx);
-                    }
-                });
             return El::new()
-                .child(el(&STYLES, "naming").styling(field))
+                .element(Naming {
+                    id: self.sub("name"),
+                    name: props.name.clone(),
+                    missing,
+                    focus,
+                    on: self.on.name.clone(),
+                })
                 .when(missing, |name| {
                     name.element(FieldError::new(self.sub("name-missing"), t.name_missing))
                 });

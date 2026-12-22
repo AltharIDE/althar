@@ -10,8 +10,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use althar_contract::{
-    AttentionRequestKind, Launch, NoticeItemContentStepKind, TaskAction, TaskPhase, ThreadItem,
-    ThreadSnapshot,
+    AttentionRequestKind, HeardAttentionRequest, Launch, NoticeItemContentStepKind, TaskAction,
+    TaskPhase, ThreadItem, ThreadSnapshot,
 };
 use althar_kit::css::{El, Module, el};
 use althar_kit::foundations::TaskStatus as KitStatus;
@@ -36,6 +36,7 @@ use althar_kit_thread::part::Held;
 use althar_kit_thread::task_face::{TaskFace, clear};
 use althar_kit_thread::thread::ThreadMeasure;
 use althar_kit_thread::thread_skeleton::ThreadSkeleton;
+use althar_kit_thread::undo_turn::{ErrorKind, UndoTurnDialog};
 use althar_kit_thread::virtual_blocks::{Block as KitBlock, Blocks, Ending, VirtualBlocks};
 use althar_kit_thread::workbench::Workbench;
 use althar_store::screens::Thread;
@@ -51,31 +52,50 @@ use jiff::Timestamp;
 
 use super::calls_view::{CallAct, OnCall, calls};
 use super::composer_view::{ComposerPane, Ways, lead_name};
+use super::computer_view::ComputerHere;
+use super::graph::task_graph_of;
+use super::graph_view;
 use super::model::{TaskModel, ToClose, doing, presses};
 use super::no_outputs::{looked_of, nothing_of};
 use super::outputs::has_outputs;
 use super::outputs_view::{Shown, outputs};
 use super::rounds_view::{Reviewing, Rounds, reviewing_line};
+use super::small_change::{self, Findings};
+use super::small_change_view::{self, planned};
 use super::standing::{
     Face, StandingBy, StepStands, calls_of, elapsed_of, opening_face, status_of, steps_of, took_of,
     waits_as_read,
 };
 use super::stuck_view::StuckBy;
+use super::turn_undo::{Asked, RefusedFor};
+use crate::data::merges::merge_standing_of;
+use crate::features::browser::host::opens;
+use crate::features::browser::opener::{ConversationRuns, PageRun, run_cards_of};
 use crate::features::canvases::model::OpenCanvas;
 use crate::features::canvases::view::{CanvasDraft, CanvasScreen};
 use crate::features::foot::view::{FootAt, FootView};
+use crate::features::runs::dialogs_view::{RunDialog, RunDialogs};
+use crate::features::runs::model::{RunsModel, with_ask};
+use crate::features::runs::running::{Have, Running, RunsFor};
+use crate::features::runs::running_view::{RunsDrawn, RunsView};
 use crate::features::team::{ChangeTeam, team_change_of, view::team_dialog};
+use crate::model::{Scope, State};
 use crate::models::{Earlier, task_of_thread};
-use crate::navigation::Place;
+use crate::navigation::{At, Place, ProjectSearch};
 use crate::shared::calls::reply_of;
+use crate::shared::cards::run_of::RunOpen;
 use crate::shared::code::bench::{BENCH, BenchWidth};
 use crate::shared::code::view::CodeBeside;
+use crate::shared::composer::drafts::{Drafts, draft_key};
 use crate::shared::conversation::Conversation;
 use crate::shared::models::catalog::ModelPrefs;
 use crate::shared::tasks::TaskStatus;
 use crate::shared::tasks::{Waiting, open_blockers};
 use crate::shared::thread::kit;
-use crate::shared::thread::view::{Answering, Draws, PartReads, ThreadAct, earlier_turns};
+use crate::shared::thread::lines::fold_lines::Foldable as _;
+use crate::shared::thread::view::{
+    Answering, DrawSmall, Draws, PartReads, ThreadAct, earlier_turns,
+};
 use crate::shared::ticks::Ticks;
 use crate::shared::words::{MINUTE, SECOND, clock, short_folder, workspace_name};
 use crate::state::Saved;
@@ -106,7 +126,28 @@ struct MadeOf {
     tick: i64,
 }
 
+/// Runs in the task's worktree, their cards in its thread.
+struct TaskRuns(Rc<TaskModel>);
+
+impl RunsFor for TaskRuns {
+    fn run(&self, runnable_id: &str, _: Option<&str>) -> BoxedLocal<bool> {
+        self.0.runs_project(Some(runnable_id))
+    }
+
+    fn stop(&self, launch_id: &str) {
+        self.0.conversation().stop_launch(launch_id);
+    }
+
+    fn clear(&self, launch_id: &str) {
+        self.0.conversation().clear_launch(launch_id);
+    }
+}
+
 pub struct TaskScreen {
+    scope: Scope,
+    /// What it built, run with no agent; none until its task is read, and for a review, which runs nothing of what it
+    /// reads.
+    runs: Option<RunsView>,
     thread_id: String,
     workspace: String,
     live: Entity<Live>,
@@ -142,6 +183,8 @@ pub struct TaskScreen {
     fixing: Vec<String>,
     renaming: bool,
     abandoning: Option<Abandoning>,
+    /// The step whose popover is open on its Graph face.
+    graph_open: Option<String>,
     /// Its team, while its dialog is open.
     team: Option<ChangeTeam>,
     attaching: Option<String>,
@@ -152,6 +195,8 @@ pub struct TaskScreen {
     foot: Option<Entity<FootView>>,
     /// The canvas shown there, by its id, where it is one.
     canvas: Option<String>,
+    /// Its use of this computer, where the window has one.
+    pub(super) computer: Option<ComputerHere>,
     focus: FocusHandle,
     _observing: [Subscription; 2],
     _telling: Task<()>,
@@ -184,6 +229,7 @@ impl TaskScreen {
         let code = CodeBeside::new(workspace.clone(), &thread_id, &scope);
         let bench = BenchWidth::new(saved.clone(), BENCH, 1280., &scope);
         let ticks = Ticks::new(&scope);
+        let runs_on = scope.clone();
         // The screen's own scope hears the task; what is written is told to the composer alone.
         let composer = {
             let (at, id) = (workspace.clone(), thread_id.clone());
@@ -192,6 +238,7 @@ impl TaskScreen {
                 move |composing| Rc::new(TaskModel::new(at, &id, composing, &scope)),
                 &workspace,
                 saved.clone(),
+                goes.clone(),
                 move |cx| {
                     let _ = me.update(cx, |this, cx| {
                         this.blocks.to_bottom();
@@ -222,6 +269,8 @@ impl TaskScreen {
             }),
         ];
         let mut screen = TaskScreen {
+            scope: runs_on,
+            runs: None,
             workspace: workspace.id.clone(),
             holds: Holds::new(workspace),
             live,
@@ -249,6 +298,7 @@ impl TaskScreen {
             fixing: Vec::new(),
             renaming: false,
             abandoning: None,
+            graph_open: None,
             team: None,
             attaching: None,
             earlier: Earlier::default(),
@@ -256,6 +306,7 @@ impl TaskScreen {
             beside: None,
             foot: None,
             canvas: None,
+            computer: None,
             focus: cx.focus_handle(),
             thread_id,
             _observing: observing,
@@ -292,6 +343,9 @@ impl TaskScreen {
         self.shown = shown;
         self.model.set_shown(shown);
         self.ticks.shown(shown, false);
+        if let Some(runs) = &self.runs {
+            runs.set_shown(shown);
+        }
         self.hold();
         self.refresh(cx);
         cx.notify();
@@ -306,6 +360,37 @@ impl TaskScreen {
             keys.extend(self.project.clone().map(CollectionKey::open));
         }
         self.holds.set(keys);
+    }
+
+    /// Opens an address of the conversation's: a run's beside it, a link where the person has links open. The run to
+    /// start again, where the link is to one of the task's that has stopped.
+    fn opens_address(&self, url: &str, run: Option<RunOpen>, cx: &mut App) -> Option<PageRun> {
+        let task_id = self.model.head().map(|head| head.task.id.clone());
+        self.with_runs(|runs| opens(task_id.as_deref(), url, run, runs, cx))
+    }
+
+    /// What the conversation has of runs, for the page beside it; none before it is read.
+    pub fn with_runs<R>(&self, of: impl FnOnce(Option<&ConversationRuns<'_>>) -> R) -> R {
+        let Some(head) = self.model.head() else {
+            return of(None);
+        };
+        of(Some(&ConversationRuns {
+            launches: &head.task.launches,
+            project_id: Some(&head.project.id),
+            cards: &run_cards_of(&self.model.items()),
+            again: true,
+        }))
+    }
+
+    /// Runs one of the task's runs again where it ran: whether it went.
+    pub fn runs_again(&self, run: &RunOpen) -> BoxedLocal<bool> {
+        self.model.runs_project(run.runnable_id.as_deref())
+    }
+
+    /// Asks the lead, in the person's words.
+    pub fn asks_lead(&self, words: &str, cx: &mut App) {
+        self.composer
+            .update(cx, |composer, cx| composer.submit(words, false, cx));
     }
 
     /// Shows `view` beside the conversation, or nothing.
@@ -494,8 +579,7 @@ impl TaskScreen {
                 });
             }
             ThreadAct::TrustBot(login) => model.trust_bot(&login),
-            // The turn's undo asks first, in its own dialog (`useTurnUndo`), which isn't drawn yet.
-            ThreadAct::UndoFrom(_) => {}
+            ThreadAct::UndoFrom(item) => model.turn_undo().ask(&model.items(), &item),
             ThreadAct::Answer {
                 attention_id,
                 answers,
@@ -528,7 +612,14 @@ impl TaskScreen {
             ThreadAct::DropChange(change) => model.drop_change(&change),
             // Which editor opens files here comes with the window's editors (`useEditors`).
             ThreadAct::OpenFile(_) => {}
-            ThreadAct::OpenUrl(url) => cx.open_url(&url),
+            ThreadAct::OpenUrl(url) => {
+                if let Some(again) = self.opens_address(&url, None, cx) {
+                    model.run_project(again.opened.runnable_id.as_deref());
+                }
+            }
+            ThreadAct::OpenRun(url, run) => {
+                self.opens_address(&url, Some(run), cx);
+            }
         }
         cx.notify();
     }
@@ -665,6 +756,7 @@ impl TaskScreen {
             names: Rc::new(self.model.names()),
             signed: None,
             card: None,
+            small: Some(self.small_change(&me)),
             cards: self.model.cards().clone(),
             retryable: head.retryable == Some(true),
             ways_out: !busy && !stuck,
@@ -740,6 +832,167 @@ impl TaskScreen {
         }
     }
 
+    /// Draws the thread's small changes, each as the task stands when it is drawn.
+    fn small_change(&self, me: &WeakEntity<TaskScreen>) -> DrawSmall {
+        let (model, me) = (self.model.clone(), me.clone());
+        Rc::new(move |card| {
+            let on_board = model.on_board(&card.task_id);
+            // Its pull requests are the head's to say where the card is this task's own.
+            let head = model.head().filter(|head| head.task.id == card.task_id);
+            let changes = head.as_ref().map_or(&[][..], |head| &head.task.changes);
+            let changed = model.small_changes();
+            let shown = small_change::shown(
+                card,
+                &changed.pressed(&card.task_id),
+                planned(on_board.as_ref()),
+                changes,
+                |change| match &head {
+                    Some(head) => model.outputs().standing(&head.task, &change.url),
+                    None => merge_standing_of(Some(change), false, false, false),
+                },
+            );
+            let (merges, finds, teams) = (model.clone(), me.clone(), me.clone());
+            let (task, lead_only) = (card.task_id.clone(), shown.lead_only);
+            let on = small_change_view::On {
+                merge: Rc::new(move |accept, _, _| merges.outputs().accept(vec![accept])),
+                find: Rc::new(move |found, _, cx| {
+                    let _ = finds.update(cx, |this, cx| match found {
+                        Findings::Thread(thread) => {
+                            this.act(ThreadAct::OpenTask(thread.clone()), cx)
+                        }
+                        Findings::Item(item) => this.show_item(item, cx),
+                    });
+                }),
+                team: on_board
+                    .as_ref()
+                    .is_some_and(|task| team_change_of(task).is_some())
+                    .then(|| {
+                        Rc::new(move |_: &mut Window, cx: &mut App| {
+                            let _ = teams.update(cx, |this, cx| {
+                                this.team = this.model.change_team(&task, lead_only);
+                                cx.notify();
+                            });
+                        }) as Rc<dyn Fn(&mut Window, &mut App)>
+                    }),
+            };
+            let busy = model.outputs().merging(changes).is_some();
+            small_change_view::small_change(
+                card,
+                &card.title,
+                shown,
+                &model.names(),
+                changed,
+                busy,
+                &on,
+            )
+        })
+    }
+
+    /// A team saved: its small change's card, where it has one, says it at once.
+    fn saved_team(&self, team: &ChangeTeam, items: &[ThreadItem]) {
+        let saved = team.saved();
+        let card = items.iter().rev().find_map(|item| match item {
+            ThreadItem::SmallChangeItem(one) if one.content.task_id == team.task_id() => {
+                Some(&one.content)
+            }
+            _ => None,
+        });
+        if let Some(card) = card.filter(|_| !saved.is_empty()) {
+            let on_board = self.model.on_board(team.task_id());
+            self.model
+                .small_changes()
+                .saved(card, planned(on_board.as_ref()), &saved);
+        }
+    }
+
+    /// Brings an item of the thread into view, on the conversation's face.
+    fn show_item(&mut self, item: &str, cx: &mut Context<TaskScreen>) {
+        let at = self
+            .rounds
+            .as_ref()
+            .and_then(|rounds| rounds.blocks.iter().position(|block| block.id() == item));
+        if let Some(at) = at {
+            let list = self.blocks.list();
+            list.pause_following_tail();
+            // Its first row is what opens the thread.
+            list.scroll_to(ListOffset {
+                item_ix: at + 1,
+                offset_in_item: px(0.),
+            });
+        }
+        self.set_face(Face::Talk, cx);
+    }
+
+    /// Run and what is open of it, as the task's runs stand now: in its worktree, where it has one.
+    fn draw_runs(
+        &mut self,
+        head: &ThreadSnapshot,
+        now: &str,
+        cx: &mut Context<TaskScreen>,
+    ) -> Option<RunsDrawn> {
+        let task = &head.task;
+        if task.worktree.is_none() || task.review.is_some() {
+            return None;
+        }
+        let runs = match &self.runs {
+            Some(runs) => runs,
+            None => {
+                let made = self.make_runs(head, cx);
+                self.runs.insert(made)
+            }
+        };
+        Some(runs.draw(Have {
+            project: head.project.name.clone(),
+            runnables: task.runnables.clone(),
+            launches: task.launches.clone(),
+            tasks: None,
+            now: now.to_owned(),
+        }))
+    }
+
+    fn make_runs(&self, head: &ThreadSnapshot, cx: &mut Context<TaskScreen>) -> RunsView {
+        let workspace = self.live.read(cx).workspace().clone();
+        let project_id = head.project.id.clone();
+        let (goes, at, saved) = (
+            self.goes.clone(),
+            self.workspace.clone(),
+            self.saved.clone(),
+        );
+        let (scope, asks) = (&self.scope, project_id.clone());
+        let drafts = Drafts::of(&saved, scope);
+        RunsView {
+            running: Running::new(
+                workspace.clone(),
+                &self.saved,
+                &project_id,
+                Some(&head.task.id),
+                Rc::new(TaskRuns(self.model.clone())),
+                scope,
+            ),
+            dialogs: RunDialogs {
+                model: RunsModel::new(workspace, &project_id, scope),
+                showing: State::new(None, scope),
+                // The coordinator's conversation, the ask in its composer unsent, after what was written there.
+                on_ask: Rc::new(move |_, cx| {
+                    let key = draft_key::coordinator(&asks);
+                    drafts.set_text(&key, with_ask);
+                    drafts.focus_draft(&key, None);
+                    let talk = At::Project {
+                        project_id: asks.clone(),
+                        search: ProjectSearch {
+                            room: Some("talk".into()),
+                            section: None,
+                            automation: None,
+                        },
+                    };
+                    goes.go(Place::on(at.clone(), talk), cx);
+                }),
+                after_edit: Some(RunDialog::List),
+            },
+            on_connect: None,
+        }
+    }
+
     fn settings(&self, section: &str, cx: &mut App) {
         let at = crate::navigation::At::Settings {
             section: section.to_owned(),
@@ -807,6 +1060,14 @@ impl TaskScreen {
         let (closing_head, drawn) = (head.clone(), rounds.clone());
         let reviewing = self.reviewing(head, now);
         let by = self.stuck_by();
+        if self
+            .computer
+            .as_ref()
+            .is_none_or(|here| here.task_id() != head.task.id)
+        {
+            self.computer = ComputerHere::new(&head.task.id, cx);
+        }
+        let screen = cx.entity().downgrade();
         let render = move |at: usize, window: &mut Window, cx: &mut App| -> Vec<Held> {
             if at == 0 {
                 let me = me.clone();
@@ -829,6 +1090,11 @@ impl TaskScreen {
                 now,
                 &on_call,
             ));
+            // What the turn at work uses on this computer, under it, where the person is reading.
+            let using = screen
+                .upgrade()
+                .and_then(|this| this.read(cx).computer.as_ref()?.drawn(&screen));
+            held.extend(using.map(|card| Held::part(card, window, cx)));
             held.push(Held::El(clear()));
             held
         };
@@ -879,6 +1145,65 @@ impl TaskScreen {
         el(&STYLES, "face")
             .element(ThreadShellProvider::new(shell, face))
             .into_any_element()
+    }
+
+    /// Its steps, as the runtime keeps them.
+    fn graph_face(
+        &self,
+        head: &Rc<ThreadSnapshot>,
+        items: &[ThreadItem],
+        now: Timestamp,
+        cx: &mut Context<TaskScreen>,
+    ) -> AnyElement {
+        let names = self.model.names();
+        let named = |agent: &str, model: Option<&str>| names.model(Some(agent), model, None);
+        let Some(graph) = task_graph_of(head, items, &named, &now.to_string()) else {
+            return el(&STYLES, "outputsFace").into_any_element();
+        };
+        let me = cx.entity().downgrade();
+        let (opens, shows, answers, acts) = (me.clone(), me.clone(), me.clone(), me);
+        let on_call: OnCall = Rc::new(move |act, _, cx| {
+            let _ = answers.update(cx, |this, cx| this.call(act, cx));
+        });
+        let (asking, refused, by) = (head.clone(), self.refused.clone(), self.stuck_by());
+        let dismisses = self.model.clone();
+        let face = graph_view::graph_face(graph_view::Face {
+            graph: Rc::new(graph),
+            open: self.graph_open.clone(),
+            on_open: Rc::new(move |id, _, cx| {
+                let _ = opens.update(cx, |this, cx| {
+                    this.graph_open = id;
+                    cx.notify();
+                });
+            }),
+            on_show: Rc::new(move |item, _, cx| {
+                let _ = shows.update(cx, |this, cx| {
+                    this.graph_open = None;
+                    match item {
+                        Some(item) => this.show_item(item, cx),
+                        None => this.set_face(Face::Talk, cx),
+                    }
+                });
+            }),
+            calls: Rc::new(move |facts, _, _| {
+                // As the conversation draws them, of this step alone.
+                let mut head = (*asking).clone();
+                head.attention = facts
+                    .calls
+                    .iter()
+                    .filter(|call| call.kind != AttentionRequestKind::Question)
+                    .cloned()
+                    .map(HeardAttentionRequest::AttentionRequest)
+                    .collect();
+                calls(&head, false, &refused, &by, now, &on_call)
+            }),
+            on: Rc::new(move |act, _, cx| {
+                let _ = acts.update(cx, |this, cx| this.act(act, cx));
+            }),
+            error: self.conversation().error(),
+            on_dismiss: Rc::new(move |_, _| dismisses.conversation().dismiss_error()),
+        });
+        el(&STYLES, "face").element(face).into_any_element()
     }
 
     /// A review running now, while its lead waits: by who reviews, and for how long.
@@ -1104,7 +1429,7 @@ impl TaskScreen {
                 .then(|| {
                     here(|this, cx| {
                         let task = this.model.head().map(|head| head.task.id.clone());
-                        this.team = task.and_then(|task| this.model.change_team(&task));
+                        this.team = task.and_then(|task| this.model.change_team(&task, false));
                         cx.notify();
                     })
                 })
@@ -1165,6 +1490,7 @@ impl TaskScreen {
         head: &Rc<ThreadSnapshot>,
         items: &[ThreadItem],
         now: Timestamp,
+        run: Option<AnyElement>,
         cx: &mut Context<TaskScreen>,
     ) -> TitleBar {
         let names = self.model.names();
@@ -1245,8 +1571,11 @@ impl TaskScreen {
                     this.set_face(face, cx);
                 }
             });
-        })
-        .action(self.menu(head, cx));
+        });
+        if let Some(run) = run {
+            header = header.action(run);
+        }
+        header = header.action(self.menu(head, cx));
         let waited_by = self.waited_by(head);
         let waits = self.waits(head);
         // Finished and the person's to settle: Done and Keep for later, inside where it stands; else who waits for it.
@@ -1551,6 +1880,7 @@ impl TaskScreen {
         // Never while something is typed, or with something else open.
         if self.abandoning.is_some()
             || self.team.is_some()
+            || self.model.turn_undo().asked().is_some()
             || self.attaching.is_some()
             || self.renaming
             || taken(window, cx)
@@ -1658,12 +1988,15 @@ impl Render for TaskScreen {
         self.open(&head);
         self.ticks.shown(self.shown, self.model.moves(&head));
         let items = self.model.items();
-        let bar = self.bar(&head, &items, now, cx);
+        let (run, ran) = match self.draw_runs(&head, &now.to_string(), cx) {
+            Some(drawn) => (Some(drawn.button), drawn.over),
+            None => (None, None),
+        };
+        let bar = self.bar(&head, &items, now, run, cx);
         let face = match self.shown_face(&head) {
             Face::Talk => self.conversation_face(&head, &items, now, window, cx),
             Face::Out => self.outputs_face(&head, &items, cx),
-            // Its steps (`GraphFace.tsx`) are drawn next.
-            Face::Graph => el(&STYLES, "outputsFace").into_any_element(),
+            Face::Graph => self.graph_face(&head, &items, now, cx),
         };
         let foot = self.foot(&head, cx);
         let mut over: Vec<AnyElement> = vec![foot.into_any_element()];
@@ -1672,8 +2005,14 @@ impl Render for TaskScreen {
                 .map(IntoElement::into_any_element),
         );
         over.extend(self.attach_dialog(cx).map(IntoElement::into_any_element));
+        if let Some(asked) = self.model.turn_undo().asked() {
+            over.push(undo_dialog(&self.model, asked).into_any_element());
+        }
+        over.extend(ran);
         // Saved, or closed: it goes.
-        self.team.take_if(|team| team.closed());
+        if let Some(team) = self.team.take_if(|team| team.closed()) {
+            self.saved_team(&team, &items);
+        }
         if let Some(team) = &self.team {
             let models = self.model.models();
             let dialog = team_dialog(
@@ -1687,6 +2026,30 @@ impl Render for TaskScreen {
         }
         window_of(face, over, Some(bar.into_any_element()), &self.focus, cx)
     }
+}
+
+/// Asks before the thread goes back to before a message, saying why where it couldn't.
+fn undo_dialog(model: &Rc<TaskModel>, asked: Asked) -> UndoTurnDialog {
+    let (undoes, closes) = (model.clone(), model.clone());
+    let mut dialog = UndoTurnDialog::new(
+        "undo-turn",
+        asked.prompt,
+        move |_, _| undoes.turn_undo().undo(&undoes.items()),
+        move |_, _| closes.turn_undo().close(),
+    )
+    .busy(asked.busy);
+    if let Some(refused) = asked.refused {
+        dialog = dialog
+            .error(refused.message)
+            .error_files(refused.files.into_iter().map(Into::into).collect());
+        if let Some(why) = refused.why {
+            dialog = dialog.error_kind(match why {
+                RefusedFor::Edited => ErrorKind::Edited,
+                RefusedFor::Staged => ErrorKind::Staged,
+            });
+        }
+    }
+    dialog
 }
 
 /// The task's window: its bar, the face under it, and what is open over both.

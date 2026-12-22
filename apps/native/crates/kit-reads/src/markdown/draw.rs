@@ -263,8 +263,13 @@ impl Drawing<'_> {
             .tab_index(0)
             .on_click(move |_, window, cx| open(&path, window, cx));
         let in_link = std::mem::replace(&mut self.in_link, true);
+        // A `<button>` is a box in its line in Chromium, whatever `display: inline` says of it.
         let button = self.inline(
-            el(&STYLES, "fileLink").tag("button").on(host).observed(),
+            el(&STYLES, "fileLink")
+                .tag("button")
+                .style("display", "inline-block")
+                .on(host)
+                .observed(),
             children,
         );
         self.in_link = in_link;

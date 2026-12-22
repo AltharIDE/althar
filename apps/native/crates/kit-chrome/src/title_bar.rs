@@ -171,9 +171,9 @@ impl RenderOnce for TitleBar {
             }
             bar = bar.child(
                 lights
-                    .child(el(&STYLES, "i").tag("i"))
-                    .child(el(&STYLES, "i").tag("i"))
-                    .child(el(&STYLES, "i").tag("i")),
+                    .child(El::new().tag("i"))
+                    .child(El::new().tag("i"))
+                    .child(El::new().tag("i")),
             );
         } else if let Some(start) = buttons(Side::Start) {
             bar = bar.element(start);

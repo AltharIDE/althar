@@ -7,8 +7,8 @@
 //!
 //! Not as Electron's yet, said rather than approximated:
 //! - Reload and the developer tools, kept for a build from source, have no page to act on in a native window.
-//! - Computers opens the workspaces' popover in Electron (`althar:workspaces-open`): here it brings the window forward and
-//!   goes no further.
+//! - Computers opens the workspaces' popover in Electron (`althar:workspaces-open`), and Report a Problem… the report
+//!   dialog; neither is drawn by the native window yet, so each brings the window forward and goes no further.
 
 use althar_shell::windows::menu::{Does, Item, MenuFor, app_menu, keystroke, shortcuts};
 use gpui_kit::component::input;
@@ -44,7 +44,7 @@ actions!(
 pub trait MenuDoes: 'static {
     fn quit(&self, cx: &mut App);
     fn check_for_updates(&self, cx: &mut App);
-    /// Opens Report a problem over Althar's window.
+    /// Report a problem, in Althar's window, brought forward.
     fn report(&self, cx: &mut App);
     /// Opens the workspaces' menu on Althar's window.
     fn workspaces(&self, cx: &mut App);

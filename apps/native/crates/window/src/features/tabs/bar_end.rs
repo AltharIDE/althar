@@ -75,6 +75,7 @@ impl BarEnd {
             }),
             quick: QuickSettings {
                 open: State::new(false, &scope),
+                left: Rc::default(),
                 preferences: PreferencesModel::new(preferences, &scope),
                 choices: Rc::new(Choices::new(workspace.clone(), &scope)),
                 places: Rc::new(PlacesModel::new(workspace.clone(), &scope)),
@@ -139,6 +140,7 @@ impl BarEnd {
 
     /// The quick settings, opened, or closed where they are open.
     pub fn toggle_quick(&self) {
+        self.quick.left.set(false);
         self.quick.open.update(|open| *open = !*open);
     }
 

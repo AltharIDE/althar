@@ -1,41 +1,46 @@
-//! The Feature flags menu's dialog (`FeatureFlagsMenu.tsx`).
+//! The menu's dialog: a switch a flag.
 
 use std::rc::Rc;
 
 use althar_kit::css::El;
 use althar_kit::primitives::{Dialog, FormRow, Problem, Switch};
 use althar_words::words;
-use gpui_kit::prelude::FluentBuilder as _;
-use gpui_kit::{IntoElement, ParentElement as _};
+use gpui_kit::ParentElement as _;
 
 use super::FlagsModel;
+use crate::host::Feature;
 
-pub fn flags_dialog(model: &Rc<FlagsModel>) -> Option<Dialog> {
-    if !model.open() {
+/// The dialog, while it is open.
+pub fn flags(model: &Rc<FlagsModel>) -> Option<Dialog> {
+    if !model.is_open() {
         return None;
     }
-    let text = &words().app.settings.feature_flags;
-    let accounts = text.flags.accounts;
-    let (closes, sets) = (model.clone(), model.clone());
+    let t = &words().app.settings.feature_flags;
+    let closes = model.clone();
+    let rows = Feature::ALL.into_iter().map(|feature| {
+        let (label, note) = match feature {
+            Feature::Accounts => (t.flags.accounts.label, t.flags.accounts.note),
+        };
+        let sets = model.clone();
+        FormRow::new(
+            ("feature", feature as usize),
+            label,
+            Switch::new(("feature-switch", feature as usize), model.on(feature))
+                .label(label)
+                .on_change(move |on, _, _| sets.set(feature, on)),
+        )
+        .note(note)
+    });
+    let mut body = El::new();
+    for row in rows {
+        body = body.element(row);
+    }
+    if model.failed() {
+        body = body.element(Problem::new("features-failed", t.failed));
+    }
     Some(
-        Dialog::new("feature-flags", text.title, move |_, _| closes.close())
-            .description(text.description)
-            .child(
-                El::new()
-                    .element(
-                        FormRow::new(
-                            "accounts",
-                            accounts.label,
-                            Switch::new("accounts-switch", model.accounts())
-                                .label(accounts.label)
-                                .on_change(move |on, _, _| sets.set_accounts(on)),
-                        )
-                        .note(accounts.note)
-                        .into_any_element(),
-                    )
-                    .when(model.failed(), |rows| {
-                        rows.element(Problem::new("flags-failed", text.failed).into_any_element())
-                    }),
-            ),
+        Dialog::new("features", t.title, move |_, _| closes.close())
+            .description(t.description)
+            .child(body),
     )
 }

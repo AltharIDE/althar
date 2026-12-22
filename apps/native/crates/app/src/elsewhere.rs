@@ -33,6 +33,7 @@ use althar_client::elsewhere::ports::{Keys, Transports};
 use althar_client::elsewhere::store::SavedWorkspaces;
 use althar_client::{HERE, Standing, Workspaces};
 use althar_contract::HeardAttention;
+use althar_shell::preferences::flags::HeldFlags;
 use althar_shell::services::Services;
 use althar_shell::workspaces::transports::ShellTransports;
 use althar_store::sync::{Options, Pages, Runtime};
@@ -136,8 +137,8 @@ impl Elsewhere {
         workspaces: Rc<Workspaces>,
         runtime: Runtime,
         services: Arc<Services>,
+        flags: Arc<HeldFlags>,
     ) -> (Rc<Elsewhere>, async_channel::Receiver<Opening>) {
-        let flags = services.features().clone();
         let attention = WorkspaceAttention::new(
             Rc::new(OwnConnection(workspaces.clone())),
             Rc::new(Told(services)),
@@ -223,7 +224,7 @@ impl Elsewhere {
             transports,
             keys,
             // Through Althar's relay too only while the person's account is on (the Accounts flag), as Electron's main.
-            relayed: { Rc::new(move || flags.now().accounts) },
+            relayed: Rc::new(move || flags.now().accounts),
             runtime,
             store: Rc::new(|| Options {
                 kept: None,

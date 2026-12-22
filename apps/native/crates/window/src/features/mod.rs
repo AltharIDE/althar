@@ -20,7 +20,6 @@ pub mod news;
 pub mod phones;
 pub mod project;
 pub mod project_settings;
-#[cfg(feature = "views")]
 pub mod quit;
 pub mod report;
 pub mod repositories;
