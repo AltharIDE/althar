@@ -36,6 +36,8 @@ pub struct Picture {
     pixels: Option<(i32, i32)>,
     /// Its own size in CSS px, where that is what lays it out ([`Picture::contained`]).
     natural: Option<(f32, f32)>,
+    /// How round its corners are drawn.
+    corners: Corners<Pixels>,
 }
 
 /// A document's own size: its root's `width` and `height`, or its `viewBox`'s.
@@ -67,6 +69,7 @@ impl Picture {
             kept: true,
             pixels: None,
             natural: None,
+            corners: Corners::default(),
         }
     }
 
@@ -78,6 +81,7 @@ impl Picture {
             kept: false,
             pixels: None,
             natural: None,
+            corners: Corners::default(),
         }
     }
 
@@ -85,6 +89,12 @@ impl Picture {
     /// takes, its shape kept.
     pub fn contained(mut self) -> Picture {
         self.natural = natural(&self.svg);
+        self
+    }
+
+    /// Its corners rounded, as those of a rounded box that clips it are.
+    pub fn corners(mut self, corners: Corners<Pixels>) -> Picture {
+        self.corners = corners;
         self
     }
 
@@ -96,6 +106,7 @@ impl Picture {
             kept: true,
             pixels: Some((width, height)),
             natural: None,
+            corners: Corners::default(),
         }
     }
 }
@@ -240,7 +251,7 @@ impl Element for Picture {
             let Some(picture) = draw(cx) else { return };
             picture
         };
-        let _ = window.paint_image(bounds, bounds, Corners::default(), picture, 0, false);
+        let _ = window.paint_image(bounds, bounds, self.corners, picture, 0, false);
     }
 }
 
