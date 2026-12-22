@@ -732,7 +732,15 @@ impl TaskScreen {
         preferences: &Rc<PreferenceStore>,
         cx: &mut Context<TaskScreen>,
     ) -> TaskScreen {
-        let mut screen = TaskScreen::new(thread_id, live, goes, saved, preferences, cx);
+        let mut screen = TaskScreen::new(
+            thread_id,
+            live,
+            goes,
+            saved,
+            preferences,
+            crate::views::host(cx),
+            cx,
+        );
         screen.within = true;
         (screen.composer).update(cx, |composer, _| composer.within = true);
         screen

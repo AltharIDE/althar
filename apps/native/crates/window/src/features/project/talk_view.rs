@@ -54,7 +54,8 @@ use crate::features::team::ChangesTeam;
 use crate::models::Earlier;
 use crate::navigation::{At, Place, place::ProjectSearch};
 use crate::shared::cards::run_of::RunOpen;
-use crate::shared::code::view::{CodeBeside, PickedEditor};
+use crate::shared::code::open_in::EditorKept;
+use crate::shared::code::view::CodeBeside;
 use crate::shared::composer::attachments::{Receiver, takes_images};
 use crate::shared::composer::composer_commands::{
     ComposerCommand, aside_command_of, commands_of, compact_command_of, interrupt_command_of,
@@ -75,6 +76,7 @@ use crate::shared::thread::view::{
     Answering, Draws, PartReads, ThreadAct, althar_mark, earlier_turns, ending_of,
 };
 use crate::shared::ticks::Ticks;
+use crate::shared::window::preferences::{PreferenceStore, PreferencesModel};
 use crate::shared::words::{MINUTE, SECOND, ago};
 use crate::state::Saved;
 use crate::styles;
@@ -143,6 +145,7 @@ pub struct TalkScreen {
     /// The drafts whose plan the person asked for.
     asked: Rc<RefCell<PlansAsked>>,
     saved: Saved,
+    preferences: Rc<PreferenceStore>,
     earlier: Earlier,
     at_top: bool,
     ticks: Ticks,
@@ -158,12 +161,14 @@ struct Boarded {
 }
 
 impl TalkScreen {
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         thread_id: &str,
         conversation: crate::shared::conversation::Conversation<CoordinatorSnapshot>,
         live: Entity<Live>,
         goes: Goes,
         saved: Saved,
+        preferences: &Rc<PreferenceStore>,
         board: Entity<BoardScreen>,
         cx: &mut Context<TalkScreen>,
     ) -> TalkScreen {
@@ -246,12 +251,13 @@ impl TalkScreen {
         let mut screen = TalkScreen {
             beside: None,
             project_id: project_id.to_owned(),
+            preferences: preferences.clone(),
             holds: Holds::new(workspace.clone()),
             parts: PartReads::new(workspace.clone(), &scope),
             code: CodeBeside::new(
                 workspace,
                 thread_id,
-                Rc::new(PickedEditor::default()),
+                Rc::new(EditorKept(PreferencesModel::new(preferences, &scope))),
                 &scope,
             ),
             live,
@@ -481,8 +487,10 @@ impl TalkScreen {
         }
         let (live, goes, saved) = (self.live.clone(), self.goes.clone(), self.saved.clone());
         let (shown, asides) = (self.shown, self.asides.clone());
+        let preferences = self.preferences.clone();
         let aside = cx.new(|cx| {
-            let mut aside = TaskScreen::aside(thread_id.to_owned(), live, goes, saved, cx);
+            let mut aside =
+                TaskScreen::aside(thread_id.to_owned(), live, goes, saved, &preferences, cx);
             aside.set_parts(
                 AsideParts {
                     moves: Rc::new({

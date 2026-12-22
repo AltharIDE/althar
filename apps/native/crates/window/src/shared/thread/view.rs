@@ -1933,6 +1933,15 @@ pub fn ending_of(block: &Block) -> Ending {
     }
 }
 
+/// Althar's mark, as what the coordinator says is signed with.
+pub fn althar_mark(id: &'static str) -> AnyElement {
+    let props = HalftoneMarkProps {
+        size: 15.,
+        rise: false,
+    };
+    HalftoneMark::from_props(id, props).into_any_element()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2003,13 +2012,4 @@ mod tests {
         assert_eq!(server_name("mcp_github"), "Github");
         assert_eq!(server_name("Sentry"), "Sentry");
     }
-}
-
-/// Althar's mark, as what the coordinator says is signed with.
-pub fn althar_mark(id: &'static str) -> AnyElement {
-    let props = HalftoneMarkProps {
-        size: 15.,
-        rise: false,
-    };
-    HalftoneMark::from_props(id, props).into_any_element()
 }

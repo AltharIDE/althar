@@ -41,6 +41,7 @@ use crate::navigation::{Place, place::ProjectSearch};
 use crate::shared::code::bench::{BenchWidth, TALK_BENCH};
 use crate::shared::composer::open_coordinator::{Coordinators, Showing};
 use crate::shared::ticks::Ticks;
+use crate::shared::window::preferences::PreferenceStore;
 use crate::state::Saved;
 use crate::views::live::{Live, scope};
 use crate::views::{Goes, taken};
@@ -58,6 +59,8 @@ pub struct Rooms {
     pub automations: Entity<AutomationsScreen>,
     /// The window's tabs, which keep the view each project was last on.
     pub tabs: Tabs,
+    /// What the person set for this computer.
+    pub preferences: Rc<PreferenceStore>,
 }
 
 pub struct ProjectScreen {
@@ -94,6 +97,7 @@ pub struct ProjectScreen {
     room: Room,
     home: HomeRoom,
     tabs: Tabs,
+    preferences: Rc<PreferenceStore>,
     /// The visit whose address it took what it asks of, of the times its place was shown.
     visit: u32,
     swapped: bool,
@@ -220,6 +224,7 @@ impl ProjectScreen {
             room,
             home: home_of(room).unwrap_or(HomeRoom::Both),
             tabs: rooms.tabs,
+            preferences: rooms.preferences,
             visit: 0,
             swapped: saved.get(SWAPPED).as_deref() == Some("true"),
             width: BenchWidth::new(saved.clone(), TALK_BENCH, 1280., &scope),
@@ -250,8 +255,19 @@ impl ProjectScreen {
             let (live, goes, saved) = (self.live.clone(), self.goes.clone(), self.saved.clone());
             let conversation = self.model.conversation().clone();
             let board = self.board.clone();
-            let talk = cx
-                .new(|cx| TalkScreen::new(&thread_id, conversation, live, goes, saved, board, cx));
+            let preferences = self.preferences.clone();
+            let talk = cx.new(|cx| {
+                TalkScreen::new(
+                    &thread_id,
+                    conversation,
+                    live,
+                    goes,
+                    saved,
+                    &preferences,
+                    board,
+                    cx,
+                )
+            });
             // Said from under the board, the conversation comes back for the answer.
             let saying = cx.subscribe(&talk, |this, _, _: &Said, cx| {
                 let panes = shown_of(this.room);
