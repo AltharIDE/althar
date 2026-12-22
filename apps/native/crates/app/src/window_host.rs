@@ -31,8 +31,8 @@ use althar_shell::system::open::open_external;
 use althar_shell::system::sounds::{SOUNDS, alert_sounds, play_sound};
 use althar_window::host::{
     AddedFrom, AppIconChoice, ClonePlace, EdgePlace, EdgeRoom, Feature, FoundRepositories,
-    FoundRepository, Host, ImageRefused, NotificationsShown, OpenedReport, PickFor, ReportChoices,
-    SentReport, StoragePlace, TaskFoldersHost, UpdateGlance,
+    FoundRepository, Host, ImageRefused, NotificationsShown, OpenedReport, PickFor, PictureKept,
+    ReportChoices, SentReport, StoragePlace, TaskFoldersHost, UpdateGlance,
 };
 use althar_window::shared::account::cloud_account::{
     CLOUD_PICTURE_BYTES, Picture as Portrait, choose_picture_words,
@@ -274,7 +274,6 @@ impl AppHost {
 }
 
 /// How long what a report was asked from takes to close (the quick settings' panel), so its picture is without it.
-#[cfg(target_os = "macos")]
 const SETTLES: std::time::Duration = std::time::Duration::from_millis(300);
 
 /// The window's pixels as they go with a report: a PNG, no wider than one is sent.
@@ -513,6 +512,11 @@ impl Host for AppHost {
         self.behind(move || services.allow_folder(&still_found(&found?)?, GRANT_WAIT))
     }
 
+    fn save_picture(&self, address: &str, name: &str) -> BoxedLocal<PictureKept> {
+        crate::save_picture::save(address.to_owned(), name.to_owned(), self.cx.clone())
+            .boxed_local()
+    }
+
     fn open_page(&self, url: &str) {
         // The window opens web pages alone, in the person's browser.
         if !url.starts_with("https://") && !url.starts_with("http://") {
@@ -730,15 +734,16 @@ impl Host for AppHost {
         })
     }
 
-    /// With no picture of the window: GPUI takes one only in a test build.
     fn open_report(&self, context: Value) -> BoxedLocal<Option<OpenedReport>> {
         let (services, mut cx) = (self.services.clone(), self.cx.clone());
         async move {
-            // Where this system's renderer reads its frame back, which is a Mac's alone so far; without it there is no
-            // picture, and the dialog offers none.
-            #[cfg(target_os = "macos")]
+            // What was pressed to ask for it has gone by then: the picture is of what the person was looking at.
             cx.background_executor().timer(SETTLES).await;
-            let shot = shot_of_window(&mut cx);
+            let window = cx.update(|cx| cx.active_window().or(cx.windows().first().copied()));
+            let shot = match window {
+                Some(window) => crate::picture::of(window, &mut cx).await,
+                None => None,
+            };
             let opening = cx.background_executor().spawn(async move {
                 let picture = shot.and_then(picture_of);
                 let screenshot = picture.as_ref().map(|picture| {

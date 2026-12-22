@@ -35,14 +35,15 @@ mod hotkey;
 mod instance;
 mod island;
 mod keys;
-mod link_drafts;
 mod menus;
 mod page_comments;
 mod page_runs;
 mod pages;
+mod picture;
 mod pictures;
 mod places;
 mod quitting;
+mod save_picture;
 mod setups;
 mod signals;
 mod task_folders;
@@ -63,7 +64,9 @@ use std::time::Instant;
 
 use althar_client::elsewhere::store::SavedWorkspaces;
 use althar_client::{HERE, Workspaces};
-use althar_shell::links::{DraftLink, HeldLinks, LinkApp, LinkDoes, link_among};
+use althar_shell::links::{
+    DRAFT_LINK_TEXT, DraftLink, HeldLinks, LinkApp, LinkDoes, Refusal, link_among,
+};
 use althar_shell::places::pictures::Store;
 use althar_shell::places::task_folders::Starts;
 use althar_shell::preferences::Appearance;
@@ -74,6 +77,7 @@ use althar_shell::quit::{QuitAnswer, QuitTesting, Quitting};
 use althar_shell::runtime::{Runtime, RuntimeOptions, ToRuntime};
 use althar_shell::services::{Services, ServicesOptions, packaged};
 use althar_window::features::report::words::About;
+use althar_window::features::tabs::link_drafts::{Drafted, Unread};
 use althar_window::features::workspaces::connect::Connect;
 use althar_window::features::workspaces::connect_view::ConnectWorkspace;
 use althar_window::features::workspaces::experimental::Experimental;
@@ -952,7 +956,7 @@ impl Shell {
     }
 
     /// What a link does, the window open: it comes forward, and a draft link's project is found and its task drafted
-    /// in its composer (Electron's `althar:draft-link`, link_drafts.rs). Any other link, or none, brings the window
+    /// in its composer (Electron's `althar:draft-link`; the window's `features/tabs/link_drafts.rs`). Any other link, or none, brings the window
     /// forward as it was.
     fn link_does(self: &Rc<Shell>, does: LinkDoes, cx: &mut App) {
         // A draft is this computer's, as is why it can't be followed: its window comes forward, whatever workspace shows.
@@ -963,47 +967,24 @@ impl Shell {
         let LinkDoes::Open(link) = does else {
             return;
         };
-        let (project, text) = match link {
-            DraftLink::Draft { project, text } => (project, text),
-            DraftLink::Refused { why } => {
-                self.services.log().info(
-                    "A link to Althar couldn't be followed",
-                    &[("why", format!("{why:?}").into())],
-                );
-                return;
-            }
-        };
-        let Some(workspace) = self.workspaces.workspace(HERE) else {
-            return;
-        };
-        let finding = workspace
-            .calls()
-            .call::<althar_contract::calls::FindProjects>(althar_contract::FindProjectsPayload {
-                named: project,
-                extra: Default::default(),
-            });
-        let shell = self.clone();
-        cx.spawn(async move |cx: &mut AsyncApp| {
-            let found = finding.await;
-            cx.update(|cx| shell.link_found(found.ok(), &text, cx));
-        })
-        .detach();
-    }
-
-    /// What the workspace found for a draft link: one project, and its task is drafted in its composer and the project
-    /// opens (link_drafts.rs).
-    fn link_found(self: &Rc<Shell>, found: Option<Vec<String>>, text: &str, cx: &mut App) {
-        let followed = found.map(link_drafts::followed);
-        let Some(link_drafts::Followed::Drafted(project_id)) = followed else {
-            self.services.log().info(
-                "A link's project isn't one here, or is several",
-                &[("found", format!("{followed:?}").into())],
-            );
-            return;
-        };
-        link_drafts::draft_in(&self.drafts(), &project_id, text);
         self.on_here(
-            move |view, cx| view.update(cx, |view, cx| view.go(Place::project(project_id), cx)),
+            move |view, cx| {
+                view.update(cx, |view, cx| match link {
+                    DraftLink::Draft { project, text } => {
+                        view.follow_link(Drafted { project, text }, cx);
+                    }
+                    DraftLink::Refused { why } => {
+                        let why = match why {
+                            Refusal::NoProject => Unread::NoProject,
+                            Refusal::TooLong => Unread::TooLong {
+                                most: DRAFT_LINK_TEXT,
+                            },
+                            Refusal::Command => Unread::Command,
+                        };
+                        view.link_unread(why, cx);
+                    }
+                });
+            },
             cx,
         );
     }

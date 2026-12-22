@@ -6,7 +6,7 @@
 //! the peek opens its work: a task's thread, a project's conversation for its coordinator, its front for its default
 //! branch running.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use althar_client::Workspace;
@@ -70,6 +70,9 @@ pub struct Swap {
     pub used: String,
     pub total: String,
 }
+
+/// How far a share moves before the closed meter is drawn again: a quarter of one of its steps.
+const NOTICED: f64 = 0.05;
 
 /// The runtime's reading, as the meter draws it.
 // kit: load_meter::LoadGlance once the kit is a dependency without GPUI.
@@ -190,6 +193,37 @@ pub fn opened_by(load: &Load, id: &str) -> Option<Place> {
     })
 }
 
+/// What the meter shows with its peek closed: its shares of the processor and of memory, and whether memory is short.
+#[derive(Clone, Copy, PartialEq)]
+struct Shut {
+    shares: [Option<f64>; 4],
+    pressure: Option<MemoryPressure>,
+}
+
+impl Shut {
+    fn of(load: &Load) -> Shut {
+        let glance = glance_of(load);
+        Shut {
+            shares: [
+                Some(glance.cpu),
+                glance.work,
+                Some(glance.memory),
+                glance.work_memory,
+            ],
+            pressure: glance.pressure,
+        }
+    }
+
+    /// Far enough from what is drawn to draw again: the window isn't for a reading that moves none of its few steps.
+    fn moved_from(&self, drawn: &Shut) -> bool {
+        self.pressure != drawn.pressure
+            || (self.shares.iter().zip(&drawn.shares)).any(|(now, was)| match (now, was) {
+                (Some(now), Some(was)) => (now - was).abs() >= NOTICED,
+                (now, was) => now.is_some() != was.is_some(),
+            })
+    }
+}
+
 struct Reading {
     load: Watch<Load>,
     workers: Watch<WorkspaceWorkers>,
@@ -231,8 +265,26 @@ impl LoadModel {
                 move || scope.changed()
             };
             let (load, workers) = (keys::load(), keys::workers());
+            let moved = {
+                let (scope, open) = (self.scope.clone(), self.open.clone());
+                let (held, key) = (Rc::downgrade(&self.workspace), load.key.clone());
+                let drawn = Cell::new(None::<Shut>);
+                move || {
+                    let held = held.upgrade();
+                    let load = held.and_then(|workspace| workspace.reads().get::<Load>(&key));
+                    let now = load.as_deref().map(Shut::of);
+                    let moved = match (&now, drawn.get()) {
+                        (Some(now), Some(drawn)) => now.moved_from(&drawn),
+                        (now, drawn) => now.is_some() || drawn.is_some(),
+                    };
+                    if moved || *open.get() {
+                        drawn.set(now);
+                        scope.changed();
+                    }
+                }
+            };
             let watching = (
-                reads.watch(&load, true, told()),
+                reads.watch(&load, true, moved),
                 reads.watch(&workers, true, told()),
                 // The agents a worker couldn't start, named as this workspace names them.
                 reads.watch(&keys::status(), true, told()),

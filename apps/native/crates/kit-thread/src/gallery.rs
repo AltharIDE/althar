@@ -14,6 +14,7 @@ use althar_kit::{
 };
 use althar_kit_reads::{
     lightbox::{Fit, ImageView},
+    save_picture::SavePicture,
     shell::{ImageRef, ImageStatus, thread_shell},
 };
 use althar_words::{types::GalleryText, words};
@@ -238,6 +239,11 @@ impl IntoEl for Gallery {
                         }
                         _ => figure.child(el(&STYLES, "image").tag("span").child(picture)),
                     };
+                    let save =
+                        SavePicture::new(child(format!("save-{}", shot.id)), shot.image.clone());
+                    if let Some(save) = save.into_el(window, cx) {
+                        figure = figure.child(save);
+                    }
                     let mut said = el(&STYLES, "caption").tag("figcaption").text(caption);
                     if let Some(note) = &shot.note {
                         said = said.child(el(&STYLES, "note").tag("span").text(note.clone()));

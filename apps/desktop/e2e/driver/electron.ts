@@ -1,3 +1,6 @@
+import { readFileSync } from 'node:fs'
+import { basename, extname } from 'node:path'
+
 import { type ElectronApplication, expect, type Locator, type Page } from '@playwright/test'
 
 import { type ChildProcess, spawn } from 'node:child_process'
@@ -60,6 +63,7 @@ const checks = (on: Checks): Expectations => ({
   toBeAttached: (options) => on.toBeAttached(options),
   toBeDisabled: (options) => on.toBeDisabled(options),
   toBeEnabled: (options) => on.toBeEnabled(options),
+  toBeEditable: (options) => on.toBeEditable(options),
   toBeFocused: (options) => on.toBeFocused(options),
   toBeInViewport: (options) => on.toBeInViewport(options),
   toHaveAccessibleDescription: (description, options) => on.toHaveAccessibleDescription(description, options),
@@ -86,10 +90,28 @@ const locatorOf = (other: Loc): Locator => {
   return theirs
 }
 
+/** Files held over a part, then dropped there, as Chromium hears them from the desktop. */
+const dropFiles = async (target: Locator, paths: ReadonlyArray<string>) => {
+  const files = paths.map((path) => ({
+    name: basename(path),
+    type: extname(path) === '.png' ? 'image/png' : '',
+    base64: readFileSync(path).toString('base64'),
+  }))
+  const dataTransfer = await target.page().evaluateHandle((given) => {
+    const transfer = new DataTransfer()
+    for (const { name, type, base64 } of given)
+      transfer.items.add(new File([Uint8Array.from(atob(base64), (char) => char.charCodeAt(0))], name, { type }))
+    return transfer
+  }, files)
+  await target.dispatchEvent('dragenter', { dataTransfer })
+  await target.dispatchEvent('drop', { dataTransfer })
+}
+
 const loc = (locator: Locator): Loc => {
   const made: Loc = {
     ...scope(locator),
     first: () => loc(locator.first()),
+    inked: () => loc(locator.locator('span[style*="--syn-"]')),
     last: () => loc(locator.last()),
     nth: (index) => loc(locator.nth(index)),
     filter: ({ has, ...options }) => loc(locator.filter({ ...options, ...(has ? { has: locatorOf(has) } : {}) })),
@@ -100,6 +122,7 @@ const loc = (locator: Locator): Loc => {
     fill: (text) => locator.fill(text),
     press: (chord) => locator.press(chord),
     pressSequentially: (text) => locator.pressSequentially(text),
+    dropFiles: (paths) => dropFiles(locator, paths),
     waitFor: (options) => locator.waitFor(options),
     scrollIntoViewIfNeeded: () => locator.scrollIntoViewIfNeeded(),
     boundingBox: () => locator.boundingBox(),
@@ -300,7 +323,8 @@ const trayOf = (electronApp: ElectronApplication): Tray => {
 
 /** Electron's app on `home`, launched as the specs launch it (support.ts, `launch`). */
 export const launchElectron = async (home: string, env: Record<string, string>, options: LaunchOptions): Promise<App> => {
-  const { electronApp, child, page } = await launch(home, env, options)
+  const { link, ...rest } = options
+  const { electronApp, child, page } = await launch(home, env, { ...rest, ...(link === undefined ? {} : { switches: [link] }) })
   const running = () => child.exitCode === null && child.signalCode === null
   // Heard from the start, so it is said however soon the app goes.
   const exited = new Promise<void>((done) => (running() ? child.once('exit', () => done()) : done()))
@@ -341,16 +365,19 @@ export const launchElectron = async (home: string, env: Record<string, string>, 
     },
     showing: async () => (await shownWindows(electronApp)).map(String).toSorted(),
     chooseFolder: (path) => chooseFolder(electronApp, path),
-    chooseSave: (path) =>
-      electronApp.evaluate(({ dialog }, path) => {
-        const fs = process.getBuiltinModule('node:fs')
-        const at = process.getBuiltinModule('node:path')
-        dialog.showSaveDialog = (async (...asked: ReadonlyArray<unknown>) => {
-          const options = asked.at(-1) as Electron.SaveDialogOptions
-          const folder = fs.statSync(path, { throwIfNoEntry: false })?.isDirectory() === true
-          return { canceled: false, filePath: folder ? at.join(path, at.basename(options.defaultPath ?? 'download')) : path }
-        }) as typeof dialog.showSaveDialog
-      }, path),
+    saveInto: (into) =>
+      electronApp.evaluate(({ dialog }, folder) => {
+        const offered: Array<string> = []
+        ;(globalThis as { offered?: Array<string> }).offered = offered
+        dialog.showSaveDialog = (async (_window: unknown, options: Electron.SaveDialogOptions) => {
+          offered.push(options.defaultPath ?? '')
+          const name = (options.defaultPath ?? 'download').split(/[\\/]/).at(-1) ?? 'download'
+          return { canceled: false, filePath: `${folder}/${name}` }
+        }) as never
+      }, into),
+    savesOffered: () => electronApp.evaluate(() => (globalThis as { offered?: Array<string> }).offered ?? []),
+    // As a second launch of Althar on it, whose arguments Windows and Linux hand to the one running.
+    openLink: (link) => electronApp.evaluate(({ app }, argv) => void app.emit('second-instance', {}, argv, ''), ['althar', link]),
     catchOutside: () =>
       electronApp.evaluate(({ shell }) => {
         const outside: Array<string> = ((globalThis.driven ??= {}).outside = [])

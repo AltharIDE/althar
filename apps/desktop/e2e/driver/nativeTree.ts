@@ -36,6 +36,8 @@ export interface Element {
   readonly selected?: boolean
   readonly expanded?: boolean
   readonly disabled?: boolean
+  /** A field that can be read and not written in. */
+  readonly readOnly?: boolean
   readonly focused?: boolean
   /** A heading's level, where it says one. */
   readonly level?: number
@@ -78,6 +80,7 @@ export type Step =
   | { readonly by: 'label'; readonly text: string | RegExp; readonly options: TextOptions }
   | { readonly by: 'placeholder'; readonly text: string | RegExp; readonly options: TextOptions }
   | { readonly by: 'marked'; readonly name: string; readonly value: string | undefined }
+  | { readonly by: 'inked' }
   | { readonly by: 'first' }
   | { readonly by: 'last' }
   | { readonly by: 'nth'; readonly index: number }
@@ -116,6 +119,9 @@ const holds = (box: Box, point: { readonly x: number; readonly y: number }) =>
 /** A line as what is painted where: whole, or run by run where a picker or a chip is set among its words. */
 const runsOf = (line: Line): ReadonlyArray<Line> =>
   line.runs === undefined || line.runs.length === 0 ? [line] : line.runs.map((run) => ({ ...run, at: line.at, visible: line.visible }))
+
+/** What a line says on the page: whole, where it is drawn cut. */
+const saidIn = (line: Line) => line.whole ?? line.text
 
 /** Whether a line is painted inside a part: over it, not under it, as a page's is under a dialog. */
 const paintedIn = (element: Element, line: Line) =>
@@ -160,19 +166,14 @@ export const inReadingOrder = (lines: ReadonlyArray<Line>): ReadonlyArray<Line> 
 
 /** What a part or a line says: its text, lines joined by a space. */
 export const textOf = (tree: Tree, found: Found): string =>
-  'line' in found
-    ? found.line.text
-    : inReadingOrder(linesIn(tree, found.element))
-        .map((line) => line.text)
-        .join(' ')
+  'line' in found ? saidIn(found.line) : inReadingOrder(linesIn(tree, found.element)).map(saidIn).join(' ')
 
 /**
  * What a part holds, as Playwright reads the web's text content: what is drawn in it, and a menu item's description where the
  * menu says it at its foot, which the web keeps in the item, unseen (`Menu`'s `descriptions="foot"`).
  */
 export const contentOf = (tree: Tree, found: Found): string => {
-  const lines = 'line' in found ? [found.line] : inReadingOrder(linesIn(tree, found.element))
-  const drawn = lines.map((line) => line.whole ?? line.text).join(' ')
+  const drawn = textOf(tree, found)
   if (!('element' in found) || !/menu.?item/i.test(found.element.role ?? '')) return drawn
   const { description } = found.element
   return description === null || normal(drawn).includes(normal(description)) ? drawn : `${drawn} ${description}`
@@ -296,7 +297,8 @@ const joined = (lines: ReadonlyArray<Line>): Line => {
   const boxes = lines.map((line) => line.bounds)
   const [x, y] = [Math.min(...boxes.map((box) => box.x)), Math.min(...boxes.map((box) => box.y))]
   return {
-    text: lines.map((line) => line.text.trim()).join(' '),
+    // A word broken after its own hyphen goes on, on the next line; any other line ends at a space.
+    text: lines.reduce((said, line) => (said === '' || /\S-$/.test(said) ? said + line.text.trim() : `${said} ${line.text.trim()}`), ''),
     at: lines[0]?.at,
     bounds: {
       x,
@@ -305,6 +307,7 @@ const joined = (lines: ReadonlyArray<Line>): Line => {
       height: Math.max(...boxes.map((box) => box.y + box.height)) - y,
     },
     visible: lines.some((line) => line.visible),
+    ...(lines[0]?.at === undefined ? {} : { at: lines[0].at }),
   }
 }
 
@@ -316,8 +319,7 @@ const candidatesOf = (
   if (step.by === 'role') return byRole(tree, step.role, step.options).map((element) => ({ element }))
   if (step.by === 'text') {
     // A line drawn cut short is found by all it says, as the page's text is whole however it is drawn.
-    const says = (line: Line) =>
-      [line.text, line.whole ?? line.text, saidOf(tree, line)].some((said) => matches(said, step.text, step.options.exact))
+    const says = (line: Line) => [line.text, saidIn(line), saidOf(tree, line)].some((said) => matches(said, step.text, step.options.exact))
     // A sentence set over several lines is found whole, where no line of it is what is looked for.
     return paragraphsOf(tree.texts)
       .flatMap((lines) => {
@@ -350,7 +352,8 @@ export const resolve = (tree: Tree, steps: ReadonlyArray<Step>, from?: Found): A
       found = ordered(candidates.filter((candidate) => scopes.some((scope) => inside(scope, candidate))))
     } else {
       const some = found.filter((one): one is Found => one !== undefined)
-      if (step.by === 'first') found = some.slice(0, 1)
+      if (step.by === 'inked') found = some.filter((one) => 'element' in one && one.element.attrs?.['data-inked'] !== undefined)
+      else if (step.by === 'first') found = some.slice(0, 1)
       else if (step.by === 'last') found = some.slice(-1)
       else if (step.by === 'nth') found = some.slice(step.index, step.index + 1)
       else if (step.by === 'or') found = ordered([...some, ...resolve(tree, step.other)])

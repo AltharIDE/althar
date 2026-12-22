@@ -1,5 +1,5 @@
 import { type ChildProcess, execFileSync, spawn } from 'node:child_process'
-import { createWriteStream, existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { createWriteStream, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { createConnection, type Socket } from 'node:net'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -192,9 +192,9 @@ export const launchNative = async (home: string, env: Record<string, string>, op
   const socket = join(folder, 'driver.sock')
   const log = join(home, 'native.log')
   /** Starts the app on the home, until its first screen shows. */
-  const start = async () => {
+  const start = async (link?: string) => {
     rmSync(socket, { force: true })
-    const child = spawn(program(), [], {
+    const child = spawn(program(), link === undefined ? [] : [link], {
       env: { ...appEnv(home, env), ALTHAR_DRIVER: `socket:${socket}` },
       stdio: ['ignore', 'pipe', 'pipe'],
       // A group of its own, so what it starts (its runtime) ends with it.
@@ -215,7 +215,7 @@ export const launchNative = async (home: string, env: Record<string, string>, op
     if (options.scheme !== 'system') await hooks.ask('appearance light')
     return { child, hooks, ended }
   }
-  let { child, hooks, ended } = await start()
+  let { child, hooks, ended } = await start(options.link)
   const stop = async () => {
     hooks.close()
     if (child.exitCode !== null || child.signalCode !== null || child.pid === undefined) return
@@ -289,6 +289,9 @@ export const launchNative = async (home: string, env: Record<string, string>, op
 
     /** What the window shows, for a failure to say: its parts with a role and a name, and its first lines of text. */
     const shows = (now: Tree) => {
+      // All of it beside the shots, for who looks into the failure.
+      mkdirSync('test-results', { recursive: true })
+      writeFileSync(join('test-results', `native-tree-${child.pid}.json`), JSON.stringify(now, null, 1))
       const parts = now.elements.filter((each) => each.visible && each.label !== null).map((each) => `${each.role} “${each.label}”`)
       const lines = now.texts.filter((each) => each.visible).map((each) => `“${each.text}”`)
       return `the window shows ${parts.join(', ') || 'no named part'}, and reads ${lines.slice(0, 20).join(', ') || 'nothing'}`
@@ -441,9 +444,26 @@ export const launchNative = async (home: string, env: Record<string, string>, op
         const { found } = await one(steps, true)
         return 'element' in found && found.element.focused === undefined && /input/.test(found.element.role ?? '')
       }
+      /** A field outside the dialog open over the window. */
+      const behind = async () => {
+        const { found, tree: now } = await one(steps, true)
+        const box = boundsOf(found)
+        const outside = (dialog: Box) =>
+          box.x + box.width <= dialog.x ||
+          box.x >= dialog.x + dialog.width ||
+          box.y + box.height <= dialog.y ||
+          box.y >= dialog.y + dialog.height
+        return (
+          'element' in found &&
+          /input/.test(found.element.role ?? '') &&
+          now.elements.some((each) => each.role === 'dialog' && each.visible && outside(each.bounds))
+        )
+      }
       // As the keyboard gives it: a click would press it, and put a field's caret where it landed.
       const focus = async () => {
         if (await unsaid()) return click()
+        // Behind a dialog that keeps Tab to itself, as a picker left open: pressed, which shuts the dialog, as a person would.
+        if (await behind()) await click()
         // A menu's items are one Tab stop: the arrows move among them, and Tab would leave the menu.
         const { found } = await one(steps, true)
         const key = 'element' in found && /menu.?item/i.test(found.element.role ?? '') ? 'down' : 'tab'
@@ -522,6 +542,11 @@ export const launchNative = async (home: string, env: Record<string, string>, op
           state((element) => element.disabled),
           not,
         ),
+        toBeEditable: is(
+          'false',
+          state((element) => element.disabled === true || element.readOnly === true),
+          not,
+        ),
         toBeFocused: is(
           'true',
           state((element) => element.focused),
@@ -538,6 +563,7 @@ export const launchNative = async (home: string, env: Record<string, string>, op
       const made: Loc = {
         ...scope(steps),
         first: () => loc([...steps, { by: 'first' }]),
+        inked: () => loc([...steps, { by: 'inked' }]),
         last: () => loc([...steps, { by: 'last' }]),
         nth: (index) => loc([...steps, { by: 'nth', index }]),
         filter: ({ has, ...options }) => loc([...steps, { by: 'filter', ...options, ...(has ? { has: stepsOf(has) } : {}) }]),
@@ -566,6 +592,10 @@ export const launchNative = async (home: string, env: Record<string, string>, op
           await ask(`type ${JSON.stringify(words)}`)
         },
         waitFor: async (options) => void (await one(steps, true, options?.timeout)),
+        dropFiles: async (paths) => {
+          const { x, y } = await middle()
+          await ask(`drop ${x} ${y} ${JSON.stringify(paths)}`)
+        },
         scrollIntoViewIfNeeded: () => toView(steps),
         boundingBox: async () => boundsOf((await one(steps, false)).found),
         all: async () => resolve(await tree(), steps).map((_, index) => loc([...steps, { by: 'nth', index }])),
@@ -727,7 +757,13 @@ export const launchNative = async (home: string, env: Record<string, string>, op
         .map((one) => one.id)
         .toSorted(),
     chooseFolder: (path) => say(`choose folder ${JSON.stringify(typeof path === 'string' ? [path] : path)}`),
-    chooseSave: (path) => say(`choose save ${path}`),
+    saveInto: (into) => say(`save into ${into}`),
+    savesOffered: async () => (await hooks.ask('saves')).offered as ReadonlyArray<string>,
+    // A second launch, on it: it hands the link to the one running, and ends.
+    openLink: async (link) => {
+      const code = await endOf(spawn(program(), [link], { env: appEnv(home, env), stdio: 'ignore', timeout: budget.medium }))
+      if (code !== 0) throw new Error(`The second launch ended with ${code}, not handing its link over`)
+    },
     catchOutside: () => say('outside catch'),
     outside: async () => (await hooks.ask('outside')).opened as ReadonlyArray<string>,
     catchButtons: () => say('buttons catch'),

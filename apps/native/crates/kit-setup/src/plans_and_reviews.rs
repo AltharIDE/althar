@@ -243,7 +243,8 @@ fn reset_note(
     back: impl Fn(&mut Window, &mut App) + 'static,
 ) -> Said {
     match reset {
-        None => Said::Words(note.into()),
+        // A line of its own, as the web's: never cut for an ⓘ.
+        None => Said::Line(vec![Bit::Words(note.into())]),
         Some(label) => Said::Line(vec![
             Bit::Words(format!("{note} ").into()),
             Bit::Inline(

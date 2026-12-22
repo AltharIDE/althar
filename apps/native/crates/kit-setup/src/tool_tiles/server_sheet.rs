@@ -84,6 +84,7 @@ pub struct ServerSheet {
     removing: bool,
     remove_error: Option<SharedString>,
     heading_level: HeadingLevel,
+    back: Option<SharedString>,
 }
 
 impl ServerSheet {
@@ -115,6 +116,7 @@ impl ServerSheet {
             removing: false,
             remove_error: None,
             heading_level: HeadingLevel::H3,
+            back: None,
         }
     }
 
@@ -193,6 +195,12 @@ impl ServerSheet {
 
     pub fn remove_error(mut self, error: Option<SharedString>) -> ServerSheet {
         self.remove_error = error;
+        self
+    }
+
+    /// What its way back says: the page it goes back to, where the consumer names it.
+    pub fn back(mut self, back: impl Into<SharedString>) -> ServerSheet {
+        self.back = Some(back.into());
         self
     }
 
@@ -407,10 +415,14 @@ impl RenderOnce for ServerSheet {
             body = body.element(part);
         }
         let on_back = self.on_back.clone();
-        let mut drill =
-            SettingDrill::new((id.clone(), "drill"), server.name.clone(), tw.back, body)
-                .takes_focus()
-                .heading_level(self.heading_level);
+        let mut drill = SettingDrill::new(
+            (id.clone(), "drill"),
+            server.name.clone(),
+            self.back.unwrap_or_else(|| tw.back.into()),
+            body,
+        )
+        .takes_focus()
+        .heading_level(self.heading_level);
         if let Some(tools) = self.tools {
             drill = drill.aside(t.tools(f64::from(tools)));
         }
@@ -456,9 +468,11 @@ impl RenderOnce for ServerSheet {
                 dialog =
                     dialog.description(t.remove_from(&words().kit.setup.tool_words.and(&names)));
             }
-            if let Some(error) = self.remove_error.clone() {
-                dialog = dialog.child(Problem::new((id.clone(), "remove-error"), error));
-            }
+            // The dialog keeps its body's place where there is nothing to say in it, as the web's does.
+            dialog = match self.remove_error.clone() {
+                Some(error) => dialog.child(Problem::new((id.clone(), "remove-error"), error)),
+                None => dialog.child(div()),
+            };
             opened = opened.element(dialog);
         }
         opened

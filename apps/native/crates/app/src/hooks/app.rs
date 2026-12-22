@@ -1,9 +1,7 @@
 //! The commands that act on the app rather than on what one of its windows shows: its windows, quitting, its menu, its
 //! runtime, and what reaches the person outside it.
 
-use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use althar_shell::caught;
@@ -15,9 +13,6 @@ use serde_json::{Value, json};
 use super::hold;
 use crate::Shell;
 
-/// Where the save dialog puts what it is asked for, once a spec has said (`choose save`).
-static SAVES: Mutex<Option<PathBuf>> = Mutex::new(None);
-
 /// Whether a spec put Althar's windows away, and the app hasn't brought itself forward since.
 static PUT_AWAY: AtomicBool = AtomicBool::new(false);
 
@@ -26,30 +21,9 @@ pub fn came_forward() {
     PUT_AWAY.store(false, Ordering::SeqCst);
 }
 
-/// What the save dialog answers in a test build, where a spec has said (`choose save`): in the folder it said, under the
-/// name offered; or the file it said.
-pub fn chosen_save(offered: &str) -> Option<PathBuf> {
-    let at = SAVES.lock().ok()?.clone()?;
-    Some(saved_at(&at, offered))
-}
-
-fn saved_at(at: &Path, offered: &str) -> PathBuf {
-    if at.is_dir() {
-        at.join(offered)
-    } else {
-        at.to_owned()
-    }
-}
-
 /// Answers a line that is one of the app's own commands; none where it isn't.
 pub fn answer(line: &str, shell: &Rc<Shell>, cx: &mut AsyncApp) -> Option<Result<Value, String>> {
     let done = || Ok(json!({}));
-    if let Some(path) = line.trim().strip_prefix("choose save ") {
-        if let Ok(mut saves) = SAVES.lock() {
-            *saves = Some(PathBuf::from(path));
-        }
-        return Some(done());
-    }
     let words: Vec<&str> = line.split_whitespace().collect();
     Some(match words.as_slice() {
         ["put", "away"] => {
@@ -153,17 +127,4 @@ pub fn answer(line: &str, shell: &Rc<Shell>, cx: &mut AsyncApp) -> Option<Result
         ["buttons"] => Ok(json!({ "asked": buttons::asked() })),
         _ => return None,
     })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_save_goes_into_the_folder_said_under_its_own_name_or_to_the_file_said() {
-        let folder = std::env::temp_dir();
-        assert_eq!(saved_at(&folder, "a.pdf"), folder.join("a.pdf"));
-        let file = folder.join("no-such-folder").join("b.pdf");
-        assert_eq!(saved_at(&file, "a.pdf"), file);
-    }
 }

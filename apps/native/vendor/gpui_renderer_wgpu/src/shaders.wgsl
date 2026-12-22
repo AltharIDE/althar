@@ -707,197 +707,97 @@ fn fs_quad(input: QuadVarying) -> @location(0) vec4<f32> {
     if (border_sdf < antialias_threshold) {
         var border_color = input.border_color;
 
-        // Dashed border logic when border_style == 1
-        if (quad.border_style == 1) {
-            // Position along the perimeter in "dash space", where each dash
-            // period has length 1
+        // Dashed (1) and dotted (2) borders, as Chromium strokes them
+        // (`StyledStrokeData::SetupPaintDashPathEffect`).
+        if (quad.border_style != 0u) {
+            // Dashes are as long as the border is thick, times a ratio: thin
+            // borders take longer dashes and gaps. A dotted border's dots are
+            // squares a border's width apart, as Chromium draws one up to 3px.
+            let width = max(
+                max(quad.border_widths.top, quad.border_widths.bottom),
+                max(quad.border_widths.left, quad.border_widths.right));
+            let dotted = quad.border_style == 2u;
+            let thick = width >= 3.0;
+            var dash = width * select(select(3.0, 2.0, thick), 1.0, dotted);
+            var gap = width * select(select(2.0, 1.0, thick), 1.0, dotted);
+
+            // Position along the line the dashes are laid on, in pixels, and
+            // that line's length.
             var t = 0.0;
+            var path_length = 0.0;
+            // A closed line ends with a gap, one with ends with a dash.
+            var closing_gap = 0.0;
 
-            // Total number of dash periods, so that the dash spacing can be
-            // adjusted to evenly divide it
-            var max_t = 0.0;
-
-            // Border width is proportional to dash size. This is the behavior
-            // used by browsers, but also avoids dashes from different segments
-            // overlapping when dash size is smaller than the border width.
-            //
-            // Dash pattern: (2 * border width) dash, (1 * border width) gap
-            let dash_length_per_width = 2.0;
-            let dash_gap_per_width = 1.0;
-            let dash_period_per_width = dash_length_per_width + dash_gap_per_width;
-
-            // Since the dash size is determined by border width, the density of
-            // dashes varies. Multiplying a pixel distance by this returns a
-            // position in dash space - it has units (dash period / pixels). So
-            // a dash velocity of (1 / 10) is 1 dash every 10 pixels.
-            var dash_velocity = 0.0;
-
-            // Dividing this by the border width gives the dash velocity
-            let dv_numerator = 1.0 / dash_period_per_width;
+            // Whether the nearest border runs across.
+            let is_horizontal = corner_center_to_point.x < corner_center_to_point.y;
 
             if (unrounded) {
                 // When corners aren't rounded, the dashes are separately laid
                 // out on each straight line, rather than around the whole
                 // perimeter. This way each line starts and ends with a dash.
-                let is_horizontal =
-                        corner_center_to_point.x <
-                        corner_center_to_point.y;
-
-                // When applying dashed borders to just some, not all, the sides.
-                // The way we chose border widths above sometimes comes with a 0 width value.
-                // So we choose again to avoid division by zero.
-                // TODO: A better solution exists taking a look at the whole file.
-                // this does not fix single dashed borders at the corners
-                let dashed_border = vec2<f32>(
-                        max(
-                            quad.border_widths.bottom,
-                            quad.border_widths.top,
-                        ),
-                        max(
-                            quad.border_widths.right,
-                            quad.border_widths.left,
-                        )
-                   );
-
-                let border_width = select(dashed_border.y, dashed_border.x, is_horizontal);
-                dash_velocity = dv_numerator / border_width;
-                t = select(point.y, point.x, is_horizontal) * dash_velocity;
-                max_t = select(size.y, size.x, is_horizontal) * dash_velocity;
+                // A corner is the line's that has a border there.
+                let across = border.y > 0.0 && (is_horizontal || border.x == 0.0);
+                t = select(point.y, point.x, across);
+                path_length = select(size.y, size.x, across);
             } else {
                 // When corners are rounded, the dashes are laid out clockwise
-                // around the whole perimeter.
-
+                // around the whole outer edge, from the end of the top left
+                // corner.
                 let r_tr = quad.corner_radii.top_right;
                 let r_br = quad.corner_radii.bottom_right;
                 let r_bl = quad.corner_radii.bottom_left;
                 let r_tl = quad.corner_radii.top_left;
+                let quarter = M_PI_F / 2.0;
 
-                let w_t = quad.border_widths.top;
-                let w_r = quad.border_widths.right;
-                let w_b = quad.border_widths.bottom;
-                let w_l = quad.border_widths.left;
-
-                // Straight side dash velocities
-                let dv_t = select(dv_numerator / w_t, 0.0, w_t <= 0.0);
-                let dv_r = select(dv_numerator / w_r, 0.0, w_r <= 0.0);
-                let dv_b = select(dv_numerator / w_b, 0.0, w_b <= 0.0);
-                let dv_l = select(dv_numerator / w_l, 0.0, w_l <= 0.0);
-
-                // Straight side lengths in dash space
-                let s_t = (size.x - r_tl - r_tr) * dv_t;
-                let s_r = (size.y - r_tr - r_br) * dv_r;
-                let s_b = (size.x - r_br - r_bl) * dv_b;
-                let s_l = (size.y - r_bl - r_tl) * dv_l;
-
-                let corner_dash_velocity_tr = corner_dash_velocity(dv_t, dv_r);
-                let corner_dash_velocity_br = corner_dash_velocity(dv_b, dv_r);
-                let corner_dash_velocity_bl = corner_dash_velocity(dv_b, dv_l);
-                let corner_dash_velocity_tl = corner_dash_velocity(dv_t, dv_l);
-
-                // Corner lengths in dash space
-                let c_tr = r_tr * (M_PI_F / 2.0) * corner_dash_velocity_tr;
-                let c_br = r_br * (M_PI_F / 2.0) * corner_dash_velocity_br;
-                let c_bl = r_bl * (M_PI_F / 2.0) * corner_dash_velocity_bl;
-                let c_tl = r_tl * (M_PI_F / 2.0) * corner_dash_velocity_tl;
-
-                // Cumulative dash space upto each segment
-                let upto_tr = s_t;
-                let upto_r = upto_tr + c_tr;
-                let upto_br = upto_r + s_r;
-                let upto_b = upto_br + c_br;
-                let upto_bl = upto_b + s_b;
-                let upto_l = upto_bl + c_bl;
-                let upto_tl = upto_l + s_l;
-                max_t = upto_tl + c_tl;
+                // How far along each segment starts
+                let upto_tr = size.x - r_tl - r_tr;
+                let upto_r = upto_tr + r_tr * quarter;
+                let upto_br = upto_r + size.y - r_tr - r_br;
+                let upto_b = upto_br + r_br * quarter;
+                let upto_bl = upto_b + size.x - r_br - r_bl;
+                let upto_l = upto_bl + r_bl * quarter;
+                let upto_tl = upto_l + size.y - r_bl - r_tl;
+                path_length = upto_tl + r_tl * quarter;
+                closing_gap = 1.0;
 
                 if (is_near_rounded_corner) {
-                    let radians = atan2(corner_center_to_point.y,
-                                        corner_center_to_point.x);
-                    let corner_t = radians * corner_radius;
-
+                    // 0 on the corner's vertical side, and a quarter turn on
+                    // its horizontal one, as the point is mirrored.
+                    let corner_t = atan2(corner_center_to_point.y,
+                                         corner_center_to_point.x) * corner_radius;
                     if (center_to_point.x >= 0.0) {
-                        if (center_to_point.y < 0.0) {
-                            dash_velocity = corner_dash_velocity_tr;
-                            // Subtracted because radians is pi/2 to 0 when
-                            // going clockwise around the top right corner,
-                            // since the y axis has been flipped
-                            t = upto_r - corner_t * dash_velocity;
-                        } else {
-                            dash_velocity = corner_dash_velocity_br;
-                            // Added because radians is 0 to pi/2 when going
-                            // clockwise around the bottom-right corner
-                            t = upto_br + corner_t * dash_velocity;
-                        }
+                        t = select(upto_br + corner_t, upto_r - corner_t,
+                                   center_to_point.y < 0.0);
                     } else {
-                        if (center_to_point.y >= 0.0) {
-                            dash_velocity = corner_dash_velocity_bl;
-                            // Subtracted because radians is pi/2 to 0 when
-                            // going clockwise around the bottom-left corner,
-                            // since the x axis has been flipped
-                            t = upto_l - corner_t * dash_velocity;
-                        } else {
-                            dash_velocity = corner_dash_velocity_tl;
-                            // Added because radians is 0 to pi/2 when going
-                            // clockwise around the top-left corner, since both
-                            // axis were flipped
-                            t = upto_tl + corner_t * dash_velocity;
-                        }
+                        t = select(upto_tl + corner_t, upto_l - corner_t,
+                                   center_to_point.y >= 0.0);
                     }
+                } else if (is_horizontal) {
+                    t = select(upto_b + size.x - r_br - point.x, point.x - r_tl,
+                               center_to_point.y < 0.0);
                 } else {
-                    // Straight borders
-                    let is_horizontal =
-                            corner_center_to_point.x <
-                            corner_center_to_point.y;
-                    if (is_horizontal) {
-                        if (center_to_point.y < 0.0) {
-                            dash_velocity = dv_t;
-                            t = (point.x - r_tl) * dash_velocity;
-                        } else {
-                            dash_velocity = dv_b;
-                            t = upto_bl - (point.x - r_bl) * dash_velocity;
-                        }
-                    } else {
-                        if (center_to_point.x < 0.0) {
-                            dash_velocity = dv_l;
-                            t = upto_tl - (point.y - r_tl) * dash_velocity;
-                        } else {
-                            dash_velocity = dv_r;
-                            t = upto_r + (point.y - r_tr) * dash_velocity;
-                        }
-                    }
+                    t = select(upto_r + point.y - r_tr, upto_l + size.y - r_bl - point.y,
+                               center_to_point.x < 0.0);
                 }
             }
 
-            let dash_length = dash_length_per_width / dash_period_per_width;
-            let desired_dash_gap = dash_gap_per_width / dash_period_per_width;
-
-            // Straight borders should start and end with a dash, so max_t is
-            // reduced to cause this.
-            max_t -= select(0.0, dash_length, unrounded);
-            if (max_t >= 1.0) {
-                // Adjust dash gap to evenly divide max_t.
-                let dash_count = floor(max_t);
-                let dash_period = max_t / dash_count;
-                border_color.a *= dash_alpha(
-                    t,
-                    dash_period,
-                    dash_length,
-                    dash_velocity,
-                    antialias_threshold);
-            } else if (unrounded) {
-                // When there isn't enough space for the full gap between the
-                // two start / end dashes of a straight border, reduce gap to
-                // make them fit.
-                let dash_gap = max_t - dash_length;
-                if (dash_gap > 0.0) {
-                    let dash_period = dash_length + dash_gap;
-                    border_color.a *= dash_alpha(
-                        t,
-                        dash_period,
-                        dash_length,
-                        dash_velocity,
-                        antialias_threshold);
+            // With no room for two dashes the line is whole.
+            if (path_length > 2.0 * dash) {
+                let least = 2.0 * dash + gap * (1.0 + closing_gap);
+                if (path_length <= least) {
+                    dash *= path_length / least;
+                    gap *= path_length / least;
+                } else if (!dotted) {
+                    // The number of dashes whose gaps are nearest the wanted.
+                    let fewer = floor((path_length + gap * (1.0 - closing_gap)) / (dash + gap));
+                    let open_ends = 1.0 - closing_gap;
+                    let wide_gap = (path_length - fewer * dash) / (fewer - open_ends);
+                    let narrow_gap = (path_length - (fewer + 1.0) * dash) / (fewer + 1.0 - open_ends);
+                    let narrow = narrow_gap > 0.0 &&
+                        abs(wide_gap - gap) >= abs(narrow_gap - gap);
+                    gap = select(wide_gap, narrow_gap, narrow);
                 }
+                border_color.a *= dash_alpha(t, dash + gap, dash, antialias_threshold);
             }
         }
 
@@ -908,27 +808,9 @@ fn fs_quad(input: QuadVarying) -> @location(0) vec4<f32> {
     return blend_color(color, saturate(antialias_threshold - outer_sdf));
 }
 
-// Returns the dash velocity of a corner given the dash velocity of the two
-// sides, by returning the slower velocity (larger dashes).
-//
-// Since 0 is used for dash velocity when the border width is 0 (instead of
-// +inf), this returns the other dash velocity in that case.
-//
-// An alternative to this might be to appropriately interpolate the dash
-// velocity around the corner, but that seems overcomplicated.
-fn corner_dash_velocity(dv1: f32, dv2: f32) -> f32 {
-    if (dv1 == 0.0) {
-        return dv2;
-    } else if (dv2 == 0.0) {
-        return dv1;
-    } else {
-        return min(dv1, dv2);
-    }
-}
-
 // Returns alpha used to render antialiased dashes.
 // `t` is within the dash when `fmod(t, period) < length`.
-fn dash_alpha(t: f32, period: f32, length: f32, dash_velocity: f32, antialias_threshold: f32) -> f32 {
+fn dash_alpha(t: f32, period: f32, length: f32, antialias_threshold: f32) -> f32 {
     let half_period = period / 2;
     let half_length = length / 2;
     // Value in [-half_period, half_period].
@@ -937,7 +819,7 @@ fn dash_alpha(t: f32, period: f32, length: f32, dash_velocity: f32, antialias_th
     // Signed distance for the dash, negative values are inside the dash.
     let signed_distance = abs(centered) - half_length;
     // Antialiased alpha based on the signed distance.
-    return saturate(antialias_threshold - signed_distance / dash_velocity);
+    return saturate(antialias_threshold - signed_distance);
 }
 
 // This approximates distance to the nearest point to a quarter ellipse in a way

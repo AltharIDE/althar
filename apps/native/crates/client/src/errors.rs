@@ -15,7 +15,7 @@ use althar_words::words;
 use serde_json::Value;
 
 /// Why a call failed: the workspace's refusal, by its code; or no answer, the client's own word of its connection.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Failed {
     error: Box<ApiError>,
     came: Came,
