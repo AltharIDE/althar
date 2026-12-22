@@ -16,6 +16,7 @@ goes ([the plan](../../../docs/plans/native.md), "What GPUI lacks"; [the gates](
 | `gpui_platform_apple` | 0.3.0 | `gpui`'s commit, `crates/gpui_platform_apple` | Apache-2.0 |
 | `gpui_platform_macos` | 0.3.0 | the same, `crates/gpui_platform_macos` | Apache-2.0 |
 | `gpui_platform_windows` | 0.3.0 | the same, `crates/gpui_platform_windows` | Apache-2.0 |
+| `gpui_renderer_d3d11` | 0.3.0 | the same, `crates/gpui_renderer_d3d11` | Apache-2.0 |
 | `taffy` | 0.16.1 | [DioxusLabs/taffy](https://github.com/DioxusLabs/taffy) | MIT |
 
 The commit is the one each `.crate` names in its `.cargo_vcs_info.json`. Each crate keeps its licence files.
@@ -279,6 +280,10 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
    grid sized its `auto` columns by the longest word of what they hold, whatever least size that says. Chromium takes
    `min-width: 0` at its word there, as Taffy already did a scroll container's zero, so a line cut short in nested
    grids holds none of them open.
+54. **Direct3D draws the scene as the other two do** (`gpui_renderer_d3d11`). Patches 34 and 47 taught Metal's and wgpu's
+   shaders a record they lengthened and a border's new style, and Windows' weren't here to teach: every shadow of a batch
+   after its first was read from the wrong place, a button's edge as a cyan box, and dashes were Zed's. Its shaders have
+   both now, and the renderer doesn't build where a record is longer or shorter than they read it.
 
 ### What the patches don't do yet
 

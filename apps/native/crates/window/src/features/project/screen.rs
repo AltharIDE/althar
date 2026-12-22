@@ -14,8 +14,8 @@ use althar_kit_chrome::room_switch::ArtifactsNews;
 use althar_store::wire::CollectionKey;
 use althar_words::words;
 use gpui_kit::{
-    AnyElement, AnyView, App, AppContext, Context, Entity, IntoElement,
-    Keystroke, ParentElement, Render, Styled, Subscription, Task, Window, div,
+    AnyElement, AnyView, App, AppContext, Context, Entity, IntoElement, Keystroke, ParentElement,
+    Render, Styled, Subscription, Task, Window, div,
 };
 use jiff::Timestamp;
 
