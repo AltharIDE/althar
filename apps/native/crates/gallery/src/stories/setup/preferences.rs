@@ -560,7 +560,8 @@ fn agents_at_once(props: &Props, window: &mut Window, cx: &mut App) -> AgentsAtO
     if let Some(heard) = props.handler("onChange") {
         at_once = at_once.on_change(move |next, _, cx| {
             set(next.unwrap_or(default), cx);
-            heard.call(next)
+            // One argument, `null` for the default, not none.
+            heard.call((next,))
         });
     }
     at_once

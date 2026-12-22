@@ -1332,7 +1332,15 @@ fn a_page_reaches_a_run_on_a_worker_through_a_tunnel_of_its_own() {
     until("many", &|_, title| title == "Many");
     let by = Instant::now() + WAIT;
     while beside.state(owner).unwrap().line != Some(Line::Preview) {
-        assert!(Instant::now() < by, "{:?}", beside.state(owner));
+        assert!(
+            Instant::now() < by,
+            "{:?}\n{:?}",
+            beside.state(owner),
+            beside.call(
+                &json!(owner),
+                &json!({ "op": "logs", "since": 0, "kind": "all" })
+            )
+        );
         std::thread::sleep(Duration::from_millis(50));
     }
     let files = beside.state(owner).unwrap().preview_files.unwrap();

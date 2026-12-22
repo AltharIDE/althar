@@ -800,7 +800,9 @@ impl RenderOnce for OtherTools {
                 .attr("title", t.look_inside)
                 .id(open_id)
                 .pointer(pointer)
-                .on(root)
+                // It lies over the tile's own button, which mustn't hear its press: what's inside is looked at, not
+                // taken.
+                .on(root.occlude())
                 .observed()
                 .child(El::new().tag("svg").styling(Icon::new(chevron).size(13.)));
 
@@ -1171,6 +1173,19 @@ mod tests {
 
     fn strings(keys: &[&str]) -> Vec<String> {
         keys.iter().map(|key| (*key).to_owned()).collect()
+    }
+
+    #[test]
+    fn looks_inside_a_tool_without_taking_it() {
+        let (picked, log) = (Kept::default(), Log::default());
+        let mut app = app();
+        let cx = drawn(&picked, None, &log, &mut app);
+        let chevron = one(cx, Role::Button, "What’s in Conductor");
+        click(chevron.bounds.center(), cx);
+        assert!(
+            log.borrow().is_empty(),
+            "nothing is picked by looking inside"
+        );
     }
 
     #[test]

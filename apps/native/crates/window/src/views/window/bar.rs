@@ -268,7 +268,7 @@ impl WindowView {
     }
 
     /// The project whose tab has the window: the one on show, or a task's.
-    fn current_tab(&self) -> Option<String> {
+    pub(super) fn current_tab(&self) -> Option<String> {
         let asked = self.navigator.asked();
         match &asked.at {
             At::Thread { thread_id } => self.tabs.get().project_of(thread_id).map(str::to_owned),
@@ -394,7 +394,10 @@ impl WindowView {
                 self.workspaces_menu
                     .as_ref()
                     .and_then(|menu| menu(&workspace, cx)),
-                |bar, menu| {
+                |bar, mut menu| {
+                    if self.pairs_phones(cx) {
+                        menu.pair = Some(std::rc::Rc::new(says(Going::PairPhone)));
+                    }
                     bar.end(crate::features::workspaces::menu_view::workspaces_menu(
                         menu,
                     ))

@@ -16,19 +16,20 @@ use std::time::{Duration, Instant};
 
 use althar_client::{HERE, NotMoved, Standing, Stop, Workspaces};
 use althar_contract::ProjectSummary;
-use althar_kit::foundations::keys::primary_down;
+use althar_kit::foundations::keys::{command_down, primary_down};
 use althar_kit::text::Typed as _;
 use althar_kit::theme::ActiveTheme as _;
 use althar_store::store::{CollectionView, ShownById};
+use althar_store::sync::Runtime;
 use althar_store::wire::CollectionKey;
 use althar_words::words;
 use futures_lite::future::{BoxedLocal, FutureExt};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
     AnyView, App, AppContext, Context, Entity, FontWeight, InteractiveElement, IntoElement,
-    KeyDownEvent, Keystroke, KeystrokeEvent, ParentElement, Render, Role, SharedString,
-    StatefulInteractiveElement, Styled, Subscription, Task, TestSupportExt, Window, WindowId, div,
-    px,
+    KeyDownEvent, KeyUpEvent, Keystroke, KeystrokeEvent, ModifiersChangedEvent, ParentElement,
+    Render, Role, SharedString, StatefulInteractiveElement, Styled, Subscription, Task,
+    TestSupportExt, Window, WindowId, div, px,
 };
 
 mod bar;
@@ -43,8 +44,11 @@ use crate::features::browser::pages::Pages;
 use crate::features::browser::tab_view::PageTabScreen;
 use crate::features::finder::screen::FinderOverlay;
 use crate::features::home::kept_chats::KeptChats;
+use crate::features::phones::view::PhonesDialog;
 use crate::features::project::screen::{MakesSettings, Rooms};
 use crate::features::project_settings::page::ProjectSettingsScreen;
+use crate::features::quit::{QuitAsked, QuitSaid};
+use crate::features::report::words::About;
 use crate::features::start::screen::StartScreen;
 use crate::features::tabs::bar_end::BarEnd;
 use crate::host::Hosted;
@@ -52,8 +56,12 @@ use crate::model::Scope;
 use crate::navigation::tabs::{self, TabPlace, Tabs};
 use crate::navigation::{At, Navigator, Place, REST, Resting, Shows, key_of};
 use crate::shared::composer::open_coordinator::Coordinators;
+use crate::shared::dictation::dictation;
+use crate::shared::dictation::view::DictationOver;
 use crate::shared::window::preferences::PreferenceStore;
+use crate::shared::words::workspace_name;
 use crate::state::Saved;
+use crate::views::around::Around;
 
 /// What the person asks of a workspace that couldn't open or stopped, which the app does.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -164,6 +172,10 @@ pub struct WindowView {
     /// Which project's coordinator is asked for, in each workspace: Home says words to one, its project's screen takes
     /// them.
     coordinators: HashMap<String, Coordinators>,
+    /// What is drawn round the whole window: Quit's question, Report a problem, the Feature flags menu.
+    around: Entity<Around>,
+    /// Pair a phone, while it is open.
+    phones: Option<Entity<PhonesDialog>>,
     /// The app's own preferences, one store for every screen.
     preferences: Rc<PreferenceStore>,
     /// What the settings hold from one section to another, in each workspace, while their tab is open.
@@ -178,6 +190,10 @@ pub struct WindowView {
     bar_ends: HashMap<String, (Entity<BarEnd>, Subscription)>,
     /// Each workspace's finder, once it was opened: drawn over the window, closed or not, so what it says shows.
     finders: HashMap<String, Entity<FinderOverlay>>,
+    /// Where dictation said from anywhere goes, asked in a finder of its own, in the workspace it was opened on.
+    placing: Option<(String, Entity<FinderOverlay>)>,
+    /// Dictation over the window, once a workspace is open, where the window can dictate.
+    dictation: Option<Entity<DictationOver>>,
     /// The screens made, by their key: those kept, the one opening, and the one read ahead.
     screens: HashMap<String, Screen>,
     /// Which made screens are told they show, so each is told once as that changes.
@@ -212,6 +228,7 @@ impl WindowView {
         workspaces: Rc<Workspaces>,
         saved: Saved,
         host: Hosted,
+        runtime: Runtime,
         cx: &mut Context<WindowView>,
     ) -> WindowView {
         super::keep_host(host.clone(), cx);
@@ -242,6 +259,8 @@ impl WindowView {
             tabs: Tabs::new(saved.clone()),
             projects_read: RefCell::default(),
             saved,
+            phones: None,
+            around: cx.new(|cx| Around::new(runtime, host.clone(), cx)),
             preferences: PreferenceStore::new(host.clone()),
             settings: HashMap::new(),
             new_project: None,
@@ -252,6 +271,8 @@ impl WindowView {
             coordinators: HashMap::new(),
             bar_ends: HashMap::new(),
             finders: HashMap::new(),
+            placing: None,
+            dictation: None,
             screens: HashMap::new(),
             shown: HashMap::new(),
             observing: HashMap::new(),
@@ -346,6 +367,12 @@ impl WindowView {
         if !self.lives.contains_key(id)
             && let Some(workspace) = self.workspaces.workspace(id)
         {
+            if self.dictation.is_none()
+                && let Some(host) = dictation(cx)
+            {
+                let (saved, goes) = (self.saved.clone(), self.goes.clone());
+                self.dictation = Some(DictationOver::new(host, &workspace, &saved, goes, cx));
+            }
             let live = Live::new(workspace, cx);
             let observing = cx.observe(&live, |this: &mut WindowView, _, cx| this.moved(cx));
             let (host, goes) = (self.host.clone(), self.goes.clone());
@@ -467,12 +494,69 @@ impl WindowView {
             Going::Bar(bar) => self.on_bar(bar, cx),
             Going::OpenSettings(section) => self.open_settings(section, cx),
             Going::SignIn { agent, account } => self.sign_in(agent, account, cx),
+            Going::Dictate => {
+                if let Some(over) = &self.dictation {
+                    over.read(cx).dictations().shortcut_down();
+                }
+            }
+            Going::PlaceDictation => self.place_dictation(cx),
             Going::Usage => {
                 if let Some(end) = self.bar_end() {
                     end.read(cx).open_usage();
                 }
             }
+            Going::Report(about) => self.report(about, cx),
+            Going::PairPhone => self.pair_phone(cx),
         }
+    }
+
+    /// Asks Quit's question, over whatever the window shows; a window gone before it is answered is a cancel.
+    pub fn ask_quit(&self, asked: QuitAsked, answered: impl FnOnce(QuitSaid) + 'static, cx: &App) {
+        self.around.read(cx).quit.ask(asked, answered);
+    }
+
+    /// Whether the window may pair a phone with the workspace it is on.
+    pub(crate) fn pairs_phones(&self, cx: &App) -> bool {
+        self.live().is_some_and(|live| {
+            live.read(cx)
+                .workspace()
+                .calls()
+                .can_call("CreatePairingCode")
+        })
+    }
+
+    /// Pair a phone, with the workspace the window is on.
+    fn pair_phone(&mut self, cx: &mut Context<WindowView>) {
+        let Some(workspace) = self.live().map(|live| live.read(cx).workspace().clone()) else {
+            return;
+        };
+        let name = if workspace.id == HERE {
+            words().app.connections.workspace_menu.this_mac.to_owned()
+        } else {
+            let elsewhere = self.name_of(&workspace.id);
+            workspace_name(true, elsewhere.as_deref()).title
+        };
+        let me = cx.entity().downgrade();
+        self.phones = Some(cx.new(|cx| {
+            PhonesDialog::new(
+                workspace,
+                name,
+                move |_, cx| {
+                    let _ = me.update(cx, |this, cx| {
+                        this.phones = None;
+                        cx.notify();
+                    });
+                },
+                cx,
+            )
+        }));
+        cx.notify();
+    }
+
+    /// Reports a problem, from where the window is.
+    pub fn report(&self, about: About, cx: &App) {
+        let place = self.navigator.asked();
+        self.around.read(cx).report.ask(about, place);
     }
 
     /// A project's tab closes: kept closed, its screens let go, and where it was on show, the tab after it takes the
@@ -1181,10 +1265,39 @@ impl WindowView {
             finder.update(cx, |finder, cx| finder.toggle(&place, &live, cx));
         } else {
             let (goes, saved) = (self.goes.clone(), self.saved.clone());
-            let finder = cx.new(|cx| FinderOverlay::new(live, goes, saved, &place, cx));
+            let finder = cx.new(|cx| FinderOverlay::new(live, goes, saved, &place, false, cx));
             self.finders.insert(place.workspace.clone(), finder);
         }
         cx.notify();
+    }
+
+    /// Asks where dictation said from anywhere goes: a project's coordinator, a task, an aside.
+    fn place_dictation(&mut self, cx: &mut Context<WindowView>) {
+        let place = self.navigator.asked().clone();
+        let Some(live) = self.live_of(&place.workspace).cloned() else {
+            return;
+        };
+        let (goes, saved) = (self.goes.clone(), self.saved.clone());
+        let finder = cx.new(|cx| FinderOverlay::new(live, goes, saved, &place, true, cx));
+        self.placing = Some((place.workspace, finder));
+        cx.notify();
+    }
+
+    /// What dictation hears before anything else: Escape, while a composer on screen listens, throws it away.
+    fn key_first(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<WindowView>) {
+        if event.keystroke.key == "escape"
+            && let Some(over) = &self.dictation
+            && over.read(cx).dictations().escape()
+        {
+            cx.stop_propagation();
+        }
+    }
+
+    /// The shortcut held to talk is let go with any of its keys: on a Mac, letting go of D while ⌘ is down says nothing.
+    fn let_go(&self, cx: &App) {
+        if let Some(over) = &self.dictation {
+            over.read(cx).dictations().shortcut_up();
+        }
     }
 
     /// A key nothing took, with nothing focused or where it is focused has no use for it: ⌘K opens the finder from
@@ -1227,7 +1340,9 @@ impl WindowView {
         window: &mut Window,
         cx: &mut Context<WindowView>,
     ) {
-        if self.own_key(&event.keystroke, window, cx) {
+        // Held down, the shortcut that dictates is pressed once.
+        if event.is_held && dictates(&event.keystroke) || self.own_key(&event.keystroke, window, cx)
+        {
             cx.stop_propagation();
         }
     }
@@ -1243,6 +1358,13 @@ impl WindowView {
         // ⌘K, or Ctrl+K off a Mac: the finder, over the window where the person is.
         if opens_finder(keystroke) {
             self.toggle_finder(cx);
+            return true;
+        }
+        // ⇧⌘D, or Ctrl+Shift+D off a Mac: dictation, wherever the person is.
+        if dictates(keystroke)
+            && let Some(over) = &self.dictation
+        {
+            over.read(cx).dictations().shortcut_down();
             return true;
         }
         // ⇧⌘, or Ctrl+Shift+, off a Mac: Althar's settings, once the first screen is past.
@@ -1271,6 +1393,14 @@ impl WindowView {
             }
             return true;
         }
+        // ⌘⌥⇧F, Ctrl+Alt+Shift+F off a Mac: the Feature flags menu, in a build from source.
+        if keystroke.key.eq_ignore_ascii_case("f")
+            && (modifiers.platform || modifiers.control)
+            && modifiers.alt
+            && modifiers.shift
+        {
+            return self.around.read(cx).flags.toggle();
+        }
         if self.bar_key(keystroke, cx) {
             return true;
         }
@@ -1285,6 +1415,15 @@ impl WindowView {
         }
         true
     }
+}
+
+/// ⇧⌘D, or Ctrl+Shift+D off a Mac.
+fn dictates(keystroke: &Keystroke) -> bool {
+    let modifiers = &keystroke.modifiers;
+    keystroke.key.eq_ignore_ascii_case("d")
+        && command_down(modifiers)
+        && modifiers.shift
+        && !modifiers.alt
 }
 
 /// ⌘K, or Ctrl+K off a Mac.
@@ -1341,10 +1480,22 @@ impl Render for WindowView {
             .bg(colour(theme.n_2))
             // The kit's root type, its face among it, which each part of the kit inherits.
             .root_type(cx.theme())
-            .on_key_down(cx.listener(Self::key_down));
+            .on_key_down(cx.listener(Self::key_down))
+            .capture_key_down(cx.listener(Self::key_first))
+            .on_key_up(cx.listener(|this, event: &KeyUpEvent, _, cx| {
+                if event.keystroke.key == "d" {
+                    this.let_go(cx);
+                }
+            }))
+            .on_modifiers_changed(cx.listener(|this, event: &ModifiersChangedEvent, _, cx| {
+                if !(event.modifiers.shift && command_down(&event.modifiers)) {
+                    this.let_go(cx);
+                }
+            }));
+        let around = self.around.clone();
         let workspace = self.navigator.asked().workspace.clone();
         if let Some(opening) = self.opening(&workspace) {
-            return root.child(opening).children(
+            return root.child(opening).child(around).children(
                 self.chrome
                     .bare_bar(window)
                     .map(|bar| div().absolute().top_0().left_0().w_full().child(bar)),
@@ -1352,7 +1503,7 @@ impl Render for WindowView {
         }
         // Before there is a project the window is all page.
         if let Some(start) = self.starting() {
-            return root.child(start.clone());
+            return root.child(start.clone()).child(around);
         }
         // Where the bar has the workspaces' chip, it says these itself, with Reconnect beside it.
         let standing = self
@@ -1381,6 +1532,11 @@ impl Render for WindowView {
                 .map(|screen| screen.view().into_any_element())
                 .unwrap_or_else(|| div().into_any_element()),
         };
+        if let Some(over) = &self.dictation {
+            let project = self.current_tab();
+            let at = project.and_then(|id| Some((self.workspaces.workspace(&workspace)?, id)));
+            (over.read(cx)).about(at.as_ref().map(|(workspace, id)| (workspace, id.as_str())));
+        }
         root.child(self.tabs(window, cx))
             .when(reconnecting, |root| {
                 // Its screens stay as they were, saying so, until it is back.
@@ -1424,6 +1580,17 @@ impl Render for WindowView {
                 self.finder_over(&workspace)
                     .map(|finder| div().absolute().top_0().left_0().size_full().child(finder)),
             )
+            .children(self.phones.clone())
+            .children(self.dictation.clone())
+            .children(
+                (self.placing.as_ref())
+                    .filter(|(on, _)| *on == workspace)
+                    .map(|(_, finder)| {
+                        let over = div().absolute().top_0().left_0().size_full();
+                        over.child(finder.clone())
+                    }),
+            )
+            .child(around)
     }
 }
 

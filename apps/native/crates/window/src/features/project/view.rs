@@ -12,7 +12,7 @@ use althar_kit::css::{Module, el};
 use althar_kit::foundations::{ProjectInk, Room as KitRoom};
 use althar_kit::primitives::{LinkButton, Problem};
 use althar_kit_chrome::pane_layout::{
-    Pane as KitPane, PaneLayoutGroup, PaneLayoutProps, Shown as KitShown,
+    Foot, Pane as KitPane, PaneLayoutGroup, PaneLayoutProps, Shown as KitShown,
 };
 use althar_kit_chrome::project_header::{ProjectHeader, ProjectHeaderProps};
 use althar_kit_chrome::work_status::WorkNeed as KitNeed;
@@ -69,6 +69,9 @@ pub struct ProjectShown<'a> {
     pub board: AnyElement,
     /// A view that stands in place of the panes (settings), drawn by the screen; this places it.
     pub instead: Option<AnyElement>,
+    /// The terminal bar along the foot, and whether it shows.
+    pub foot_shown: bool,
+    pub foot: AnyElement,
 }
 
 /// What a press on the project screen asks of its screen.
@@ -80,6 +83,8 @@ pub enum ProjectIntent {
     TogglePane(Pane),
     /// Which side the conversation is on (`swap`).
     SwapPanes,
+    /// Shows the terminal bar along the foot, or hides it (`setFootShown`).
+    ToggleFoot,
     /// Opens a task, from the count's preview, or the first of them (`openYours`, a need's `onOpen`).
     OpenNeed { thread_id: String },
     /// Puts the person in the coordinator's composer; the frame itself doesn't ask it, the board's empty Up next does.
@@ -183,7 +188,7 @@ fn header(shown: &mut ProjectShown<'_>, on: &On) -> ProjectHeader {
     header = header
         .on_room(move |room, window, cx| tell(ProjectIntent::Room(room_from(room)), window, cx));
     // Home's layout, from ⋯: each pane a check, then which side the conversation is on.
-    let (toggle, swap) = (on.clone(), on.clone());
+    let (toggle, swap, foot) = (on.clone(), on.clone(), on.clone());
     // Away from the home neither pane is checked, and checking one goes back home with it.
     let layout = PaneLayoutGroup::new(PaneLayoutProps {
         shown: KitShown {
@@ -195,8 +200,10 @@ fn header(shown: &mut ProjectShown<'_>, on: &On) -> ProjectHeader {
             talk: shown.keys.then(|| "c".into()),
             board: shown.keys.then(|| "b".into()),
         },
-        // The terminal bar along the window's foot is the screen's own (`features/runs`), not ported.
-        foot: None,
+        foot: Some(Foot {
+            shown: shown.foot_shown,
+            key: shown.keys.then(|| "t".into()),
+        }),
     })
     .on_toggle(move |pane, window, cx| {
         toggle(
@@ -208,7 +215,8 @@ fn header(shown: &mut ProjectShown<'_>, on: &On) -> ProjectHeader {
             cx,
         )
     })
-    .on_swap(move |window, cx| swap(ProjectIntent::SwapPanes, window, cx));
+    .on_swap(move |window, cx| swap(ProjectIntent::SwapPanes, window, cx))
+    .on_foot_toggle(move |window, cx| foot(ProjectIntent::ToggleFoot, window, cx));
     let mut header = header.panes(layout);
     for run in std::mem::take(&mut shown.runs) {
         header = header.run(run);
@@ -279,6 +287,7 @@ pub fn project(mut shown: ProjectShown<'_>, on: On) -> AnyElement {
         Some(instead) => window.element(instead),
         None => window.child(rooms),
     };
+    window = window.element(shown.foot);
     if let Some(over) = shown.over {
         window = window.element(over);
     }

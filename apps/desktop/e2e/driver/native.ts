@@ -56,6 +56,10 @@ const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 /** How often a wait looks again at the window, in ms. */
 const LOOK = 100
 
+/** How long a part keeps its place to be still, about two frames, and how often it is looked at for that before it is pressed anyway. */
+const STILL = 32
+const STILL_LOOKS = 60
+
 /** How many Tab stops `focus` walks before it gives up on reaching a part. */
 const STOPS = 80
 
@@ -311,17 +315,18 @@ export const launchNative = async (home: string, env: Record<string, string>, op
     }
     const textNow = async () => normal(String(await now(textOf)))
     const attributeNow = (name: AriaAttribute) => () => now((_, found) => attributeOf(found, name))
-    /** Its middle, once it stands where it stood a look before: what comes in beside it may still move it, as Playwright waits out. */
+    /** Its middle, once it holds still: a part still coming in is pressed where it stops, as Playwright waits for it to. */
     const middle = async (timeout?: number) => {
-      const by = performance.now() + (timeout ?? budget.medium)
-      let was = boundsOf((await one(steps, true, timeout)).found)
-      for (;;) {
-        const box = boundsOf((await one(steps, true, timeout)).found)
-        const still = box.x === was.x && box.y === was.y && box.width === was.width && box.height === was.height
-        if (still) return { x: box.x + box.width / 2, y: box.y + box.height / 2 }
-        if (performance.now() > by) throw new Error(`${what()} never stood still`)
-        was = box
+      const seen = async () => boundsOf((await one(steps, true, timeout)).found)
+      let box = await seen()
+      for (let looks = 0; looks < STILL_LOOKS; looks++) {
+        await sleep(STILL)
+        const next = await seen()
+        const still = next.x === box.x && next.y === box.y && next.width === box.width && next.height === box.height
+        box = next
+        if (still) break
       }
+      return { x: box.x + box.width / 2, y: box.y + box.height / 2 }
     }
     const click = async (options?: { readonly timeout?: number }) => {
       pointer = await middle(options?.timeout)

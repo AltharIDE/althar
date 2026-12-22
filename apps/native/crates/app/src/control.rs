@@ -1,19 +1,17 @@
 //! What the app answers when the runtime asks it something on the control channel, as Electron's main answers today
 //! (docs/plans/native/main.md, 1), and what it does when the runtime says how it stands.
 //!
-//! Most of what main does for the runtime comes in later waves, and is refused until then. Sealing and opening a sign-in
+//! Sealing and opening a sign-in
 //! with the system's keyring, usage, crashes and the answers to the app's own asks are the shell's services'
 //! (`althar_shell::services`), which hear every event before the window does. The screenshots the agents' browser tools
-//! take and the pages they drive are the app's web content's (pages.rs); the computer they use (wave 5) is refused with
-//! a reason the runtime logs.
+//! take and the pages they drive are the app's web content's (pages.rs), and the computer they use is computer.rs's,
+//! which hears it all first.
 
-use althar_shell::runtime::{Answer, FromRuntime, ToRuntime};
+use althar_shell::runtime::FromRuntime;
 
 /// What becomes of something the runtime said.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Heard {
-    /// An answer to post back.
-    Answer(ToRuntime),
     /// How far it has come in starting: for the log, and a test waiting on it.
     Stage(String),
     /// The workspace serves the window.
@@ -72,33 +70,15 @@ pub fn hear(said: &FromRuntime) -> Heard {
         }),
         FromRuntime::Listening { ports } => Heard::Pages(PagesAsk::Listening(ports.clone())),
         FromRuntime::Settled { owners } => Heard::Pages(PagesAsk::Settled(owners.clone())),
-        FromRuntime::Computer { id, .. } => Heard::Answer(ToRuntime::ComputerDone {
-            request_id: id.clone(),
-            answer: failed("the computer (wave 5)"),
-        }),
         FromRuntime::ProfileInUse { reason } => Heard::Stopped(Stop::ProfileInUse {
             reason: reason.clone(),
         }),
         FromRuntime::StoreFailed { reason, .. } => Heard::Stopped(Stop::StoreFailed {
             reason: reason.clone(),
         }),
-        // What streams, cancels and settles goes to the pages and the computer (wave 5); seals, usage and crashes are
-        // the services' (above); the listening ports go to the previews (wave 5); a window the runtime closes is one
-        // the shell already closed.
+        // The computer is computer.rs's; seals, usage and crashes are the services' (above); a window the runtime
+        // closes is one the shell already closed.
         _ => Heard::Passed,
-    }
-}
-
-/// Why the native app refuses what Electron's main does: not yet, and which wave brings it. The runtime logs it with the
-/// request it fails, and says its own words where a person sees the failure.
-fn refused(what: &str) -> String {
-    format!("the native app has no {what} yet")
-}
-
-fn failed(what: &str) -> Answer {
-    Answer {
-        value: None,
-        error: Some(refused(what)),
     }
 }
 
@@ -110,7 +90,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn refuses_what_it_cant_do_yet_with_the_request_it_answers() {
+    fn hands_the_pages_what_is_theirs_and_leaves_what_is_the_services() {
         // A seal is the services' to answer, with the keyring: nothing is answered here.
         assert_eq!(
             hear(&FromRuntime::Seal {
@@ -131,14 +111,6 @@ mod tests {
                 call: json!({ "op": "state" }),
             })
         );
-        assert!(matches!(
-            hear(&FromRuntime::Computer {
-                id: "c".into(),
-                owner: json!({}),
-                call: json!({})
-            }),
-            Heard::Answer(ToRuntime::ComputerDone { .. })
-        ));
     }
 
     #[test]

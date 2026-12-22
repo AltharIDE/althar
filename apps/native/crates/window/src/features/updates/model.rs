@@ -105,7 +105,7 @@ impl UpdatesModel {
     }
 
     pub fn restart(&self) {
-        self.host.restart_into_update();
+        self.scope.detach(self.host.restart_into_update());
     }
 
     /// The release the workspace's workers are brought to, as it says it.
@@ -163,7 +163,7 @@ impl UpdatesModel {
             return;
         }
         self.checking.set(true);
-        let (looking, checking) = (self.host.check_for_update(), self.checking.clone());
+        let (looking, checking) = (self.host.check_update(), self.checking.clone());
         self.scope.detach(async move {
             looking.await;
             checking.set(false);

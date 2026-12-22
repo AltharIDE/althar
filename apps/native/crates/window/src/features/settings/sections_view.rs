@@ -8,6 +8,7 @@ use althar_kit::css::{Module, el};
 use althar_kit::foundations::{Icon, IconName};
 use althar_kit::primitives::{Problem, Segmented, SegmentedOption};
 use althar_kit::seal::SealFacts;
+use althar_kit_chrome::update_ready::UpdateReady;
 use althar_kit_setup::new_project_defaults::NewProjectDefaults;
 use althar_kit_setup::{
     AboutHeader, AgentsAtOnce, AgentsAtOnceProps, AtOnceMachine, BrowserPreferences, CoAuthor,
@@ -24,10 +25,13 @@ use serde_json::Value;
 use super::cards::SYSTEM_SOUND;
 use super::choices::{Choices, alike};
 use super::storage::StorageModel;
+use crate::features::report::words::About;
 use crate::host::{Hosted, NotificationsShown, Platform, StoragePlace};
 use crate::shared::code::open_in::EditorList;
 use crate::shared::window::preferences::PreferencesModel;
+use crate::shared::window::update::UpdateModel;
 use crate::shared::words::{device, short_folder};
+use crate::views::{Goes, Going};
 
 static STYLES: Module = Module::new("renderer/features/settings/setting/Settings.module.css");
 
@@ -614,8 +618,24 @@ const SAMPLE_REVIEWER: &str = "GPT-6.1 Sol";
 
 /* ---- about ---- */
 
+/// Althar's own update, ready to install: a quiet line beside its version.
+fn update_line(model: &Rc<UpdateModel>) -> Option<UpdateReady> {
+    let ready = model.ready()?;
+    let mut line = UpdateReady::new("about-update", ready.version).restarting(ready.restarting);
+    if let Some(error) = ready.error {
+        line = line.error(error);
+    }
+    if ready.restarts {
+        let restarts = model.clone();
+        line = line.on_restart(move |_, _| restarts.restart());
+    }
+    Some(line)
+}
+
 pub fn about(
     model: &PreferencesModel,
+    update: &Rc<UpdateModel>,
+    goes: &Goes,
     host: &Hosted,
     storage: Option<&Rc<StorageModel>>,
     on_free_up: impl Fn(&mut Window, &mut App) + 'static,
@@ -625,7 +645,19 @@ pub fn about(
     let mut head = AboutHeader::new("about")
         .website(WEBSITE)
         .notes(CHANGELOG)
-        .community(COMMUNITY);
+        .community(COMMUNITY)
+        .checking(update.checking())
+        .on_report({
+            let goes = goes.clone();
+            move |_, cx| goes.tell(Going::Report(About::Asked), cx)
+        });
+    if let Some(line) = update_line(update) {
+        head = head.update(line);
+    }
+    if update.checks() {
+        let checks = update.clone();
+        head = head.on_check(move |_, _| checks.check());
+    }
     if let Some(version) = host.app_version() {
         head = head.version(version);
     }
