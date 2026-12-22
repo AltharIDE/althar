@@ -200,6 +200,10 @@ impl Host for ElsewhereHost {
         self.0.set_app_icon(icon)
     }
 
+    fn worker_copies(&self) -> Option<Rc<dyn WorkerCopies>> {
+        self.0.worker_copies()
+    }
+
     fn task_folders(&self) -> Option<Rc<dyn TaskFoldersHost>> {
         self.0.task_folders()
     }

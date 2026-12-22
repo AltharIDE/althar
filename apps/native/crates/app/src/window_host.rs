@@ -33,6 +33,7 @@ use althar_window::host::{
     AddedFrom, AppIconChoice, ClonePlace, EdgePlace, EdgeRoom, Feature, FoundRepositories,
     FoundRepository, Host, ImageRefused, NotificationsShown, OpenedReport, PickFor, PictureKept,
     ReportChoices, SentReport, StoragePlace, TaskFoldersHost, UpdateGlance, WelcomeMilestone,
+    WorkerCopies,
 };
 use althar_window::shared::account::cloud_account::{
     CLOUD_PICTURE_BYTES, Picture as Portrait, choose_picture_words,
@@ -50,6 +51,7 @@ use serde_json::Value;
 use crate::pictures::Sent as SentPictures;
 use crate::task_folders::AppTaskFolders;
 use crate::updating::{Done, UpdateAsk};
+use crate::worker_copy::AppWorkerCopies;
 use crate::workers::AppWorkers;
 
 /// How long the runtime may take to grant a folder: it only keeps it, unless it is still starting.
@@ -795,6 +797,12 @@ impl Host for AppHost {
 
     fn restart_into_update(&self) -> BoxedLocal<()> {
         self.of_update(UpdateAsk::Restart)
+    }
+
+    fn worker_copies(&self) -> Option<Rc<dyn WorkerCopies>> {
+        Some(Rc::new(AppWorkerCopies {
+            cx: self.cx.clone(),
+        }))
     }
 
     fn task_folders(&self) -> Option<Rc<dyn TaskFoldersHost>> {
