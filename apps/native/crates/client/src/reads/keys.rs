@@ -514,6 +514,50 @@ pub fn document(thread_id: &str, path: &str, version: &str) -> Read<althar_contr
     .kept_for(Some(FIVE_MINUTES))
 }
 
+/// A CSV or TSV's page of rows, from its start or `after` the last (`['table', threadId, path, version, byte]`).
+pub fn table(
+    thread_id: &str,
+    path: &str,
+    version: &str,
+    after: Option<althar_contract::TablePlace>,
+) -> Read<althar_contract::TablePage> {
+    Read::call::<calls::ReadTable>(
+        ReadKey::new("table")
+            .of(thread_id.to_owned())
+            .of(path.to_owned())
+            .of(version.to_owned())
+            .of(after.as_ref().map_or(0, |after| after.byte).to_string()),
+        althar_contract::ReadTablePayload {
+            thread_id: thread_id.to_owned(),
+            path: path.to_owned(),
+            after,
+            ..Default::default()
+        },
+    )
+    .kept_for(Some(FIVE_MINUTES))
+}
+
+/// How many rows that table has, read to its end for them, as it was at `version`
+/// (`['tableRows', threadId, path, version]`).
+pub fn table_rows(
+    thread_id: &str,
+    path: &str,
+    version: &str,
+) -> Read<althar_contract::CountTableRowsSuccess> {
+    Read::call::<calls::CountTableRows>(
+        ReadKey::new("tableRows")
+            .of(thread_id.to_owned())
+            .of(path.to_owned())
+            .of(version.to_owned()),
+        althar_contract::CountTableRowsPayload {
+            thread_id: thread_id.to_owned(),
+            path: path.to_owned(),
+            ..Default::default()
+        },
+    )
+    .kept_for(Some(FIVE_MINUTES))
+}
+
 /// How long what a thread's parts read is kept once nothing shows it.
 const FIVE_MINUTES: u64 = 5 * 60_000;
 

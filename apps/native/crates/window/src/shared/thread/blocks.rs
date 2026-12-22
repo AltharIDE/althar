@@ -1182,3 +1182,27 @@ pub fn blocks_of(
     }));
     drawn
 }
+
+/// What the person said that the thread's failed last turn took and holds for them: that turn's Try again is the one for
+/// it, so its own line offers none. Held behind turns since, its line is the only place to try it again. The blocks it is
+/// in, straight before that turn (the renderer's `ThreadBlocks`, `onFailed`); none where the last turn didn't fail.
+pub fn held_by_failed(blocks: &[Block]) -> std::ops::Range<usize> {
+    let none = 0..0;
+    let Some(last) =
+        (blocks.iter()).rposition(|block| matches!(block, Block::Turn(_) | Block::Waiting(_)))
+    else {
+        return none;
+    };
+    let failed = match &blocks[last] {
+        Block::Turn(turn) if !turn.live => matches!(
+            turn.said.last(),
+            Some(Part::Notice(notice)) if notice.tone == NoticeItemContentSeverity::Error
+        ),
+        _ => false,
+    };
+    if !failed {
+        return none;
+    }
+    let before = (blocks[..last].iter()).rposition(|block| matches!(block, Block::Turn(_)));
+    before.map_or(0, |at| at + 1)..last
+}

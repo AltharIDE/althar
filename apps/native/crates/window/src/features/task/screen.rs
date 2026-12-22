@@ -1735,6 +1735,20 @@ impl TaskScreen {
             self.beside = None;
             hide(&head.task.id, cx);
         }
+        self.opened.set_editor({
+            let (me, worktree) = (cx.entity().downgrade(), head.task.worktree.clone());
+            let editor = self.editor(head).is_some();
+            move |path| {
+                let path = crate::shared::items::handed::editor_path(path, worktree.as_deref())
+                    .filter(|_| editor)?;
+                let me = me.clone();
+                Some(Rc::new(move |_: &mut Window, cx: &mut App| {
+                    if let Some(me) = me.upgrade() {
+                        me.read(cx).open_file(Some(path.clone()));
+                    }
+                }))
+            }
+        });
         let (beside, opened) = (self.beside.clone(), self.opened.clone());
         let page = beside.is_some() || opened.is_page();
         let versions = rounds_drawn.versions.clone();

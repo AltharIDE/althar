@@ -3495,7 +3495,7 @@ mod tests {
     /// block is as tall as the picture is drawn.
     #[test]
     fn a_picture_wider_than_its_block_is_as_much_shorter_and_so_is_its_block() {
-        use crate::foundations::picture::Still;
+        use crate::foundations::picture::Raster;
 
         let mut app = app();
         let cx = app.add_empty_window();
@@ -3521,7 +3521,7 @@ mod tests {
                 let picture = div()
                     .relative()
                     .min_w_0()
-                    .child(Still::new(image))
+                    .child(Raster::new(image))
                     .child(record(&seen));
                 div()
                     .root_type(&theme)

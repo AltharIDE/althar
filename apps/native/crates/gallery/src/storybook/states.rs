@@ -314,9 +314,14 @@ fn sized(node: Option<&Value>) -> bool {
     };
     let own = (element.props.get("style")).and_then(|style| style.get("width"));
     let prop = (element.props.get("width")).filter(|_| !element.is_html());
-    [own, prop]
+    if [own, prop]
         .into_iter()
         .any(|width| matches!(width, Some(Value::Number(_))))
+    {
+        return true;
+    }
+    // A story's own component is what it renders (`Agents`, a div of a default width).
+    matches!(&element.kind, ElementKind::Local(Some(rendered)) if sized(Some(rendered)))
 }
 
 /// Whether a cell's part grows in its stage: its own `style` sets `flex` (`flex: 1`), as a part as wide as its cell's.
