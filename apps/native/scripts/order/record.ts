@@ -1,6 +1,8 @@
 /**
- * Writes functions.txt: the functions the app runs from its start through each of the memory budget's scenarios
- * (conformance/budget), which open on Home, open tasks, scroll through a thread and read a diff.
+ * Writes functions.txt: the functions the app runs from its start through two of the memory budget's scenarios
+ * (conformance/budget), ten tasks opened and a long thread scrolled through, and around its other screens (around.ts).
+ * The budget's other scenarios aren't recorded, `readme-pictures` and `board-1200` among them: they say what the order
+ * gives a screen it wasn't made from.
  *
  *   bun run order
  *
@@ -38,16 +40,17 @@ const addresses = join(out, 'addresses')
 writeFileSync(addresses, `${[...names.keys()].toSorted().join('\n')}\n`)
 
 const keys = new Set<string>()
-for (const scenario of SCENARIOS) {
-  const into = join(out, scenario)
-  execFileSync('bun', ['run', 'budget', scenario, '--app', 'native', '--cold', '--node', node, '--', ran, addresses, into, app], {
-    cwd: native,
-    stdio: 'inherit',
-  })
+/** Runs `script` with the app under ran.c as its command, and takes down what ran. */
+const record = (name: string, script: ReadonlyArray<string>) => {
+  const into = join(out, name)
+  execFileSync('bun', [...script, ran, addresses, into, app], { cwd: native, stdio: 'inherit' })
   for (const address of readFileSync(into, 'utf8').trim().split('\n'))
-    for (const name of names.get(address.padStart(16, '0')) ?? []) keys.add(keyOf(name))
-  console.warn(`${scenario}: ${keys.size} functions so far`)
+    for (const one of names.get(address.padStart(16, '0')) ?? []) keys.add(keyOf(one))
+  console.warn(`${name}: ${keys.size} functions so far`)
 }
+for (const scenario of SCENARIOS)
+  record(scenario, ['run', 'budget', scenario, '--app', 'native', '--cold', '--node', node, '--settle', '10', '--samples', '1', '--'])
+record('around', [join(import.meta.dirname, 'around.ts')])
 
 writeFileSync(
   join(import.meta.dirname, 'functions.txt'),

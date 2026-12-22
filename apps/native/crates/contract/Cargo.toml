@@ -10,6 +10,7 @@ license.workspace = true
 
 [dependencies]
 # Futures alone, so the client runs on whatever executor its app has: GPUI's, or a thread of its own.
+async-channel = "=2.5.0"
 async-io = "=2.7.0"
 base64 = "=0.22.1"
 futures-channel = "=0.3.34"

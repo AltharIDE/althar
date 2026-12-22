@@ -1752,7 +1752,7 @@ impl Css {
             None => {}
         }
         if let Some(shadows) = &self.shadows {
-            style.box_shadow = Some(shadows.clone());
+            style.box_shadow = Some(back_to_front(shadows));
         }
         if let Some(backdrop) = self.backdrop {
             style.backdrop = Some(backdrop);
@@ -2692,6 +2692,11 @@ fn backdrop(terms: &[Term], reading: &Reading) -> Option<Option<BackdropFilter>>
 }
 
 /// A `box-shadow` list: tokens of shadows, or shadows written out.
+/// CSS's `box-shadow` as GPUI paints a list: CSS has its first in front, and GPUI paints each over the one before it.
+pub(super) fn back_to_front(shadows: &[BoxShadow]) -> Vec<BoxShadow> {
+    shadows.iter().rev().cloned().collect()
+}
+
 fn shadows(terms: &[Term], reading: &Reading) -> Option<Vec<BoxShadow>> {
     if let [Term::Ident(none)] = terms
         && none == "none"
@@ -2742,9 +2747,8 @@ fn shadows(terms: &[Term], reading: &Reading) -> Option<Vec<BoxShadow>> {
 }
 
 /// How many times `repeat()` repeats: a whole number, a custom property's as well.
-fn repeats(count: &str, reading: &Reading) -> Option<usize> {
-    let count = expand(terms(count), reading, 0)?;
-    let [count] = count.as_slice() else {
+fn repeats(count: &[Term], reading: &Reading) -> Option<usize> {
+    let [count] = count else {
         return None;
     };
     number_in(count, reading)
@@ -2758,9 +2762,11 @@ fn tracks(terms: &[Term], reading: &Reading) -> Option<Vec<Track>> {
     for term in terms {
         match term {
             Term::Function(name, inner) if name == "repeat" => {
-                let (count, track) = inner.split_once(',')?;
-                let count = repeats(count, reading)?;
-                let each = tracks(&expand(self::terms(track), reading, 0)?, reading)?;
+                // Its comma is the first once what it holds is read: `var(--columns, 4)` has one of its own.
+                let held = expand(self::terms(inner), reading, 0)?;
+                let comma = held.iter().position(|term| matches!(term, Term::Comma))?;
+                let count = repeats(&held[..comma], reading)?;
+                let each = tracks(&held[comma + 1..], reading)?;
                 for _ in 0..count {
                     found.extend(each.iter().copied());
                 }
@@ -2851,6 +2857,17 @@ mod tests {
             css.declare(name, value, &reading);
         }
         css
+    }
+
+    /// A phone's rim: the ring named first lies over the wider one named after it, so it is painted last.
+    #[test]
+    fn paints_the_first_shadow_in_front() {
+        let css = read(&[("box-shadow", "0 0 0 6px #ffffff, 0 0 0 7px #000000")]);
+        let spreads: Vec<f32> = back_to_front(&css.shadows.unwrap())
+            .iter()
+            .map(|shadow| f32::from(shadow.spread_radius))
+            .collect();
+        assert_eq!(spreads, [7., 6.]);
     }
 
     /// `text-wrap` sets the mode beside the style: `wrap` unless it says `nowrap`, whatever it says of the style.
@@ -3158,6 +3175,20 @@ mod tests {
         css.declare("rotate", "x 45deg", &reading);
         assert_eq!(css.unread.len(), 3);
         assert_eq!(css.extra.rotate, Some(0.5));
+    }
+
+    /// ControlCenter's columns: a custom property with a fallback has a comma of its own, inside `repeat()`'s count.
+    #[test]
+    fn repeats_as_many_times_as_a_property_says() {
+        let columns = |value: &str| {
+            let css = read(&[("grid-template-columns", value)]);
+            assert_eq!(css.unread, Vec::<String>::new());
+            css
+        };
+        assert_eq!(
+            columns("repeat(var(--columns, 4), minmax(0, 1fr))"),
+            columns("repeat(4, minmax(0, 1fr))")
+        );
     }
 
     #[test]

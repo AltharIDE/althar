@@ -15,6 +15,7 @@ goes ([the plan](../../../docs/plans/native.md), "What GPUI lacks"; [the gates](
 | `gpui-component` | 1.0.0 | the same commit, `crates/component` | Apache-2.0 |
 | `gpui_platform_apple` | 0.3.0 | `gpui`'s commit, `crates/gpui_platform_apple` | Apache-2.0 |
 | `gpui_platform_macos` | 0.3.0 | the same, `crates/gpui_platform_macos` | Apache-2.0 |
+| `gpui_platform_linux` | 0.3.0 | the same, `crates/gpui_platform_linux` | Apache-2.0 |
 | `gpui_platform_windows` | 0.3.0 | the same, `crates/gpui_platform_windows` | Apache-2.0 |
 | `gpui_renderer_d3d11` | 0.3.0 | the same, `crates/gpui_renderer_d3d11` | Apache-2.0 |
 | `taffy` | 0.16.1 | [DioxusLabs/taffy](https://github.com/DioxusLabs/taffy) | MIT |
@@ -395,10 +396,17 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     item's top, as one brought in with room above it, left that room blank until the person scrolled. The items before it
     are measured up to the view's top, and the list's place is in the one there.
 
-76. **What fades as one is drawn into the window's own texture** (`gpui_renderer_wgpu`), where the platform lets it be
-    copied from. Patch 73 drew a frame that has a faded group into a texture as large as the window, and that to the
-    window: 10 MB of the ten tasks' screen on Linux for good, as the allocator keeps what a view's fade took. A frame
-    with a blur is still drawn so, since a blur samples what is under it; and a pipeline is made as it is first taken.
+76. **Files copied in a file manager are pasted as files on Linux** (`gpui_platform_linux`). The clipboard was read as a
+    picture or as text alone, so a file manager's files came as their paths' text. Their list (`text/uri-list`) is read
+    first, on X11 and on Wayland, with the paths as text beside it for a field that takes no files, as on a Mac; one of
+    links is read as text still. A long list dragged in on X11 was cut at 4 KB, and is read whole.
+
+77. **What fades as one over one colour keeps no copy** (`gpui`, `gpui_renderer_wgpu`). Patch 73 kept a copy of what is
+    under a faded group. Under a view that fades in is its window's ground, one colour: that colour laid over it, as opaque
+    as it isn't, gives the same pixels. Where more shows there, WGPU drew the frame into a texture as large as the window,
+    and that to the window, 10 MB of the ten tasks' screen for good; its copies are now made of the window's own texture,
+    where the platform lets it be copied from, unless something blurs. A pipeline is made as it is first taken.
+
 
 ### What the patches don't do yet
 

@@ -214,7 +214,8 @@ impl Beside {
     }
 
     /// How long the person has pages keep what they keep; given once, as Althar starts, when what a quit left behind that was
-    /// to go with it goes. Not ported: what a task kept that was settled while Althar wasn't running.
+    /// to go with it goes. What a task kept that was settled while Althar wasn't running goes
+    /// once the runtime is there to say so ([`Beside::owners_kept`]).
     pub fn set_keep(&self, keep: Keep) {
         if self.keep.set(keep).is_err() || !clears_at(self.keeps(), Moment::Started) {
             return;
@@ -241,6 +242,11 @@ impl Beside {
                 let _ = std::fs::remove_dir_all(folder);
             }
         }
+    }
+
+    /// Whether how long pages keep things is known: nothing is thrown away on a guess.
+    pub fn knows_keep(&self) -> bool {
+        self.keep.get().is_some()
     }
 
     /// How long pages keep their cookies: until the task is done, where the person's choice isn't known yet.
@@ -378,8 +384,20 @@ impl Beside {
         Some((held.page, heard))
     }
 
-    /// Closes the pages of owners whose tasks are settled or projects removed (`settled`/`forget` in main).
+    /// The owners whose pages kept something, for the runtime to say which are over (pages.ts's `ownersOnDisk`).
+    pub fn owners_kept(&self) -> Vec<String> {
+        let folders = self.web.profiles().into_iter();
+        folders
+            .filter_map(|(_, folder)| Some(owner_of_folder(&folder)?.id))
+            .collect()
+    }
+
+    /// Tasks settled, or projects removed: their pages close and what they kept goes, unless the person has each site
+    /// keep its own, which leaves both (pages.ts's `moment`).
     pub fn settle(&self, owners: &[String]) {
+        if !clears_at(self.keeps(), Moment::Settled) {
+            return;
+        }
         for owner in owners {
             locked(&self.asleep).remove(owner);
             let held = locked(&self.pages).remove(owner);
@@ -390,10 +408,8 @@ impl Beside {
             if let Some(tunnels) = self.tunnels.get() {
                 tunnels.release(owner);
             }
-            // What its pages kept goes with it, once CEF has let go of the files, but where sites keep their own.
-            let goes = clears_at(self.keeps(), Moment::Settled);
-            let folder = self.folder_of(owner).filter(|_| goes);
-            if let Some(folder) = folder {
+            // What its pages kept goes with it, once CEF has let go of the files.
+            if let Some(folder) = self.folder_of(owner) {
                 std::thread::spawn(move || {
                     std::thread::sleep(Duration::from_secs(2));
                     let _ = std::fs::remove_dir_all(folder);
@@ -860,6 +876,32 @@ impl Beside {
         Ok(())
     }
 
+    /// Clears what every page beside a conversation kept, at the person's word (pages.ts's `clearAll`): each open page's
+    /// through its DevTools, loaded again after, and the folder whole of every one with no page open. Blocking.
+    pub fn clear_all(&self) -> Result<(), String> {
+        let open: Vec<String> = locked(&self.pages).keys().cloned().collect();
+        let mut failed = Ok(());
+        for owner in open {
+            // One closed meanwhile has its folder below.
+            if let Err(why) = self.clear(&owner)
+                && self.page_of(&owner).is_some()
+            {
+                failed = Err(why);
+            }
+        }
+        // Held as they go, so a page opened then opens on what is left of it: nothing.
+        let _opens = locked(&self.opens);
+        for (folder, name) in self.web.profiles() {
+            if owner_of_folder(&name).is_some_and(|owner| self.page_of(&owner.id).is_none())
+                && let Err(why) = std::fs::remove_dir_all(folder)
+                && why.kind() != std::io::ErrorKind::NotFound
+            {
+                failed = Err(why.to_string());
+            }
+        }
+        failed
+    }
+
     /// The folder of an owner's profile.
     fn folder_of(&self, owner: &str) -> Option<String> {
         let owner = owner_of_str(owner)?;
@@ -908,7 +950,8 @@ impl Beside {
             standing.clone(),
             (watchers.clone(), newest.clone(), logs.clone()),
         );
-        let pages = self.pages.clone();
+        let (pages, asleep) = (self.pages.clone(), self.asleep.clone());
+        let outside = self.outside.clone();
         let owner_id = owner.id.clone();
         // The folder Electron's partition kept it in (`task-<hex>`), so what a page kept is found the same way.
         let profile = partition_of(owner)
@@ -931,6 +974,8 @@ impl Beside {
                 ways,
                 move |event| {
                     let (watchers, newest, logs) = &kept;
+                    // What the person's browser opens, where no view of the page is there to open it.
+                    let mut unseen = None;
                     match &event {
                         PageEvent::Frame { .. } => *locked(newest) = Some(event.clone()),
                         PageEvent::Said(FromHelper::Address {
@@ -1044,10 +1089,11 @@ impl Beside {
                                 return;
                             }
                         }
-                        PageEvent::Said(FromHelper::Outside { url, .. }) => {
+                        PageEvent::Said(FromHelper::Outside { url, from, .. }) => {
                             if let Some(service) = sign_in_of(url) {
                                 locked(&keep).line = Some(Line::SignIn(service));
                             }
+                            unseen = Some(from.as_ref().unwrap_or(url).clone());
                         }
                         PageEvent::Said(FromHelper::Asked { what, .. }) => {
                             let mut standing = locked(&keep);
@@ -1058,7 +1104,10 @@ impl Beside {
                             });
                         }
                         PageEvent::Said(FromHelper::Crashed { .. }) => {
-                            locked(&keep).line = Some(Line::Gone)
+                            let mut standing = locked(&keep);
+                            standing.line = Some(Line::Gone);
+                            standing.loading = false;
+                            standing.dialog = None;
                         }
                         PageEvent::Said(FromHelper::Closed { .. }) | PageEvent::Gone => {
                             let mut pages = locked(&pages);
@@ -1068,14 +1117,33 @@ impl Beside {
                                     .is_some_and(|held| Some(held.page) == page_in(&event))
                             {
                                 pages.remove(&owner_id);
+                                // The whole helper went, not the page: it opens again where it was, as one asleep does.
+                                if matches!(event, PageEvent::Gone) {
+                                    let standing = locked(&keep);
+                                    locked(&asleep).insert(
+                                        owner_id.clone(),
+                                        Asleep {
+                                            url: standing.url.clone(),
+                                            title: standing.title.clone(),
+                                        },
+                                    );
+                                }
                             }
                         }
                         _ => {}
                     }
-                    locked(watchers).retain(|watcher| watcher.send(event.clone()).is_ok());
+                    let watched = {
+                        let mut watchers = locked(watchers);
+                        watchers.retain(|watcher| watcher.send(event.clone()).is_ok());
+                        !watchers.is_empty()
+                    };
+                    if let (false, Some(address), Some(outside)) = (watched, unseen, outside.get())
+                    {
+                        outside(&address);
+                    }
                 },
             )
-            .map_err(|why| format!("Althar couldn’t open the page: {why:?}"))?;
+            .map_err(|why| why.words())?;
         // The page's console, kept from its start for `logs`.
         if let Some(devtools) = self.web.devtools(page) {
             let logs = logs.clone();
@@ -1183,5 +1251,30 @@ fn page_in(event: &PageEvent) -> Option<PageId> {
     match event {
         PageEvent::Said(FromHelper::Closed { page }) => Some(*page),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Settings' Clear all: what every page kept goes, those of a launch before this one among them, and nothing else.
+    #[test]
+    fn clears_what_every_page_kept_and_nothing_elses() {
+        let cache = std::env::temp_dir().join(format!("althar-clear-all-{}", std::process::id()));
+        let of = |name: &str| cache.join(name);
+        let (task, project) = (
+            format!("task-{}", "a".repeat(32)),
+            format!("project-{}", "b".repeat(32)),
+        );
+        for name in [task.as_str(), project.as_str(), "canvases"] {
+            std::fs::create_dir_all(of(name)).unwrap();
+            std::fs::write(of(name).join("Cookies"), "kept").unwrap();
+        }
+        let beside = Beside::new(Web::new("x".into(), cache.clone(), "t"), String::new());
+        assert_eq!(beside.clear_all(), Ok(()));
+        assert!(!of(&task).exists() && !of(&project).exists());
+        assert!(of("canvases").join("Cookies").exists());
+        let _ = std::fs::remove_dir_all(cache);
     }
 }
