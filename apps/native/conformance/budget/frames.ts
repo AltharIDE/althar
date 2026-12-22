@@ -93,14 +93,16 @@ const { NATIVE_RUNTIME, nativeDriver } = await import('./native')
 
 const rows: Row[] = []
 
-/** Launches the app on `facts`' profile and counts on each screen `take` brings it to. */
-const on = async (facts: Facts, log: string, take: (on: NativeDriver) => Promise<void>) => {
+/** Launches the app on `facts`' profile, a profile no one has set up yet where `first`, and counts on each screen `take` brings it to. */
+const on = async (facts: Facts, log: string, first: boolean, take: (on: NativeDriver) => Promise<void>) => {
   driver = nativeDriver(
     facts,
     { width, height },
     { command, runtime: NATIVE_RUNTIME, log: join(out, log), ...(values.node === undefined ? {} : { node: values.node }) },
   )
   await driver.launch()
+  // What the runtime reads as it starts, and the window hears of, is over: half a minute of it.
+  if (!first) await Bun.sleep(30_000)
   await take(driver)
   const done = driver
   driver = undefined
@@ -139,7 +141,7 @@ try {
   const [task] = facts.tasks
   if (project === undefined || task === undefined) throw new Error('Nothing in the seeded profile')
   say(`     ${'a second of'.padEnd(44)} ${['drawn', 'shown', 'cpu ms'].map((name) => name.padStart(10)).join('  ')}`)
-  await on(facts, 'frames.log', async (app) => {
+  await on(facts, 'frames.log', false, async (app) => {
     for (const [name, open] of [
       ['Home', 'open home'],
       ['A project', `open project ${project.id}`],
@@ -160,7 +162,7 @@ try {
   // A profile no one has set up yet: what the first run opens on.
   const home = mkdtempSync(join(tmpdir(), 'althar-first-'))
   try {
-    await on({ ...facts, home }, 'frames-first.log', async (app) => {
+    await on({ ...facts, home }, 'frames-first.log', true, async (app) => {
       // Each of its steps, as far as its main button goes: its picture arrives, then stands, over Althar's light, which drifts.
       const step = async () => {
         const { texts } = (await app.ask('tree')) as { texts?: ReadonlyArray<{ readonly text: string }> }
