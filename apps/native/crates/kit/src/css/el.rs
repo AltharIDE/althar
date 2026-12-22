@@ -71,6 +71,7 @@ use gpui_kit::{
 
 use super::{
     Css, Display, Len, LineHeight, ListType, Paint,
+    gradient::Layers,
     marker::Marker,
     resolve::{self, Media, Vars},
     select::State,
@@ -774,6 +775,108 @@ fn ease<T: Interpolate + Clone + PartialEq + 'static>(
     eased.value
 }
 
+/// A length a transition eases: so many px, and a share of what holds it.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Reach {
+    px: f32,
+    share: f32,
+}
+
+impl Reach {
+    /// `len`, where one length runs to another by the px and the share of each: `auto` and what is worked out as it is
+    /// laid out (`min()`, `max-content`) don't, as CSS has it of `auto`.
+    fn of(len: Option<Len>, em: f32) -> Option<Reach> {
+        match len? {
+            Len::Percent(share) => Some(Reach { px: 0., share }),
+            Len::Calc { px, share } => Some(Reach { px, share }),
+            len => len.px(em).map(|px| Reach { px, share: 0. }),
+        }
+    }
+
+    fn length(self) -> Length {
+        match (self.px, self.share) {
+            (0., share) if share != 0. => gpui_kit::relative(share).into(),
+            (px, 0.) => gpui_kit::px(px).into(),
+            (px, share) => Length::Calc(gpui_kit::px(px), share),
+        }
+    }
+
+    /// As a padding, which is px or a share: of both, what the greater part of a move to one of them is.
+    fn definite(self) -> DefiniteLength {
+        match self.share {
+            0. => gpui_kit::px(self.px).into(),
+            share => gpui_kit::relative(share),
+        }
+    }
+}
+
+impl Interpolate for Reach {
+    fn interpolate(&self, to: &Self, progress: f32) -> Self {
+        Reach {
+            px: motion::mix(self.px, to.px, progress),
+            share: motion::mix(self.share, to.share, progress),
+        }
+    }
+}
+
+/// Four sides' lengths, eased together.
+#[derive(Clone, Debug, PartialEq)]
+struct Sides([Reach; 4]);
+
+impl Interpolate for Sides {
+    fn interpolate(&self, to: &Self, progress: f32) -> Self {
+        Sides(std::array::from_fn(|side| {
+            self.0[side].interpolate(&to.0[side], progress)
+        }))
+    }
+}
+
+/// The lengths of an element's box its transitions ease, each with its channel's name and the properties that name it.
+const SPANS: [(&str, &[&str]); 18] = [
+    ("css-width", &["width"]),
+    ("css-height", &["height"]),
+    ("css-top", &["top", "inset"]),
+    ("css-right", &["right", "inset"]),
+    ("css-bottom", &["bottom", "inset"]),
+    ("css-left", &["left", "inset"]),
+    ("css-margin-top", &["margin-top", "margin"]),
+    ("css-margin-right", &["margin-right", "margin"]),
+    ("css-margin-bottom", &["margin-bottom", "margin"]),
+    ("css-margin-left", &["margin-left", "margin"]),
+    ("css-padding-top", &["padding-top", "padding"]),
+    ("css-padding-right", &["padding-right", "padding"]),
+    ("css-padding-bottom", &["padding-bottom", "padding"]),
+    ("css-padding-left", &["padding-left", "padding"]),
+    ("css-radius-top-left", &["border-radius"]),
+    ("css-radius-top-right", &["border-radius"]),
+    ("css-radius-bottom-right", &["border-radius"]),
+    ("css-radius-bottom-left", &["border-radius"]),
+];
+
+type Spans = [Option<Reach>; SPANS.len()];
+
+/// [`SPANS`] as an element's style has them: a margin or a padding it doesn't set is none, and a share of its box as a
+/// corner stays one.
+fn spans(css: &Css, em: f32) -> Spans {
+    let none = Some(Reach::default());
+    let corner = |at: usize| match css.radius[at] {
+        Some(Len::Percent(_)) => None,
+        radius => Reach::of(radius, em).or(none.filter(|_| radius.is_none())),
+    };
+    let around = |len: Option<Len>| match len {
+        None => none,
+        len => Reach::of(len, em),
+    };
+    std::array::from_fn(|at| match at {
+        0 => Reach::of(css.width, em),
+        1 => Reach::of(css.height, em),
+        2..6 => Reach::of(css.inset[at - 2], em),
+        6..10 => around(css.margin[at - 6]),
+        10..14 => around(css.padding[at - 10]),
+        _ => corner(at - 14),
+    })
+}
+
 /// What of an element's look is eased: each as its CSS has it, until a transition or an animation says otherwise.
 #[derive(Clone, PartialEq)]
 struct Look {
@@ -781,6 +884,8 @@ struct Look {
     /// Whether its background is a colour `color-mix()` made ([`Css::background_mixed`]).
     background_mixed: bool,
     colour: Option<Hsla>,
+    /// Its underline's colour, where it says one (`text-decoration-color`).
+    decoration: Option<Hsla>,
     border: Option<Hsla>,
     shadows: Option<Shadows>,
     opacity: f32,
@@ -794,12 +899,15 @@ struct Look {
     sy: f32,
     /// `rotate` and `transform: rotate()` together, in quarter turns clockwise.
     turns: f32,
-    /// Its `width` and `height`, where they are lengths: what a transition of a size eases (Switch's knob).
-    width: Option<f32>,
-    height: Option<f32>,
+    /// The lengths of its box a transition moves now ([`SPANS`]), `None` where they are as its style has them.
+    spans: Option<Box<Spans>>,
+    /// `clip-path: inset()`, where it says one.
+    clip: Option<[Reach; 4]>,
     /// Where the round of an animation that moves it for ever starts, in shares of its own size: where the web has it
     /// settle.
     round: Option<(f32, f32)>,
+    /// Where its background's layers are, where it says (`background-position`).
+    slide: Option<[value::Place; 2]>,
     /// Whether an animation or a transition of its own runs, or has just ended.
     ran: bool,
     /// What the scene moves it by for ever, on top of the rest.
@@ -835,7 +943,12 @@ impl Look {
                 _ => None,
             },
             background_mixed: css.background_mixed,
-            colour: css.colour,
+            // Words filled by their background are drawn opaque for it to colour, whatever hides them of their own.
+            colour: match css.extra.filled && css.extra.layers.is_some() {
+                true => Some(gpui_kit::black()),
+                false => css.colour,
+            },
+            decoration: css.decoration_colour.flatten(),
             border: css.border_colour,
             shadows: css.shadows.clone().map(Shadows),
             opacity: css.opacity.unwrap_or(1.),
@@ -859,9 +972,13 @@ impl Look {
             ),
             turns: transform.map_or(0., |transform| transform.turns)
                 + css.extra.rotate.unwrap_or(0.),
-            width: css.width.and_then(|width| width.px(em)),
-            height: css.height.and_then(|height| height.px(em)),
+            spans: None,
+            clip: css.extra.clip.flatten().and_then(|inset| {
+                let [top, right, bottom, left] = inset.map(|len| Reach::of(Some(len), em));
+                Some([top?, right?, bottom?, left?])
+            }),
             round: None,
+            slide: css.extra.layers_at,
             ran: false,
             moved: None,
         }
@@ -904,6 +1021,9 @@ impl Look {
                 (Some(from), Some(to)) => Some(mix_colour(from, to, progress)),
                 (_, to) => to,
             },
+            decoration: Colour::legacy(self.decoration)
+                .interpolate(&Colour::legacy(to.decoration), progress)
+                .0,
             border: Colour::legacy(self.border)
                 .interpolate(&Colour::legacy(to.border), progress)
                 .0,
@@ -923,9 +1043,20 @@ impl Look {
             sx: motion::mix(self.sx, to.sx, progress),
             sy: motion::mix(self.sy, to.sy, progress),
             turns: motion::mix(self.turns, to.turns, progress),
-            width: to.width,
-            height: to.height,
+            spans: to.spans.clone(),
+            clip: match (self.clip, to.clip) {
+                (Some(from), Some(to)) => Some(std::array::from_fn(|side| {
+                    from[side].interpolate(&to[side], progress)
+                })),
+                (_, to) => to,
+            },
             round: self.round,
+            slide: match (self.slide, to.slide) {
+                (Some(from), Some(to)) => Some(std::array::from_fn(|axis| {
+                    from[axis].mix(to[axis], progress)
+                })),
+                (_, to) => to,
+            },
             moved: self.moved.clone(),
         }
     }
@@ -940,6 +1071,8 @@ struct Declared {
     opacity: Vec<bool>,
     scale: Vec<bool>,
     moved: Vec<bool>,
+    slide: Vec<bool>,
+    clip: Vec<bool>,
 }
 
 impl Declared {
@@ -957,6 +1090,8 @@ impl Declared {
                     || css.extra.translate.is_some()
                     || css.extra.rotate.is_some()
             }),
+            slide: set(|css| css.extra.layers_at.is_some()),
+            clip: set(|css| css.extra.clip.flatten().is_some()),
         }
     }
 }
@@ -1016,6 +1151,8 @@ fn sample(
         (look.dx, look.dy, look.sx, look.sy) = (at.dx, at.dy, at.sx, at.sy);
         look.turns = at.turns;
     });
+    property(&declared.slide, |look, at| look.slide = at.slide);
+    property(&declared.clip, |look, at| look.clip = at.clip);
     look
 }
 
@@ -1241,6 +1378,15 @@ struct Part {
 }
 
 impl Part {
+    /// [`Part::key`] as a number, for what reads the engine from outside: the gallery's captures and what it forces.
+    fn kept(&self) -> Option<u64> {
+        self.key().map(|key| {
+            let mut hasher = DefaultHasher::new();
+            key.hash(&mut hasher);
+            hasher.finish()
+        })
+    }
+
     /// What its kept state is found by, where it has an identity.
     fn key(&self) -> Option<ElementId> {
         self.id.clone().or_else(|| {
@@ -1305,8 +1451,14 @@ impl Build {
             within,
         };
         let root = build.plant(el, spot, named);
+        if crate::observe::READS && crate::forced::any() {
+            build.force();
+        }
         build.resolve_all(window, cx);
         if build.follow(window, cx) {
+            if crate::observe::READS && crate::forced::any() {
+                build.force();
+            }
             build.resolve_all(window, cx);
         }
         let style = window.text_style();
@@ -1473,6 +1625,33 @@ impl Build {
         }
     }
 
+    /// Puts each part in the states forced on it as an element (the gallery's `States` cells).
+    fn force(&mut self) {
+        let tree =
+            Rc::get_mut(&mut self.tree).expect("a part's tree changes only before it is drawn");
+        for part in &self.parts {
+            let Some(forced) = part
+                .kept()
+                .map(crate::forced::on)
+                .filter(|forced| forced.any())
+            else {
+                continue;
+            };
+            let node = tree.node_mut(part.node);
+            for (state, on) in [
+                (State::Hover, forced.hover),
+                (State::Active, forced.pressed),
+                (State::Focus, forced.focus),
+                (State::FocusVisible, forced.focus_visible),
+                (State::FocusWithin, forced.focus_within),
+            ] {
+                if on {
+                    node.states = node.states.with(state, true);
+                }
+            }
+        }
+    }
+
     /// Reads the states the engine follows itself, of each part a selector asked them of and whose component
     /// doesn't say them; whether any is in a state its node didn't have.
     ///
@@ -1497,7 +1676,7 @@ impl Build {
                 })
                 .read(cx)
                 .clone();
-            let holds = handle.contains_focused(window, cx);
+            let holds = crate::primitives::overlay::focus_within(&handle, window, cx);
             (handle, holds)
         };
         let keyboard = crate::control::focus_shows(window);
@@ -1618,7 +1797,7 @@ impl Build {
                     .iter()
                     .rev()
                     .find(|spec| spec.property == "all" || names.contains(&&*spec.property))?;
-                let easing = spec.easing;
+                let easing = extra.transition_easing.unwrap_or(spec.easing);
                 Some((
                     ElementId::from((key.clone(), name)),
                     Policy::new(seen_over(
@@ -1646,6 +1825,15 @@ impl Build {
                     cx,
                 )
                 .0;
+            }
+            if look.decoration.is_some()
+                && let Some((id, policy)) = eased(
+                    "css-decoration",
+                    &["text-decoration-color", "text-decoration"],
+                )
+            {
+                let line = Colour::legacy(look.decoration);
+                look.decoration = ease(&mut ran, id, line, policy, window, cx).0;
             }
             if let Some((id, policy)) = eased("css-border", &["border-color", "border"]) {
                 look.border = ease(
@@ -1680,16 +1868,26 @@ impl Build {
             if let Some((id, policy)) = eased("css-turn", &["transform", "rotate"]) {
                 look.turns = ease(&mut ran, id, look.turns, policy, window, cx);
             }
-            // A size from one length to another; to or from `auto` or a share, at once, as CSS has it.
-            if let Some(width) = look.width
-                && let Some((id, policy)) = eased("css-width", &["width"])
+            if let Some(clip) = look.clip
+                && let Some((id, policy)) = eased("css-clip", &["clip-path"])
             {
-                look.width = Some(ease(&mut ran, id, width, policy, window, cx));
+                look.clip = Some(ease(&mut ran, id, Sides(clip), policy, window, cx).0);
             }
-            if let Some(height) = look.height
-                && let Some((id, policy)) = eased("css-height", &["height"])
-            {
-                look.height = Some(ease(&mut ran, id, height, policy, window, cx));
+            // A length of its box from one to another; to or from `auto`, at once, as CSS has it.
+            if transitions.iter().any(|spec| {
+                spec.property == "all"
+                    || (SPANS.iter()).any(|(_, names)| names.contains(&&*spec.property))
+            }) {
+                let own = spans(css, em);
+                let mut now = own;
+                for ((name, names), span) in SPANS.iter().zip(&mut now) {
+                    if let Some(to) = *span
+                        && let Some((id, policy)) = eased(name, names)
+                    {
+                        *span = Some(ease(&mut ran, id, to, policy, window, cx));
+                    }
+                }
+                look.spans = (now != own).then(|| Box::new(now));
             }
         }
         for (index, animation) in animations.iter().enumerate() {
@@ -1862,7 +2060,8 @@ impl Build {
             }
         };
         // A link among words (`<a>` on its host, with its role and handlers) is one too: its host stands for it
-        // ([`Span::host`]), and what its states change of its words changes at once, without its transition.
+        // ([`Span::host`]). Its colour, and its underline's, ease in the line as its transitions and animations have
+        // them; anything else that moves makes it a box of its own.
         let hosted = matches!(part.host, Host::Stateful(_));
         inline
             && css.position != Some(gpui_kit::Position::Absolute)
@@ -1870,7 +2069,7 @@ impl Build {
                 || matches!(part.host, Host::Plain) && part.id.is_none() && part.followed.is_none())
             && (self.pseudos[at].iter().flatten()).all(|css| words_of(css).is_some())
             && (hosted || css.extra.transitions.as_ref().is_none_or(Vec::is_empty))
-            && css.extra.animations.as_ref().is_none_or(Vec::is_empty)
+            && self.inks_alone(part.node, &css.extra)
             && part.kids.iter().all(|kid| match kid {
                 Kid::Text(_) => true,
                 // What it holds is of its lines too: words, spans, and boxes that sit in a line. A block inside
@@ -1878,6 +2077,28 @@ impl Build {
                 Kid::Part(kid) => self.is_span(*kid) || self.in_line(*kid),
                 Kid::Any { inline, .. } => *inline,
             })
+    }
+
+    /// Whether the animations of the element `node`, if it has any, change nothing but its colour, once each: what a
+    /// span in a line can show without a box of its own (a diff's inks, coming from their line's).
+    fn inks_alone(&self, node: u32, extra: &value::Extra) -> bool {
+        (extra.animations.iter().flatten()).all(|animation| {
+            !extra
+                .animation_count
+                .unwrap_or(animation.count)
+                .is_infinite()
+                && resolve::keyframes(&self.tree, node, &animation.name, &self.media).is_some_and(
+                    |frames| {
+                        frames.iter().all(|(_, css)| {
+                            let colour = Css {
+                                colour: css.colour,
+                                ..Css::default()
+                            };
+                            *css == colour
+                        })
+                    },
+                )
+        })
     }
 
     /// Where the part `at` leads, if it is a link: an `<a>`'s `href`, which its host says to assistive technology
@@ -1952,7 +2173,17 @@ impl Build {
             self.spans.push(span);
         }
         let own = self.passed_to(at, inherited).under(&css);
-        let css = own.underlining(css);
+        let mut css = own.underlining(css);
+        let any = |all: usize| all > 0;
+        let eases = any(css.extra.transitions.as_ref().map_or(0, Vec::len))
+            || any(css.extra.animations.as_ref().map_or(0, Vec::len));
+        let look = eases.then(|| {
+            let key = self.parts[at].key();
+            self.look(self.parts[at].node, key, &css, own.font, window, cx)
+        });
+        if let Some(look) = &look {
+            css = inked(css, look);
+        }
         let mut span = css.apply_text(css.apply_box(Span::new(), own.font), own.font);
         if css.decoration_clone == Some(true) {
             span = span.decoration_cloned();
@@ -1989,11 +2220,40 @@ impl Build {
             if let Some(href) = href {
                 host = host.aria_url(href);
             }
+            let node = self.tree.node(part.node);
+            if let Some(look) = &look {
+                crate::observe::say(crate::observe::Said {
+                    color: look.colour,
+                    attrs: node.attrs.clone(),
+                    part: node.classes.first().map(|(_, class)| *class),
+                    moves: Some(look.moves()),
+                    ..Default::default()
+                });
+            }
             span = span.host(match (part.finish.take(), part.observed) {
                 (Some(finish), _) => finish(host),
                 (None, true) => host.observe().into_any_element(),
                 (None, false) => host.into_any_element(),
             });
+            if look.is_some() {
+                crate::observe::unsay();
+            }
+        } else if crate::observe::READS
+            && self.parts[at].sampled.is_none()
+            && let Some(look) = look.filter(|look| look.ran)
+            && let Some(name) = part_name(&self.tree, self.parts[at].node)
+        {
+            // Sampled as the web's motion capture samples the span, over its box.
+            let kept = self.parts[at].kept();
+            span = span.host(crate::observe::styled_part(
+                div().size_full().into_any_element(),
+                name,
+                kept,
+                None,
+                look.colour,
+                None,
+                look.moves(),
+            ));
         }
         if let (true, Some((name, kept))) = (crate::observe::READS, self.parts[at].sampled) {
             span = span.host(crate::observe::styled_part(
@@ -2127,6 +2387,9 @@ impl Build {
         }
         let key = self.parts[at].key();
         let look = self.look(self.parts[at].node, key, &css, font, window, cx);
+        if css.decoration_colour.flatten() != look.decoration {
+            css = inked(css, &look);
+        }
 
         // What it holds, in order: `::before`, its children, `::after`. In a block, what sits in a line gathers
         // into a run, until something that doesn't ends it.
@@ -2189,12 +2452,11 @@ impl Build {
             }
             false => Default::default(),
         };
+        // An inline block that is all a block holds, before and after it nothing.
+        let alone = !flow_of(&css) && kids.len() == 1 && before.is_none() && after.is_none();
         let words_alone = !kids.is_empty() && kids.iter().all(|kid| matches!(kid, Kid::Text(_)));
         let spans_from = self.spans.len();
-        let flow = matches!(
-            css.display,
-            Some(Display::Flex | Display::InlineFlex | Display::Grid | Display::InlineGrid)
-        );
+        let flow = flow_of(&css);
         // `align-items: safe center` and, in a grid, `justify-items: safe center`: which of its items' margins centre
         // them. A column's cross axis runs across.
         let column = matches!(css.display, Some(Display::Flex | Display::InlineFlex))
@@ -2358,6 +2620,15 @@ impl Build {
                         placed.justify_self = Some(super::Align::Start);
                         self.styles[kid] = Rc::new(placed);
                     }
+                    // It is laid out as a block as wide as what it holds, in the room there is, which is the line it
+                    // would have alone: a box in a line is measured before the line's width is known, so its words
+                    // wouldn't have the height they wrap to (TaskLaunch's `.words` in its title).
+                    if alone && fits_alone(&self.styles[kid], own.run.align) {
+                        let mut placed = (*self.styles[kid]).clone();
+                        placed.display = Some(Display::Block);
+                        placed.width = placed.width.or(Some(Len::FitContent));
+                        self.styles[kid] = Rc::new(placed);
+                    }
                     let style = self.styles[kid].clone();
                     if style.display == Some(Display::Contents) {
                         let own = own.under(&style);
@@ -2467,6 +2738,33 @@ impl Build {
             held.insert(0, marker.into_any_element());
         }
 
+        // `background-image`: its gradients, under everything it holds.
+        let layers = css
+            .extra
+            .layers
+            .as_ref()
+            .filter(|layers| !layers.is_empty());
+        let filling = css.extra.filled && layers.is_some();
+        let layers = layers.map(|layers| {
+            let mut layers = layers.clone();
+            if let Some(place) = look.slide {
+                layers.iter_mut().for_each(|layer| layer.place = place);
+            }
+            layers
+        });
+        if let Some(layers) = layers.clone().filter(|_| !filling) {
+            let layers = Layers {
+                layers,
+                masks: css.extra.masks.clone().unwrap_or_default(),
+                border: css
+                    .border
+                    .map(|width| width.map_or(0., |width| snapped(width, window.scale_factor()))),
+                radius: css.radius,
+                em: font,
+            };
+            held.insert(0, layers.into_any_element());
+        }
+
         // `outline`: base.css's focus ring, or the module's own, round its corners.
         if let Some((width, Some(ink))) = css.extra.outline
             && width > 0.
@@ -2483,6 +2781,7 @@ impl Build {
                 .or_else(|| css.radius[0].and_then(|len| len.px(font)))
                 .unwrap_or(0.);
             let mut ring = outline(radius, css.extra.outline_offset.unwrap_or(0.), width, ink);
+            ring.style().border_style = css.extra.outline_line;
             // Round a corner that is a share of its box, the same share of the ring's: a circle's ring is a circle.
             if let (None, Some(Len::Percent(share))) = (refined, css.radius[0]) {
                 let shares = &mut ring.style().corner_shares;
@@ -2567,6 +2866,7 @@ impl Build {
             crate::observe::DomSaid {
                 place,
                 within: self.within.filter(|_| at == 0),
+                kept: part.kept(),
                 says,
                 tag: node.tag.clone(),
                 classes: node
@@ -2695,11 +2995,7 @@ impl Build {
             (true, Some(name)) => {
                 // What it is from one frame to the next, as its kept state is found: its name changes with its
                 // classes, and the web samples the element.
-                let kept = part.key().map(|key| {
-                    let mut hasher = DefaultHasher::new();
-                    key.hash(&mut hasher);
-                    hasher.finish()
-                });
+                let kept = part.kept();
                 crate::observe::styled_part(
                     element,
                     name,
@@ -2726,25 +3022,34 @@ impl Build {
             None => element,
         };
         // `clip-path: inset()`: what it paints, and where it hears the pointer, is cut to its box less the insets.
-        let element = match css.extra.clip {
-            Some(Some(inset)) => Clipped {
+        let element = match look.clip {
+            Some(inset) => Clipped {
                 child: element,
                 inset,
+            }
+            .into_any_element(),
+            None => element,
+        };
+        // `background-clip: text`: its words are filled with its background's colours.
+        let element = match layers.filter(|_| filling) {
+            Some(layers) => Filled {
+                child: element,
+                layers,
                 em: font,
             }
             .into_any_element(),
-            _ => element,
+            None => element,
         };
         // `mask-image`: what it paints fades along its box.
-        let element = match &css.extra.fade {
-            Some(Some(fade)) => Masked {
+        let mut element = element;
+        for fade in css.extra.fade.iter().flatten() {
+            element = Masked {
                 child: element,
                 fade: fade.clone(),
                 em: font,
             }
-            .into_any_element(),
-            _ => element,
-        };
+            .into_any_element();
+        }
         Some(placed(element, &css, &look))
     }
 }
@@ -2798,6 +3103,68 @@ fn part_name(tree: &Tree, node: u32) -> Option<&'static str> {
     Some(crate::observe::intern(
         own.attr("role").unwrap_or(&own.tag).to_string(),
     ))
+}
+
+/// `child` with its words filled by its background's colours, as `background-clip: text` fills them: colours that run
+/// across alone, as the kit's do.
+struct Filled {
+    child: AnyElement,
+    layers: Vec<value::layers::Layer>,
+    em: f32,
+}
+
+impl Element for Filled {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        (self.child.request_layout(window, cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.child.prepaint(window, cx);
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _: &mut (),
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let width = f32::from(bounds.size.width);
+        match value::layers::across(&self.layers, width, self.em) {
+            Some(stops) => {
+                window.with_paint_ink(bounds, stops, |window| self.child.paint(window, cx))
+            }
+            None => self.child.paint(window, cx),
+        }
+    }
 }
 
 /// `child` with what it paints cut to its box and faded along it, as `mask-image: linear-gradient()` fades it.
@@ -2870,17 +3237,13 @@ impl Element for Masked {
 /// hears no pointer, and it stays in the accessibility tree.
 struct Clipped {
     child: AnyElement,
-    inset: [Len; 4],
-    em: f32,
+    inset: [Reach; 4],
 }
 
 impl Clipped {
     /// The box it is cut to, in `bounds`; of no size where the insets meet.
     fn mask(&self, bounds: Bounds<Pixels>) -> gpui_kit::ContentMask<Pixels> {
-        let inset = |at: usize, of: Pixels| match self.inset[at] {
-            Len::Percent(share) => of * share,
-            len => px(len.px(self.em).unwrap_or(0.)),
-        };
+        let inset = |at: usize, of: Pixels| of * self.inset[at].share + px(self.inset[at].px);
         let (width, height) = (bounds.size.width, bounds.size.height);
         let (top, right, bottom, left) = (
             inset(0, height),
@@ -3060,6 +3423,38 @@ fn follow_pointer(host: Stateful<Div>, followed: Entity<Followed>) -> Stateful<D
         })
 }
 
+/// Whether an element lays out what it holds as items, not in lines.
+fn flow_of(css: &Css) -> bool {
+    matches!(
+        css.display,
+        Some(Display::Flex | Display::InlineFlex | Display::Grid | Display::InlineGrid)
+    )
+}
+
+/// Whether an inline block that is all its block holds stands where a block would: at the line's start, on a line no
+/// taller than its own first, since its type is the block's.
+fn fits_alone(css: &Css, align: Option<TextAlign>) -> bool {
+    css.display == Some(Display::InlineBlock)
+        && css.position != Some(gpui_kit::Position::Absolute)
+        && css.vertical_align.is_none()
+        && css.font_size.is_none()
+        && css.line_height.is_none()
+        && css.fonts.is_none()
+        && css.overflows().is_none()
+        && matches!(align, None | Some(TextAlign::Left))
+}
+
+/// A style with its words' colour, and their underline's, as they are eased now.
+fn inked(css: Rc<Css>, look: &Look) -> Rc<Css> {
+    let line = css.decoration_colour.map(|_| look.decoration);
+    if css.colour == look.colour && css.decoration_colour == line {
+        return css;
+    }
+    let mut now = (*css).clone();
+    (now.colour, now.decoration_colour) = (look.colour, line);
+    Rc::new(now)
+}
+
 /// A `share` of a length.
 fn scaled(length: DefiniteLength, share: f32) -> DefiniteLength {
     match length {
@@ -3101,11 +3496,51 @@ impl Dress<'_> {
         } = self;
         let mut part = css.apply_container(css.apply_item(css.apply_box(host, font)), font);
         let style = part.style();
-        if let Some(width) = look.width {
-            style.size.width = Some(px(width).into());
-        }
-        if let Some(height) = look.height {
-            style.size.height = Some(px(height).into());
+        if let Some(now) = &look.spans {
+            let own = spans(css, font);
+            let moved = |at: usize| now[at].filter(|_| now[at] != own[at]);
+            let (size, inset, margin) = (&mut style.size, &mut style.inset, &mut style.margin);
+            let lengths = [
+                &mut size.width,
+                &mut size.height,
+                &mut inset.top,
+                &mut inset.right,
+                &mut inset.bottom,
+                &mut inset.left,
+                &mut margin.top,
+                &mut margin.right,
+                &mut margin.bottom,
+                &mut margin.left,
+            ];
+            for (at, slot) in lengths.into_iter().enumerate() {
+                if let Some(span) = moved(at) {
+                    *slot = Some(span.length());
+                }
+            }
+            let padding = &mut style.padding;
+            let paddings = [
+                &mut padding.top,
+                &mut padding.right,
+                &mut padding.bottom,
+                &mut padding.left,
+            ];
+            for (at, slot) in paddings.into_iter().enumerate() {
+                if let Some(span) = moved(at + 10) {
+                    *slot = Some(span.definite());
+                }
+            }
+            let corners = &mut style.corner_radii;
+            let radii = [
+                &mut corners.top_left,
+                &mut corners.top_right,
+                &mut corners.bottom_right,
+                &mut corners.bottom_left,
+            ];
+            for (at, slot) in radii.into_iter().enumerate() {
+                if let Some(span) = moved(at + 14) {
+                    *slot = Some(px(span.px).into());
+                }
+            }
         }
         // `transform: scaleX()`: GPUI scales the same both ways, so a box whose width is known is drawn that much
         // narrower where it stands, the room it leaves shared either side by where its origin is.
@@ -3303,6 +3738,7 @@ mod tests {
             background: None,
             background_mixed: false,
             colour: None,
+            decoration: None,
             border: None,
             shadows: None,
             opacity: 1.,
@@ -3313,9 +3749,10 @@ mod tests {
             sx: 0.,
             sy: 0.,
             turns: 0.,
-            width: None,
-            height: None,
+            spans: None,
+            clip: None,
             round: None,
+            slide: None,
             ran: false,
             moved: None,
         };
@@ -3335,6 +3772,8 @@ mod tests {
             opacity: vec![true, true],
             scale: vec![false; 2],
             moved: vec![true, false],
+            slide: vec![false; 2],
+            clip: vec![false; 2],
         };
         let at = |progress: f32| sample(&base, &frames, &declared, progress, |progress| progress);
         assert_eq!((at(0.).opacity, at(0.).dy), (0., 8.));
@@ -3480,6 +3919,52 @@ mod tests {
         assert!((between - 21.).abs() < 1.5, "{between}");
         after(Duration::from_millis(200), cx);
         assert_eq!(width(cx), 26.);
+    }
+
+    /// TaskLaunch's `.bar` (`width: calc(var(--left) * 100%)`, `transition: width 1s linear`) and Segmented's
+    /// `.dotSlot`, whose margin eases with its width: a share and a margin run from one to the other.
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn a_share_and_a_margin_ease() {
+        let left = Rc::new(std::cell::Cell::new(false));
+        let mut app = app();
+        let cx = open(&mut app, {
+            let left = left.clone();
+            move |_, _| {
+                let (width, margin) = match left.get() {
+                    true => ("50%", "20px"),
+                    false => ("100%", "0"),
+                };
+                div()
+                    .w(px(200.))
+                    .child(
+                        seen("bar", Role::Image, "2px")
+                            .style("width", width)
+                            .style("transition", "width 1s linear"),
+                    )
+                    .child(
+                        seen("slot", Role::Note, "2px")
+                            .style("width", "10px")
+                            .style("margin-left", margin)
+                            .style("transition", "width 1s linear, margin-left 1s linear"),
+                    )
+                    .into_any_element()
+            }
+        });
+        let drawn = |cx: &mut gpui_kit::VisualTestContext| {
+            let (bar, slot) = (bounds_of(cx, Role::Image), bounds_of(cx, Role::Note));
+            let margin = f32::from(slot.origin.x - bar.origin.x);
+            (f32::from(bar.size.width), margin)
+        };
+        assert_eq!(drawn(cx), (200., 0.));
+        left.set(true);
+        frame(cx);
+        after(Duration::from_millis(500), cx);
+        let (width, margin) = drawn(cx);
+        assert!((width - 150.).abs() < 4., "{width}");
+        assert!((margin - 10.).abs() < 1., "{margin}");
+        after(Duration::from_millis(600), cx);
+        assert_eq!(drawn(cx), (100., 20.));
     }
 
     /// A component drawn inside another's element through `.element()` stands where it is among that element's
@@ -4422,12 +4907,11 @@ mod tests {
         assert_eq!(f32::from(moved.origin.x - base.origin.x), 18.);
     }
 
-    /// A size or a margin of `calc()` of a share and px isn't laid out as its share alone: GPUI's lengths are one or
-    /// the other, so it isn't read and what was declared before it stands. A row as wide as its box and the gutters
-    /// its margins reach into is so with its width left `auto`.
+    /// A size of `calc()` of a share and px is laid out by both, and takes the place of the one declared before it: a
+    /// row as wide as its box and the gutters its margins reach into, and a `min-height` of 46% of 200px and 38px.
     #[cfg(feature = "test-support")]
     #[test]
-    fn calc_of_a_share_and_px_keeps_the_earlier_size() {
+    fn calc_of_a_share_and_px_is_laid_out_by_both() {
         let mut app = app();
         let cx = open(&mut app, |_, _| {
             div()
@@ -4456,7 +4940,7 @@ mod tests {
         let tall = bounds_of(cx, Role::Note);
         assert_eq!(f32::from(row.origin.x - edge.origin.x), -8.);
         assert_eq!(f32::from(row.size.width - edge.size.width), 16.);
-        assert_eq!(f32::from(tall.size.height), 30.);
+        assert_eq!(f32::from(tall.size.height), 130.);
     }
 
     /// `box-sizing: content-box`: a size is the content box's, the padding and the border added around it, so a row
@@ -4517,6 +5001,189 @@ mod tests {
         let fixed = bounds_of(cx, Role::Article);
         assert_eq!(f32::from(fixed.size.width), 50.);
         assert_eq!(f32::from(fixed.size.height), 30.);
+    }
+
+    /// `dashed` and `dotted` reach what is painted: a border's own (the shorthand's, `border-style` after it, and a
+    /// `solid` that takes it back), an outline's, and an underline's, which is painted as a dotted box's top edge.
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn a_broken_line_is_painted_broken() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            let edge = |width: &'static str| {
+                El::new()
+                    .id(width)
+                    .style("width", width)
+                    .style("height", "20px")
+                    .style("border", "1px dashed red")
+            };
+            div()
+                .w(px(300.))
+                .child(edge("31px"))
+                .child(edge("32px").style("border-style", "dotted"))
+                .child(edge("33px").style("border", "1px solid red"))
+                .child(
+                    edge("40px")
+                        .style("border", "0")
+                        .style("outline", "2px dashed red"),
+                )
+                .child(
+                    El::new()
+                        .id("words")
+                        .style("text-decoration", "underline dotted #ff0000")
+                        .text("words"),
+                )
+                .into_any_element()
+        });
+        let (quads, scale) = cx.update(|window, _| (window.painted_quads(), window.scale_factor()));
+        let line = |width: f32| {
+            let mut found = quads
+                .iter()
+                .filter(|quad| quad.bounds.size.width.as_f32() == width * scale)
+                .filter(|quad| {
+                    quad.border_widths.top.as_f32() > 0. || !quad.background.is_transparent()
+                })
+                .map(|quad| quad.border_style);
+            found.next().expect("a box that wide")
+        };
+        assert_eq!(line(31.), gpui_kit::BorderStyle::Dashed);
+        assert_eq!(line(32.), gpui_kit::BorderStyle::Dotted);
+        assert_eq!(line(33.), gpui_kit::BorderStyle::Solid);
+        assert_eq!(line(44.), gpui_kit::BorderStyle::Dashed);
+        assert!(
+            quads.iter().any(|quad| {
+                quad.border_style == gpui_kit::BorderStyle::Dotted
+                    && quad.border_widths.top.as_f32() > 0.
+                    && quad.border_widths.bottom.as_f32() == 0.
+            }),
+            "the underline"
+        );
+    }
+
+    /// LoadPeek's `.along .memory`: `width: max-content` with `min-width: 100%` is as wide as what it holds where its
+    /// column is narrower, past the column, and as wide as the column where that is wider. A `calc()` is so much of
+    /// what holds it and so many px, in a row's item and a grid's as in a block, and its margins and insets too.
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn a_size_is_its_content_s_or_a_calc() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            let wide = |id: &'static str, role: Role, holds: &'static str| {
+                seen(id, role, "auto")
+                    .style("justify-self", "start")
+                    .style("width", "max-content")
+                    .style("min-width", "100%")
+                    .child(
+                        El::new()
+                            .id("held")
+                            .style("width", holds)
+                            .style("height", "4px"),
+                    )
+            };
+            let grid = || {
+                El::new()
+                    .style("display", "grid")
+                    .style("grid-template-columns", "repeat(2, minmax(0, 1fr))")
+                    .style("width", "200px")
+            };
+            div()
+                .w(px(300.))
+                .child(
+                    grid()
+                        .id("grid")
+                        .child(wide("past", Role::Heading, "140px"))
+                        .child(wide("within", Role::Image, "40px")),
+                )
+                .child(
+                    El::new()
+                        .id("row")
+                        .style("display", "flex")
+                        .style("width", "200px")
+                        .child(
+                            seen("item", Role::Note, "10px")
+                                .style("width", "calc(50% - 12px)")
+                                .style("margin-left", "calc(10% + 1px)"),
+                        ),
+                )
+                .child(seen("block", Role::Article, "10px").style("width", "calc(100% - 64px)"))
+                .into_any_element()
+        });
+        let width = |role: Role, cx: &mut _| f32::from(bounds_of(cx, role).size.width);
+        assert_eq!(width(Role::Heading, cx), 140.);
+        assert_eq!(width(Role::Image, cx), 100.);
+        assert_eq!(width(Role::Note, cx), 88.);
+        assert_eq!(width(Role::Article, cx), 236.);
+        let (item, block) = (bounds_of(cx, Role::Note), bounds_of(cx, Role::Article));
+        assert_eq!(f32::from(item.origin.x - block.origin.x), 21.);
+    }
+
+    /// A worktree's folder in TaskParts: a line cut short (`min-width: 0`) in two grids that say the same, in two that
+    /// say nothing. However long its words, Chromium holds every one of them to the panel's width.
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn a_line_cut_short_holds_no_grid_open() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            let grid = |id: &'static str| El::new().id(id).style("display", "grid");
+            let line = El::new()
+                .id("line")
+                .style("display", "flex")
+                .style("min-width", "0")
+                .child(
+                    El::new()
+                        .id("words")
+                        .style("overflow", "hidden")
+                        .style("white-space", "nowrap")
+                        .text("~/Library/Application Support/Althar/worktrees/kestrel/refunds"),
+                );
+            div()
+                .w(px(200.))
+                .child(
+                    grid("list").child(
+                        grid("body").child(
+                            seen("inner", Role::Heading, "auto")
+                                .style("display", "grid")
+                                .style("min-width", "0")
+                                .child(grid("where").style("min-width", "0").child(line)),
+                        ),
+                    ),
+                )
+                .into_any_element()
+        });
+        assert_eq!(f32::from(bounds_of(cx, Role::Heading).size.width), 200.);
+    }
+
+    /// TaskLaunch's `.words` (`display: inline-block`), all its title holds: its words wrap in the title's width, and
+    /// the title is as tall as their lines.
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn an_inline_block_alone_is_as_tall_as_its_words_wrap() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            let words =
+                |id: &'static str, role: Role, width: &'static str, display: &'static str| {
+                    seen(id, role, "auto")
+                        .style("width", width)
+                        .style("font-size", "14px")
+                        .style("line-height", "20px")
+                        .child(
+                            El::new()
+                                .tag("span")
+                                .style("display", display)
+                                .text("Backfill idempotency keys on refunds"),
+                        )
+                };
+            div()
+                .w(px(600.))
+                .child(words("narrow", Role::Heading, "150px", "inline-block"))
+                .child(words("plain", Role::Image, "150px", "inline"))
+                .child(words("wide", Role::Note, "600px", "inline-block"))
+                .into_any_element()
+        });
+        let plain = bounds_of(cx, Role::Image).size.height;
+        assert!(f32::from(plain) >= 40.);
+        assert_eq!(bounds_of(cx, Role::Heading).size.height, plain);
+        assert_eq!(f32::from(bounds_of(cx, Role::Note).size.height), 20.);
     }
 
     /// `grid-row: span 2` and `grid-column: span 2` take as many tracks from where the grid places the item
