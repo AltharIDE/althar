@@ -2888,6 +2888,14 @@ mod tests {
         assert_eq!(css.unread, ["padding-top: calc(46% + 38px)"]);
     }
 
+    /// The drawer's level is one over what floats, as its `calc()` says.
+    #[test]
+    fn a_level_is_worked_out_from_a_tokens() {
+        let css = read(&[("z-index", "calc(var(--z-float) + 1)")]);
+        assert_eq!(css.unread, [""; 0]);
+        assert_eq!(css.extra.z_index, Some(Some(31)));
+    }
+
     /// An inset, a size and a margin of `calc()` of a share and px hold both, and a size may be its content's.
     #[test]
     fn a_share_and_px_are_one_length() {
