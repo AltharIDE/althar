@@ -5,6 +5,8 @@
 //! halved until its blur is a few pixels wide, so the blur costs as little for a wide one as for a narrow one. All of it
 //! is made when a box first shows, and its textures are let go with the last.
 
+use std::cell::OnceCell;
+
 use gpui::{Backdrop, BackdropParams, BackdropPlan, BackdropStrip, DevicePixels, Size};
 
 /// Written after either of the renderer's own shaders, whose functions it calls.
@@ -26,11 +28,12 @@ struct Levels {
 pub(crate) struct Backdrops {
     layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
-    halve: wgpu::RenderPipeline,
-    blur: wgpu::RenderPipeline,
-    draw: wgpu::RenderPipeline,
-    present: wgpu::RenderPipeline,
+    module: wgpu::ShaderModule,
+    pipeline_layout: wgpu::PipelineLayout,
+    /// Each step's, made as it is first taken: a group that fades as one takes but the last of them.
+    pipelines: [OnceCell<wgpu::RenderPipeline>; 4],
     format: wgpu::TextureFormat,
+    depth: wgpu::TextureFormat,
     frame: Option<Target>,
     levels: Vec<Levels>,
     /// The copies of what is under a group that fades as one, each as large as it.
@@ -42,6 +45,15 @@ pub(crate) struct Backdrops {
 
 /// A box's blur as it was drawn, ready to be laid in it; or a copy of what was under a group, for each of its strips.
 pub(crate) struct Blurred(Vec<wgpu::BindGroup>);
+
+/// What its shaders do to a frame, a pipeline each.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Step {
+    Halve,
+    Blur,
+    Present,
+    Draw,
+}
 
 impl Backdrops {
     pub(crate) fn new(
@@ -96,10 +108,38 @@ impl Backdrops {
             bind_group_layouts: &[Some(&layout)],
             immediate_size: 0,
         });
-        let pipeline = |name: &str, vertex: &str, fragment: &str, over: bool| {
+        Backdrops {
+            module,
+            pipeline_layout,
+            pipelines: Default::default(),
+            depth,
+            layout,
+            sampler,
+            format,
+            frame: None,
+            levels: Vec::new(),
+            kept: Vec::new(),
+            uniforms: Vec::new(),
+            taken: 0,
+        }
+    }
+
+    fn pipeline(&self, device: &wgpu::Device, step: Step) -> &wgpu::RenderPipeline {
+        self.pipelines[step as usize].get_or_init(|| {
+            let (name, vertex, fragment) = match step {
+                Step::Halve => ("backdrop_halve", "vs_backdrop_whole", "fs_backdrop_halve"),
+                Step::Blur => ("backdrop_blur", "vs_backdrop_whole", "fs_backdrop_blur"),
+                Step::Present => (
+                    "backdrop_present",
+                    "vs_backdrop_whole",
+                    "fs_backdrop_present",
+                ),
+                Step::Draw => ("backdrop", "vs_backdrop", "fs_backdrop"),
+            };
+            let over = step == Step::Draw;
             // The one drawn among the frame's own is under all that its stretch draws, which it is drawn before.
             let depth_stencil = over.then_some(wgpu::DepthStencilState {
-                format: depth,
+                format: self.depth,
                 depth_write_enabled: Some(false),
                 depth_compare: Some(wgpu::CompareFunction::Always),
                 stencil: wgpu::StencilState::default(),
@@ -108,18 +148,18 @@ impl Backdrops {
             let blend = over.then_some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING);
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(name),
-                layout: Some(&pipeline_layout),
+                layout: Some(&self.pipeline_layout),
                 vertex: wgpu::VertexState {
-                    module: &module,
+                    module: &self.module,
                     entry_point: Some(vertex),
                     buffers: &[],
                     compilation_options: wgpu::PipelineCompilationOptions::default(),
                 },
                 fragment: Some(wgpu::FragmentState {
-                    module: &module,
+                    module: &self.module,
                     entry_point: Some(fragment),
                     targets: &[Some(wgpu::ColorTargetState {
-                        format,
+                        format: self.format,
                         blend,
                         write_mask: wgpu::ColorWrites::ALL,
                     })],
@@ -134,36 +174,7 @@ impl Backdrops {
                 multiview_mask: None,
                 cache: None,
             })
-        };
-        Backdrops {
-            halve: pipeline(
-                "backdrop_halve",
-                "vs_backdrop_whole",
-                "fs_backdrop_halve",
-                false,
-            ),
-            blur: pipeline(
-                "backdrop_blur",
-                "vs_backdrop_whole",
-                "fs_backdrop_blur",
-                false,
-            ),
-            draw: pipeline("backdrop", "vs_backdrop", "fs_backdrop", true),
-            present: pipeline(
-                "backdrop_present",
-                "vs_backdrop_whole",
-                "fs_backdrop_present",
-                false,
-            ),
-            layout,
-            sampler,
-            format,
-            frame: None,
-            levels: Vec::new(),
-            kept: Vec::new(),
-            uniforms: Vec::new(),
-            taken: 0,
-        }
+        })
     }
 
     /// Whether what it draws into is of this format still.
@@ -179,26 +190,32 @@ impl Backdrops {
         self.uniforms.clear();
     }
 
-    /// Starts a frame `size` large with `count` boxes, and `kept` copies of what is under one: what it is drawn into.
+    /// Starts a frame `size` large with `count` boxes, and `kept` copies of what is under one: what it is drawn into,
+    /// or `None` where it is drawn into the window's own texture, which can be copied from (`direct`).
     pub(crate) fn begin(
         &mut self,
         device: &wgpu::Device,
         size: Size<DevicePixels>,
         count: usize,
         kept: usize,
-    ) -> wgpu::TextureView {
+        direct: bool,
+    ) -> Option<wgpu::TextureView> {
         self.taken = 0;
         self.levels.truncate(count);
         self.levels.resize_with(count, Levels::default);
         self.kept.truncate(kept);
         self.kept.resize_with(kept, || None);
+        if direct {
+            self.frame = None;
+            return None;
+        }
         let (width, height) = (size.width.0 as u32, size.height.0 as u32);
         let frame = self
             .frame
             .take()
             .filter(|frame| (frame.texture.width(), frame.texture.height()) == (width, height))
             .unwrap_or_else(|| texture(device, self.format, "backdrop_frame", width, height));
-        self.frame.insert(frame).view.clone()
+        Some(self.frame.insert(frame).view.clone())
     }
 
     /// Blurs what the frame has under `backdrop`, the frame's `index`th: `None` where none of it is in the window.
@@ -221,7 +238,13 @@ impl Backdrops {
             }
             let to = levels.halved.get(level)?.view.clone();
             let bound = self.bind(device, queue, plan.halve(level, false), &from);
-            pass(encoder, &self.halve, &bound, &to, *half);
+            pass(
+                encoder,
+                self.pipeline(device, Step::Halve),
+                &bound,
+                &to,
+                *half,
+            );
             from = to;
         }
         let size = plan.blurred();
@@ -233,22 +256,23 @@ impl Backdrops {
         let across = levels.across.as_ref()?.view.clone();
         for (down, from, to) in [(false, &from, &across), (true, &across, &from)] {
             let bound = self.bind(device, queue, plan.blur(down), from);
-            pass(encoder, &self.blur, &bound, to, size);
+            pass(encoder, self.pipeline(device, Step::Blur), &bound, to, size);
         }
         Some(Blurred(vec![self.bind(device, queue, plan.draw(), &from)]))
     }
 
-    /// Keeps a copy of what the frame has under `backdrop`, as `group`.
+    /// Keeps a copy of what the frame, drawn into `window` where it has no texture of its own, has under `backdrop`,
+    /// as `group`.
     pub(crate) fn keep(
         &mut self,
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
+        window: &wgpu::Texture,
         backdrop: &Backdrop,
         group: u32,
         size: Size<DevicePixels>,
     ) {
-        let Some(([x, y, width, height], frame)) = backdrop.region(size).zip(self.frame.as_ref())
-        else {
+        let Some([x, y, width, height]) = backdrop.region(size) else {
             return;
         };
         let Some(kept) = self.kept.get_mut(group as usize) else {
@@ -258,7 +282,8 @@ impl Backdrops {
             *kept = Some(target);
         }
         let Some(kept) = kept else { return };
-        let mut from = frame.texture.as_image_copy();
+        let frame = self.frame.as_ref().map_or(window, |frame| &frame.texture);
+        let mut from = frame.as_image_copy();
         from.origin = wgpu::Origin3d {
             x: x as u32,
             y: y as u32,
@@ -294,8 +319,13 @@ impl Backdrops {
     }
 
     /// Lays a box's blur in it, or a copy back.
-    pub(crate) fn draw(&self, blurred: &Blurred, pass: &mut wgpu::RenderPass<'_>) {
-        pass.set_pipeline(&self.draw);
+    pub(crate) fn draw(
+        &self,
+        device: &wgpu::Device,
+        blurred: &Blurred,
+        pass: &mut wgpu::RenderPass<'_>,
+    ) {
+        pass.set_pipeline(self.pipeline(device, Step::Draw));
         for bound in &blurred.0 {
             pass.set_bind_group(0, bound, &[]);
             pass.draw(0..4, 0..1);
@@ -314,7 +344,13 @@ impl Backdrops {
         let size = [frame.texture.width() as f32, frame.texture.height() as f32];
         let view = frame.view.clone();
         let bound = self.bind(device, queue, BackdropParams::default(), &view);
-        pass(encoder, &self.present, &bound, window, size);
+        pass(
+            encoder,
+            self.pipeline(device, Step::Present),
+            &bound,
+            window,
+            size,
+        );
     }
 
     fn bind(
