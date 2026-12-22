@@ -221,3 +221,206 @@ impl RenderOnce for WorkerUpdateStrip {
             .when_some(by_hand, |strip, by_hand| strip.child(by_hand))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::{cell::RefCell, rc::Rc};
+
+    use gpui_kit::{Role, Styled as _, TestAppContext, VisualTestContext, div, px};
+    use serde_json::json;
+
+    use super::*;
+    use crate::{
+        computers::worker_update::{
+            UpdatingWorker, WORKER_UPDATE_COMMAND, WorkerTask, fleet_update,
+        },
+        harness::{app, click, frame, named, of_role, open, painted, press},
+    };
+
+    fn hermes(update: serde_json::Value, at_work: bool) -> UpdatingWorker {
+        UpdatingWorker {
+            id: "wrk_hermes".into(),
+            name: "hermes-box".into(),
+            tasks: at_work
+                .then(|| WorkerTask {
+                    title: "Repair token refresh".into(),
+                })
+                .into_iter()
+                .collect(),
+            update: Some(serde_json::from_value(update).expect("an update")),
+        }
+    }
+
+    fn fleet(workers: &[UpdatingWorker]) -> FleetUpdate {
+        fleet_update(workers).expect("an update")
+    }
+
+    fn offer() -> serde_json::Value {
+        json!({ "state": "offer", "to": "0.3.0" })
+    }
+    fn after_task() -> serde_json::Value {
+        json!({ "state": "afterTask", "to": "0.3.0" })
+    }
+
+    /// A call made, and the workers it named.
+    type Call = (&'static str, Vec<String>);
+
+    /// What the strip is given, and what it hears: the web tests' `rerender`.
+    #[derive(Clone, Default)]
+    struct Shown {
+        fleet: Rc<RefCell<Option<FleetUpdate>>>,
+        /// Which of its calls it is given: update, cancel, anyway.
+        calls: Rc<RefCell<(bool, bool, bool)>>,
+        heard: Rc<RefCell<Vec<Call>>>,
+    }
+
+    fn strip<'a>(app: &'a mut TestAppContext, shown: &Shown) -> &'a mut VisualTestContext {
+        app.update(gpui_kit::base::init);
+        let shown = shown.clone();
+        open(app, move |_, _| {
+            let fleet = shown.fleet.borrow().clone().expect("a fleet");
+            let (update, cancel, anyway) = *shown.calls.borrow();
+            let mut strip = WorkerUpdateStrip::new("strip", fleet);
+            if update {
+                let heard = shown.heard.clone();
+                strip = strip
+                    .on_update(move |ids, _, _| heard.borrow_mut().push(("update", ids.to_vec())));
+            }
+            if cancel {
+                let heard = shown.heard.clone();
+                strip = strip.on_cancel(move |id, _, _| {
+                    heard.borrow_mut().push(("cancel", vec![id.to_string()]))
+                });
+            }
+            if anyway {
+                let heard = shown.heard.clone();
+                strip = strip
+                    .on_anyway(move |ids, _, _| heard.borrow_mut().push(("anyway", ids.to_vec())));
+            }
+            div().w(px(640.)).child(strip).into_any_element()
+        })
+    }
+
+    fn show(
+        shown: &Shown,
+        next: FleetUpdate,
+        calls: (bool, bool, bool),
+        cx: &mut VisualTestContext,
+    ) {
+        *shown.fleet.borrow_mut() = Some(next);
+        *shown.calls.borrow_mut() = calls;
+        cx.update(|window, _| window.refresh());
+        frame(cx);
+        frame(cx);
+    }
+
+    fn update_button(cx: &mut VisualTestContext, name: &str) -> bool {
+        named(cx, Role::Button, name).is_some()
+    }
+
+    #[test]
+    fn asks_the_workers_it_names_takes_back_one_waiting_and_folds_the_command_away() {
+        let shown = Shown::default();
+        *shown.fleet.borrow_mut() = Some(fleet(&[hermes(offer(), false)]));
+        *shown.calls.borrow_mut() = (true, true, false);
+        let mut app = app();
+        let cx = strip(&mut app, &shown);
+        press("Update", cx);
+        show(
+            &shown,
+            fleet(&[hermes(after_task(), true)]),
+            (true, true, false),
+            cx,
+        );
+        press("Cancel", cx);
+        assert_eq!(
+            *shown.heard.borrow(),
+            [
+                ("update", vec!["wrk_hermes".to_string()]),
+                ("cancel", vec!["wrk_hermes".to_string()])
+            ]
+        );
+        let by_itself = json!({ "state": "byItself", "to": "0.3.0" });
+        show(
+            &shown,
+            fleet(&[hermes(by_itself, false)]),
+            (true, false, false),
+            cx,
+        );
+        assert!(!update_button(cx, "Update"));
+        let how = of_role(cx, Role::Button)
+            .into_iter()
+            .find(|node| {
+                node.node
+                    .label()
+                    .is_some_and(|name| name.contains("Update it on hermes-box yourself"))
+            })
+            .expect("how to update it by hand");
+        click(how.bounds.center(), cx);
+        crate::harness::after(std::time::Duration::from_secs(1), cx);
+        let said: String = painted(cx).split_whitespace().collect();
+        let command: String = WORKER_UPDATE_COMMAND.split_whitespace().collect();
+        assert!(said.contains(&command), "{said}");
+        // Said, not pressed, where the window can't ask.
+        show(
+            &shown,
+            fleet(&[hermes(offer(), false)]),
+            (false, false, false),
+            cx,
+        );
+        assert!(!update_button(cx, "Update"));
+    }
+
+    #[test]
+    fn updates_a_worker_waiting_for_its_tasks_anyway_and_none_for_one_waiting_to_connect() {
+        let shown = Shown::default();
+        *shown.fleet.borrow_mut() = Some(fleet(&[hermes(after_task(), true)]));
+        *shown.calls.borrow_mut() = (false, true, true);
+        let mut app = app();
+        let cx = strip(&mut app, &shown);
+        let anyway = named(cx, Role::Button, "Update anyway").expect("Update anyway");
+        assert_eq!(
+            anyway.node.description(),
+            Some("Stops the work running there now.")
+        );
+        press("Update anyway", cx);
+        assert_eq!(
+            *shown.heard.borrow(),
+            [("anyway", vec!["wrk_hermes".to_string()])]
+        );
+        // Several at work, and one away: anyway updates those at work alone.
+        let when_online = json!({ "state": "whenOnline", "to": "0.3.0" });
+        let away = UpdatingWorker {
+            id: "wrk_away".into(),
+            name: "away-box".into(),
+            ..hermes(when_online.clone(), false)
+        };
+        let mixed = fleet(&[hermes(after_task(), true), away]);
+        assert_eq!(mixed.anyway, Some(vec!["wrk_hermes".to_string()]));
+        show(
+            &shown,
+            fleet(&[hermes(when_online, false)]),
+            (false, false, true),
+            cx,
+        );
+        assert!(!update_button(cx, "Update anyway"));
+        // One whose updater waits for its runs whatever it's told: no Update anyway, alone or beside one it moves.
+        let waits = UpdatingWorker {
+            id: "wrk_older".into(),
+            name: "older-box".into(),
+            ..hermes(
+                json!({ "state": "afterTask", "to": "0.3.0", "anyway": false }),
+                true,
+            )
+        };
+        show(
+            &shown,
+            fleet(std::slice::from_ref(&waits)),
+            (false, true, true),
+            cx,
+        );
+        assert!(!update_button(cx, "Update anyway"));
+        let both = fleet(&[hermes(after_task(), true), waits]);
+        assert_eq!(both.anyway, Some(vec!["wrk_hermes".to_string()]));
+    }
+}
