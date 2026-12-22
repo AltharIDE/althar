@@ -294,7 +294,7 @@ impl RenderOnce for AddTile {
                 el(&STYLES, "addCircle")
                     .tag("span")
                     .attr("aria-hidden", "true")
-                    .element(Icon::new(IconName::Plus).size(16.)),
+                    .glyph(Icon::new(IconName::Plus).size(16.)),
             )
             .child(el(&STYLES, "addWords").tag("span").text(self.words))
     }
@@ -827,7 +827,7 @@ impl RenderOnce for RoleSwitches {
                             .tag("span")
                             .when(on, |circle| circle.class(&STYLES, "roleOn"))
                             .attr("aria-hidden", "true")
-                            .element(Icon::new(role_glyph(role)).size(16.)),
+                            .glyph(Icon::new(role_glyph(role)).size(16.)),
                     )
                     .child(
                         el(&STYLES, "roleName")

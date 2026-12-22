@@ -1448,7 +1448,7 @@ pub fn move_failed(moves: &AsideMoves) -> Option<AnyElement> {
 fn quoted(asides: &AsidesModel, quote: &str) -> impl IntoElement + use<> {
     let drops = asides.clone();
     el(&ASIDES, "quote")
-        .element(Icon::new(IconName::Quote).size(12.))
+        .glyph(Icon::new(IconName::Quote).size(12.))
         .child(el(&ASIDES, "quoteText").text(glimpse_of(quote)))
         .element(
             IconButton::new("drop-quote", IconName::Close, asides_text().drop_quote)

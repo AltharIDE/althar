@@ -644,7 +644,7 @@ impl ConnectWorkspace {
                 install.child(
                     el(&SET_UP, "resumeNote")
                         .tag("p")
-                        .element(Icon::new(IconName::Info).size(12.))
+                        .glyph(Icon::new(IconName::Info).size(12.))
                         .text(note),
                 )
             })
@@ -735,7 +735,7 @@ impl ConnectWorkspace {
                     .child(
                         el(&SET_UP, "doneTick")
                             .tag("span")
-                            .element(Icon::new(IconName::Check).size(10.)),
+                            .glyph(Icon::new(IconName::Check).size(10.)),
                     )
                     .text(setup.done_note()),
             )
@@ -851,7 +851,7 @@ fn route_card(card: RouteCard, on_pick: impl Fn(&mut Window, &mut App) + 'static
         .child(
             el(&CONNECT, "glyph")
                 .tag("span")
-                .element(Icon::new(card.icon).size(14.)),
+                .glyph(Icon::new(card.icon).size(14.)),
         )
         .child(
             el(&CONNECT, "words")

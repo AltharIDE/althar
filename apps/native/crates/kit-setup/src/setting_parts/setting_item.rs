@@ -272,7 +272,7 @@ impl RenderOnce for SettingItem {
                 .attr("aria-hidden", "true");
             parts.push(match (self.mark, icon) {
                 (Some(mark), _) => round.attr("data-mark", "true").element(mark),
-                (None, Some(icon)) => round.element(Icon::new(icon).size(15.)),
+                (None, Some(icon)) => round.glyph(Icon::new(icon).size(15.)),
                 (None, None) => round,
             });
         }

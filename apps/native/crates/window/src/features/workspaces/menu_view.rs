@@ -334,7 +334,7 @@ fn setup_chip(setup: &WorkspaceSetup, show: Then, window: &mut Window, cx: &mut 
                 .tag("svg")
                 .styling(Icon::new(icon).size(13.)),
         ),
-        Some(icon) => button.element(Icon::new(icon).size(13.)),
+        Some(icon) => button.glyph(Icon::new(icon).size(13.)),
     };
     button
         .child(el(&STYLES, "chipName").tag("span").text(chip.name))
