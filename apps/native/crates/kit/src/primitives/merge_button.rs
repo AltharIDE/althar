@@ -306,13 +306,17 @@ impl RenderOnce for MergeButton {
         };
 
         if let (Some(standing), false) = (self.standing, self.strip) {
+            let bypass = standing == MergeStanding::Queued && self.on_bypass_queue.is_some();
             let said = Said {
                 id: (id.clone(), "said").into(),
                 standing,
                 small,
-                style: self.style,
+                // Where it stands beside its menu, the pair takes the consumer's style.
+                style: match bypass {
+                    true => StyleRefinement::default(),
+                    false => self.style.clone(),
+                },
             };
-            let bypass = standing == MergeStanding::Queued && self.on_bypass_queue.is_some();
             return match (bypass, leave) {
                 (false, None) => said.into_any_element(),
                 // Waiting for its checks: as wide as Merge was, where it stands across it and Don't merge, smaller,
@@ -327,6 +331,13 @@ impl RenderOnce for MergeButton {
                     .into_any_element(),
                 (true, leave) => div()
                     .flex()
+                    // In the middle of what room it is given, as `.actions > *` has it; no wider otherwise.
+                    .justify_center()
+                    .flex_grow(1.)
+                    .map(|mut pair| {
+                        pair.style().refine(&self.style);
+                        pair
+                    })
                     .items_center()
                     .gap(px(6.))
                     .when_some(leave, |pair, leave| pair.child(leave))
@@ -549,10 +560,20 @@ impl RenderOnce for Said {
                 _ => words.merged,
             }));
         // What the consumer sets lands on the box that moves; the status grows to it.
-        let mut room = div().flex().max_w_full();
+        // Its words where the room it takes has them (`justify-content`).
+        let centred = self.style.justify_content;
+        let mut room = div().flex().flex_grow(1.).max_w_full();
         room.style().refine(&self.style);
         moved(
-            room.child(said.flex_grow(1.).aria(polite()).observe()),
+            room.child(
+                said.flex_grow(1.)
+                    .when_some(centred, |mut said, centred| {
+                        said.style().justify_content = Some(centred);
+                        said
+                    })
+                    .aria(polite())
+                    .observe(),
+            ),
             Transform {
                 scale: 0.96 + 0.04 * progress,
                 opacity: 0.6 + 0.4 * progress,
@@ -670,6 +691,7 @@ impl RenderOnce for Answer {
                     .flex()
                     .items_center()
                     .justify_center()
+                    .flex_grow(1.)
                     .child(
                         canvas(
                             |_, _, _| {},
@@ -701,7 +723,7 @@ impl RenderOnce for Answer {
                         .border_color(signal.opacity(ring_opacity)),
                 )
             });
-        let mut room = div().flex().max_w_full();
+        let mut room = div().flex().flex_grow(1.).max_w_full();
         room.style().refine(&self.style);
         moved(
             room.child(pressed.flex_grow(1.).aria(polite()).observe()),
