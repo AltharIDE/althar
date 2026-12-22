@@ -561,7 +561,11 @@ export const virtualClock = (plan: MotionPlan) => {
   // Done: the play has finished and no finite animation runs. Still: done, and no frame is asked for and nothing
   // changed since the last look. The window waits for still; settling only for done, as a loop that draws may never end.
   const done = () => playDone() && !running().some(finite)
-  const still = () => done() && frames.size === 0 && changes === 0
+  // Storybook calls a play of its own done once nothing runs but a stylesheet's endless animations
+  // (`waitForAnimations`), so a story whose component starts one itself (the light's drift) is never still. Nor is it
+  // where its script is what plays.
+  const drifts = () => scripted() && running().some((animation) => !finite(animation) && !(animation instanceof CSSAnimation))
+  const still = () => done() && !drifts() && frames.size === 0 && changes === 0
   const frame = (time: number) => {
     now = time
     ended = false

@@ -27,16 +27,10 @@ pub fn addressed(src: &str) -> Option<gpui_kit::Img> {
         .then(|| gpui_kit::img(gpui_kit::SharedUri::from(src.to_owned())))
 }
 
-/// A picture in pixels, whose size is known as it is drawn; of one that moves (a GIF, a WebP), its first frame alone. None
-/// where it can't be read. GPUI reads every frame of a moving one before it shows any, 160 MB for ten seconds at 800 px,
-/// where a browser holds the one on show. Not for the thread that answers the person.
-pub fn still(bytes: &[u8]) -> Option<Arc<RenderImage>> {
-    let mut frame = image::load_from_memory(bytes).ok()?.into_rgba8();
-    // As GPUI holds a frame: blue first.
-    for pixel in frame.as_chunks_mut::<4>().0 {
-        pixel.swap(0, 2);
-    }
-    Some(Arc::new(RenderImage::new(vec![image::Frame::new(frame)])))
+/// A picture in pixels, whose size is known as it is drawn; one that moves (a GIF, a WebP) is decoded a frame at a time as it
+/// plays, as a browser does. None where it can't be read. Not for the thread that answers the person.
+pub fn raster(bytes: &[u8]) -> Option<Arc<RenderImage>> {
+    RenderImage::read(bytes).ok().map(Arc::new)
 }
 
 /// The SVG document a `data:image/svg+xml` address holds, percent-encoded as the web writes one; none for any other
@@ -248,35 +242,35 @@ impl Global for Drawn {}
 /// has drawn many projects' marks at many sizes ever reaches it.
 const KEPT: usize = 4096;
 
-/// A picture in pixels ([`still`]) as a browser sets an `<img>`: as wide as it is, or as `wide` says, no wider than its
+/// A picture in pixels ([`raster`]) as a browser sets an `<img>`: as wide as it is, or as `wide` says, no wider than its
 /// room, and as tall as its width then makes it.
-pub struct Still {
+pub struct Raster {
     image: Arc<RenderImage>,
     wide: Option<f32>,
     corner: Pixels,
 }
 
-impl Still {
-    pub fn new(image: Arc<RenderImage>) -> Still {
-        Still {
+impl Raster {
+    pub fn new(image: Arc<RenderImage>) -> Raster {
+        Raster {
             image,
             wide: None,
             corner: px(0.),
         }
     }
 
-    pub fn wide(mut self, wide: Option<f32>) -> Still {
+    pub fn wide(mut self, wide: Option<f32>) -> Raster {
         self.wide = wide;
         self
     }
 
-    pub fn corner(mut self, corner: Pixels) -> Still {
+    pub fn corner(mut self, corner: Pixels) -> Raster {
         self.corner = corner;
         self
     }
 }
 
-impl Element for Still {
+impl Element for Raster {
     type RequestLayoutState = ();
     type PrepaintState = ();
 
@@ -333,8 +327,11 @@ impl Element for Still {
         _: &mut (),
         _: &mut (),
         window: &mut Window,
-        _: &mut App,
+        cx: &mut App,
     ) {
+        if !self.image.play(bounds, window, cx) {
+            return;
+        }
         let corners = Corners::all(self.corner);
         let _ = window.paint_image(bounds, bounds, corners, self.image.clone(), 0, false);
     }

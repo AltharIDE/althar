@@ -78,12 +78,26 @@ zbus = "=6.8.0"
 [target.'cfg(any(target_os = "macos", windows))'.dependencies]
 cpal = "=0.18.2"
 
-# The Keychain, for sealing the runtime's secrets on a Mac; and Objective-C, for its login item and its notification
-# centre (in the lock as GPUI's Mac platform has them).
+# The Keychain, for sealing the runtime's secrets on a Mac; and Objective-C, for its login item, its notification centre
+# and its accent (in the lock as GPUI's Mac platform has them).
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = "=0.6.2"
+# Its proxies, a script's among them, asked of CFNetwork (system/proxies/mac.rs): in the lock already.
+core-foundation = "=0.10.1"
+core-foundation-sys = "=0.8.7"
 objc2 = "=0.6.5"
-objc2-foundation = { version = "=0.3.2", default-features = false, features = ["std", "NSArray", "NSBundle", "NSError", "NSString"] }
+objc2-app-kit = { version = "=0.3.2", default-features = false, features = ["std", "objc2-core-foundation", "NSColor", "NSColorSpace"] }
+objc2-foundation = { version = "=0.3.2", default-features = false, features = [
+  "std",
+  "block2",
+  "NSArray",
+  "NSBundle",
+  "NSError",
+  "NSNotification",
+  "NSObject",
+  "NSOperation",
+  "NSString",
+] }
 objc2-user-notifications = { version = "=0.3.2", default-features = false, features = [
   "std",
   "block2",
@@ -111,6 +125,7 @@ windows = { version = "=0.62.2", features = [
 windows-registry = "=0.6.1"
 windows-sys = { version = "=0.61.2", features = [
   "Win32_Foundation",
+  "Win32_Networking_WinHttp",
   "Win32_Security",
   "Win32_Security_Cryptography",
   "Win32_Storage_FileSystem",
@@ -119,6 +134,7 @@ windows-sys = { version = "=0.61.2", features = [
   "Win32_System_Kernel",
   "Win32_System_Pipes",
   "Win32_System_Power",
+  "Win32_System_Registry",
   "Win32_System_RemoteDesktop",
   "Win32_System_Threading",
 ] }

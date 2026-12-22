@@ -5,7 +5,7 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use althar_contract::{CanvasKind, CanvasSavedState, CanvasSummary};
+use althar_contract::{CanvasSavedState, CanvasSummary};
 use althar_kit::css::{El, Module, el};
 use althar_kit::primitives::{ResizeHandle, ResizeHandleProps};
 use althar_kit_chrome::back_crumb::BackCrumb;
@@ -38,7 +38,7 @@ use crate::shared::code::bench::{ARTIFACT_CHAT, BenchWidth};
 use crate::shared::composer::comments::Comments;
 use crate::shared::composer::drafts::draft_key;
 use crate::shared::conversation::live_thread::Composing;
-use crate::shared::items::images::picture_url;
+use crate::shared::items::drawn::picture_of;
 use crate::shared::thread::view::canvas_kind;
 use crate::shared::window::preferences::PreferenceStore;
 use crate::shared::words::ago;
@@ -67,9 +67,7 @@ fn row_of(canvas: &CanvasSummary, now: Timestamp) -> ArtifactRow {
         at: latest.at.clone().into(),
         open_comments: canvas.open_comments.get(),
         fresh: is_new(canvas),
-        // A picture is its own; the rest show a drawing of their kind until a picture of them as drawn is kept.
-        picture: (latest.kind == CanvasKind::Picture)
-            .then(|| picture_url(&latest.entry_sha256, true).into()),
+        picture: picture_of(latest).map(Into::into),
         saved: canvas.saved.as_ref().map(|saved| ArtifactSaved {
             repository: saved.repository.clone().into(),
             path: saved.path.clone().into(),

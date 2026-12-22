@@ -38,12 +38,15 @@ use gpui_kit::{
 };
 
 use crate::part::{Held, holding};
-use crate::thread_navigator::navigation::{self, ThreadStop};
 
 static STYLES: Module = Module::new("thread/Thread/Thread.module.css");
 
 /// How far beyond the view it draws, at least, in px.
 pub const OVERSCAN: f32 = 900.;
+/// The space over a message of the person's, within its block, and over one that follows another of theirs
+/// (Thread.module.css).
+const LEAD: f32 = 30.;
+const LEAD_AFTER_YOU: f32 = 6.;
 /// Threads whose heights are kept, at most.
 const MEMORIES: usize = 40;
 
@@ -68,8 +71,6 @@ pub struct Block {
 struct Inner {
     list: ListState,
     blocks: RefCell<Vec<Block>>,
-    /// The navigator's stops among them, worked out once for the blocks as they are.
-    stops: RefCell<Option<Rc<Vec<ThreadStop>>>>,
 }
 
 /// A thread drawn in part, as its consumer keeps it: the blocks it has and where the person is in them.
@@ -96,7 +97,6 @@ impl Blocks {
         Blocks(Rc::new(Inner {
             list,
             blocks: RefCell::new(Vec::new()),
-            stops: RefCell::default(),
         }))
     }
 
@@ -137,50 +137,6 @@ impl Blocks {
             self.0.list.splice(head..was - tail, now - head - tail);
         }
         *kept = blocks;
-        self.0.stops.take();
-    }
-
-    /// The navigator's stops: each message of the person's.
-    pub fn navigated(&self) -> Rc<Vec<ThreadStop>> {
-        let made = || Rc::new(navigation::index(self.messages()));
-        self.0.stops.borrow_mut().get_or_insert_with(made).clone()
-    }
-
-    /// Where a block starts, from the view's top, for which is being read: one above what is drawn is over it, however
-    /// far, and one below it is under it.
-    pub fn top_by(&self, key: &str) -> Option<f32> {
-        let at = self.index_of(key)?;
-        let list = &self.0.list;
-        if at < list.logical_scroll_top().item_ix {
-            return Some(f32::MIN);
-        }
-        let item = list.bounds_for_item(at);
-        Some(item.map_or(f32::MAX, |item| {
-            f32::from(item.top() - list.viewport_bounds().top())
-        }))
-    }
-
-    /// Whether there is more of it than shows.
-    pub fn overflows(&self) -> bool {
-        let view = f32::from(self.0.list.viewport_bounds().size.height);
-        let past = f32::from(self.0.list.max_offset_for_scrollbar().y);
-        navigation::overflows(view + past, view)
-    }
-
-    fn messages(&self) -> Vec<VirtualStop> {
-        self.0
-            .blocks
-            .borrow()
-            .iter()
-            .filter_map(|block| {
-                let (prompt, reply) = block.stop.clone()?;
-                Some(VirtualStop {
-                    key: block.key.clone(),
-                    prompt,
-                    reply,
-                })
-            })
-            .collect()
     }
 
     pub fn len(&self) -> usize {
@@ -222,6 +178,36 @@ impl Blocks {
         &self.0.list
     }
 
+    /// Whether the thread is taller than its view, as last laid out.
+    pub fn overflows(&self) -> bool {
+        self.0.list.max_offset_for_scrollbar().y > px(1.)
+    }
+
+    /// Where a message of the person's is, from the view's top, for the navigator: under the space its block starts
+    /// with. One over the view is known to be there though it isn't drawn.
+    pub fn message_top(&self, key: &str, cx: &App) -> Option<f32> {
+        if self.index_of(key)? < self.0.list.logical_scroll_top().item_ix {
+            return Some(f32::NEG_INFINITY);
+        }
+        Some(self.top_of(key, cx)? + self.lead(key))
+    }
+
+    /// Scrolls to a message of the person's, itself `offset` px under the view's top.
+    pub fn bring_message(&self, key: &str, offset: f32, cx: &mut App) {
+        self.bring(key, offset - self.lead(key), cx);
+    }
+
+    /// The space over a message, within its block.
+    fn lead(&self, key: &str) -> f32 {
+        let at = self.index_of(key).unwrap_or_default();
+        let blocks = self.0.blocks.borrow();
+        match at.checked_sub(1).and_then(|before| blocks.get(before)) {
+            None => 0.,
+            Some(before) if before.stop.is_some() => LEAD_AFTER_YOU,
+            Some(_) => LEAD,
+        }
+    }
+
     fn index_of(&self, key: &str) -> Option<usize> {
         self.0
             .blocks
@@ -233,7 +219,19 @@ impl Blocks {
 
 impl VirtualThread for Blocks {
     fn stops(&self, _: &App) -> Vec<VirtualStop> {
-        self.messages()
+        self.0
+            .blocks
+            .borrow()
+            .iter()
+            .filter_map(|block| {
+                let (prompt, reply) = block.stop.clone()?;
+                Some(VirtualStop {
+                    key: block.key.clone(),
+                    prompt,
+                    reply,
+                })
+            })
+            .collect()
     }
 
     fn top_of(&self, key: &str, _: &App) -> Option<f32> {
@@ -923,6 +921,25 @@ mod tests {
         column.set(all);
         frame(cx);
         assert_eq!(column.top("b150", cx), 40.);
+    }
+
+    /// A message far from the view, never laid out, is gone to as one near it is; those over the view are known to be.
+    #[test]
+    fn the_navigator_goes_to_a_message_however_far_and_knows_those_over_the_view() {
+        let mut app = app();
+        let (thread, _) = long_thread(400);
+        let cx = show(&thread, &mut app);
+        let stops = cx.update(|_, cx| thread.stops(cx));
+        let (first, far) = (stops[0].key.clone(), stops[stops.len() / 2].key.clone());
+        cx.update(|_, cx| thread.bring_message(&far, 30., cx));
+        frame(cx);
+        let top = |key: &str, cx: &mut gpui_kit::VisualTestContext| {
+            cx.update(|_, cx| thread.message_top(key, cx))
+        };
+        assert_eq!(top(&far, cx), Some(30.));
+        assert_eq!(top(&first, cx), Some(f32::NEG_INFINITY));
+        // Below the view, whether it was laid out before or not.
+        assert!(top(&stops[stops.len() - 1].key, cx).is_none_or(|top| top > 600.));
     }
 
     #[test]

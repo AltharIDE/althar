@@ -3,7 +3,7 @@
 //! it's asked for. Made, the tab becomes the project's own; closed, or left with Escape, nothing is made.
 //!
 //! On another computer's workspace, its folders are those it found there; one from before windows made projects there is
-//! asked to update. Not ported: a folder in a WSL distro, offered there.
+//! asked to update. A folder chosen in a WSL distro is offered as a project there, in the folders' place.
 
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -41,7 +41,7 @@ use crate::shared::words::device;
 use crate::state::Saved;
 use crate::views::brands::service_mark;
 use crate::views::live::{Live, scope};
-use crate::views::{Bar, Goes, Going};
+use crate::views::{Bar, Goes, Going, NewStart};
 
 static STYLES: Module = Module::new("renderer/features/newProject/NewProject.module.css");
 
@@ -201,6 +201,15 @@ impl NewProjectScreen {
     /// Folders dropped for it elsewhere in the window, as if on its page.
     pub fn drop_in(&self, folders: &[PathBuf]) {
         self.model.drop_in(folders);
+    }
+
+    /// Begun from its workspace's welcome: the way chosen, or a repository's address, chosen to clone.
+    pub fn begin_from(&self, from: &NewStart) {
+        match from {
+            NewStart::Way(way) => self.model.on_way(*way),
+            NewStart::Pasted(address) => self.model.clone_pasted(address),
+            NewStart::Folder(path) => self.model.add_path(path),
+        }
     }
 
     pub fn close(&self) {
