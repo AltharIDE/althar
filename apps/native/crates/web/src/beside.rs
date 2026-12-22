@@ -392,24 +392,6 @@ impl Beside {
             .collect()
     }
 
-    /// Clears what every owner's pages kept, at the person's word in Settings, and loads the pages open again
-    /// (pages.ts's `clearAll`): whether all of it went. Blocking.
-    pub fn clear_all(&self) -> bool {
-        let open: Vec<String> = locked(&self.pages).keys().cloned().collect();
-        let mut cleared = open.iter().all(|owner| self.clear(owner).is_ok());
-        for (folder, owner) in self.web.profiles() {
-            // Held as it goes, so a page opened then opens on what is left of it: nothing.
-            let _opens = locked(&self.opens);
-            if owner_of_folder(&owner).is_some_and(|owner| self.page_of(&owner.id).is_none()) {
-                cleared &= match std::fs::remove_dir_all(folder) {
-                    Ok(()) => true,
-                    Err(why) => why.kind() == std::io::ErrorKind::NotFound,
-                };
-            }
-        }
-        cleared
-    }
-
     /// Tasks settled, or projects removed: their pages close and what they kept goes, unless the person has each site
     /// keep its own, which leaves both (pages.ts's `moment`).
     pub fn settle(&self, owners: &[String]) {

@@ -556,13 +556,6 @@ pub fn look_for_settled(services: Arc<Services>) {
         });
 }
 
-/// Clears what every page kept: whether all of it went. Blocking.
-pub fn clear_all() -> bool {
-    CORE.get()
-        .and_then(|core| core.beside.as_ref())
-        .is_none_or(Beside::clear_all)
-}
-
 /// Althar's window went: agents drive no page until one opens again.
 pub fn window_closed() {
     if let Some(beside) = CORE.get().and_then(|core| core.beside.as_ref()) {

@@ -3791,7 +3791,7 @@ fn clearing_a_page_clears_the_sites_it_showed_in_an_earlier_launch() {
     );
     std::fs::create_dir_all(&closed).unwrap();
     std::fs::create_dir_all(&canvas).unwrap();
-    assert!(last.clear_all());
+    assert_eq!(last.clear_all(), Ok(()));
     assert!(!closed.exists() && canvas.is_dir());
     call(&last, json!({ "op": "open", "url": one }));
     assert_eq!(call(&last, note)["text"], "null");
