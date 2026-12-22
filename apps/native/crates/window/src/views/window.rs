@@ -1007,6 +1007,7 @@ impl WindowView {
                     settings,
                     automations,
                     tabs: self.tabs.clone(),
+                    preferences: self.preferences.clone(),
                 };
                 Screen::Board(cx.new(|cx| {
                     ProjectScreen::new(project_id, live, goes, saved, coordinators, rooms, cx)
