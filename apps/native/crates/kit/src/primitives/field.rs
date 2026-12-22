@@ -99,6 +99,7 @@ pub struct Field {
     focus_when: Option<Rc<Cell<bool>>>,
     forced: Forced,
     attrs: Vec<(SharedString, SharedString)>,
+    given_on: Option<SharedString>,
     /// What the consumer sets on the root, as a `className` or a `style` does.
     style: StyleRefinement,
 }
@@ -131,6 +132,7 @@ impl Field {
             on_secondary_enter: None,
             focus_when: None,
             attrs: Vec::new(),
+            given_on: None,
             forced: forced::take(Kind::new(if area { "textarea" } else { "input" })),
             style: StyleRefinement::default(),
         }
@@ -203,6 +205,13 @@ impl Field {
     /// The words that describe it, as `aria-describedby` points at them: why what's in it will not do.
     pub fn description(mut self, description: impl Into<SharedString>) -> Field {
         self.description = Some(description.into());
+        self
+    }
+
+    /// Its value given again, as [`default_value`](Field::default_value) says it now, each time `key` changes: what a
+    /// controlled `<input>`'s owner does by setting `value`, in the one line the field keeps.
+    pub fn given_again_on(mut self, key: impl Into<SharedString>) -> Field {
+        self.given_on = Some(key.into());
         self
     }
 
@@ -364,6 +373,16 @@ impl RenderOnce for Field {
             // Given once what the field says it starts with, whoever made its line (`Field::state`), and whatever was put
             // in it before it was drawn stays.
             let given = window.use_keyed_state((self.id.clone(), "given"), cx, |_, _| false);
+            let key = window.use_keyed_state((self.id.clone(), "given-on"), cx, {
+                let key = self.given_on.clone();
+                move |_, _| key
+            });
+            if *key.read(cx) != self.given_on {
+                key.update(cx, |key, _| *key = self.given_on.clone());
+                let value = default.clone().unwrap_or_default();
+                line.update(cx, |input, cx| input.set_value(value, window, cx));
+                window.request_animation_frame();
+            }
             if !*given.read(cx) {
                 given.update(cx, |given, _| *given = true);
                 line.update(cx, |input, cx| {
