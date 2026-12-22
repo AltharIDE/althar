@@ -66,6 +66,8 @@ pub struct Moves {
     /// Whether an animation or a transition of its own runs, or has just ended: its size and its colours moved only
     /// where one did.
     pub ran: bool,
+    /// Whether it is its component that sizes it, and nothing eases on it ([`say_sized`]): its colours turn at once.
+    pub sized: bool,
 }
 
 impl Default for Moves {
@@ -76,6 +78,7 @@ impl Default for Moves {
             shift: [0.; 4],
             turns: 0.,
             ran: false,
+            sized: false,
         }
     }
 }
@@ -138,6 +141,7 @@ pub fn say_sized() {
         let mut said = recording::SAID.take().unwrap_or_default();
         said.moves = Some(Moves {
             ran: true,
+            sized: true,
             ..said.moves.unwrap_or_default()
         });
         recording::SAID.set(Some(said));
