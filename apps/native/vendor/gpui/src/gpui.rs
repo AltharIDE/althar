@@ -26,6 +26,7 @@ pub mod profiler;
 
 #[macro_use]
 mod action;
+mod animated_image;
 mod app;
 mod arena;
 mod asset_cache;
@@ -35,6 +36,7 @@ mod color;
 mod element;
 mod elements;
 mod executor;
+mod fitted_image;
 mod geometry;
 mod gestures;
 mod global;

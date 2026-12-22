@@ -1386,12 +1386,20 @@ impl ChromeSources for SystemSources {
         watch_portal_setting(namespace, key, on_change)
     }
 
+    fn system_accent(&self) -> Option<Rgb> {
+        super::accent::system_accent()
+    }
+
+    fn on_system_accent(&self, listener: Box<dyn Fn() + Send>) -> Option<Stop> {
+        super::accent::on_system_accent(listener)
+    }
+
     fn cache(&self) -> Option<&dyn ChromeCache> {
         self.cache.as_ref().map(|cache| cache as &dyn ChromeCache)
     }
 }
 
-/// The system's own sources. The accent off Linux isn't read here: the app gives its own (the native app has none yet).
+/// The system's own sources.
 pub fn system_sources(options: SystemOptions) -> Arc<dyn ChromeSources> {
     Arc::new(SystemSources {
         platform: options.platform,

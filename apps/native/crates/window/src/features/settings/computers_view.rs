@@ -141,18 +141,15 @@ impl ComputersSection {
         let projects = workspace
             .reads()
             .watch(&keys::projects(), true, move || told.changed());
-        let opens = goes.clone();
-        let async_cx = cx.to_async();
+        // Heard as the workers are read, which is while the window draws.
+        let opens = goes.later(cx);
         let adder = AddWorker::new(
             workspace.clone(),
             bridge.clone(),
             Outside {
                 here: !here.standalone,
                 workspace: here.name.clone(),
-                added: Box::new(move |id| {
-                    let going = Going::OpenComputer(Some(id.to_owned()));
-                    async_cx.update(|cx| opens.tell(going, cx));
-                }),
+                added: Box::new(move |id| opens(Going::OpenComputer(Some(id.to_owned())))),
             },
             scope,
         );

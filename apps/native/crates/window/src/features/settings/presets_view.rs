@@ -16,7 +16,8 @@ use gpui_kit::{AnyElement, IntoElement, ParentElement, SharedString};
 use super::choices::alike;
 use super::presets::{Editing, Open, Opened, PresetsModel, Tuning};
 use crate::shared::models::Choice;
-use crate::shared::models::view::model_choice;
+use crate::shared::models::browser::Browsing;
+use crate::shared::models::view::{OnChoice, model_choice};
 use crate::shared::words::{preset_about, preset_name};
 use crate::state::Saved;
 
@@ -26,6 +27,8 @@ pub struct PresetsShown<'a> {
     pub agents: &'a [AgentStatus],
     pub models: &'a [AgentModels],
     pub saved: &'a Saved,
+    /// Every model behind each picker, a step away.
+    pub browsing: &'a Browsing,
 }
 
 type Picks = fn(&mut Tuning, Option<Choice>);
@@ -184,23 +187,25 @@ impl PresetsShown<'_> {
                 }
                 FormRow::new(id("row"), owner, said).note(t.picked_note)
             }
-            Some(choice) => FormRow::new(
-                id("row"),
-                owner,
-                model_choice(
+            Some(choice) => {
+                let on_change: OnChoice = Rc::new(move |choice, _, _| {
+                    sets.tune(|tuning| put(tuning, Some(choice.clone())));
+                });
+                let picker = model_choice(
                     id("choice"),
                     owner,
                     self.models,
                     self.agents,
                     choice,
                     self.saved,
-                    Rc::new(move |choice, _, _| {
-                        sets.tune(|tuning| put(tuning, Some(choice.clone())));
-                    }),
+                    on_change.clone(),
                 )
                 .in_a_row(Some(t.unset.into()))
-                .on_remove(move |_, _| clears.tune(|tuning| put(tuning, None))),
-            ),
+                .on_remove(move |_, _| clears.tune(|tuning| put(tuning, None)));
+                let picker =
+                    (self.browsing).offer(picker, self.models, self.agents, choice, on_change);
+                FormRow::new(id("row"), owner, picker)
+            }
         }
     }
 

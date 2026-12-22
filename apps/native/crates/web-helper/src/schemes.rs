@@ -413,11 +413,14 @@ wrap_request_handler! {
             }
             // A canvas's page goes on within its version alone (`canvasNavigation`): an HTTP page goes to the person's
             // browser instead, through the window; anything else nowhere.
-            if self.shared.purpose != Purpose::Canvas || self.shared.allowed.is_empty() || !main {
+            // A frame of it may be a page of the web, or one it writes itself.
+            if self.shared.purpose != Purpose::Canvas || self.shared.allowed.is_empty() {
                 return 0;
             }
             match rules::steer_canvas(&url, &self.shared.allowed) {
                 rules::Steer::Go => 0,
+                rules::Steer::Outside if !main => 0,
+                rules::Steer::Refuse if !main && url.starts_with("about:") => 0,
                 rules::Steer::Outside => {
                     say(&FromHelper::Popup { page: self.shared.page, url });
                     1

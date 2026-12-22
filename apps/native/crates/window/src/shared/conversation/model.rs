@@ -12,6 +12,7 @@
 //! Every press here goes the same way ([`Conversation::act`]): the line over the composer is cleared, the press is under
 //! way by its key, the call goes, what failed is said there in words (`Failed::words`), and the head is read again.
 
+use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::{Rc, Weak};
@@ -176,7 +177,7 @@ struct Talking {
     /// What failed, whose words the line says.
     failed: Option<Rc<Failed>>,
     /// The presses under way, by key, and how many of each.
-    under: BTreeMap<&'static str, usize>,
+    under: BTreeMap<Cow<'static, str>, usize>,
     /// Messages taken back from the queue, out of it from the press until a read of it says so.
     withdrawn: BTreeSet<String>,
     /// Messages on their way, by the command that sends them, which nothing can take back yet.
@@ -382,11 +383,11 @@ impl<S: Head> Conversation<S> {
         self.busy().contains(SEND)
     }
 
-    /// The presses under way, by key.
-    pub fn busy(&self) -> BTreeSet<&'static str> {
+    /// The presses under way, by key: a kind of press, with what it is on where there are several (a pull request).
+    pub fn busy(&self) -> BTreeSet<Cow<'static, str>> {
         self.inner
             .talking
-            .read(|talking| talking.under.keys().copied().collect())
+            .read(|talking| talking.under.keys().cloned().collect())
     }
 
     /// A message taken back from the queue, out of it until a read says so.
@@ -414,12 +415,12 @@ impl<S: Head> Conversation<S> {
         .boxed_local()
     }
 
-    fn mark(&self, which: &'static str, by: isize) {
+    fn mark(&self, which: Cow<'static, str>, by: isize) {
         self.inner.talking.update(|talking| {
-            let count = talking.under.entry(which).or_default();
+            let count = talking.under.entry(which.clone()).or_default();
             *count = count.saturating_add_signed(by);
             if *count == 0 {
-                talking.under.remove(which);
+                talking.under.remove(&which);
             }
         });
     }
@@ -438,11 +439,12 @@ impl<S: Head> Conversation<S> {
     /// behind it, what failed said, and the head read again; under way until that read is in. Whether it went.
     pub fn act(
         &self,
-        which: &'static str,
+        which: impl Into<Cow<'static, str>>,
         call: impl Future<Output = Result<(), Failed>> + 'static,
     ) -> BoxedLocal<bool> {
+        let which = which.into();
         self.inner.talking.update(|talking| talking.error = None);
-        self.mark(which, 1);
+        self.mark(which.clone(), 1);
         let conversation = self.clone();
         async move {
             let went = match call.await {

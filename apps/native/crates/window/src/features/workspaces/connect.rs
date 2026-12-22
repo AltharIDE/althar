@@ -12,7 +12,7 @@ use std::rc::{Rc, Weak};
 
 use althar_client::elsewhere::model::{
     CheckedWorkspace, PairingInfo, SetupAction, SetupPhase, SetupTarget, WorkspaceSetup, WslDistro,
-    WslLook,
+    WslFolder, WslLook,
 };
 use althar_contract::transport::ssh::SshTarget;
 use althar_contract::transport::wsl::WslTarget;
@@ -32,8 +32,9 @@ pub trait ConnectHost {
     fn inspect(&self, target: &SetupTarget) -> BoxedLocal<Result<CheckedWorkspace, String>>;
     /// Calls off the check under way.
     fn cancel_check(&self) {}
-    /// Saves the workspace checked, under a name, and opens it in this window's place.
-    fn connect(&self, check_id: &str, name: &str) -> Result<(), String>;
+    /// Saves the workspace checked, under a name, and opens it in this window's place: on New project with a folder in a
+    /// WSL distro picked there, by its id, where one is given.
+    fn connect(&self, check_id: &str, name: &str, folder: Option<&str>) -> Result<(), String>;
     /// Where a pairing code leads.
     fn pairing_info(&self, code: &str) -> Result<PairingInfo, String>;
     /// Pairs a workspace by its code, under a name, and opens it in this window's place.
@@ -61,6 +62,21 @@ pub trait ConnectHost {
     fn saved_distros(&self) -> HashSet<String> {
         HashSet::new()
     }
+    /// The workspace a distro is already, by its id.
+    fn workspace_in(&self, _distro: &str) -> Option<String> {
+        None
+    }
+    /// Opens a saved workspace in this window's place, on New project with a folder in its distro, by its id.
+    fn open_with(&self, _id: &str, _folder: &str) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+/// A folder in a WSL distro its workspace is set up for: once set up and found, it opens at once, on New project with it.
+struct Bound {
+    folder: WslFolder,
+    /// Its window is open.
+    done: Rc<dyn Fn()>,
 }
 
 /// How the workspace is reached.
@@ -296,16 +312,49 @@ pub struct Connect {
     state: State<Inner>,
     /// The setup is heard while it stands.
     _hears: Rc<dyn Fn()>,
+    /// Itself, for what a check comes to.
+    me: Weak<Connect>,
+    bound: Option<Bound>,
+}
+
+/// Whether two distros' names are one: a path's case is Windows' to ignore.
+pub fn same_distro(one: &str, other: &str) -> bool {
+    one.to_lowercase() == other.to_lowercase()
 }
 
 impl Connect {
     /// `first`: the person's first workspace, which opens on what a workspace is.
     pub fn new(host: Rc<dyn ConnectHost>, first: bool, scope: &Scope) -> Rc<Connect> {
+        Connect::made(host, first, None, scope)
+    }
+
+    /// For a folder in a WSL distro, picked on New project: the distro set up as Connect a workspace sets one up, and
+    /// opened on it once it is. `done`: its window is open.
+    pub fn for_folder(
+        host: Rc<dyn ConnectHost>,
+        folder: WslFolder,
+        done: impl Fn() + 'static,
+        scope: &Scope,
+    ) -> Rc<Connect> {
+        let done = Rc::new(done);
+        Connect::made(host, false, Some(Bound { folder, done }), scope)
+    }
+
+    fn made(
+        host: Rc<dyn ConnectHost>,
+        first: bool,
+        bound: Option<Bound>,
+        scope: &Scope,
+    ) -> Rc<Connect> {
         let look = host.wsl(false);
         let state = State::new(
             Inner {
                 view: if first { View::Intro } else { View::Form },
                 route: Method::Ssh,
+                method: match bound {
+                    Some(_) => Method::Wsl,
+                    None => Method::default(),
+                },
                 wsl: Wsl {
                     here: look.is_some(),
                     looking: look.is_some(),
@@ -316,7 +365,7 @@ impl Connect {
             scope,
         );
         let connect = Rc::new_cyclic(|this: &Weak<Connect>| {
-            let this = this.clone();
+            let (this, me) = (this.clone(), this.clone());
             let hears: Rc<dyn Fn()> = Rc::new(move || {
                 if let Some(connect) = this.upgrade() {
                     connect.hear();
@@ -326,6 +375,8 @@ impl Connect {
                 state,
                 _hears: hears,
                 host,
+                me,
+                bound,
             }
         });
         connect.host.hear_setup(Rc::downgrade(&connect._hears));
@@ -488,7 +539,7 @@ impl Connect {
     }
 
     /// The setup, as a press shows it until the app says something since.
-    fn standing(&self) -> Option<WorkspaceSetup> {
+    pub(super) fn standing(&self) -> Option<WorkspaceSetup> {
         self.state.read(|state| match &state.held {
             Some(held) if held.over == state.told => held.setup.clone(),
             _ => state.told.clone(),
@@ -813,13 +864,23 @@ impl Connect {
     fn looked(&self, look: BoxedLocal<Result<WslLook, String>>) {
         let state = self.state.clone();
         let saved = self.host.saved_distros();
+        let bound = (self.bound.as_ref()).map(|bound| bound.folder.distro.clone());
         self.state.scope().detach(async move {
             let look = look.await;
             state.update(|state| {
                 state.wsl.looking = false;
                 state.wsl.failed = look.is_err();
                 if let Ok(look) = look {
+                    // The folder's distro, as WSL names it.
+                    if let Some(distro) = &bound {
+                        let named =
+                            (look.distros.iter()).find(|one| same_distro(&one.name, distro));
+                        state.wsl.chosen = named.map(|one| one.name.clone());
+                    }
                     state.wsl.look = Some(look);
+                }
+                if bound.is_some() {
+                    return;
                 }
                 let shown = WslShown {
                     look: state.wsl.look.clone(),
@@ -934,6 +995,7 @@ impl Connect {
             state.generation
         });
         let (checking, state) = (self.host.inspect(&target), self.state.clone());
+        let me = self.me.clone();
         self.state.scope().detach(async move {
             let checked = checking.await;
             state.update_if(|state| {
@@ -952,6 +1014,14 @@ impl Connect {
                 );
                 true
             });
+            // For a folder, what was set up opens at once: that is what was pressed.
+            if let Some(me) = me.upgrade()
+                && me.bound.is_some()
+                && me.stage() == Stage::Found
+                && !me.setup().stranger
+            {
+                me.connect();
+            }
         });
     }
 
@@ -1002,7 +1072,8 @@ impl Connect {
         };
         self.state
             .update(|state| phase(state, Phase::Connecting(found.clone())));
-        match self.host.connect(&found.check_id, name.trim()) {
+        let folder = self.bound.as_ref().map(|bound| bound.folder.id.as_str());
+        match self.host.connect(&found.check_id, name.trim(), folder) {
             Ok(()) => self.done(),
             Err(why) => self.state.update(|state| phase(state, Phase::Refused(why))),
         }
@@ -1031,16 +1102,23 @@ impl Connect {
         });
     }
 
-    /// Connected: shown as its window opens, and then the dialog goes, and the setup with it.
+    /// Connected: shown as its window opens, and then the dialog goes. The setup goes at once, though the dialog still
+    /// shows how it went: kept until then, Althar quitting meanwhile would open on it again, stopped partway.
     fn done(self: &Rc<Self>) {
+        let set_up = self.standing().is_some();
         self.state.update(|state| state.connected = true);
+        if set_up {
+            self.host.setup_act(SetupAction::Dismiss);
+        }
         let this = Rc::downgrade(self);
         let scope = self.state.scope().clone();
         self.state.scope().detach(async move {
             scope.sleep(SHOWN_CONNECTED).await;
             if let Some(this) = this.upgrade() {
-                this.dismiss();
                 this.state.update(|state| state.over = true);
+                if let Some(bound) = &this.bound {
+                    (bound.done)();
+                }
             }
         });
     }
@@ -1050,6 +1128,9 @@ impl Connect {
     /// The app said how the setup stands: what a press showed ahead of it gives way, the form follows where it is, and
     /// once it is done its identity is read as any host's is.
     fn hear(&self) {
+        if self.state.read(|state| state.connected) {
+            return;
+        }
         let told = self.host.setup();
         let was = self
             .state
@@ -1057,6 +1138,12 @@ impl Connect {
         let Some(setup) = told else {
             return self.state.quietly(|state| state.synced = None);
         };
+        // Another's, a server's or another distro's: said, and it waits.
+        if let Some(bound) = &self.bound
+            && !is_of(&setup.target, &bound.folder.distro)
+        {
+            return;
+        }
         // Opened on a setup under way: on the form, on its way.
         if was.is_none() {
             let method = if setup.target.is_wsl() {
@@ -1180,6 +1267,11 @@ impl Connect {
         let next = self.standing().map(|setup| setup::going(&setup, how));
         self.act(action, next);
     }
+}
+
+/// Whether a setup is of a distro.
+pub(super) fn is_of(target: &SetupTarget, distro: &str) -> bool {
+    matches!(target, SetupTarget::Wsl(target) if same_distro(&target.distro, distro))
 }
 
 fn stage_of(state: &Inner) -> Stage {

@@ -1,13 +1,16 @@
 //! `thread/ThreadNavigator`: a quiet tick per message of the conversation, down its edge: point or focus to preview,
 //! press to return to it. The ticks nearest the one in view are brighter, and the ones by the pointer widen.
 //!
-//! What the web asks of its scroller natively comes from the thread drawn in part
-//! ([`ThreadNavigator::of`]): the stops themselves, the one being read, whether the thread overflows its view, and where
-//! a stop pressed takes it. A thread drawn whole (the web's DOM branch) has no native counterpart: every thread is
-//! drawn in part. How far its own scroller has gone, and so whose previews are ready, it keeps itself.
+//! What the web asks of its scroller natively comes from the host: the stops themselves
+//! ([`navigation::index`] of what a thread drawn in part holds, `VirtualThread::stops`), the one being read
+//! ([`navigation::active`] over `VirtualThread::top_of`), whether the thread overflows its view
+//! ([`navigation::overflows`]) and the reach of the previews ([`navigation::Reach::of`] of the navigator's own
+//! scroll). Pressing a stop calls [`ThreadNavigator::on_go`], which the host answers with
+//! `VirtualThread::bring(key, GO_OFFSET)`. A thread drawn whole (the web's DOM branch) has no native counterpart:
+//! every thread is drawn in part.
 //!
-//! Stops whose preview is ready stand in the nav as the card's own elements, so the nearer ticks' widening
-//! (`:has(+ .stop:hover)`) reaches only those among them that are plain ticks.
+//! Stops whose preview is ready stand in the nav as the card's own elements, no siblings to the stylesheet, so the
+//! nearer ticks' widening (`:has(+ .stop:hover)`) is said here, by which stops are pointed at ([`widened`]).
 
 use std::{rc::Rc, time::Duration};
 
@@ -15,7 +18,6 @@ use althar_kit::{
     aria::{Aria, AriaExt as _},
     control::focus_handle,
     css::{El, Module, el},
-    dom::virtual_thread::VirtualThread as _,
     forced::{self, Kind},
     observe::Observe as _,
     primitives::{Align, HoverCard, HoverCardProvider, OpenWith, Placement, Pressable},
@@ -28,11 +30,10 @@ use gpui_kit::{
 };
 
 use crate::part::{IntoEl, lazy};
-use crate::virtual_blocks::Blocks;
 
 pub mod navigation;
 
-use navigation::{Reach, STOP, ThreadStop, Touched};
+use navigation::{Reach, ThreadStop, Touched};
 
 static STYLES: Module = Module::new("thread/ThreadNavigator/ThreadNavigator.module.css");
 
@@ -65,26 +66,13 @@ impl ThreadNavigator {
         }
     }
 
-    /// The navigator of a thread drawn in part, as it stands now.
-    pub fn of(id: impl Into<ElementId>, blocks: &Blocks) -> ThreadNavigator {
-        let goes = blocks.clone();
-        let stops = blocks.navigated();
-        ThreadNavigator::new(id, stops.to_vec())
-            .active(navigation::active(&stops, |key| blocks.top_by(key)))
-            .overflow(blocks.overflows())
-            .on_go(move |stop, window, cx| {
-                goes.bring(&stop.key, navigation::GO_OFFSET, cx);
-                window.refresh();
-            })
-    }
-
     /// The stop being read.
     pub fn active(mut self, active: Option<SharedString>) -> ThreadNavigator {
         self.active = active;
         self
     }
 
-    /// The stops whose preview is ready; those around its own view where it isn't given.
+    /// The stops whose preview is ready; those around the navigator's own view where it isn't given.
     pub fn reach(mut self, reach: Reach) -> ThreadNavigator {
         self.reach = Some(reach);
         self
@@ -122,14 +110,29 @@ impl RenderOnce for ThreadNavigator {
 #[derive(Default)]
 struct Kept {
     touched: Touched,
+    /// The stops pointed at, or that the keys are on, by their place.
+    pointed: Vec<usize>,
+    /// Its own scroll, and the stop last brought into its view.
+    scroll: ScrollHandle,
+    kept_in_view: Option<SharedString>,
     epoch: u64,
-    /// The stop being read, and of how many, that was last brought into its own view.
-    brought: Option<(usize, usize)>,
+}
+
+/// How wide a tick near one pointed at is drawn, and how bright: none for one further away, or for that one, whose own
+/// rule says it.
+fn widened(at: usize, pointed: &[usize]) -> Option<&'static str> {
+    match pointed.iter().map(|one| one.abs_diff(at)).min()? {
+        1 => Some("0.8"),
+        2 => Some("0.6"),
+        3 => Some("0.4"),
+        _ => None,
+    }
 }
 
 /// A stop's tick, as the button it is.
 #[allow(clippy::too_many_arguments)]
 fn tick(
+    (at, kept): (usize, Entity<Kept>),
     id: ElementId,
     label: SharedString,
     distance: usize,
@@ -153,6 +156,19 @@ fn tick(
     pressable.slot.on_press = Some(Rc::new(move |_, window, cx| on_press(window, cx)));
     pressable.on_click = Some(Rc::new(move |_, window, cx| on_click(window, cx)));
     let (root, pointer) = pressable.build(window, cx);
+    // Those around it are drawn again as it comes to be pointed at.
+    let pointed = pointer.hovered || pointer.focus_visible;
+    if pointed != kept.read(cx).pointed.contains(&at) {
+        kept.update(cx, |kept, _| match pointed {
+            true => kept.pointed.push(at),
+            false => kept.pointed.retain(|one| *one != at),
+        });
+        window.on_next_frame(|window, _| window.refresh());
+    }
+    let mut mark = el(&STYLES, "tick").tag("span").attr("aria-hidden", "true");
+    if let Some(by) = widened(at, &kept.read(cx).pointed) {
+        mark = (mark.style("transform", format!("scaleX({by})"))).style("opacity", by);
+    }
     let mut stop = el(&STYLES, "stop")
         .tag("button")
         .attr("data-distance", distance.to_string())
@@ -170,7 +186,7 @@ fn tick(
     if current {
         stop = stop.attr("aria-current", "location");
     }
-    stop.child(el(&STYLES, "tick").tag("span").attr("aria-hidden", "true"))
+    stop.child(mark)
 }
 
 impl IntoEl for ThreadNavigator {
@@ -201,27 +217,24 @@ impl IntoEl for ThreadNavigator {
             .active
             .as_ref()
             .and_then(|active| self.stops.iter().position(|stop| &stop.id == active));
-        let scroll = window
-            .use_keyed_state((id.clone(), "scroll"), cx, |_, _| ScrollHandle::new())
-            .read(cx)
-            .clone();
-        let (top, view) = (
-            -f32::from(scroll.offset().y),
+        // The one being read stays in the navigator's own view, as it changes.
+        let scroll = kept.read(cx).scroll.clone();
+        let (tall, view) = (
+            count as f32 * navigation::STOP,
             f32::from(scroll.bounds().size.height),
         );
-        // The stop being read is kept in its view as it changes, once it has one.
-        if let Some(at) = active_at
-            && view > 0.
-            && kept.read(cx).brought != Some((at, count))
-        {
-            kept.update(cx, |kept, _| kept.brought = Some((at, count)));
-            if let Some(to) = navigation::keep_in_view(at as f32 * STOP, STOP, top, view) {
+        if kept.read(cx).kept_in_view != self.active && view > 0. {
+            let top = active_at.unwrap_or_default() as f32 * navigation::STOP;
+            let at = -f32::from(scroll.offset().y);
+            if let Some(to) = navigation::keep_in_view(top, navigation::STOP, at, view) {
                 scroll.set_offset(point(px(0.), px(-to)));
             }
+            let active = self.active.clone();
+            kept.update(cx, |kept, _| kept.kept_in_view = active);
         }
         let reach = self
             .reach
-            .unwrap_or_else(|| Reach::of(top, view, count as f32 * STOP, count));
+            .unwrap_or_else(|| Reach::of(-f32::from(scroll.offset().y), view, tall, count));
         let label: SharedString = self.label.unwrap_or_else(|| t.label.into());
         let on_go = self.on_go;
         let stops = Rc::new(self.stops);
@@ -274,17 +287,28 @@ impl IntoEl for ThreadNavigator {
             };
             if !ready {
                 nav = nav.child(tick(
-                    button, name, distance, current, focus, None, on_key, on_press, on_click,
-                    window, cx,
+                    (at, kept.clone()),
+                    button,
+                    name,
+                    distance,
+                    current,
+                    focus,
+                    None,
+                    on_key,
+                    on_press,
+                    on_click,
+                    window,
+                    cx,
                 ));
                 continue;
             }
             let opener = OpenWith(Box::new({
-                let focus = focus.clone();
+                let (focus, kept) = (focus.clone(), kept.clone());
                 move |opening| {
                     (
                         lazy(move |window, cx| {
                             tick(
+                                (at, kept),
                                 button,
                                 name,
                                 distance,
@@ -304,8 +328,11 @@ impl IntoEl for ThreadNavigator {
                 }
             }));
             let card = {
-                let mut card =
-                    El::new().child(el(&STYLES, "prompt").tag("span").text(stop.prompt.clone()));
+                // `.card`'s own column.
+                let mut card = (El::new().style("display", "flex"))
+                    .style("flex-direction", "column")
+                    .style("gap", "6px")
+                    .child(el(&STYLES, "prompt").tag("span").text(stop.prompt.clone()));
                 if !stop.reply.is_empty() {
                     card = card.child(el(&STYLES, "reply").tag("span").text(stop.reply.clone()));
                 }
@@ -365,6 +392,32 @@ impl IntoEl for ThreadNavigator {
                 .child(nav.observe())
                 .into_any_element()
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::widened;
+
+    #[test]
+    fn the_three_stops_either_side_of_one_pointed_at_widen_by_how_near_they_are() {
+        let by = |pointed: &[usize]| -> Vec<Option<&str>> {
+            (0..6).map(|at| widened(at, pointed)).collect()
+        };
+        assert_eq!(by(&[]), [None; 6]);
+        assert_eq!(
+            by(&[1]),
+            [
+                Some("0.8"),
+                None,
+                Some("0.8"),
+                Some("0.6"),
+                Some("0.4"),
+                None
+            ]
+        );
+        // Between two, the nearer one's.
+        assert_eq!(widened(2, &[0, 3]), Some("0.8"));
     }
 }
 

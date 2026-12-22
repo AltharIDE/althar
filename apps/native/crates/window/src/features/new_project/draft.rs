@@ -11,31 +11,29 @@
 //! Create does each part in turn, and keeps what each did as it goes: a clone becomes a folder like any other, a folder
 //! made ready is ready, one put on a host has its remote. A part that fails stops it, with a line where it belongs; Create
 //! again picks up from there, and nothing is cloned, made or put on a host twice.
-//!
-//! Not ported: a folder chosen in a WSL distro, offered as a project there (`DraftWsl`), and a folder a distro's window is
-//! handed by its path (`addPath`): both are Windows'.
 
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::LazyLock;
 
+use althar_client::elsewhere::model::WslFolder;
 use althar_client::reads::keys;
 use althar_client::{Failed, Workspace, command_id, new_project_id, refusal_of};
 use althar_contract::{
     CloneRepositoryPayload, CloneRepositoryPayloadFrom, CloneRepositoryPayloadFromConnectionId,
-    CloneRepositoryPayloadFromUrl, FolderReading, FolderReadingKind, Lane, MakeRepositoryPayload,
-    OpenProjectPayload, OpenProjectPayloadRepository, PlaceRepositoryPayload, PrepareFolderPayload,
-    ProjectInk, ProjectSummary, ProjectTracker, PublishRepositoryPayload,
-    PublishRepositoryPayloadAt, PublishRepositoryPayloadAtGrant, ReadFolderPayload,
-    RepositoryOwner, SetProjectTrackerPayload, calls,
+    CloneRepositoryPayloadFromUrl, FolderReading, FolderReadingKind, GrantWorkspaceFolderPayload,
+    Lane, MakeRepositoryPayload, OpenProjectPayload, OpenProjectPayloadRepository,
+    PlaceRepositoryPayload, PrepareFolderPayload, ProjectInk, ProjectSummary, ProjectTracker,
+    PublishRepositoryPayload, PublishRepositoryPayloadAt, PublishRepositoryPayloadAtGrant,
+    ReadFolderPayload, RepositoryOwner, SetProjectTrackerPayload, calls,
 };
 use althar_words::words;
 use futures_lite::future::{BoxedLocal, FutureExt};
 use icu_normalizer::DecomposingNormalizerBorrowed;
 use regex::Regex;
 
-use crate::host::{ClonePlace, Hosted};
+use crate::host::{ClonePlace, FoundRepository, Hosted};
 use crate::model::{Scope, State};
 use crate::shared::repositories::folders::Folders;
 use crate::shared::repositories::host_repositories::{CloneChoice, same_repository};
@@ -179,6 +177,15 @@ impl DraftError {
     }
 }
 
+/// A folder chosen on this PC that is in a WSL distro: offered as a project in that distro, where its tasks, git and
+/// terminals run beside it, rather than read here through Windows' share. By what the app says of it, and its grant here,
+/// which keeping it on this PC reads it by.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DraftWsl {
+    pub folder: WslFolder,
+    pub grant: String,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Draft {
     /// The project's id, made now.
@@ -189,6 +196,8 @@ pub struct Draft {
     /// Which way its code comes in; none for the one the page starts on.
     pub way: Option<Way>,
     pub folders: Vec<DraftFolder>,
+    /// A folder chosen in a WSL distro, offered as a project there: one at a time, the last chosen.
+    pub wsl: Option<DraftWsl>,
     /// A new repository it starts with, made as it is; one at most, as it is named after the project.
     pub fresh: Option<FreshRepository>,
     pub reading: Vec<Reading>,
@@ -229,6 +238,7 @@ impl Draft {
             ink: None,
             way: None,
             folders: Vec::new(),
+            wsl: None,
             fresh: None,
             reading: Vec::new(),
             clones: Vec::new(),
@@ -472,6 +482,7 @@ pub fn folders_of(
 pub struct Drafting {
     workspace: Rc<Workspace>,
     folders: Folders,
+    host: Hosted,
     scope: Scope,
     pub draft: State<Draft>,
 }
@@ -479,7 +490,8 @@ pub struct Drafting {
 impl Drafting {
     pub fn new(workspace: Rc<Workspace>, host: Hosted, draft: Draft, scope: &Scope) -> Drafting {
         Drafting {
-            folders: Folders::of(&workspace, host),
+            folders: Folders::of(&workspace, host.clone()),
+            host,
             workspace,
             scope: scope.clone(),
             draft: State::new(draft, scope),
@@ -518,7 +530,7 @@ impl Drafting {
     }
 
     /// Reads a granted folder into the draft: its repository, each one directly inside it, or the folder, to get git.
-    async fn take(&self, reading: Reading, grant: String) {
+    async fn read(&self, reading: Reading, grant: String) {
         let read = match self.read_folder(&grant).await {
             Ok(read) => folders_of(read, &grant, &reading).map_err(DraftError::said),
             Err(failure) => Err(error_of(&failure)),
@@ -532,6 +544,18 @@ impl Drafting {
                 }
             }
             Err(error) => draft.error = Some(error),
+        });
+    }
+
+    /// Takes a folder granted: one in a WSL distro is offered as a project there, in place of the last offered; any other
+    /// is read. The app says which, on Windows alone; a window on another workspace has none of this PC's folders.
+    async fn take(&self, reading: Reading, grant: String) {
+        let Some(folder) = self.host.wsl_folder(&grant) else {
+            return self.read(reading, grant).await;
+        };
+        self.finish(&reading, |draft| {
+            draft.way = Some(Way::Folder);
+            draft.wsl = Some(DraftWsl { folder, grant });
         });
     }
 
@@ -575,6 +599,96 @@ impl Drafting {
             this.draft
                 .update(|draft| draft.folders.retain(|folder| folder.path != path));
             this.take_each(grants);
+        });
+    }
+
+    /// The folder in WSL offered, kept on this PC after all: read here, through Windows' share, as any folder is, shown
+    /// as being read at once, in the offer's place.
+    pub fn keep_here(&self) {
+        let Some(offered) = self.draft.read(|draft| draft.wsl.clone()) else {
+            return;
+        };
+        let (this, reading) = (
+            self.clone(),
+            self.begin(Reading {
+                name: Some(offered.folder.name),
+                ..Reading::default()
+            }),
+        );
+        self.draft.update(|draft| draft.wsl = None);
+        self.scope
+            .detach(async move { this.read(reading, offered.grant).await });
+    }
+
+    /// The folder in WSL offered, let go, and another asked for in its place; it stays where the person cancels.
+    pub fn choose_again(&self) {
+        let (this, picked) = (self.clone(), self.folders.pick());
+        self.scope.detach(async move {
+            let grants = picked.await;
+            if grants.is_empty() {
+                return;
+            }
+            this.draft.update(|draft| draft.wsl = None);
+            this.take_each(grants);
+        });
+    }
+
+    /// Adds a folder of the workspace's computer by its path, as a window opened on New project with one is handed it.
+    pub fn add_path(&self, path: &str) {
+        let name = (path.split('/').rfind(|part| !part.is_empty())).unwrap_or(path);
+        let shown = |name: &str, place: Option<String>| Reading {
+            name: Some(name.to_owned()),
+            place,
+            ..Reading::default()
+        };
+        let (this, reading) = (self.clone(), self.begin(shown(name, None)));
+        let key = reading.key;
+        self.draft.update(|draft| draft.way = Some(Way::Folder));
+        let (path, name) = (path.to_owned(), name.to_owned());
+        self.scope.detach(async move {
+            let calls = this.workspace.calls();
+            if calls.can_call("GrantWorkspaceFolder") {
+                let granted = calls
+                    .call::<calls::GrantWorkspaceFolder>(GrantWorkspaceFolderPayload {
+                        path,
+                        ..Default::default()
+                    })
+                    .await;
+                return match granted {
+                    Ok(granted) => {
+                        let at = Reading {
+                            key,
+                            ..shown(&name, Some(granted.r#where))
+                        };
+                        this.read(at, granted.grant).await;
+                    }
+                    Err(failure) => {
+                        this.finish(&reading, |draft| draft.error = Some(error_of(&failure)));
+                    }
+                };
+            }
+            // An older workspace: the folder is added where it's one of the repositories it finds; else it's said, to choose
+            // there. It says where each is as the person knows the place (~/code/api), not its path.
+            let found = this.folders.find().await.unwrap_or_default().repositories;
+            let is_it = |one: &FoundRepository| {
+                let under = one.place.strip_prefix('~');
+                one.name == name
+                    && (one.place == path
+                        || under.is_some_and(|at| at.starts_with('/') && path.ends_with(at)))
+            };
+            match found.into_iter().find(is_it) {
+                Some(found) => {
+                    let at = Reading {
+                        key,
+                        ..shown(&found.name, Some(found.place))
+                    };
+                    this.read(at, found.id).await;
+                }
+                None => this.finish(&reading, |draft| {
+                    let said = words().app.projects.draft.couldnt_open(&name);
+                    draft.error = Some(DraftError::said(said));
+                }),
+            }
         });
     }
 

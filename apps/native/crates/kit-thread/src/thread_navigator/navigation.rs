@@ -13,6 +13,9 @@ use gpui_kit::SharedString;
 /// the stops the pointer and the keys can come to soon have one.
 pub const AROUND: usize = 16;
 
+/// How tall a stop is, in px (ThreadNavigator.module.css).
+pub const STOP: f32 = 12.;
+
 /// How long a preview that has shut stays ready, so it shuts as it does anywhere: past its 90ms.
 pub const SHUTTING_MS: u64 = 300;
 
@@ -21,9 +24,6 @@ pub const GO_OFFSET: f32 = 30.;
 
 /// How far under the scroller's top the message being read is taken to start, in px.
 pub const EDGE: f32 = 40.;
-
-/// How tall a stop is (`.stop`), in px: how far down the navigator each stands.
-pub const STOP: f32 = 12.;
 
 /// The longest a prompt or a reply is kept to preview.
 pub const PREVIEW: usize = 280;
@@ -204,6 +204,8 @@ mod tests {
         assert_eq!(words("  one \n two\t three  "), "one two three");
         assert_eq!(words(&"x".repeat(400)).len(), 280);
         assert_eq!(words(&"abc ".repeat(100)), "abc ".repeat(70));
+        assert_eq!(words(&"ab ".repeat(400)).len(), 280);
+        assert_eq!(words(""), "");
     }
 
     #[test]
