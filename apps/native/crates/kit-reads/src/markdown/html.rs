@@ -58,10 +58,51 @@ pub struct Style {
 
 /// The page's shape, drawn as itself.
 const KEPT: &[&str] = &[
-    "p", "div", "span", "b", "strong", "i", "em", "u", "s", "del", "ins", "sub", "sup", "small",
-    "mark", "kbd", "code", "pre", "br", "hr", "ul", "ol", "li", "table", "thead", "tbody", "tfoot",
-    "tr", "td", "th", "caption", "details", "summary", "blockquote", "dl", "dt", "dd", "figure",
-    "figcaption", "abbr", "cite", "q", "var", "samp", "tt",
+    "p",
+    "div",
+    "span",
+    "b",
+    "strong",
+    "i",
+    "em",
+    "u",
+    "s",
+    "del",
+    "ins",
+    "sub",
+    "sup",
+    "small",
+    "mark",
+    "kbd",
+    "code",
+    "pre",
+    "br",
+    "hr",
+    "ul",
+    "ol",
+    "li",
+    "table",
+    "thead",
+    "tbody",
+    "tfoot",
+    "tr",
+    "td",
+    "th",
+    "caption",
+    "details",
+    "summary",
+    "blockquote",
+    "dl",
+    "dt",
+    "dd",
+    "figure",
+    "figcaption",
+    "abbr",
+    "cite",
+    "q",
+    "var",
+    "samp",
+    "tt",
 ];
 /// Never drawn, nor what is in them.
 const DROPPED: &[&str] = &[
@@ -81,7 +122,8 @@ const NO_TEXT: &[&str] = &[
 /// draw.
 pub fn read(html: &str, dark: bool) -> Vec<Piece> {
     let body = QualName::new(None, ns!(html), local_name!("body"));
-    let dom: RcDom = parse_fragment(RcDom::default(), ParseOpts::default(), body, Vec::new()).one(html);
+    let dom: RcDom =
+        parse_fragment(RcDom::default(), ParseOpts::default(), body, Vec::new()).one(html);
     // The fragment's nodes are in the `<html>` the parser makes for them.
     let roots = dom.document.children.borrow();
     roots
@@ -191,7 +233,9 @@ fn picture(node: &Handle, dark: bool) -> Option<Piece> {
         .into_iter()
         .filter(|_| dark)
         .find(|source| {
-            let media = attr(source, "media").unwrap_or_default().to_ascii_lowercase();
+            let media = attr(source, "media")
+                .unwrap_or_default()
+                .to_ascii_lowercase();
             media
                 .split_once("prefers-color-scheme:")
                 .is_some_and(|(_, is)| is.trim_start().starts_with("dark"))
@@ -384,13 +428,19 @@ mod tests {
         assert_eq!(tag("<ol start=\"4\"><li>fourth</li></ol>").start, Some(4));
         assert_eq!(tag("<ol start=\"1\"><li>ignored</li></ol>").start, None);
         let abbr = tag("<abbr title=\"Integrated development environment\">IDE</abbr>");
-        assert_eq!(abbr.title.as_deref(), Some("Integrated development environment"));
+        assert_eq!(
+            abbr.title.as_deref(),
+            Some("Integrated development environment")
+        );
         assert_eq!(
             tag("<pre>keep   spaces</pre>").inside,
             [Piece::Text("keep   spaces".into())]
         );
         // A tag the allow-list doesn't know is dropped, and its words stay as words.
-        assert_eq!(only("<blink>unwrapped</blink>"), Piece::Text("unwrapped".into()));
+        assert_eq!(
+            only("<blink>unwrapped</blink>"),
+            Piece::Text("unwrapped".into())
+        );
         assert_eq!(only("<a>no address</a>"), Piece::Text("no address".into()));
         assert_eq!(only("<a href=\"\">empty</a>"), Piece::Text("empty".into()));
     }
@@ -411,7 +461,10 @@ mod tests {
         assert_eq!(a.style.align, Some("justify"));
         assert_eq!(a.style.vertical, Some("middle"));
         assert_eq!(a.style.width.as_deref(), Some("10em"));
-        assert_eq!((b.across, b.down, b.style.clone()), (1, 1, Style::default()));
+        assert_eq!(
+            (b.across, b.down, b.style.clone()),
+            (1, 1, Style::default())
+        );
         assert_eq!(c.style.width.as_deref(), Some("12px"));
     }
 
@@ -424,7 +477,10 @@ mod tests {
         let html = "<picture><source media=\"(prefers-color-scheme: light)\" srcset=\"skip.png\" />\
             <source media=\"(prefers-color-scheme: dark)\" srcset=\"night.png 2x, other.png\" />\
             <img src=\"day.png\" alt=\"Banner\" title=\"mark\" width=\"2.5\" /></picture>";
-        assert_eq!(shown(html, true), ("night.png".into(), Some("2.5px".into())));
+        assert_eq!(
+            shown(html, true),
+            ("night.png".into(), Some("2.5px".into()))
+        );
         assert_eq!(shown(html, false), ("day.png".into(), Some("2.5px".into())));
         let blank = "<picture><source media=\"(prefers-color-scheme: dark)\" srcset=\"  \" />\
             <img src=\"day.png\" alt=\"Plain\" width=\"bogus\" /></picture>";
