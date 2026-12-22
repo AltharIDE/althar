@@ -6,7 +6,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     AtlasTextureId, AtlasTile, Background, Bounds, ContentMask, Corners, Edges, HitboxId, Hsla,
-    NativeViewId, Path, PathTiles, Pixels, Point, Radians, ScaledPixels, Size, TimedTransformation,
+    NativeViewId, Path, PathTiles, Pixels, Point, Radians, Rgba, ScaledPixels, Size,
+    TimedTransformation,
     bounds_tree::BoundsTree,
     looped::{Cut, Looped, PaintedLoop, SceneLoop, covered, posed},
 };
@@ -78,6 +79,63 @@ pub struct Scene {
     pub(crate) turn: Option<TransformationMatrix>,
     /// What each primitive inserted now fades through ([`crate::Window::with_paint_fade`]), the outermost first.
     pub(crate) fades: Vec<Fade>,
+    /// What each glyph and underline inserted now is coloured by ([`crate::Window::with_paint_ink`]).
+    pub(crate) ink: Option<Ink>,
+}
+
+/// The colour of what is painted across the window, in device pixels: a gradient text is filled with.
+#[derive(Clone, Debug)]
+pub(crate) struct Ink {
+    /// Where each stop is, in order, and its colour, the channels times the alpha.
+    pub(crate) stops: SmallVec<[(f32, [f32; 4]); 5]>,
+}
+
+impl Ink {
+    fn at(&self, place: f32) -> [f32; 4] {
+        let next = self.stops.partition_point(|(at, _)| *at <= place);
+        let before = next.checked_sub(1).map(|at| self.stops[at]);
+        match (before, self.stops.get(next)) {
+            (Some((from, one)), Some((to, two))) => {
+                let part = (place - from) / (to - from);
+                std::array::from_fn(|channel| one[channel] + (two[channel] - one[channel]) * part)
+            }
+            (Some((_, only)), None) => only,
+            (None, Some((_, only))) => *only,
+            (None, None) => [0.; 4],
+        }
+    }
+
+    /// `bounds` cut in strips a whole number of device pixels wide, each with the colour at its middle.
+    fn strips(&self, bounds: Bounds<ScaledPixels>) -> Vec<(Bounds<ScaledPixels>, Hsla)> {
+        let (mut from, end) = (bounds.left().0, bounds.right().0);
+        let mut strips = Vec::new();
+        while from < end {
+            let first = self.at(from.floor() + 0.5);
+            let mut to = (from.floor() + 1.).min(end);
+            let near = |shade: [f32; 4]| {
+                let mut channels = shade.iter().zip(&first);
+                channels.all(|(one, two)| (one - two).abs() < Fade::STEP)
+            };
+            while to < end && near(self.at(to + 0.5)) {
+                to = (to + 1.).min(end);
+            }
+            let [r, g, b, a] = self.at((from + to) / 2.);
+            if a > 0. {
+                let mut strip = bounds;
+                strip.origin.x = ScaledPixels(from);
+                strip.size.width = ScaledPixels(to - from);
+                let color = Rgba {
+                    r: r / a,
+                    g: g / a,
+                    b: b / a,
+                    a,
+                };
+                strips.push((strip, color.into()));
+            }
+            from = to;
+        }
+        strips
+    }
 }
 
 /// How opaque what is painted is along one axis of the window, in device pixels: a linear mask.
@@ -171,6 +229,7 @@ impl Scene {
         self.loop_stack.clear();
         self.turn = None;
         self.fades.clear();
+        self.ink = None;
     }
 
     /// Inserts a sprite that [`Self::advance_animations`] keeps moving. The
@@ -402,6 +461,24 @@ impl Scene {
             Some(turn) => primitive.turned(turn),
             None => primitive,
         };
+        if let Some(ink) = &self.ink
+            && matches!(
+                primitive,
+                Primitive::MonochromeSprite(_)
+                    | Primitive::SubpixelSprite(_)
+                    | Primitive::Underline(_)
+            )
+        {
+            let mut kept = false;
+            for (bounds, color) in ink.strips(primitive.clipped_bounds()) {
+                kept |= self.insert_faded(primitive.clone().inked(bounds, color));
+            }
+            return kept;
+        }
+        self.insert_faded(primitive)
+    }
+
+    fn insert_faded(&mut self, primitive: Primitive) -> bool {
         if let Some(within) = self.loop_stack.last() {
             return self.insert_in_loop(primitive, *within);
         }
@@ -578,9 +655,11 @@ impl Scene {
         // What is replayed was kept as it was drawn: already turned and faded, where it was.
         let turn = self.turn.take();
         let fades = std::mem::take(&mut self.fades);
+        let ink = self.ink.take();
         self.replay_operations(range, prev_scene);
         self.turn = turn;
         self.fades = fades;
+        self.ink = ink;
     }
 
     fn replay_operations(&mut self, range: Range<usize>, prev_scene: &Scene) {
@@ -991,6 +1070,20 @@ impl Primitive {
             }
             other => other,
         }
+    }
+
+    /// A glyph or an underline cut to `bounds` and in `color`, as opaque of it as its own colour was.
+    fn inked(mut self, bounds: Bounds<ScaledPixels>, color: Hsla) -> Primitive {
+        let mask = ContentMask { bounds };
+        let (content_mask, own) = match &mut self {
+            Primitive::Underline(line) => (&mut line.content_mask, &mut line.color),
+            Primitive::MonochromeSprite(glyph) => (&mut glyph.content_mask, &mut glyph.color),
+            Primitive::SubpixelSprite(glyph) => (&mut glyph.content_mask, &mut glyph.color),
+            _ => return self,
+        };
+        *content_mask = mask;
+        *own = color.opacity(own.a);
+        self
     }
 
     /// The primitive cut to `bounds`, `opacity` as opaque. A surface and a native view are cut alone.
@@ -1419,6 +1512,8 @@ pub enum BorderStyle {
     Solid = 0,
     /// A dashed border.
     Dashed = 1,
+    /// A dotted border: square dots, as thick as the border and as far apart.
+    Dotted = 2,
 }
 
 /// A data type representing a 2 dimensional transformation that can be applied to an element.
@@ -1979,6 +2074,40 @@ mod tests {
         scene.insert_primitive(quad(5.));
         scene.pop_layer();
         assert_eq!(batch_labels(&mut scene), ["underlines (1)", "quads (1)"]);
+    }
+
+    #[test]
+    fn an_underline_takes_the_ink_across_it() {
+        let mut scene = Scene {
+            ink: Some(Ink {
+                stops: smallvec::smallvec![(0., [1., 0., 0., 1.]), (2., [0., 0., 1., 1.])],
+            }),
+            ..Scene::default()
+        };
+        scene.insert_primitive(Underline {
+            color: crate::black().opacity(0.5),
+            ..underline(0.)
+        });
+        // A box under the text keeps its own colour.
+        scene.insert_primitive(quad(0.));
+        let strips: Vec<_> = scene
+            .underlines
+            .iter()
+            .map(|line| {
+                let mask = line.content_mask.bounds;
+                let color = Rgba::from(line.color);
+                (mask.left().0, mask.right().0, color.r, color.b, color.a)
+            })
+            .collect();
+        assert_eq!(
+            strips,
+            [
+                (0., 1., 0.75, 0.25, 0.5),
+                (1., 2., 0.25, 0.75, 0.5),
+                (2., 10., 0., 1., 0.5)
+            ]
+        );
+        assert_eq!(scene.quads.len(), 1);
     }
 
     #[test]

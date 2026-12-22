@@ -595,7 +595,7 @@ mod tests {
         );
         // A folder named Althar that holds what isn't Althar's: spared only where task folders went before.
         fs::create_dir_all(disk.at("drive/Althar/mine")).unwrap();
-        let holds = disk.at("drive/Althar");
+        let holds = disk.at("drive").join("Althar");
         assert_eq!(
             disk.check("drive", &[]),
             Err(t.holds_files(&holds.to_string_lossy()))

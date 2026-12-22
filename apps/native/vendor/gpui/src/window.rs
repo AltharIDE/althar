@@ -7,7 +7,7 @@ use crate::profiler;
 use crate::subscription::SingleSubscriberSet;
 use crate::taffy::TaffyLayoutEngine;
 use crate::{
-    scene::Fade,
+    scene::{Fade, Ink},
     Action, AnyDrag, AnyElement, AnyImageCache, AnyTooltip, AnyView, App, AppContext, Arena, Asset,
     AsyncWindowContext, AtlasKey, AtlasTextureId, AtlasTile, AvailableSpace, Background,
     BorderStyle, Bounds, BoxShadow, Capslock, Context, Corners, CursorHideMode, CursorStyle,
@@ -19,7 +19,7 @@ use crate::{
     MouseMoveEvent, MouseUpEvent, PaintedLoop, PaintedPath, Path, PathHash, Pixels, PlatformAtlas,
     PlatformDisplay, PlatformInput, PlatformInputHandler, PlatformWindow, Point, PolychromeSprite,
     Priority, PromptButton, PromptLevel, Quad, Radians, Render, RenderGlyphParams, RenderImage,
-    RenderImageParams, RenderSvgParams, Replay, ResizeEdge, SMOOTH_SVG_SCALE_FACTOR,
+    RenderImageParams, RenderSvgParams, Replay, ResizeEdge, Rgba, SMOOTH_SVG_SCALE_FACTOR,
     SUBPIXEL_VARIANTS_X, SUBPIXEL_VARIANTS_Y, ScaledPixels, Scene, Shadow, SharedString, Size,
     SpriteAnimation, SpriteAnimationId, StrikethroughStyle, Style, SubpixelSprite, Subscription,
     SystemWindowTab, SystemWindowTabController, TabStopMap, Task, TextInputConfiguration,
@@ -4247,7 +4247,7 @@ impl Window {
         self.invalidator.debug_assert_paint();
         let underline = self.underline(origin, width, style);
         if exclusions.is_empty() {
-            self.next_frame.scene.insert_primitive(underline);
+            self.insert_underline(underline, style);
             return;
         }
 
@@ -4265,21 +4265,25 @@ impl Window {
             })
             .collect::<SmallVec<[_; 4]>>();
         if exclusions.is_empty() {
-            self.next_frame.scene.insert_primitive(underline);
+            self.insert_underline(underline, style);
             return;
         }
         exclusions.sort_unstable_by_key(|span| span.start);
 
         let mut paint_span = |start, end| {
-            self.next_frame.scene.insert_primitive(Underline {
-                content_mask: ContentMask {
-                    bounds: Bounds::from_corners(
-                        point(start, bounds.top()),
-                        point(end, bounds.bottom()),
-                    ),
+            let content_mask = ContentMask {
+                bounds: Bounds::from_corners(
+                    point(start, bounds.top()),
+                    point(end, bounds.bottom()),
+                ),
+            };
+            self.insert_underline(
+                Underline {
+                    content_mask,
+                    ..underline
                 },
-                ..underline
-            });
+                style,
+            );
         };
         let mut start = bounds.left();
         for exclusion in exclusions {
@@ -4291,6 +4295,28 @@ impl Window {
         if start < bounds.right() {
             paint_span(start, bounds.right());
         }
+    }
+
+    /// A dashed or dotted underline is the top border of a box as tall as it, so the shader
+    /// that breaks up borders breaks it up too.
+    fn insert_underline(&mut self, underline: Underline, style: &UnderlineStyle) {
+        if style.wavy || style.line == BorderStyle::Solid {
+            self.next_frame.scene.insert_primitive(underline);
+            return;
+        }
+        self.next_frame.scene.insert_primitive(Quad {
+            order: 0,
+            border_style: style.line,
+            bounds: underline.bounds,
+            content_mask: underline.content_mask,
+            background: Hsla::transparent_black().into(),
+            border_color: underline.color,
+            corner_radii: Corners::default(),
+            border_widths: Edges {
+                top: underline.thickness,
+                ..Default::default()
+            },
+        });
     }
 
     fn underline(&self, origin: Point<Pixels>, width: Pixels, style: &UnderlineStyle) -> Underline {
@@ -5428,6 +5454,39 @@ impl Window {
         result
     }
 
+    /// Fills the glyphs and underlines `f` paints with a gradient across `bounds` (in the current element space), as
+    /// CSS's `background-clip: text` does: `stops` are shares of its width, in order, each with its colour, which
+    /// may be outside it. A colour runs to the next with its alpha multiplied in. What a glyph's own colour hides
+    /// stays hidden, so text that is `transparent` for its background to show is painted opaque.
+    pub fn with_paint_ink<R>(
+        &mut self,
+        bounds: Bounds<Pixels>,
+        stops: impl IntoIterator<Item = (f32, Hsla)>,
+        f: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        self.invalidator.debug_assert_paint();
+        let drawn = self.paint_scale.map_bounds(bounds).scale(self.scale_factor());
+        let stops = stops
+            .into_iter()
+            .map(|(share, color)| {
+                let Rgba { r, g, b, a } = color.into();
+                let place = drawn.origin.x.0 + drawn.size.width.0 * share;
+                (place, [r * a, g * a, b * a, a])
+            })
+            .collect();
+        #[cfg(any(test, feature = "test-support"))]
+        let kept = self.painted_text.as_ref().map_or(0, Vec::len);
+        let outer = self.next_frame.scene.ink.replace(Ink { stops });
+        let result = f(self);
+        self.next_frame.scene.ink = outer;
+        // Kept for a test as a browser says it: the text itself is transparent, its background showing through.
+        #[cfg(any(test, feature = "test-support"))]
+        for line in self.painted_text.iter_mut().flatten().skip(kept) {
+            line.color = transparent_black();
+        }
+        result
+    }
+
     /// Rotates the glyphs and SVGs `f` paints by `angle`, clockwise about `pivot` (in the current element space), as
     /// CSS's `transform: rotate()` does by any angle: an icon as it turns. A box has no such turn, nor an image or a
     /// path: turned by quarters ([`Self::with_paint_turn`]), they are drawn at the nearest.
@@ -5523,8 +5582,9 @@ impl Window {
         self.scale_factor() * self.paint_scale.scale
     }
 
-    /// Updates the global element offset relative to the current offset. This is used to implement
-    /// scrolling. This method should only be called during the prepaint phase of element drawing.
+    /// Updates the global element offset relative to the current offset, by whole device pixels: what
+    /// scrolls is moved by them, as Chromium moves it. This is used to implement scrolling. This
+    /// method should only be called during the prepaint phase of element drawing.
     pub fn with_element_offset<R>(
         &mut self,
         offset: Point<Pixels>,
@@ -5536,7 +5596,7 @@ impl Window {
             return f(self);
         };
 
-        let abs_offset = self.element_offset() + offset;
+        let abs_offset = self.element_offset() + self.pixel_snap_point(offset);
         self.with_absolute_element_offset(abs_offset, f)
     }
 
@@ -6206,7 +6266,7 @@ impl Window {
             ..*style
         };
         let underline = self.underline(scale.map_point(origin), width * scale.scale, style);
-        self.next_frame.scene.insert_primitive(underline);
+        self.insert_underline(underline, style);
     }
 
     /// Paint a strikethrough into the scene for the next frame at the current z-index.
@@ -6870,8 +6930,10 @@ impl Window {
             .unwrap()
             .layout_bounds(layout_id, scale_factor)
             .map(Into::into);
-        let snapped_offset = self.pixel_snap_point(self.element_offset());
-        bounds.origin += snapped_offset;
+        // Where the element is, a fraction of a pixel and all: a chip in a line of text or a row of a
+        // list stands where layout has it, and is snapped as it's painted. What scrolls is offset by
+        // whole pixels already (`with_element_offset`).
+        bounds.origin += self.element_offset();
         bounds
     }
 
@@ -11764,6 +11826,7 @@ mod tests {
                 thickness: px(1.),
                 color: None,
                 wavy: true,
+                line: Default::default(),
                 offset: None,
             };
             let origin = point(px(2.888_183_8), px(15.357_917));
@@ -11807,6 +11870,7 @@ mod tests {
                 thickness: px(2.),
                 color: Some(hsla(0.25, 0.5, 0.75, 0.5)),
                 wavy: true,
+                line: Default::default(),
                 offset: None,
             };
             let origin = point(px(-1.25), px(9.25));
@@ -11866,6 +11930,7 @@ mod tests {
                 thickness: px(1.),
                 color: None,
                 wavy: true,
+                line: Default::default(),
                 offset: None,
             };
             let origin = point(px(-4.), px(-1.));

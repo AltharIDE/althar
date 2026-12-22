@@ -525,7 +525,7 @@ impl TaffyLayoutEngine {
                     let mut output = taffy::compute_leaf_layout(
                         input,
                         style,
-                        |_, _| 0.0,
+                        |calc, basis| calc.resolve(basis),
                         |known_dimensions, available_space| {
                             let Some(node_context) = node_context else {
                                 return taffy::geometry::Size::default();
@@ -568,8 +568,8 @@ impl TaffyLayoutEngine {
                     if let Some(baseline) = first_baseline {
                         use taffy::ResolveOrZero;
                         let width = input.parent_size.width;
-                        let padding: f32 = style.padding.top.resolve_or_zero(width, |_, _| 0.0);
-                        let border: f32 = style.border.top.resolve_or_zero(width, |_, _| 0.0);
+                        let padding: f32 = style.padding.top.resolve_or_zero(width, |calc, basis| calc.resolve(basis));
+                        let border: f32 = style.border.top.resolve_or_zero(width, |calc, basis| calc.resolve(basis));
                         output.baselines =
                             taffy::Baselines::from_first(Some(padding + border + baseline));
                     }
@@ -982,6 +982,16 @@ impl ToTaffy<f32> for AbsoluteLength {
     }
 }
 
+/// `length` device pixels and a fraction of the containing block, as Taffy's tree reads one back (its
+/// `resolve_calc_value`): the pixels in 64ths and the fraction in 2^24ths, in the bits over the three a
+/// handle keeps for its tag. `None` for nothing at all, which a handle can't say.
+fn calc_handle(length: f32, fraction: f32) -> Option<taffy::style::CalcHandle> {
+    let length = (to_layout_unit(length) * 64.).trunc() as i64;
+    let fraction = (f64::from(fraction) * f64::from(1 << 24)).round() as i64;
+    let bits = (length << 33) | (fraction & ((1 << 33) - 1));
+    (bits != 0).then(|| taffy::style::CalcHandle::from_bits((bits as u64) << 3))
+}
+
 impl ToTaffy<taffy::style::LengthPercentageAuto> for Length {
     fn to_taffy(
         &self,
@@ -990,7 +1000,14 @@ impl ToTaffy<taffy::style::LengthPercentageAuto> for Length {
     ) -> taffy::prelude::LengthPercentageAuto {
         match self {
             Length::Definite(length) => length.to_taffy(rem_size, scale_factor),
-            Length::Auto => taffy::prelude::LengthPercentageAuto::auto(),
+            Length::Calc(length, fraction) => calc_handle(length.0 * scale_factor, *fraction)
+                .map_or_else(
+                    || taffy::prelude::LengthPercentageAuto::length(0.),
+                    taffy::prelude::LengthPercentageAuto::calc,
+                ),
+            Length::Auto | Length::MaxContent | Length::MinContent | Length::FitContent => {
+                taffy::prelude::LengthPercentageAuto::auto()
+            }
         }
     }
 }
@@ -999,7 +1016,15 @@ impl ToTaffy<taffy::style::Dimension> for Length {
     fn to_taffy(&self, rem_size: Pixels, scale_factor: f32) -> taffy::prelude::Dimension {
         match self {
             Length::Definite(length) => length.to_taffy(rem_size, scale_factor),
+            Length::Calc(length, fraction) => calc_handle(length.0 * scale_factor, *fraction)
+                .map_or_else(
+                    || taffy::prelude::Dimension::length(0.),
+                    taffy::prelude::Dimension::calc,
+                ),
             Length::Auto => taffy::prelude::Dimension::auto(),
+            Length::MaxContent => taffy::prelude::Dimension::max_content(),
+            Length::MinContent => taffy::prelude::Dimension::min_content(),
+            Length::FitContent => taffy::prelude::Dimension::fit_content(),
         }
     }
 }

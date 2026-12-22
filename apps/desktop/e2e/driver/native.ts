@@ -476,6 +476,7 @@ export const launchNative = async (home: string, env: Record<string, string>, op
     const made: Loc = {
       ...scope(steps),
       first: () => loc([...steps, { by: 'first' }]),
+      inked: () => loc([...steps, { by: 'inked' }]),
       last: () => loc([...steps, { by: 'last' }]),
       nth: (index) => loc([...steps, { by: 'nth', index }]),
       filter: ({ has, ...options }) => loc([...steps, { by: 'filter', ...options, ...(has ? { has: stepsOf(has) } : {}) }]),
@@ -611,6 +612,12 @@ export const launchNative = async (home: string, env: Record<string, string>, op
           code === 0 ? done() : fail(new Error(`The second launch ended with ${code}, not handing its link over`)),
         )
       }),
+    features: async () => {
+      const { accounts, changes } = await hooks.ask('features')
+      return { accounts: accounts === true, changes: changes === true }
+    },
+    shownFiles: async () => (await hooks.ask('shown')).shown as ReadonlyArray<string>,
+    pressMenu: async (id) => void (await hooks.ask(`menu ${id}`)),
     crashRuntime,
     chooseFolder: async (path) => void (await hooks.ask(`choose folder ${JSON.stringify(typeof path === 'string' ? [path] : path)}`)),
     close: async () => {
