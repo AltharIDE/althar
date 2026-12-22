@@ -5,7 +5,7 @@
 //! The chip that opens it is the renderer's own leading chip, by its `Workspaces.module.css`: the workspace's glyph,
 //! name and how its connection stands. Stood in for until they're ported: the chip's spinner while a workspace opens in
 //! its place and its dot where another needs the person, the violet dot before what waits on the person (the number
-//! alone), opening one apart, and the workers' and phones' items.
+//! alone), opening one apart, and the workers' items.
 
 use std::rc::Rc;
 
@@ -48,6 +48,8 @@ pub struct WorkspacesMenu {
     pub reconnect: Then,
     pub connect: Then,
     pub manage: Then,
+    /// Pair a phone…, where the window may pair one with its workspace.
+    pub pair_phone: Option<Then>,
 }
 
 fn glyph_of(workspace: &RemoteWorkspace) -> IconName {
@@ -182,6 +184,13 @@ pub fn workspaces_menu(given: WorkspacesMenu) -> El {
             MenuItem::new(text.manage_workspaces)
                 .icon(IconName::Gear)
                 .on_select(move |_, window, cx| manage(window, cx)),
+        );
+    }
+    if let Some(pair) = given.pair_phone.clone() {
+        menu = menu.child(MenuSeparator::new()).child(
+            MenuItem::new(text.pair_phone)
+                .icon(IconName::Phone)
+                .on_select(move |_, window, cx| pair(window, cx)),
         );
     }
     // Where the window's connection dropped, Reconnect beside the chip.
