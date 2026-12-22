@@ -880,6 +880,11 @@ mod recording {
         RECORDS.set(on);
     }
 
+    /// Whether what is drawn now is recorded.
+    pub fn records() -> bool {
+        RECORDS.get()
+    }
+
     /// Forgets what the window drew before: call it before the frame to read.
     pub fn begin_frame(window: &Window) {
         LAYER.set((0, 0));
