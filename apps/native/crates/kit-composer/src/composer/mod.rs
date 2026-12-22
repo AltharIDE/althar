@@ -47,16 +47,21 @@ use althar_words::{args::KitComposerComposerKeys, types::ComposerText, words};
 use gpui_kit::{
     AnyElement, App, AppContext as _, ClipboardEntry, ElementId, Entity, ExternalPaths,
     Focusable as _, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _,
-    RenderOnce, Role, SharedString, StatefulInteractiveElement as _, Styled as _, StyledImage as _,
-    Subscription, Window,
+    RenderOnce, Role, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _,
+    StyledImage as _, Subscription, Window,
     base::input::{
         Escape, IndentInline, InputEditorStyle, InputEvent, MoveDown, MoveUp, Paste, Redo,
         Textarea, TextareaState, Undo,
     },
-    div,
+    canvas, div, point,
     prelude::FluentBuilder as _,
+    px,
 };
 use serde::Deserialize;
+
+/// What of the last line of the words arriving is under its letters: the web scrolls to the letters' own end
+/// (`offsetHeight` of the words), not the line's.
+const UNDER_LAST: f32 = 3.;
 
 static STYLES: Module = Module::new("composer/Composer/Composer.module.css");
 
@@ -870,6 +875,36 @@ impl RenderOnce for Composer {
             })
             .element(Textarea::new(&state));
 
+        // The words arriving are what shows while they do: the newest stay in sight, until the person scrolls up to read
+        // earlier ones, and again from when they come back to the end.
+        let arriving = window
+            .use_keyed_state((id.clone(), "arriving"), cx, |_, _| ScrollHandle::new())
+            .read(cx)
+            .clone();
+        let newest = window.use_keyed_state((id.clone(), "newest"), cx, |_, _| 0f32);
+        // How far it goes is known once it is laid out: read after it, and followed on the frame after.
+        let following = interim.is_some().then(|| {
+            let (arriving, newest) = (arriving.clone(), newest.clone());
+            canvas(
+                move |_, window, cx| {
+                    let next = (f32::from(arriving.max_offset().y) - UNDER_LAST).max(0.);
+                    let was = *newest.read(cx);
+                    // At the newest as it was, give or take 4 px: following still.
+                    let follows = (f32::from(-arriving.offset().y) - was).abs() <= 4.;
+                    if follows && next != was {
+                        arriving.set_offset(point(px(0.), px(-next)));
+                        newest.update(cx, |newest, _| *newest = next);
+                        window.refresh();
+                    }
+                },
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .size(px(0.))
+        });
+        if interim.is_none() && *newest.read(cx) != 0. {
+            newest.update(cx, |newest, _| *newest = 0.);
+        }
         let overlay = interim.map(|interim| {
             let value: Vec<char> = p.value.chars().collect();
             let at = p
@@ -884,11 +919,19 @@ impl RenderOnce for Composer {
             let gap_after = !after.is_empty() && !after.starts_with(char::is_whitespace);
             el(&STYLES, "interim")
                 .attr("aria-hidden", "true")
-                .child(el(&STYLES, "written").tag("span").text(before))
-                .when(gap_before, |words| words.text(" "))
-                .child(El::new().tag("span").text(interim))
-                .when(gap_after, |words| words.text(" "))
-                .child(el(&STYLES, "written").tag("span").text(after))
+                .on(div()
+                    .id((id.clone(), "interim"))
+                    .overflow_y_scroll()
+                    .track_scroll(&arriving))
+                // The words in a box of their own, as long as they are, in the one that scrolls.
+                .child(
+                    El::new()
+                        .child(el(&STYLES, "written").tag("span").text(before))
+                        .when(gap_before, |words| words.text(" "))
+                        .child(El::new().tag("span").text(interim))
+                        .when(gap_after, |words| words.text(" "))
+                        .child(el(&STYLES, "written").tag("span").text(after)),
+                )
         });
         // A command picked reads as one, in cobalt, and what it takes is written ahead of the caret in grey.
         let command_words = picked_command.as_ref().map(|picked| {
@@ -924,6 +967,7 @@ impl RenderOnce for Composer {
         });
         let field_el = el(&STYLES, "field")
             .when_some(overlay, |field, overlay| field.child(overlay))
+            .when_some(following, El::element)
             .when_some(command_words, |field, words| field.child(words))
             .when_some(picked_words, |field, words| field.child(words))
             .child(textarea);
@@ -1322,45 +1366,26 @@ impl RenderOnce for Composer {
                             .size(SpinnerSize::Small)
                             .label(t.reading_image(&image.name)),
                     )
-                } else if let Some(picture) = image.src.as_deref().and_then(svg_data) {
-                    el(&STYLES, "imageThumb")
-                        .tag("img")
-                        .attr("src", image.src.clone().unwrap_or_default())
-                        .on(div()
-                            .id((item.clone(), "thumb"))
-                            .role(Role::Image)
-                            .aria_label(image.name.clone()))
-                        .observed()
-                        .element(
-                            // Out of flow, so its own size takes no part in the box's: the box is `.imageThumb`'s.
-                            gpui_kit::img(picture)
-                                .absolute()
-                                .size_full()
-                                .object_fit(gpui_kit::ObjectFit::Cover),
-                        )
                 } else {
-                    el(&STYLES, "imagePlaceholder")
-                        .tag("span")
-                        .on(div()
-                            .id((item.clone(), "placeholder"))
-                            .role(Role::Image)
-                            .aria_label(image.name.clone()))
-                        .observed()
-                        .child(
-                            El::new()
-                                .tag("svg")
-                                .styling(Icon::new(IconName::Image).size(14.)),
-                        )
+                    picture(image, &item)
                 };
                 el(&STYLES, "image")
                     .tag("li")
                     .on(div().id(item.clone()).role(Role::ListItem))
                     .finish({
                         let (lists, key) = (lists.clone(), image.id.clone());
+                        let still = image_still(
+                            image.clone(),
+                            item.clone(),
+                            on.on_remove_image
+                                .is_some()
+                                .then(|| t.remove_image(&image.name).into()),
+                        );
                         // Moved as a whole, which its own box is not a part of.
                         move |host| {
                             lists
                                 .item(key, div().child(host.observe()))
+                                .copy(still)
                                 .into_any_element()
                         }
                     })
@@ -1785,6 +1810,65 @@ fn percent_decoded(text: &str) -> Vec<u8> {
         }
     }
     out
+}
+
+/// An image attached, as it shows: itself, or a mark in its place where its source isn't one drawn here.
+fn picture(image: &ComposerImage, item: &ElementId) -> El {
+    match image.src.as_deref().and_then(svg_data) {
+        Some(picture) => el(&STYLES, "imageThumb")
+            .tag("img")
+            .attr("src", image.src.clone().unwrap_or_default())
+            .on(div()
+                .id((item.clone(), "thumb"))
+                .role(Role::Image)
+                .aria_label(image.name.clone()))
+            .observed()
+            .element(
+                // Out of flow, so its own size takes no part in the box's: the box is `.imageThumb`'s.
+                gpui_kit::img(picture)
+                    .absolute()
+                    .size_full()
+                    .object_fit(gpui_kit::ObjectFit::Cover),
+            ),
+        None => el(&STYLES, "imagePlaceholder")
+            .tag("span")
+            .on(div()
+                .id((item.clone(), "placeholder"))
+                .role(Role::Image)
+                .aria_label(image.name.clone()))
+            .observed()
+            .child(
+                El::new()
+                    .tag("svg")
+                    .styling(Icon::new(IconName::Image).size(14.)),
+            ),
+    }
+}
+
+/// An image taken off, as it stood, for the list to fade.
+fn image_still(
+    image: ComposerImage,
+    id: ElementId,
+    remove: Option<SharedString>,
+) -> impl Fn(&mut Window, &mut App) -> AnyElement + 'static {
+    move |_, _| {
+        let still: ElementId = (id.clone(), "still").into();
+        el(&STYLES, "image")
+            .tag("li")
+            .id(still.clone())
+            .on(div().id(still.clone()))
+            .finish(|host| host.part("image").into_any_element())
+            .child(picture(&image, &still).attr("aria-hidden", "true"))
+            .when_some(remove.clone(), |li, label| {
+                li.child(
+                    el(&STYLES, "imageRemove").element(
+                        IconButton::new((still.clone(), "remove"), IconName::Close, label)
+                            .size(IconButtonSize::Small),
+                    ),
+                )
+            })
+            .into_any_element()
+    }
 }
 
 /// A file's chip as it stood, to fade where it was once it is taken off: nothing in it answers.

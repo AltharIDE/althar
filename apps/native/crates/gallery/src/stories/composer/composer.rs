@@ -16,7 +16,7 @@ use gpui_kit::{
     Window, div, px,
 };
 
-use althar_kit::{aria::AriaExt as _, observe::Observe as _, text::inline::Inline};
+use althar_kit::{aria::AriaExt as _, css::El, observe::Observe as _, text::inline::Inline};
 use gpui_kit::{InteractiveElement as _, StatefulInteractiveElement as _};
 use serde::Deserialize as _;
 
@@ -782,7 +782,7 @@ fn send_while_dictating(props: &Props, window: &mut Window, cx: &mut App) -> Any
         .max_w(px(700.))
         .pt(px(60.))
         .child(composer)
-        .child(output)
+        .child(El::new().attr("data-testid", "sent").element(output))
         .into_any_element()
 }
 
