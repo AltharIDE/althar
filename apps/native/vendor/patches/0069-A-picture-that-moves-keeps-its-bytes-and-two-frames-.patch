@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Tue, 22 Dec 2026 17:14:05 +0000
-Subject: [PATCH 69/70] A picture that moves keeps its bytes and two frames,
+Subject: [PATCH 69/71] A picture that moves keeps its bytes and two frames,
  not all of them
 
 Every frame of a GIF or WebP was decoded at once: ten of them in a README

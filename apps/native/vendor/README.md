@@ -366,6 +366,14 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     window's scale, each pixel the mean of those it covers, and made again where it is drawn larger, or at under half. Its
     size is known before. `RenderImage::play`, before `Window::paint_image`, says how large it is drawn and has it drawn
     again once it is there: what paints one without it paints nothing. `as_bytes` decodes all of it for whoever asks.
+71. **Scrollbars for whatever scrolls** (`gpui`, `taffy`, `gpui-base`). GPUI scrolled and drew nothing for it. An app
+    that calls `App::set_scrollbars` has one on every scrolling div and list of every window (`elements/scrollbars.rs`),
+    as Chromium draws it and answers the pointer: on Windows and Linux with its arrows, beside the content; on a Mac the
+    system's, over it while it scrolls or beside it always, as the person has set. One beside the content takes its room
+    only where the content overflows, worked out in the same layout (`Style::auto_scrollbars` in Taffy). A list's rows
+    not measured yet stand as tall as the others are on average, so its thumb is true from the start. A text area wraps
+    beside its own, which was `gpui-base`'s (`scrollbars_over`). How far a box with a border scrolls had left the border
+    out, and stopped short of its end by it. What doesn't overflow costs a comparison.
 
 ### What the patches don't do yet
 

@@ -14,8 +14,8 @@ use althar_kit::{
 };
 use gpui_kit::{
     AnyElement, App, ElementId, InteractiveElement as _, IntoElement, ParentElement as _,
-    RenderOnce, ScrollHandle, StatefulInteractiveElement as _, Styled as _, Window, div,
-    prelude::FluentBuilder as _, px,
+    RenderOnce, ScrollHandle, ScrollbarGutter, StatefulInteractiveElement as _, Styled as _,
+    Window, div, prelude::FluentBuilder as _, px,
 };
 
 use crate::{
@@ -28,10 +28,6 @@ use crate::{
 };
 
 static STYLES: Module = Module::new("thread/TaskFace/TaskFace.module.css");
-
-/// `scrollbar-gutter: stable both-edges`: the room a scrollbar takes, kept either side of the thread; none where the
-/// system draws its scrollbars over what scrolls.
-const GUTTER: f32 = if cfg!(target_os = "macos") { 0. } else { 10. };
 
 /// A task's face.
 #[derive(IntoElement)]
@@ -167,18 +163,18 @@ impl IntoEl for TaskFace {
         area = area.child(match self.blocks {
             // The list is the scroller: its room at the end is the last of its blocks (`clear`).
             Some((_, drawn)) => {
-                // Its room at the top scrolls with its blocks.
+                // Its room at the top scrolls with its blocks, and its scrollbar is the list's own.
                 el(&STYLES, if self.under { "scroll fades" } else { "scroll" })
-                    .style("padding", format!("0 {GUTTER}px"))
-                    .element(drawn.top(TOP))
+                    .style("padding", "0")
+                    .style("overflow", "hidden")
+                    .style("scrollbar-gutter", "auto")
+                    .element(drawn.top(TOP).gutter(ScrollbarGutter::StableBothEdges))
             }
             None => el(&STYLES, if self.under { "scroll fades" } else { "scroll" })
                 .on(div()
                     .id((id.clone(), "scroller"))
                     .overflow_y_scroll()
                     .track_scroll(&scroll))
-                .style("padding-left", format!("{GUTTER}px"))
-                .style("padding-right", format!("{GUTTER}px"))
                 .element(ThreadMeasure::new().held(self.children))
                 // Room for what floats on the composer's edge; a child of the scroller, so growing it is followed
                 // like the thread growing.
