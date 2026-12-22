@@ -2011,6 +2011,7 @@ impl Build {
             }
             false => Default::default(),
         };
+        let words_alone = !kids.is_empty() && kids.iter().all(|kid| matches!(kid, Kid::Text(_)));
         let spans_from = self.spans.len();
         let flow = matches!(
             css.display,
@@ -2230,6 +2231,30 @@ impl Build {
         }
         pseudo(after, eased_after, &mut run, &mut held);
         end_run(&mut run, &mut held);
+
+        // A button's words stand in the middle of it, however tall it is made, as a browser stands them.
+        let tall = [css.height, css.min_height]
+            .iter()
+            .any(|height| height.is_some_and(|height| height != Len::Auto));
+        let css = match !flow
+            && tall
+            && words_alone
+            && &*self.tree.node(self.parts[at].node).tag == "button"
+        {
+            true => {
+                let inside = div().children(held.drain(..)).into_any_element();
+                held.push(inside);
+                let mut centred = (*css).clone();
+                centred.display = Some(match css.display.is_none_or(Display::inline) {
+                    true => Display::InlineFlex,
+                    false => Display::Flex,
+                });
+                centred.flex_direction = Some(gpui_kit::FlexDirection::Column);
+                centred.justify_content = Some(super::Align::Center);
+                Rc::new(centred)
+            }
+            false => css,
+        };
 
         // `writing-mode: vertical-rl`: what it holds is laid out as it lays it out across the page, in a box of
         // its own, and turned ([`Turned`]); its lines as long as its height leaves them, where it has one in px.
@@ -3845,6 +3870,31 @@ mod tests {
         assert_eq!(steps[0].size.width, px(20.), "{steps:?}");
         assert_eq!(steps[1].left(), steps[0].right() + px(4.), "{steps:?}");
         assert_eq!(steps[0].size.height, px(3.), "{steps:?}");
+    }
+
+    /// A button made taller than its words has them in its middle.
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn a_tall_buttons_words_stand_in_its_middle() {
+        let mut app = app();
+        let cx = app.add_empty_window();
+        cx.update(|window, _| window.keep_painted_text(true));
+        cx.draw(
+            gpui_kit::point(px(0.), px(0.)),
+            gpui_kit::size(px(400.), px(200.)).map(gpui_kit::AvailableSpace::Definite),
+            |_, _| {
+                div().child(
+                    El::new()
+                        .tag("button")
+                        .style("height", "40px")
+                        .style("padding", "0")
+                        .style("line-height", "20px")
+                        .text("All four"),
+                )
+            },
+        );
+        let lines = cx.update(|window, _| window.take_painted_text());
+        assert_eq!(lines[0].bounds.origin.y, px(10.));
     }
 
     /// A `<button>` that is `display: block` with no width is as wide as what it holds, not as its container, as
