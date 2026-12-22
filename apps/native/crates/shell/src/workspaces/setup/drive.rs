@@ -106,10 +106,11 @@ impl Run {
 
     /// Changes the setup and tells it, unless this run was stopped or replaced.
     pub(super) fn set(&self, change: impl FnOnce(&mut WorkspaceSetup)) {
+        let mut state = self.shared.state();
+        // Asked with the setup held, as it's called off with it held: what replaced it is never this run's to change.
         if self.cancel.is_cancelled() {
             return;
         }
-        let mut state = self.shared.state();
         let Some(setup) = state.setup.as_mut() else {
             return;
         };
@@ -186,12 +187,18 @@ impl Run {
                     self.set(|setup| setup.phase = SetupPhase::Running);
                 }
                 Fail::Unknown(key) => {
-                    self.shared.state().pending_key = Some(PendingKey {
-                        file: key.file.clone(),
-                        line: key.line.clone(),
-                        run: self.id,
-                        cancel: self.cancel.clone(),
-                    });
+                    {
+                        let mut state = self.shared.state();
+                        if self.cancel.is_cancelled() {
+                            return;
+                        }
+                        state.pending_key = Some(PendingKey {
+                            file: key.file.clone(),
+                            line: key.line.clone(),
+                            run: self.id,
+                            cancel: self.cancel.clone(),
+                        });
+                    }
                     self.say(said.unknown_host(&key.host, &key.kind, &key.fingerprint));
                     self.set(|setup| {
                         setup.phase = SetupPhase::Trust;

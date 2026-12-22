@@ -140,6 +140,11 @@ impl Pages {
         self.changed();
     }
 
+    /// Takes the page from where it shows; the app still has it, to show again.
+    pub fn hide(&self, owner: &str) {
+        self.forget(owner);
+    }
+
     /// Forgets an owner's page, once it is closed; where it came from stays, for its tab to go back to.
     pub fn forget(&self, owner: &str) {
         let known = self.place_of(owner).is_some();
