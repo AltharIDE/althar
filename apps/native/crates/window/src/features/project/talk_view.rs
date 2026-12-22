@@ -108,6 +108,10 @@ use crate::views::{Goes, Going, host};
 /// How many earlier pages are read for an item a search found, at most.
 const PAGES: usize = 10;
 
+/// How far past where a thread starts the asides pill over it reaches: 8px down and 30px high, and 16px clear of it
+/// (Project.module.css' `--thread-under`).
+pub(crate) const PILL: f32 = 24.;
+
 /// Long enough for a frame, which makes the blocks of what was read.
 const FRAME: std::time::Duration = std::time::Duration::from_millis(50);
 
@@ -641,6 +645,7 @@ impl TalkScreen {
         .label(asides_text().new_placeholder);
         TaskFace::new("new-aside-face")
             .under(true)
+            .clear_of(PILL)
             .blocks(&self.first, list)
             .composer(self.composer.clone())
     }
@@ -1310,6 +1315,7 @@ impl Render for TalkScreen {
         .label(words().app.projects.project_view.conversation);
         let face = TaskFace::new("coordinator-face")
             .under(true)
+            .clear_of(PILL)
             .blocks(&self.blocks, list)
             .selecting({
                 let (model, asides) = (self.model.clone(), self.asides.clone());
