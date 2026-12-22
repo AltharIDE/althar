@@ -19,7 +19,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { budget } from '@althar/testing/budget'
 import { expect } from '@playwright/test'
 
-import { appEnv, failRefused, refusedLog } from '../support'
+import { appEnv, failRefused, ownEnv, refusedLog } from '../support'
 import { endOf } from './electron'
 import type {
   App,
@@ -63,7 +63,8 @@ import {
  */
 
 /** The native app's command: `ALTHAR_NATIVE_APP`, else the release build in Cargo's target folder. */
-const program = () =>
+const program = (build?: string) =>
+  build ??
   process.env.ALTHAR_NATIVE_APP ??
   join(process.env.CARGO_TARGET_DIR ?? join(import.meta.dirname, '..', '..', '..', 'native', 'target'), 'release', 'althar-native')
 
@@ -252,7 +253,7 @@ export const launchNative = async (home: string, env: Record<string, string>, op
   const engines = process.env.ALTHAR_NATIVE_WEB
   if (engines !== undefined) {
     // Without its helper beside it the app draws no page, and a spec of one only waits for it.
-    if (!existsSync(join(dirname(program()), 'althar-web-helper')))
+    if (!existsSync(join(dirname(program(options.build)), 'althar-web-helper')))
       throw new Error('No althar-web-helper beside the native app, so no page draws: cargo build --release -p althar-web-helper')
     const web = join(home, 'profile', 'web')
     mkdirSync(web, { recursive: true })
@@ -263,8 +264,8 @@ export const launchNative = async (home: string, env: Record<string, string>, op
   /** Starts the app on the home, until its first screen shows. */
   const start = async (link?: string) => {
     rmSync(socket, { force: true })
-    const given = appEnv(home, kept)
-    const child = spawn(program(), link === undefined ? [] : [link], {
+    const given = options.own === true ? ownEnv(home, kept) : appEnv(home, kept)
+    const child = spawn(program(options.build), link === undefined ? [] : [link], {
       env: {
         ...given,
         PATH: `${opener}${delimiter}${given.PATH ?? ''}`,
@@ -280,7 +281,7 @@ export const launchNative = async (home: string, env: Record<string, string>, op
     child.stderr?.pipe(output)
     await new Promise<void>((done, fail) => {
       child.once('spawn', done)
-      child.once('error', (error) => fail(new Error(`The native app didn’t start (${program()}): ${error.message}`)))
+      child.once('error', (error) => fail(new Error(`The native app didn’t start (${program(options.build)}): ${error.message}`)))
     })
     const ended = new Promise<void>((done) => child.once('exit', () => done()))
     const hooks = hooksOn(PIPED ? pipesOf(child) : await socketOn(socket, child, log), log)

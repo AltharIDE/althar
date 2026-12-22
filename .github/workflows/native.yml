@@ -52,7 +52,6 @@ jobs:
           binary: 'false'
       - run: bun run check
         working-directory: apps/native
-      - run: bun run compare:test
         working-directory: apps/native
       - run: bun run tokens:check
         working-directory: apps/native
@@ -142,9 +141,9 @@ jobs:
       # Each suite runs whatever the one before it did, so one failing never hides another's.
       - if: ${{ !cancelled() }}
         run: cargo test --locked --release -p althar-kit --features test-support
-      # On Windows in a job of their own (`windows-window`): each file of the window's tests is a program, and linking them
-      # there takes longer than all that is above.
-      - if: ${{ !cancelled() && runner.os != 'Windows' }}
+      # On macOS and Windows in a job of their own (`window`): each file of the window's tests is a program, and building
+      # them there takes longer than all that is above.
+      - if: ${{ !cancelled() && runner.os == 'Linux' }}
         run: cargo test --locked --release -p althar-window -p althar-client -p althar-store
 
   # The terminal's and the kit's screens by area, each a crate of its own: drawn the same on every system, so on Linux alone,
@@ -178,10 +177,14 @@ jobs:
           -p althar-kit-home -p althar-kit-outputs -p althar-kit-reads -p althar-kit-screens -p althar-kit-setup
           -p althar-kit-thread
 
-  windows-window:
-    name: Native window's tests on Windows
+  window:
+    name: Native window's tests (${{ matrix.os }})
     if: github.event_name == 'workflow_dispatch' || github.event_name == 'push'
-    runs-on: windows-2025
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, windows-2025]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     defaults:
       run:

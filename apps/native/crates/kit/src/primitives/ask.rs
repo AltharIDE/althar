@@ -19,6 +19,7 @@ use crate::primitives::handlers::Then;
 use crate::{
     ActiveTheme,
     control::{FOCUS_OFFSET, edge, focus_handle, focus_ring},
+    css::El,
     dom::focus_quietly::focus_quietly,
     fonts::Family,
     foundations::{Icon, IconName},
@@ -162,7 +163,9 @@ impl RenderOnce for AskCard {
             })
             .children(self.children);
         card.style().refine(&self.style);
-        Retheme::new(if quiet { plain } else { raised }, card)
+        // The card is what a stylesheet's selectors find where it stands, as a thread's spacing does, not the first part
+        // of a module inside it.
+        Retheme::new(if quiet { plain } else { raised }, El::new().styling(card))
     }
 }
 
@@ -424,12 +427,16 @@ impl RenderOnce for AskAnswered {
         // `.answered`, as the web's motion capture names what settles
         Moved::new(
             // The line records itself, so it can be focused; its box fades and is what the motion names.
-            div()
-                .flex()
-                .flex_col()
-                .when(progress < 1., |line| line.opacity(progress))
-                .child(line.observe())
-                .part("answered")
+            // It is what a stylesheet's selectors find where it stands, not its Undo.
+            El::new()
+                .element(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .when(progress < 1., |line| line.opacity(progress))
+                        .child(line.observe())
+                        .part("answered"),
+                )
                 .into_any_element(),
             point(px(0.), px(mix(-4., 0., progress))),
             1.,

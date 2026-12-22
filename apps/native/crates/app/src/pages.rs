@@ -112,6 +112,25 @@ fn overlay() -> Option<String> {
     std::fs::read_to_string(given.unwrap_or_else(|| or_built("overlay/overlay.js"))).ok()
 }
 
+/// The proxies a canvas's connection to `address` goes on through, as the person's system says them. Blocking.
+#[cfg(target_os = "linux")]
+fn ways_for(web: &Web, address: &str) -> Vec<String> {
+    use althar_shell::system::proxies::linux::{Said, for_address};
+    use althar_shell::system::proxies::remembered;
+
+    let ways = remembered(address, |address| match for_address(address) {
+        Said::Ways(ways) => Some(ways),
+        // One that can't be run is no proxy, as Chromium goes on.
+        Said::Script(script) => althar_web::pac::run(web, &script, address),
+    });
+    ways.unwrap_or_default()
+}
+
+#[cfg(not(target_os = "linux"))]
+fn ways_for(_: &Web, address: &str) -> Vec<String> {
+    althar_shell::net::ways_for(address)
+}
+
 /// Sets up web content for the profile; nothing starts until a page opens.
 pub fn set_up(profile: &Path, cx: &mut App) {
     let core = CORE.get_or_init(|| {
@@ -119,7 +138,8 @@ pub fn set_up(profile: &Path, cx: &mut App) {
         let cache = data.join("web").join("cache");
         let program = Launch::beside_this(PathBuf::new(), PathBuf::new()).program;
         let web = Web::new(program, cache, std::process::id().to_string());
-        web.through(althar_shell::net::ways_for);
+        let by = web.clone();
+        web.through(move |address| ways_for(&by, address));
         if let Some(dir) = installer(&data).and_then(|installer| installer.installed()) {
             web.set_cef(dir);
         }
@@ -311,24 +331,44 @@ pub fn hear(ask: PagesAsk, runtime: Arc<Runtime>) {
             let _ = std::thread::Builder::new()
                 .name("screenshot".into())
                 .spawn(move || {
-                    let done = ensure_cef(core).and_then(|()| {
-                        let shot: shots::Shot = serde_json::from_value(shot).map_err(|why| {
-                            format!("Althar couldn't read the screenshot asked for: {why}")
-                        })?;
-                        let listening = core
-                            .listening
-                            .lock()
-                            .unwrap_or_else(|poison| poison.into_inner())
-                            .clone();
-                        let taken = shots::take(&core.web, &shot, &listening, shots::WITHIN)?;
-                        serde_json::to_value(taken).map_err(|why| why.to_string())
-                    });
+                    let done = shot_by(core, shot);
                     runtime.post(ToRuntime::ScreenshotTaken {
                         request_id,
                         answer: answer_of(done),
                     });
                 });
         }
+    }
+}
+
+/// Takes the screenshot asked for. Blocking.
+fn shot_by(core: &Core, shot: serde_json::Value) -> Result<serde_json::Value, String> {
+    ensure_cef(core)?;
+    let shot: shots::Shot = serde_json::from_value(shot)
+        .map_err(|why| format!("Althar couldn't read the screenshot asked for: {why}"))?;
+    let listening = core
+        .listening
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner())
+        .clone();
+    let taken = shots::take(&core.web, &shot, &listening, shots::WITHIN)?;
+    serde_json::to_value(taken).map_err(|why| why.to_string())
+}
+
+/// A screenshot as the runtime asks for one, for the test hooks. Blocking.
+#[cfg(feature = "test-hooks")]
+pub fn shoot(shot: serde_json::Value) -> Result<serde_json::Value, String> {
+    shot_by(CORE.get().ok_or("no web content")?, shot)
+}
+
+/// Althar listens on a port from now on, for the test hooks.
+#[cfg(feature = "test-hooks")]
+pub fn listens(port: u16) {
+    if let Some(core) = CORE.get() {
+        core.web.keep_from_canvases([port]);
+        (core.listening.lock())
+            .unwrap_or_else(|poison| poison.into_inner())
+            .push(port);
     }
 }
 
