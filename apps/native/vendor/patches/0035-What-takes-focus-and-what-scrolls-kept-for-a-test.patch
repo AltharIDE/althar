@@ -1,0 +1,166 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 22 Dec 2026 00:12:37 +0000
+Subject: [PATCH 35/36] What takes focus and what scrolls, kept for a test
+
+---
+ gpui/src/elements/div.rs | 68 ++++++++++++++++++++++++++++++++++++++++
+ gpui/src/window.rs       | 31 ++++++++++++++++++
+ 2 files changed, 99 insertions(+)
+
+diff --git a/gpui/src/elements/div.rs b/gpui/src/elements/div.rs
+index 8f0520e..73e9e5d 100644
+--- a/gpui/src/elements/div.rs
++++ b/gpui/src/elements/div.rs
+@@ -2423,6 +2423,19 @@ impl Interactivity {
+     ) -> R {
+         self.content_size = content_size;
+ 
++        // Kept before what it holds is laid out, so an element comes before what is in it.
++        #[cfg(any(test, feature = "test-support"))]
++        if window.painted_text.is_some()
++            && (self.tracked_focus_handle.is_some() || self.scroll_offset.is_some())
++        {
++            window.kept_interactive.push(crate::KeptInteractive {
++                bounds,
++                focus: self.tracked_focus_handle.clone(),
++                scroll: self.scroll_offset.clone(),
++                content: content_size,
++            });
++        }
++
+         #[cfg(any(feature = "inspector", debug_assertions))]
+         window.with_inspector_state(
+             _inspector_id,
+@@ -4652,6 +4665,61 @@ mod tests {
+         }
+     }
+ 
++    struct KeptView {
++        focus: FocusHandle,
++        scroll: ScrollHandle,
++    }
++
++    impl Render for KeptView {
++        fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
++            div()
++                .id("scroller")
++                .size(px(100.))
++                .overflow_y_scroll()
++                .track_scroll(&self.scroll)
++                .child(
++                    div()
++                        .track_focus(&self.focus)
++                        .w(px(100.))
++                        .h(px(250.))
++                        .flex_none(),
++                )
++        }
++    }
++
++    /// What takes focus and what scrolls is kept as a frame lays it out, the outer first, while lines are kept: the
++    /// focus of an element with no id is found there, and setting how far one has scrolled scrolls it.
++    #[gpui::test]
++    fn keeps_what_takes_focus_and_scrolls(cx: &mut TestAppContext) {
++        let window = cx.add_window(|_, cx| KeptView {
++            focus: cx.focus_handle(),
++            scroll: ScrollHandle::new(),
++        });
++        let any = AnyWindowHandle::from(window);
++        let draw = |cx: &mut TestAppContext| {
++            cx.update_window(any, |_, window, cx| {
++                window.keep_painted_text(true);
++                window.draw(cx).clear(cx);
++                window.kept_interactive().to_vec()
++            })
++            .unwrap()
++        };
++        let kept = draw(cx);
++        assert_eq!(kept.len(), 2);
++        assert_eq!(kept[0].content.height, px(250.));
++        assert!(kept[0].focus.is_none() && kept[1].scroll.is_none());
++        assert_eq!(kept[1].bounds.top(), px(0.));
++        let focus = kept[1].focus.clone().unwrap();
++        *kept[0].scroll.as_ref().unwrap().borrow_mut() = point(px(0.), px(-40.));
++        cx.update_window(any, |_, window, cx| window.focus(&focus, cx))
++            .unwrap();
++        let kept = draw(cx);
++        assert_eq!(kept.len(), 2);
++        assert_eq!(kept[1].bounds.top(), px(-40.));
++        cx.update_window(any, |_, window, _| assert!(focus.is_focused(window)))
++            .unwrap();
++    }
++
+     #[gpui::test]
+     fn group_hover_styles_update_only_on_transitions(cx: &mut TestAppContext) {
+         let render_count = Rc::new(Cell::new(0));
+diff --git a/gpui/src/window.rs b/gpui/src/window.rs
+index dd2142d..9bb604e 100644
+--- a/gpui/src/window.rs
++++ b/gpui/src/window.rs
+@@ -1561,6 +1561,9 @@ pub struct Window {
+     /// Each line of text painted, kept while a test asks for them ([`Window::keep_painted_text`]).
+     #[cfg(any(test, feature = "test-support"))]
+     pub(crate) painted_text: Option<Vec<PaintedText>>,
++    /// What takes focus or scrolls in the frame, kept beside the lines ([`Window::kept_interactive`]).
++    #[cfg(any(test, feature = "test-support"))]
++    pub(crate) kept_interactive: Vec<KeptInteractive>,
+     /// While an element's paint is read for its opacity ([`Window::painted_opacity`]): the
+     /// first opacity it set, once it has set one.
+     #[cfg(any(test, feature = "test-support"))]
+@@ -1809,6 +1812,21 @@ impl PaintScale {
+     }
+ }
+ 
++/// An element a frame laid out that takes focus or scrolls, as [`Window::kept_interactive`] keeps it for a test.
++#[cfg(any(test, feature = "test-support"))]
++#[derive(Clone, Debug)]
++pub struct KeptInteractive {
++    /// Its box as laid out, before any paint scale.
++    pub bounds: Bounds<Pixels>,
++    /// The handle focus is on when it is on this element.
++    pub focus: Option<FocusHandle>,
++    /// How far it has scrolled, negative as what it holds moves up or to the left; shared with the element, so a
++    /// test that sets it scrolls it from the next frame.
++    pub scroll: Option<Rc<RefCell<Point<Pixels>>>>,
++    /// How large what it holds is, its padding included.
++    pub content: Size<Pixels>,
++}
++
+ /// A line of text as it was painted, for a test that reads what a frame drew: each row of a
+ /// wrapped line is one ([`Window::keep_painted_text`]).
+ #[cfg(any(test, feature = "test-support"))]
+@@ -1847,6 +1865,9 @@ impl Window {
+     /// before the frame to read.
+     pub fn keep_painted_text(&mut self, keep: bool) {
+         self.painted_text = keep.then(Vec::new);
++        if keep {
++            self.kept_interactive.clear();
++        }
+     }
+ 
+     /// The lines of text painted since this was last called, or since keeping them began, in
+@@ -1873,6 +1894,14 @@ impl Window {
+         self.painted_text.is_some()
+     }
+ 
++    /// The elements that take focus or scroll laid out so far in the frame, each before what it holds, while lines of
++    /// text are kept ([`Self::keep_painted_text`]): how a test finds the focus of an element no accessibility node
++    /// stands for, and how far one has scrolled.
++    #[cfg(any(test, feature = "test-support"))]
++    pub fn kept_interactive(&self) -> &[KeptInteractive] {
++        &self.kept_interactive
++    }
++
+     /// The lines painted and not yet taken, while they're kept, for an element that paints one
+     /// line of text in several pieces (runs of several sizes, around boxes among them) and
+     /// makes one record of them, as a browser gives one box for a line of a block.
+@@ -2919,6 +2948,8 @@ impl Window {
+             #[cfg(any(test, feature = "test-support"))]
+             painted_text: None,
+             #[cfg(any(test, feature = "test-support"))]
++            kept_interactive: Vec::new(),
++            #[cfg(any(test, feature = "test-support"))]
+             opacity_probe: None,
+             requested_autoscroll: None,
+             last_text_input_configuration: None,
