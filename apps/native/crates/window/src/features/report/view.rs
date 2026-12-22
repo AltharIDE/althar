@@ -26,7 +26,7 @@ pub fn report(model: &Rc<ReportModel>) -> Option<ReportProblem> {
         .chain(open.opened.by_mail.then(|| t.by_mail.to_owned()))
         .collect();
     let props = ReportProblemProps {
-        screenshot: None,
+        screenshot: open.opened.screenshot.clone().map(Into::into),
         items: open.preview.as_ref().map(|preview| {
             items_of(preview)
                 .into_iter()

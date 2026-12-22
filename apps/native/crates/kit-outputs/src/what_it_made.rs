@@ -50,6 +50,8 @@ pub struct MadeShot {
 #[serde(rename_all = "camelCase", default)]
 pub struct WhatItMadeProps {
     pub story: Option<Story>,
+    /// What its story is headed, where it isn't the kit's own word.
+    pub heading: Option<SharedString>,
     pub shots: Vec<MadeShot>,
     /// What its lead showed of it working, other than pictures.
     pub checked: Vec<EvidencePiece>,
@@ -100,7 +102,8 @@ fn level(rank: u8) -> HeadingLevel {
     }
 }
 
-fn label(id: &ElementId, part: &'static str, rank: u8, text: &'static str) -> El {
+fn label(id: &ElementId, part: &'static str, rank: u8, text: impl Into<SharedString>) -> El {
+    let text: SharedString = text.into();
     el(&STYLES, "label")
         .tag(match rank {
             1 => "h1",
@@ -137,6 +140,7 @@ impl RenderOnce for WhatItMade {
             }
         };
 
+        let heading = props.heading.clone().unwrap_or_else(|| text.story.into());
         let story = props.story.map(|story| {
             let mut said = el(&STYLES, "story")
                 .element(Markdown::new((id.clone(), "lede"), story.lede).class(&STYLES, "lede"));
@@ -159,7 +163,7 @@ impl RenderOnce for WhatItMade {
             }
             el(&STYLES, "part")
                 .tag("section")
-                .child(label(&id, "story", rank, text.story))
+                .child(label(&id, "story", rank, heading.clone()))
                 .child(said)
         });
 

@@ -152,6 +152,44 @@ impl Case {
     }
 }
 
+/// Paints words a page draws but doesn't hold, as a `text-stroke` round some or a list's marker: a test that reads what
+/// was painted, or a capture, isn't told of them.
+pub fn unread<R>(
+    window: &mut gpui_kit::Window,
+    paint: impl FnOnce(&mut gpui_kit::Window) -> R,
+) -> R {
+    #[cfg(any(test, feature = "test-support"))]
+    let kept = window.painted_text_mut().map(|lines| lines.len());
+    let painted = paint(window);
+    #[cfg(any(test, feature = "test-support"))]
+    if let (Some(kept), Some(lines)) = (kept, window.painted_text_mut()) {
+        lines.truncate(kept);
+    }
+    painted
+}
+
+/// Paints words whose colour carries how faded they are, `alpha`, as a drawing on a canvas fades its own: a test or a
+/// capture reads their ink and their opacity apart, as an element's that fades.
+pub fn faded<R>(
+    window: &mut gpui_kit::Window,
+    alpha: f32,
+    paint: impl FnOnce(&mut gpui_kit::Window) -> R,
+) -> R {
+    #[cfg(any(test, feature = "test-support"))]
+    let kept = window.painted_text_mut().map(|lines| lines.len());
+    let painted = paint(window);
+    #[cfg(any(test, feature = "test-support"))]
+    if let (Some(kept), Some(lines), true) = (kept, window.painted_text_mut(), alpha > 0.) {
+        for line in &mut lines[kept..] {
+            line.color.a = (line.color.a / alpha).min(1.);
+            line.opacity *= alpha;
+        }
+    }
+    #[cfg(not(any(test, feature = "test-support")))]
+    let _ = alpha;
+    painted
+}
+
 #[cfg(test)]
 mod tests {
     use super::Case;

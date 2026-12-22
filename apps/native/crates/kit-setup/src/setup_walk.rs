@@ -553,14 +553,14 @@ impl SetupCommand {
     }
 }
 
+/// A command as a `<code>` that says nothing of white space shows it: it collapses; what is copied keeps its own.
+pub(crate) fn as_code_shows(command: &str) -> String {
+    command.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 impl RenderOnce for SetupCommand {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        // White space collapses in it, as in any `<code>` that says nothing of it; what is copied keeps its own.
-        let shown = self
-            .command
-            .split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" ");
+        let shown = as_code_shows(&self.command);
         el(&STYLES, "command")
             .tag("span")
             .child(

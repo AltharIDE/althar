@@ -5,16 +5,25 @@
 //! says how one is ported and shown to match.
 
 pub mod automations;
+pub mod home;
 pub mod new_project;
+pub mod not_open;
 pub mod project_repositories;
 pub mod project_task_rules;
 pub mod welcome;
+pub mod whats_new;
 
 pub use automations::{AutomationPage, AutomationPageProps, Automations, AutomationsProps};
+pub use home::{ChatBar, ChatBarProject, Home, HomeEvent, HomeNeed, HomeOpenChat};
 pub use new_project::{
     NewProject, NewProjectFinding, NewProjectFound, NewProjectProps, NewProjectRepository,
     NewProjectSuggestion, new_project_text,
 };
+pub use not_open::{ApiVersionMismatch, DataNotMoved, OpenFailed, ProfileInUse, StoppedAt};
 pub use project_repositories::ProjectRepositories;
 pub use project_task_rules::{Naming, ProjectTaskRules};
 pub use welcome::{Welcome, WelcomeBring, WelcomeError, WelcomeProps, WelcomeStep, welcome_text};
+pub use whats_new::{
+    FeatureArt, FeatureWay, FollowKind, FollowLink, ReleaseNotes, WhatsNew, WhatsNewFeature,
+    WhatsNewLead, YourWorkers,
+};
