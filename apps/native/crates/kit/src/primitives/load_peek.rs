@@ -591,13 +591,14 @@ fn share(
                 false => colour(theme.hover_paper).opacity(0.),
             };
             let paper = eased((id, "paper"), paper, window, cx);
-            item.child(
-                row(root.relative().bg(paper))
-                    .when(pointer.focus_visible, |row| {
-                        row.child(focus_ring(6., FOCUS_OFFSET, cx))
-                    })
-                    .observe(),
-            )
+            let ink = window.text_style().color;
+            item.child({
+                let row = row(root.relative().bg(paper)).when(pointer.focus_visible, |row| {
+                    row.child(focus_ring(6., FOCUS_OFFSET, cx))
+                });
+                crate::observe::say_colours(Some(paper), ink);
+                row.observe()
+            })
             .into_any_element()
         }
     }
