@@ -255,10 +255,6 @@ impl RenderOnce for RepositoryClone {
 
         el(&STYLES, "clone")
             .tag("section")
-            // The module's `border-block: 1px solid var(--line)`, which the engine doesn't read yet (it reads
-            // `border-top` and `border-bottom`): said here as its two sides until it does.
-            .style("border-top", "1px solid var(--line)")
-            .style("border-bottom", "1px solid var(--line)")
             .on(div().id(id.clone()).role(Role::Region).aria_label(t.title))
             .observed()
             // `<VisuallyHidden><Heading>`: the section's heading, clipped away to a pixel.

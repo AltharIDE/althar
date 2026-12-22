@@ -917,6 +917,7 @@ impl PageHost for Opening {
             .spawn(async move { ensure_cef(core) });
         // The page's own, for the board whose Download is pressed in it: known once it is made.
         let drawn: Rc<RefCell<Option<WeakEntity<CanvasPage>>>> = Rc::default();
+        let still = (core.web.clone(), target.manifest.clone());
         let (pressed, downloading) = (drawn.clone(), (canvases.clone(), target.clone()));
         let page = cx.new(|cx| {
             CanvasPage::new(
@@ -931,6 +932,9 @@ impl PageHost for Opening {
                         if let Some(page) = pressed.borrow().clone() {
                             download_board(page, canvases, target, *board, cx);
                         }
+                    }
+                    if let (ground::News::Drawn, Some(page)) = (&news, pressed.borrow().clone()) {
+                        crate::stills::take(page, still.0.clone(), still.1.clone(), cx);
                     }
                     if let Some(news) = said_of(news) {
                         hears(news, cx);
@@ -976,6 +980,22 @@ impl PageHost for Opening {
             cx.new(|cx| FilePage::new(web, bundle, found, ready, drawn, cx))
                 .into(),
         )
+    }
+
+    fn forget_canvas(&self, project_id: &str, canvas_id: &str, cx: &mut App) {
+        let Some(core) = CORE.get() else { return };
+        let (canvases, project, canvas) = (
+            core.canvases.clone(),
+            project_id.to_owned(),
+            canvas_id.to_owned(),
+        );
+        cx.background_executor()
+            .spawn(async move {
+                if let Err(why) = canvases.forget(&project, &canvas) {
+                    eprintln!("a deleted canvas's storage wasn't cleared: {why}");
+                }
+            })
+            .detach();
     }
 
     fn downloads(&self) -> bool {
