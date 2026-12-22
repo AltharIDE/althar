@@ -78,8 +78,15 @@ pub fn proxy_for(url: &str, found: &Found) -> Option<String> {
     }
 }
 
+/// An agent that goes through no proxy, for what says which there is.
+#[cfg(target_os = "linux")]
+pub(crate) fn directly(timeout: Duration) -> Agent {
+    agent_by(None, Some(timeout))
+}
+
 /// The proxies a page's connection to `url` goes through, tried in turn, as Chromium took them: what the system says for
-/// it now (`system/proxies`), else the one found for the app. None is direct. Blocking, as a script may be run.
+/// it now (`system/proxies`), else the one found for the app. None is direct. Blocking, as a script may be run. On Linux
+/// what the desktop says is `system::proxies::linux`'s to tell, which may be a script the caller runs.
 pub fn ways_for(url: &str) -> Vec<String> {
     #[cfg(any(target_os = "macos", windows))]
     if let Some(ways) = crate::system::proxies::for_address(url) {
@@ -98,6 +105,10 @@ fn ring() -> Arc<rustls::crypto::CryptoProvider> {
 /// An agent for a request to `url`, waiting at most `timeout` for it whole; none for no limit.
 pub fn agent_for(url: &str, timeout: Option<Duration>) -> Agent {
     let proxy = proxy_for(url, found()).and_then(|proxy| Proxy::new(&proxy).ok());
+    agent_by(proxy, timeout)
+}
+
+fn agent_by(proxy: Option<Proxy>, timeout: Option<Duration>) -> Agent {
     let tls = TlsConfig::builder()
         .root_certs(roots())
         .unversioned_rustls_crypto_provider(ring())

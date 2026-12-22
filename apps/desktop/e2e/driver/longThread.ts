@@ -83,9 +83,9 @@ const native = (window: Win, turn: RegExp, asks: (command: string) => Promise<Re
     end: async () => void (await asks('conversation end')),
     selectAll: () => window.keyboard.press('ControlOrMeta+a'),
     sweep: async () => {
-      // Four times as far a frame as the page's: a machine that draws without a graphics card takes 50 ms over each, and
+      // Ten times as far a frame as the page's: a machine that draws without a graphics card takes 50 ms over each, and
       // both sweeps at 40 px would take the whole of a test's time.
-      const { times } = await asks('back sweep 160')
+      const { times } = await asks('back sweep 400')
       return timed(times as ReadonlyArray<number>, (await turns()).length)
     },
   }

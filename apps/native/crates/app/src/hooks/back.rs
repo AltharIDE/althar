@@ -6,6 +6,7 @@ use std::time::Instant;
 use althar_kit_thread::virtual_blocks::OVERSCAN;
 use althar_window::views::WindowView;
 use gpui_kit::driver::Session;
+use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AnyWindowHandle, AsyncApp, Entity, ListState, px};
 use serde_json::{Value, json};
 
@@ -53,9 +54,11 @@ pub(super) fn to(
             session.execute(&format!("target {}", window.window_id().as_u64()), cx);
             session.execute(&format!("scroll {x} {y} 0 {up} pixels"), cx);
         });
-        let drawn = tree(window, cx)?;
+        // Drawn, it knows the height of more of what is above.
+        cx.update(|cx| window.update(cx, |_, window, cx| window.render_frame(cx)))
+            .map_err(|_| "the window has closed".to_owned())?;
         if (scrolled() - to).abs() < 1. {
-            return Ok(drawn);
+            return tree(window, cx);
         }
     }
     Err(format!("the conversation didn't come to {to} px"))
