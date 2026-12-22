@@ -379,7 +379,7 @@ impl WindowView {
             self.workspaces.standing(workspace),
             Some(Standing::Connected | Standing::Reconnecting | Standing::Disconnected { .. })
         ) && self.lives.contains_key(workspace);
-        if !up || self.starting().is_some() {
+        if !up {
             return false;
         }
         self.set_workspaces(true, None, cx);
@@ -601,6 +601,7 @@ impl WindowView {
             }
             Going::AddWorker => self.add_worker(cx),
             Going::SignIn { agent, account } => self.sign_in(agent, account, cx),
+            Going::SignInToAlthar => self.sign_in_to_althar(cx),
             Going::OpenAgent(agent) => self.open_agent(agent, cx),
             Going::Dictate => {
                 if let Some(over) = &self.dictation {
@@ -1227,6 +1228,16 @@ impl WindowView {
         self.open_settings(Some("agents".to_owned()), cx);
     }
 
+    /// Settings › Your account, with its sign-in started.
+    fn sign_in_to_althar(&mut self, cx: &mut Context<WindowView>) {
+        let Some(live) = self.live_of(HERE).cloned() else {
+            return;
+        };
+        let settings = self.settings_state(HERE, &live, cx);
+        settings.update(cx, |settings, cx| settings.sign_in_to_althar(cx));
+        self.open_settings(Some("account".to_owned()), cx);
+    }
+
     /// Settings › Computers with Add a worker open.
     fn add_worker(&mut self, cx: &mut Context<WindowView>) {
         let workspace = self.navigator.asked().workspace.clone();
@@ -1700,7 +1711,12 @@ impl Render for WindowView {
         }
         // Before there is a project the window is all page.
         if let Some(start) = self.starting() {
-            return root.child(start.clone()).child(around);
+            return root
+                .relative()
+                .child(start.clone())
+                .child(self.bar_over_start(window, cx))
+                .child(around)
+                .children(self.phones.clone());
         }
         // Where the bar has the workspaces' chip, it says these itself, with Reconnect beside it.
         let standing = self
