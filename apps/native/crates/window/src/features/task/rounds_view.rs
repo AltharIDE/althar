@@ -36,6 +36,7 @@ use super::review_outcomes::ReviewOutcomes;
 use crate::shared::cards::issue_view::change_card;
 use crate::shared::items::handed::{Handed, PartHanded, handed_by};
 use crate::shared::thread::blocks::Block;
+use crate::shared::thread::cards_view;
 use crate::shared::thread::evidence::{EvidencePiece, Form, GalleryShot, pieces_of, shots_of};
 use crate::shared::thread::kit;
 use crate::shared::thread::lines::fold_lines::Foldable;
@@ -843,6 +844,10 @@ pub(super) fn review_report(
             window,
             cx,
         ));
+    }
+    // What the repository asks of its reviewers, as its brief gave it: why the reviewer looked where it did.
+    if let Some(given) = result.instructions.as_ref().filter(|all| !all.is_empty()) {
+        held.push(cards_view::instructed(id, given, window, cx));
     }
     let findings = result
         .findings

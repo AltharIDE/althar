@@ -58,9 +58,13 @@ libc = "=0.2.192"
 # runs in this app.
 [target.'cfg(target_os = "linux")'.dependencies]
 ksni = { version = "=0.3.9", default-features = false, features = ["async-io", "blocking"] }
-# The window manager's frame taken off where GPUI leaves it (chrome.rs), both in the lock as GPUI's X11 platform has them.
-raw-window-handle = "=0.6.2"
+# The window manager's frame taken off where GPUI leaves it (chrome.rs), and the window's picture (picture.rs), in the
+# lock as GPUI's X11 platform has it.
 x11rb = { version = "=0.13.2", default-features = false }
+
+# The system's own handle of the window (chrome.rs, picture.rs), in the lock as GPUI's platforms have it.
+[target.'cfg(any(target_os = "linux", windows))'.dependencies]
+raw-window-handle = "=0.6.2"
 
 # A Mac's Dock (dock.rs): its icon and badge through AppKit, in the lock as GPUI's Mac platform has them.
 [target.'cfg(target_os = "macos")'.dependencies]
@@ -87,6 +91,7 @@ objc2-foundation = { version = "=0.3.2", default-features = false, features = [
 windows-sys = { version = "=0.61.2", features = [
   "Win32_Foundation",
   "Win32_Graphics_Gdi",
+  "Win32_Storage_Xps",
   "Win32_System_Console",
   "Win32_System_LibraryLoader",
   "Win32_System_Threading",

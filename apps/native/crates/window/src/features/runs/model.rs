@@ -229,6 +229,7 @@ impl RunsModel {
             inner.error = None;
         });
         let (workspace, inner) = (self.workspace.clone(), self.inner.clone());
+        let project_id = self.project_id.clone();
         self.scope.detach(async move {
             let mut failed: Option<Failed> = None;
             for payload in payloads {
@@ -238,6 +239,8 @@ impl RunsModel {
                     break;
                 }
             }
+            // The change only marks this read: the conversation reads it again, and in Settings none shows.
+            RunsModel::read_again(&workspace, &project_id);
             let went = failed.is_none();
             inner.update(|inner| {
                 inner.busy = false;
