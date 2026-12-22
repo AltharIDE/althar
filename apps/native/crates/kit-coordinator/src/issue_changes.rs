@@ -201,13 +201,11 @@ impl RenderOnce for IssueChanges {
             )
         });
         let (was_open, focus) = kept.read(cx).clone();
-        if was_open && settled {
-            if *pressed.read(cx) || window.focused(cx).is_none() {
-                let focus = focus.clone();
-                after_frame(window, cx, move |window, cx| {
-                    focus_quietly(&focus, None, window, cx)
-                });
-            }
+        if was_open && settled && (*pressed.read(cx) || window.focused(cx).is_none()) {
+            let focus = focus.clone();
+            after_frame(window, cx, move |window, cx| {
+                focus_quietly(&focus, None, window, cx)
+            });
         }
         if was_open == settled {
             kept.update(cx, |kept, _| kept.0 = !settled);

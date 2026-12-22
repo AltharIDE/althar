@@ -631,6 +631,7 @@ dependencies = [
  "althar-web",
  "base64 0.22.1",
  "cef",
+ "libc",
  "objc2 0.6.5",
  "serde_json",
  "sha2",
@@ -682,6 +683,7 @@ dependencies = [
  "rusty-leveldb",
  "serde",
  "serde_json",
+ "url",
 ]
 
 [[package]]

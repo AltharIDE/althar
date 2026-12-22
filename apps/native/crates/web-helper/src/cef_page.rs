@@ -1,12 +1,14 @@
 //! One page's handlers: what CEF tells the helper of a page, passed on to the window as lines, and its frames painted
 //! into the page's shared mapping.
 
+use std::sync::atomic::AtomicU32;
 use std::sync::{Arc, Mutex};
 
 use althar_web::frames::{Frames, SLOTS};
 use althar_web::protocol::{FromHelper, PageId, Purpose};
 use cef::*;
 
+use crate::dragging::{self, Drag, Fell};
 use crate::{pages, say};
 
 /// The system's own cursor, which the helper never looks at: CEF names its type on Linux and Windows, and hands a bare
@@ -37,6 +39,8 @@ pub struct View {
     pub last: Option<(u32, u32, Vec<u8>)>,
     /// A `<select>`'s list while it shows: where it is in points, and its pixels once painted.
     pub popup: Option<Popup>,
+    /// What is dragged from the page, drawn under the pointer.
+    pub dragged: Option<Floating>,
 }
 
 /// A popup Chromium paints apart from the page.
@@ -45,38 +49,56 @@ pub struct Popup {
     pub pixels: Option<(u32, u32, Vec<u8>)>,
 }
 
+/// A picture that goes with the pointer: its pixels, blue first, their colour multiplied by their alpha.
+pub struct Floating {
+    pub width: u32,
+    pub height: u32,
+    pub pixels: Vec<u8>,
+    /// Where the pointer holds it, in points from its corner.
+    pub grip: (i32, i32),
+    /// Where the pointer is in the page, in points, while it is over it.
+    pub at: Option<(i32, i32)>,
+}
+
 impl View {
-    /// The page's last frame with the popup over it, into the next slot; the slot it went in, where it did.
+    /// The page's last frame with the popup and what is dragged over it, into the next slot; the slot it went in, where it did.
     fn draw(&mut self) -> Option<(u32, u32, u32)> {
         let (width, height, pixels) = self.last.as_ref()?;
         let (width, height) = (*width, *height);
-        let mut out;
-        let pixels: &[u8] = match self
+        let scaled = |points: i32| (points as f32 * self.scale).round() as i32;
+        let mut pixels = std::borrow::Cow::Borrowed(pixels.as_slice());
+        if let Some((popup, (top_width, top_height, top))) = self
             .popup
             .as_ref()
             .and_then(|popup| popup.pixels.as_ref().map(|p| (popup, p)))
         {
-            Some((popup, (top_width, top_height, top))) => {
-                out = pixels.clone();
-                let x = (popup.rect.x as f32 * self.scale).round() as i32;
-                let y = (popup.rect.y as f32 * self.scale).round() as i32;
-                althar_web::frames::composite(
-                    &mut out,
-                    width,
-                    height,
-                    top,
-                    *top_width,
-                    *top_height,
-                    x,
-                    y,
-                );
-                &out
-            }
-            None => pixels,
-        };
+            althar_web::frames::composite(
+                pixels.to_mut(),
+                width,
+                height,
+                top,
+                *top_width,
+                *top_height,
+                scaled(popup.rect.x),
+                scaled(popup.rect.y),
+            );
+        }
+        if let Some((dragged, at)) = self
+            .dragged
+            .as_ref()
+            .and_then(|dragged| dragged.at.map(|at| (dragged, at)))
+        {
+            althar_web::frames::blend(
+                pixels.to_mut(),
+                (width, height),
+                &dragged.pixels,
+                (dragged.width, dragged.height),
+                (scaled(at.0 - dragged.grip.0), scaled(at.1 - dragged.grip.1)),
+            );
+        }
         let slot = self.slot;
         let frames = self.frames.as_ref()?;
-        if frames.paint(slot, width, height, pixels, width as usize * 4) {
+        if frames.paint(slot, width, height, &pixels, width as usize * 4) {
             self.slot = (slot + 1) % SLOTS;
             Some((slot, width, height))
         } else {
@@ -98,6 +120,11 @@ pub struct Shared {
     pub dialog: Mutex<Option<Held<JsdialogCallback>>>,
     /// The file picker the page asked for, held until the person chooses.
     pub choosing: Mutex<Option<Held<FileDialogCallback>>>,
+    /// The mouse's buttons held on the page, as CEF's flags say them.
+    pub buttons: AtomicU32,
+    /// What is dragged over the page, and what fell on it last.
+    pub drag: Mutex<Option<Drag>>,
+    pub fell: Mutex<Option<Fell>>,
 }
 
 /// A CEF object held across threads: CEF's ref-counted callbacks may be called from any thread.
@@ -106,10 +133,23 @@ pub struct Held<T>(pub T);
 unsafe impl<T> Send for Held<T> {}
 
 impl Shared {
-    fn view(&self) -> std::sync::MutexGuard<'_, View> {
+    pub fn view(&self) -> std::sync::MutexGuard<'_, View> {
         self.view
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
+    }
+}
+
+/// The page's last frame drawn again with what lies over it now, and the window told.
+pub fn redraw(shared: &Shared) {
+    let drawn = shared.view().draw();
+    if let Some((slot, width, height)) = drawn {
+        say(&FromHelper::Painted {
+            page: shared.page,
+            slot,
+            width,
+            height,
+        });
     }
 }
 
@@ -123,6 +163,45 @@ fn address_of(browser: &Browser) -> String {
         .main_frame()
         .map(|frame| CefString::from(&frame.url()).to_string())
         .unwrap_or_default()
+}
+
+/// A cursor's name in CSS, as the page asked for it.
+fn css_cursor(kind: CursorType) -> &'static str {
+    [
+        (CursorType::HAND, "pointer"),
+        (CursorType::IBEAM, "text"),
+        (CursorType::VERTICALTEXT, "vertical-text"),
+        (CursorType::WAIT, "wait"),
+        (CursorType::PROGRESS, "progress"),
+        (CursorType::CROSS, "crosshair"),
+        (CursorType::HELP, "help"),
+        (CursorType::EASTRESIZE, "e-resize"),
+        (CursorType::WESTRESIZE, "w-resize"),
+        (CursorType::NORTHRESIZE, "n-resize"),
+        (CursorType::SOUTHRESIZE, "s-resize"),
+        (CursorType::NORTHEASTRESIZE, "ne-resize"),
+        (CursorType::NORTHWESTRESIZE, "nw-resize"),
+        (CursorType::SOUTHEASTRESIZE, "se-resize"),
+        (CursorType::SOUTHWESTRESIZE, "sw-resize"),
+        (CursorType::NORTHSOUTHRESIZE, "ns-resize"),
+        (CursorType::EASTWESTRESIZE, "ew-resize"),
+        (CursorType::NORTHEASTSOUTHWESTRESIZE, "nesw-resize"),
+        (CursorType::NORTHWESTSOUTHEASTRESIZE, "nwse-resize"),
+        (CursorType::COLUMNRESIZE, "col-resize"),
+        (CursorType::ROWRESIZE, "row-resize"),
+        (CursorType::MOVE, "move"),
+        (CursorType::CONTEXTMENU, "context-menu"),
+        (CursorType::ALIAS, "alias"),
+        (CursorType::COPY, "copy"),
+        (CursorType::NODROP, "no-drop"),
+        (CursorType::NOTALLOWED, "not-allowed"),
+        (CursorType::GRAB, "grab"),
+        (CursorType::GRABBING, "grabbing"),
+        (CursorType::NONE, "none"),
+    ]
+    .into_iter()
+    .find(|(one, _)| one.get_raw() == kind.get_raw())
+    .map_or("default", |(_, name)| name)
 }
 
 wrap_render_handler! {
@@ -164,6 +243,21 @@ wrap_render_handler! {
                 return 1;
             }
             0
+        }
+
+        fn start_dragging(
+            &self,
+            _browser: Option<&mut Browser>,
+            drag_data: Option<&mut DragData>,
+            allowed_ops: DragOperationsMask,
+            _x: ::std::os::raw::c_int,
+            _y: ::std::os::raw::c_int,
+        ) -> ::std::os::raw::c_int {
+            i32::from(dragging::start(&self.shared, drag_data, allowed_ops))
+        }
+
+        fn update_drag_cursor(&self, _browser: Option<&mut Browser>, operation: DragOperationsMask) {
+            dragging::would(&self.shared, operation);
         }
 
         fn on_ime_composition_range_changed(
@@ -259,20 +353,7 @@ wrap_display_handler! {
             type_: CursorType,
             _custom_cursor_info: Option<&CursorInfo>,
         ) -> ::std::os::raw::c_int {
-            let raw = type_.get_raw();
-            let cursor = if raw == CursorType::HAND.get_raw() {
-                "pointer"
-            } else if raw == CursorType::IBEAM.get_raw() {
-                "text"
-            } else if raw == CursorType::WAIT.get_raw() {
-                "wait"
-            } else if raw == CursorType::CROSS.get_raw() {
-                "crosshair"
-            } else if raw == CursorType::HELP.get_raw() {
-                "help"
-            } else {
-                "default"
-            };
+            let cursor = css_cursor(type_);
             say(&FromHelper::Cursor { page: self.shared.page, cursor: cursor.into() });
             1
         }

@@ -172,7 +172,11 @@ const installers = async (prepackaged: string, arch: string) => {
                 description: 'Althar is an environment for running software projects with AI coding agents.',
                 syncDesktopName: true,
               },
-              deb: { depends: DEB, recommends: ['libglib2.0-bin', 'mesa-vulkan-drivers', 'gnome-keyring | kwallet6 | kwallet'] },
+              deb: {
+                appArmorProfile: join(import.meta.dirname, 'apparmor-profile'),
+                depends: DEB,
+                recommends: ['libglib2.0-bin', 'mesa-vulkan-drivers', 'gnome-keyring | kwallet6 | kwallet'],
+              },
               rpm: { depends: RPM, fpm: ['--rpm-tag', 'Recommends: gnome-keyring', '--rpm-tag', 'Recommends: mesa-vulkan-drivers'] },
             }),
     },
