@@ -371,7 +371,7 @@ fn time_field(
     El::new()
         .style("display", "contents")
         .child(
-            el(&FIELD, "field default")
+            el(&FIELD, "field")
                 .class(&STYLES, "time")
                 .tag("input")
                 .style("display", "flex")
