@@ -145,6 +145,12 @@ impl Popover {
         self
     }
 
+    /// Its panel's accessible name, in place of the one it was made with.
+    pub fn label(mut self, label: impl Into<SharedString>) -> Popover {
+        self.props.label = label.into();
+        self
+    }
+
     pub fn props(mut self, props: PopoverProps) -> Popover {
         self.props = props;
         self
