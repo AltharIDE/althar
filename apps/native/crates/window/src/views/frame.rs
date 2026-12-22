@@ -80,6 +80,26 @@ impl Frame {
         true
     }
 
+    /// Puts `view` in the place of the window by `id`, shown where it was, as a page read again takes its own's.
+    #[cfg(feature = "test-hooks")]
+    pub fn replace(&mut self, id: &str, view: Entity<WindowView>, cx: &mut Context<Frame>) {
+        if let Some((_, held)) = self.windows.iter_mut().find(|(one, _)| one == id) {
+            *held = view;
+            cx.notify();
+        }
+    }
+
+    /// Draws a window it holds parked, for a spec to read what it would show, until it is given back the one it had: the
+    /// window stays parked, and so does what it does.
+    #[cfg(feature = "test-hooks")]
+    pub fn draw_instead(&mut self, id: &str, cx: &mut Context<Frame>) -> Option<String> {
+        let at = self.windows.iter().position(|(one, _)| one == id)?;
+        let before = self.shown_id().to_owned();
+        self.shown = at;
+        cx.notify();
+        Some(before)
+    }
+
     /// Shows `view` over the window shown, in place of what showed there; none takes it away.
     pub fn show_over(&mut self, view: Option<AnyView>, cx: &mut Context<Frame>) {
         self.over = view;

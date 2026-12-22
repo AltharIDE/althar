@@ -551,6 +551,7 @@ wrap_jsdialog_handler! {
             callback: Option<&mut JsdialogCallback>,
         ) -> ::std::os::raw::c_int {
             // A leave-page dialog never shows: the page is left, as Electron's pages left it.
+            say(&FromHelper::AskedToStay { page: self.shared.page });
             if let Some(callback) = callback {
                 callback.cont(1, None);
             }

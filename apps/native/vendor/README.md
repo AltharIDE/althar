@@ -280,6 +280,18 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
    `min-width: 0` at its word there, as Taffy already did a scroll container's zero, so a line cut short in nested
    grids holds none of them open.
 
+54. **What a box holds is cut to its round corners** (`gpui`, `gpui_renderer_wgpu`, `gpui_platform_apple`). A content
+    mask is a rectangle, so a picture, a header or a last row showed square past the corners of a card that hides its
+    overflow. `Window::with_rounded_mask` is `with_content_mask` with radii, and a `div` whose overflow is hidden both
+    ways uses it with its own corners, inside its border. The scene keeps the round clip and gives it (`Rounding`) to
+    each primitive that comes to one of its corners as it is inserted; the shaders cut that one, a pixel's edge part way
+    through. One that comes to none keeps no radii and is drawn as before, on its fast path. A box in another carries its
+    own corners, and the other's where they share one: where an inner box reaches a corner of the outer's that it doesn't
+    share, only the inner's are cut. What the scene moves (43, 44) goes with a clip painted in its loop, and one that
+    turns is left to the window. The pointer is tested against the rectangle, and a native view isn't cut. Windows draws
+    through `gpui_renderer_wgpu`, so it takes the same shader. Two tests of `gpui`'s own that didn't build, or didn't
+    round, since 47 and 48 are put right.
+
 ### What the patches don't do yet
 
 - **DirectWrite varies a font on `wght` alone**: patch 27 draws the weight asked for; a font's other axes (`opsz`,

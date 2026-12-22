@@ -5,13 +5,14 @@
 //! each with why and its own Remove, which takes the place of its words and size on the row the pointer is on and
 //! asks first, under the row, where something of the person's goes with it.
 //!
-//! What the native side does differently from the web: the row's one-off glow when the person is sent here (`lit`:
-//! a well behind the row that fades back within two seconds) is not drawn (`SettingRow` takes no class from a
-//! consumer's module, and the web's has faded before the story is read). The row brings itself into view on the
-//! settings page, since GPUI's focus scrolls nothing.
+//! Sent here (`lit`), the row has a well behind it that fades back after a moment, and while it does it is a list item
+//! named `lit`, which is how the tree says it (the web's is its `glow` class).
+//!
+//! What the native side does differently from the web: the row brings itself into view on the settings page, since
+//! GPUI's focus scrolls nothing.
 //! The shimmer on a pending total (`background-clip: text`) is the engine's to draw.
 
-use std::rc::Rc;
+use std::{rc::Rc, time::Duration};
 
 use althar_kit::{
     aria::AriaExt as _,
@@ -42,6 +43,9 @@ use serde::Deserialize;
 use crate::{SettingRow, setting_parts::page_scroll};
 
 static STYLES: Module = Module::new("setup/TaskFolders/TaskFolders.module.css");
+
+/// How long the row's well stands before it fades back, as the web's.
+const GLOW: Duration = Duration::from_millis(1100);
 
 /// When finished tasks' folders go: by how each task ended, or one wait for all, or only when the person cleans up.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
@@ -391,6 +395,30 @@ impl RenderOnce for TaskFolders {
         let none = !any && !p.measuring && p.freed.is_none();
         let cleanable = !p.goes.is_empty();
 
+        // Sent here: the well behind the row shows at once, and fades back after a moment.
+        let glow = window.use_keyed_state((id.clone(), "glow"), cx, |_, _| None::<bool>);
+        let glowing = match (p.lit, *glow.read(cx)) {
+            (true, None) => {
+                glow.update(cx, |glow, _| *glow = Some(true));
+                let glow = glow.downgrade();
+                window
+                    .spawn(cx, async move |cx| {
+                        cx.background_executor().timer(GLOW).await;
+                        let _ = glow.update(cx, |glow, cx| {
+                            *glow = Some(false);
+                            cx.notify();
+                        });
+                    })
+                    .detach();
+                true
+            }
+            (true, Some(glowing)) => glowing,
+            (false, _) => {
+                glow.update(cx, |glow, _| *glow = None);
+                false
+            }
+        };
+
         // Sent here: Clean up takes focus, else the list of folders, else the wait.
         if p.lit {
             let landed = window.use_keyed_state((id.clone(), "landed"), cx, |_, _| false);
@@ -594,6 +622,11 @@ impl RenderOnce for TaskFolders {
         .note(wait_words(wait, &t).1)
         .glyph(Icon::new(IconName::Folder).size(15.))
         .when_some(under, |row, under| row.under(under))
+        .when(p.lit, |row| {
+            row.class(&STYLES, "lit")
+                .listed(glowing.then(|| SharedString::from("lit")))
+        })
+        .when(glowing, |row| row.class(&STYLES, "glow"))
     }
 }
 
@@ -921,7 +954,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::harness::{app, named, open, painted};
+    use crate::harness::{after, app, named, open, painted};
     use crate::setting_parts::InSettingsPage;
 
     #[test]
@@ -982,5 +1015,28 @@ mod tests {
         });
         painted(cx);
         assert!(scroll.offset().y < px(0.), "{:?}", scroll.offset());
+    }
+
+    #[test]
+    fn is_lit_for_a_moment_when_the_person_is_sent_to_it() {
+        let mut app = app();
+        app.update(gpui_kit::base::init);
+        let props: TaskFoldersProps = serde_json::from_value(json!({
+            "wait": "smart",
+            "disk": null,
+            "lit": true,
+        }))
+        .expect("props");
+        let cx = open(&mut app, move |_, _| {
+            div()
+                .w(px(600.))
+                .child(TaskFolders::new("folders", props.clone()))
+                .into_any_element()
+        });
+        assert!(named(cx, Role::ListItem, "lit").is_some());
+        after(Duration::from_millis(1000), cx);
+        assert!(named(cx, Role::ListItem, "lit").is_some());
+        after(Duration::from_millis(200), cx);
+        assert!(named(cx, Role::ListItem, "lit").is_none());
     }
 }
