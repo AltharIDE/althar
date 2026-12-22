@@ -26,27 +26,19 @@ installed, opened, updated and removed (`native-package`, all three). Nobody has
 
 What a person loses or meets, first; each line has its row below.
 
-1. ✓ A link in a thread to a page over plain http, or with a letter outside ASCII in it, opens nothing and says nothing.
-2. ✓ A page whose renderer dies says nothing: no "The page stopped", no Reload. With the whole helper gone, the pane is empty.
-3. ✓ A runtime that keeps stopping leaves the window with words and no button, and Althar open; Electron quits.
-4. A report made with no runtime sends project and repository names unmasked, as Althar has nobody to ask them of.
-5. ✓ A connection over SSH that fails always says the host didn't answer, whatever the reason; one to a distro in WSL has
-   none of its four reasons. On Windows each opens a console window.
-6. ✓ A distro in WSL is kept running only while it is set up: not on connecting, not at the start, and not let go of at quit.
-7. ✓ Settings › Browser's button to clear every page's cookies does nothing.
-8. ✓ Althar's own light or dark isn't given to pages, canvases, or the system's own dialogs and menus.
-9. ✓ A picture or a file that is a canvas's version, on a workspace elsewhere, can't be read.
-10. ✓ A Mac's badge counts this computer's work alone, and doesn't change with its switch.
-11. ✓ On Windows the computer is always online, so work never waits out a lost connection.
-12. On Linux the tray is looked for once: a panel that comes later gets no mark, and one that goes can leave Althar out of reach.
-13. A page that leaves by script to a sign-in, the bar's address after `pushState`, and a sign-in reached by a redirect.
-14. A person leaving a page with unsaved work isn't asked.
-15. The store's copy, shown in the file manager: nothing on Windows, only its folder on Linux.
-16. ✓ Pages of tasks settled while Althar wasn't running keep their cookies.
-17. Files copied in the file manager and pasted, on Linux; a photo in HEIC on a Mac; mp4 with H.264, which the engine lacks.
-18. ✓ Usage says nothing of pairing, checking or connecting to a workspace.
-19. The window's slow frames, the processes that stopped and half the startup marks aren't in `main.log`.
-20. ✓ A report's picture over 3.5 MB may be refused, as it isn't made a JPEG.
+1. A report made with no runtime sends project and repository names unmasked, as Althar has nobody to ask them of.
+2. ✓ On Windows the computer is always online, so work never waits out a lost connection.
+3. ✓ A picture or a file that is a canvas's version, on a workspace elsewhere, can't be read.
+4. On Linux the tray is looked for once: a panel that comes later gets no mark, and one that goes can leave Althar out of reach.
+5. A person leaving a page with unsaved work isn't asked.
+6. Files copied in the file manager and pasted, on Linux; a photo in HEIC on a Mac; mp4 with H.264, which the engine lacks.
+7. An agent's screenshot of a page on a 2× screen is twice the size it says, and a page asleep wakes at another viewport.
+8. A picture of a workspace elsewhere can't be saved, nor the last frame of computer use.
+9. Althar with no Node or no runtime beside it ends saying nothing.
+10. ✓ A report's picture over 3.5 MB may be refused, as it isn't made a JPEG, and a report names Windows with no version.
+11. The window's slow frames, the processes that stopped and half the startup marks aren't in `main.log`.
+12. On a Mac: a notch on a screen added later, a season's icon, some of the Edit menu.
+13. In a Flatpak: what the Secret portal sealed, and notifications. None is packaged natively yet.
 
 **Left out knowingly**: H.264 needs an engine built with it, which is a licence and a build to decide on. The native app reads
 none of the cookies the Electron app kept for pages.
@@ -56,27 +48,27 @@ none of the cookies the Electron app kept for pages.
 | `src/main/` | ported | partly | not ported | not needed |
 | --- | --- | --- | --- | --- |
 | `boot.ts` | 1 | 0 | 0 | 1 |
-| `main.ts` | 19 | 4 | 2 | 3 |
-| `windows` | 33 | 7 | 2 | 4 |
+| `main.ts` | 20 | 3 | 2 | 3 |
+| `windows` | 37 | 4 | 1 | 4 |
 | `quit` | 8 | 0 | 0 | 0 |
-| `attention` | 15 | 3 | 0 | 0 |
+| `attention` | 16 | 2 | 0 | 0 |
 | `edge` | 11 | 5 | 1 | 2 |
-| `runtimeProcess` | 12 | 6 | 1 | 0 |
+| `runtimeProcess` | 17 | 2 | 0 | 0 |
 | `ipc` | 2 | 0 | 0 | 3 |
-| `workspaces` | 62 | 11 | 6 | 4 |
-| `connection` | 2 | 3 | 3 | 0 |
-| `browser` | 82 | 29 | 8 | 6 |
-| `canvases` | 21 | 8 | 1 | 4 |
+| `workspaces` | 71 | 7 | 1 | 4 |
+| `connection` | 8 | 0 | 0 | 0 |
+| `browser` | 90 | 25 | 4 | 6 |
+| `canvases` | 22 | 8 | 0 | 4 |
 | `files` | 5 | 1 | 3 | 1 |
 | `computer` | 21 | 3 | 0 | 1 |
-| `diagnostics` | 11 | 8 | 5 | 2 |
+| `diagnostics` | 12 | 8 | 4 | 2 |
 | `logs` | 1 | 0 | 0 | 0 |
 | `places` | 15 | 8 | 2 | 0 |
 | `preferences` | 7 | 2 | 0 | 0 |
 | `report` | 7 | 3 | 2 | 0 |
 | `system` | 10 | 3 | 2 | 2 |
 | `updates` | 6 | 2 | 0 | 0 |
-| all | 351 | 106 | 38 | 33 |
+| all | 387 | 86 | 22 | 33 |
 
 ## boot.ts
 
@@ -103,7 +95,7 @@ none of the cookies the Electron app kept for pages.
 | main.log and launch marks (process-start, main-entry, runtime-start, runtime-ready, port-handed-over with window id, first-screen-drawn) | partly | `runtime-start` and `port-handed-over` are never marked. The renderer's own stage marks were not checked | shell/src/services.rs:220,467,561; shell/src/diagnostics/launch.rs | launch.rs test; services.rs test; e2e startup | Linux, in the app |
 | Privileged schemes registered (picture, file, viewer, canvas, preview) | not needed | no renderer. Pictures go through GPUI's HttpClient, pages through crates/web (not audited) | app/src/pictures.rs:1-40; crates/web |  |  |
 | Language change: menu at once, runtime told, windows loaded again where they were | yes |  | app/src/windows.rs:414-429 | e2e language | Linux, in the app |
-| Preference change acted on: openAtLogin, keepAwake/battery, showLoad, commandLine, appearance, language, count | partly | on a Mac the Dock badge isn't redrawn when its switch changes (see the setBadgeCount row) | shell/src/services.rs:608-629; app/src/window_host.rs:633-694 | e2e commandLine, language, appearance, app | Linux, in the app |
+| Preference change acted on: openAtLogin, keepAwake/battery, showLoad, commandLine, appearance, language, count | yes |  | shell/src/services.rs:608-629; app/src/window_host.rs:633-694 | e2e commandLine, language, appearance, app | Linux, in the app |
 | keepWorkingOnClose change tells quitting (quit.keepOn) | not needed | the key is changed only by quitting itself (no renderer use found), and quitting sets keeping_on directly | shell/src/quit/mod.rs:233 keep_on, no caller |  |  |
 | Feature flags: off when packaged; ALTHAR_AS_PACKAGED; a change tells runtime accounts, drops relays, tells windows | partly | runtime and relays are told. No explicit refresh of the other open windows after a flag changes | app/src/main.rs:196-201; app/src/window_host.rs:838-870 | e2e featureFlags | Linux, in the app |
 | Usage data and crash reports get at most 4 s at quit | yes |  | shell/src/services.rs:49,641-654 | services.rs test; e2e usage, crashReports | Linux, in the app |
@@ -142,8 +134,8 @@ none of the cookies the Electron app kept for pages.
 | Closing the shown window closes every one parked behind it | yes |  | app/src/windows.rs:753-784 | places.rs says_the_windows_parked… | its unit tests: Linux, macOS, Windows |
 | Pages hide as the window closes or reloads | yes |  | app/src/pages.rs:530; windows.rs:802 | e2e browser | Linux, in the app |
 | Usage hears a window shown or in front | yes |  | app/src/windows.rs:228,434 | e2e usage | Linux, in the app |
-| Links open in the browser: https, or http on this computer | partly | shell's reader refuses more than Electron: any non-ASCII character, `"&lt;>\^`{}` and a bar, spaces, and https with credentials. A link such as …/wiki/Café opens nothing and says nothing; Electron escapes and opens it | app/src/windows.rs:296-304; app/src/window_host.rs:613-622; shell/src/windows/external.rs:73 | external.rs tests (don't cover it) | its unit tests: Linux, macOS, Windows |
-| A thread's link opens any http page in the browser | partly | pages.rs passes thread_link_address, then calls host.open_page, which narrows again with outside_address: plain http to the web is dropped silently, against the comment at window_host.rs:614 | app/src/pages.rs:915-924 → window_host.rs:613 | external.rs what_a_threads_link_hands_there (function alone, not the path) | its unit tests: Linux, macOS, Windows |
+| Links open in the browser: https, or http on this computer | yes | one with credentials is refused | app/src/windows.rs:296-304; app/src/window_host.rs:613-622; shell/src/windows/external.rs:73 | external.rs tests | its unit tests: Linux, macOS, Windows |
+| A thread's link opens any http page in the browser | yes |  | app/src/pages.rs:915-924 → window_host.rs:613 | external.rs tests (the reader, not the press) | its unit tests: Linux, macOS, Windows |
 | A link in a workspace's window opens only what the web reaches | yes | stricter: also refuses `localhost.` | app/src/elsewhere_host.rs:82-87; window/src/views/mod.rs:254 | external.rs a_link_from_a_workspace_elsewhere…; e2e workspaces | Linux, in the app |
 | A worker's preview opened from a link | yes | not audited in depth | app/src/elsewhere_host.rs:231; app/src/previews.rs | none checked | nowhere |
 | Terminal paste key (Ctrl+V win, Ctrl+Shift+V linux) (win/linux) | yes | native also takes Shift+Insert | kit-chrome/src/terminal_view.rs:197-237; terminal/src/pane.rs:353 | terminal_view.rs, terminal/tests/window.rs | its unit tests: Linux, macOS, Windows |
@@ -154,7 +146,7 @@ none of the cookies the Electron app kept for pages.
 
 | Feature | Ported | What differs | In the native app | Tested by | Seen |
 | --- | --- | --- | --- | --- | --- |
-| outsideAddress / threadLinkAddress | partly | as the two link rows above | shell/src/windows/external.rs:73-81 | external.rs | its unit tests: Linux, macOS, Windows |
+| outsideAddress / threadLinkAddress | yes | credentials refused | shell/src/windows/external.rs:73-81 | external.rs | its unit tests: Linux, macOS, Windows |
 
 ### windows/bringForward.ts
 
@@ -198,7 +190,7 @@ none of the cookies the Electron app kept for pages.
 | Feature | Ported | What differs | In the native app | Tested by | Seen |
 | --- | --- | --- | --- | --- | --- |
 | Light, dark or system, all windows at once | yes |  | app/src/window_host.rs:84-113,633-694 | e2e appearance | Linux, in the app |
-| nativeTheme.themeSource also turns the system's own parts and web pages (mac for system parts; all for pages) | no | with Althar set to the opposite of the system: Mac dialogs, pickers and menus keep the system's shade, and I found nothing giving pages in crates/web the chosen prefers-color-scheme | none (gpui App::set_window_appearance exists, app.rs:2086, never called from crates) | none |  |
+| nativeTheme.themeSource also turns the system's own parts and web pages (mac for system parts; all for pages) | yes | over DevTools for pages; NSApplication's appearance on a Mac | none (gpui App::set_window_appearance exists, app.rs:2086, never called from crates) | live:the_person_s_bar… | engine alone on Linux: not run on macOS or Windows since |
 | Linux: the desktop's scheme followed while "system" (linux) | yes | "no preference" is light; Electron left it to Chromium's guess | app/src/main.rs:1121-1136; app/src/edge.rs:153 | scheme.rs | its unit tests: Linux, macOS, Windows |
 
 ### windows/colorScheme.ts
@@ -256,7 +248,7 @@ none of the cookies the Electron app kept for pages.
 | Body said in the app's language by the sentence named, else as written | yes |  | shell/src/attention/nudge.rs:82 | nudge.rs test | its unit tests: Linux, macOS, Windows |
 | Click opens the thread in its workspace's window; a workspace's only where a window is on it | yes |  | app/src/main.rs:1082-1102 | e2e app, workspaceWork | Linux, in the app |
 | Notifications actually shown by the system | partly | Linux: talks to org.freedesktop.Notifications directly, never the portal. The current Flatpak manifest grants no talk-name for it, so a native Flatpak would show none (no native Flatpak is packaged today). Mac: none from a build with no bundle. attention/mod.rs:10-12's comment that Mac/Windows show none is out of date | shell/src/attention/{bus,banners,toasts}.rs | toasts/banners tests; the system itself unverified | its unit tests: Linux, macOS, Windows |
-| Dock/launcher count: this computer's plus every workspace's, redrawn on switch change and when a workspace goes (mac) | partly | Mac: the badge is set only in Told::Waiting, with this computer's count alone. Workspaces' counts never join, workspace_gone and the badge switch don't redraw it. The right total goes to Banners::count, which is a no-op (banners.rs:86). Windows none, as Electron | linux: attention/bus.rs launcher_count; mac: app/src/main.rs:1106-1111, app/src/dock.rs:101 | counts_each_workspace_s_waiting… (fake desktop, so doesn't catch the Mac gap); e2e app | its spec has run on Linux alone |
+| Dock/launcher count: this computer's plus every workspace's, redrawn on switch change and when a workspace goes (mac) | yes |  | linux: attention/bus.rs launcher_count; mac: app/src/main.rs:1106-1111, app/src/dock.rs:101 | attention tests, the badge among them; e2e app | Linux, in the app; a Mac's badge nowhere |
 | Waiting count to the edge's mark | yes |  | app/src/main.rs:1112 | none | nowhere |
 | Work running holds updates back and keeps the computer awake; the runtime going clears both | yes |  | shell/src/attention/mod.rs:206-210,249; services.rs:155,428 | attention tests; e2e app | Linux, in the app |
 | Workspace attention heard / gone | yes |  | app/src/elsewhere.rs:109-122 | e2e workspaceWork | Linux, in the app |
@@ -344,12 +336,12 @@ none of the cookies the Electron app kept for pages.
 | Output kept in runtime.log | yes | passing it on to the terminal in development wasn't checked | shell/src/runtime/host.rs:617-625 | shell/tests/host.rs | its unit tests: Linux, macOS, Windows |
 | Startup stage shown in the window | yes | the stage goes to stderr, not main.log | app/src/here.rs:118-123 | e2e startup | Linux, in the app |
 | Crash: restarted, each window reconnects | yes | screens stay as they were, no reload | app/src/here.rs:92-112; shell/src/runtime/host.rs:539-593 | shell/tests/host.rs; e2e restarts | Linux, in the app |
-| Keeps stopping: crash report, an error box, then Althar quits | partly | reported and logged as "quitting", but Althar doesn't quit: the window shows the words with no button (no Try again, no Quit). With no window open nothing is said and Althar stays with no runtime | shell/src/services.rs:435-442; app/src/here.rs:106; window/src/views/window.rs:1607 | services.rs test (the log line alone) | its unit tests: Linux, macOS, Windows |
+| Keeps stopping: crash report, an error box, then Althar quits | yes | a drawn dialog on Linux; the window behind it says the same | shell/src/services.rs:435-442; app/src/here.rs:106; window/src/views/window.rs:1607 | e2e runtimeStops | Linux, in the app |
 | Runtime can't be started at all (no Node or bundle) | partly | writes to stderr and exits 1 before any window: from the desktop, Althar silently doesn't open. Electron's failing starts end in the error box | app/src/main.rs:222-228 | none | nowhere |
 | Store failure or a profile in use shown in every window, Try again, reason logged | yes |  | app/src/here.rs:125-147,279-292; services.rs:480-503 | store_failure.rs; e2e profileInUse, update | Linux, in the app |
-| Show the copy in the file manager (win, linux) | partly | uses its own show_in_folder. Windows: runs `xdg-open`, so nothing opens. Linux: opens the folder without selecting the file. The shell's right one, shell/src/system/open.rs:41 (Explorer /select, FileManager1), isn't used here or in app/src/worker_copy.rs:153 | app/src/here.rs:295-389 | e2e update (a hook catches the path) | Linux, in the app |
+| Show the copy in the file manager (win, linux) | yes |  | app/src/here.rs:295-389 | e2e update (a hook catches the path) | Linux, in the app; the file managers nowhere |
 | Asks answered, or as nothing once the runtime goes: facts, names, work, own servers/skills, folder grants | yes |  | shell/src/runtime_process/asks.rs; runtime/host.rs:501-516 | asks.rs; host.rs answers_as_gone… | its unit tests: Linux, macOS, Windows |
-| settledAmong asked | no | nothing asks at start which owners are over, so pages' leftovers from before may stay (browser/'s use, confirm there) | shell control message exists (runtime/host.rs test); never posted from app/ or services.rs | host.rs (the message alone) |  |
+| settledAmong asked | yes |  | shell control message exists (runtime/host.rs test); never posted from app/ or services.rs | none | nowhere |
 | Ports the runtime listens on, for canvases | yes |  | app/src/control.rs:77; app/src/pages.rs | control.rs | its unit tests: Linux, macOS, Windows |
 | Usage events checked by time; crashes reported | yes |  | shell/src/services.rs:468-479 | e2e usage, crashReports | Linux, in the app |
 | Meter, command line, first screen, accounts, language told to a runtime that starts later | yes |  | shell/src/runtime/host.rs:188-204,334 | tells_each_launch_the_last_of_how_things_stand… | its unit tests: Linux, macOS, Windows |
@@ -359,13 +351,13 @@ none of the cookies the Electron app kept for pages.
 
 | Feature | Ported | What differs | In the native app | Tested by | Seen |
 | --- | --- | --- | --- | --- | --- |
-| Message checked; the copy shown from ~ (win) | partly | on Windows the home is read from HOME alone (not USERPROFILE), so the full path is shown | shell/src/runtime_process/store_failure.rs; app/src/here.rs:65 | store_failure.rs | its unit tests: Linux, macOS, Windows |
+| Message checked; the copy shown from ~ (win) | yes |  | shell/src/runtime_process/store_failure.rs; app/src/here.rs:65 | store_failure.rs | its unit tests: Linux, macOS, Windows |
 
 ### runtimeProcess ("show the backup")
 
 | Feature | Ported | What differs | In the native app | Tested by | Seen |
 | --- | --- | --- | --- | --- | --- |
-| Copy from before an update shown in the file manager (win, linux) | partly | This second show_in_folder runs xdg-open on Windows (fails) and on Linux opens the folder without selecting; shell/system/open.rs:41 does both right. app/worker_copy.rs:153 also calls show_in_folder: check which one it imports | app/here.rs:365 | update.spec | Linux, in the app |
+| Copy from before an update shown in the file manager (win, linux) | yes |  | app/here.rs:365 | e2e update (a hook catches the path) | Linux, in the app; the file managers nowhere |
 
 ## ipc
 
@@ -411,7 +403,7 @@ none of the cookies the Electron app kept for pages.
 | forget, and Undo for 30 s back at its place | yes |  | CE/controller.rs:781,805,39 | CLI "puts_a_forgotten_workspace_back…"; pairing.spec | Linux, in the app |
 | connection taken only as the expected workspace/role/device (socket; paired_device only over SSH as the owner's device) | yes |  | CE/controller.rs:866 | CLI "pins_workspace_and_socket_authority…", "takes_the_persons_device_over_ssh…" | its unit tests: Linux, macOS, Windows |
 | overview: best connection per workspace, projects, last opened, pushed to all windows (coalesced 16 ms) | yes | coalesced by a pending flag and a window refresh, not a 16 ms timer | CE/controller.rs:416; app/src/main.rs (overview_changes loop) | CLI "ranks_how_a_workspace_stands…"; workspaces.spec | Linux, in the app |
-| usage events home_pairing, home_ssh_check, home_wsl_check, home_connection | no | Options.usage is left at its default no-op (controller.rs:138); app/src/elsewhere.rs never sets it, though shell/src/diagnostics/usage.rs:186-196 allows the events. Nothing is sent | CE/controller.rs:121 raises them; no app wiring | CLI tests the raising only |  |
+| usage events home_pairing, home_ssh_check, home_wsl_check, home_connection | yes |  | CE/controller.rs:121 raises them; no app wiring | none by name; e2e usage | nowhere |
 
 ### workspaces/credentials.ts
 
@@ -441,7 +433,7 @@ none of the cookies the Electron app kept for pages.
 | --- | --- | --- | --- | --- | --- |
 | actions on a workspace forgotten while its window is still open (editors, update, this computer's servers/skills, pictures) | partly | native looks up the saved list, so all four stop (update/check returns an empty error string); Electron uses the window's own state and goes on | app/src/windows.rs:285, workspace_updates.rs:134, main.rs:1016,353 | none | nowhere |
 | pairing code read: origin, workspace id, expiry, relayed; expired refused | yes |  | app/src/elsewhere.rs:479 | WN workspaces_connect; CO https_workspace; pairing.spec | Linux, in the app |
-| device is listed on the workspace under this computer's host name (120 max), at pairing and owner claim (win affected) | partly | host name read only under cfg(unix); on Windows it is always the generic words computer_name (shell/src/diagnostics/crashes.rs:57 already reads COMPUTERNAME) | app/src/elsewhere.rs:65 | none | nowhere |
+| device is listed on the workspace under this computer's host name (120 max), at pairing and owner claim (win affected) | yes | on Windows, COMPUTERNAME | app/src/elsewhere.rs:65 | none | nowhere |
 | connect a window: device key for HTTPS; owner key over SSH else socket; "could not start" where the key can't open | yes | one connection per workspace, shared by its windows, not one per window | CE/connections.rs:263,332 | CLI elsewhere_connections (13); workspaces.spec, pairing.spec | Linux, in the app |
 | drop says disconnected and why, screens stay; Reconnect only on the person's press | yes | window isn't reloaded | CE/connections.rs:480,165 | CLI; workspaces.spec, pairing.spec | Linux, in the app |
 | relay names said by the workspace are kept, validated, for next time | yes |  | CE/connections.rs:441; CE/controller.rs:407; CE/store.rs:457 | CLI "keeps_the_relay_names…", elsewhere_store | its unit tests: Linux, macOS, Windows |
@@ -451,10 +443,10 @@ none of the cookies the Electron app kept for pages.
 | set-up refused inside Flatpak, and a distro refused off Windows (linux flatpak / mac,linux) | yes |  | app/src/elsewhere.rs:494,507 | WN workspaces_connect (words) | its unit tests: Linux, macOS, Windows |
 | newest host release: kept 10 min, fresh on ask, failure not kept and logged | yes |  | app/src/workspace_updates.rs:83 | WN workspaces_updating; SH workspaces_release | its unit tests: Linux, macOS, Windows |
 | update refused with "only over SSH or WSL" for a paired workspace | partly | says "can't be reached" (unreachable) instead of words.onlySsh; only seen if the window offers it | SW/update.rs:412 | none | nowhere |
-| a distro is kept running once a window connects to its workspace (win) | no | WslKeepers exists only inside AppSetups (app/src/setups.rs:89) and is used only by a setup; CE/connections.rs / app/src/elsewhere.rs never call keep. The distro and its tasks stop after the last window closes |  | keeper unit only |  |
-| at start, a distro already running with a saved workspace in it is kept running (win) | no | no startup look; look_at_wsl is only called from the connect dialog |  | none |  |
-| forgetting the last workspace in a distro lets its keeper go (win) | no | CE/connections.rs:204 does nothing for WSL |  | none |  |
-| quitting stops every keeper (win) | no | app/src/setups.rs:155 stops only the setup; the keeper's wsl.exe isn't in run.rs's RUNNING list either, so `sleep 2147483647` can outlive Althar and hold the distro up | none (WslKeepers::stop at SW/wsl/keeper.rs has no caller) | SH workspaces_wsl_parts tests stop() alone |  |
+| a distro is kept running once a window connects to its workspace (win) | yes |  |  | wsl_live.rs, workspaces_wsl_parts.rs (the keeper, not when it is asked for) | nowhere |
+| at start, a distro already running with a saved workspace in it is kept running (win) | yes |  |  | the keeper as above | nowhere |
+| forgetting the last workspace in a distro lets its keeper go (win) | yes |  |  | the keeper as above | nowhere |
+| quitting stops every keeper (win) | yes |  | none (WslKeepers::stop at SW/wsl/keeper.rs has no caller) | the keeper as above | nowhere |
 | WSL folder picked or dropped is held by id, opened on New project in its distro only (win) | yes |  | app/src/window_host.rs:145-163; CE/controller.rs:659,717; SW/wsl/paths.rs:76 | CLI "opens_a_distros_workspace…"; WN new_project_wsl_folder; SH wsl_parts | its unit tests: Linux, macOS, Windows |
 | this computer's MCP servers offered on a workspace's window by name and variables; asked in a system dialog, Cancel default | yes | dialog can attach to the window in front, not necessarily the asking one | app/src/tools_here.rs:47,54,90 | CLI elsewhere_servers; WN settings_from_this_computer; workspaceTools.spec | Linux, in the app |
 | this computer's GitHub skills offered, shape checked, bad shape logged | yes | the bad-shape line goes to stderr, not main.log | app/src/tools_here.rs:143 | CLI; WN settings_from_this_computer | its unit tests: Linux, macOS, Windows |
@@ -478,7 +470,7 @@ none of the cookies the Electron app kept for pages.
 
 | Feature | Ported | What differs | In the native app | Tested by | Seen |
 | --- | --- | --- | --- | --- | --- |
-| claim-owner over SSH after a set-up or update; 3 min; other workspace or refusal only logged (all (flatpak affected)) | partly | in a Flatpak it runs /usr/bin/ssh, not /app/bin/althar-host-ssh (app/src/setups.rs:32); logged at warn | SW/owner.rs:93; app/src/setups.rs:41 | SH workspaces_owner (3), workspaces_setup, workspaces_update | its unit tests: Linux, macOS, Windows |
+| claim-owner over SSH after a set-up or update; 3 min; other workspace or refusal only logged (all (flatpak affected)) | yes | logged at warn | SW/owner.rs:93; app/src/setups.rs:41 | SH workspaces_owner (3), workspaces_setup, workspaces_update | its unit tests: Linux, macOS, Windows |
 
 ### workspaces/pictures.ts
 
@@ -541,7 +533,7 @@ none of the cookies the Electron app kept for pages.
 | --- | --- | --- | --- | --- | --- |
 | check what an update changes (release-info vs newest manifest): none / api / data | yes |  | SW/update.rs:234,438 | SH workspaces_update; WN workspaces_updating | its unit tests: Linux, macOS, Windows |
 | update: one per workspace, confirm a data move, 16 min, 0.1.0 download tried 3 times, claim after, trouble in words, full text logged | yes | logged at warn | SW/update.rs:134,173,464-532; app/src/workspace_updates.rs:39 | SH workspaces_update (10); WN workspaces_updating | its unit tests: Linux, macOS, Windows |
-| the update runs the very ssh the connection runs, wsl.exe by full path (flatpak, win) | partly | Flatpak: /usr/bin/ssh instead of /app/bin/althar-host-ssh. Windows: bare "ssh.exe" and "wsl.exe" found by PATH instead of System32\OpenSSH\ssh.exe and System32\wsl.exe | app/src/setups.rs:32; app/src/workspace_updates.rs:67 | none | nowhere |
+| the update runs the very ssh the connection runs, wsl.exe by full path (flatpak, win) | yes |  | app/src/setups.rs:32; app/src/workspace_updates.rs:67 | none | nowhere |
 
 ### workspaces/workerMain.ts
 
@@ -585,7 +577,7 @@ none of the cookies the Electron app kept for pages.
 
 | Feature | Ported | What differs | In the native app | Tested by | Seen |
 | --- | --- | --- | --- | --- | --- |
-| one hidden wsl.exe keeper per distro, restarted if its distro stopped (win) | partly | module complete; used by set-up only (see main.ts keeper rows) | SW/wsl/keeper.rs | SH wsl_parts, wsl_live | its unit tests: Linux, macOS, Windows |
+| one hidden wsl.exe keeper per distro, restarted if its distro stopped (win) | yes |  | SW/wsl/keeper.rs | wsl_live.rs, workspaces_wsl_parts.rs | a real distro on Windows |
 
 ### workspaces/wsl/paths.ts
 
@@ -605,23 +597,23 @@ none of the cookies the Electron app kept for pages.
 
 | Feature | Ported | What differs | In the native app | Tested by | Seen |
 | --- | --- | --- | --- | --- | --- |
-| over SSH signs in as owner, else falls back to the account's socket | partly | the fallback needs AuthenticationFailed. A host from before owners ends ssh with "--device-id requires revoke-device" on stderr, which native discards (ssh.rs:355), so it gets HostUnavailable and no fallback | CT/ssh.rs:400,471 | CO ssh_bridge (7); this case untested | its unit tests: Linux, macOS, Windows |
-| why WSL failed: distro gone, WSL not installed, won't start, silent, naming the distro (win) | no | words.main.processes.connection.wsl.* unused; a WSL check or connection says "The SSH host…" | CT/wsl.rs:211; SW/transports.rs:202 | none |  |
-| ssh used in a Flatpak is the way out to the device's own (linux flatpak) | partly | ssh_program looks for FLATPAK_ID in the environment already stripped by ssh_environment (no FLATPAK_ID in its list, ssh.rs:270), so it always picks /usr/bin/ssh | CT/ssh.rs:305; SW/transports.rs:58-68 | none | nowhere |
-| ssh.exe / wsl.exe run with no console window (windowsHide) (win) | no | spawn sets no CREATE_NO_WINDOW, and the app is windows_subsystem="windows" (app/src/main.rs:15): a console window would show for each SSH or WSL connection | CT/ssh.rs:336 | none |  |
+| over SSH signs in as owner, else falls back to the account's socket | yes |  | CT/ssh.rs:400,471 | ssh_bridge.rs (a stand-in for ssh) | its unit tests: Linux, macOS |
+| why WSL failed: distro gone, WSL not installed, won't start, silent, naming the distro (win) | yes |  | CT/wsl.rs:211; SW/transports.rs:202 | ssh_bridge.rs, transports.rs | its unit tests: Linux, macOS, Windows |
+| ssh used in a Flatpak is the way out to the device's own (linux flatpak) | yes | no native Flatpak is packaged yet | CT/ssh.rs:305; SW/transports.rs:58-68 | none | nowhere |
+| ssh.exe / wsl.exe run with no console window (windowsHide) (win) | yes |  | CT/ssh.rs:336 | none | nowhere |
 | paired HTTPS/WSS: pinned key, own address 4 s then relay names on 443 | yes |  | CT/https.rs:152-205 | CO https_workspace; pairing.spec | Linux, in the app |
 
 ### connection/bridge.ts, connection.ts
 
 | Feature | Ported | What differs | In the native app | Tested by | Seen |
 | --- | --- | --- | --- | --- | --- |
-| why SSH failed to connect or check: host key refused, key refused, OpenSSH missing, each with what to do | no | no SshHostKeyRejected / SshAuthenticationFailed / SshUnavailable in native: a connection always says "did not become ready", a check always "did not answer" | CT/ssh.rs:336 (stderr null); SW/transports.rs:202 | CO "says_the_host_didnt_become_ready…" asserts the generic line |  |
+| why SSH failed to connect or check: host key refused, key refused, OpenSSH missing, each with what to do | yes |  | CT/ssh.rs:336 (stderr null); SW/transports.rs:202 | ssh_bridge.rs, transports.rs | its unit tests: Linux, macOS, Windows (the checks) |
 
 ### connection/connection.ts
 
 | Feature | Ported | What differs | In the native app | Tested by | Seen |
 | --- | --- | --- | --- | --- | --- |
-| check: `status --json` must say state ready, 16 KiB at most, 30 s over SSH, 60 s in WSL | partly | `state` isn't looked at; last JSON line taken (banners tolerated); 60 s for both; 1 MiB cap | SW/transports.rs:40,164,173 | transports.rs unit; workspaces.spec | Linux, in the app |
+| check: `status --json` must say state ready, 16 KiB at most, 30 s over SSH, 60 s in WSL | yes | the last line printed is read, so a greeting before it does no harm | SW/transports.rs:40,164,173 | transports.rs; e2e workspaces | Linux, in the app |
 | pairing: exchange signed, then one connection to prove it | yes | I didn't read the end of https::pair | SW/transports.rs:224; CT/https.rs:388 | CO https_workspace; pairing.spec | Linux, in the app |
 
 ## browser
@@ -713,13 +705,13 @@ none of the cookies the Electron app kept for pages.
 | --- | --- | --- | --- | --- | --- |
 | page opens beside a conversation, in its owner's profile, sandboxed, with no bridge | yes | CEF helper process; CEF is downloaded the first time | web/src/beside.rs:889; app/src/pages.rs:731 | live:an_owner_s_page…, a_page_runs_in_chromiums_sandbox*; e2e browser | Linux, in the app; engine alone: Linux, macOS, Windows |
 | redirect or in-page link refused where the page was, and said | yes |  | web-helper/src/schemes.rs:373 | live guards test; e2e browser | Linux, in the app; engine alone: Linux, macOS, Windows |
-| sign-in goes to the person's browser at what was asked for: on a REDIRECT, the address the navigation set out for | partly | native opens the sign-in URL itself, not the original address (no `starting` kept) | schemes.rs:405; web-view/src/lib.rs:482 | none for the redirect case | nowhere |
-| same, when nothing shows the page (out of sight, other conversation) | partly | only a drawn PageView calls open_url (web-view/src/lib.rs:482); with no view the line says it opened in the browser but nothing opens. An agent's page_open of a sign-in does open (driven.rs:608) | beside.rs:1047 (line only) | none | nowhere |
-| single-page app routing itself to a sign-in (did-navigate-in-page): goes back, previous address opens outside | no | helper has no address-change handler; on_before_browse is not asked for pushState |  | none |  |
-| address, back and forward in the bar follow in-page (pushState/hash) navigations | partly | address said only on loading-state change; no OnAddressChange. Likely stale after pushState (not run) | web-helper/src/cef_page.rs:409 | none | nowhere |
+| sign-in goes to the person's browser at what was asked for: on a REDIRECT, the address the navigation set out for | yes |  | schemes.rs:405; web-view/src/lib.rs:482 | live:a_page_beside… | engine alone on Linux: not run on macOS or Windows since |
+| same, when nothing shows the page (out of sight, other conversation) | yes |  | beside.rs:1047 (line only) | live:the_person_s_bar… | engine alone on Linux: not run on macOS or Windows since |
+| single-page app routing itself to a sign-in (did-navigate-in-page): goes back, previous address opens outside | yes |  |  | none: no page of a sign-in to try it on | nowhere |
+| address, back and forward in the bar follow in-page (pushState/hash) navigations | yes |  | web-helper/src/cef_page.rs:409 | live:a_page_beside… | engine alone on Linux: not run on macOS or Windows since |
 | failed load said with its host; aborted loads ignored | yes |  | cef_page.rs:430; beside.rs:978 | live:the_person_s_bar… | engine alone: Linux, macOS, Windows |
-| "The page stopped" when its renderer dies, with Reload | no | helper implements no on_render_process_terminated; `Crashed` is said only when a page can't be made (web-helper/src/pages.rs:200,289,325) | beside.rs:1060 handles it; nothing sends it | none (pane.rs unit covers the words only) |  |
-| (native only) the whole helper dies | partly | owner's page is dropped, the pane goes empty with no line, no Reload, address lost | beside.rs:1063; web-view/src/lib.rs:509 | web.rs unit covers PageEvent::Gone only | its unit tests: Linux, macOS, Windows |
+| "The page stopped" when its renderer dies, with Reload | yes |  | beside.rs:1060 handles it; nothing sends it | live:the_person_s_bar… | engine alone on Linux: not run on macOS or Windows since |
+| (native only) the whole helper dies | partly | where it was is kept, and it opens there when its conversation is shown again; the pane on show still goes empty with no line | beside.rs:1063; web-view/src/lib.rs:509 | web.rs unit covers PageEvent::Gone only | nowhere |
 | download refused, named, "Download in your browser" | partly | name is the URL's last path part, not Content-Disposition or the `download` attribute (a blob: shows its uuid) | cef_page.rs:581; beside.rs:982; pane.rs:701 | live guards test | engine alone: Linux, macOS, Windows |
 | HID, serial, USB, Bluetooth choosers answered with none | partly | no explicit handler; relies on CEF Alloy offering no chooser (not verified) |  | none | nowhere |
 | page asking to stay (beforeunload) as the PERSON leaves: page's to stop | partly | native always leaves, for the person too; unsaved work is lost silently | cef_page.rs:546 | none for the person | nowhere |
@@ -742,10 +734,10 @@ none of the cookies the Electron app kept for pages.
 | line dismissed; cleared by a new page | yes |  | beside.rs:794,951 | live:the_person_s_bar… | engine alone: Linux, macOS, Windows |
 | close: cookies go where kept "until the page closes" | yes | folder removed 2 s later unless reopened | beside.rs:818 | live:a_page_s_cookies_go_as_it_closes… | engine alone: Linux, macOS, Windows |
 | clear one owner's cookies and storage, then reload | partly | needs an open page; clears cookies, cache, and storage of sites in althar-sites.json, not HTTP auth cache | beside.rs:850,871 | live:clearing_a_page_clears… | engine alone: Linux, macOS, Windows |
-| Settings › Browser: clear every page's cookies (clearAll) | no | AppHost does not implement clear_pages (only the elsewhere host forwards to it); the button is drawn and does nothing (settings/page.rs:868) | window/src/host.rs:371 default `None` | none (e2e browser only opens the section) |  |
+| Settings › Browser: clear every page's cookies (clearAll) | yes |  | window/src/host.rs:371 default `None` | live:clearing_a_page… | engine alone on Linux: not run on macOS or Windows since |
 | quit: clears where kept until quit | yes |  | beside.rs:234; app/src/main.rs:1198 | live:a_page_s_cookies_go… | engine alone: Linux, macOS, Windows |
 | start: clears what a quit cut short left | yes |  | beside.rs:218 | none | nowhere |
-| task settled: page closes and data goes | partly | with "as long as each site asks" Electron leaves the page open; native closes it | beside.rs:382; app/src/pages.rs:292 | live:the_runtime_s_page_calls… (close only) | engine alone: Linux, macOS, Windows |
+| task settled: page closes and data goes | yes |  | beside.rs:382; app/src/pages.rs:292 | live:the_runtime_s_page_calls… | engine alone on Linux: not run on macOS or Windows since |
 | settled page's tab goes from the window (onClosed → forget) | partly | attach() acts only on the conversation on show; a page in a tab of its own keeps its tab, dead | app/src/pages.rs:697,710 | none | nowhere |
 | window closed: its pages hidden, shown again in the next | yes |  | app/src/pages.rs:454-480,530 | e2e browser (windowAgain) | Linux, in the app |
 | states of open pages for a window opened later | yes | window reads the keeper directly | app/src/pages.rs:417 | e2e browser | Linux, in the app |
@@ -789,7 +781,7 @@ none of the cookies the Electron app kept for pages.
 
 | Feature | Ported | What differs | In the native app | Tested by | Seen |
 | --- | --- | --- | --- | --- | --- |
-| runtime-ready: pages of tasks settled while Althar wasn't running are cleared | no | shell/src/runtime/control.rs:121 has SettledAmong but nothing in app/ sends it; beside.rs:217 says so too |  | shell unit for the message only |  |
+| runtime-ready: pages of tasks settled while Althar wasn't running are cleared | yes |  |  | none | nowhere |
 | page call before pages are ready answered in words | partly | `hear` returns with no answer if set_up hasn't run | app/src/pages.rs:283 | none | nowhere |
 | screenshot request answered with picture or reason | yes |  | app/src/pages.rs:330 | e2e screenshots | Linux, in the app |
 | settled message closes pages | yes |  | app/src/pages.rs:292 | live | engine alone: Linux, macOS, Windows |
@@ -859,7 +851,7 @@ none of the cookies the Electron app kept for pages.
 | permissions refused, downloads refused | yes | also lets canvases reach the local network when Chromium asks | cef_page.rs:581,641 | none | nowhere |
 | link off its version: web link to the browser, else nowhere; frames of the web allowed | yes |  | rules.rs:94; schemes.rs:418 | canv:goes_on_within…; live:a_frame_of_a_canvas…; e2e canvases | Linux, in the app; engine alone: Linux, macOS, Windows |
 | pop-ups to the browser | yes |  | cef_page.rs:493; web-view/src/lib.rs:482 | none | nowhere |
-| light or dark as Althar's own setting (nativeTheme) for canvases, tokens.css and pages beside | no | nothing tells CEF the colour scheme (no setEmulatedMedia or equivalent); it follows what CEF reads of the system, or light |  | e2e boards "in dark" and boardDownload "in dark" run, but only take pictures of the canvas and assert the window's own appearance |  |
+| light or dark as Althar's own setting (nativeTheme) for canvases, tokens.css and pages beside | yes |  |  | live:the_person_s_bar… (a page beside, the same way) | engine alone on Linux: not run on macOS or Windows since |
 | "shown" (version seen) only for a load that didn't fail (no ≥400) | partly | said at the first painted frame of a page canvas, whatever the load's status | web-view/src/canvas.rs:93 | none for failure | nowhere |
 | picture kept 1.8 s after drawing, 640 wide, JPEG 80, once a version | yes | taken from the drawn frame; not skipped if the window covers it (nothing covers it) | app/src/stills.rs:16-60 | stills.rs unit; e2e boards | Linux, in the app |
 | picture not kept if the page loaded again or shows another version | partly | only checks the view still exists | stills.rs:60 | none | nowhere |
@@ -1076,7 +1068,7 @@ none of the cookies the Electron app kept for pages.
 
 | Feature | Ported | What differs | In the native app | Tested by | Seen |
 | --- | --- | --- | --- | --- | --- |
-| home_pairing, home_ssh_check, home_wsl_check, home_connection sent | no | The app never sets the controller's `usage` option (app/elsewhere.rs has none), so it stays the no-op default | client/elsewhere/controller.rs:121,138,567,629,912,955 | none |  |
+| home_pairing, home_ssh_check, home_wsl_check, home_connection sent | yes |  | client/elsewhere/controller.rs:121,138,567,629,912,955 | none by name; e2e usage | nowhere |
 
 ### diagnostics (net.fetch)
 

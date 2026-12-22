@@ -79,7 +79,9 @@ use althar_shell::preferences::language::{put_language_in_use, saved_language, s
 use althar_shell::preferences::read_app_preferences;
 use althar_shell::preferences::{AccentSource, Appearance};
 use althar_shell::quit::{QuitAnswer, QuitTesting, Quitting};
-use althar_shell::runtime::{Runtime, RuntimeOptions, ToRuntime};
+use althar_shell::runtime::{
+    AfterExit, FromRuntime, Runtime, RuntimeEvent, RuntimeOptions, ToRuntime,
+};
 use althar_shell::services::{Services, ServicesOptions, packaged};
 use althar_shell::windows::scheme::{Scheme, kept_scheme_in};
 use althar_window::features::report::words::About;
@@ -96,7 +98,7 @@ use althar_window::state::{self, Saved};
 use althar_window::views::{Ask, WindowView};
 use althar_words::{dates, words};
 use futures_lite::future::{BoxedLocal, FutureExt as _};
-use gpui_kit::{AnyWindowHandle, App, AppContext, AsyncApp, Entity};
+use gpui_kit::{AnyWindowHandle, App, AppContext, AsyncApp, Entity, PromptButton, PromptLevel};
 
 use edge::{Edge, EdgeDoes};
 use elsewhere::Elsewhere;
@@ -501,7 +503,7 @@ fn main() {
             let shell = shell.clone();
             cx.spawn(async move |cx: &mut AsyncApp| {
                 while let Ok(event) = heard.recv().await {
-                    cx.update(|cx| shell.here.hear(event, cx));
+                    cx.update(|cx| shell.runtime_said(event, cx));
                 }
             })
             .detach();
@@ -1101,12 +1103,9 @@ impl Shell {
             Told::Forward => self.forward(cx),
             // Settings reads both as it draws.
             Told::SystemSaid => cx.refresh_windows(),
+            // The Dock's badge, a Mac's; Linux's launcher count is attention's own.
+            Told::Badge(count) => dock::badge(count),
             Told::Waiting(count) => {
-                // The Dock's badge, while the count is on (a Mac's; Linux's launcher count is attention's own).
-                dock::badge(althar_shell::attention::notify::dock_count(
-                    count,
-                    &self.services.preferences().now(),
-                ));
                 if let Some(edge) = self.edge.borrow().clone() {
                     edge.waiting(count, cx);
                 }
@@ -1164,6 +1163,59 @@ impl Shell {
                     log.info("Computer use stopped with Cmd/Ctrl+Shift+Esc", &[]);
                 }
             }
+        })
+        .detach();
+    }
+
+    /// What the runtime's host says: this computer's workspace hears it, and what the app does of it besides.
+    fn runtime_said(self: &Rc<Shell>, event: RuntimeEvent, cx: &mut App) {
+        let gave_up = match &event {
+            RuntimeEvent::Exited {
+                next: AfterExit::GiveUp,
+                code,
+                ..
+            } => Some(*code),
+            _ => None,
+        };
+        if matches!(event, RuntimeEvent::Said(FromRuntime::RuntimeReady)) {
+            pages::look_for_settled(self.services.clone());
+        }
+        self.here.hear(event, cx);
+        if let Some(code) = gave_up {
+            self.stopped_for_good(code, cx);
+        }
+    }
+
+    /// The runtime kept stopping: Althar says so, in the window in front, or one opened to say it in, and quits
+    /// (Electron's error box, then `app.quit`).
+    fn stopped_for_good(self: &Rc<Shell>, code: Option<i32>, cx: &mut App) {
+        if self.quitting.get() {
+            return;
+        }
+        if self.front(cx).is_none() {
+            self.forward(cx);
+        }
+        let said = words().main.app.runtime;
+        let ok = [PromptButton::ok(words().main.app.updates.ok)];
+        let prompt = self.front(cx).and_then(|window| {
+            let asked = window.handle.update(cx, |_, window, cx| {
+                let detail = said.stopped(f64::from(code.unwrap_or(-1)));
+                window.prompt(
+                    PromptLevel::Critical,
+                    said.stopped_title,
+                    Some(&detail),
+                    &ok,
+                    cx,
+                )
+            });
+            asked.ok()
+        });
+        let shell = self.clone();
+        cx.spawn(async move |cx: &mut AsyncApp| {
+            if let Some(prompt) = prompt {
+                let _ = prompt.await;
+            }
+            cx.update(|cx| shell.quit(cx));
         })
         .detach();
     }

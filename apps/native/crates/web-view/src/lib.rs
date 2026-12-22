@@ -479,7 +479,11 @@ impl PageView {
                         };
                     }
                     // A sign-in, or a canvas's link to the web: the person's own browser opens it.
-                    FromHelper::Outside { url, .. } | FromHelper::Popup { url, .. }
+                    FromHelper::Outside {
+                        from: Some(url), ..
+                    }
+                    | FromHelper::Outside { url, .. }
+                    | FromHelper::Popup { url, .. }
                         if url.starts_with("https://") || url.starts_with("http://") =>
                     {
                         cx.open_url(&url);

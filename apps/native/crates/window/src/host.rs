@@ -356,6 +356,12 @@ pub trait Host {
     /// Opens a page in the person's browser (`window.open(url, '_blank')`).
     fn open_page(&self, _url: &str) {}
 
+    /// Opens a page a thread's own link names there: any http or https page, where [`Host::open_page`] takes plain http
+    /// on this computer alone (`threadLinkAddress`). A window on a workspace elsewhere opens no more than it does.
+    fn open_thread_link(&self, url: &str) {
+        self.open_page(url);
+    }
+
     /// The clipboard's words, where they are one token's (`host.clipboardToken`): one word, and no longer than a token is.
     /// Read only as the window comes back while a step waits for one.
     fn clipboard_token(&self) -> Option<String> {

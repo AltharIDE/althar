@@ -80,6 +80,9 @@ pub trait AttentionHooks: Send + Sync {
     fn working(&self, now: bool);
     /// How many things wait, for the edge's mark.
     fn waiting(&self, count: u64);
+    /// The count as the person has it, every workspace's in it and none while it is off: for the Dock's badge, which only
+    /// the main thread draws.
+    fn badge(&self, count: u64);
     /// Whether the system shows Althar's notifications changed: Althar's windows are told, for Settings.
     fn notifications(&self, state: &NotificationsState);
     /// Whether the system refused to keep this computer awake changed: Althar's windows are told.
@@ -267,7 +270,9 @@ impl Attention {
 
     /// The count, as the person has it.
     pub fn recount(&self, now: &AppPreferences) {
-        self.shared.desktop.count(dock_count(self.waiting(), now));
+        let count = dock_count(self.waiting(), now);
+        self.shared.desktop.count(count);
+        self.shared.hooks.badge(count);
     }
 
     /// The power source changed, or the minute's look at it came round.
@@ -576,6 +581,7 @@ mod tests {
         working: Mutex<Vec<bool>>,
         told: Mutex<Vec<NotificationsState>>,
         refused: Mutex<Vec<bool>>,
+        badges: Mutex<Vec<u64>>,
     }
 
     impl AttentionHooks for Hooks {
@@ -598,6 +604,9 @@ mod tests {
             self.working.lock().unwrap().push(now);
         }
         fn waiting(&self, _count: u64) {}
+        fn badge(&self, count: u64) {
+            self.badges.lock().unwrap().push(count);
+        }
         fn notifications(&self, state: &NotificationsState) {
             self.told.lock().unwrap().push(state.clone());
         }
@@ -752,7 +761,7 @@ mod tests {
 
     #[test]
     fn counts_each_workspace_s_waiting_with_this_computer_s_until_the_workspace_isn_t_heard() {
-        let (attention, desktop, _, _profile) = attention(AppPreferences::default());
+        let (attention, desktop, hooks, _profile) = attention(AppPreferences::default());
         let waiting = |count| {
             HeardAttention::Waiting(HeardAttentionWaiting {
                 count,
@@ -764,6 +773,12 @@ mod tests {
         assert_eq!(attention.waiting(), 5);
         attention.workspace_gone("home_1");
         assert_eq!(desktop.counts.lock().unwrap().last(), Some(&2));
+        // The Dock's badge is the same count, and goes as it is turned off.
+        attention.recount(&AppPreferences {
+            badge: false,
+            ..AppPreferences::default()
+        });
+        assert_eq!(*hooks.badges.lock().unwrap(), [2, 5, 2, 0]);
     }
 
     #[test]
