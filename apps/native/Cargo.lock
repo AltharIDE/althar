@@ -414,6 +414,7 @@ dependencies = [
  "althar-tokens",
  "althar-words",
  "gpui-kit",
+ "jiff 1.1.1",
  "serde",
 ]
 
@@ -549,6 +550,7 @@ dependencies = [
  "althar-web-view",
  "althar-window",
  "althar-words",
+ "anyhow",
  "async-channel",
  "async-io",
  "base64 0.22.1",
