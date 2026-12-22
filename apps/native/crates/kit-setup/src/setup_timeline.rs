@@ -372,6 +372,18 @@ impl RenderOnce for Line {
         }
         .build(window, cx);
         let (on_remove, value) = (self.on_remove, self.value.clone());
+        // The web's `<code>`, which the tree has as code.
+        let code = sub(&id, "code");
+        let code = El::new()
+            .tag("code")
+            // A box of its own, so that its words are painted in it: among its button's, it has none in the tree.
+            .style("display", "block")
+            .style("overflow", "hidden")
+            .style("text-overflow", "ellipsis")
+            .id(code.clone())
+            .on(div().id(code).role(Role::Code))
+            .observed()
+            .text(value.clone());
         el(&STYLES, "line")
             .id(id.clone())
             .child(mark)
@@ -383,7 +395,7 @@ impl RenderOnce for Line {
                     .pointer(pointer)
                     .on(root)
                     .observed()
-                    .child(El::new().tag("code").text(value.clone())),
+                    .child(code),
             )
             .child(
                 el(&STYLES, "actions")
@@ -869,6 +881,29 @@ mod tests {
         frame(cx);
         assert!(changes.borrow().is_empty());
         assert!(button(cx, Some(FILES), ".env").is_some());
+    }
+
+    #[test]
+    fn says_each_line_as_code() {
+        let changes = Changes::default();
+        let mut app = app();
+        let cx = show(&mut app, Some(setup()), None, &changes, &Default::default());
+        // Where its words are painted is kept only when asked.
+        cx.update(|window, _| window.keep_painted_text(true));
+        frame(cx);
+        for (name, lines) in [(COMMANDS, 2), (FILES, 1)] {
+            let within = step(cx, name).bounds;
+            let code = nodes(cx)
+                .into_iter()
+                .filter(|node| {
+                    node.node.role() == Role::Code
+                        && within.contains(&node.bounds.center())
+                        // Its words are painted in it.
+                        && !node.lines.is_empty()
+                })
+                .count();
+            assert_eq!(code, lines, "{name}");
+        }
     }
 
     #[test]
