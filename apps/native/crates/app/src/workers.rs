@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use althar_client::elsewhere::model::{
-    CheckedAgent, WorkerReachFound, WorkerReleaseState, WorkerSandbox, WorkerSetup,
+    CheckedAgent, SetupWorkspace, WorkerReachFound, WorkerReleaseState, WorkerSandbox, WorkerSetup,
     WorkerSetupAction, WorkerSignInEvent,
 };
 use althar_contract::transport::ssh::SshTarget;
@@ -265,13 +265,18 @@ impl WorkersHost for AppWorkers {
         self.setup_heard.borrow_mut().push(told);
     }
 
-    fn set_up(&self, target: SshTarget, here: bool) -> BoxedLocal<Result<(), String>> {
+    fn set_up(
+        &self,
+        target: SshTarget,
+        here: bool,
+        workspace: SetupWorkspace,
+    ) -> BoxedLocal<Result<(), String>> {
         // A Flatpak can't reach the person's SSH keys.
         if std::env::var_os("FLATPAK_ID").is_some() {
             let why = words().main.app.workers.no_ssh_keys.to_owned();
             return async { Err(why) }.boxed_local();
         }
-        let started = self.workers.start(target, here);
+        let started = self.workers.start(target, here, workspace);
         async { started }.boxed_local()
     }
 

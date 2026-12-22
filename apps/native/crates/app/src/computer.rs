@@ -284,6 +284,12 @@ pub fn asked_by_a_test(
     told
 }
 
+/// How many turns ask for this computer or use it, for the driver.
+#[cfg(feature = "test-hooks")]
+pub fn under_way() -> usize {
+    CORE.get().map_or(0, |core| core.sessions.states().len())
+}
+
 /// Stops every session, saying why; whether there was one.
 pub fn stop(why: &str) -> bool {
     CORE.get().is_some_and(|core| {

@@ -19,6 +19,7 @@ use super::model::{CloneTo, RepositoriesModel};
 use crate::features::connections::walk::{Connect, Opens};
 use crate::host::{ClonePlace, Hosted};
 use crate::model::{Scope, State};
+use crate::shared::repositories::folders::Folders;
 use crate::shared::repositories::host_lists::HostLists;
 use crate::shared::repositories::host_repositories::{
     CloneChoice, HostRepositories, HostedRepository, same_repository,
@@ -42,6 +43,7 @@ pub struct CloneInto {
     repositories: RepositoriesModel,
     workspace: Rc<Workspace>,
     host: Hosted,
+    folders: Folders,
     scope: Scope,
     lists: HostLists,
     inner: State<Inner>,
@@ -76,7 +78,8 @@ impl CloneInto {
         scope: &Scope,
     ) -> Rc<CloneInto> {
         let inner = State::new(Inner::default(), scope);
-        let (telling, usual) = (inner.downgrade(), host.clone_place());
+        let folders = Folders::of(&workspace, host.clone());
+        let (telling, usual) = (inner.downgrade(), folders.clone_place());
         scope.detach(async move {
             let usual = usual.await;
             if let Some(inner) = telling.upgrade() {
@@ -92,6 +95,7 @@ impl CloneInto {
             repositories,
             workspace,
             host,
+            folders,
         })
     }
 
@@ -125,7 +129,10 @@ impl CloneInto {
             return;
         }
         self.asked.borrow_mut().push(choice.id.clone());
-        let (granting, workspace) = (self.host.grant_found(&here.found), self.workspace.clone());
+        let (granting, workspace) = (
+            self.folders.grant_found(&here.found),
+            self.workspace.clone(),
+        );
         let (inner, choice) = (self.inner.downgrade(), choice.clone());
         self.scope.detach(async move {
             let checkout = async {
@@ -212,7 +219,7 @@ impl CloneInto {
 
     /// Asks where it goes. The system's folder picker is what the press shows, at once.
     pub fn choose_place(&self) {
-        let (inner, picked) = (self.inner.clone(), self.host.pick_clone_place());
+        let (inner, picked) = (self.inner.clone(), self.folders.pick_clone_place());
         self.scope.detach(async move {
             if let Some(place) = picked.await {
                 inner.update(|inner| inner.place = Some(place));
@@ -247,7 +254,7 @@ impl CloneInto {
             self.repositories.clone_in(&choice, to);
             return;
         }
-        let (this, picked) = (self.clone(), self.host.pick_clone_place());
+        let (this, picked) = (self.clone(), self.folders.pick_clone_place());
         self.scope.detach(async move {
             if let Some(place) = picked.await {
                 this.put_away();

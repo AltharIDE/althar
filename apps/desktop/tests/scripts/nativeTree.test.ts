@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { inReadingOrder, type Line, resolve, saidOf, type Tree } from '../../e2e/driver/nativeTree'
+import { contentOf, inReadingOrder, type Line, resolve, saidOf, type Tree } from '../../e2e/driver/nativeTree'
 
 /*
  * What the specs' driver reads of the native window: its text comes line by line as it was painted, a sentence's own words
@@ -58,6 +58,83 @@ describe('what is inside a part of the native window', () => {
     ])
     expect(found.map((one) => ('line' in one ? one.line.at : null))).toEqual([1])
   })
+
+  it('takes the lines painted as the part was, scrolled out of its box or not, and no other out of it', () => {
+    const window = { x: 0, y: 0, width: 400, height: 300 }
+    const thread = {
+      path: ['thread'],
+      role: 'region',
+      label: 'Conversation',
+      value: null,
+      description: null,
+      placeholder: null,
+      bounds: { x: 0, y: 100, width: 400, height: 200 },
+      visible: true,
+      from: 1,
+      to: 3,
+    }
+    const tree: Tree = {
+      ...window,
+      scale: 1,
+      appearance: 'light',
+      reducedMotion: false,
+      elements: [thread],
+      texts: [
+        { ...line('Explore the roles', 20, 10, 100), at: 0 },
+        { ...line('Explore the roles', 20, -80, 100), visible: false, at: 1 },
+        { ...line('Explore the roles', 20, 140, 100), at: 2 },
+        { ...line('Explore the roles', 20, 40, 100), at: 3 },
+      ],
+    }
+    const found = resolve(tree, [
+      { by: 'role', role: 'region', options: {} },
+      { by: 'text', text: 'Explore the roles', options: { exact: true } },
+    ])
+    expect(found.map((one) => ('line' in one ? one.line.at : null))).toEqual([1, 2])
+  })
+})
+
+describe('what a conversation scrolled past', () => {
+  it('is inside it still, where a part of it that scrolled out holds it', () => {
+    const part = (path: ReadonlyArray<string>, role: string, y: number, height: number, visible: boolean) => ({
+      path,
+      role,
+      label: role,
+      value: null,
+      description: null,
+      placeholder: null,
+      bounds: { x: 0, y, width: 400, height },
+      visible,
+    })
+    const tree: Tree = {
+      width: 800,
+      height: 600,
+      scale: 1,
+      appearance: 'light',
+      reducedMotion: false,
+      elements: [
+        part(['conversation'], 'region', 100, 400, true),
+        part(['conversation', 'first'], 'article', -200, 60, false),
+        part(['board', 'card'], 'article', -100, 60, false),
+      ],
+      texts: [
+        { ...line('It has no retry', 20, -180, 200), visible: false },
+        { ...line('It has no retry', 20, -80, 200), visible: false },
+        line('It has no retry', 20, 300, 200),
+      ],
+    }
+    const found = resolve(tree, [
+      { by: 'role', role: 'region', options: {} },
+      { by: 'text', text: 'It has no retry', options: {} },
+    ])
+    expect(found.map((one) => ('line' in one ? one.line.bounds.y : null))).toEqual([-180, 300])
+    // Past the window's top it is still visible, as Playwright's own filter has it.
+    const visible = resolve(tree, [
+      { by: 'text', text: 'It has no retry', options: {} },
+      { by: 'filter', visible: true },
+    ])
+    expect(visible).toHaveLength(3)
+  })
 })
 
 describe('a line with a link set among its words', () => {
@@ -72,5 +149,31 @@ describe('a line with a link set among its words', () => {
     }
     const texts = [words, line('retry.ts', 45, 1, 50), line('stops', 255, 1, 38), line('retry.ts', 45, 40, 50)]
     expect(saidOf({ texts }, words)).toBe('Done: retry.ts retries three times, then stops.')
+  })
+})
+
+describe('what a part that scrolls holds', () => {
+  it('has what is scrolled away, in its order, though it lies behind the heading, and nothing painted after the part', () => {
+    const texts = [
+      line('npm run dev', 10, 10, 80),
+      { ...line('line 1', 10, -30, 80), visible: false },
+      { ...line('line 2', 10, 10, 80), visible: false },
+      line('line 3', 10, 50, 80),
+      line('elsewhere', 10, 500, 80),
+    ].map((one, at) => ({ ...one, at }))
+    const element = {
+      path: ['console'],
+      role: 'dialog',
+      label: 'Output of npm run dev',
+      value: null,
+      description: null,
+      placeholder: null,
+      bounds: { x: 0, y: 0, width: 400, height: 200 },
+      visible: true,
+      from: 0,
+      to: 4,
+    }
+    const tree: Tree = { width: 800, height: 600, scale: 1, appearance: 'light', reducedMotion: false, elements: [element], texts }
+    expect(contentOf(tree, { element })).toBe('npm run dev line 1 line 2 line 3')
   })
 })

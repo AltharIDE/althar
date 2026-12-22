@@ -8,7 +8,7 @@
 //! leaves the bottom, one within `slack` of it comes back, and while it is at the bottom, more to scroll is scrolled
 //! to. A thread drawn in part (`ListState`) follows its own bottom ([`super::virtual_thread`]).
 
-use gpui_kit::{App, ElementId, Pixels, ScrollHandle, Window, px};
+use gpui_kit::{App, ElementId, Entity, Pixels, ScrollHandle, Window, px};
 
 /// How far from the bottom still counts as at it, by default.
 pub const SLACK: Pixels = px(90.);
@@ -24,7 +24,8 @@ struct Pinned {
 pub struct Stick {
     pub at_bottom: bool,
     handle: ScrollHandle,
-    id: ElementId,
+    /// Held from the draw: a press can't look its state up by its key.
+    state: Entity<Pinned>,
 }
 
 /// Keeps the scroller of `handle` at its bottom, keyed by `id` in the place that draws it. Call it each render.
@@ -35,8 +36,7 @@ pub fn stick_to_bottom(
     window: &mut Window,
     cx: &mut App,
 ) -> Stick {
-    let id = id.into();
-    let state = window.use_keyed_state(id.clone(), cx, |_, _| Pinned {
+    let state = window.use_keyed_state(id, cx, |_, _| Pinned {
         pinned: true,
         last: px(0.),
     });
@@ -59,19 +59,67 @@ pub fn stick_to_bottom(
     Stick {
         at_bottom: pinned,
         handle: handle.clone(),
-        id,
+        state,
     }
 }
 
 impl Stick {
     /// To the bottom, at once (a smooth scroll reports places short of the bottom on its way, which would unpin it).
     pub fn to_bottom(&self, window: &mut Window, cx: &mut App) {
-        let state = window.use_keyed_state(self.id.clone(), cx, |_, _| Pinned {
-            pinned: true,
-            last: px(0.),
-        });
-        state.update(cx, |state, _| state.pinned = true);
+        self.state.update(cx, |state, _| state.pinned = true);
         self.handle.scroll_to_bottom();
         window.refresh();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::{
+        InteractiveElement as _, IntoElement as _, ParentElement as _, ScrollHandle,
+        StatefulInteractiveElement as _, Styled as _, div, point, px,
+    };
+
+    use super::stick_to_bottom;
+    use crate::primitives::harness::{app, click, frame, inside, open};
+
+    /// The way down is pressed long after it was drawn, out of any draw.
+    #[test]
+    fn a_press_goes_back_to_the_bottom() {
+        let scroll = ScrollHandle::new();
+        let mut app = app();
+        let handle = scroll.clone();
+        let cx = open(&mut app, move |window, cx| {
+            let stick = stick_to_bottom("stick", &handle, px(12.), window, cx);
+            let down = stick.clone();
+            div()
+                .child(
+                    div()
+                        .id("down")
+                        .size(px(20.))
+                        .on_click(move |_, window, cx| down.to_bottom(window, cx)),
+                )
+                .child(
+                    div()
+                        .id("scroller")
+                        .h(px(100.))
+                        .overflow_y_scroll()
+                        .track_scroll(&handle)
+                        .child(div().h(px(500.))),
+                )
+                .into_any_element()
+        });
+        frame(cx);
+        assert_eq!(scroll.offset().y, px(-400.));
+        scroll.set_offset(point(px(0.), px(-100.)));
+        cx.update(|window, _| window.refresh());
+        frame(cx);
+        assert_eq!(
+            scroll.offset().y,
+            px(-100.),
+            "the reader stays where they went"
+        );
+        click(inside(5., 5.), cx);
+        frame(cx);
+        assert_eq!(scroll.offset().y, px(-400.));
     }
 }
