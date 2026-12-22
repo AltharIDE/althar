@@ -3,10 +3,12 @@
 #![cfg(feature = "views")]
 
 use althar_client::elsewhere::model::{WorkerReach, WorkerReachFound};
-use althar_contract::{AgentStatus, WorkspaceWorker, WorkspaceWorkerBehind};
-use althar_kit::primitives::{LoadWorker, WorkerState};
+use althar_contract::{AgentStatus, WorkerReadinessAgent, WorkspaceWorker, WorkspaceWorkerBehind};
 use althar_kit_setup::computers::overview::ComputerWorker;
 use althar_kit_setup::computers::{WorkerReachTone, WorkerReachView};
+use althar_window::shared::computers::computer_workers::{
+    computer_worker_of, mib_of, with_check, worker_kind_of,
+};
 use althar_window::shared::computers::worker_check::Checked;
 use althar_window::shared::computers::worker_reach::{
     AwayFacts, Between, TAILSCALE, away_facts_of, away_line_of, away_view_of, code_waited_of,
@@ -14,8 +16,7 @@ use althar_window::shared::computers::worker_reach::{
 };
 use althar_window::shared::computers::worker_updates::name_of;
 use althar_window::shared::computers::workers::{
-    computer_worker_of, failed_starts_of, load_worker_of, mib_of, with_check, worker_kind_of,
-    worker_state_of,
+    LoadWorker, WorkerState, failed_starts_of, load_worker_of, worker_state_of,
 };
 use jiff::Timestamp;
 use jiff::civil::date;
@@ -69,7 +70,7 @@ fn state(more: Value) -> WorkerState {
 }
 
 fn load_at(more: Value, now: Timestamp) -> LoadWorker {
-    load_worker_of(&worker(more), &agent_name, now)
+    load_worker_of(&worker(more), agent_name, now)
 }
 
 fn load(more: Value) -> LoadWorker {
@@ -131,7 +132,7 @@ fn lists_it_for_the_load_peek_on_one_line() {
     let shown = load(two.clone());
     let agents = shown.agents.unwrap();
     assert_eq!(
-        (shown.state, agents.running, agents.at_once),
+        (shown.state, agents.0, agents.1),
         (WorkerState::Working, 2, 3)
     );
     assert_eq!((shown.cpu, shown.memory), (None, None));
@@ -155,7 +156,7 @@ fn lists_it_for_the_load_peek_on_one_line() {
     };
     let idle = load(pending(json!({ "activity": "idle", "busy": true })));
     assert_eq!(
-        (idle.state, idle.update_next, idle.agents.unwrap().running),
+        (idle.state, idle.update_next, idle.agents.unwrap().0),
         (WorkerState::Free, true, 0)
     );
     let asked = json!({ "activity": "idle", "update": { "state": "asked" } });
@@ -195,7 +196,11 @@ fn is_not_ready_where_none_of_the_agents_signed_in_there_could_start_and_free_wh
     let failing = |more| added(claude.clone(), more);
     assert_eq!(state(failing(json!({}))), WorkerState::Unready);
     assert_eq!(
-        failed_starts_of(&worker(failing(json!({})))),
+        failed_starts_of(&worker(failing(json!({})))).map(|failed| {
+            let said =
+                |agent: &WorkerReadinessAgent| (agent.provider_id.clone(), agent.problem.clone());
+            failed.into_iter().map(said).collect()
+        }),
         Some(vec![("claude-code".into(), Some(problem.into()))])
     );
     let why = Some("Claude Code couldn’t start");

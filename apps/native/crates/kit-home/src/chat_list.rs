@@ -285,7 +285,11 @@ fn row(
                 if pinned { text.unpin } else { text.pin },
             )
             .size(IconButtonSize::Small)
-            .on_click(move |_, window, cx| pin(&chat_id, !pinned, window, cx)),
+            .on_click(move |_, window, cx| {
+                // Over the row's button, which mustn't hear it too.
+                cx.stop_propagation();
+                pin(&chat_id, !pinned, window, cx)
+            }),
         );
     }
     if let Some(archive) = &ways.on_archive {
@@ -293,7 +297,11 @@ fn row(
         buttons = buttons.element(
             IconButton::new((id, "archive"), IconName::Archive, text.archive)
                 .size(IconButtonSize::Small)
-                .on_click(move |_, window, cx| archive(&chat_id, window, cx)),
+                .on_click(move |_, window, cx| {
+                    // Over the row's button, which mustn't hear it too.
+                    cx.stop_propagation();
+                    archive(&chat_id, window, cx)
+                }),
         );
     }
     item.child(buttons)
@@ -645,9 +653,9 @@ mod tests {
         let mut app = app();
         let shared = log.clone();
         let cx = open(&mut app, move |_, _| {
-            let (pins, archives) = (shared.clone(), shared.clone());
+            let (opens, pins, archives) = (shared.clone(), shared.clone(), shared.clone());
             ChatList::new("chats", props(chats()[..2].to_vec(), vec![], None))
-                .on_open(|_, _, _| {})
+                .on_open(move |id, _, _| opens.borrow_mut().push(format!("open {id}")))
                 .on_pin(move |id, pinned, _, _| {
                     pins.borrow_mut().push(format!("pin {id} {pinned}"))
                 })

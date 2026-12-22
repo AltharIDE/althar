@@ -1,6 +1,8 @@
 //! The window's bar: the home's tab, which can be dismissed, the settings' while they are open, and the projects', in the
 //! order the person put them (the renderer's `features/tabs`: `useTabs`, `TabsFrame`).
 
+use std::rc::Rc;
+
 use althar_client::HERE;
 use althar_contract::ProjectSummary;
 use althar_kit::foundations::ProjectInk;
@@ -14,6 +16,7 @@ use gpui_kit::{App, Context, IntoElement, Keystroke, Window};
 
 use super::WindowView;
 use crate::features::browser::host::host as page_host;
+use crate::features::workspaces::menu_view::{Placed, Then, workspaces_menu};
 use crate::navigation::tabs::{self, TabPlace, beside, by_number};
 use crate::navigation::{At, Place, key_of};
 use crate::shared::thread::kit as thread_kit;
@@ -76,9 +79,12 @@ impl WindowView {
             Bar::Select(Some(id)) if self.made_as(&id, cx) => {
                 self.go(Place::on(HERE, At::New), cx);
             }
-            Bar::NewProject => {
+            Bar::NewProject(folders) => {
                 self.let_new_go();
                 self.go(Place::on(HERE, At::New), cx);
+                if let Some(new) = self.new_project.as_ref().filter(|_| !folders.is_empty()) {
+                    new.read(cx).drop_in(&folders);
+                }
             }
             Bar::CloseNew => self.close_new(cx),
             Bar::Made(project_id) => {
@@ -246,7 +252,7 @@ impl WindowView {
             && self.navigator.asked().workspace == HERE
             && self.starting().is_none()
         {
-            self.on_bar(Bar::NewProject, cx);
+            self.on_bar(Bar::NewProject(Vec::new()), cx);
             return true;
         }
         if modifiers.control && !modifiers.platform && !modifiers.alt && keystroke.key == "tab" {
@@ -375,7 +381,7 @@ impl WindowView {
             })
             // Projects are made on this computer's workspace; one elsewhere's come with its new project page.
             .when(workspace == HERE, |bar| {
-                bar.on_new_project(says(Going::Bar(Bar::NewProject)))
+                bar.on_new_project(says(Going::Bar(Bar::NewProject(Vec::new()))))
             })
             .on_select_page({
                 let (goes, on) = (self.goes.clone(), workspace.clone());
@@ -398,28 +404,10 @@ impl WindowView {
             .on_select_settings(says(Going::OpenSettings(None)))
             .on_close_settings(says(Going::Bar(Bar::CloseSettings)))
             .when_some(
-                self.workspaces_menu
-                    .as_ref()
-                    .and_then(|menu| menu(&workspace, cx)),
-                |bar, mut menu| {
-                    menu.add_worker = Some(std::rc::Rc::new(says(Going::AddWorker)));
-                    if let Some(end) = self.bar_end().cloned() {
-                        if end.read(cx).has_workers() {
-                            let manage = Going::OpenComputer(None);
-                            menu.manage_workers = Some(std::rc::Rc::new(says(manage)));
-                        }
-                        (menu.open, menu.problem) = end.read(cx).menu();
-                        menu.on_problem = Some(end.read(cx).on_menu_problem());
-                        menu.on_open = Some(std::rc::Rc::new(move |open, _, cx| {
-                            end.read(cx).menu_opened(open);
-                        }));
-                    }
-                    if self.pairs_phones(cx) {
-                        menu.pair = Some(std::rc::Rc::new(says(Going::PairPhone)));
-                    }
-                    bar.end(crate::features::workspaces::menu_view::workspaces_menu(
-                        menu,
-                    ))
+                self.workspaces_placed(&workspace, cx),
+                |bar, menu| match menu.leads {
+                    true => bar.start(menu.drawn),
+                    false => bar.end(menu.drawn),
                 },
             )
             .when_some(self.bar_end(), |bar, end| {
@@ -427,5 +415,37 @@ impl WindowView {
                     .into_iter()
                     .fold(bar, ProjectTabs::end)
             })
+    }
+
+    /// The workspaces' menu for the workspace the bar is on, where the app gives one, and which end of the bar it is at.
+    fn workspaces_placed(&self, workspace: &str, cx: &App) -> Option<Placed> {
+        let mut menu = self.workspaces_menu.as_ref()?(workspace, cx)?;
+        let goes = self.goes.clone();
+        // A phone pairs only where the workspace takes that from this window.
+        if self.pairs_phones(cx) {
+            let goes = goes.clone();
+            menu.pair = Some(Rc::new(move |_, cx| goes.tell(Going::PairPhone, cx)));
+        }
+        let says = |going: Going| -> Then {
+            let goes = goes.clone();
+            Rc::new(move |_, cx| goes.tell(going.clone(), cx))
+        };
+        menu.add_worker = Some(says(Going::AddWorker));
+        let has_workers = (self.bar_end()).is_some_and(|end| end.read(cx).has_workers());
+        menu.manage_workers = has_workers.then(|| says(Going::OpenComputer(None)));
+        menu.problem = self.workspaces_problem.clone();
+        menu.on_problem = Some({
+            let goes = goes.clone();
+            // The press that failed shuts the menu after it: heard past that, the menu opens again.
+            Rc::new(move |why, cx: &mut App| {
+                let goes = goes.clone();
+                cx.defer(move |cx| goes.tell(Going::WorkspacesProblem(why), cx));
+            })
+        });
+        Some(workspaces_menu(
+            menu,
+            self.workspaces_open,
+            Rc::new(move |open, _, cx| goes.tell(Going::Workspaces(open), cx)),
+        ))
     }
 }

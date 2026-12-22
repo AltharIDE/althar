@@ -2,7 +2,8 @@
 //! beside the thread, or closed again there; ⌘-pressed, in the person's editor. Without a host for code it is code
 //! text, as before.
 //!
-//! The peek a pointer over it opens on the web (a hover popover of [`super::CodePeek`]) isn't drawn yet.
+//! A pointer resting on it opens a peek at its lines (what the host fills a [`super::CodePeek`] with), until it goes
+//! or the name is pressed.
 
 use std::rc::Rc;
 
@@ -32,6 +33,9 @@ pub fn where_of(found: &FoundCode) -> String {
     }
 }
 
+/// Shuts the peek over a name, as pressing it does.
+type Shut = Rc<dyn Fn(&mut Window, &mut App)>;
+
 /// The chip for `found`, a name in what an agent wrote; `plain` where it was written into the words without
 /// backticks, and stays words, underlined. Without a host for code, code text (or the words, plain).
 pub fn code_ref(
@@ -39,10 +43,11 @@ pub fn code_ref(
     found: &FoundCode,
     plain: bool,
     code: Option<&Rc<CodeShell>>,
-    opening: Option<Opening>,
+    peek: Option<(Opening, Shut)>,
     window: &mut Window,
     cx: &mut App,
 ) -> El {
+    let (opening, shut_peek) = peek.unzip();
     let Some(code) = code else {
         return match plain {
             true => El::new().tag("span").text(found.name().clone()),
@@ -58,6 +63,10 @@ pub fn code_ref(
         let pressed = id.clone();
         Rc::new(
             move |event: &gpui_kit::ClickEvent, window: &mut Window, cx: &mut App| {
+                // A press opens the file; it doesn't toggle the peek, which is the pointer's.
+                if let Some(shut) = &shut_peek {
+                    shut(window, cx);
+                }
                 let modified = event.modifiers().platform || event.modifiers().control;
                 match (&found, &code.open_in_editor, &code.close) {
                     (FoundCode::File(file), Some(editor), _) if modified => {
@@ -148,7 +157,12 @@ pub fn code_ref(
 
 #[cfg(test)]
 mod tests {
+    use std::{cell::RefCell, time::Duration};
+
+    use gpui_kit::{Modifiers, Styled as _, accesskit::Role, div, point, px};
+
     use super::*;
+    use crate::harness::{Count, after, app, click, frame, inside, nodes, open};
 
     #[test]
     fn names_where_a_name_points() {
@@ -158,6 +172,72 @@ mod tests {
         .unwrap();
         assert_eq!(where_of(&found), "src/refund/limit.ts");
     }
+
+    /// Pointed at, a name opens a peek at its lines after a moment; pressed, the file opens and the peek shuts, and the
+    /// press opens none; and while the file is open beside, pointing at its name shows nothing.
+    #[test]
+    fn a_pointer_opens_the_peek_and_a_press_opens_the_file() {
+        let mut app = app();
+        let opened = Rc::new(RefCell::new(None::<gpui_kit::SharedString>));
+        let presses = Count::default();
+        let cx = open(&mut app, {
+            let (opened, presses) = (opened.clone(), presses.clone());
+            move |_, _| {
+                let found: FoundCode = serde_json::from_str(FILE).unwrap();
+                let presses = presses.clone();
+                let code = CodeShell {
+                    found: Rc::new(|_, _, _| None),
+                    peek: Rc::new(|_, _, _, _| {
+                        div()
+                            .w(px(200.))
+                            .h(px(80.))
+                            .child("its lines")
+                            .into_any_element()
+                    }),
+                    open: Rc::new(move |_, _, _, _| presses.bump()),
+                    open_by_name: None,
+                    open_in_editor: None,
+                    opened: opened.borrow().clone(),
+                    close: None,
+                };
+                CodeRef {
+                    id: "ref".into(),
+                    found,
+                    plain: false,
+                    code: Some(Rc::new(code)),
+                }
+                .into_any_element()
+            }
+        });
+        let peeks = |cx: &mut gpui_kit::VisualTestContext| {
+            nodes(cx)
+                .iter()
+                .any(|node| node.node.role() == Role::Dialog)
+        };
+        let (on, off) = (inside(10., 8.), point(px(700.), px(500.)));
+        let hover = |at, cx: &mut gpui_kit::VisualTestContext| {
+            cx.simulate_mouse_move(at, None, Modifiers::none());
+            frame(cx);
+        };
+        hover(on, cx);
+        assert!(!peeks(cx), "it waits a moment");
+        after(Duration::from_millis(200), cx);
+        assert!(peeks(cx), "pointed at, it opens");
+        click(on, cx);
+        after(Duration::from_millis(400), cx);
+        assert_eq!(presses.get(), 1);
+        assert!(!peeks(cx), "pressed, it shuts");
+        // Open beside, its name shows no peek.
+        *opened.borrow_mut() = Some(code_key(&serde_json::from_str(FILE).unwrap()));
+        hover(off, cx);
+        after(Duration::from_millis(400), cx);
+        hover(on, cx);
+        after(Duration::from_millis(400), cx);
+        assert!(!peeks(cx), "open beside, it shows none");
+    }
+
+    const FILE: &str = r#"{ "kind": "file", "name": "src/a.ts:22-33", "path": "src/a.ts", "byName": false,
+        "bytes": 1, "lines": 40, "content": "text", "changed": null, "since": null, "line": 22, "end": 33 }"#;
 
     #[test]
     fn names_a_file_with_its_lines_and_several_by_their_name() {
@@ -207,6 +287,10 @@ impl gpui_kit::RenderOnce for CodeRef {
         let place = where_of(&found);
         let chip = {
             let (id, found, code) = (id.clone(), found.clone(), code.clone());
+            let shut: Shut = {
+                let peek = peek.clone();
+                Rc::new(move |_, cx| peek.update(cx, |peek, _| *peek = false))
+            };
             OpenWith(Box::new(move |opening| {
                 (
                     gpui_kit::IntoElement::into_any_element(ChipOf {
@@ -215,6 +299,7 @@ impl gpui_kit::RenderOnce for CodeRef {
                         plain,
                         code,
                         opening: std::cell::Cell::new(Some(opening)),
+                        shut,
                     }),
                     true,
                 )
@@ -226,6 +311,7 @@ impl gpui_kit::RenderOnce for CodeRef {
             place,
         )
         .hover(true)
+        .anchor_only(true)
         .open(peeking)
         .on_open_change(move |now, window, cx| {
             peek.update(cx, |peek, _| *peek = now);
@@ -250,6 +336,7 @@ struct ChipOf {
     plain: bool,
     code: Option<Rc<CodeShell>>,
     opening: std::cell::Cell<Option<Opening>>,
+    shut: Shut,
 }
 
 impl gpui_kit::RenderOnce for ChipOf {
@@ -259,7 +346,7 @@ impl gpui_kit::RenderOnce for ChipOf {
             &self.found,
             self.plain,
             self.code.as_ref(),
-            self.opening.take(),
+            self.opening.take().map(|opening| (opening, self.shut)),
             window,
             cx,
         )

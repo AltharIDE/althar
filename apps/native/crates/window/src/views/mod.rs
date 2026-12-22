@@ -12,6 +12,7 @@ pub mod style;
 pub mod window;
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::rc::Rc;
 
 use gpui_kit::{
@@ -71,6 +72,12 @@ pub enum Going {
     },
     /// The plans' peek, from the finder.
     Usage,
+    /// The load meter's peek, from what else says how this computer's agents stand.
+    Load,
+    /// The workspaces' menu opened or shut.
+    Workspaces(bool),
+    /// Why the window couldn't go to a workspace: said in the menu, opened again.
+    WorkspacesProblem(String),
     /// Pair a phone with the window's workspace.
     PairPhone,
     /// Report a problem, about what asks for it.
@@ -96,8 +103,8 @@ pub enum Bar {
     Open(String),
     /// The settings' tab closes; where it had the window, the first project's has it, else the home's.
     CloseSettings,
-    /// A new project, in a tab of its own: the one being made, or one started now.
-    NewProject,
+    /// A new project, in a tab of its own: the one being made, or one started now, with the folders dropped for it.
+    NewProject(Vec<PathBuf>),
     /// Its tab closes: nothing is made.
     CloseNew,
     /// It was made, by its id: its tab becomes the project's.
@@ -226,5 +233,6 @@ pub fn taken(window: &gpui_kit::Window, cx: &gpui_kit::App) -> bool {
         || window
             .context_stack()
             .iter()
-            .any(|context| context.contains("Input"))
+            // A terminal's keys are its shell's.
+            .any(|context| context.contains("Input") || context.contains("AltharTerminal"))
 }

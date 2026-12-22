@@ -68,12 +68,14 @@ pub enum Place {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PlaceKind {
     Threads,
+    Devices,
 }
 
 impl Place {
     pub fn kind_is(&self, kind: PlaceKind) -> bool {
         match kind {
             PlaceKind::Threads => matches!(self, Place::Threads(_)),
+            PlaceKind::Devices => matches!(self, Place::Devices),
         }
     }
 }
