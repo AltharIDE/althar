@@ -45,6 +45,7 @@ use super::{
     TaskScreen,
 };
 use crate::features::automations::view::AutomationsScreen;
+use crate::features::browser::host as browser;
 use crate::features::browser::pages::Pages;
 use crate::features::browser::tab_view::PageTabScreen;
 use crate::features::finder::screen::FinderOverlay;
@@ -534,6 +535,14 @@ impl WindowView {
     /// Where this window's web pages show.
     pub fn pages(&self) -> Pages {
         Pages::of(&self.saved)
+    }
+
+    /// Whose page is on show in a tab of its own; none where no such tab is.
+    pub fn page_tab(&self, cx: &App) -> Option<String> {
+        match self.shown_screen() {
+            Some(Screen::Page(page)) => Some(page.read(cx).owner().to_owned()),
+            _ => None,
+        }
     }
 
     /// The comments waiting in the window's composers, which a page's are among; none before a workspace is open.
@@ -1123,8 +1132,12 @@ impl WindowView {
                 Screen::New(new)
             }
             At::Page { owner } => {
-                let page = PageTabScreen::new(owner, &place.workspace, self.pages(), goes);
-                Screen::Page(cx.new(|_| page))
+                let saved = &self.saved;
+                Screen::Page(
+                    cx.new(|cx| {
+                        PageTabScreen::new(owner, &place.workspace, &live, saved, goes, cx)
+                    }),
+                )
             }
             At::Althar => {
                 let (news, host) = (self.news.clone(), self.host.clone());
@@ -1590,6 +1603,11 @@ impl WindowView {
             over.read(cx).dictations().shortcut_down();
             return true;
         }
+        // ⇧⌘C, or Ctrl+Shift+C off a Mac: a comment on the page on show.
+        if comments_on(keystroke) {
+            let tab = self.page_tab(cx);
+            return browser::comment(tab.as_deref(), window, cx);
+        }
         // ⇧⌘, or Ctrl+Shift+, off a Mac: Althar's settings, once the first screen is past.
         if matches!(keystroke.key.as_str(), "," | "<")
             && (modifiers.platform || modifiers.control)
@@ -1645,6 +1663,15 @@ fn dictates(keystroke: &Keystroke) -> bool {
     let modifiers = &keystroke.modifiers;
     keystroke.key.eq_ignore_ascii_case("d")
         && command_down(modifiers)
+        && modifiers.shift
+        && !modifiers.alt
+}
+
+/// ⇧⌘C, or Ctrl+Shift+C off a Mac.
+fn comments_on(keystroke: &Keystroke) -> bool {
+    let modifiers = &keystroke.modifiers;
+    keystroke.key.eq_ignore_ascii_case("c")
+        && primary_down(modifiers)
         && modifiers.shift
         && !modifiers.alt
 }
