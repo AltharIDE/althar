@@ -7,7 +7,6 @@ use crate::profiler;
 use crate::subscription::SingleSubscriberSet;
 use crate::taffy::TaffyLayoutEngine;
 use crate::{
-    scene::{Fade, Ink},
     Action, AnyDrag, AnyElement, AnyImageCache, AnyTooltip, AnyView, App, AppContext, Arena, Asset,
     AsyncWindowContext, AtlasKey, AtlasTextureId, AtlasTile, AvailableSpace, Background,
     BorderStyle, Bounds, BoxShadow, Capslock, Context, Corners, CursorHideMode, CursorStyle,
@@ -15,18 +14,23 @@ use crate::{
     Edges, Effect, Entity, EntityId, EventEmitter, FileDropEvent, FontId, Global, GlobalElementId,
     GlyphId, GpuSpecs, Hsla, ImageId, InputHandler, InputPreference, IsZero, KeyBinding,
     KeyContext, KeyDownEvent, KeyEvent, Keystroke, KeystrokeEvent, LayoutId, LetterSpacing,
-    LineLayoutIndex, LoopMotion, Modifiers, ModifiersChangedEvent, MonochromeSprite, MouseButton, MouseEvent,
-    MouseMoveEvent, MouseUpEvent, PaintedLoop, PaintedPath, Path, PathHash, Pixels, PlatformAtlas,
-    PlatformDisplay, PlatformInput, PlatformInputHandler, PlatformWindow, Point, PolychromeSprite,
-    Priority, PromptButton, PromptLevel, Quad, Radians, Render, RenderGlyphParams, RenderImage,
-    RenderImageParams, RenderSvgParams, Replay, ResizeEdge, Rgba, SMOOTH_SVG_SCALE_FACTOR,
-    SUBPIXEL_VARIANTS_X, SUBPIXEL_VARIANTS_Y, ScaledPixels, Scene, Shadow, SharedString, Size,
-    SpriteAnimation, SpriteAnimationId, StrikethroughStyle, Style, SubpixelSprite, Subscription,
-    SystemWindowTab, SystemWindowTabController, TabStopMap, Task, TextInputConfiguration,
-    TextInputStateChange, TextRenderingMode, TextStyle, TextStyleRefinement, ThermalState,
-    TransformationMatrix, Underline, UnderlineStyle, WindowAppearance, WindowBackgroundAppearance,
-    WindowBounds, WindowControls, WindowDecorations, WindowInsets, WindowOptions, WindowParams,
-    WindowTextSystem, WindowVisibility, point, prelude::*, px, rems, size, transparent_black,
+    LineLayoutIndex, LoopMotion, Modifiers, ModifiersChangedEvent, MonochromeSprite, MouseButton,
+    MouseEvent, MouseMoveEvent, MouseUpEvent, PaintedLoop, PaintedPath, Path, PathHash, Pixels,
+    PlatformAtlas, PlatformDisplay, PlatformInput, PlatformInputHandler, PlatformWindow, Point,
+    PolychromeSprite, Priority, PromptButton, PromptLevel, Quad, Radians, Render,
+    RenderGlyphParams, RenderImage, RenderImageParams, RenderSvgParams, Replay, ResizeEdge, Rgba,
+    RoundedClip, Rounding, SMOOTH_SVG_SCALE_FACTOR, SUBPIXEL_VARIANTS_X, SUBPIXEL_VARIANTS_Y,
+    ScaledPixels, Scene, Shadow, SharedString, Size, SpriteAnimation, SpriteAnimationId,
+    StrikethroughStyle, Style, SubpixelSprite, Subscription, SystemWindowTab,
+    SystemWindowTabController, TabStopMap, Task, TextInputConfiguration, TextInputStateChange,
+    TextRenderingMode, TextStyle, TextStyleRefinement, ThermalState, TransformationMatrix,
+    Underline, UnderlineStyle, WindowAppearance, WindowBackgroundAppearance, WindowBounds,
+    WindowControls, WindowDecorations, WindowInsets, WindowOptions, WindowParams, WindowTextSystem,
+    WindowVisibility, point,
+    prelude::*,
+    px, rems,
+    scene::{Fade, Ink},
+    size, transparent_black,
 };
 
 use crate::gestures::{GestureTuning, RecognizedTouchGesture, TouchGestureRecognizer};
@@ -1572,6 +1576,8 @@ pub struct Window {
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) opacity_probe: Option<Option<f32>>,
     pub(crate) content_mask_stack: Vec<ContentMask<Pixels>>,
+    /// The round corners what is drawn now is clipped to, the innermost's ([`Window::with_rounded_mask`]).
+    pub(crate) rounded_mask: Option<(Bounds<Pixels>, Corners<Pixels>)>,
     pub(crate) requested_autoscroll: Option<Bounds<Pixels>>,
     /// The [`TextInputConfiguration`] most recently forwarded to the platform
     /// window, so that only actual changes are forwarded (reconfiguring a live
@@ -2947,6 +2953,7 @@ impl Window {
             rendered_entity_stack: Vec::new(),
             element_offset_stack: Vec::new(),
             content_mask_stack: Vec::new(),
+            rounded_mask: None,
             element_opacity: 1.0,
             paint_scale: PaintScale::default(),
             sprite_rotation: TransformationMatrix::unit(),
@@ -4316,6 +4323,7 @@ impl Window {
                 top: underline.thickness,
                 ..Default::default()
             },
+            rounding: Rounding::default(),
         });
     }
 
@@ -4331,6 +4339,7 @@ impl Window {
                 .opacity(self.element_opacity()),
             thickness: self.snap_stroke(style.thickness),
             wavy: style.wavy.into(),
+            rounding: Rounding::default(),
         }
     }
 
@@ -4628,8 +4637,11 @@ impl Window {
         let previous_focus_path = self.rendered_frame.focus_path();
         let previous_window_active = self.rendered_frame.window_active;
         mem::swap(&mut self.rendered_frame, &mut self.next_frame);
-        self.scene_animation_interval
-            .set(self.rendered_frame.scene.animation_frame_interval(cx.background_executor().now()));
+        self.scene_animation_interval.set(
+            self.rendered_frame
+                .scene
+                .animation_frame_interval(cx.background_executor().now()),
+        );
         self.next_frame.clear();
         self.image_atlas_cache.finish_frame(
             self.sprite_atlas.as_ref(),
@@ -5339,6 +5351,58 @@ impl Window {
         }
     }
 
+    /// [`Self::with_content_mask`], with `radii` round corners: what `f` paints is cut to them too, as CSS's
+    /// `overflow: hidden` cuts it under a `border-radius`, one box inside another by both where they share a corner.
+    /// The pointer is still tested against the rectangle, and a native view isn't cut round.
+    pub fn with_rounded_mask<R>(
+        &mut self,
+        mask: Option<ContentMask<Pixels>>,
+        radii: Corners<Pixels>,
+        f: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        let Some(bounds) = mask
+            .map(|mask| mask.bounds)
+            .filter(|_| radii.max() > Pixels::ZERO)
+        else {
+            return self.with_content_mask(mask, f);
+        };
+        self.with_content_mask(mask, |window| {
+            let around = window.rounded_mask.replace((bounds, radii));
+            let clip = window.next_frame.scene.clip;
+            if window.invalidator.is_painting() {
+                let rounding = window.device_rounding(bounds, radii);
+                let depth = window.next_frame.scene.loop_depth();
+                window.next_frame.scene.clip = Some(RoundedClip {
+                    rounding: match &clip {
+                        Some(outer) if outer.depth == depth => rounding.within(&outer.rounding),
+                        _ => rounding,
+                    },
+                    depth,
+                });
+            }
+            let result = f(window);
+            window.next_frame.scene.clip = clip;
+            window.rounded_mask = around;
+            result
+        })
+    }
+
+    /// A box's round corners where they are drawn, its edges where its content mask's are.
+    fn device_rounding(&self, bounds: Bounds<Pixels>, radii: Corners<Pixels>) -> Rounding {
+        let scale = self.painted_scale_factor();
+        let rounding = Rounding {
+            bounds: match self.paint_scale.is_identity() {
+                true => self.snap_bounds(bounds),
+                false => (self.paint_scale.map_bounds(bounds)).scale(self.scale_factor()),
+            },
+            corner_radii: radii.map(|radius| ScaledPixels(f32::from(*radius) * scale)),
+        };
+        match &self.next_frame.scene.turn {
+            Some(turn) => rounding.turned(turn),
+            None => rounding,
+        }
+    }
+
     /// The scale what's painted now is drawn at (see [`PaintScale`]).
     pub fn paint_scale(&self) -> PaintScale {
         self.paint_scale
@@ -5396,7 +5460,8 @@ impl Window {
                 pivot.y + pivot.x - mask.left(),
             ),
         );
-        self.content_mask_stack.push(ContentMask { bounds: unturned });
+        self.content_mask_stack
+            .push(ContentMask { bounds: unturned });
         #[cfg(any(test, feature = "test-support"))]
         let kept = self.painted_text.as_ref().map(Vec::len);
         let result = f(self);
@@ -5438,7 +5503,10 @@ impl Window {
         f: impl FnOnce(&mut Self) -> R,
     ) -> R {
         self.invalidator.debug_assert_paint();
-        let drawn = self.paint_scale.map_bounds(bounds).scale(self.scale_factor());
+        let drawn = self
+            .paint_scale
+            .map_bounds(bounds)
+            .scale(self.scale_factor());
         let (start, length) = match down {
             true => (drawn.origin.y.0, drawn.size.height.0),
             false => (drawn.origin.x.0, drawn.size.width.0),
@@ -5448,7 +5516,10 @@ impl Window {
             .map(|(share, opacity)| (start + length * share, opacity))
             .collect();
         let depth = self.next_frame.scene.loop_depth();
-        self.next_frame.scene.fades.push(Fade { down, stops, depth });
+        self.next_frame
+            .scene
+            .fades
+            .push(Fade { down, stops, depth });
         let result = f(self);
         self.next_frame.scene.fades.pop();
         result
@@ -5465,7 +5536,10 @@ impl Window {
         f: impl FnOnce(&mut Self) -> R,
     ) -> R {
         self.invalidator.debug_assert_paint();
-        let drawn = self.paint_scale.map_bounds(bounds).scale(self.scale_factor());
+        let drawn = self
+            .paint_scale
+            .map_bounds(bounds)
+            .scale(self.scale_factor());
         let stops = stops
             .into_iter()
             .map(|(share, color)| {
@@ -6017,6 +6091,7 @@ impl Window {
                 element_bounds,
                 inset: false.into(),
                 pad: 0,
+                rounding: Rounding::default(),
             });
         }
     }
@@ -6066,6 +6141,7 @@ impl Window {
                 element_bounds,
                 inset: true.into(),
                 pad: 0,
+                rounding: Rounding::default(),
             });
         }
     }
@@ -6138,6 +6214,7 @@ impl Window {
             corner_radii: quad.corner_radii.scale(self.painted_scale_factor()),
             border_widths: snapped_border_widths,
             border_style: quad.border_style,
+            rounding: Rounding::default(),
         };
         self.insert_quad(quad);
     }
@@ -6302,6 +6379,7 @@ impl Window {
             thickness: self.snap_stroke(style.thickness),
             color: style.color.unwrap_or_default().opacity(opacity),
             wavy: false.into(),
+            rounding: Rounding::default(),
         });
     }
 
@@ -6375,6 +6453,7 @@ impl Window {
                     color: color.opacity(element_opacity),
                     tile,
                     transformation: self.sprite_rotation,
+                    rounding: Rounding::default(),
                 });
             } else {
                 self.next_frame.scene.insert_primitive(MonochromeSprite {
@@ -6385,6 +6464,7 @@ impl Window {
                     color: color.opacity(element_opacity),
                     tile,
                     transformation: self.sprite_rotation,
+                    rounding: Rounding::default(),
                 });
             }
         }
@@ -6464,6 +6544,7 @@ impl Window {
                 content_mask,
                 tile,
                 opacity,
+                rounding: Rounding::default(),
             });
         }
         Ok(())
@@ -6544,6 +6625,7 @@ impl Window {
             color: color.opacity(element_opacity),
             tile,
             transformation: self.sprite_rotation.compose(transformation),
+            rounding: Rounding::default(),
         };
         match animation {
             Some(animation) => self
@@ -6674,6 +6756,7 @@ impl Window {
             corner_radii,
             tile: sub_tile,
             opacity,
+            rounding: Rounding::default(),
         });
         Ok(())
     }
@@ -6698,6 +6781,7 @@ impl Window {
             bounds,
             content_mask,
             image_buffer,
+            rounding: Rounding::default(),
         });
     }
 
@@ -11741,6 +11825,7 @@ mod tests {
                                 color: Some(hsla(0.25, 0.5, 0.75, 0.5)),
                                 wavy,
                                 offset: None,
+                                line: Default::default(),
                             };
                             let bounds = Bounds::new(
                                 point(snap(origin), snap(-origin)),

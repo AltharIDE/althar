@@ -420,7 +420,6 @@ impl RenderOnce for AccountDoor {
                         .motion(LightMotion::Drift),
                 ),
             )
-            .element(crate::welcome::veil(cx))
             .element(measured(narrow))
             .child(card)
     }
