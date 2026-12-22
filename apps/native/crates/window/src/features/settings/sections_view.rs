@@ -41,7 +41,7 @@ use crate::shared::code::open_in::EditorList;
 use crate::shared::window::preferences::PreferencesModel;
 use crate::shared::window::update::UpdateModel;
 use crate::shared::words::{device, short_folder};
-use crate::views::{Goes, Going};
+use crate::views::{Bar, Goes, Going};
 
 static STYLES: Module = Module::new("renderer/features/settings/setting/Settings.module.css");
 
@@ -819,6 +819,11 @@ pub fn about(
         .on_report({
             let goes = goes.clone();
             move |_, cx| goes.tell(Going::Report(About::Asked), cx)
+        })
+        // What's new is Althar's own page, in the window.
+        .on_notes({
+            let goes = goes.clone();
+            move |_, cx| goes.tell(Going::Bar(Bar::Althar), cx)
         });
     if let Some(line) = update_line(update) {
         head = head.update(line);

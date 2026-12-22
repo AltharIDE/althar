@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { basename, extname, join } from 'node:path'
 
-import { expect, type ElectronApplication, type Locator, type Page } from '@playwright/test'
+import { type ElectronApplication, expect, type Locator, type Page } from '@playwright/test'
 
 import { appEnv, chooseFolder, closeWindow, displaySwitches, launch, mainWindow, quitAnyway, sizeWindow, still } from '../support'
 import type { App, AriaAttribute, Expectations, Expected, LaunchOptions, Loc, RoleOptions, Scope, TextOptions, Win } from './app'
@@ -129,6 +129,9 @@ const windowOn = (electronApp: ElectronApplication, page: Page): Win => ({
   reload: () => page.reload().then(() => {}),
 })
 
+/** What each app drives, for the little a spec reads past the driver (internals.ts). */
+export const ELECTRON = new WeakMap<App, { electronApp: ElectronApplication; page: Page; locate: (locator: Locator) => Loc }>()
+
 /** Electron's app on `home`, launched as the specs launch it (support.ts, `launch`). */
 export const launchElectron = async (home: string, env: Record<string, string>, options: LaunchOptions): Promise<App> => {
   const { link, ...rest } = options
@@ -198,7 +201,7 @@ export const launchElectron = async (home: string, env: Record<string, string>, 
     }, phase)
     await closed
   }
-  return {
+  const made: App = {
     kind: 'electron',
     window: windowOn(electronApp, page),
     // Quitting may end the app before the call that asked is answered.
@@ -284,4 +287,6 @@ export const launchElectron = async (home: string, env: Record<string, string>, 
     crashRuntime,
     close: () => electronApp.close(),
   }
+  ELECTRON.set(made, { electronApp, page, locate: loc })
+  return made
 }
