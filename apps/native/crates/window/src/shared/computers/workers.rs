@@ -144,7 +144,7 @@ pub fn load_worker_of(
         WorkerState::Free
     };
     let gone = matches!(state, WorkerState::Offline | WorkerState::Updating);
-    let left = worker.seen.as_ref().and_then(|seen| seen.left_at.as_ref());
+    let left = (worker.seen.iter().flatten()).find_map(|seen| seen.left_at.as_ref());
     let away = left.filter(|_| state == WorkerState::Offline);
     let why = (state == WorkerState::Unready).then(|| {
         if sandbox_stops(worker) {

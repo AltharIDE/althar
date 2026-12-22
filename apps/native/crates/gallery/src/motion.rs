@@ -128,6 +128,8 @@ struct Recorder {
     behind: Duration,
     /// The play's presses, releases and keys, and when.
     interactions: Vec<Value>,
+    /// Whether the clock went on past the last sample, to end what still eased.
+    ran_on: bool,
     /// Whether the last frame drawn asked for another.
     asked: usize,
     /// Each node's nearest recorded ancestor, as last drawn.
@@ -324,13 +326,17 @@ impl Recorder {
                     read.iter()
                         .filter(|(_, row)| row.looped.is_none_or(|looped| looped.settles))
                         .map(|(key, row)| {
-                            (
-                                key.clone(),
-                                Row {
-                                    moves: None,
-                                    ..*row
-                                },
-                            )
+                            let mut own = Row {
+                                moves: None,
+                                ..*row
+                            };
+                            // What the kit's CSS engine draws, it says itself: a button under what loops goes where
+                            // that takes it, and has settled where its own style has.
+                            if let Some(moves) = row.moves.filter(|_| row.styled) {
+                                let still = Bounds::new(gpui_kit::Point::default(), row.laid.size);
+                                (own.bounds, own.laid, own.opacity) = (still, still, moves.opacity);
+                            }
+                            (key.clone(), own)
                         })
                         .collect()
                 };
@@ -514,6 +520,7 @@ pub fn capture(
         behind: Duration::ZERO,
         interactions: Vec::new(),
         asked: 0,
+        ran_on: false,
         parents: HashMap::new(),
         names: HashMap::new(),
         steps: HashMap::new(),
@@ -568,6 +575,28 @@ pub fn capture(
             frames += 1;
         }
     };
+    // The web finishes what still runs before it reads where each thing rests, letting the clock go on for the cap
+    // while a new transition keeps starting (a countdown's bar, a second at a time) and then ending that one: here the
+    // clock runs on to just short of the next second.
+    // A timer due at the last sample rings first; one due a frame after it too where the play pressed something,
+    // which on the web runs on past the last sample.
+    let due = match recorder.interactions.is_empty() {
+        true => Duration::ZERO,
+        false => Duration::from_millis(18),
+    };
+    recorder.tick(due, &mut tree)?;
+    recorder.now += due;
+    if tree.apply(&Op::Frame)?.asked > 0 {
+        let until = recorder.now - due + Duration::from_millis(CAP + 980);
+        let frame = frame_time(1);
+        recorder.ran_on = true;
+        while recorder.now < until {
+            recorder.tick(frame, &mut tree)?;
+            recorder.now += frame;
+            tree.apply(&Op::Frame)?;
+            recorder.watch(tree.published());
+        }
+    }
     althar_kit::foundations::loops::hold(true);
     tree.apply(&Op::Frame)?;
     recorder.rest = read(tree.published()).into_iter().collect();
@@ -881,6 +910,14 @@ fn moves_itself(recorder: &Recorder, key: &Key) -> bool {
             Some((row, parent))
         })
         .collect();
+    // One still easing its size when the samples ended (a countdown's bar) rests at another than it was sampled at.
+    if let (Some((row, _)), Some(rest)) = (pairs.last(), recorder.rest.get(key))
+        && recorder.ran_on
+        && row.styled
+        && row.laid.size.width != rest.laid.size.width
+    {
+        return true;
+    }
     // What the kit's CSS engine draws, it says itself, as the web's capture reads an element's own style: its own opacity
     // and transform changed, or its size or its colours did where an animation or a transition of its own ran.
     if let Some(own) = moves_as_styled(&pairs) {
@@ -1280,6 +1317,7 @@ mod tests {
             rest: Default::default(),
             seen: vec![key.clone()],
             behind: Default::default(),
+            ran_on: false,
             interactions: Vec::new(),
             asked: 0,
             parents: HashMap::new(),
@@ -1328,6 +1366,7 @@ mod tests {
             rest: Default::default(),
             seen: vec![fold.clone(), under.clone(), slid.clone()],
             behind: Default::default(),
+            ran_on: false,
             interactions: Vec::new(),
             asked: 0,
             parents: Default::default(),

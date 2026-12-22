@@ -113,6 +113,28 @@ pub fn say_focus(focus: gpui_kit::FocusHandle) {
     let _ = focus;
 }
 
+#[cfg(feature = "test-support")]
+thread_local! {
+    static SAID_X: std::cell::Cell<Option<f32>> = const { std::cell::Cell::new(None) };
+}
+
+/// Where a press the gallery's play makes says it is across the window (`clientX`), until said `None`: Testing
+/// Library's `userEvent.click` presses the element but says 0, and a part that reads where it was pressed reads that.
+pub fn say_press_x(x: Option<f32>) {
+    #[cfg(feature = "test-support")]
+    SAID_X.set(x);
+    #[cfg(not(feature = "test-support"))]
+    let _ = x;
+}
+
+/// Where a press at `x` says it is: `x`, unless a play says otherwise ([`say_press_x`]).
+pub fn press_x(x: f32) -> f32 {
+    #[cfg(feature = "test-support")]
+    return SAID_X.get().unwrap_or(x);
+    #[cfg(not(feature = "test-support"))]
+    x
+}
+
 /// Forgets what was said for a part that wasn't observed after all.
 pub fn unsay() {
     #[cfg(feature = "test-support")]
@@ -637,6 +659,45 @@ mod recording {
     thread_local! {
         /// Whether what is drawn is recorded: always, but in an app read only when asked ([`record`]).
         static RECORDS: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+        /// The lines cut short with an ellipsis, and all they say ([`whole_of`]).
+        static CUT: RefCell<Vec<(PaintedText, String)>> = const { RefCell::new(Vec::new()) };
+        /// The lines with a box set among their words, and those words run by run ([`runs_of`]).
+        static AMONG: RefCell<Vec<(PaintedText, Vec<PaintedText>)>> = const { RefCell::new(Vec::new()) };
+    }
+
+    /// Keeps the runs of words of a line with a box (a picker, a chip) set among them.
+    pub(crate) fn set_among(line: &PaintedText, runs: Vec<PaintedText>) {
+        if RECORDS.get() {
+            AMONG.with(|among| among.borrow_mut().push((line.clone(), runs)));
+        }
+    }
+
+    /// The runs of words of a line painted since [`begin_frame`] between the boxes set among them, each where it
+    /// stands: none for a line of words alone.
+    pub fn runs_of(line: &PaintedText) -> Vec<PaintedText> {
+        AMONG.with(|among| {
+            (among.borrow().iter())
+                .find(|(whole, _)| whole.bounds == line.bounds && whole.text == line.text)
+                .map(|(_, runs)| runs.clone())
+                .unwrap_or_default()
+        })
+    }
+
+    /// Keeps all the words of a line cut short with an ellipsis.
+    pub(crate) fn set_whole(line: &PaintedText, whole: String) {
+        if RECORDS.get() {
+            CUT.with(|cut| cut.borrow_mut().push((line.clone(), whole)));
+        }
+    }
+
+    /// All a line painted since [`begin_frame`] says, as the DOM's text has it, where it is drawn cut short: none for a
+    /// line drawn whole.
+    pub fn whole_of(line: &PaintedText) -> Option<String> {
+        CUT.with(|cut| {
+            (cut.borrow().iter())
+                .find(|(short, _)| short.bounds == line.bounds && short.text == line.text)
+                .map(|(_, whole)| whole.clone())
+        })
     }
 
     /// Records what is drawn from now on, or none of it: an app that is read now and then
@@ -650,6 +711,8 @@ mod recording {
         LAYER.set((0, 0));
         DOM_STACK.with(|stack| stack.borrow_mut().clear());
         ABOVE.with(|stack| stack.borrow_mut().clear());
+        AMONG.with(|among| among.borrow_mut().clear());
+        CUT.with(|cut| cut.borrow_mut().clear());
         FRAMES.with(|frames| frames.borrow_mut().remove(&key(window)));
     }
 

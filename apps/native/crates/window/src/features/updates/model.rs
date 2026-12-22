@@ -12,6 +12,7 @@ use althar_contract::{Lane, WorkspaceWorkers};
 use super::hidden::{Kind, hidden_at, hide};
 use crate::host::{Hosted, UpdateGlance};
 use crate::model::{Scope, State, Task};
+use crate::shared::computers::worker_release::WorkerRelease;
 use crate::shared::computers::worker_updates::{
     UpdatingWorker, WorkerUpdates, updating, updating_workers_of,
 };
@@ -29,6 +30,7 @@ pub struct UpdatesModel {
     scope: Scope,
     workers: Rc<Watch<WorkspaceWorkers>>,
     pub updates: WorkerUpdates,
+    release: WorkerRelease,
     /// The update last put aside with none left, said for a moment.
     still: State<Option<Kind>>,
     /// A check asked for here is under way.
@@ -57,6 +59,7 @@ impl UpdatesModel {
             _hearing: updates.hear(scope),
             _host: hearing,
             updates,
+            release: WorkerRelease::new(host.workers(), scope),
             still: State::new(None, scope),
             checking: State::new(false, scope),
             polling: State::new(None, scope),
@@ -108,9 +111,9 @@ impl UpdatesModel {
         self.scope.detach(self.host.restart_into_update());
     }
 
-    /// The release the workspace's workers are brought to, as it says it.
+    /// The release the workspace's workers are brought to.
     pub fn newest(&self) -> Option<String> {
-        self.workers.data()?.release.clone()
+        self.release.of(self.workers.data().as_deref())
     }
 
     pub fn workers(&self) -> Vec<UpdatingWorker> {

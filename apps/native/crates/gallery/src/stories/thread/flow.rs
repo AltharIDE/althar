@@ -13,6 +13,11 @@ pub type MakePart = fn(&Props, &mut Window, &mut App) -> El;
 /// so its spacing reads each part's class and rhythm.
 const PARTS: &[(&str, &str, MakePart)] = &[
     (
+        "src/thread/Markdown/Markdown.tsx",
+        "Markdown",
+        crate::stories::reads::markdown::part,
+    ),
+    (
         "src/thread/Thread/Thread.tsx",
         "Thread",
         super::thread::part,
@@ -243,6 +248,14 @@ pub fn held(nodes: Vec<Node>, window: &mut Window, cx: &mut App) -> Vec<Held> {
         {
             let inside = Node::flatten(renders, &node.scope().child(&*element.name));
             // One that reads what only the place it is drawn in gives (the thread's shell) is made here, as a part.
+            // One that is several parts of the flow, and goes on by itself.
+            if *element.name == *"PlayedTurn"
+                && *node.scope().drawing().file == *super::played_turn::STORIES
+                && let Some(props) = node.props()
+            {
+                all.extend(super::played_turn::played_turn(&props, window, cx));
+                continue;
+            }
             if let Some((_, _, make)) = LOCAL_PARTS.iter().find(|(file, name, _)| {
                 *file == &*node.scope().drawing().file && *name == &*element.name
             }) && let Some(props) = node.props()
@@ -269,7 +282,12 @@ pub fn held(nodes: Vec<Node>, window: &mut Window, cx: &mut App) -> Vec<Held> {
         {
             let inside = props.nodes("children");
             if inside.iter().any(is_part) {
-                all.push(Held::El(column(inside, window, cx)));
+                let mut block = column(inside, window, cx);
+                // What its CSS reads from above (`[data-term='dark'] .snippet`).
+                if let Some(term) = props.str("data-term") {
+                    block = block.attr("data-term", term.to_owned());
+                }
+                all.push(Held::El(block));
                 continue;
             }
         }

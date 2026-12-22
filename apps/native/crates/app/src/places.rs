@@ -9,8 +9,11 @@ use serde_json::Value;
 /// Where each place is.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Places {
+    pub home: PathBuf,
     pub profile: PathBuf,
     pub worktrees: PathBuf,
+    /// Where the environment says they go (`ALTHAR_WORKTREES`), where it does.
+    pub told_worktrees: Option<PathBuf>,
     /// The folder the person chose in Settings for new tasks' folders, where they chose one.
     pub chosen_worktrees: Option<PathBuf>,
     /// The window's own folder: what it remembers, beside the profile's.
@@ -87,6 +90,7 @@ impl Places {
                 })
         };
         // The folder chosen in Settings counts only where the environment names none, outside a Flatpak.
+        let told = told_worktrees.clone().map(PathBuf::from);
         let chosen_worktrees = match told_worktrees {
             _ if sandboxed => None,
             Some(_) => None,
@@ -119,8 +123,10 @@ impl Places {
         };
         Places {
             compile_cache: window.join("compile-cache"),
+            home: finding.home.to_owned(),
             profile,
             worktrees,
+            told_worktrees: told,
             chosen_worktrees,
             window,
             logs,
