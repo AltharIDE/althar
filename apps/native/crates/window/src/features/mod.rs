@@ -14,6 +14,7 @@ pub mod finder;
 pub mod foot;
 pub mod home;
 pub mod new_project;
+pub mod phones;
 pub mod project;
 pub mod project_settings;
 #[cfg(feature = "views")]

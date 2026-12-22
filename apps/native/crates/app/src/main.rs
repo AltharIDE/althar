@@ -57,6 +57,7 @@ use althar_shell::quit::{LastClosed, QuitAnswer, QuitTesting, Quitting, last_clo
 use althar_shell::runtime::{Runtime, RuntimeOptions, ToRuntime};
 use althar_shell::services::{Services, ServicesOptions, packaged};
 use althar_shell::windows::{OPENS_AT, SMALLEST};
+use althar_window::features::phones::view::PhonesDialog;
 use althar_window::features::quit::QuitDialog;
 use althar_window::features::report::report_words::ProblemAbout;
 use althar_window::features::report::view::ReportDialog;
@@ -819,8 +820,13 @@ impl Shell {
             let (going, reconnecting, connecting, managing) =
                 (host.clone(), shell.clone(), shell.clone(), shell.clone());
             let window = id.to_owned();
+            let (phones, home) = (shell.clone(), id.to_owned());
+            let name = remote.as_ref().map(|remote| remote.name.clone());
             Some(
                 althar_window::features::workspaces::menu_view::WorkspacesMenu {
+                    pair_phone: Some(Rc::new(move |_, cx| {
+                        phones.phones_dialog(&home, name.clone(), cx);
+                    })),
                     remote,
                     dropped,
                     connecting: coming_back,
@@ -833,6 +839,40 @@ impl Shell {
                 },
             )
         }
+    }
+
+    /// The workspace a window held is on, once it is open.
+    fn workspace_shown(&self, id: &str, cx: &App) -> Option<Rc<althar_client::Workspace>> {
+        let frame = self.frame.borrow().clone()?;
+        let window = frame.read(cx).window(id)?;
+        let live = window.read(cx).live()?;
+        Some(live.read(cx).workspace().clone())
+    }
+
+    /// Shows Pair a phone over the window on show, for its workspace, `id`: this computer's, or another by its `name`.
+    fn phones_dialog(&self, id: &str, name: Option<String>, cx: &mut App) {
+        let Some(frame) = self.frame.borrow().clone() else {
+            return;
+        };
+        let Some(workspace) = self.workspace_shown(id, cx) else {
+            return;
+        };
+        let name = name.unwrap_or_else(|| {
+            let text = &althar_words::words().app.connections.workspace_menu;
+            text.this_mac.to_owned()
+        });
+        let closes = frame.downgrade();
+        let view = cx.new(|cx| {
+            PhonesDialog::new(
+                name,
+                workspace,
+                move |_, cx| {
+                    let _ = closes.update(cx, |frame, cx| frame.show_over(None, cx));
+                },
+                cx,
+            )
+        });
+        frame.update(cx, |frame, cx| frame.show_over(Some(view.into()), cx));
     }
 
     /// Shows Connect a workspace over the window on show, for its workspace.

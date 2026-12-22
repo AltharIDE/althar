@@ -354,7 +354,14 @@ impl WindowView {
                 self.workspaces_menu
                     .as_ref()
                     .and_then(|menu| menu(&workspace, cx)),
-                |bar, menu| {
+                |bar, mut menu| {
+                    // A phone pairs only where the workspace takes that from this window.
+                    menu.pair_phone = menu.pair_phone.filter(|_| {
+                        self.live_of(&workspace).is_some_and(|live| {
+                            let calls = live.read(cx).workspace().calls().clone();
+                            calls.can_call("GetPhoneAccess")
+                        })
+                    });
                     bar.end(crate::features::workspaces::menu_view::workspaces_menu(
                         menu,
                     ))
