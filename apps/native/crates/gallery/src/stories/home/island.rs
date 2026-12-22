@@ -24,6 +24,7 @@ const SCREEN: &str = concat!(
 );
 
 pub fn register(registry: &mut Registry) {
+    registry.story("home-island--from-the-keyboard", from_the_keyboard);
     registry.component("src/home/Island/Island.tsx", "Island", island);
     // Its background is a radial gradient over a linear one of three stops, which the gallery's CSS reader can't say
     // and GPUI can't draw (one linear gradient of two stops): a picture of the two under what it holds, stretched to
@@ -50,6 +51,27 @@ pub fn register(registry: &mut Registry) {
         "src/home/Island/Island.stories.module.css#menuBar",
         "position: absolute; inset: 0 0 auto; height: 32px; background: rgba(22, 24, 32, 0.38)",
     );
+}
+
+/// The story's own render keeps whether it is open.
+fn from_the_keyboard(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
+    let open = window.use_keyed_state((props.id(), "open"), cx, |_, _| false);
+    let mut data = props.de::<IslandProps>();
+    data.open = Some(*open.read(cx));
+    let mut island = props.placed(Island::new(props.id(), data));
+    let sheet = props.children();
+    if !sheet.is_empty() {
+        island = island.sheet(gpui_kit::div().children(sheet));
+    }
+    if let Some(on) = props.handler("onOpenApp") {
+        island = island.on_open_app(move |_, _| on.call(()));
+    }
+    island
+        .on_open_change(move |next, window, cx| {
+            open.update(cx, |open, _| *open = next);
+            window.refresh();
+        })
+        .into_any_element()
 }
 
 fn island(props: &Props, _: &mut Window, _: &mut App) -> AnyElement {
