@@ -22,6 +22,7 @@ use crate::data::merges::{
     Merge, MergeStanding, Merges, Pressing, ShownTask, merge_standing_of, shown_change_of,
 };
 use crate::data::when_green::WhenGreen;
+use crate::features::settings::choices::Choices;
 use crate::model::{Scope, State};
 use crate::shared::conversation::Conversation;
 use crate::shared::merges::merge_here::heads_of;
@@ -410,6 +411,7 @@ struct Inner {
     merges: Merges,
     green: WhenGreen,
     pressed: State<Pressed>,
+    choices: Choices,
     scope: Scope,
 }
 
@@ -442,6 +444,7 @@ impl Outputs {
             green,
             pressed: State::new(Pressed::default(), scope),
             thread_id: thread_id.to_owned(),
+            choices: Choices::new(workspace.clone(), scope),
             workspace,
             conversation,
             scope: scope.clone(),
@@ -799,6 +802,17 @@ impl Outputs {
     /// The route the person chose for its next Ship, where they changed it from its own.
     pub fn ship_choice(&self) -> Option<ShipRoute> {
         self.0.pressed.read(|pressed| pressed.choice.clone())
+    }
+
+    /// The route the person's Ships go unless they choose another, as their settings keep it: none within where they have
+    /// none of their own, and none at all until the settings are read.
+    pub fn default_route(&self) -> Option<Option<ShipRoute>> {
+        Some(self.0.choices.settings()?.ship_route.clone())
+    }
+
+    /// Makes a route the one the person's Ships go.
+    pub fn make_default_route(&self, route: ShipRoute) {
+        self.0.choices.set_ship_route(Some(route));
     }
 
     pub fn choose_route(&self, route: Option<ShipRoute>) {

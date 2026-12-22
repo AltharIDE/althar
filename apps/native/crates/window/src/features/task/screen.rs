@@ -118,6 +118,7 @@ use crate::shared::code::bench::{BENCH, BenchWidth};
 use crate::shared::code::open_in::{
     At, Editor, EditorChoice, EditorKept, Editors, WorkspaceEditors, text_in, text_more,
 };
+use crate::shared::code::picture_view::pictures;
 use crate::shared::code::view::{CodeBeside, editors_elsewhere};
 use crate::shared::composer::comments::CommentOn;
 use crate::shared::composer::drafts::{Drafts, draft_key};
@@ -3064,8 +3065,20 @@ impl Render for TaskScreen {
         over.extend(self.models_browser(cx).map(IntoElement::into_any_element));
         let refused = self.model.turn_undo().review_files();
         let open = self.open_in_change(&head, cx);
+        let image = self.model.changes().is_open().then(|| {
+            let model = &self.model;
+            let at = &head.thread_id;
+            pictures(
+                "change-pictures",
+                model.workspace(),
+                model.scope(),
+                at,
+                window,
+                cx,
+            )
+        });
         over.extend(
-            changes(&head, &self.model, &refused, now, open.0, open.1)
+            changes(&head, &self.model, &refused, now, open.0, open.1, image)
                 .map(IntoElement::into_any_element),
         );
         if let Some(asked) = self.model.turn_undo().asked()
