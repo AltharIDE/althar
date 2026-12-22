@@ -1,9 +1,9 @@
 //! A canvas beside a conversation, drawn (`CanvasHost.tsx`): the kit's `CanvasPanel`, its versions stepped with `[` and
 //! `]`, its comments gathered in the conversation's draft, and what is on it by its kind: a document and a diagram in
-//! Althar's own Markdown, a drawing and a picture as pictures, a page and boards in the app's web content.
+//! Althar's own Markdown, a drawing and a picture as pictures, a page, boards and a file in its viewer in the app's web
+//! content.
 //!
-//! Not here yet: a comment on the words selected in a document (Markdown has no selection), a file in the viewer, saving
-//! to a repository, downloading a whole version, and the artifact's room.
+//! Not here yet: a comment on the words selected in a document (Markdown has no selection), and the artifact's room.
 
 use std::rc::Rc;
 use std::sync::Arc;
@@ -16,15 +16,16 @@ use althar_kit_thread::canvas_panel::{
 };
 use althar_words::words;
 use gpui_kit::{
-    AnyElement, App, Context, Entity, FocusHandle, Image, ImageFormat, InteractiveElement as _,
-    IntoElement, KeyDownEvent, ParentElement as _, Pixels, Render, Role, SMOOTH_SVG_SCALE_FACTOR,
-    SharedString, Size, StatefulInteractiveElement as _, Styled as _, Subscription, Task,
-    WeakEntity, Window, canvas, div, img, prelude::FluentBuilder as _, px, size,
+    AnyElement, AnyView, App, Context, Entity, FocusHandle, Image, ImageFormat,
+    InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Pixels, Render, Role,
+    SMOOTH_SVG_SCALE_FACTOR, SharedString, Size, StatefulInteractiveElement as _, Styled as _,
+    Subscription, Task, WeakEntity, Window, canvas, div, img, prelude::FluentBuilder as _, px,
+    size,
 };
 
 use super::model::{CanvasModel, Drawn, OpenCanvas, number_of, on_board, pins_of};
 use crate::features::browser::host::{
-    self, CanvasAt, CanvasNews, CanvasPlace, CanvasPointed, Chip,
+    self, CanvasAt, CanvasNews, CanvasPlace, CanvasPointed, Chip, FileAt,
 };
 use crate::shared::composer::comments::{CommentOn, Comments, Hearing};
 use crate::shared::composer::picked::sized;
@@ -57,6 +58,13 @@ struct Pictured {
     _reading: Task<()>,
 }
 
+/// A file in the viewer, for the version it was made for.
+struct Filed {
+    version: u32,
+    /// None where this computer can't draw it.
+    view: Option<AnyView>,
+}
+
 /// A comment being written on a part of a board.
 struct Writing {
     pointed: Box<CanvasPointed>,
@@ -76,6 +84,7 @@ pub struct CanvasScreen {
     draft: Option<CanvasDraft>,
     placed: Option<Placed>,
     pictured: Option<Pictured>,
+    filed: Option<Filed>,
     /// The room a picture has, as it was last laid out.
     room: Option<Size<Pixels>>,
     /// The version whose view said it is drawn.
@@ -136,6 +145,7 @@ impl CanvasScreen {
             draft,
             placed: None,
             pictured: None,
+            filed: None,
             room: None,
             drawn: None,
             comment_asked: 0,
@@ -165,10 +175,10 @@ impl CanvasScreen {
             return false;
         };
         match self.model.drawn() {
-            Some(Drawn::Page | Drawn::Boards(_)) => self.drawn == Some(version),
+            Some(Drawn::Page | Drawn::Boards(_) | Drawn::File) => self.drawn == Some(version),
             Some(Drawn::Picture | Drawn::Svg(_)) => (self.pictured.as_ref())
                 .is_some_and(|it| it.version == version && matches!(it.image, Some(Ok(_)))),
-            Some(Drawn::Markdown(_) | Drawn::File) => true,
+            Some(Drawn::Markdown(_)) => true,
             None => false,
         }
     }
@@ -375,6 +385,37 @@ impl CanvasScreen {
         self.placed.as_ref()?.place.clone()
     }
 
+    /// The version shown's file in the viewer, made as it first shows and let go with it.
+    fn file(&mut self, cx: &mut Context<CanvasScreen>) -> Option<AnyView> {
+        let version = self.model.version()?;
+        let number = number_of(&version);
+        if self
+            .filed
+            .as_ref()
+            .is_none_or(|filed| filed.version != number)
+        {
+            let me = cx.weak_entity();
+            let drawn = Rc::new(move |cx: &mut App| {
+                let _ = me.update(cx, |this, cx| {
+                    if this.filed.as_ref().is_some_and(|it| it.version == number) {
+                        this.drawn = Some(number);
+                        cx.notify();
+                    }
+                });
+            });
+            let at = FileAt::Artifact {
+                manifest: version.manifest.clone(),
+                path: version.entry.clone(),
+            };
+            let view = host::host(cx).and_then(|host| host.viewer(at, drawn, cx));
+            self.filed = Some(Filed {
+                version: number,
+                view,
+            });
+        }
+        self.filed.as_ref()?.view.clone()
+    }
+
     /// A picture of the version shown: a drawing's own words, or a file of the artifact store.
     fn picture(
         &mut self,
@@ -554,6 +595,12 @@ impl Render for CanvasScreen {
                 None
             }
         };
+        let file = if drawn == Some(Drawn::File) {
+            self.file(cx)
+        } else {
+            self.filed = None;
+            None
+        };
         if self.is_drawn() {
             self.model.see();
         }
@@ -561,9 +608,8 @@ impl Render for CanvasScreen {
         let words = words().kit.thread.canvas_panel;
         let failed = self.model.failed().or_else(|| {
             let web = matches!(drawn, Some(Drawn::Page | Drawn::Boards(_))) && placed.is_none();
-            // A file has no viewer beside a conversation yet.
-            (web || self.unreadable() || drawn == Some(Drawn::File))
-                .then(|| words.failed.to_owned())
+            let unshown = drawn == Some(Drawn::File) && file.is_none();
+            (web || self.unreadable() || unshown).then(|| words.failed.to_owned())
         });
         let props = CanvasPanelProps {
             name: (summary.as_ref()).map_or_else(Default::default, |it| it.name.clone().into()),
@@ -589,7 +635,7 @@ impl Render for CanvasScreen {
             }),
             fill: matches!(
                 drawn,
-                Some(Drawn::Page | Drawn::Boards(_) | Drawn::Picture | Drawn::Svg(_))
+                Some(Drawn::Page | Drawn::Boards(_) | Drawn::File | Drawn::Picture | Drawn::Svg(_))
             ),
             loading: failed.is_none() && self.model.loading(),
             error: failed.map(Into::into),
@@ -652,6 +698,9 @@ impl Render for CanvasScreen {
                     )
                     .into_any_element(),
             ),
+            (Some(Drawn::File), _) => {
+                file.map(|file| div().size_full().child(file).into_any_element())
+            }
             _ => picture,
         };
         div()
