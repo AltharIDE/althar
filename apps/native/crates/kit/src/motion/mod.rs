@@ -26,6 +26,7 @@ pub mod beat;
 pub mod edge_morph;
 pub mod leave_behind;
 pub mod list_motion;
+pub mod message_motion;
 mod moved;
 pub mod pace;
 pub mod reorder;
