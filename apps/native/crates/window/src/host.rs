@@ -17,6 +17,7 @@ use std::sync::Arc;
 use futures_lite::future::{BoxedLocal, FutureExt};
 use serde_json::Value;
 
+use crate::shared::computers::worker_host::WorkersHost;
 use crate::shared::items::files::Attached;
 use crate::shared::items::images::{PictureType, ReadImage, picture_url};
 use crate::shared::window::preferences::Preferences;
@@ -52,6 +53,54 @@ pub struct ClonePlace {
 pub enum PickFor {
     Project,
     Account,
+}
+
+/// Who decided where new tasks' folders go: the environment, the person, the platform; or a Flatpak, where only its own
+/// folder can be used.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PlacedBy {
+    Environment,
+    Setting,
+    #[default]
+    Default,
+    Sandboxed,
+}
+
+/// Why the folder chosen for them can't be used now: new ones go to the default meanwhile.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PlaceTrouble {
+    Missing,
+    Unwritable,
+}
+
+/// Where new tasks' folders go (`TaskFolders`), each path as the person knows the place.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TaskFolderPlace {
+    /// The folder chosen, else where they go.
+    pub shown: String,
+    /// The folder above it, then its own name.
+    pub crumbs: (String, String),
+    /// Where new ones go now, which is the default where the chosen one can't be used.
+    pub in_use: String,
+    /// Where the platform keeps them, and its crumbs.
+    pub default_folder: String,
+    pub default_crumbs: (String, String),
+    pub from: PlacedBy,
+    pub trouble: Option<PlaceTrouble>,
+    /// The free space of its disk, in bytes; none where it couldn't be read.
+    pub free: Option<u64>,
+    /// Earlier places that still hold tasks' folders, each with how many.
+    pub earlier: Vec<(String, usize)>,
+}
+
+/// What Settings asks of where new tasks' folders go (the renderer's `TaskFoldersHost`). What fails says why, in words.
+pub trait TaskFoldersHost {
+    fn read(&self) -> BoxedLocal<Result<TaskFolderPlace, String>>;
+    /// Another folder, from the system's picker; none where the person cancels, and a refusal says why.
+    fn choose(&self) -> BoxedLocal<Result<Option<TaskFolderPlace>, String>>;
+    fn use_default(&self) -> BoxedLocal<Result<TaskFolderPlace, String>>;
+    /// Opens it in the system's file manager.
+    fn show(&self) -> BoxedLocal<Result<(), String>>;
 }
 
 /// The system the app runs on, as the window words things by it.
@@ -330,6 +379,17 @@ pub trait Host {
     fn restart_into_update(&self) -> BoxedLocal<()> {
         async {}.boxed_local()
     }
+
+    /// Where new tasks' folders go on this computer; none where this window can't choose it.
+    fn task_folders(&self) -> Option<Rc<dyn TaskFoldersHost>> {
+        None
+    }
+
+    /// Adds the workspace's workers over SSH, and asks those already added; none where the app can't reach the
+    /// person's SSH.
+    fn workers(&self) -> Option<Rc<dyn WorkersHost>> {
+        None
+    }
 }
 
 /// Work already on main that isn't released yet, behind its flag.
@@ -391,7 +451,7 @@ pub struct UpdateGlance {
 }
 
 /// A host for a test: what it says, and the rest on their defaults.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Default)]
 pub struct FakeHost {
     pub platform: Platform,
     pub app_version: Option<String>,
@@ -427,9 +487,21 @@ pub struct FakeHost {
     /// Where the update stands, and the checks and restarts asked for.
     pub update: Rc<RefCell<Option<UpdateGlance>>>,
     pub update_asked: Rc<RefCell<Vec<&'static str>>>,
+    /// Where new tasks' folders go.
+    pub task_folders: Option<Rc<dyn TaskFoldersHost>>,
+    /// The workers it adds and asks.
+    pub workers: Option<Rc<dyn WorkersHost>>,
 }
 
 impl Host for FakeHost {
+    fn task_folders(&self) -> Option<Rc<dyn TaskFoldersHost>> {
+        self.task_folders.clone()
+    }
+
+    fn workers(&self) -> Option<Rc<dyn WorkersHost>> {
+        self.workers.clone()
+    }
+
     fn platform(&self) -> Platform {
         self.platform
     }

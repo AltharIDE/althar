@@ -994,10 +994,8 @@ impl TaskScreen {
     }
 
     fn settings(&self, section: &str, cx: &mut App) {
-        let at = crate::navigation::At::Settings {
-            section: section.to_owned(),
-        };
-        self.goes.go(Place::on(self.workspace.clone(), at), cx);
+        let place = Place::settings(section).in_workspace(self.workspace.clone());
+        self.goes.go(place, cx);
     }
 
     /// What is open beside the thread, on its workbench: as wide as the person drew it.

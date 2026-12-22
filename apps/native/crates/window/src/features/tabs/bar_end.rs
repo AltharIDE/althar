@@ -7,7 +7,7 @@ use std::rc::Rc;
 use althar_client::reads::cache::Watch;
 use althar_client::reads::keys;
 use althar_client::{HERE, Workspace};
-use althar_contract::Status;
+use althar_contract::{Status, WorkspaceWorkers};
 use gpui_kit::{AnyElement, Context, Entity, IntoElement, Task};
 use jiff::Timestamp;
 
@@ -20,6 +20,7 @@ use crate::features::usage::view::{OnSignIn, plan_bar, sign_in_ending};
 use crate::host::Hosted;
 use crate::model::State;
 use crate::shared::computers::places::PlacesModel;
+use crate::shared::computers::polled::Polled;
 use crate::shared::window::preferences::{PreferenceStore, PreferencesModel};
 use crate::state::Saved;
 use crate::views::live::{Live, scope};
@@ -32,6 +33,8 @@ pub struct BarEnd {
     quick: QuickSettings,
     /// This computer's Althar, by its runtime; another workspace's says its own release, so the app's is the host's.
     status: Option<Watch<Status>>,
+    /// The workspace's workers, read while the workspaces' menu is open, so Manage workers… is there where it has some.
+    workers: Polled<WorkspaceWorkers>,
     signs_in: OnSignIn,
     _telling: Task<()>,
 }
@@ -50,6 +53,7 @@ impl BarEnd {
         let told = scope.clone();
         let signing = goes.clone();
         BarEnd {
+            workers: Polled::new(workspace.clone(), keys::workers, &scope),
             updates: Rc::new(UpdatesModel::new(
                 workspace.clone(),
                 host.clone(),
@@ -114,6 +118,16 @@ impl BarEnd {
 
     pub fn close_quick(&self) {
         self.quick.open.update_if(std::mem::take);
+    }
+
+    /// The workspaces' menu opened, or closed.
+    pub fn menu_opened(&self, open: bool) {
+        self.workers.set_shown(open);
+    }
+
+    /// Whether the workspace has workers to manage, while its menu is open.
+    pub fn has_workers(&self) -> bool {
+        (self.workers.data()).is_some_and(|workers| !workers.workers.is_empty())
     }
 
     /// Its parts, in the bar's order.

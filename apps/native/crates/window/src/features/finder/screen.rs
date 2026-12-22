@@ -103,7 +103,13 @@ impl FinderOverlay {
                         .place_loose(&draft_key::coordinator(&project_id));
                     Place::project(project_id)
                 }
-                Opens::Settings { section } => Place::on(String::new(), At::Settings { section }),
+                Opens::Settings { section } => Place::on(
+                    String::new(),
+                    At::Settings {
+                        section,
+                        worker: None,
+                    },
+                ),
                 // On this computer, wherever the finder is open.
                 Opens::NewProject { .. } => {
                     self.goes.tell(Going::Bar(Bar::NewProject), cx);

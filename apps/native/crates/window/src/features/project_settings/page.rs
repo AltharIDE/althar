@@ -4,7 +4,7 @@
 //! beside them, the section open. Each change goes out at once, and one that didn't hold says why where it was made.
 //! Connecting a code host or tracker opens over the page.
 //!
-//! Not ported: what an agent changed of a section (`ChangedBy`), and what another computer's workspace keeps to itself
+//! Not ported: what another computer's workspace keeps to itself
 //! (`WorkspaceHolds`).
 
 use std::collections::HashSet;
@@ -52,6 +52,8 @@ use crate::features::rules::model::RulesModel;
 use crate::features::rules::view::{Rules, RulesLook};
 use crate::features::runs::dialogs_view::RunDialogs;
 use crate::features::runs::model::RunsModel;
+use crate::features::settings::changed_by::ChangedBy;
+use crate::features::settings::changed_by_view::changed_by;
 use crate::host::Hosted;
 use crate::model::{Scope, State};
 use crate::navigation::Place;
@@ -98,6 +100,8 @@ pub struct ProjectSettingsScreen {
     artifacts: Rc<ArtifactsModel>,
     /// Its rules, here and not in their section, so a change on its way outlasts a look at another.
     rules: RulesModel,
+    /// What agents changed of each section.
+    changed: Rc<ChangedBy>,
     /// Althar's own settings: whether its seal goes on pull requests.
     althar: Setting,
     tasks: State<TasksLook>,
@@ -145,6 +149,7 @@ impl ProjectSettingsScreen {
             toward: Rc::new(WorkToward::new(workspace.clone(), &scope, project_id)),
             bound: ProjectTrackerModel::new(workspace.clone(), project_id, &scope),
             rules: RulesModel::new(workspace.clone(), project_id, &scope),
+            changed: Rc::new(ChangedBy::new(&workspace, Some(project_id), &scope)),
             althar: Setting::new(workspace.clone(), &scope, true),
             tasks: State::new(TasksLook::default(), &scope),
             ruling: State::new(RulesLook::default(), &scope),
@@ -210,6 +215,7 @@ impl ProjectSettingsScreen {
     pub fn set_shown(&self, shown: bool, cx: &App) {
         self.model.set_shown(shown);
         self.repositories.set_shown(shown);
+        self.changed.set_shown(shown);
         self.runs.model.set_shown(shown);
         self.instructions.read(cx).set_shown(shown);
     }
@@ -564,7 +570,8 @@ impl Render for ProjectSettingsScreen {
             }
         };
         // As the page's `.body` sets its sections apart.
-        let body = body.into_iter().fold(
+        let changed = changed_by(&self.changed, &format!("project/{}", self.section));
+        let body = (changed.into_iter().chain(body)).fold(
             El::new().style("display", "grid").style("gap", "30px"),
             El::element,
         );

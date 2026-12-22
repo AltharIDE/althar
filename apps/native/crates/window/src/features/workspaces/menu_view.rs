@@ -30,6 +30,8 @@ static STYLES: Module = Module::new("renderer/features/workspaces/Workspaces.mod
 
 /// What a press in it does.
 pub type Then = Rc<dyn Fn(&mut Window, &mut App)>;
+/// Hears the menu open and close.
+pub type Opens = Rc<dyn Fn(bool, &mut Window, &mut App)>;
 /// Goes to a workspace by what the app opens it by.
 pub type Go = Rc<dyn Fn(&str, &mut Window, &mut App)>;
 
@@ -49,8 +51,14 @@ pub struct WorkspacesMenu {
     pub reconnect: Then,
     pub connect: Then,
     pub manage: Then,
+    /// Adds a worker to the window's workspace, in Settings › Computers.
+    pub add_worker: Option<Then>,
+    /// Its workers, in Settings › Computers, where it has any.
+    pub manage_workers: Option<Then>,
     /// Pairs a phone with the window's workspace, where the window may.
     pub pair: Option<Then>,
+    /// The menu opened, or closed.
+    pub on_open: Option<Opens>,
 }
 
 fn glyph_of(workspace: &RemoteWorkspace) -> IconName {
@@ -191,6 +199,23 @@ pub fn workspaces_menu(given: WorkspacesMenu) -> El {
                 .icon(IconName::Gear)
                 .on_select(move |_, window, cx| manage(window, cx)),
         );
+    }
+    if let Some(add) = given.add_worker.clone() {
+        menu = menu.child(MenuSeparator::new()).child(
+            MenuItem::new(text.add_worker)
+                .icon(IconName::Plus)
+                .on_select(move |_, window, cx| add(window, cx)),
+        );
+        if let Some(manage) = given.manage_workers.clone() {
+            menu = menu.child(
+                MenuItem::new(text.manage_workers)
+                    .icon(IconName::Worker)
+                    .on_select(move |_, window, cx| manage(window, cx)),
+            );
+        }
+    }
+    if let Some(on_open) = given.on_open.clone() {
+        menu = menu.on_open_change(move |open, window, cx| on_open(open, window, cx));
     }
     if let Some(pair) = given.pair.clone() {
         menu = menu.child(MenuSeparator::new()).child(

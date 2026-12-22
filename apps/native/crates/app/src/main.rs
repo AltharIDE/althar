@@ -39,10 +39,12 @@ mod pictures;
 mod places;
 mod quitting;
 mod signals;
+mod task_folders;
 mod tray;
 mod tunnels;
 mod updating;
 mod window_host;
+mod workers;
 mod zoom;
 
 use std::cell::{Cell, RefCell};
@@ -54,6 +56,7 @@ use althar_client::elsewhere::controller::Opening;
 use althar_client::{HERE, Workspaces};
 use althar_shell::links::{DraftLink, HeldLinks, LinkApp, LinkDoes, link_among};
 use althar_shell::places::pictures::Store;
+use althar_shell::places::task_folders::Starts;
 use althar_shell::preferences::Appearance;
 use althar_shell::preferences::flags::HeldFlags;
 use althar_shell::preferences::language::{put_language_in_use, saved_language, system_languages};
@@ -262,7 +265,13 @@ fn main() {
         let data = window_host::DataPlaces {
             profile: kept.profile,
             logs: kept.logs,
-            worktrees: kept.worktrees,
+        };
+        let task_root = Starts {
+            home: kept.home,
+            env: kept.told_worktrees,
+            sandboxed: std::env::var_os("FLATPAK_ID").is_some(),
+            fallback: kept.worktrees,
+            chosen: kept.chosen_worktrees,
         };
         // The pictures the window draws, by addresses of Althar's own.
         let sent = pictures::Sent::default();
@@ -279,6 +288,7 @@ fn main() {
                 updates: update_asks,
                 update_changes,
             },
+            task_root,
             cx,
         ));
         cx.set_global(chrome.double_click());
@@ -859,7 +869,10 @@ impl Shell {
                     connect: Rc::new(move |_, cx| connecting.connect_dialog(cx)),
                     manage: Rc::new(move |_, cx| managing.manage(true, cx)),
                     // The window's own to say.
+                    add_worker: None,
+                    manage_workers: None,
                     pair: None,
+                    on_open: None,
                 },
             )
         }

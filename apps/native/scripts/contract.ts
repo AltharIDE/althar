@@ -59,6 +59,13 @@ const RENAMED: Record<string, string> = { ApiErrorEncoded: 'ApiError' }
  */
 const LENIENT = new Set(['ErrorCode'])
 
+/**
+ * Fields of an answer that may be left out or be null, the two meaning different things (`optionalKey(NullOr(…))`, which
+ * the schema writes as it writes `optional(…)`): read apart, as a payload's are. `seen` is null for a worker that never
+ * connected, and left out where the workspace can't say.
+ */
+const TOLD_APART = new Set(['WorkspaceWorker.seen'])
+
 const KEYWORDS = new Set(
   'as async await break const continue crate do dyn else enum extern false fn for gen if impl in let loop macro match mod move mut priv pub ref return self static struct super trait true try type typeof unsafe unsized use virtual where while yield abstract become box final override'.split(
     ' ',
@@ -625,7 +632,7 @@ const emitStruct = (type: Extract<Named, { kind: 'struct' }>, owner: string): st
     const attributes: Array<string> = []
     if (field.rust.replace(/^r#/, '') !== field.json) attributes.push(`rename = ${quote(field.json)}`)
     let ty = boxedRust(field.ty)
-    const tri = !field.required && field.nulls === 2 && sent.has(type.name)
+    const tri = !field.required && ((field.nulls === 2 && sent.has(type.name)) || TOLD_APART.has(`${type.name}.${field.json}`))
     if (!field.required) {
       if (tri) {
         ty = `Option<${ty}>`

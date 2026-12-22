@@ -15,6 +15,7 @@ use althar_shell::places::pictures;
 use althar_shell::places::repositories::{
     FoundIds, clone_place_for, code_home, find_repositories, places_for, shown_at, still_found,
 };
+use althar_shell::places::task_folders::{Root, Starts};
 use althar_shell::preferences::AppPreferences;
 use althar_shell::preferences::consent::do_not_track;
 use althar_shell::preferences::flags::HeldFlags;
@@ -28,8 +29,9 @@ use althar_shell::system::sounds::{SOUNDS, alert_sounds, play_sound};
 use althar_window::host::{
     AddedFrom, ClonePlace, Feature, FoundRepositories, FoundRepository, Host, ImageRefused,
     NotificationsShown, OpenedReport, PickFor, ReportChoices, SentReport, StoragePlace,
-    UpdateGlance,
+    TaskFoldersHost, UpdateGlance,
 };
+use althar_window::shared::computers::worker_host::WorkersHost;
 use althar_window::shared::items::files::{Attached, Why};
 use althar_window::shared::items::images::{PictureType, ReadImage, picture_url};
 use althar_window::shared::window::preferences::Preferences;
@@ -39,7 +41,9 @@ use gpui_kit::{App, AsyncApp, PathPromptOptions, SharedString, Task};
 use serde_json::Value;
 
 use crate::pictures::Sent as SentPictures;
+use crate::task_folders::AppTaskFolders;
 use crate::updating::{Done, UpdateAsk};
+use crate::workers::AppWorkers;
 
 /// How long the runtime may take to grant a folder: it only keeps it, unless it is still starting.
 const GRANT_WAIT: Duration = Duration::from_secs(30);
@@ -48,7 +52,6 @@ const GRANT_WAIT: Duration = Duration::from_secs(30);
 pub struct DataPlaces {
     pub profile: PathBuf,
     pub logs: PathBuf,
-    pub worktrees: PathBuf,
 }
 
 /// The preferences as the window has them: those of the shell's it reads.
@@ -85,6 +88,10 @@ const REPORTS_FROM: u64 = 0;
 pub struct AppHost {
     services: Arc<Services>,
     reaches: Reaches,
+    /// Where new tasks' folders go, chosen in Settings.
+    task_root: Arc<Root>,
+    /// The workers added and asked over SSH, for every window.
+    workers: Rc<AppWorkers>,
     places: DataPlaces,
     /// The repositories offered, by the id the window has for each: only these are granted by id.
     found: Arc<FoundIds>,
@@ -102,6 +109,7 @@ impl AppHost {
         places: DataPlaces,
         sent: SentPictures,
         reaches: Reaches,
+        task_root: Starts,
         cx: &App,
     ) -> AppHost {
         let update_heard = Hearers::default();
@@ -121,6 +129,8 @@ impl AppHost {
             }
         });
         AppHost {
+            task_root: Arc::new(Root::new(task_root)),
+            workers: AppWorkers::new(&places.profile, services.clone(), cx),
             update_heard,
             _update,
             services,
@@ -154,7 +164,7 @@ impl AppHost {
 
 /// The folders the person picks: those a spec said, in a test build, else the system's picker's; none where they cancel.
 /// GPUI's picker has no title or folder to open at of its own, which Electron's has.
-fn picking(
+pub fn picking(
     prompt: impl Into<SharedString>,
     several: bool,
     cx: &AsyncApp,
@@ -505,15 +515,15 @@ impl Host for AppHost {
         vec![
             (StoragePlace::Profile, said(&self.places.profile)),
             (StoragePlace::Logs, said(&self.places.logs)),
-            (StoragePlace::Worktrees, said(&self.places.worktrees)),
+            (StoragePlace::Worktrees, said(&self.task_root.now())),
         ]
     }
 
     fn show_storage(&self, place: StoragePlace) -> Result<(), String> {
         let path = match place {
-            StoragePlace::Profile => &self.places.profile,
-            StoragePlace::Logs => &self.places.logs,
-            StoragePlace::Worktrees => &self.places.worktrees,
+            StoragePlace::Profile => self.places.profile.clone(),
+            StoragePlace::Logs => self.places.logs.clone(),
+            StoragePlace::Worktrees => self.task_root.now(),
         };
         open_external(&path.to_string_lossy()).map_err(|error| error.to_string())
     }
@@ -580,6 +590,19 @@ impl Host for AppHost {
 
     fn restart_into_update(&self) -> BoxedLocal<()> {
         self.of_update(UpdateAsk::Restart)
+    }
+
+    fn task_folders(&self) -> Option<Rc<dyn TaskFoldersHost>> {
+        Some(Rc::new(AppTaskFolders {
+            root: self.task_root.clone(),
+            services: self.services.clone(),
+            runtime: self.reaches.runtime.clone(),
+            cx: self.cx.clone(),
+        }))
+    }
+
+    fn workers(&self) -> Option<Rc<dyn WorkersHost>> {
+        Some(self.workers.clone())
     }
 
     fn do_not_track(&self) -> bool {
