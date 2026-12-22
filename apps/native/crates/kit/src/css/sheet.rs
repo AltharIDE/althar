@@ -129,10 +129,9 @@ impl Sheet {
 
     /// The last `@keyframes` of that name that `holds`.
     pub fn keyframes(&self, name: &str, holds: impl Fn(&[u16]) -> bool) -> Option<&Keyframes> {
-        self.keyframes
-            .iter()
-            .rev()
-            .find(|keyframes| keyframes.name == name && holds(&keyframes.conditions))
+        self.keyframes.iter().rev().find(|keyframes| {
+            keyframes.name.eq_ignore_ascii_case(name) && holds(&keyframes.conditions)
+        })
     }
 
     /// Whether the module has a class `name`.
