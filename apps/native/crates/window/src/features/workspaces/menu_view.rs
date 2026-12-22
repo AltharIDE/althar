@@ -25,6 +25,7 @@ use gpui_kit::{
 };
 
 use super::manage::{opened_ago, where_of};
+use super::manage_view::reached;
 use super::menu::{AHome, Standing, goes_elsewhere, others_of, standing_of};
 use super::setup::{ChipIcon, ChipTone, chip_of};
 
@@ -86,7 +87,13 @@ fn glyph_of(workspace: &RemoteWorkspace) -> IconName {
 }
 
 /// The menu, from its chip or its plug; `open`, as the window holds it, since ⌘⇧H opens it too.
-pub fn workspaces_menu(given: WorkspacesMenu, open: bool, opens: Opens) -> Placed {
+pub fn workspaces_menu(
+    given: WorkspacesMenu,
+    open: bool,
+    opens: Opens,
+    window: &mut Window,
+    cx: &mut App,
+) -> Placed {
     let text = words().app.connections.workspace_menu;
     let this = words().app.connections.manage_workspaces.this_computer;
     let own = given
@@ -264,7 +271,7 @@ pub fn workspaces_menu(given: WorkspacesMenu, open: bool, opens: Opens) -> Place
                 .on_select(move |_, window, cx| pair(window, cx)),
         );
     }
-    let setting = (given.setup.clone()).map(|(setup, show)| setup_chip(&setup, show));
+    let setting = (given.setup.clone()).map(|(setup, show)| setup_chip(&setup, show, window, cx));
     // Where the window's connection dropped, Reconnect beside the chip.
     let again = given
         .remote
@@ -292,7 +299,7 @@ pub fn workspaces_menu(given: WorkspacesMenu, open: bool, opens: Opens) -> Place
 
 /// A setup going on with its dialog closed: where it's got to, and a press brings the dialog back as it is. It's the
 /// person's to answer where it waits (its key), red where it stopped on a trouble.
-fn setup_chip(setup: &WorkspaceSetup, show: Then) -> El {
+fn setup_chip(setup: &WorkspaceSetup, show: Then, window: &mut Window, cx: &mut App) -> El {
     let chip = chip_of(setup);
     let icon = match chip.icon {
         ChipIcon::Spin => None,
@@ -306,12 +313,10 @@ fn setup_chip(setup: &WorkspaceSetup, show: Then) -> El {
         ChipTone::Down => el(&STYLES, "chipDown"),
         ChipTone::Ask => el(&SET_UP, "chipAsk"),
     };
-    let mut button = el(&STYLES, "chip")
-        .tag("button")
+    let (button, host) = reached(el(&STYLES, "chip"), "setup-chip", window, cx);
+    let mut button = button
         .id("setup-chip")
-        .on(div()
-            .id("setup-chip")
-            .role(Role::Button)
+        .on(host
             .aria_label(chip.label)
             .on_click(move |_, window, cx| show(window, cx)))
         .observed()
