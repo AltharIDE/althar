@@ -141,6 +141,8 @@ pub struct Extra {
     pub cursor: Option<CursorStyle>,
     /// `content`: `Some(None)` for `none` and `normal`.
     pub content: Option<Option<SharedString>>,
+    /// `content: attr(data-words)`: the attribute whose value it is, read off the pseudo-element's own element.
+    pub content_attr: Option<SharedString>,
     pub z_index: Option<i32>,
     /// `pointer-events`: whether the pointer reaches it.
     pub pointer_events: Option<bool>,
@@ -730,14 +732,24 @@ impl Css {
                 None => false,
             },
             "cursor" => set(&mut extra.cursor, ident.and_then(cursor)),
-            "content" => set(
-                &mut extra.content,
-                match one {
-                    Some(Term::Quoted(text)) => Some(Some(text.clone().into())),
-                    Some(Term::Ident(none)) if none == "none" || none == "normal" => Some(None),
+            "content" => {
+                extra.content_attr = match one {
+                    Some(Term::Function(attr, name)) if attr == "attr" => {
+                        Some(name.trim().to_owned().into())
+                    }
                     _ => None,
-                },
-            ),
+                };
+                let read = extra.content_attr.is_some();
+                set(
+                    &mut extra.content,
+                    match one {
+                        Some(Term::Function(..)) if read => Some(Some(SharedString::default())),
+                        Some(Term::Quoted(text)) => Some(Some(text.clone().into())),
+                        Some(Term::Ident(none)) if none == "none" || none == "normal" => Some(None),
+                        _ => None,
+                    },
+                )
+            }
             "z-index" => set(
                 &mut extra.z_index,
                 match one {

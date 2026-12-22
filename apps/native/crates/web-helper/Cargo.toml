@@ -17,6 +17,10 @@ cef = { version = "=158.1.1", default-features = false }
 base64 = "=0.22.1"
 serde_json.workspace = true
 
+# Whether the system gives Chromium its sandbox (`src/sandbox.rs`).
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "=0.2.192"
+
 # The application CEF asks on macOS (`src/application.rs`): the version CEF's crate already builds on.
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "=0.6.5"

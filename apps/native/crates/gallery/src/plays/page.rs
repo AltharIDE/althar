@@ -368,7 +368,8 @@ fn node_of(aria: &Value, record: &observe::Node, parent: Option<u64>) -> Node {
     Node {
         id: record.id,
         parent,
-        role: roles::aria(raw),
+        // A table's cells, which a capture leaves out and a query finds.
+        role: roles::aria(raw).or_else(|| (raw == "Cell").then_some("cell")),
         name: text("label").unwrap_or_default(),
         description: text("description").unwrap_or_default(),
         // A field of several lines keeps its lines, as a browser gives its value.

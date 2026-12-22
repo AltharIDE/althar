@@ -84,7 +84,7 @@ impl Default for Blocks {
 impl Blocks {
     /// A thread with no blocks yet, which opens at its bottom and follows it.
     pub fn new() -> Blocks {
-        let list = ListState::new(0, ListAlignment::Bottom, px(OVERSCAN));
+        let list = ListState::new(0, ListAlignment::Top, px(OVERSCAN));
         list.set_follow_mode(FollowMode::Tail);
         Blocks(Rc::new(Inner {
             list,

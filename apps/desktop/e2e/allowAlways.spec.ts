@@ -2,10 +2,11 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { expect, type Page, test } from '@playwright/test'
+import { test } from '@playwright/test'
 
 import { repository } from '../tests/repository'
-import { backToWork, launch, openFirstProject, projectSettings, say, shown, startTask, still, toConversation } from './support'
+import { expect, launch, type Win } from './driver/driver'
+import { backToWork, openFirstProject, projectSettings, say, shown, startTask, toConversation } from './driver/flows'
 
 /*
  * Allow always (ADR-018), as the person meets it: under "Ask me", a lead's
@@ -19,10 +20,10 @@ import { backToWork, launch, openFirstProject, projectSettings, say, shown, star
  */
 
 /** The project's rules, a section of its settings. */
-const openRules = (page: Page) => projectSettings(page, 'Rules')
+const openRules = (page: Win) => projectSettings(page, 'Rules')
 
 /** Starts a task by telling the coordinator, and opens its conversation once it is ready. */
-const startAndOpen = async (page: Page, title: string) => {
+const startAndOpen = async (page: Win, title: string) => {
   await startTask(page, title)
   const card = page.getByRole('article', { name: title }).last()
   await expect(card.getByText('Ready', { exact: true })).toBeVisible()
@@ -31,8 +32,8 @@ const startAndOpen = async (page: Page, title: string) => {
 }
 
 /** Back from a task to its project, with nothing in hand that Escape would answer first. */
-const backToProject = async (page: Page) => {
-  await page.evaluate(() => (document.activeElement instanceof HTMLElement ? document.activeElement.blur() : undefined))
+const backToProject = async (page: Win) => {
+  await page.blur()
   await page.keyboard.press('Escape')
   await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
 }
@@ -42,9 +43,10 @@ const shots = process.env.ALTHAR_SHOTS
 test('keeps Allow always as a rule, lets the next through by it, and asks again once it is taken off', async () => {
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
   const repo = repository(home)
-  const { electronApp, page } = await launch(home)
+  const app = await launch(home)
+  const page = app.window
   try {
-    await openFirstProject(electronApp, page, repo)
+    await openFirstProject(app, repo)
     await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
     await openRules(page)
     // Asking about more than what can't be undone, as the person may (ADR-097).
@@ -77,7 +79,7 @@ test('keeps Allow always as a rule, lets the next through by it, and asks again 
     await expect(receipt).toBeVisible()
     await receipt.click()
     await expect(page.getByText('commands starting “git status”')).toBeVisible()
-    await still(page)
+    await page.still()
     if (shots) await page.screenshot({ path: join(shots, 'app-allowed-by-rule.png') })
 
     // The rule is in the project's rules; taken off there, the next asks again.
@@ -112,7 +114,7 @@ test('keeps Allow always as a rule, lets the next through by it, and asks again 
     if (shots) await page.screenshot({ path: join(shots, 'app-home-permission.png') })
     await status.getByRole('button', { name: 'More answers' }).click()
     await expect(page.getByRole('menuitem', { name: 'Always allow commands starting “git status”' })).toBeVisible()
-    await still(page)
+    await page.still()
     if (shots) await page.screenshot({ path: join(shots, 'app-home-more-answers.png') })
     await page.getByRole('menuitem', { name: 'Always allow commands starting “git status”' }).click()
     // Answered, its line stays where it was, quiet, saying what was said; the other still waits under it.
@@ -121,9 +123,9 @@ test('keeps Allow always as a rule, lets the next through by it, and asks again 
     await expect(tests.getByRole('button', { name: 'Allow once' })).toBeVisible()
     await expect(needs.getByRole('article').nth(0)).toHaveAccessibleName('Run git status -s')
     await expect(needs.getByRole('article').nth(1)).toHaveAccessibleName('Run npm test')
-    await still(page)
+    await page.still()
     if (shots) await page.screenshot({ path: join(shots, 'app-home-answered-always.png') })
   } finally {
-    await electronApp.close()
+    await app.close()
   }
 })

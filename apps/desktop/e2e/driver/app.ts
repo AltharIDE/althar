@@ -92,6 +92,7 @@ export interface Loc extends Scope {
   all(): Promise<ReadonlyArray<Loc>>
   count(): Promise<number>
   isVisible(): Promise<boolean>
+  isChecked(): Promise<boolean>
   textContent(): Promise<string | null>
   getAttribute(name: AriaAttribute): Promise<string | null>
   screenshot(options: ShotOptions): Promise<void>
@@ -112,6 +113,7 @@ export interface Expectations {
   toBeEnabled(options?: Wait): Promise<void>
   toBeFocused(options?: Wait): Promise<void>
   toBeInViewport(options?: Wait): Promise<void>
+  toHaveAccessibleDescription(description: string | RegExp, options?: Wait): Promise<void>
   toHaveAccessibleName(name: string | RegExp, options?: Wait): Promise<void>
   /** What a field holds. */
   toHaveValue(value: string | RegExp, options?: Wait): Promise<void>
@@ -126,6 +128,8 @@ export type Scheme = 'light' | 'dark'
 
 /** Althar's window. */
 export interface Win extends Scope {
+  /** Takes the keys from whatever has them, as a click on nothing does. */
+  blur(): Promise<void>
   readonly keyboard: {
     /** A key or a chord, in Playwright's names. */
     press(chord: string): Promise<void>

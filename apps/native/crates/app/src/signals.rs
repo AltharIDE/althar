@@ -174,8 +174,14 @@ mod windows {
                 }
                 0
             }
-            // What asks every window of the app's to close isn't for this one, which hears the session until the end.
-            WM_CLOSE => 0,
+            // Nobody sees this window to close it: what closes it is a program asking Althar to end, as `taskkill` and
+            // an installer do, each picking a window of the process for itself. The window stays until the process goes.
+            WM_CLOSE => {
+                if let Some(said) = SAID.get() {
+                    let _ = said.try_send(Asked::ToStop);
+                }
+                0
+            }
             // SAFETY: the arguments are the system's own.
             _ => unsafe { DefWindowProcW(window, message, w, l) },
         }

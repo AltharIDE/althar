@@ -14,8 +14,8 @@ pub fn register() {
     REGISTERED.call_once(|| sheet::register(COMPILED));
 }
 
-/// A screen's CSS module, by its path under `apps/desktop/src/renderer`:
-/// `static STYLES: Module = styles::module("features/workspaces/ManageWorkspaces.module.css");`
+/// A screen's CSS module, by its path under `apps/desktop/src`:
+/// `static STYLES: Module = styles::module("renderer/features/workspaces/ManageWorkspaces.module.css");`
 pub const fn module(path: &'static str) -> Module {
     Module::new(path)
 }
@@ -23,6 +23,37 @@ pub const fn module(path: &'static str) -> Module {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every module a screen names is one compiled: one that isn't stops the app as the screen first draws.
+    #[test]
+    fn every_module_a_screen_names_is_compiled() {
+        register();
+        let mut folders = vec![std::path::PathBuf::from(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/src"
+        ))];
+        let mut named = 0;
+        while let Some(folder) = folders.pop() {
+            for entry in std::fs::read_dir(folder).unwrap().flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    folders.push(path);
+                } else if path.extension().is_some_and(|kind| kind == "rs") {
+                    let source = std::fs::read_to_string(&path).unwrap();
+                    for piece in source.split("= styles::module(\"").skip(1) {
+                        let module = piece.split('"').next().unwrap_or_default();
+                        assert!(
+                            sheet::sheet(module).is_some(),
+                            "{module} in {}",
+                            path.display()
+                        );
+                        named += 1;
+                    }
+                }
+            }
+        }
+        assert!(named > 0);
+    }
 
     /// Every one of the window's sheets is read whole, each selector and condition, ranked after the kit's.
     #[test]
