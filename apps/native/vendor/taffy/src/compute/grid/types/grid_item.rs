@@ -9,7 +9,7 @@ use crate::style::{AlignItems, AlignSelf, AvailableSpace, Dimension, LengthPerce
 use crate::tree::{LayoutPartialTree, LayoutPartialTreeExt, NodeId, OofCandidates, SizingMode};
 use crate::util::sys::f32_max;
 use crate::util::{MaybeMath, MaybeResolve, ResolveOrZero};
-use crate::{AlignItemsKeyword, BoxSizing, GridItemStyle, LengthPercentage};
+use crate::{AbsoluteAxis, AlignItemsKeyword, BoxSizing, GridItemStyle, LengthPercentage};
 use core::ops::Range;
 
 /// The known_dimensions computed for a grid item for a given grid area size
@@ -109,6 +109,32 @@ pub(in super::super) struct GridItem {
     /// Out-of-flow candidates bubbled out of this item's subtree (anchors relative to the
     /// container's border box)
     pub oof_candidates: OofCandidates,
+}
+
+/// What an item that nothing stretches is known to measure: its width too, where its content is wider at its narrowest
+/// than the area it stands in. Its height is that of its content at the width it takes, not at the area's.
+pub(in super::super) fn wider_than_its_area(
+    node: NodeId,
+    known_dimensions: Size<Option<f32>>,
+    grid_area_size: Size<Option<f32>>,
+    available_space: Size<AvailableSpace>,
+    tree: &mut impl LayoutPartialTree,
+) -> Size<Option<f32>> {
+    let (None, None, AvailableSpace::Definite(room)) =
+        (known_dimensions.width, known_dimensions.height, available_space.width)
+    else {
+        return known_dimensions;
+    };
+    let width = tree.measure_child_size(
+        node,
+        known_dimensions,
+        grid_area_size,
+        available_space,
+        SizingMode::InherentSize,
+        AbsoluteAxis::Horizontal,
+        Line::FALSE,
+    );
+    Size { width: (width > room).then_some(width), height: None }
 }
 
 impl GridItem {
@@ -557,18 +583,25 @@ impl GridItem {
         // Spec:
         // https://www.w3.org/TR/css-grid-1/#grid-item-sizing
         // https://www.w3.org/TR/css-grid-1/#algo-overview
+        let available_space = self.keyword_adjusted_available_space(
+            grid_area_size,
+            self.available_space_minus_margins(grid_area_size, available_space, tree).map(|opt| match opt {
+                Some(size) => AvailableSpace::Definite(size),
+                None => AvailableSpace::MinContent,
+            }),
+            tree,
+        );
+        let known_dimensions = match axis {
+            AbstractAxis::Block => {
+                wider_than_its_area(self.node, known_dimensions, grid_area_size, available_space, tree)
+            }
+            AbstractAxis::Inline => known_dimensions,
+        };
         tree.measure_child_size(
             self.node,
             known_dimensions,
             grid_area_size,
-            self.keyword_adjusted_available_space(
-                grid_area_size,
-                self.available_space_minus_margins(grid_area_size, available_space, tree).map(|opt| match opt {
-                    Some(size) => AvailableSpace::Definite(size),
-                    None => AvailableSpace::MinContent,
-                }),
-                tree,
-            ),
+            available_space,
             SizingMode::InherentSize,
             axis.as_abs_naive(),
             Line::FALSE,
@@ -608,18 +641,25 @@ impl GridItem {
         // See the min-content path above. Max-content measurement uses the same containing-block
         // basis so percentage-dependent item geometry is measured from the grid area rather than
         // from the container.
+        let available_space = self.keyword_adjusted_available_space(
+            grid_area_size,
+            self.available_space_minus_margins(grid_area_size, available_space, tree).map(|opt| match opt {
+                Some(size) => AvailableSpace::Definite(size),
+                None => AvailableSpace::MaxContent,
+            }),
+            tree,
+        );
+        let known_dimensions = match axis {
+            AbstractAxis::Block => {
+                wider_than_its_area(self.node, known_dimensions, grid_area_size, available_space, tree)
+            }
+            AbstractAxis::Inline => known_dimensions,
+        };
         tree.measure_child_size(
             self.node,
             known_dimensions,
             grid_area_size,
-            self.keyword_adjusted_available_space(
-                grid_area_size,
-                self.available_space_minus_margins(grid_area_size, available_space, tree).map(|opt| match opt {
-                    Some(size) => AvailableSpace::Definite(size),
-                    None => AvailableSpace::MaxContent,
-                }),
-                tree,
-            ),
+            available_space,
             SizingMode::InherentSize,
             axis.as_abs_naive(),
             Line::FALSE,

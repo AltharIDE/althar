@@ -394,6 +394,7 @@ wrap_request_handler! {
                         || source == TransitionType::RELOAD.get_raw()
                         || transition & TransitionType::FORWARD_BACK_FLAG.get_raw() != 0;
                     self.shared.send_to(sent.then(|| tunnels::host_of(&url)).flatten());
+                    *self.shared.setting_out.lock().unwrap_or_else(|poison| poison.into_inner()) = url.clone();
                 }
                 if is_redirect == 0 && source == TransitionType::EXPLICIT.get_raw() {
                     return 0;
@@ -403,7 +404,12 @@ wrap_request_handler! {
                     _ if crate::dragging::fell_here(&self.shared, &url) => 1,
                     Verdict::Go => 0,
                     Verdict::SignIn(_) => {
-                        say(&FromHelper::Outside { page: self.shared.page, url });
+                        // One a redirect came to starts again from what was asked for: a sign-in's own address may
+                        // hold what only that visit made.
+                        let from = (main && is_redirect != 0)
+                            .then(|| self.shared.setting_out.lock().unwrap_or_else(|poison| poison.into_inner()).clone())
+                            .filter(|from| !from.is_empty());
+                        say(&FromHelper::Outside { page: self.shared.page, url, from });
                         1
                     }
                     Verdict::Refuse(refusal) => {
@@ -431,6 +437,20 @@ wrap_request_handler! {
                     1
                 }
             }
+        }
+
+        /// The page's renderer went (a crash, out of memory, killed): it says so, with Reload.
+        fn on_render_process_terminated(
+            &self,
+            _browser: Option<&mut Browser>,
+            status: TerminationStatus,
+            error_code: ::std::os::raw::c_int,
+            _error_string: Option<&CefString>,
+        ) {
+            say(&FromHelper::Crashed {
+                page: self.shared.page,
+                why: format!("its renderer ended ({}, code {error_code})", status.get_raw()),
+            });
         }
 
         fn resource_request_handler(
