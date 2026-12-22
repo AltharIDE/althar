@@ -10,7 +10,10 @@ pub mod model;
 #[cfg(feature = "views")]
 pub mod page;
 #[cfg(feature = "views")]
+pub mod running_view;
+#[cfg(feature = "views")]
 pub mod sections;
+pub mod setups;
 pub mod standing;
 #[cfg(feature = "views")]
 pub mod tasks_view;

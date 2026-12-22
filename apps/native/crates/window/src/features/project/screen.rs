@@ -21,7 +21,8 @@ use super::view::{On, ProjectIntent, ProjectShown, project};
 use crate::features::board::lanes::{lanes_of, yours_of};
 use crate::features::board::needs::{first_need_of, needs_of};
 use crate::features::board::screen::BoardScreen;
-use crate::features::project_settings::page::ProjectSettingsScreen;
+use crate::features::project_settings::page::{AskCoordinator, ProjectSettingsScreen};
+use crate::features::runs::model::with_ask;
 use crate::navigation::Place;
 use crate::shared::code::bench::{BenchWidth, TALK_BENCH};
 use crate::shared::composer::open_coordinator::{Coordinators, Showing};
@@ -67,6 +68,7 @@ pub struct ProjectScreen {
     ready: bool,
     _telling: Task<()>,
     _observing: [Subscription; 2],
+    _asked: Option<Subscription>,
 }
 
 impl ProjectScreen {
@@ -121,6 +123,7 @@ impl ProjectScreen {
             saved,
             _telling: telling,
             _observing: observing,
+            _asked: None,
         }
     }
 
@@ -157,7 +160,12 @@ impl ProjectScreen {
             .update(cx, |board, cx| board.set_shown(shows, cx));
         if settles && self.settings.is_none() {
             let make = self.makes_settings.clone();
-            self.settings = Some(make(self.model.project_id(), self.board.clone(), cx));
+            let settings = make(self.model.project_id(), self.board.clone(), cx);
+            self._asked = Some(cx.subscribe(
+                &settings,
+                |this: &mut ProjectScreen, _, _: &AskCoordinator, cx| this.ask_what_runs(cx),
+            ));
+            self.settings = Some(settings);
         }
         if let Some(settings) = &self.settings {
             settings.read(cx).set_shown(self.shown && settles, cx);
@@ -208,6 +216,17 @@ impl ProjectScreen {
         cx.notify();
     }
 
+    /// Asks the coordinator to work out what the project runs: its conversation, the ask in its composer unsent, after
+    /// what the person had written there, for them to change or send.
+    fn ask_what_runs(&mut self, cx: &mut Context<ProjectScreen>) {
+        self.asked(ProjectIntent::Room(Room::Talk), cx);
+        if let Some(talk) = self.talk.clone() {
+            let model = talk.read(cx).model().clone();
+            model.composing().drafts.set_text(model.draft(), with_ask);
+            talk.update(cx, |talk, cx| talk.focus_composer(cx));
+        }
+    }
+
     /// The window came back to the front.
     pub fn came_forward(&self, cx: &App) {
         if let Some(settings) = &self.settings {
@@ -229,6 +248,14 @@ impl ProjectScreen {
     ) -> bool {
         let modifiers = keystroke.modifiers;
         if modifiers.control || modifiers.alt || modifiers.platform || typing(window) {
+            return false;
+        }
+        let covered = self.room == Room::Settings
+            && self
+                .settings
+                .as_ref()
+                .is_some_and(|settings| settings.read(cx).covered());
+        if covered {
             return false;
         }
         // The home's panes: away from it, the pane picked goes back to it, showing.
