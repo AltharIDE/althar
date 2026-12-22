@@ -19,7 +19,7 @@ use serde_json::{Value, json};
 use crate::frames::{self, Frames};
 use crate::install::{Installer, State};
 use crate::lifetime::{Act, Lifetime};
-use crate::process::{Launch, Process};
+use crate::process::{GRACE, Launch, Process};
 use crate::protocol::{FromHelper, PageId, Purpose, ToHelper};
 use crate::tunnels::Way;
 
@@ -363,7 +363,7 @@ impl Web {
     pub fn stop(&self) {
         let process = locked(&self.inner.process).take();
         if let Some(process) = process {
-            thread::spawn(move || process.stop(Duration::from_secs(2)));
+            thread::spawn(move || process.stop(GRACE));
         }
     }
 
