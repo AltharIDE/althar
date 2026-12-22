@@ -1018,7 +1018,8 @@ mod tests {
 
     #[test]
     fn over_a_page_the_keys_steer_the_pointing_and_the_page_and_the_rest_are_the_page_s() {
-        let on = |typed: &str, pointing| page_key(&Keystroke::parse(typed).unwrap(), pointing);
+        let on =
+            |typed: &'static str, pointing| page_key(&Keystroke::parse(typed).unwrap(), pointing);
         let said = |says| Some(PageKey::Pointing(says));
         assert_eq!(on("escape", true), said(Pointing::Stop));
         assert_eq!(on("up", true), said(Pointing::Widen));
@@ -1027,12 +1028,13 @@ mod tests {
         for key in ["escape", "up", "down", "enter", "l", "r", "[", "left"] {
             assert_eq!(on(key, false), None, "{key}");
         }
-        let primary = if cfg!(target_os = "macos") {
-            "cmd"
-        } else {
-            "ctrl"
+        let with = |typed: &'static str| {
+            let mut stroke = Keystroke::parse(typed).unwrap();
+            let mac = cfg!(target_os = "macos");
+            stroke.modifiers.platform = mac;
+            stroke.modifiers.control = !mac;
+            page_key(&stroke, false)
         };
-        let with = |key: &str| on(&format!("{primary}-{key}"), false);
         let to = |to| Some(PageKey::Move(to));
         assert_eq!(with("l"), Some(PageKey::Address));
         assert_eq!(with("shift-l"), None);
