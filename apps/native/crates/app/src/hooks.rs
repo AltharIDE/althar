@@ -59,7 +59,7 @@ use althar_kit::observe;
 use althar_kit::theme::{ActiveTheme, Appearance, Theme};
 use althar_window::features::canvases::model::OpenCanvas;
 use althar_window::features::canvases::view::CanvasScreen;
-use althar_window::navigation::{At, Place};
+use althar_window::navigation::Place;
 use althar_window::views::{Screen, TaskScreen, WindowView};
 use gpui_kit::driver::Session;
 use gpui_kit::test::{ElementSnapshot, TestQueryExt, TestWindowExt};
@@ -303,12 +303,7 @@ async fn run(
         ["open", "home"] => open(Place::home(), view, cx).await,
         ["open", "project", id] => open(Place::project(*id), view, cx).await,
         ["open", "thread", id] => open(Place::thread(*id), view, cx).await,
-        ["open", "settings", section] => {
-            let settings = At::Settings {
-                section: (*section).to_owned(),
-            };
-            open(Place::on(althar_client::HERE, settings), view, cx).await
-        }
+        ["open", "settings", section] => open(Place::settings(*section), view, cx).await,
         ["finder"] => {
             view.update(cx, |window, cx| window.toggle_finder(cx));
             Ok(cx.update(|cx| state(view, cx)))
