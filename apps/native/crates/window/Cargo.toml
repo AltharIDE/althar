@@ -20,8 +20,10 @@ althar-kit-board = { path = "../kit-board", optional = true }
 althar-kit-chrome = { path = "../kit-chrome", optional = true }
 althar-kit-composer = { path = "../kit-composer", optional = true }
 althar-kit-home = { path = "../kit-home", optional = true }
+althar-kit-reads = { path = "../kit-reads", optional = true }
 althar-kit-screens = { path = "../kit-screens", optional = true }
 althar-kit-setup = { path = "../kit-setup", optional = true }
+althar-kit-thread = { path = "../kit-thread", optional = true }
 althar-store = { path = "../store" }
 althar-tokens = { path = "../tokens", optional = true }
 althar-words = { path = "../words" }
@@ -61,8 +63,10 @@ views = [
   "dep:althar-kit-chrome",
   "dep:althar-kit-composer",
   "dep:althar-kit-home",
+  "dep:althar-kit-reads",
   "dep:althar-kit-screens",
   "dep:althar-kit-setup",
+  "dep:althar-kit-thread",
 ]
 # What the native app's test driver finds the window's parts by: each observed for its role and label. Never in a
 # release.
