@@ -175,6 +175,8 @@ struct Making {
     page: PageId,
     url: String,
     shared: Arc<Shared>,
+    /// A canvas's way out, by its port.
+    gate: Option<u16>,
 }
 
 wrap_request_context_handler! {
@@ -188,11 +190,16 @@ wrap_request_context_handler! {
                 return;
             };
             crate::schemes::serve_in(context);
-            if making.shared.purpose == Purpose::Preview && !confined(context, &making.shared.allowed) {
-                // Never opened with more in reach than its run.
+            let confined = match making.shared.purpose {
+                Purpose::Preview => confined(context, &making.shared.allowed),
+                Purpose::Canvas => making.gate.is_some_and(|port| gated(context, port)),
+                Purpose::Beside | Purpose::Shot => true,
+            };
+            if !confined {
+                // Never opened with more in reach than its run, or with Althar's own listeners.
                 say(&FromHelper::Crashed {
                     page: making.page,
-                    why: "CEF couldn't confine the preview".into(),
+                    why: "CEF couldn't confine the page".into(),
                 });
                 return;
             }
@@ -210,13 +217,28 @@ fn confined(context: &RequestContext, allowed: &[String]) -> bool {
     let bypass: Vec<String> = std::iter::once("<-loopback>".to_owned())
         .chain(hosts)
         .collect();
+    proxied(context, "http://nowhere.invalid:9", &bypass.join(","))
+}
+
+/// Has everything a context's pages connect to go through the gate on `port`, this computer's own addresses too, which
+/// refuses Althar's own listeners (`althar_web::gate`). Whether the context took it.
+fn gated(context: &RequestContext, port: u16) -> bool {
+    proxied(
+        context,
+        &format!("socks5://127.0.0.1:{port}"),
+        "<-loopback>",
+    )
+}
+
+/// Sends a context's connections through a proxy but for the hosts of `bypass`, and WebRTC's nowhere past it.
+fn proxied(context: &RequestContext, server: &str, bypass: &str) -> bool {
     let Some(proxy) = dictionary_value_create() else {
         return false;
     };
     for (key, value) in [
         ("mode", "fixed_servers"),
-        ("server", "http://nowhere.invalid:9"),
-        ("bypass_list", &bypass.join(",")),
+        ("server", server),
+        ("bypass_list", bypass),
     ] {
         proxy.set_string(Some(&text(key)), Some(&text(value)));
     }
@@ -273,7 +295,9 @@ fn context_for(purpose: Purpose, profile: Option<&str>, making: Making) {
 
 /// Makes a page's browser in its ready context, then does what the window asked of it meanwhile.
 fn make(making: Making, context: &mut RequestContext) {
-    let Making { page, url, shared } = making;
+    let Making {
+        page, url, shared, ..
+    } = making;
     let mut client = cef_page::client(shared.clone());
     let window = WindowInfo {
         windowless_rendering_enabled: 1,
@@ -375,6 +399,7 @@ fn handle(message: ToHelper) {
             listening,
             allowed,
             ways,
+            gate,
         } => {
             if QUITTING.with(Cell::get) || PAGES.with(|pages| pages.borrow().contains_key(&page)) {
                 return;
@@ -412,7 +437,16 @@ fn handle(message: ToHelper) {
                 ways: Mutex::new(ways),
                 sent: Mutex::new(None),
             });
-            context_for(purpose, profile.as_deref(), Making { page, url, shared });
+            context_for(
+                purpose,
+                profile.as_deref(),
+                Making {
+                    page,
+                    url,
+                    shared,
+                    gate,
+                },
+            );
         }
         ToHelper::Resize {
             page,

@@ -6,7 +6,7 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
-use althar_contract::{BoardCall, BoardTask, CanvasKind as WireKind, CanvasSummary};
+use althar_contract::{BoardCall, BoardTask, CanvasSummary};
 use althar_kit::css::El;
 use althar_kit::foundations::vocabulary::{
     BoardLane, Outcome, TaskKind, TaskStatus as KitStatus, TrackStep, Wait,
@@ -50,7 +50,7 @@ use super::model::AnswersArtifact;
 use crate::features::team::view::{RowTeam, team_menu};
 use crate::features::team::{How, can_hold, team_change_of};
 use crate::shared::calls::takes_done;
-use crate::shared::items::images::picture_url;
+use crate::shared::items::drawn::picture_of;
 use crate::shared::models::agents::{
     at_once_words, busy_words, held_why_words, in_line_words, reconnects_words, waits_words,
     worker_wait_words,
@@ -1386,12 +1386,7 @@ fn artifact(
         tile.asks,
         tile.word,
     )
-    // A drawn page's picture is the app's to keep: until it says one, the artifact's glyph stands for it.
-    .picture(
-        (canvas.map(|canvas| &canvas.latest))
-            .filter(|latest| latest.kind == WireKind::Picture)
-            .map(|latest| picture_url(&latest.entry_sha256, true).into()),
-    )
+    .picture(canvas.and_then(|canvas| picture_of(&canvas.latest)))
     .on_open(open);
     match (tile.question, call) {
         (Some(ArtifactQuestion::Words(words)), _) => {

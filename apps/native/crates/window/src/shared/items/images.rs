@@ -6,8 +6,7 @@
 //! (the canvas). Both serve the Chromium page the bytes came into; what native reads a dropped or pasted file with is
 //! the host's (`crate::host`), which hands the composer its bytes whole. `ReadImage` is what it hands back.
 
-use std::collections::{HashSet, VecDeque};
-use std::sync::{LazyLock, PoisonError, RwLock};
+use std::collections::VecDeque;
 
 use althar_contract::Picture;
 use althar_words::words;
@@ -55,22 +54,6 @@ pub fn picture_url(digest: &str, smaller: bool) -> String {
     } else {
         format!("{PICTURE_SCHEME}://shot/{digest}")
     }
-}
-
-/// The versions of canvases a picture is kept of as drawn, by their manifests: the app says each as it keeps it.
-static STILLS: LazyLock<RwLock<HashSet<String>>> = LazyLock::new(RwLock::default);
-
-/// A picture of the version with this manifest is kept from now on.
-pub fn keep_still(manifest: &str) {
-    let mut kept = STILLS.write().unwrap_or_else(PoisonError::into_inner);
-    kept.insert(manifest.to_owned());
-}
-
-/// The address of the picture kept of a version as drawn, for its card; none where none is kept.
-pub fn still_url(manifest: &str) -> Option<String> {
-    let kept = STILLS.read().unwrap_or_else(PoisonError::into_inner);
-    kept.contains(manifest)
-        .then(|| format!("{PICTURE_SCHEME}://still/{manifest}"))
 }
 
 /// The kind of picture the bytes are.
