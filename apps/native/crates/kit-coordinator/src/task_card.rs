@@ -252,6 +252,7 @@ impl RenderOnce for TaskCard {
             .class(&STYLES, status_class(status))
             .when(props.fresh, |card| card.class(&STYLES, "fresh"))
             .when(props.found, |card| card.class(&STYLES, "found"))
+            .attr("data-task", props.task.clone())
             .attr("data-rhythm", Rhythm::Card.name())
             .on(div()
                 .id(id.clone())
@@ -300,6 +301,8 @@ pub struct TaskMarkProps {
     #[serde(default)]
     pub last: bool,
 }
+
+type OnJump = Rc<dyn Fn(&mut Window, &mut App)>;
 
 /// The line that marks where a task changed.
 #[derive(IntoElement)]
