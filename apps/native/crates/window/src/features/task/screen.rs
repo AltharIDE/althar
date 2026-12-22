@@ -238,6 +238,7 @@ impl TaskScreen {
                 move |composing| Rc::new(TaskModel::new(at, &id, composing, &scope)),
                 &workspace,
                 saved.clone(),
+                goes.clone(),
                 move |cx| {
                     let _ = me.update(cx, |this, cx| {
                         this.blocks.to_bottom();

@@ -12,7 +12,9 @@ use super::finder::{FinderFrom, FinderModel, FinderOpen, Opens};
 use super::view::{FinderIntent, FinderShown, On, finder};
 use crate::models::thread::project_of_thread;
 use crate::navigation::{At, Place};
-use crate::shared::composer::drafts::Drafts;
+use crate::shared::composer::drafts::{Drafts, draft_key};
+use crate::shared::dictation::view::shortcut;
+use crate::shared::dictation::{Dictations, dictation};
 use crate::state::Saved;
 use crate::views::live::{Live, scope};
 use crate::views::{Bar, Goes, Going};
@@ -21,36 +23,44 @@ pub struct FinderOverlay {
     workspace: String,
     model: FinderModel,
     goes: Goes,
+    dictations: Dictations,
     _telling: Task<()>,
     _observing: Subscription,
 }
 
 impl FinderOverlay {
-    /// The box, open over the window where the person is (`at`).
+    /// The box, open over the window where the person is (`at`); `placing`, to choose where dictation said from anywhere
+    /// goes.
     pub fn new(
         live: Entity<Live>,
         goes: Goes,
         saved: Saved,
         at: &Place,
+        placing: bool,
         cx: &mut Context<FinderOverlay>,
     ) -> FinderOverlay {
         let workspace = live.read(cx).workspace().clone();
         let (scope, telling) = scope(&workspace, cx);
         let open = FinderOpen {
             from: from(at, &live, cx),
-            placing: false,
+            placing,
             remote: false,
             https_answers: false,
-            dictation: false,
+            dictation: dictation(cx).is_some(),
             // The settings' sections and the window's keys, once Settings and the window's shortcuts are ported.
-            borrowed: Borrowed::default(),
+            borrowed: Borrowed {
+                dictate_key: shortcut(),
+                ..Borrowed::default()
+            },
             now: Rc::new(|| Timestamp::now().as_millisecond() as f64),
             drafts: Drafts::of(&saved, &scope),
         };
+        let dictations = Dictations::of(&saved, &scope);
         FinderOverlay {
             workspace: workspace.id.clone(),
             model: FinderModel::new(workspace, &saved, open, &scope),
             goes,
+            dictations,
             _telling: telling,
             _observing: cx.observe(&live, |this: &mut FinderOverlay, _, cx| {
                 if !this.model.closed() {
@@ -80,10 +90,17 @@ impl FinderOverlay {
         for opens in self.model.take_opens() {
             let place = match opens {
                 Opens::Home => Place::home(),
-                Opens::Task { thread_id, .. } | Opens::PlaceTask { thread_id } => {
+                Opens::Task { thread_id, .. } => Place::thread(thread_id),
+                Opens::Project { project_id, .. } => Place::project(project_id),
+                Opens::PlaceTask { thread_id } => {
+                    self.model.close();
+                    self.dictations.place_loose(&draft_key::task(&thread_id));
                     Place::thread(thread_id)
                 }
-                Opens::Project { project_id, .. } | Opens::PlaceCoordinator { project_id } => {
+                Opens::PlaceCoordinator { project_id } => {
+                    self.model.close();
+                    self.dictations
+                        .place_loose(&draft_key::coordinator(&project_id));
                     Place::project(project_id)
                 }
                 Opens::Settings { section } => Place::on(String::new(), At::Settings { section }),
@@ -96,12 +113,13 @@ impl FinderOverlay {
                     self.goes.tell(Going::Usage, cx);
                     continue;
                 }
-                // A link, what is copied, a file in the editor, and dictation are the shell's and
-                // the window's chrome's to do, once they are ported.
-                Opens::External { .. }
-                | Opens::Copy { .. }
-                | Opens::File { .. }
-                | Opens::Dictate => continue,
+                Opens::Dictate => {
+                    self.goes.tell(Going::Dictate, cx);
+                    continue;
+                }
+                // A link, what is copied, and a file in the editor are the shell's and the window's chrome's to do,
+                // once they are ported.
+                Opens::External { .. } | Opens::Copy { .. } | Opens::File { .. } => continue,
             };
             self.goes.go(place.in_workspace(self.workspace.clone()), cx);
         }

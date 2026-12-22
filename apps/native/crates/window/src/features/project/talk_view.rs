@@ -46,6 +46,8 @@ use crate::shared::composer::kit;
 use crate::shared::composer::plan_it::{AskSession, PlansAsked, plan_it};
 use crate::shared::conversation::composer::Sending;
 use crate::shared::conversation::{Composing, Hears};
+use crate::shared::dictation::view::dictating;
+use crate::shared::dictation::{Destination, Voice, voice_of};
 use crate::shared::models::view::model_choice;
 use crate::shared::thread::blocks::Block;
 use crate::shared::thread::kit as thread_kit;
@@ -135,7 +137,7 @@ impl TalkScreen {
                 thread_id.to_owned(),
             );
             let me = cx.entity().downgrade();
-            let scope = scope.clone();
+            let (scope, going) = (scope.clone(), goes.clone());
             cx.new(|cx| {
                 let (own, telling) = self::scope(&workspace, cx);
                 let composing = Composing::of(&saved, &own);
@@ -149,6 +151,8 @@ impl TalkScreen {
                 ));
                 TalkComposer {
                     _hears: composing.hear(model.draft(), &own),
+                    voice: voice_of(&saved, model.draft(), &own, cx),
+                    goes: going,
                     model,
                     saved: saved.clone(),
                     asking: None,
@@ -669,6 +673,8 @@ type OnMessage = Rc<dyn Fn(&TalkModel, &str)>;
 pub struct TalkComposer {
     model: Rc<TalkModel>,
     saved: Saved,
+    voice: Option<Voice>,
+    goes: Goes,
     /// What the question about clearing the chat is open on.
     asking: Option<ClearKind>,
     sent: Rc<dyn Fn(&mut App)>,
@@ -677,6 +683,22 @@ pub struct TalkComposer {
 }
 
 impl TalkComposer {
+    /// Whose what is dictated here is, for the pill that carries it, and the project whose names it spells.
+    fn says_whose(&self, head: &CoordinatorSnapshot) {
+        let Some(voice) = &self.voice else { return };
+        let text = &words().app.projects.project_view;
+        let workspace = self.model.workspace();
+        let to = Destination {
+            to: text.carried_to(&head.project.name),
+            back: Some(Place::project(&head.project.id).in_workspace(&workspace.id)),
+            // What the person says to the coordinator starts it if it isn't running, so it goes from anywhere.
+            thread: Some((workspace.clone(), head.thread_id.clone())),
+            send: text.carried_send.to_owned(),
+            take: text.carried_take.to_owned(),
+        };
+        voice.about(Some(to), Some((workspace, &head.project.id)));
+    }
+
     fn receiver(&self, head: &CoordinatorSnapshot) -> Receiver {
         let receiving = self.model.receiving(head);
         let models = self.model.models();
@@ -857,12 +879,13 @@ fn thousands(tokens: f64) -> f64 {
 }
 
 impl Render for TalkComposer {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<TalkComposer>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<TalkComposer>) -> impl IntoElement {
         let text = &words().app.projects.project_view;
         let me = cx.entity().downgrade();
         let Some(head) = self.model.head() else {
             return div().into_any_element();
         };
+        self.says_whose(&head);
         let items = self.model.items();
         let model = self.model.clone();
         let session = head.session.as_ref();
@@ -999,6 +1022,7 @@ impl Render for TalkComposer {
                 }),
             ));
         }
+        let composer = dictating(composer, self.voice.as_ref(), &self.goes, window, cx);
         let mut drawn = el(&STYLES, "composer").element(composer);
         if let Some(dialog) = self.clear_dialog(&head, &me) {
             drawn = drawn.element(dialog);
