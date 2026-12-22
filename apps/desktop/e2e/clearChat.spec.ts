@@ -2,10 +2,11 @@ import { mkdirSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { expect, type Locator, type Page, test } from '@playwright/test'
+import { test } from '@playwright/test'
 
 import { repository } from '../tests/repository'
-import { launch, openFirstProject, planTask, say, still } from './support'
+import { expect, launch, type Loc, type Win } from './driver/driver'
+import { openFirstProject, planTask, say } from './driver/flows'
 
 /*
  * Clearing the coordinator's chat in a real project, against the real
@@ -21,19 +22,19 @@ import { launch, openFirstProject, planTask, say, still } from './support'
 const ANSWER = 'Looked into it: the payment call has no retry'
 
 /** Asks the coordinator, whose fake answers after a second. */
-const ask = (page: Page, words: string) => say(page, `${words} [answers-after:1s]`)
+const ask = (page: Win, words: string) => say(page, `${words} [answers-after:1s]`)
 
 const opened = async () => {
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
   const projects = join(home, 'Projects')
   mkdirSync(projects)
-  const launched = await launch(home)
-  await openFirstProject(launched.electronApp, launched.page, repository(projects))
-  return launched
+  const app = await launch(home)
+  await openFirstProject(app, repository(projects))
+  return { app, page: app.window }
 }
 
 /** The conversation, with two exchanges in it and a planned task; and, asked to, a context a third full, which the ring shows. */
-const talked = async (page: Page, { ring = false }: { readonly ring?: boolean } = {}) => {
+const talked = async (page: Win, { ring = false }: { readonly ring?: boolean } = {}) => {
   const conversation = page.getByRole('region', { name: 'Conversation' })
   await ask(page, 'Why is checkout slow?')
   await expect(conversation.getByText(ANSWER)).toHaveCount(1)
@@ -47,13 +48,13 @@ const talked = async (page: Page, { ring = false }: { readonly ring?: boolean } 
   return conversation
 }
 
-const shoot = async (page: Page, name: string, area: Locator) => {
-  await still(page)
+const shoot = async (page: Win, name: string, area: Loc) => {
+  await page.still()
   await area.screenshot({ path: `test-results/clear-chat-${name}.png`, animations: 'disabled' })
 }
 
 test('clears the view with /clear, reads the earlier conversation, and undoes it', async () => {
-  const { electronApp, page } = await opened()
+  const { app, page } = await opened()
   try {
     const conversation = await talked(page)
     await say(page, '/clear')
@@ -110,12 +111,12 @@ test('clears the view with /clear, reads the earlier conversation, and undoes it
     await expect(dialog.getByRole('radio', { name: /Forget the conversation too/ })).toBeChecked()
     await shoot(page, 'dialog-already-clear', dialog)
   } finally {
-    await electronApp.close()
+    await app.close()
   }
 })
 
 test('forgets the conversation from the context ring, and the next message starts afresh from the project’s records', async () => {
-  const { electronApp, page } = await opened()
+  const { app, page } = await opened()
   try {
     const conversation = await talked(page, { ring: true })
 
@@ -158,6 +159,6 @@ test('forgets the conversation from the context ring, and the next message start
     await expect(conversation.getByRole('article', { name: /^You/ })).toHaveCount(1)
     await expect(page.getByText('Fresh session', { exact: true })).toBeVisible()
   } finally {
-    await electronApp.close()
+    await app.close()
   }
 })
