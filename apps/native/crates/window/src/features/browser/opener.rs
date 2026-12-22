@@ -9,7 +9,7 @@
 //! the page going on to it, where it was, once it answers. The run is known by the port it answered at on this computer,
 //! as the conversation's runs and their cards in its thread say: Althar's own record of it, never a port probed.
 
-use althar_contract::{Launch, RunItemContent};
+use althar_contract::{Launch, RunItemContent, ThreadItem};
 use althar_words::words;
 use url::Url;
 
@@ -53,6 +53,15 @@ pub enum Goes {
     Again(PageRun),
     /// In the person's browser.
     Outside,
+}
+
+/// The run cards of a thread, in its order.
+pub fn run_cards_of(items: &[ThreadItem]) -> Vec<RunItemContent> {
+    let runs = items.iter().filter_map(|item| match item {
+        ThreadItem::RunItem(run) => Some(run.content.clone()),
+        _ => None,
+    });
+    runs.collect()
 }
 
 /// What a run says of itself, for the page that opens it.

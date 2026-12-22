@@ -16,6 +16,7 @@ use std::time::{Duration, Instant};
 
 use althar_client::{HERE, NotMoved, Standing, Stop, Workspaces};
 use althar_contract::ProjectSummary;
+use althar_kit::foundations::keys::primary_down;
 use althar_kit::text::Typed as _;
 use althar_kit::theme::ActiveTheme as _;
 use althar_store::store::{CollectionView, ShownById};
@@ -39,14 +40,16 @@ use super::{
     TaskScreen,
 };
 use crate::features::automations::view::AutomationsScreen;
+use crate::features::browser::pages::Pages;
+use crate::features::browser::tab_view::PageTabScreen;
 use crate::features::finder::screen::FinderOverlay;
 use crate::features::phones::view::PhonesDialog;
 use crate::features::project::screen::{MakesSettings, Rooms};
 use crate::features::project_settings::page::ProjectSettingsScreen;
 use crate::features::quit::{QuitAsked, QuitSaid};
 use crate::features::report::words::About;
-use crate::features::settings::quick_view::{Moved, QuickSettings};
 use crate::features::start::screen::StartScreen;
+use crate::features::tabs::bar_end::BarEnd;
 use crate::host::Hosted;
 use crate::model::Scope;
 use crate::navigation::tabs::{self, TabPlace, Tabs};
@@ -91,6 +94,8 @@ pub enum Screen {
     Thread(Entity<TaskScreen>),
     Settings(Entity<SettingsScreen>),
     New(Entity<NewProjectScreen>),
+    /// A web page in a tab of its own.
+    Page(Entity<PageTabScreen>),
 }
 
 impl Screen {
@@ -101,6 +106,7 @@ impl Screen {
             Screen::Thread(thread) => thread.read(cx).ready(),
             Screen::Settings(settings) => settings.read(cx).ready(),
             Screen::New(new) => new.read(cx).ready(),
+            Screen::Page(_) => true,
         }
     }
 
@@ -114,6 +120,7 @@ impl Screen {
             }
             // What it holds is the person's, read on whether it shows or not.
             Screen::New(_) => {}
+            Screen::Page(page) => page.update(cx, |page, cx| page.set_shown(shown, cx)),
         }
     }
 
@@ -124,6 +131,7 @@ impl Screen {
             Screen::Thread(thread) => thread.clone().into(),
             Screen::Settings(settings) => settings.clone().into(),
             Screen::New(new) => new.clone().into(),
+            Screen::Page(page) => page.clone().into(),
         }
     }
 }
@@ -165,8 +173,6 @@ pub struct WindowView {
     around: Entity<Around>,
     /// Pair a phone, while it is open.
     phones: Option<Entity<PhonesDialog>>,
-    /// The quick settings of each workspace's window, at the bar's end.
-    quick: HashMap<String, (Entity<QuickSettings>, Subscription)>,
     /// The app's own preferences, one store for every screen.
     preferences: Rc<PreferenceStore>,
     /// What the settings hold from one section to another, in each workspace, while their tab is open.
@@ -175,6 +181,8 @@ pub struct WindowView {
     new_project: Option<Entity<NewProjectScreen>>,
     /// It was made, or its tab closed: its page stays until the next one shows, then goes.
     leaving_new: bool,
+    /// What stands at the bar's end, for each workspace whose store is open, heard as it changes.
+    bar_ends: HashMap<String, (Entity<BarEnd>, Subscription)>,
     /// Each workspace's finder, once it was opened: drawn over the window, closed or not, so what it says shows.
     finders: HashMap<String, Entity<FinderOverlay>>,
     /// The screens made, by their key: those kept, the one opening, and the one read ahead.
@@ -243,7 +251,6 @@ impl WindowView {
             projects_read: RefCell::default(),
             saved,
             phones: None,
-            quick: HashMap::new(),
             around: cx.new(|cx| Around::new(runtime, host.clone(), cx)),
             preferences: PreferenceStore::new(host.clone()),
             settings: HashMap::new(),
@@ -252,6 +259,7 @@ impl WindowView {
             host,
             start: None,
             coordinators: HashMap::new(),
+            bar_ends: HashMap::new(),
             finders: HashMap::new(),
             screens: HashMap::new(),
             shown: HashMap::new(),
@@ -273,6 +281,18 @@ impl WindowView {
             _hearing,
         };
         window.tabs_kept();
+        let (tell, told) = async_channel::unbounded();
+        window.pages().listen(move || {
+            let _ = tell.try_send(());
+        });
+        cx.spawn(async move |this, cx| {
+            while told.recv().await.is_ok() {
+                if this.update(cx, |this, cx| this.pages_moved(cx)).is_err() {
+                    return;
+                }
+            }
+        })
+        .detach();
         for id in workspaces.ids() {
             window.workspace_moved(&id, cx);
         }
@@ -337,6 +357,11 @@ impl WindowView {
         {
             let live = Live::new(workspace, cx);
             let observing = cx.observe(&live, |this: &mut WindowView, _, cx| this.moved(cx));
+            let (host, goes) = (self.host.clone(), self.goes.clone());
+            let (preferences, saved) = (self.preferences.clone(), self.saved.clone());
+            let end = cx.new(|cx| BarEnd::new(&live, host, goes, &preferences, saved, cx));
+            let hearing = cx.observe(&end, |_: &mut WindowView, _, cx| cx.notify());
+            self.bar_ends.insert(id.to_owned(), (end, hearing));
             self.lives.insert(id.to_owned(), (live, observing));
             self.sync(cx);
             self.moved(cx);
@@ -397,6 +422,29 @@ impl WindowView {
         }
     }
 
+    /// Where this window's web pages show.
+    pub fn pages(&self) -> Pages {
+        Pages::of(&self.saved)
+    }
+
+    /// A page moved, to a tab or from one: the bar's tabs are as they are now, and a tab left goes back where it came
+    /// from.
+    fn pages_moved(&mut self, cx: &mut Context<WindowView>) {
+        if let Some(Screen::Page(page)) = self.shown_screen() {
+            page.clone().update(cx, |page, cx| page.leaves(cx));
+        }
+        cx.notify();
+    }
+
+    /// The project on show.
+    pub fn shown_project(&self) -> Option<Entity<ProjectScreen>> {
+        let shown = self.navigator.shown()?;
+        match self.screens.get(shown)? {
+            Screen::Board(project) => Some(project.clone()),
+            _ => None,
+        }
+    }
+
     /// Nothing moves: no place opening, the store reading nothing, and the conversation on show reading no earlier
     /// page. What a test waits for before it measures.
     pub fn still(&self, cx: &App) -> bool {
@@ -427,6 +475,12 @@ impl WindowView {
             Going::CloseTab(tab) => self.close_tab(tab, cx),
             Going::Bar(bar) => self.on_bar(bar, cx),
             Going::OpenSettings(section) => self.open_settings(section, cx),
+            Going::SignIn { agent, account } => self.sign_in(agent, account, cx),
+            Going::Usage => {
+                if let Some(end) = self.bar_end() {
+                    end.read(cx).open_usage();
+                }
+            }
             Going::Report(about) => self.report(about, cx),
             Going::PairPhone => self.pair_phone(cx),
         }
@@ -435,27 +489,6 @@ impl WindowView {
     /// Asks Quit's question, over whatever the window shows; a window gone before it is answered is a cancel.
     pub fn ask_quit(&self, asked: QuitAsked, answered: impl FnOnce(QuitSaid) + 'static, cx: &App) {
         self.around.read(cx).quit.ask(asked, answered);
-    }
-
-    /// The quick settings of the workspace the window is on, made the first time its bar is drawn.
-    pub(crate) fn quick_settings(
-        &mut self,
-        cx: &mut Context<WindowView>,
-    ) -> Option<Entity<QuickSettings>> {
-        let workspace = self.navigator.asked().workspace.clone();
-        if let Some((quick, _)) = self.quick.get(&workspace) {
-            return Some(quick.clone());
-        }
-        let live = self.live_of(&workspace)?.clone();
-        let (host, store, goes) = (
-            self.host.clone(),
-            self.preferences.clone(),
-            self.goes.clone(),
-        );
-        let quick = cx.new(|cx| QuickSettings::new(&live, host, &store, goes, cx));
-        let moves = cx.subscribe(&quick, |_, _, _: &Moved, cx| cx.notify());
-        self.quick.insert(workspace, (quick.clone(), moves));
-        Some(quick)
     }
 
     /// Whether the window may pair a phone with the workspace it is on.
@@ -851,7 +884,8 @@ impl WindowView {
         }
         let elsewhere = self.name_of(workspace);
         let (host, preferences) = (self.host.clone(), self.preferences.clone());
-        let state = cx.new(|cx| SettingsState::new(live, host, &preferences, elsewhere, cx));
+        let saved = self.saved.clone();
+        let state = cx.new(|cx| SettingsState::new(live, host, &preferences, saved, elsewhere, cx));
         self.settings.insert(workspace.to_owned(), state.clone());
         state
     }
@@ -905,6 +939,10 @@ impl WindowView {
                 self.new_project = Some(new.clone());
                 Screen::New(new)
             }
+            At::Page { owner } => {
+                let page = PageTabScreen::new(owner, &place.workspace, self.pages(), goes);
+                Screen::Page(cx.new(|_| page))
+            }
             _ => {
                 let (saved, coordinators) =
                     (self.saved.clone(), self.coordinators_of(place, &live, cx));
@@ -924,6 +962,7 @@ impl WindowView {
             }
             // Its tab is named and coloured as it is.
             Screen::New(new) => cx.observe(new, |_: &mut WindowView, _, cx| cx.notify()),
+            Screen::Page(page) => cx.observe(page, |_: &mut WindowView, _, cx| cx.notify()),
         };
         self.screens.insert(key.to_owned(), screen.clone());
         self.shown.insert(key.to_owned(), false);
@@ -978,7 +1017,32 @@ impl WindowView {
                 screen.set_shown(shows, cx);
             }
         }
+        for (workspace, (end, _)) in &self.bar_ends {
+            let shows = !self.parked && *workspace == self.navigator.asked().workspace;
+            end.read(cx).set_shown(shows);
+        }
         self.first_screen(cx);
+    }
+
+    /// What stands at the end of the bar the window shows; none before there is a project, when there is no bar.
+    fn bar_end(&self) -> Option<&Entity<BarEnd>> {
+        if self.starting().is_some() {
+            return None;
+        }
+        self.bar_ends
+            .get(&self.navigator.asked().workspace)
+            .map(|(end, _)| end)
+    }
+
+    /// An agent's page in Settings, with its sign-in started.
+    fn sign_in(&mut self, agent: String, account: Option<String>, cx: &mut Context<WindowView>) {
+        let workspace = self.navigator.asked().workspace.clone();
+        let Some(live) = self.live_of(&workspace).cloned() else {
+            return;
+        };
+        let settings = self.settings_state(&workspace, &live, cx);
+        settings.read(cx).sign_in(agent, account);
+        self.open_settings(Some("agents".to_owned()), cx);
     }
 
     /// The outline of the place opening, from 150 ms: what a screen reader hears it is reading.
@@ -1217,17 +1281,6 @@ impl WindowView {
             self.toggle_finder(cx);
             return true;
         }
-        // ⌘, or Ctrl+, off a Mac: the quick settings, opened and closed, once the first screen is past.
-        if keystroke.key == ","
-            && (modifiers.platform || modifiers.control)
-            && !modifiers.shift
-            && !modifiers.alt
-            && self.starting().is_none()
-            && let Some(quick) = self.quick_settings(cx)
-        {
-            quick.update(cx, |quick, cx| quick.set_open(!quick.is_open(), cx));
-            return true;
-        }
         // ⇧⌘, or Ctrl+Shift+, off a Mac: Althar's settings, once the first screen is past.
         if matches!(keystroke.key.as_str(), "," | "<")
             && (modifiers.platform || modifiers.control)
@@ -1235,7 +1288,23 @@ impl WindowView {
             && !modifiers.alt
             && self.starting().is_none()
         {
+            if let Some(end) = self.bar_end() {
+                end.read(cx).close_quick();
+            }
             self.going(Going::OpenSettings(None), cx);
+            return true;
+        }
+        // ⌘, alone: the quick settings; ⌘U: the plans' peek. Each opens, and closes again.
+        if primary_down(&modifiers)
+            && !modifiers.shift
+            && !modifiers.alt
+            && let Some(end) = self.bar_end().cloned()
+        {
+            match keystroke.key.as_str() {
+                "," => end.read(cx).toggle_quick(),
+                "u" => end.read(cx).toggle_usage(),
+                _ => return self.bar_key(keystroke, cx),
+            }
             return true;
         }
         // ⌘⌥⇧F, Ctrl+Alt+Shift+F off a Mac: the Feature flags menu, in a build from source.
@@ -1357,8 +1426,7 @@ impl Render for WindowView {
                 .map(|screen| screen.view().into_any_element())
                 .unwrap_or_else(|| div().into_any_element()),
         };
-        let quick = self.quick_settings(cx);
-        root.child(self.tabs(quick, window, cx))
+        root.child(self.tabs(window, cx))
             .when(reconnecting, |root| {
                 // Its screens stay as they were, saying so, until it is back.
                 root.child(

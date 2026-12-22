@@ -290,10 +290,10 @@ fn cover(crop: &CommentCrop, width: f32, height: f32) -> AnyElement {
     } else {
         1.
     };
-    let Some(picture) = svg_data(&crop.src) else {
+    let Some(picture) = drawn(&crop.src) else {
         return El::new().into_any_element();
     };
-    img(picture)
+    picture
         .absolute()
         .top_0()
         .left_0()
@@ -301,6 +301,11 @@ fn cover(crop: &CommentCrop, width: f32, height: f32) -> AnyElement {
         .h(px(crop.height * scale))
         .object_fit(ObjectFit::Fill)
         .into_any_element()
+}
+
+/// A crop as it is drawn: an address the app serves, or a story's.
+fn drawn(src: &str) -> Option<gpui_kit::Img> {
+    althar_kit::foundations::picture::addressed(src).or_else(|| svg_data(src).map(img))
 }
 
 /// An image a `data:` URL holds in SVG, as the stories give one. Another kind of source is the consumer's to read and
@@ -385,8 +390,8 @@ impl RenderOnce for CommentCard {
                     el(&STYLES, "crop")
                         .tag("img")
                         .style("aspect-ratio", format!("{} / {}", crop.width, crop.height))
-                        .element(match svg_data(&crop.src) {
-                            Some(picture) => img(picture)
+                        .element(match drawn(&crop.src) {
+                            Some(picture) => picture
                                 .absolute()
                                 .top_0()
                                 .left_0()

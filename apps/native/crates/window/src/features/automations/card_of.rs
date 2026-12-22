@@ -14,8 +14,8 @@ use althar_contract::{
 };
 use althar_kit::css::El;
 use althar_kit_coordinator::{
-    AutomationCard, AutomationCardProps, AutomationChoice, AutomationReview, AutomationStage,
-    AutomationTime,
+    AutomationCard, AutomationCardProps, AutomationChoice, AutomationChoiceAsks, AutomationReview,
+    AutomationRole, AutomationStage, AutomationTime,
 };
 use althar_words::words;
 use gpui_kit::{AnyElement, IntoElement as _, SharedString};
@@ -134,36 +134,45 @@ fn with_reviewer(next: &mut AutomationDefinition, reviewer: Option<AutomationSte
     }
 }
 
-impl CardOf<'_> {
-    /// The picker of one step, or, where it can't be changed, its model by name.
-    fn picker(
+/// The picker of one step, or, where it can't be changed, its model by name.
+struct Picker {
+    id: SharedString,
+    known: Vec<AgentModels>,
+    agents: Vec<AgentStatus>,
+    saved: Saved,
+    edit: Option<Edit>,
+}
+
+impl Picker {
+    fn draw(
         &self,
-        part: &'static str,
+        part: &str,
         owner: &str,
         step: &AutomationStep,
-        edit: Option<&Edit>,
-        names: &ModelNames,
         put: fn(&mut AutomationDefinition, AutomationStep),
     ) -> AnyElement {
-        let Some(edit) = edit.cloned() else {
+        let Some(edit) = self.edit.clone() else {
+            let names = ModelNames::new(Some(&self.known), Some(&self.agents));
             return El::new()
                 .tag("span")
-                .text(name_of(names, step))
+                .text(name_of(&names, step))
                 .into_any_element();
         };
         model_choice(
             SharedString::from(format!("{}-{part}", self.id)),
             owner,
-            self.offers.known,
-            self.offers.agents,
+            &self.known,
+            &self.agents,
             &choice_of(step),
-            self.offers.saved,
+            &self.saved,
             Rc::new(move |choice, _, _| edit.make(|next| put(next, step_of(choice)))),
         )
         .in_a_row(None)
         .into_any_element()
     }
+}
 
+impl CardOf<'_> {
     pub fn draw(self) -> AutomationCard {
         let definition = self.definition;
         let (when, work) = (When::from(&definition.schedule), &definition.work);
@@ -209,7 +218,8 @@ impl CardOf<'_> {
                     value: one.value.into(),
                     label: one.label.into(),
                     group: one.group.map(Into::into),
-                    asks: one.asks,
+                    asks: one.asks.then_some(AutomationChoiceAsks::Label),
+                    ..AutomationChoice::default()
                 })
                 .collect(),
             when_value: when.value().into(),
@@ -220,9 +230,12 @@ impl CardOf<'_> {
                 .map(|was| was.words().into()),
             time: edit.as_ref().map(|_| {
                 let (days, at) = when.time();
-                AutomationTime { days, at }
+                AutomationTime {
+                    days,
+                    at: at.into(),
+                }
             }),
-            label: when.label().to_owned().into(),
+            label: Some(when.label().to_owned().into()),
             lead_was: was
                 .filter(|was| !same_step(Some(&was.lead), Some(&definition.lead)))
                 .map(|was| name_of(&names, &was.lead)),
@@ -232,41 +245,39 @@ impl CardOf<'_> {
                 .map(|(value, label)| AutomationChoice {
                     value: value.into(),
                     label: label.into(),
-                    group: None,
-                    asks: false,
+                    ..AutomationChoice::default()
                 })
                 .collect(),
             ends_value: ends_value_of(work).into(),
             ends_was: was
                 .filter(|was| ends_value_of(&was.work) != ends_value_of(work))
                 .map(|was| ends_words(&was.work, &When::from(&was.schedule)).into()),
-            limits: limit_words(definition)
-                .into_iter()
-                .map(|(name, said)| (name.into(), said.into()))
-                .collect(),
             busy: self.busy,
             ..AutomationCardProps::default()
         };
-        let owners = &words().kit.coordinator.automation_card;
-        let lead = self.picker(
-            "lead",
-            owners.lead_owner,
-            &definition.lead,
-            edit.as_ref(),
-            &names,
-            |next, step| next.lead = step,
+        let picker = Picker {
+            id: self.id.clone(),
+            known: self.offers.known.to_vec(),
+            agents: self.offers.agents.to_vec(),
+            saved: self.offers.saved.clone(),
+            edit: edit.clone(),
+        };
+        let (lead, reviewer) = (definition.lead.clone(), reviewer_of(work).cloned());
+        let mut card = AutomationCard::new(self.id.clone(), props, move |pick, _, _| {
+            match (pick.role, &reviewer) {
+                (AutomationRole::Review, Some(step)) => {
+                    picker.draw("reviewer", &pick.owner, step, |next, step| {
+                        with_reviewer(next, Some(step))
+                    })
+                }
+                _ => picker.draw("lead", &pick.owner, &lead, |next, step| next.lead = step),
+            }
+        })
+        .limits(
+            limit_words(definition)
+                .into_iter()
+                .map(|(name, said)| (name.into(), El::new().text(said).into_any_element())),
         );
-        let mut card = AutomationCard::new(self.id.clone(), props, lead);
-        if let Some(step) = reviewer_of(work) {
-            card = card.reviewer(self.picker(
-                "reviewer",
-                owners.review_owner,
-                step,
-                edit.as_ref(),
-                &names,
-                |next, step| with_reviewer(next, Some(step)),
-            ));
-        }
         let Some(edit) = edit else {
             return card;
         };
@@ -274,10 +285,10 @@ impl CardOf<'_> {
             let (adds, skips) = (edit.clone(), edit.clone());
             let reviewer = reviewer_for(&definition.lead, self.offers.agents);
             card = card
-                .on_add_review(move |_, _| {
+                .on_add_reviewer(move |_, _| {
                     adds.make(|next| with_reviewer(next, Some(reviewer.clone())));
                 })
-                .on_skip_review(move |_, _| skips.make(|next| with_reviewer(next, None)));
+                .on_skip_reviewer(move |_, _| skips.make(|next| with_reviewer(next, None)));
         }
         if self.edits_prompt {
             let edit = edit.clone();
@@ -288,7 +299,7 @@ impl CardOf<'_> {
         let (picks, times, labels, ends) = (edit.clone(), edit.clone(), edit.clone(), edit);
         card.on_when_change(move |value, _, _| picks.on(&When::chosen(&value, &when)))
             .on_time_change(move |time, _, _| times.on(&When::weekly(&time.days, &time.at)))
-            .on_label_change(move |label, _, _| labels.on(&When::labelled(&label)))
+            .on_label_change(move |_, label, _, _| labels.on(&When::labelled(&label)))
             .on_ends_change(move |value, _, _| {
                 ends.make(|next| next.work = work_of(&value, &next.work));
             })

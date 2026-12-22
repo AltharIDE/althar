@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: vendor <vendor@localhost>
 Date: Mon, 21 Dec 2026 12:19:53 +0000
-Subject: [PATCH 09/40] First baselines for Taffy, lines broken by Chromium's
+Subject: [PATCH 09/41] First baselines for Taffy, lines broken by Chromium's
  ASCII table, and the painted lines open to an element
 
 A leaf's measure function says where its first baseline is (`Window::report_first_baseline`), and layout
@@ -17,9 +17,9 @@ one that paints a line in several pieces and records it as one.
 ---
  gpui/src/elements/text.rs            |  13 +++
  gpui/src/taffy.rs                    |  23 +++-
- gpui/src/text_system/line_wrapper.rs | 156 ++++++++++++++++++++++++++-
+ gpui/src/text_system/line_wrapper.rs | 159 ++++++++++++++++++++++++++-
  gpui/src/window.rs                   |  23 +++-
- 4 files changed, 209 insertions(+), 6 deletions(-)
+ 4 files changed, 211 insertions(+), 7 deletions(-)
 
 diff --git a/gpui/src/elements/text.rs b/gpui/src/elements/text.rs
 index 0bde14d..041050c 100644
@@ -96,7 +96,7 @@ index 61df674..a2cb44b 100644
              )
              .expect(EXPECT_MESSAGE);
 diff --git a/gpui/src/text_system/line_wrapper.rs b/gpui/src/text_system/line_wrapper.rs
-index d3b2d73..84748ce 100644
+index d3b2d73..0a4cc6c 100644
 --- a/gpui/src/text_system/line_wrapper.rs
 +++ b/gpui/src/text_system/line_wrapper.rs
 @@ -544,10 +544,10 @@ impl LineWrapper {
@@ -270,6 +270,16 @@ index d3b2d73..84748ce 100644
  fn trim_truncation_end(text: &str) -> &str {
      let end = text
          .grapheme_indices(true)
+@@ -1094,7 +1244,8 @@ mod tests {
+         let mut wrapper = build_wrapper();
+         for (text, fitting_prefix, expected_index) in [
+             ("aaa required!", "aaa required", 4),
+-            ("aaa foo/bar", "aaa foo/", 8),
++            // Chromium keeps a path together at its slashes, where UAX #14 lets it break.
++            ("aaa foo/bar", "aaa foo/", 4),
+             ("aaa (hello)", "aaa (hello", 4),
+             ("aaa αβγδε", "aaa αβγδ", 4),
+             ("aaa a\u{a0}b", "aaa a\u{a0}", 4),
 diff --git a/gpui/src/window.rs b/gpui/src/window.rs
 index 49ff0c4..56a5898 100644
 --- a/gpui/src/window.rs

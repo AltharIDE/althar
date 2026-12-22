@@ -1,16 +1,28 @@
 //! The cards an agent leaves in its thread, drawn with the kit's (`cards` holds them).
 
-use althar_contract::{IssueChangesCard, IssueDraftCard, SettingChangeCard, TaskAskItemContent};
+use althar_contract::{
+    IssueChangesCard, IssueDraftCard, ModelMoveItemContent, NoticeItemContentOfferReview, Product,
+    ReviewDraftCard, SettingChangeCard, TaskAskItemContent,
+};
 use althar_kit::css::El;
+use althar_kit::foundations::{Outside, ReviewDraftState, ReviewVerdict as KitVerdict};
 use althar_kit::primitives::{Problem, ProblemSize};
 use althar_kit_coordinator::{
     FiledIssue, IssueChange, IssueChanges, IssueChangesIssue, IssueChangesProps, IssueChangesState,
     IssueDraft, IssueDraftProps, IssueDraftState, SettingChange, SettingChangeMove,
     SettingChangeProps, SettingChangeState, TaskAsk, TaskAskProps, TaskAskState, TaskMove,
 };
+use althar_kit_reads::markdown::Markdown;
+use althar_kit_thread::althar_line::AltharLine;
+use althar_kit_thread::model_move::ModelMove;
 use althar_kit_thread::part::Held;
-use althar_words::words;
-use gpui_kit::SharedString;
+use althar_kit_thread::review_draft::{
+    PostedReview, ReviewDraft, ReviewDraftComment, ReviewDraftEdit, ReviewDraftProps,
+};
+use althar_kit_thread::review_offer::{ReviewOffer, ReviewOfferProps};
+use althar_words::types::{Cut, Instructed};
+use althar_words::{Part, words};
+use gpui_kit::{App, SharedString, Window};
 use jiff::Timestamp;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -18,8 +30,10 @@ use serde::de::DeserializeOwned;
 use super::cards::Cards;
 use super::kit;
 use super::view::{OnAct, ThreadAct, id_of};
+use crate::features::team::offer::OfferStands;
 use crate::shared::cards::draft_card::DraftEdit;
-use crate::shared::words::Brand;
+use crate::shared::models::model_names::ModelNames;
+use crate::shared::words::{Brand, product_brand, product_name};
 
 /// A value of the wire's as the kit has it, by the names both give it.
 fn same<T: DeserializeOwned>(value: &impl Serialize) -> Option<T> {
@@ -184,4 +198,248 @@ pub fn setting(id: &str, change: &SettingChangeCard, cards: &Cards) -> Held {
         .error(id)
         .map(|error| words().app.conversation.setting_change_of.failed(&error));
     with_error(id, card, error)
+}
+
+/// Auto's line on moving a task's lead to a lighter model: Keep turns it back for this task, and Undo puts the move
+/// again.
+pub fn model_move(
+    id: &str,
+    moved: &ModelMoveItemContent,
+    cards: &Cards,
+    names: &ModelNames,
+) -> Held {
+    let pressed = cards.moving(id, moved.kept);
+    let named = |agent: &str, model: Option<&str>| names.model(Some(agent), model, None).name;
+    let (keeps, undoes) = (cards.clone(), cards.clone());
+    let (kept, undone) = (id.to_owned(), id.to_owned());
+    let line = ModelMove::new(
+        id_of("model-move", id),
+        named(&moved.from.agent_id, moved.from.model.as_deref()),
+        named(&moved.to.agent_id, moved.to.model.as_deref()),
+        moved.why.plan.clone(),
+        moved.why.percent.get(),
+        moved.why.window.clone(),
+    )
+    .resets_at(moved.why.resets_at.clone())
+    .kept(pressed.kept == Some(true))
+    .busy(pressed.busy)
+    .on_keep(move |_, _| keeps.keep_model(&kept, true))
+    .on_undo(move |_, _| undoes.keep_model(&undone, false));
+    let error = pressed
+        .error
+        .map(|error| words().app.task.model_move.failed(&error));
+    with_error(id, line, error)
+}
+
+/// A review offered a task with none, in a quiet line; none until the task is read.
+pub fn review_offer(
+    id: &str,
+    ask: &str,
+    offer: &NoticeItemContentOfferReview,
+    cards: &Cards,
+    names: &ModelNames,
+) -> Option<Held> {
+    let task = cards.offers().task(&offer.task_id)?;
+    let named = |agent: &str, model: Option<&str>| names.model(Some(agent), model, None).name;
+    let ask = Some(SharedString::from(ask.to_owned())).filter(|ask| !ask.is_empty());
+    let stands = cards.offers().stands(id, &task)?;
+    let line = id_of("offer", id);
+    Some(Held::any(match stands {
+        OfferStands::Answered(who) => ReviewOffer::new(
+            line,
+            ReviewOfferProps {
+                ask,
+                answered: Some(who.map(|who| named(&who.agent_id, who.model.as_deref()).into())),
+                ..Default::default()
+            },
+        ),
+        OfferStands::Open { step, error } => {
+            let (adds, declines) = (cards.clone(), cards.clone());
+            let (added, declined) = (
+                (id.to_owned(), task.task_id.clone(), step.clone()),
+                (id.to_owned(), task.task_id.clone(), step.clone()),
+            );
+            ReviewOffer::new(
+                line,
+                ReviewOfferProps {
+                    who: named(&step.agent_id, step.model.as_deref()).into(),
+                    ask,
+                    error: error.map(Into::into),
+                    ..Default::default()
+                },
+            )
+            .on_add(move |_, _| adds.offers().add(&added.0, &added.1, &added.2))
+            .on_decline(move |_, _| {
+                declines
+                    .offers()
+                    .decline(&declined.0, &declined.1, &declined.2)
+            })
+        }
+    }))
+}
+
+/// What a review was given of the repository's own instructions: each file, by its repository where it read several, and
+/// the branch it came from; and the one too long to give whole. None once the review folds to a line.
+pub fn reviewed_with(
+    id: &str,
+    review: &ReviewDraftCard,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<Held> {
+    let state = same(&review.state).unwrap_or(ReviewDraftState::Pending);
+    let instructions = review
+        .instructions
+        .as_ref()
+        .filter(|all| !all.is_empty())
+        .filter(|_| {
+            !matches!(
+                state,
+                ReviewDraftState::Posted | ReviewDraftState::Discarded
+            )
+        })?;
+    let code = |words: &str| El::new().tag("code").text(words.to_owned());
+    let mut repositories: Vec<&str> = Vec::new();
+    for file in instructions {
+        if !repositories.contains(&file.repository.as_str()) {
+            repositories.push(&file.repository);
+        }
+    }
+    let several = repositories.len() > 1;
+    let cut = instructions.iter().find(|file| file.cut).map(|file| Cut {
+        whose: several.then_some(file.repository.as_str()),
+        path: code(&file.path),
+    });
+    let given = repositories
+        .iter()
+        .map(|repository| {
+            let files: Vec<_> = instructions
+                .iter()
+                .filter(|file| file.repository == *repository)
+                .collect();
+            Instructed {
+                whose: several.then_some(*repository),
+                branch: code(files.first().map_or("", |file| &file.branch)),
+                files: files.iter().map(|file| code(&file.path)).collect(),
+            }
+        })
+        .collect();
+    let parts = words().app.task.reports.reviewed_with(given, cut);
+    Some(Held::part(
+        AltharLine::new(id_of("reviewed-with", id), move |line| {
+            parts.into_iter().fold(line, |line, part| match part {
+                Part::Words(words) => line.text(words.into_owned()),
+                Part::Item(code) => line.child(code),
+            })
+        }),
+        window,
+        cx,
+    ))
+}
+
+/// A review its lead drafted of someone else's pull request: nothing is posted until the person posts it here. An
+/// automation's first can also let its next ones post themselves.
+pub fn review(id: &str, review: &ReviewDraftCard, cards: &Cards) -> Held {
+    let chosen = cards.reviewing(&review.draft_id);
+    let state = same(&review.state).unwrap_or(ReviewDraftState::Pending);
+    let sign = if review.product == Product::Gitlab {
+        '!'
+    } else {
+        '#'
+    };
+    let props = ReviewDraftProps {
+        mark: mark(product_brand(review.product)),
+        source: product_name(review.product).into(),
+        repository: review.repository.clone().into(),
+        number: format!("{sign}{}", review.number).into(),
+        title: review.title.clone().into(),
+        author: review.author.clone().into(),
+        outside: review.outside.then_some(if review.fork {
+            Outside::Fork
+        } else {
+            Outside::Author
+        }),
+        drafter: review.drafter.clone().map(Into::into),
+        r#as: review.account.clone().map(Into::into),
+        summary: review.summary.clone().into(),
+        comments: review
+            .comments
+            .iter()
+            .map(|comment| ReviewDraftComment {
+                id: comment.id.clone().into(),
+                path: comment.path.clone().into(),
+                line: comment.line as u32,
+                body: comment.body.clone().into(),
+                kept: chosen
+                    .kept
+                    .get(&comment.id)
+                    .copied()
+                    .unwrap_or(comment.kept),
+            })
+            .collect(),
+        suggested: same(&review.suggested).unwrap_or(KitVerdict::Comment),
+        verdict: chosen
+            .verdict
+            .or(review.verdict)
+            .and_then(|verdict| same(&verdict)),
+        state,
+        error: review.error.clone().map(Into::into),
+        review: review.review.as_ref().map(|posted| PostedReview {
+            href: posted.url.clone().into(),
+        }),
+        saving: chosen.saving,
+    };
+    let mut card = ReviewDraft::new(id_of("review-draft", id), props)
+        .summary_view(Markdown::new(
+            id_of("review-summary", id),
+            review.summary.clone(),
+        ))
+        .on_verdict({
+            let (cards, draft) = (cards.clone(), review.draft_id.clone());
+            move |verdict, _, _| {
+                if let Some(verdict) = same(&verdict) {
+                    cards.choose_verdict(&draft, verdict);
+                }
+            }
+        })
+        .on_keep({
+            let (cards, draft) = (cards.clone(), review.draft_id.clone());
+            move |comment, kept, _, _| cards.keep_comment(&draft, comment, kept)
+        })
+        .on_change({
+            let (cards, draft) = (cards.clone(), review.draft_id.clone());
+            move |edit: &ReviewDraftEdit, _, _| {
+                let comments: Vec<(String, String)> = edit
+                    .comments
+                    .iter()
+                    .map(|one| (one.id.to_string(), one.body.to_string()))
+                    .collect();
+                cards.reword_review(&draft, &edit.summary, &comments);
+            }
+        })
+        .on_post({
+            let (cards, draft, revision) =
+                (cards.clone(), review.draft_id.clone(), review.revision);
+            move |_, _| cards.post_review(&draft, revision, None)
+        })
+        .on_discard({
+            let (cards, draft) = (cards.clone(), review.draft_id.clone());
+            move |_, _| cards.discard_review(&draft)
+        });
+    for comment in &review.comments {
+        card = card.body_view(
+            comment.id.clone(),
+            Markdown::new(id_of("review-comment", &comment.id), comment.body.clone()),
+        );
+    }
+    // An automation's first review waits for the person, who can let its next ones post themselves from here.
+    if let Some(automation) = &review.automation
+        && !automation.posts_reviews
+        && state == ReviewDraftState::Pending
+    {
+        let (cards, draft, revision) = (cards.clone(), review.draft_id.clone(), review.revision);
+        let automation = automation.id.clone();
+        card = card
+            .on_post_from_now(move |_, _| cards.post_review(&draft, revision, Some(&automation)));
+    }
+    Held::El(El::new().element(card))
 }

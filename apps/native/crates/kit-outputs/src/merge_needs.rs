@@ -244,7 +244,7 @@ fn words_of(
             words.child(el(&STYLES, "todo").tag("span").text(apart))
         })
         .map(|words| match (action, todo) {
-            (Some(action), _) => words.child(el(&STYLES, "act").tag("span").element(action)),
+            (Some(action), _) => words.child(el(&STYLES, "act").tag("span").inline(action)),
             (None, Some(todo)) => words.child(el(&STYLES, "todo").tag("span").text(todo)),
             (None, None) => words,
         });

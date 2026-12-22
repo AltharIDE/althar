@@ -15,6 +15,7 @@ use crate::{
     tree::{Props, Registry},
 };
 
+const STORIES: &str = "src/setup/Accounts/Accounts.stories.tsx";
 const SIGN_IN_STORIES: &str = "src/setup/Accounts/AccountSignIn.stories.tsx";
 
 pub fn register(registry: &mut Registry) {
@@ -29,17 +30,18 @@ pub fn register(registry: &mut Registry) {
         account_sign_in,
     );
     registry.local(SIGN_IN_STORIES, "Walking", walking);
+    registry.local(STORIES, "Editable", editable);
 }
 
 /// The accounts as a story's props give them.
 pub(super) fn accounts(props: &Props) -> Accounts {
-    let mut accounts = Accounts::new(
-        props.id(),
-        props.text("agent"),
-        props
-            .get::<Vec<AccountEntry>>("accounts")
-            .unwrap_or_default(),
-    );
+    let list = props.get::<Vec<AccountEntry>>("accounts");
+    with_list(props, list.unwrap_or_default())
+}
+
+/// The accounts a story's props give, `list` standing for theirs.
+fn with_list(props: &Props, list: Vec<AccountEntry>) -> Accounts {
+    let mut accounts = Accounts::new(props.id(), props.text("agent"), list);
     if let Some(level) = props.get::<u8>("headingLevel") {
         accounts = accounts.heading_level(heading_level(level));
     }
@@ -86,6 +88,56 @@ pub(super) fn accounts(props: &Props) -> Accounts {
         accounts = accounts.on_add(move |_, _| heard.call(()));
     }
     accounts
+}
+
+/// The stories' `Editable`: what is renamed, moved and removed is kept, as its `useState` does.
+fn editable(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
+    let kept = window.use_keyed_state((props.id(), "accounts"), cx, {
+        let list = props.get::<Vec<AccountEntry>>("accounts");
+        move |_, _| list.unwrap_or_default()
+    });
+    let list = kept.read(cx).clone();
+    let (renaming, moving, removing) = (kept.clone(), kept.clone(), kept);
+    let (renamed, moved, removed) = (
+        props.handler("onRename"),
+        props.handler("onMove"),
+        props.handler("onRemove"),
+    );
+    with_list(props, list)
+        .on_rename(move |id, name, _, cx| {
+            if let Some(heard) = &renamed {
+                heard.call((id.to_string(), name.to_string()));
+            }
+            renaming.update(cx, |list, cx| {
+                for account in list.iter_mut().filter(|account| account.id == *id) {
+                    account.name = name.clone();
+                }
+                cx.notify();
+            });
+        })
+        .on_move(move |id, up, _, cx| {
+            if let Some(heard) = &moved {
+                heard.call((id.to_string(), if up { "up" } else { "down" }));
+            }
+            moving.update(cx, |list, cx| {
+                if let Some(at) = list.iter().position(|account| account.id == *id) {
+                    let account = list.remove(at);
+                    let to = if up { at.saturating_sub(1) } else { at + 1 };
+                    list.insert(to.min(list.len()), account);
+                }
+                cx.notify();
+            });
+        })
+        .on_remove(move |id, _, cx| {
+            if let Some(heard) = &removed {
+                heard.call(id.to_string());
+            }
+            removing.update(cx, |list, cx| {
+                list.retain(|account| account.id != *id);
+                cx.notify();
+            });
+        })
+        .into_any_element()
 }
 
 /// `<AccountSignIn agent position account? step ways … />`: the sheet a sign-in gives its line of the list.

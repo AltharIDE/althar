@@ -9,7 +9,9 @@ use gpui_kit::{
     ParentElement, Pixels, Refineable, RenderOnce, Role, SharedString, Size,
     StatefulInteractiveElement, Style, StyleRefinement, Styled, Subscription, TextStyleRefinement,
     Window,
-    base::input::{Input, InputEditorStyle, InputEvent, InputState, Textarea, TextareaState},
+    base::input::{
+        Input, InputEditorStyle, InputEvent, InputState, SelectAll, Textarea, TextareaState,
+    },
     baseline_in_line, div,
     prelude::FluentBuilder as _,
     px,
@@ -91,6 +93,8 @@ pub struct Field {
     masked: bool,
     /// It can be read and copied, not changed (`readOnly`).
     read_only: bool,
+    /// The most it holds, in UTF-16 units, as `maxLength` counts them.
+    longest: Option<usize>,
     /// It finds in what is under it (`type="search"`).
     search: bool,
     description: Option<SharedString>,
@@ -99,6 +103,8 @@ pub struct Field {
     focus_when: Option<Rc<Cell<bool>>>,
     forced: Forced,
     attrs: Vec<(SharedString, SharedString)>,
+    given_on: Option<SharedString>,
+    selects: bool,
     /// What the consumer sets on the root, as a `className` or a `style` does.
     style: StyleRefinement,
 }
@@ -125,12 +131,15 @@ impl Field {
             combobox: false,
             masked: false,
             read_only: false,
+            longest: None,
             search: false,
             description: None,
             on_change: None,
             on_secondary_enter: None,
             focus_when: None,
             attrs: Vec::new(),
+            given_on: None,
+            selects: false,
             forced: forced::take(Kind::new(if area { "textarea" } else { "input" })),
             style: StyleRefinement::default(),
         }
@@ -157,6 +166,12 @@ impl Field {
     /// reader too.
     pub fn masked(mut self, masked: bool) -> Field {
         self.masked = masked;
+        self
+    }
+
+    /// `maxLength`: a letter typed past it is refused, and what is pasted past it is cut.
+    pub fn max_length(mut self, longest: usize) -> Field {
+        self.longest = Some(longest);
         self
     }
 
@@ -203,6 +218,19 @@ impl Field {
     /// The words that describe it, as `aria-describedby` points at them: why what's in it will not do.
     pub fn description(mut self, description: impl Into<SharedString>) -> Field {
         self.description = Some(description.into());
+        self
+    }
+
+    /// What it holds chosen whole when [`focus_when`](Field::focus_when) gives it the focus, so typing replaces it.
+    pub fn selects_on_focus(mut self) -> Field {
+        self.selects = true;
+        self
+    }
+
+    /// Its value given again, as [`default_value`](Field::default_value) says it now, each time `key` changes: what a
+    /// controlled `<input>`'s owner does by setting `value`, in the one line the field keeps.
+    pub fn given_again_on(mut self, key: impl Into<SharedString>) -> Field {
+        self.given_on = Some(key.into());
         self
     }
 
@@ -264,6 +292,41 @@ impl Styled for Field {
     }
 }
 
+/// What a field should hold where `value` is over `longest`: what it held before, where that was already full, else
+/// `value` cut short. `None` where `value` will do.
+fn within_length(longest: usize, before: &str, value: &str) -> Option<SharedString> {
+    let units = |text: &str| text.encode_utf16().count();
+    if units(value) <= longest {
+        return None;
+    }
+    if units(before) >= longest {
+        return Some(SharedString::from(before.to_owned()));
+    }
+    let mut taken = 0;
+    Some(
+        value
+            .chars()
+            .take_while(|letter| {
+                taken += letter.len_utf16();
+                taken <= longest
+            })
+            .collect::<String>()
+            .into(),
+    )
+}
+
+#[cfg(test)]
+mod length_tests {
+    use super::within_length;
+
+    #[test]
+    fn holds_to_the_longest() {
+        assert_eq!(within_length(4, "abc", "abcd"), None);
+        assert_eq!(within_length(4, "abcd", "abXcd"), Some("abcd".into()));
+        assert_eq!(within_length(4, "", "abcdefg"), Some("abcd".into()));
+    }
+}
+
 /// The input a field keeps, one line or several.
 #[derive(Clone)]
 enum Kept {
@@ -314,6 +377,9 @@ struct Listening {
     /// What Cmd/Ctrl+Enter in an area does.
     secondary: Option<Then>,
     subscription: Option<Subscription>,
+    /// `maxLength`, and what it held when it last did: a change past it is undone or cut.
+    longest: Option<usize>,
+    last: SharedString,
 }
 
 impl RenderOnce for Field {
@@ -364,6 +430,16 @@ impl RenderOnce for Field {
             // Given once what the field says it starts with, whoever made its line (`Field::state`), and whatever was put
             // in it before it was drawn stays.
             let given = window.use_keyed_state((self.id.clone(), "given"), cx, |_, _| false);
+            let key = window.use_keyed_state((self.id.clone(), "given-on"), cx, {
+                let key = self.given_on.clone();
+                move |_, _| key
+            });
+            if *key.read(cx) != self.given_on {
+                key.update(cx, |key, _| *key = self.given_on.clone());
+                let value = default.clone().unwrap_or_default();
+                line.update(cx, |input, cx| input.set_value(value, window, cx));
+                window.request_animation_frame();
+            }
             if !*given.read(cx) {
                 given.update(cx, |given, _| *given = true);
                 line.update(cx, |input, cx| {
@@ -393,7 +469,14 @@ impl RenderOnce for Field {
             Listening::default()
         });
         let submit = submit_form();
+        let held = match &kept {
+            Kept::Line(state) => state.read(cx).value(),
+            Kept::Lines(state) => state.read(cx).value(),
+        };
+        let longest = self.longest;
         listening.update(cx, |listening, _| {
+            listening.longest = longest;
+            listening.last = held;
             listening.on_change = self.on_change.clone();
             listening.submit = submit;
             listening.secondary = self.on_secondary_enter.clone();
@@ -413,7 +496,18 @@ impl RenderOnce for Field {
                 // Enter in a line submits the form it is in, as an `<input>`'s does.
                 Kept::Line(state) => {
                     window.subscribe(state, cx, move |state, event, window, cx| match event {
-                        InputEvent::Change => on_change(state.read(cx).value(), window, cx),
+                        InputEvent::Change => {
+                            let mut value = state.read(cx).value();
+                            let over = handler.upgrade().and_then(|listening| {
+                                let listening = listening.read(cx);
+                                within_length(listening.longest?, &listening.last, &value)
+                            });
+                            if let Some(held) = over {
+                                value = held.clone();
+                                state.update(cx, |input, cx| input.set_value(held, window, cx));
+                            }
+                            on_change(value, window, cx)
+                        }
                         InputEvent::PressEnter { .. } => {
                             let submit = handler
                                 .upgrade()
@@ -452,6 +546,12 @@ impl RenderOnce for Field {
             && !disabled
         {
             kept.focus(cx).focus(window, cx);
+            if self.selects {
+                // Once the line is drawn and has the focus, as `field.select()` follows `focus()`.
+                window.on_next_frame(|window, cx| {
+                    window.dispatch_action(Box::new(SelectAll), cx);
+                });
+            }
         }
         let hovered = window.use_keyed_state((self.id.clone(), "hovered"), cx, |_, _| false);
         let hover = (*hovered.read(cx) || self.forced.hover) && !disabled;

@@ -77,6 +77,7 @@ use crate::shared::calls::server_brand;
 use crate::shared::calls::{
     QuestionAnswer, QuestionPick as Pick, answers_of, parts_of, picked_of, question_text,
 };
+use crate::shared::cards::run_of::RunOpen;
 use crate::shared::code::view::SaidIn;
 use crate::shared::items::files::file_attachments;
 use crate::shared::items::handed::{Handed, HandedFile, Ran, bytes_text, lines_of};
@@ -126,6 +127,8 @@ pub enum ThreadAct {
     /// Opens a file of the task's in the person's editor.
     OpenFile(String),
     OpenUrl(String),
+    /// A run's address, and the run it is of: beside the conversation wherever links open.
+    OpenRun(String, RunOpen),
 }
 
 /// Who hears what is pressed.
@@ -202,6 +205,9 @@ impl PartReads {
 /// Draws a task's card, by its item's id.
 pub type DrawCard = Rc<dyn Fn(&str, &TaskCard, &mut Window, &mut App) -> Option<Held>>;
 
+/// Draws a small change's card.
+pub type DrawSmall = Rc<dyn Fn(&althar_contract::SmallChangeItemContent) -> Held>;
+
 /// What every block of a thread is drawn with.
 pub struct Draws {
     pub thread_id: String,
@@ -215,6 +221,8 @@ pub struct Draws {
     pub signed: Option<SharedString>,
     /// Draws a task's card where the coordinator planned it: the coordinator's conversation alone has them.
     pub card: Option<DrawCard>,
+    /// Draws a small change's card, in its task's own thread.
+    pub small: Option<DrawSmall>,
     /// The cards its agent leaves for the person to press.
     pub cards: Cards,
     /// Its agent's last turn failed, and can be tried again now.
@@ -357,7 +365,7 @@ fn logs_of(logs: &[CheckLogShown]) -> Vec<FailedLog> {
 }
 
 /// What happened, in the words between who and where: commented on, Checks passed on (`heardVerb`).
-fn heard_verb(arrival: &althar_contract::ArrivalItemContent) -> String {
+pub fn heard_verb(arrival: &althar_contract::ArrivalItemContent) -> String {
     let heard = &words().app.conversation.thread_blocks.heard;
     match arrival.kind {
         ArrivalItemContentKind::Comment => heard.comment.to_owned(),
@@ -1710,7 +1718,15 @@ impl Draws {
                     .held([Held::El(self.waiting(waiting))]);
                 vec![Held::part(turn, window, cx)]
             }
-            // A review offered, or what other tools have: until its card stands, its question in Althar's words.
+            Block::Offer(super::blocks::OfferBlock {
+                id,
+                text,
+                offer: althar_contract::NoticeItemContentOffer::Review(offer),
+                ..
+            }) => cards_view::review_offer(id, text, offer, &self.cards, &self.names)
+                .into_iter()
+                .collect(),
+            // What other tools have: until its card stands, its question in Althar's words.
             Block::Offer(offer) => vec![self.notice_line(
                 &offer.id,
                 &offer.text,
@@ -1734,15 +1750,23 @@ impl Draws {
             Block::TaskAsk { id, ask } => {
                 vec![cards_view::task_ask(id, ask, &self.cards, &self.on)]
             }
+            Block::Review { id, review } => cards_view::reviewed_with(id, review, window, cx)
+                .into_iter()
+                .chain([cards_view::review(id, review, &self.cards)])
+                .collect(),
+            Block::SmallChange { card, .. } => self
+                .small
+                .as_ref()
+                .map(|draw| draw(card))
+                .into_iter()
+                .collect(),
+            Block::ModelMove { id, r#move } => {
+                vec![cards_view::model_move(id, r#move, &self.cards, &self.names)]
+            }
             Block::Setting { id, change } => vec![cards_view::setting(id, change, &self.cards)],
             // A step's report is a task's, and its thread draws it in its rounds.
-            // kit: coordinator/{AutomationCard,PresetOffer} and thread/{ReviewDraft,SmallChange,ModelMove} once ported
-            Block::Step(_)
-            | Block::Review { .. }
-            | Block::Automation { .. }
-            | Block::SmallChange { .. }
-            | Block::ModelMove { .. }
-            | Block::Artifact { .. } => Vec::new(),
+            // kit: coordinator/{AutomationCard,PresetOffer} once ported
+            Block::Step(_) | Block::Automation { .. } | Block::Artifact { .. } => Vec::new(),
         }
     }
 
@@ -1768,7 +1792,15 @@ impl Draws {
         };
         let mut card = RunCard::new(id_of("run", id), props);
         if let Some(url) = &run.url {
-            card = card.on_open(self.act(ThreadAct::OpenUrl(url.clone())));
+            card = card.on_open(self.act(ThreadAct::OpenRun(
+                url.clone(),
+                RunOpen {
+                    id: run.launch_id.clone(),
+                    shown: run.shown.clone(),
+                    task_id: run.task_id.clone(),
+                    runnable_id: run.runnable_id.clone(),
+                },
+            )));
         }
         card = if run.ended.is_none() {
             card.on_stop(self.act(ThreadAct::StopRun(run.launch_id.clone())))

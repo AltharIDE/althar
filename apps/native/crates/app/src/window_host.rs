@@ -2,7 +2,9 @@
 //! system's picker, the repositories found where people keep code, each handed over as a grant and never by its path; the
 //! app's preferences a screen changes; and pages for the person's browser.
 
+use std::cell::RefCell;
 use std::path::{Path, PathBuf};
+use std::rc::{Rc, Weak};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -26,16 +28,17 @@ use althar_shell::system::sounds::{SOUNDS, alert_sounds, play_sound};
 use althar_window::host::{
     AddedFrom, ClonePlace, Feature, FoundRepositories, FoundRepository, Host, ImageRefused,
     NotificationsShown, OpenedReport, PickFor, ReportChoices, SentReport, StoragePlace,
+    UpdateGlance,
 };
 use althar_window::shared::items::files::{Attached, Why};
 use althar_window::shared::items::images::{PictureType, ReadImage, picture_url};
 use althar_window::shared::window::preferences::Preferences;
-use althar_window::shared::window::update::UpdateGlance;
 use althar_words::words;
 use futures_lite::future::{BoxedLocal, FutureExt};
-use gpui_kit::{App, AsyncApp, PathPromptOptions, SharedString};
+use gpui_kit::{App, AsyncApp, PathPromptOptions, SharedString, Task};
 use serde_json::Value;
 
+use crate::pictures::Sent as SentPictures;
 use crate::updating::{Done, UpdateAsk};
 
 /// How long the runtime may take to grant a folder: it only keeps it, unless it is still starting.
@@ -65,11 +68,15 @@ pub fn show_appearance(chosen: &str, cx: &mut App) {
     Theme::set(shows, cx);
 }
 
+/// Who hears something move, while they stand.
+type Hearers = Rc<RefCell<Vec<Weak<dyn Fn()>>>>;
 /// What of the app the window's asks reach, beside its services.
 pub struct Reaches {
     pub flags: Arc<HeldFlags>,
     pub runtime: Arc<Runtime>,
     pub updates: async_channel::Sender<UpdateAsk>,
+    /// Each time what a window shows of Althar's update changed.
+    pub update_changes: async_channel::Receiver<()>,
 }
 
 /// The window a report is open for: Althar has one.
@@ -81,16 +88,46 @@ pub struct AppHost {
     places: DataPlaces,
     /// The repositories offered, by the id the window has for each: only these are granted by id.
     found: Arc<FoundIds>,
+    /// What the window reads to send, which it draws from its own bytes until the store has them.
+    sent: SentPictures,
+    /// Who hears the update move, while they stand.
+    update_heard: Hearers,
+    _update: Task<()>,
     cx: AsyncApp,
 }
 
 impl AppHost {
-    pub fn new(services: Arc<Services>, places: DataPlaces, reaches: Reaches, cx: &App) -> AppHost {
+    pub fn new(
+        services: Arc<Services>,
+        places: DataPlaces,
+        sent: SentPictures,
+        reaches: Reaches,
+        cx: &App,
+    ) -> AppHost {
+        let update_heard = Hearers::default();
+        let (hears, moves) = (update_heard.clone(), reaches.update_changes.clone());
+        let _update = cx.spawn(async move |cx| {
+            while moves.recv().await.is_ok() {
+                let told: Vec<Rc<dyn Fn()>> = {
+                    let mut hears = hears.borrow_mut();
+                    hears.retain(|one| one.strong_count() > 0);
+                    hears.iter().filter_map(Weak::upgrade).collect()
+                };
+                for one in told {
+                    one();
+                }
+                // About, which reads it as it draws, says it as it stands now.
+                cx.update(|cx| cx.refresh_windows());
+            }
+        });
         AppHost {
+            update_heard,
+            _update,
             services,
             reaches,
             places,
             found: Arc::new(FoundIds::default()),
+            sent,
             cx: cx.to_async(),
         }
     }
@@ -262,7 +299,7 @@ impl Host for AppHost {
         name: &str,
         from: AddedFrom,
     ) -> BoxedLocal<Result<ReadImage, ImageRefused>> {
-        let name = name.to_owned();
+        let (name, sent) = (name.to_owned(), self.sent.clone());
         self.behind(move || {
             let bytes = match from {
                 AddedFrom::Bytes(bytes) => bytes.to_vec(),
@@ -278,6 +315,7 @@ impl Host for AppHost {
                 pictures::Refused::TooLarge => ImageRefused::TooLarge,
                 pictures::Refused::Unsupported => ImageRefused::Unsupported,
             })?;
+            sent.remember(&read.digest, read.sent());
             Ok(ReadImage {
                 name,
                 media_type: match read.kind {
@@ -426,6 +464,20 @@ impl Host for AppHost {
             .detach();
     }
 
+    fn update(&self) -> Option<UpdateGlance> {
+        let glance = self.services.updates().glance()?;
+        Some(UpdateGlance {
+            ready: glance.ready,
+            working: glance.working,
+            restarting: glance.restarting,
+            failed: glance.failed,
+        })
+    }
+
+    fn hear_update(&self, told: Weak<dyn Fn()>) {
+        self.update_heard.borrow_mut().push(told);
+    }
+
     fn awake_refused(&self) -> bool {
         self.services.attention().awake_refused()
     }
@@ -520,16 +572,6 @@ impl Host for AppHost {
 
     fn close_report(&self, report_id: &str) {
         self.services.reports().close(report_id);
-    }
-
-    fn update(&self) -> Option<UpdateGlance> {
-        let now = self.services.updates().glance()?;
-        Some(UpdateGlance {
-            ready: now.ready,
-            working: now.working,
-            restarting: now.restarting,
-            failed: now.failed,
-        })
     }
 
     fn check_update(&self) -> BoxedLocal<()> {
