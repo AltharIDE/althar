@@ -50,6 +50,28 @@ pub struct Pinned {
     pub found: Vec<u32>,
 }
 
+/// What the person says with a key while they point: to stop, to point at what holds the element or back at what it
+/// holds, or to take it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pointing {
+    Stop,
+    Widen,
+    Narrow,
+    Take,
+}
+
+impl Pointing {
+    /// Its name in the page's overlay.
+    fn method(self) -> &'static str {
+        match self {
+            Pointing::Stop => "stop",
+            Pointing::Widen => "widen",
+            Pointing::Narrow => "narrow",
+            Pointing::Take => "take",
+        }
+    }
+}
+
 impl Beside {
     fn touches(&self, owner: &str, on: bool) {
         let Some((page, standing)) = self.held(owner) else {
@@ -93,11 +115,16 @@ impl Beside {
 
     /// Stops pointing, as Escape on the page does.
     pub fn person_stop_pointing(&self, owner: &str) {
+        self.person_points(owner, Pointing::Stop);
+    }
+
+    /// What a key says while the person points: nothing once they no longer are.
+    pub fn person_points(&self, owner: &str, says: Pointing) {
         let Some((page, standing)) = self.held(owner) else {
             return;
         };
         if locked(&standing).pointing {
-            self.asks(page, "stop", &[]);
+            self.asks(page, says.method(), &[]);
         }
     }
 

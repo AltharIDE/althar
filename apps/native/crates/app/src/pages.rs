@@ -60,7 +60,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use gpui_kit::{
     AnyView, App, AppContext, AsyncApp, Entity, Global, PathPromptOptions, SharedString, Task,
-    WeakEntity,
+    WeakEntity, Window,
 };
 use sha2::{Digest as _, Sha256};
 
@@ -624,6 +624,19 @@ struct Opening {
     preferences: Arc<Preferences>,
 }
 
+impl Opening {
+    /// The page beside the conversation on show.
+    fn beside_now(&self, cx: &App) -> Option<Entity<PagePane>> {
+        Conversation::shown(&self.view.upgrade()?, cx)?.pane(cx)
+    }
+}
+
+/// The pane of `owner`'s page, where it shows in its tab.
+fn tabbed_pane(owner: &str, cx: &mut App) -> Option<Entity<PagePane>> {
+    let at = PageTabs::of(cx)?.pages(cx).place_of(owner);
+    (at == Some(Where::Tab)).then(|| PageTabs::pane(owner, cx))?
+}
+
 impl PageHost for Opening {
     fn links(&self) -> Links {
         match self.preferences.now().browser_links {
@@ -634,11 +647,19 @@ impl PageHost for Opening {
     }
 
     fn reopen(&self, owner: &str, id: &str, cx: &mut App) {
-        let shown = (self.view.upgrade()).and_then(|view| Conversation::shown(&view, cx));
-        let beside = shown.and_then(|shown| shown.pane(cx));
-        let pane = beside.filter(|pane| pane.read(cx).owner() == owner);
-        if let Some(pane) = pane {
+        let beside = (self.beside_now(cx)).filter(|pane| pane.read(cx).owner() == owner);
+        if let Some(pane) = beside.or_else(|| tabbed_pane(owner, cx)) {
             pane.update(cx, |pane, cx| pane.reopen(id, cx));
+        }
+    }
+
+    fn comment(&self, tab: Option<&str>, window: &mut Window, cx: &mut App) {
+        let pane = match tab {
+            Some(owner) => tabbed_pane(owner, cx),
+            None => self.beside_now(cx),
+        };
+        if let Some(pane) = pane {
+            pane.update(cx, |pane, cx| pane.point(window, cx));
         }
     }
 
