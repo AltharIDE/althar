@@ -646,28 +646,31 @@ mod recording {
         lines: Vec<PaintedText>,
         /// Those of them that are no text of the page ([`super::beside_text`]).
         beside: Vec<Range<usize>>,
-        /// Those of them drawn cut, and their words whole ([`says_whole`]).
-        whole: Vec<(PaintedText, gpui_kit::SharedString)>,
     }
 
     /// Says the line painted last whole, where it was drawn cut.
-    pub fn says_whole(whole: gpui_kit::SharedString, window: &mut Window) {
+    pub(super) fn says_whole(whole: gpui_kit::SharedString, window: &mut Window) {
         take_lines(window);
-        FRAMES.with(|frames| {
-            if let Some(frame) = frames.borrow_mut().get_mut(&key(window))
-                && let Some(line) = frame.lines.last().cloned()
-                && line.text != whole
-            {
-                frame.whole.push((line, whole));
-            }
+        let last = FRAMES.with(|frames| {
+            let frames = frames.borrow();
+            frames.get(&key(window))?.lines.last().cloned()
         });
+        if let Some(line) = last.filter(|line| line.text != whole) {
+            keep_whole(&line, whole);
+        }
     }
 
-    /// The words of a line of [`painted_text`] whole, as the web's page holds them, where it was drawn cut.
-    pub fn whole_of(line: &PaintedText, window: &Window) -> Option<gpui_kit::SharedString> {
-        FRAMES.with(|frames| {
-            let frames = frames.borrow();
-            (frames.get(&key(window))?.whole.iter())
+    /// Keeps the words of a line whole, where it was drawn cut.
+    pub(crate) fn keep_whole(line: &PaintedText, whole: gpui_kit::SharedString) {
+        if RECORDS.get() {
+            WHOLE.with(|kept| kept.borrow_mut().push((line.clone(), whole)));
+        }
+    }
+
+    /// The words of a line painted since [`begin_frame`] whole, as the web's page holds them, where it was drawn cut.
+    pub fn whole_of(line: &PaintedText) -> Option<gpui_kit::SharedString> {
+        WHOLE.with(|kept| {
+            (kept.borrow().iter())
                 .find(|(of, _)| of.text == line.text && of.bounds == line.bounds)
                 .map(|(_, whole)| whole.clone())
         })
@@ -704,6 +707,9 @@ mod recording {
     thread_local! {
         /// Whether what is drawn is recorded: always, but in an app read only when asked ([`record`]).
         static RECORDS: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+        /// The lines drawn cut, and their words whole ([`whole_of`]).
+        static WHOLE: RefCell<Vec<(PaintedText, gpui_kit::SharedString)>> =
+            const { RefCell::new(Vec::new()) };
         /// The lines with a box set among their words, and those words run by run ([`runs_of`]).
         static AMONG: RefCell<Vec<(PaintedText, Vec<PaintedText>)>> = const { RefCell::new(Vec::new()) };
     }
@@ -738,6 +744,7 @@ mod recording {
         DOM_STACK.with(|stack| stack.borrow_mut().clear());
         ABOVE.with(|stack| stack.borrow_mut().clear());
         AMONG.with(|among| among.borrow_mut().clear());
+        WHOLE.with(|kept| kept.borrow_mut().clear());
         FRAMES.with(|frames| frames.borrow_mut().remove(&key(window)));
     }
 

@@ -213,7 +213,10 @@ impl RenderOnce for SettingsLayout {
 
 #[cfg(test)]
 mod tests {
-    use super::stuck;
+    use gpui_kit::{ParentElement as _, Role, div};
+
+    use super::*;
+    use crate::harness::{app, named, open, painted};
 
     #[test]
     fn the_side_goes_down_with_the_page_and_stops_at_its_end() {
@@ -223,14 +226,6 @@ mod tests {
         // Taller than the page: it scrolls with it.
         assert_eq!(stuck(250., 700., 300.), 0.);
     }
-}
-
-#[cfg(test)]
-mod tests {
-    use gpui_kit::{ParentElement as _, Role, div};
-
-    use super::*;
-    use crate::harness::{app, named, open, painted};
 
     #[test]
     fn heads_a_section_without_a_lede_by_its_title_alone() {
