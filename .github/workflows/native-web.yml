@@ -161,7 +161,8 @@ jobs:
           ALTHAR_CEF_DIR: ${{ steps.cef.outputs.dir }}
           ALTHAR_WEB_SANDBOX: '1'
         run: |
-          xvfb-run -a $LIVE 2>&1 | tee live.log
+          # An X server starts itself anew as its last client leaves, whoever is connecting then turned away.
+          xvfb-run -a -s '-screen 0 1280x1024x24 -noreset' $LIVE 2>&1 | tee live.log
           if grep -q 'skipped: ALTHAR_CEF_DIR' live.log; then echo 'the live tests were skipped'; exit 1; fi
 
       # Windows: the helper as a package has it, CEF's starter with the helper as its DLL, which alone gives a page Chromium's

@@ -3147,14 +3147,9 @@ fn an_owner_s_page_keeps_its_cookies_in_its_own_profile_across_helpers() {
     wait_for(&events, "the close", |event| {
         matches!(event, PageEvent::Said(FromHelper::Closed { .. }))
     });
-    // A helper started again, as after the last page lingered out: the owner's cookie is still there, and another's
-    // profile hasn't it.
+    // A helper started again as the last one ends, its cookies still being written: the page waits for it to be gone, the
+    // owner's cookie is there, and another's profile hasn't it.
     web.stop();
-    let deadline = Instant::now() + WAIT;
-    while web.running() && Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(50));
-    }
-    std::thread::sleep(Duration::from_millis(500));
     let (again, _events) = open(&web, "task-0123456789abcdef0123456789abcdef");
     assert_eq!(cookie(&web, again), "kept=yes");
     let (other, _other_events) = open(&web, "task-ffffffffffffffffffffffffffffffff");
