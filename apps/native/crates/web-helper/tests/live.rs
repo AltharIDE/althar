@@ -1377,6 +1377,219 @@ fn a_canvas_version_is_drawn_from_the_artifact_store_and_exported_as_a_pdf() {
     web.stop();
 }
 
+/// A canvas of boards is laid out by Althar's ground in a world of its own: its boards drawn, a part pointed at with a
+/// picture of it, a comment's pin pressed, its keys heard, and all of it again as it was once the page loads again.
+#[test]
+fn a_canvas_of_boards_is_laid_out_and_pointed_at() {
+    use althar_web::canvases::boards::{
+        GroundChange, GroundPart, GroundPin, GroundTool, boards_at,
+    };
+    use althar_web::canvases::ground::{Ground, Laid, News};
+    use althar_web::canvases::manifest::{
+        CanvasFile, CanvasManifest, artifact_path, manifest_bytes,
+    };
+    use althar_web::canvases::shown::Canvases;
+    use althar_web::canvases::views::CanvasTarget;
+    use sha2::{Digest, Sha256};
+    let cache = tempfile::tempdir().unwrap();
+    let Some(web) = web_for("canvas-boards", cache.path()) else {
+        eprintln!("skipped: ALTHAR_CEF_DIR doesn't hold CEF");
+        return;
+    };
+    // The ground's script, as Electron's build makes it (`vp build --config vite.ground.config.ts` in apps/desktop).
+    let script_path =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../desktop/dist/overlay/ground.js");
+    let Ok(script) = std::fs::read_to_string(&script_path) else {
+        eprintln!("skipped: no ground at {}", script_path.display());
+        return;
+    };
+    let store = tempfile::tempdir().unwrap();
+    let keep = |bytes: &[u8]| {
+        let digest: String = Sha256::digest(bytes)
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        let path = artifact_path(store.path(), &digest);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, bytes).unwrap();
+        digest
+    };
+    let file = |name: &str, bytes: &str, kind: &str| {
+        CanvasFile::new(name, &keep(bytes.as_bytes()), bytes.len() as u64, kind)
+    };
+    let manifest = keep(&manifest_bytes(&CanvasManifest {
+        entry: "canvas.json".into(),
+        files: vec![
+            file(
+                "canvas.json",
+                r#"{"boards":[{"name":"Start","file":"start.html","width":400,"height":300}]}"#,
+                "application/json",
+            ),
+            file(
+                "start.html",
+                "<!doctype html><body style='margin:0;background:#fff'><button id=go style='position:absolute;left:100px;top:100px;width:200px;height:100px;border:0;background:#f00'>Go</button></body>",
+                "text/html",
+            ),
+        ],
+    }));
+    let boards = boards_at(store.path(), &manifest).expect("its boards");
+    let canvases = Canvases::new(web.clone(), store.path().into(), String::new());
+    let target = CanvasTarget {
+        project_id: "proj_0123456789abcdef0123456789abcdef".into(),
+        canvas_id: "cnv_0123456789abcdef0123456789abcdef".into(),
+        version: 1,
+        manifest,
+        boards: true,
+    };
+    let (tell, events) = mpsc::channel();
+    let page = canvases
+        .open(&target, 800, 600, 1.0, move |event| {
+            let _ = tell.send(event);
+        })
+        .unwrap();
+    let devtools = web.devtools(page).unwrap();
+    let (say, news) = mpsc::channel();
+    let ground = Ground::start(
+        devtools.clone(),
+        Laid {
+            script,
+            boards,
+            locale: "en".into(),
+            chip: None,
+        },
+        move |said| {
+            let _ = say.send(said);
+        },
+    );
+    let hear = |what: &str, wanted: &dyn Fn(&News) -> bool| {
+        let by = Instant::now() + WAIT;
+        loop {
+            match news.recv_timeout(by.saturating_duration_since(Instant::now())) {
+                Ok(said) if wanted(&said) => return said,
+                Ok(_) => {}
+                Err(_) => panic!("never heard: {what}"),
+            }
+        }
+    };
+    hear("drawn", &|said| *said == News::Drawn);
+    // The board's own red, somewhere in the view: where its button is to be pressed.
+    let red = |pixels: &[u8]| {
+        (0..pixels.len())
+            .step_by(4)
+            .find(|&at| pixels[at..at + 3] == [0, 0, 255])
+            .map(|at| ((at / 4 % 800) as f32, (at / 4 / 800) as f32))
+    };
+    let mut at = (0.0, 0.0);
+    wait_for(&events, "the board drawn", |event| match event {
+        PageEvent::Frame { pixels, .. } => red(pixels).is_some_and(|found| {
+            at = found;
+            true
+        }),
+        _ => false,
+    });
+    ground.change(&GroundChange {
+        tool: Some(GroundTool::Point),
+        ..Default::default()
+    });
+    hear(
+        "the tool",
+        &|said| matches!(said, News::State(state) if state["tool"] == "point"),
+    );
+    web.send(ToHelper::Focus {
+        page,
+        focused: true,
+    });
+    for kind in [MouseKind::Move, MouseKind::Down, MouseKind::Up] {
+        web.send(ToHelper::Mouse {
+            page,
+            kind,
+            x: at.0 + 5.0,
+            y: at.1 + 5.0,
+            button: (kind != MouseKind::Move).then_some(Button::Left),
+            clicks: 1,
+            modifiers: 0,
+        });
+        std::thread::sleep(Duration::from_millis(60));
+    }
+    let News::Pointed(pointed) = hear("a part pointed at", &|said| {
+        matches!(said, News::Pointed(_))
+    }) else {
+        unreachable!()
+    };
+    assert_eq!(
+        (&*pointed.board, &*pointed.picked.label),
+        ("Start", "button#go")
+    );
+    assert_eq!(pointed.picked.text, "Go");
+    let crop = pointed.crop.as_ref().expect("a picture of it");
+    assert_eq!(&crop[1..4], b"PNG");
+
+    let part = GroundPart {
+        page: pointed.page.clone(),
+        board: "Start".into(),
+        selector: pointed.picked.selector.clone(),
+    };
+    let find = |selector: &str| {
+        let (tell, found) = mpsc::channel();
+        let part = GroundPart {
+            selector: selector.into(),
+            ..part.clone()
+        };
+        ground.find(part, move |found| {
+            let _ = tell.send(found);
+        });
+        found.recv_timeout(WAIT).unwrap()
+    };
+    assert_eq!(find(&part.selector).expect("found again").picked.text, "Go");
+    assert_eq!(find("#gone"), None);
+    ground.clear();
+    ground.pins(vec![GroundPin {
+        n: 7,
+        page: part.page.clone(),
+        board: part.board.clone(),
+        selector: part.selector.clone(),
+        answered: false,
+        draft: true,
+    }]);
+    for kind in [KeyKind::Down, KeyKind::Up] {
+        web.send(ToHelper::Key {
+            page,
+            kind,
+            key_code: 0xdd,
+            native: 0,
+            character: Some(']'),
+            modifiers: 0,
+        });
+    }
+    // A key a page reads by its character is typed by one line more, as the window sends it.
+    hear("a newer version asked for", &|said| {
+        *said == News::Key("newer".into())
+    });
+
+    // Loaded again, it is laid out as it was: the hand, and its pins.
+    ground.change(&GroundChange {
+        tool: Some(GroundTool::Hand),
+        ..Default::default()
+    });
+    hear(
+        "the hand",
+        &|said| matches!(said, News::State(state) if state["tool"] == "hand"),
+    );
+    web.send(ToHelper::Move {
+        page,
+        to: "reload".into(),
+    });
+    let laid = std::cell::RefCell::new(None);
+    hear("drawn again", &|said| {
+        if let News::State(state) = said {
+            *laid.borrow_mut() = Some(state["tool"].clone());
+        }
+        *said == News::Drawn
+    });
+    assert_eq!(laid.into_inner().expect("how it was laid out"), "hand");
+    web.stop();
+}
+
 #[test]
 fn an_input_method_s_composition_shows_in_the_page_and_its_commit_is_typed() {
     let cache = tempfile::tempdir().unwrap();
