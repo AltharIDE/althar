@@ -111,6 +111,8 @@ export interface Expectations {
   toBeAttached(options?: Wait): Promise<void>
   toBeDisabled(options?: Wait): Promise<void>
   toBeEnabled(options?: Wait): Promise<void>
+  /** A field that can be written in now. */
+  toBeEditable(options?: Wait): Promise<void>
   toBeFocused(options?: Wait): Promise<void>
   toBeInViewport(options?: Wait): Promise<void>
   toHaveAccessibleDescription(description: string | RegExp, options?: Wait): Promise<void>

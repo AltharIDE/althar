@@ -5,7 +5,13 @@
 
 #[cfg(feature = "views")]
 pub mod actions;
+pub mod artifacts;
+#[cfg(feature = "views")]
+pub mod artifacts_view;
+#[cfg(feature = "views")]
+pub mod first_words;
 pub mod model;
+pub mod opening;
 pub mod save;
 #[cfg(feature = "views")]
 pub mod view;
