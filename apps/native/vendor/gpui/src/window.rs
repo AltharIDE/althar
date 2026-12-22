@@ -3803,7 +3803,7 @@ impl Window {
     /// Renders the current frame's scene to a texture and returns the pixel data as an RGBA image.
     /// This does not present the frame to screen - useful for visual testing where we want
     /// to capture what would be rendered without displaying it or requiring the window to be visible.
-    #[cfg(any(test, feature = "test-support"))]
+    #[cfg(any(test, feature = "test-support", target_os = "macos"))]
     pub fn render_to_image(&self) -> anyhow::Result<image::RgbaImage> {
         self.platform_window
             .render_to_image(&self.rendered_frame.scene)
@@ -8663,6 +8663,17 @@ impl Window {
     /// See the [accessibility guide](https://gpui.rs/docs/app/accessibility/) for an overview.
     pub fn is_a11y_active(&self) -> bool {
         self.a11y.is_active()
+    }
+
+    /// Whether something reads the whole page, what is scrolled out of sight with it: assistive
+    /// technology, or a test that keeps the text painted. What is drawn only as it nears the view
+    /// (a list's rows) is then drawn that much further, as a browser has it on the page.
+    pub fn is_read_whole(&self) -> bool {
+        #[cfg(any(test, feature = "test-support"))]
+        if self.painted_text.is_some() {
+            return true;
+        }
+        self.is_a11y_active()
     }
 
     /// Debug representation of the last frame's accessibility information.

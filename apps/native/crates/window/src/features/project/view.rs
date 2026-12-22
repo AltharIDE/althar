@@ -15,6 +15,7 @@ use althar_kit_chrome::pane_layout::{
     Foot, Pane as KitPane, PaneLayoutGroup, PaneLayoutProps, Shown as KitShown,
 };
 use althar_kit_chrome::project_header::{ProjectHeader, ProjectHeaderProps};
+use althar_kit_chrome::room_switch::ArtifactsNews;
 use althar_kit_chrome::work_status::WorkNeed as KitNeed;
 use althar_words::words;
 use gpui_kit::{
@@ -44,6 +45,10 @@ pub struct ProjectShown<'a> {
     /// What waits on the person, for the count's preview.
     pub needs: &'a [WorkNeed],
     pub room: Room,
+    /// What its artifacts have to say, by their room: one finished that you haven't opened, or one being drawn.
+    pub artifacts: Option<ArtifactsNews>,
+    /// An artifact is open in their room: its own row stands in place of the header.
+    pub bare: bool,
     /// One of its automations paused itself: a violet dot by their room.
     pub automations_need_you: bool,
     /// Which of the conversation and the board show on the home (`shown_of(room)`).
@@ -143,6 +148,7 @@ fn header(shown: &mut ProjectShown<'_>, on: &On) -> ProjectHeader {
             in_progress: count(shown.running),
             room: room_of(shown.room),
             automations_need_you: Some(shown.automations_need_you),
+            artifacts: shown.artifacts,
             ..ProjectHeaderProps::default()
         },
     )
@@ -277,9 +283,10 @@ pub fn project(mut shown: ProjectShown<'_>, on: On) -> AnyElement {
         }
         rooms = rooms.child(board);
     }
-    let mut window = el(&STYLES, "window")
-        .on(div().id(id_of("window")).size_full())
-        .element(bar);
+    let mut window = el(&STYLES, "window").on(div().id(id_of("window")).size_full());
+    if !shown.bare {
+        window = window.element(bar);
+    }
     if let Some(error) = shown.error {
         window = window.element(failure(error, &on));
     }

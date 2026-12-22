@@ -5,6 +5,7 @@
 //! says how one is ported and shown to match.
 
 pub mod account_door;
+pub mod artifacts;
 pub mod automations;
 pub mod coming_next;
 pub mod home;
@@ -18,6 +19,10 @@ pub mod whats_new;
 pub mod your_account;
 
 pub use account_door::{AccountDoor, AccountDoorStep, CloudAccountPanel, initials_of};
+pub use artifacts::{
+    ArtifactRow, ArtifactSaved, Artifacts, ArtifactsFilter, ArtifactsLayout, ArtifactsProps,
+    SaveState,
+};
 pub use automations::{AutomationPage, AutomationPageProps, Automations, AutomationsProps};
 pub use coming_next::{ComingNext, RoadmapItem, RoadmapPicture, RoadmapStage};
 pub use home::{ChatBar, ChatBarProject, Home, HomeEvent, HomeNeed, HomeOpenChat};
