@@ -531,6 +531,17 @@ mod recording {
         window.window_handle().window_id().as_u64()
     }
 
+    thread_local! {
+        /// Whether what is drawn is recorded: always, but in an app read only when asked ([`record`]).
+        static RECORDS: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+    }
+
+    /// Records what is drawn from now on, or none of it: an app that is read now and then
+    /// (`apps/native/crates/app/src/hooks.rs`) records only the frame it is read from, so what it drew before isn't kept.
+    pub fn record(on: bool) {
+        RECORDS.set(on);
+    }
+
     /// Forgets what the window drew before: call it before the frame to read.
     pub fn begin_frame(window: &Window) {
         LAYER.set((0, 0));
@@ -762,6 +773,12 @@ mod recording {
             window: &mut Window,
             cx: &mut App,
         ) -> Self::PrepaintState {
+            if !RECORDS.get() {
+                let prepainted = self
+                    .inner
+                    .prepaint(id, inspector, bounds, layout, window, cx);
+                return (prepainted, None);
+            }
             // Recorded before the part's children prepaint, so a parent comes before what it holds.
             // Where it's drawn: a part scaled as it's painted (a button pressed, an overlay popping open) has its
             // box scaled, as a browser's box is under `transform: scale()`.
@@ -894,8 +911,11 @@ mod recording {
             window: &mut Window,
             cx: &mut App,
         ) {
-            let visible = shows(bounds, window);
             let inner = &mut self.inner;
+            if !RECORDS.get() {
+                return inner.paint(id, inspector, bounds, layout, &mut prepaint.0, window, cx);
+            }
+            let visible = shows(bounds, window);
             let mut paint = |window: &mut Window| {
                 window.painted_opacity(|window| {
                     inner.paint(id, inspector, bounds, layout, &mut prepaint.0, window, cx)

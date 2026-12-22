@@ -3,10 +3,11 @@ import { existsSync, mkdirSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { expect, test } from '@playwright/test'
+import { test } from '@playwright/test'
 
 import { repository } from '../tests/repository'
-import { launch, openFirstProject, projectSettings, still } from './support'
+import { expect, launch } from './driver/driver'
+import { openFirstProject, projectSettings } from './driver/flows'
 
 /*
  * A repository cloned into a project that has one already, from its
@@ -26,9 +27,10 @@ test('clones a repository from GitHub into a project that has one, GitHub connec
   git(home, 'clone', '--quiet', '--bare', kestrel, api)
   // Where the person keeps code, where a clone goes unasked.
   mkdirSync(join(home, 'code'))
-  const { electronApp, page } = await launch(home, { ALTHAR_FAKE_REMOTE_API: api })
+  const app = await launch(home, { ALTHAR_FAKE_REMOTE_API: api })
+  const page = app.window
   try {
-    await openFirstProject(electronApp, page, kestrel)
+    await openFirstProject(app, kestrel)
     await projectSettings(page, 'Code and issues')
     const section = page.getByRole('region', { name: 'Repositories' })
     await section.getByRole('button', { name: 'Clone', exact: true }).click()
@@ -48,8 +50,8 @@ test('clones a repository from GitHub into a project that has one, GitHub connec
 
     await panel.getByRole('button', { name: 'Clone kestrel/api' }).click()
     await expect(panel.getByText('~/code/api')).toBeVisible()
-    await still(page)
-    await section.screenshot({ path: 'test-results/clone-into-01-chosen.png', scale: 'css' })
+    await page.still()
+    await section.screenshot({ path: 'test-results/clone-into-01-chosen.png' })
     await panel.getByRole('button', { name: 'Clone', exact: true }).click()
     await expect(panel).toHaveCount(0)
 
@@ -59,9 +61,9 @@ test('clones a repository from GitHub into a project that has one, GitHub connec
     await expect(here.getByText(/\/code\/api/)).toBeVisible()
     expect(existsSync(join(home, 'code', 'api', 'README.md'))).toBe(true)
     expect(git(join(home, 'code', 'api'), 'remote', 'get-url', 'origin')).toBe(api)
-    await still(page)
-    await section.screenshot({ path: 'test-results/clone-into-02-joined.png', scale: 'css' })
+    await page.still()
+    await section.screenshot({ path: 'test-results/clone-into-02-joined.png' })
   } finally {
-    await electronApp.close()
+    await app.close()
   }
 })

@@ -2,10 +2,11 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { expect, test } from '@playwright/test'
+import { test } from '@playwright/test'
 
 import { repository } from '../tests/repository'
-import { launch, openFirstProject } from './support'
+import { expect, launch } from './driver/driver'
+import { openFirstProject } from './driver/flows'
 
 /*
  * Plan usage in the window's bar: the gauge after CPU and memory, and its
@@ -16,9 +17,10 @@ import { launch, openFirstProject } from './support'
 
 test('shows the plan gauge once a plan is read, says who is nearly out, and opens its peek from the bar and the key', async () => {
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
-  const { electronApp, page } = await launch(home, { ALTHAR_FAKE_PLAN: '97' })
+  const app = await launch(home, { ALTHAR_FAKE_PLAN: '97' })
+  const page = app.window
   try {
-    await openFirstProject(electronApp, page, repository(home))
+    await openFirstProject(app, repository(home))
     await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
     const gauge = page.getByRole('button', { name: /^Plan usage: .* has 3% left/ })
     await expect(gauge).toBeVisible()
@@ -34,7 +36,6 @@ test('shows the plan gauge once a plan is read, says who is nearly out, and open
     await page.screenshot({
       path: 'test-results/plan-usage.png',
       animations: 'disabled',
-      scale: 'css',
       clip: { x: left, y: 0, width: Math.max(box.x + box.width, at.x + at.width + 160) + 12 - left, height: box.y + box.height + 12 },
     })
     await page.keyboard.press('Escape')
@@ -46,6 +47,6 @@ test('shows the plan gauge once a plan is read, says who is nearly out, and open
     await page.keyboard.press(key)
     await expect(peek).toBeHidden()
   } finally {
-    await electronApp.close()
+    await app.close()
   }
 })

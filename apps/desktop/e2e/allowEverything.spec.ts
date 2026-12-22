@@ -2,22 +2,11 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { expect, type Page, test } from '@playwright/test'
+import { test } from '@playwright/test'
 
 import { repository } from '../tests/repository'
-import {
-  askAboutMore,
-  launch,
-  openFirstProject,
-  planTask,
-  projectSettings,
-  say,
-  shown,
-  startTask,
-  still,
-  toConversation,
-  showPanes,
-} from './support'
+import { expect, launch, type Win } from './driver/driver'
+import { askAboutMore, openFirstProject, planTask, projectSettings, say, shown, showPanes, startTask, toConversation } from './driver/flows'
 
 /*
  * Allow everything (ADR-043), as the person meets it: a new project always
@@ -32,10 +21,10 @@ import {
  */
 
 /** The project's rules, a section of its settings. */
-const openRules = (page: Page) => projectSettings(page, 'Rules')
+const openRules = (page: Win) => projectSettings(page, 'Rules')
 
 /** Opens a task from the project's conversation once its first turn is done, on its conversation. */
-const openReady = async (page: Page, title: string) => {
+const openReady = async (page: Win, title: string) => {
   const card = page.getByRole('article', { name: title }).last()
   await expect(card.getByText('Ready', { exact: true })).toBeVisible()
   await card.getByRole('button', { name: /Open task/ }).click()
@@ -44,17 +33,18 @@ const openReady = async (page: Page, title: string) => {
 
 const shots = process.env.ALTHAR_SHOTS
 
-const shoot = async (page: Page, name: string) => {
-  await still(page)
+const shoot = async (page: Win, name: string) => {
+  await page.still()
   if (shots) await page.screenshot({ path: join(shots, name) })
 }
 
 test('allows everything on a task or a project, clearing what waits, and says so wherever a task shows', async () => {
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
   const repo = repository(home)
-  const { electronApp, page } = await launch(home)
+  const app = await launch(home)
+  const page = app.window
   try {
-    await openFirstProject(electronApp, page, repo)
+    await openFirstProject(app, repo)
     await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
     // Asking about more than what can't be undone, as the person may: allowing everything is the default (ADR-097).
     await askAboutMore(page)
@@ -137,6 +127,6 @@ test('allows everything on a task or a project, clearing what waits, and says so
     await expect(shown(page, 'Needs your permission')).toHaveCount(0)
     await shoot(page, 'app-project-allowed-task.png')
   } finally {
-    await electronApp.close()
+    await app.close()
   }
 })

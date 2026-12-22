@@ -3,10 +3,11 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { expect, test } from '@playwright/test'
+import { test } from '@playwright/test'
 
 import { repository } from '../tests/repository'
-import { connectGitHub, launch, openFirstProject, toConversation } from './support'
+import { expect, launch } from './driver/driver'
+import { connectGitHub, openFirstProject, toConversation } from './driver/flows'
 
 /*
  * What goes on behind a task, in a real window with the fake agent and the
@@ -21,10 +22,11 @@ test('shows over the composer the server its lead left running and the pull requ
   const remote = join(home, 'api.git')
   execFileSync('git', ['init', '-q', '--bare', remote])
   execFileSync('git', ['remote', 'add', 'origin', 'https://github.test/kestrel/api.git'], { cwd: repo })
-  const { electronApp, page } = await launch(home, { ALTHAR_FAKE_REMOTE: remote })
+  const app = await launch(home, { ALTHAR_FAKE_REMOTE: remote })
+  const page = app.window
   try {
-    await electronApp.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setSize(1440, 900))
-    await openFirstProject(electronApp, page, repo)
+    await page.setSize(1440, 900)
+    await openFirstProject(app, repo)
     await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
     await connectGitHub(page)
 
@@ -57,6 +59,6 @@ test('shows over the composer the server its lead left running and the pull requ
     await expect(chip).toHaveCount(0)
     await page.screenshot({ path: 'test-results/behind-quiet.png', animations: 'disabled' })
   } finally {
-    await electronApp.close()
+    await app.close()
   }
 })

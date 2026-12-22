@@ -2,10 +2,11 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { expect, test } from '@playwright/test'
+import { test } from '@playwright/test'
 
 import { repository } from '../tests/repository'
-import { launch, openFirstProject } from './support'
+import { expect, launch } from './driver/driver'
+import { openFirstProject } from './driver/flows'
 
 /*
  * What is written in the coordinator's composer is there again after the
@@ -22,9 +23,10 @@ const SLOW = 3_000
 test('keeps the draft through the workspace and back, and dictation finishes while the person is away', async () => {
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
   const kestrel = repository(home, 'kestrel')
-  const { electronApp, page } = await launch(home, { ALTHAR_FAKE_SPEECH: '1', ALTHAR_FAKE_SPEECH_SLOW: String(SLOW) })
+  const app = await launch(home, { ALTHAR_FAKE_SPEECH: '1', ALTHAR_FAKE_SPEECH_SLOW: String(SLOW) })
+  const page = app.window
   try {
-    await openFirstProject(electronApp, page, kestrel)
+    await openFirstProject(app, kestrel)
     await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
     const tabs = page.getByRole('navigation', { name: 'Projects' })
     const box = page.getByRole('textbox', { name: /^Tell .* something/ })
@@ -40,7 +42,10 @@ test('keeps the draft through the workspace and back, and dictation finishes whi
     await page.screenshot({ path: 'test-results/drafts-2-home.png', animations: 'disabled' })
     await toProject()
     await expect(box).toHaveValue('Before the PR, look at why checkout is slow.')
-    await expect(box).toHaveJSProperty('selectionStart', 'Before the PR, look at why checkout is slow.'.length)
+    await box.focus()
+    await page.keyboard.type(' Soon')
+    await expect(box).toHaveValue('Before the PR, look at why checkout is slow. Soon')
+    await box.fill('Before the PR, look at why checkout is slow.')
     await page.screenshot({ path: 'test-results/drafts-3-back.png', animations: 'disabled' })
 
     // Dictation, the first time: the model comes down, and it listens.
@@ -75,7 +80,7 @@ test('keeps the draft through the workspace and back, and dictation finishes whi
     await expect(pill).toBeVisible()
     await expect(pill).toContainText('0:03')
     const width = (await pill.boundingBox())?.width
-    await pill.screenshot({ path: 'test-results/drafts-6-carried-on-home.png', scale: 'css', animations: 'disabled' })
+    await pill.screenshot({ path: 'test-results/drafts-6-carried-on-home.png', animations: 'disabled' })
     // Its width holds as it goes on.
     await expect(pill).toContainText('0:04')
     expect((await pill.boundingBox())?.width).toBe(width)
@@ -83,10 +88,10 @@ test('keeps the draft through the workspace and back, and dictation finishes whi
     // Stopped from the pill: it is written down, and opens to read, change and send.
     await pill.getByRole('button', { name: /^Stop and write it down/ }).click()
     await expect(pill).toContainText('Writing it down…')
-    await pill.screenshot({ path: 'test-results/drafts-7-writing-on-home.png', scale: 'css', animations: 'disabled' })
+    await pill.screenshot({ path: 'test-results/drafts-7-writing-on-home.png', animations: 'disabled' })
     const said = card.getByRole('textbox', { name: 'What you said' })
     await expect(said).toHaveValue('Also check the webhook retry path.')
-    await card.screenshot({ path: 'test-results/drafts-8-written-on-home.png', scale: 'css', animations: 'disabled' })
+    await card.screenshot({ path: 'test-results/drafts-8-written-on-home.png', animations: 'disabled' })
 
     // Sent from the workspace, to the coordinator: there in its conversation, and the composer empty.
     await card.getByRole('button', { name: 'Send to the coordinator' }).click()
@@ -96,6 +101,6 @@ test('keeps the draft through the workspace and back, and dictation finishes whi
     await expect(box).toHaveValue('')
     await page.screenshot({ path: 'test-results/drafts-9-sent-from-home.png', animations: 'disabled' })
   } finally {
-    await electronApp.close()
+    await app.close()
   }
 })

@@ -44,6 +44,7 @@ use std::rc::Rc;
 use std::sync::Mutex;
 use std::time::Duration;
 
+use althar_kit::observe;
 use althar_kit::theme::{ActiveTheme, Appearance, Theme};
 use althar_window::navigation::{At, Place};
 use althar_window::views::{Screen, ThreadScreen, WindowView};
@@ -106,6 +107,8 @@ pub fn start(window: AnyWindowHandle, shell: Rc<Shell>, edge: Option<Rc<Edge>>, 
         eprintln!("the driver can't listen: {error}");
         return;
     }
+    // Only the frame a `tree` is read from: what an app draws besides would be kept for ever.
+    observe::record(false);
     let mut session = Session::new();
     session.add_window(window);
     cx.spawn(async move |cx: &mut AsyncApp| {
@@ -410,12 +413,24 @@ fn tree(window: AnyWindowHandle, cx: &mut AsyncApp) -> Result<Value, String> {
         window.update(cx, |_, window, cx| {
             // Lines a cached view replays aren't painted again: `render_frame` refreshes the window first.
             window.keep_painted_text(true);
+            observe::record(true);
+            observe::begin_frame(window);
             window.render_frame(cx);
-            let lines = window.take_painted_text();
+            let lines = observe::painted_text(window);
+            let nodes = observe::nodes(window);
+            observe::begin_frame(window);
+            observe::record(false);
             window.keep_painted_text(false);
             let viewport = window.viewport_size();
             let mut facts = window_facts(window, cx);
-            facts["elements"] = window.elements().iter().map(element).collect();
+            facts["elements"] = window
+                .elements()
+                .iter()
+                .map(|part| {
+                    let node = nodes.iter().find(|node| node.path == part.path());
+                    element(part, node)
+                })
+                .collect();
             facts["texts"] = lines
                 .iter()
                 .map(|line| text(line, Bounds::new(Default::default(), viewport)))
@@ -438,8 +453,9 @@ fn window_facts(window: &Window, cx: &App) -> Value {
     })
 }
 
-/// An observed part, as the driver reads it.
-fn element(element: &ElementSnapshot) -> Value {
+/// An observed part, as the driver reads it: with what the kit says of the same part, where it is one of the kit's
+/// (`observe::nodes`), its web element's attributes and its heading's level.
+fn element(element: &ElementSnapshot, node: Option<&observe::Node>) -> Value {
     let mut said = json!({
         "path": element.path().iter().map(ToString::to_string).collect::<Vec<_>>(),
         "role": element.role().map(role_name),
@@ -460,6 +476,25 @@ fn element(element: &ElementSnapshot) -> Value {
     ] {
         if let Some(state) = state {
             said[name] = state.into();
+        }
+    }
+    if let Some(number) = element.numeric_value() {
+        said["number"] = number.into();
+    }
+    if let Some(node) = node {
+        if let Some(level) = node.node.level() {
+            said["level"] = level.into();
+        }
+        if node.focused {
+            said["focused"] = true.into();
+        }
+        if let Some(kit) = &node.said {
+            said["attrs"] = kit
+                .attrs
+                .iter()
+                .map(|(name, value)| (name.to_string(), Value::from(value.to_string())))
+                .collect::<serde_json::Map<_, _>>()
+                .into();
         }
     }
     said

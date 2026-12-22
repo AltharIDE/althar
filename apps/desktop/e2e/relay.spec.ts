@@ -5,12 +5,14 @@ import { join } from 'node:path'
 
 import { completeDevicePairing, createDeviceKey, decodePairingCode } from '@althar/transport-node'
 import { deviceWords } from '@althar/ui/device'
-import { expect, type Page, test } from '@playwright/test'
+import { test } from '@playwright/test'
 import { Effect } from 'effect'
 
 import { repository } from '../tests/repository'
 import { fakeCloud } from './fakeCloud'
-import { launch, openFirstProject, sizeWindow, still, withFeatures } from './support'
+import { expect, launch, type Win } from './driver/driver'
+import { openFirstProject } from './driver/flows'
+import { withFeatures } from './support'
 
 /*
  * Reach this computer from anywhere, in the built app against Althar Cloud faked on this computer (fakeCloud.ts):
@@ -38,9 +40,9 @@ const freePort = () =>
     })
   })
 
-const shoot = async (page: Page, name: string) => {
-  await still(page)
-  await page.screenshot({ path: `test-results/relay/${name}.png`, scale: 'css', animations: 'disabled' })
+const shoot = async (page: Win, name: string) => {
+  await page.still()
+  await page.screenshot({ path: `test-results/relay/${name}.png`, animations: 'disabled' })
 }
 
 test('signs in from Pair a phone’s relay line, keeps trying while the cloud fails, turns off, and still pairs on the Wi-Fi', async () => {
@@ -50,15 +52,16 @@ test('signs in from Pair a phone’s relay line, keeps trying while the cloud fa
   // Accounts, and the relay with them, are behind their feature flag, off until they ship: on here.
   withFeatures(home, { accounts: true })
   const port = await freePort()
-  const { electronApp, page } = await launch(home, {
+  const app = await launch(home, {
     ALTHAR_CLOUD_ORIGIN: cloud.origin,
     ALTHAR_PHONE_HOST: 'localhost',
     ALTHAR_PHONE_PORT: String(port),
   })
+  const page = app.window
   const main = page.getByRole('main')
   try {
-    await sizeWindow(electronApp, page, 1180, 800)
-    await openFirstProject(electronApp, page, repository(home))
+    await page.setSize(1180, 800)
+    await openFirstProject(app, repository(home))
     await page.getByRole('button', { name: 'Computers', exact: true }).click()
     await page.getByRole('menuitem', { name: 'Pair a phone…', exact: true }).click()
     let dialog = page.getByRole('dialog', { name: PAIR })
@@ -117,7 +120,7 @@ test('signs in from Pair a phone’s relay line, keeps trying while the cloud fa
     await expect(dialog.getByText('iPhone is paired')).toBeVisible()
     await shoot(page, '5-paired-on-the-wifi-relay-off')
   } finally {
-    await electronApp.close()
+    await app.close()
     await cloud.close()
   }
 })
@@ -128,10 +131,11 @@ test('unlinked by the cloud while signed in, signing in again as the same person
   cloud.refusePass('home_removed')
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
   withFeatures(home, { accounts: true })
-  const { electronApp, page } = await launch(home, { ALTHAR_CLOUD_ORIGIN: cloud.origin })
+  const app = await launch(home, { ALTHAR_CLOUD_ORIGIN: cloud.origin })
+  const page = app.window
   try {
-    await sizeWindow(electronApp, page, 1180, 800)
-    await openFirstProject(electronApp, page, repository(home))
+    await page.setSize(1180, 800)
+    await openFirstProject(app, repository(home))
     await page.getByRole('button', { name: 'Computers', exact: true }).click()
     await page.getByRole('menuitem', { name: 'Pair a phone…', exact: true }).click()
     const dialog = page.getByRole('dialog', { name: PAIR })
@@ -153,7 +157,7 @@ test('unlinked by the cloud while signed in, signing in again as the same person
     await expect(dialog.getByText('Waiting for your browser')).toBeHidden()
     await shoot(page, '7-signed-in-again-connecting')
   } finally {
-    await electronApp.close()
+    await app.close()
     await cloud.close()
   }
 })
