@@ -489,6 +489,7 @@ impl RenderOnce for FindBar {
                 el(&STYLES, if none { "count none" } else { "count" })
                     .tag("span")
                     .attr("aria-live", "polite")
+                    .element(althar_kit::aria::says((id.clone(), "count"), count.clone()))
                     .text(count),
             )
             .element(again(

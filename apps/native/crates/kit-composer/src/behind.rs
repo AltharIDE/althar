@@ -21,6 +21,7 @@ use althar_kit::{
     },
 };
 use althar_words::words;
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, ElementId, InteractiveElement as _, IntoElement, ParentElement, RenderOnce,
     Role, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, px,
@@ -642,12 +643,16 @@ impl RenderOnce for Behind {
         // The chip is `.behind`'s own child, as the web's trigger is: its `max-width: 100%` is of the edge's width, so
         // a long name gives way rather than the chip running past the composer.
         let mut behind = el(&STYLES, "behind").element(popover);
-        let announced = heard_now.map(|h| VisuallyHidden::new(h.text.clone()));
-        let mut live_region = El::new().tag("span").attr("aria-live", "polite");
-        if let Some(words) = announced {
-            live_region = live_region.element(words);
-        }
-        behind = behind.child(live_region);
+        let said = heard_now.map(|h| h.text).unwrap_or_default();
+        let live = El::new()
+            .tag("span")
+            .attr("aria-live", "polite")
+            .element(althar_kit::aria::says((id, "heard"), said.clone()))
+            .map(|live| match said.is_empty() {
+                true => live,
+                false => live.element(VisuallyHidden::new(said)),
+            });
+        behind = behind.child(live);
         behind.into_any_element()
     }
 }
