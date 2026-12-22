@@ -45,6 +45,15 @@ use notes::{dated, named, stretches};
 static STYLES: Module = Module::new("screens/WhatsNew/WhatsNew.module.css");
 static CODE: Module = Module::new("primitives/Code/Code.module.css");
 
+static BUTTON: Module = Module::new("primitives/Button/Button.module.css");
+
+/// A picture of one of the kit's buttons: its look, with nothing to press and nothing said of it.
+pub(crate) fn pictured_button(class: &'static str, label: &'static str) -> El {
+    el(&BUTTON, class)
+        .tag("button")
+        .child(El::new().tag("span").text(label))
+}
+
 type Press = Rc<dyn Fn(&mut Window, &mut App)>;
 
 pub(crate) fn sub(id: &ElementId, name: &'static str) -> ElementId {
