@@ -619,6 +619,8 @@ dependencies = [
  "async-process",
  "base64 0.22.1",
  "block2 0.6.2",
+ "core-foundation",
+ "core-foundation-sys",
  "cpal",
  "crc32fast",
  "flate2",
