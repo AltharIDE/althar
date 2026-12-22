@@ -196,15 +196,29 @@ pub(crate) fn stroke(
 ) {
     let width = f32::from(bounds.size.width);
     let (start, end) = (width * from, width * to);
-    let top = bounds.origin.y + px(6. - 1.25 / 2.);
+    // As a browser fills it: each row of device pixels it covers as strong as the share of it covered.
+    let scale = window.scale_factor();
+    let top = (f32::from(bounds.origin.y) + 6. - 1.25 / 2.) * scale;
+    let foot = top + 1.25 * scale;
+    let rows: Vec<(f32, f32)> = (top.floor() as i32..foot.ceil() as i32)
+        .map(|row| row as f32)
+        .map(|row| {
+            (
+                row / scale,
+                (foot.min(row + 1.) - top.max(row)).clamp(0., 1.),
+            )
+        })
+        .collect();
     let mut piece = |from: f32, to: f32| {
-        window.paint_quad(fill(
-            Bounds::new(
-                point(bounds.origin.x + px(from), top),
-                size(px(to - from), px(1.25)),
-            ),
-            ink,
-        ));
+        for (row, share) in &rows {
+            window.paint_quad(fill(
+                Bounds::new(
+                    point(bounds.origin.x + px(from), px(*row)),
+                    size(px(to - from), px(1. / scale)),
+                ),
+                ink.opacity(*share),
+            ));
+        }
     };
     if solid {
         piece(start, end);

@@ -965,7 +965,9 @@ impl Css {
             }
             // A `drop-shadow()` as the shadow of its box, in the corners it has: what it holds fills it.
             "filter" if let [Term::Function(name, inner)] = terms && name == "drop-shadow" => {
-                let Some(shadows) = shadows(&self::terms(inner), reading) else {
+                let Some(shadows) = expand(self::terms(inner), reading, 0)
+                    .and_then(|inner| shadows(&inner, reading))
+                else {
                     return false;
                 };
                 self.shadows = Some(shadows);
@@ -2493,6 +2495,8 @@ fn colour_of(term: &Term, reading: &Reading) -> Option<Hsla> {
                         // A share worked out, `calc(13% * var(--glow-strength, 1))`.
                         Term::Function(name, _) if name == "calc" => match length(term, reading)? {
                             Len::Percent(of) => share = Some(of),
+                            // None of it (`calc(0 * 100%)`), whatever the unit was.
+                            Len::Px(0.) => share = Some(0.),
                             _ => return None,
                         },
                         term => found = Some(gpui_kit::Rgba::from(colour_of(term, reading)?)),
@@ -2862,6 +2866,8 @@ mod tests {
                 &reading,
             )
         };
+        // None of a colour is the other alone, and still a colour.
+        assert_eq!(mixed("calc(0 * 100%)"), mixed("0%"));
         let worked = mixed("calc(13% * var(--glow-strength, 1))");
         assert!(worked.is_some());
         assert_eq!(worked, mixed("13%"));
@@ -3207,6 +3213,8 @@ mod tests {
         let none = read(&[("filter", "brightness(0.97)"), ("filter", "none")]);
         assert_eq!(none.extra.brightness, Some(1.));
         assert_eq!(read(&[("filter", "saturate(0.6)")]).unread.len(), 1);
+        let token = read(&[("filter", "drop-shadow(0 2px 6px var(--shadow))")]);
+        assert!(token.shadows.is_some_and(|shadows| shadows.len() == 1));
         // A shadow of what it draws is its box's, as `box-shadow` says one.
         let dropped = read(&[("filter", "drop-shadow(0 2px 6px rgba(0, 0, 0, 0.1))")]);
         let boxed = read(&[("box-shadow", "0 2px 6px rgba(0, 0, 0, 0.1)")]);

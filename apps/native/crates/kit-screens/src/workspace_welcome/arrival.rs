@@ -324,7 +324,6 @@ impl WorkspaceWelcome {
                 el(&STYLES, "art")
                     .tag("span")
                     .attr("aria-hidden", "true")
-                    .style("background", "var(--n-1)")
                     // The door's own corners, which clip nothing here.
                     .style("border-radius", "18px 18px 0 0")
                     .child(art),
