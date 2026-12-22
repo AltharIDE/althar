@@ -7,18 +7,25 @@ use althar_contract::{TaskKind, TaskPhase, ThreadItem, ThreadSnapshot};
 use althar_kit::css::{Module, el};
 use althar_kit::foundations::brands::Brand;
 use althar_kit::primitives::{LinkButton, Problem};
+use althar_kit_composer::behind::{Behind, BehindProps};
 use althar_kit_composer::composer::{Composer, ComposerHandlers, ComposerProps};
 use althar_kit_composer::context_ring::{ContextRing, ContextRingProps};
 use althar_kit_composer::goal::{Goal, GoalProps, GoalStatus, GoalView, SetBy};
+use althar_kit_composer::merging_pill::{
+    MergingBack, MergingPill, MergingPillProps, MergingRow as KitMergingRow,
+};
 use althar_words::words;
 use gpui_kit::{
     AnyElement, App, AppContext, Context, Entity, IntoElement, ParentElement, Render, SharedString,
     Styled, Task, WeakEntity, Window, div,
 };
 
+use super::background_output::BackgroundOutput;
+use super::behind::{Hearing, listening_of, wait_of};
 use super::goal::GoalChange;
 use super::model::{Composing, TaskModel, doing};
 use super::standing::reviewing_of;
+use crate::model::Scope;
 use crate::shared::calls::{is_settleable, takes_done, takes_keep};
 use crate::shared::composer::attachments::{Receiver, takes_images};
 use crate::shared::composer::composer_commands::{
@@ -29,7 +36,10 @@ use crate::shared::composer::kit;
 use crate::shared::conversation::Hears;
 use crate::shared::conversation::composer::Sending;
 use crate::shared::items::model::with_queued;
+use crate::shared::merges::merging::MergingRow;
+use crate::shared::merges::pinned_merges::PinnedMerges;
 use crate::shared::models::view::model_choice;
+use crate::shared::tasks::running::{pill_of, run_id_of};
 use crate::shared::thread::kit as thread_kit;
 use crate::state::Saved;
 use crate::styles;
@@ -41,13 +51,23 @@ static STYLES: Module = styles::module("renderer/features/task/Task.module.css")
 /// How long a goal may be, as the runtime keeps it (the contract's `GOAL_LENGTH`).
 const GOAL_LENGTH: f64 = 4000.0;
 
+/// What opens on the composer's edge, by name; a merging pill opens by its own (`Pill::opens_by`).
+const GOAL: &str = "goal";
+const RUNS: &str = "runs";
+
 /// The composer's pane.
 pub struct ComposerPane {
     model: Rc<TaskModel>,
     saved: Saved,
     /// Why a goal command wasn't done.
     goal_note: Option<String>,
-    goal_open: bool,
+    /// What is open on the composer's edge, one at a time (the goal, the chip behind it, or a merging pill), and what is on
+    /// its way into a branch, pinned there.
+    pinned: PinnedMerges,
+    hearing: Hearing,
+    /// The command its lead left running whose output is shown.
+    output: Option<BackgroundOutput>,
+    scope: Scope,
     /// The person's message is sent: the thread follows it to its end.
     sent: Rc<dyn Fn(&mut App)>,
     _telling: Task<()>,
@@ -74,7 +94,10 @@ impl ComposerPane {
                 model,
                 saved,
                 goal_note: None,
-                goal_open: false,
+                pinned: PinnedMerges::new(&scope),
+                hearing: Hearing::default(),
+                output: None,
+                scope,
                 sent: Rc::new(sent),
                 _telling: telling,
             }
@@ -154,7 +177,7 @@ impl ComposerPane {
         let change = match goal {
             GoalCommand::Show => {
                 if head.task.goal.is_some() {
-                    self.goal_open = true;
+                    self.pinned.opens(GOAL, true);
                     composing.drafts.sent(&draft);
                 } else {
                     composing.drafts.set_text(&draft, |_| "/goal ".to_owned());
@@ -340,7 +363,7 @@ impl ComposerPane {
     }
 
     /// The lines over the composer: what went wrong, what waits on the person, and who takes over.
-    fn notice(&self, head: &ThreadSnapshot, items: &[ThreadItem]) -> Option<AnyElement> {
+    fn notice(&self, head: &ThreadSnapshot) -> Option<AnyElement> {
         let text = &words().app.task.view;
         let task = &head.task;
         let mut lines: Vec<AnyElement> = Vec::new();
@@ -448,8 +471,144 @@ impl ComposerPane {
         {
             lines.push(div().child(text.needs_agent).into_any_element());
         }
-        let _ = items;
+        if let Some(back) = self.pinned.back() {
+            lines.push(MergingBack::new(back.iter().map(merging_row).collect()).into_any_element());
+        }
         (!lines.is_empty()).then(|| div().flex().flex_col().children(lines).into_any_element())
+    }
+
+    /// What goes on outside the conversation, as one chip over its end: why it waits, what its lead left running, the pull
+    /// requests it listens to.
+    fn behind(
+        &mut self,
+        head: &ThreadSnapshot,
+        items: &[ThreadItem],
+        me: &WeakEntity<ComposerPane>,
+    ) -> Behind {
+        let now = jiff::Timestamp::now();
+        let task = &head.task;
+        let left = head
+            .session
+            .as_ref()
+            .map_or(&[][..], |session| &session.background);
+        let processes = pill_of(left, &task.launches, now, false);
+        // Where each answers, by its row.
+        let urls: Vec<(String, String)> = processes
+            .iter()
+            .filter_map(|row| {
+                let url = match run_id_of(&row.id) {
+                    Some(run) => task.launches.iter().find(|one| one.id == run)?.url.clone(),
+                    None => left.iter().find(|one| one.id == *row.id)?.url.clone(),
+                };
+                Some((row.id.to_string(), url?))
+            })
+            .collect();
+        let held: Vec<_> = task
+            .queued
+            .as_ref()
+            .and_then(|queued| queued.holders.clone())
+            .unwrap_or_default();
+        let model = |act: fn(&TaskModel, &str)| {
+            let model = self.model.clone();
+            move |id: &str, _: &mut Window, _: &mut App| act(&model, id)
+        };
+        let (frees, shown, outputs) = (self.model.clone(), processes.clone(), me.clone());
+        let opens = me.clone();
+        let mut behind = Behind::new(
+            "task-behind",
+            BehindProps {
+                wait: wait_of(task),
+                processes,
+                sources: listening_of(head, items, now),
+                heard: self.hearing.heard(items),
+                open: Some(self.pinned.edge().as_deref() == Some(RUNS)),
+                ..BehindProps::default()
+            },
+        )
+        .on_stop_held(move |task_id, _, _| {
+            // Stopping what a task left running frees its place.
+            let holder = held.iter().find(|one| one.task_id == task_id);
+            if let Some((holder, thread)) =
+                holder.and_then(|holder| Some((holder, holder.thread_id.as_deref()?)))
+            {
+                for command in &holder.running {
+                    frees.stop_background(Some(thread), &command.id);
+                }
+            }
+        })
+        .on_stop(model(|model, id| match run_id_of(id) {
+            Some(run) => model.conversation().stop_launch(run),
+            None => model.stop_background(None, id),
+        }))
+        .on_dismiss(model(TaskModel::clear_background))
+        .on_output(move |id, _, cx| {
+            let Some(process) = shown.iter().find(|one| one.id == id) else {
+                return;
+            };
+            let _ = outputs.update(cx, |this, cx| {
+                this.output = Some(BackgroundOutput::new(
+                    this.model.workspace(),
+                    &this.scope,
+                    this.model.thread_id(),
+                    process,
+                ));
+                cx.notify();
+            });
+        })
+        .on_open_url(move |id, _, cx| {
+            if let Some((_, url)) = urls.iter().find(|(row, _)| row == id) {
+                cx.open_url(url);
+            }
+        })
+        .on_stop_listening(model(TaskModel::stop_listening))
+        .on_open_change(move |open, _, cx| {
+            let _ = opens.update(cx, |this, cx| {
+                this.pinned.opens(RUNS, open);
+                cx.notify();
+            });
+        });
+        // Behind another in its project's line, it can go first in it from here; what continues keeps its order.
+        if task.front == Some(true) {
+            let model = self.model.clone();
+            behind = behind.on_front(move |_, _| model.move_to_front());
+        }
+        // Held back while the computer lets fewer work than the number: it starts now, as the person's own start.
+        if task
+            .queued
+            .as_ref()
+            .is_some_and(|queued| queued.held.is_some())
+        {
+            let model = self.model.clone();
+            behind = behind.on_start_anyway(move |_, _| model.start_anyway());
+        }
+        behind
+    }
+
+    /// A pill for each branch's merges on its way in, or just in.
+    fn merging(&self, me: &WeakEntity<ComposerPane>) -> Vec<MergingPill> {
+        self.pinned
+            .pills()
+            .into_iter()
+            .map(|pill| {
+                let (me, which) = (me.clone(), pill.opens_by());
+                MergingPill::new(
+                    SharedString::from(which.clone()),
+                    MergingPillProps {
+                        rows: pill.rows.iter().map(merging_row).collect(),
+                        branch: pill.branch.map(Into::into),
+                        open: Some(pill.open),
+                        leaving: pill.leaving,
+                        ..MergingPillProps::default()
+                    },
+                )
+                .on_open_change(move |open, _, cx| {
+                    let _ = me.update(cx, |this, cx| {
+                        this.pinned.opens(&which, open);
+                        cx.notify();
+                    });
+                })
+            })
+            .collect()
     }
 
     /// Its goal, over the composer.
@@ -498,12 +657,12 @@ impl ComposerPane {
                         }),
                     },
                     objective_limit: GOAL_LENGTH,
-                    expanded: self.goal_open,
+                    expanded: self.pinned.edge().as_deref() == Some(GOAL),
                 },
             )
             .on_expand(move |open, _, cx| {
                 let _ = expand.update(cx, |this, cx| {
-                    this.goal_open = open;
+                    this.pinned.opens(GOAL, open);
                     cx.notify();
                 });
             })
@@ -514,6 +673,21 @@ impl ComposerPane {
                 edits.set_goal(GoalChange::Edit(objective.to_owned()), None, || {})
             }),
         )
+    }
+}
+
+/// One on its way, as the kit draws it.
+fn merging_row(row: &MergingRow) -> KitMergingRow {
+    let shared = |text: &Option<String>| text.clone().map(SharedString::from);
+    KitMergingRow {
+        key: row.key.clone().into(),
+        label: row.label.clone().into(),
+        title: row.title.clone().into(),
+        url: shared(&row.url),
+        state: thread_kit::named(row.state.as_str())
+            .unwrap_or(althar_kit::foundations::merge_line::MergeLineState::Waiting),
+        reason: shared(&row.reason),
+        once: shared(&row.once),
     }
 }
 
@@ -609,6 +783,7 @@ impl Render for ComposerPane {
             return div().into_any_element();
         };
         let items = self.model.items();
+        self.pinned.show(&items);
         let model = self.model.clone();
         let session = head.session.as_ref();
         let busy = session.is_some_and(|session| session.turn_running);
@@ -710,13 +885,17 @@ impl Render for ComposerPane {
                     .collect(),
             )
             .picks(model.composer().picks().iter().map(kit::picks).collect());
-        if let Some(notice) = self.notice(&head, &items) {
+        if let Some(notice) = self.notice(&head) {
             composer = composer.notice(notice);
         }
         // /goal picked shows the goal itself where it is typed: its line over the composer steps aside.
         let commanding = drafts.text(&draft).starts_with("/goal ");
         if let Some(goal) = self.goal(&head, &me).filter(|_| !commanding) {
             composer = composer.above(goal);
+        }
+        composer = composer.above(self.behind(&head, &items, &me));
+        for pill in self.merging(&me) {
+            composer = composer.above(pill);
         }
         if let Some(session) = session
             && let Some(context) = session
@@ -761,7 +940,17 @@ impl Render for ComposerPane {
                 }),
             ));
         }
-        el(&STYLES, "composer").element(composer).into_any_element()
+        let mut pane = el(&STYLES, "composer").element(composer);
+        if let Some(output) = &self.output {
+            let me = me.clone();
+            pane = pane.element(output.dialog(move |_, cx| {
+                let _ = me.update(cx, |this, cx| {
+                    this.output = None;
+                    cx.notify();
+                });
+            }));
+        }
+        pane.into_any_element()
     }
 }
 
