@@ -2,10 +2,11 @@ import { mkdirSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { expect, test } from '@playwright/test'
+import { test } from '@playwright/test'
 
 import { repository } from '../tests/repository'
-import { launch, openFirstProject, planTask, showPanes, shown, startTask, still } from './support'
+import { expect, launch } from './driver/driver'
+import { openFirstProject, planTask, shown, showPanes, startTask } from './driver/flows'
 
 /*
  * Tasks started while every place is taken wait in the board's Up next, in the
@@ -21,9 +22,10 @@ test('lists the tasks that wait for a free agent in Up next, in the order they s
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
   const projects = join(home, 'Projects')
   mkdirSync(projects)
-  const { electronApp, page } = await launch(home)
+  const app = await launch(home)
+  const page = app.window
   try {
-    await openFirstProject(electronApp, page, repository(projects))
+    await openFirstProject(app, repository(projects))
     // One agent at a time.
     const tabs = page.getByRole('navigation', { name: 'Projects' })
     await page.getByRole('button', { name: /^Althar settings/ }).click()
@@ -61,11 +63,11 @@ test('lists the tasks that wait for a free agent in Up next, in the order they s
     const next = work.getByRole('region', { name: 'Up next' })
     const running = work.getByRole('region', { name: 'Running' })
     await expect(next.getByText('Planned', { exact: true })).toBeVisible()
-    await still(page)
+    await page.still()
     await page.screenshot({ path: 'test-results/upnext-board.png', animations: 'disabled' })
 
     await tabs.getByRole('button', { name: /^Home/ }).click()
-    await still(page)
+    await page.still()
     await page.screenshot({ path: 'test-results/upnext-home.png', animations: 'disabled' })
     await tabs.getByRole('button', { name: /^kestrel/ }).click()
 
@@ -112,8 +114,8 @@ test('lists the tasks that wait for a free agent in Up next, in the order they s
     await expect(rows.nth(3)).toContainText('4th in line')
     await expect(next.getByText('Planned', { exact: true })).toHaveCount(0)
     await expect(next.getByText('In your order')).toBeVisible()
-    await still(page)
-    await next.screenshot({ path: 'test-results/upnext-reordered.png', scale: 'css', animations: 'disabled' })
+    await page.still()
+    await next.screenshot({ path: 'test-results/upnext-reordered.png', animations: 'disabled' })
     // It is the runtime's order, not the drop's: the board, drawn again from it, says the same.
     await showPanes(page, { conversation: true, board: false })
     await showPanes(page, { conversation: false, board: true })
@@ -134,9 +136,9 @@ test('lists the tasks that wait for a free agent in Up next, in the order they s
     await expect(rows.nth(0)).toContainText('Tidy the docs')
     await expect(rows.nth(2)).toContainText('Plan the release')
     await expect(rows.nth(3)).toContainText('Add a retry')
-    await still(page)
+    await page.still()
     await page.screenshot({ path: 'test-results/upnext-started.png', animations: 'disabled' })
   } finally {
-    await electronApp.close()
+    await app.close()
   }
 })

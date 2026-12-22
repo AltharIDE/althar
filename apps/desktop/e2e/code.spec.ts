@@ -2,10 +2,12 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFi
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { expect, test } from '@playwright/test'
+import { test } from '@playwright/test'
 
 import { repository } from '../tests/repository'
-import { appPath, launch, openFirstProject, say, startTask, still, toConversation, showPanes } from './support'
+import { expect, launch } from './driver/driver'
+import { openFirstProject, say, showPanes, startTask, toConversation } from './driver/flows'
+import { appPath } from './support'
 
 /*
  * The code an agent names, in a real window with the fake agents, which say
@@ -42,10 +44,11 @@ test('opens the code an agent names: a peek at its lines, the file beside the co
   const projects = join(home, 'Projects')
   mkdirSync(projects)
   const editor = standIn(home)
-  const { electronApp, page } = await launch(home, { PATH: editor.path })
+  const app = await launch(home, { PATH: editor.path })
+  const page = app.window
   try {
     const checkout = repository(projects)
-    await openFirstProject(electronApp, page, checkout)
+    await openFirstProject(app, checkout)
     await showPanes(page, { conversation: true, board: false })
 
     // The coordinator's names, read on main: a file and its line, a path that isn't there, and a command, which stays code.
@@ -60,8 +63,8 @@ test('opens the code an agent names: a peek at its lines, the file beside the co
     const peek = page.getByRole('dialog', { name: 'README.md:1' })
     await expect(peek).toBeVisible()
     await expect(peek.getByText('# kestrel')).toBeVisible()
-    await still(page)
-    await peek.screenshot({ path: 'test-results/code-peek.png', scale: 'css' })
+    await page.still()
+    await peek.screenshot({ path: 'test-results/code-peek.png' })
 
     // Pressed, the whole file beside the conversation, on main.
     await named.click()
@@ -69,8 +72,8 @@ test('opens the code an agent names: a peek at its lines, the file beside the co
     await expect(panel).toBeVisible()
     await expect(panel.getByText('main', { exact: true })).toBeVisible()
     await page.mouse.move(10, 400)
-    await still(page)
-    await page.screenshot({ path: 'test-results/code-coordinator.png', scale: 'css' })
+    await page.still()
+    await page.screenshot({ path: 'test-results/code-coordinator.png' })
 
     // In the person's editor, from the person's own checkout, at its line.
     const inEditor = panel.getByRole('button', { name: IN_EDITOR })
@@ -100,8 +103,8 @@ test('opens the code an agent names: a peek at its lines, the file beside the co
     await page.getByRole('button', { name: 'Open README.md:1' }).last().click()
     await expect(page.getByRole('complementary', { name: 'README.md' })).toBeVisible()
     await page.mouse.move(10, 400)
-    await still(page)
-    await page.screenshot({ path: 'test-results/code-beside-board.png', scale: 'css' })
+    await page.still()
+    await page.screenshot({ path: 'test-results/code-beside-board.png' })
     await page.keyboard.press('Escape')
     await showPanes(page, { conversation: true, board: false })
 
@@ -119,8 +122,8 @@ test('opens the code an agent names: a peek at its lines, the file beside the co
     await file.getByRole('radio', { name: /^Change/ }).click()
     await expect(file.getByRole('group', { name: 'change.txt' })).toBeVisible()
     await page.mouse.move(10, 400)
-    await still(page)
-    await page.screenshot({ path: 'test-results/code-task-change.png', scale: 'css' })
+    await page.still()
+    await page.screenshot({ path: 'test-results/code-task-change.png' })
 
     // In the editor, from the task's worktree, not the person's checkout, at its line.
     const before = editor.asked().length
@@ -131,6 +134,6 @@ test('opens the code an agent names: a peek at its lines, the file beside the co
     expect(asked).not.toContain(realpathSync(checkout))
     writeFileSync('test-results/code-opened.log', editor.asked())
   } finally {
-    await electronApp.close()
+    await app.close()
   }
 })

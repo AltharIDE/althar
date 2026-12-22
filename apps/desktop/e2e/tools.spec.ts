@@ -2,11 +2,12 @@ import { mkdtempSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { expect, type Page, test } from '@playwright/test'
+import { test } from '@playwright/test'
 
 import { repository } from '../tests/repository'
 import { agentHomeIn, seedOpenCode } from './agentHome'
-import { launch, openFirstProject, still } from './support'
+import { expect, launch, type Win } from './driver/driver'
+import { openFirstProject } from './driver/flows'
 
 /*
  * Settings › MCP servers and Settings › Skills, in the real app, with a workspace of the profile's own for the person's
@@ -15,7 +16,7 @@ import { launch, openFirstProject, still } from './support'
  * after saying so, and the line again. Skills with none says where they come from, and what Althar does and doesn't ship.
  */
 
-const toSettings = async (page: Page, section: string) => {
+const toSettings = async (page: Win, section: string) => {
   await page.keyboard.press('ControlOrMeta+Shift+Comma')
   await page
     .getByRole('navigation', { name: 'Settings' })
@@ -25,9 +26,10 @@ const toSettings = async (page: Page, section: string) => {
 
 test('shows with none where servers come from, adds one to an agent’s own file, opens it, and removes it', async () => {
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
-  const { electronApp, page } = await launch(home)
+  const app = await launch(home)
+  const page = app.window
   try {
-    await openFirstProject(electronApp, page, repository(home))
+    await openFirstProject(app, repository(home))
     await toSettings(page, 'MCP servers')
     const main = page.getByRole('main')
 
@@ -39,8 +41,8 @@ test('shows with none where servers come from, adds one to an agent’s own file
     for (const name of ['github', 'linear', 'figma', 'notion', 'playwright'])
       await expect(main.getByRole('button', { name: `Add ${name}` })).toBeVisible()
     await expect(main.getByRole('switch', { name: 'Same servers everywhere' })).toBeVisible()
-    await still(page)
-    await page.screenshot({ path: 'test-results/tools-mcp-empty.png', scale: 'css', animations: 'disabled' })
+    await page.still()
+    await page.screenshot({ path: 'test-results/tools-mcp-empty.png', animations: 'disabled' })
 
     // Add one often added, filled in; written into OpenCode's own file alone, the one agent pressed.
     await main.getByRole('button', { name: 'Add playwright' }).click()
@@ -56,8 +58,8 @@ test('shows with none where servers come from, adds one to an agent’s own file
     await dialog.getByRole('textbox', { name: 'Command' }).fill('node -v')
     const opencode = agents.getByRole('button', { name: 'OpenCode' })
     if ((await opencode.getAttribute('aria-pressed')) !== 'true') await opencode.click()
-    await still(page)
-    await page.screenshot({ path: 'test-results/tools-mcp-add.png', scale: 'css', animations: 'disabled' })
+    await page.still()
+    await page.screenshot({ path: 'test-results/tools-mcp-add.png', animations: 'disabled' })
     await dialog.getByRole('button', { name: 'Add', exact: true }).click()
     await expect(dialog).toBeHidden()
     const file = join(agentHomeIn(home), '.config', 'opencode', 'opencode.json')
@@ -73,8 +75,8 @@ test('shows with none where servers come from, adds one to an agent’s own file
     await expect(main.getByRole('heading', { name: 'playwright' })).toBeVisible()
     await expect(main.getByText('~/.config/opencode/opencode.json').first()).toBeVisible()
     await expect(main.getByText('"node"').first()).toBeVisible()
-    await still(page)
-    await page.screenshot({ path: 'test-results/tools-mcp-opened.png', scale: 'css', animations: 'disabled' })
+    await page.still()
+    await page.screenshot({ path: 'test-results/tools-mcp-opened.png', animations: 'disabled' })
     await main.getByRole('button', { name: 'MCP servers' }).click()
     await expect(tile).toBeFocused()
 
@@ -88,16 +90,17 @@ test('shows with none where servers come from, adds one to an agent’s own file
     await expect(main.getByText('No MCP servers yet')).toBeVisible()
     await expect.poll(() => readFileSync(file, 'utf8')).not.toContain('"playwright"')
   } finally {
-    await electronApp.close()
+    await app.close()
   }
 })
 
 test('shows an agent’s own server as a module, its switch giving it to every role or none, and keeps it across a visit elsewhere', async () => {
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
   seedOpenCode(home, { context7: { type: 'local', command: ['npx', '-y', '@upstash/context7-mcp'] } })
-  const { electronApp, page } = await launch(home)
+  const app = await launch(home)
+  const page = app.window
   try {
-    await openFirstProject(electronApp, page, repository(home))
+    await openFirstProject(app, repository(home))
     await toSettings(page, 'MCP servers')
     const main = page.getByRole('main')
     const toggle = main.getByRole('switch', { name: 'context7' })
@@ -115,15 +118,16 @@ test('shows an agent’s own server as a module, its switch giving it to every r
       .click()
     await expect(main.getByRole('switch', { name: 'context7' })).not.toBeChecked()
   } finally {
-    await electronApp.close()
+    await app.close()
   }
 })
 
 test('says with no skill where skills come from, and offers Add from GitHub and Same skills everywhere', async () => {
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
-  const { electronApp, page } = await launch(home)
+  const app = await launch(home)
+  const page = app.window
   try {
-    await openFirstProject(electronApp, page, repository(home))
+    await openFirstProject(app, repository(home))
     await toSettings(page, 'Skills')
     const main = page.getByRole('main')
     await expect(main.getByText('No skills yet')).toBeVisible()
@@ -134,9 +138,9 @@ test('says with no skill where skills come from, and offers Add from GitHub and 
     await expect(main.getByRole('switch', { name: 'Same skills everywhere' })).toBeVisible()
     // Althar ships none of its own.
     await expect(main.getByText(/superpowers|agent-skills|catalog/i)).toHaveCount(0)
-    await still(page)
-    await page.screenshot({ path: 'test-results/tools-skills-empty.png', scale: 'css', animations: 'disabled' })
+    await page.still()
+    await page.screenshot({ path: 'test-results/tools-skills-empty.png', animations: 'disabled' })
   } finally {
-    await electronApp.close()
+    await app.close()
   }
 })

@@ -2,10 +2,11 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { expect, type Page, test } from '@playwright/test'
+import { test } from '@playwright/test'
 
 import { repository } from '../tests/repository'
-import { launch, openFirstProject, planTask, say, showPanes } from './support'
+import { expect, launch, type Win } from './driver/driver'
+import { openFirstProject, planTask, say, showPanes } from './driver/flows'
 
 /*
  * Tasks wait for their blockers, in a real window with the fake agents: the
@@ -16,15 +17,16 @@ import { launch, openFirstProject, planTask, say, showPanes } from './support'
  * the person's, in Needs you, and Start now from its header starts it.
  */
 
-const shot = (page: Page, name: string) => page.screenshot({ path: `test-results/blockers-${name}.png`, animations: 'disabled' })
+const shot = (page: Win, name: string) => page.screenshot({ path: `test-results/blockers-${name}.png`, animations: 'disabled' })
 
 test('a task that waits for another says so everywhere, and comes to the person once that one is abandoned', async () => {
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
   const kestrel = repository(home, 'kestrel')
-  const { electronApp, page } = await launch(home)
+  const app = await launch(home)
+  const page = app.window
   try {
-    await electronApp.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setSize(1440, 900))
-    await openFirstProject(electronApp, page, kestrel)
+    await page.setSize(1440, 900)
+    await openFirstProject(app, kestrel)
     await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
     await showPanes(page, { conversation: true, board: true })
     const conversation = page.getByRole('region', { name: 'Conversation' })
@@ -86,6 +88,6 @@ test('a task that waits for another says so everywhere, and comes to the person 
     await page.getByRole('button', { name: 'Back to kestrel' }).click()
     await expect(needs.getByText('Pair a device was abandoned')).toHaveCount(0)
   } finally {
-    await electronApp.close()
+    await app.close()
   }
 })
