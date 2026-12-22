@@ -50,6 +50,7 @@ use jiff::Timestamp;
 
 use super::calls_view::{CallAct, OnCall, calls};
 use super::composer_view::{ComposerPane, Ways, lead_name};
+use super::computer_view::ComputerHere;
 use super::model::{TaskModel, ToClose, doing, presses};
 use super::no_outputs::{looked_of, nothing_of};
 use super::outputs::has_outputs;
@@ -144,6 +145,8 @@ pub struct TaskScreen {
     beside: Option<AnyView>,
     /// The canvas shown there, by its id, where it is one.
     canvas: Option<String>,
+    /// Its use of this computer, where the window has one.
+    pub(super) computer: Option<ComputerHere>,
     focus: FocusHandle,
     _observing: [Subscription; 2],
     _telling: Task<()>,
@@ -246,6 +249,7 @@ impl TaskScreen {
             at_top: false,
             beside: None,
             canvas: None,
+            computer: None,
             focus: cx.focus_handle(),
             thread_id,
             _observing: observing,
@@ -781,6 +785,14 @@ impl TaskScreen {
         let (closing_head, drawn) = (head.clone(), rounds.clone());
         let reviewing = self.reviewing(head, now);
         let by = self.stuck_by();
+        if self
+            .computer
+            .as_ref()
+            .is_none_or(|here| here.task_id() != head.task.id)
+        {
+            self.computer = ComputerHere::new(&head.task.id, cx);
+        }
+        let screen = cx.entity().downgrade();
         let render = move |at: usize, window: &mut Window, cx: &mut App| -> Vec<Held> {
             if at == 0 {
                 let me = me.clone();
@@ -803,6 +815,11 @@ impl TaskScreen {
                 now,
                 &on_call,
             ));
+            // What the turn at work uses on this computer, under it, where the person is reading.
+            let using = screen
+                .upgrade()
+                .and_then(|this| this.read(cx).computer.as_ref()?.drawn(&screen));
+            held.extend(using.map(|card| Held::part(card, window, cx)));
             held.push(Held::El(clear()));
             held
         };

@@ -15,6 +15,7 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 mod chrome;
+mod computer;
 mod control;
 mod dictation;
 mod dock;
@@ -554,6 +555,8 @@ impl Shell {
             ..Default::default()
         };
         dictation::set_up(&Places::here().profile, cx);
+        let opens = Act(self.clone());
+        computer::set_up(move |thread, cx| opens.open_thread(thread, cx), cx);
         if !cx.has_global::<pages::Pages>() {
             pages::set_up(&Places::here().profile, cx);
             pages::reach_through(self.here.runtime().clone());
@@ -1067,8 +1070,9 @@ impl Shell {
         let log = self.services.log().clone();
         cx.spawn(async move |_: &mut AsyncApp| {
             while presses.recv().await.is_ok() {
-                // Computer use isn't started by the native shell yet: there is nothing to stop.
-                log.info("Cmd/Ctrl+Shift+Esc: no computer use to stop", &[]);
+                if computer::stop(words().main.processes.computer.stopped_by_you) {
+                    log.info("Computer use stopped with Cmd/Ctrl+Shift+Esc", &[]);
+                }
             }
         })
         .detach();
@@ -1105,6 +1109,7 @@ impl Shell {
             return;
         }
         *self.window.borrow_mut() = None;
+        computer::stop(words().main.processes.computer.window_closed);
         self.window_hooks.focused(None);
         if let Some(edge) = self.edge.borrow().clone() {
             edge.front(false, cx);
@@ -1145,6 +1150,7 @@ impl Shell {
         self.here.close();
         self.elsewhere.close();
         dictation::stop(cx);
+        computer::stop(words().main.processes.computer.quitting);
         let runtime = self.here.runtime().clone();
         let (stopped, waited) = async_channel::bounded(1);
         let services = self.services.clone();
