@@ -12,6 +12,7 @@
 use std::rc::Rc;
 
 use althar_kit::{
+    control::focus_handle,
     css::{El, Module, el},
     forced::{self, Kind},
     foundations::{BrandMark, Icon, IconName},
@@ -44,7 +45,7 @@ use crate::{
     control_center::ControlDetail,
     control_center::ControlLine,
     control_center::ControlToggle,
-    control_center::opening,
+    control_center::{focus_where_lost, opening},
     said::{Bit, Said},
 };
 
@@ -673,13 +674,28 @@ fn sync_tiles(
         let aside = kept.len().to_string();
         let line = format!("{} · {}", said(latest, agents), latest.at);
         let module_id: ElementId = (id.clone(), "changes").into();
-        let (root, pointer) = press(
-            &module_id,
-            format!("{title} {aside} {line}").into(),
-            on_changes,
-            window,
-            cx,
-        );
+        // As a module does: pressed, it has the focus again as the tiles come back.
+        let opened = opening(id, window, cx);
+        let focus = focus_handle(&module_id, window, cx);
+        if opened.take(&title) {
+            focus_where_lost(&focus, window, cx);
+        }
+        let marked = title.clone();
+        let (root, pointer) = Pressable {
+            on_click: Some(Rc::new(
+                move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                    opened.mark(&marked);
+                    on_changes(window, cx)
+                },
+            )),
+            focus: Some(focus),
+            ..Pressable::new(
+                module_id.clone(),
+                format!("{title} {aside} {line}").into(),
+                forced::take(Kind::new("button")),
+            )
+        }
+        .build(window, cx);
         grid = grid.child(
             el(&CONTROL, "module opens")
                 .tag("button")
@@ -921,6 +937,7 @@ fn changes_view(
         .element(
             ControlDetail::new((id.clone(), "changes-detail"), t.changed)
                 .heading_level(level)
+                .back(words().kit.setup.tool_words.back.clone())
                 .on_back(move |_, window, cx| back(window, cx))
                 .child(list),
         )
