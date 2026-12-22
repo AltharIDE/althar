@@ -162,26 +162,24 @@ impl RenderOnce for Instructions {
             None => length.clone(),
             Some(error) => format!("{length} {error}"),
         };
-        let mut area = Field::area((
-            id.clone(),
-            SharedString::from(format!("field-{generation}")),
-        ))
-        .aria_label(text.field)
-        .description(describe)
-        .invalid(self.error.is_some())
-        .default_value(self.value.to_string())
-        .placeholder(text.placeholder)
-        .rows(5)
-        .max_length(self.limit)
-        .on_change({
-            let (typed, on_change) = (typed.clone(), self.on_change.clone());
-            move |value, window, cx| {
-                typed.update(cx, |typed, _| typed.said = value.clone());
-                if let Some(on_change) = &on_change {
-                    on_change(value.clone(), window, cx);
+        let mut area = Field::area((id.clone(), "field"))
+            .aria_label(text.field)
+            .description(describe)
+            .invalid(self.error.is_some())
+            .default_value(self.value.to_string())
+            .given_again_on(generation.to_string())
+            .placeholder(text.placeholder)
+            .rows(5)
+            .max_length(self.limit)
+            .on_change({
+                let (typed, on_change) = (typed.clone(), self.on_change.clone());
+                move |value, window, cx| {
+                    typed.update(cx, |typed, _| typed.said = value.clone());
+                    if let Some(on_change) = &on_change {
+                        on_change(value.clone(), window, cx);
+                    }
                 }
-            }
-        });
+            });
         if self.changed
             && let Some(save) = self.on_save.clone()
         {
