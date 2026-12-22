@@ -8,7 +8,7 @@ import { test } from '@playwright/test'
 import { author, repository } from '../tests/repository'
 import { expect, launch, type Win } from './driver/driver'
 import { openFirstProject, say, showPanes } from './driver/flows'
-import { litRow } from './driver/internals'
+import { coloursBetween, litRow } from './driver/internals'
 
 /*
  * About Althar in the built app: its head under Early access with the ways out, storage as tiles, and the two
@@ -57,6 +57,11 @@ test('draws About Althar, and Free up space lands on the task folders, lit and f
 
     // Only when the person cleans up, so nothing goes by itself while the test runs.
     await section(/^Work on/)
+    // Keeping awake is two rows on a settings page, parted by a rule as any two are.
+    const awake = main.getByRole('switch', { name: /^Keep .* awake while work runs$/ })
+    const battery = main.getByRole('switch', { name: 'Stay awake on battery' })
+    await page.still()
+    await expect.poll(() => coloursBetween(app, awake, battery)).toBeGreaterThan(1)
     const wait = main.getByRole('combobox', { name: ROW })
     await wait.scrollIntoViewIfNeeded()
     await wait.click()

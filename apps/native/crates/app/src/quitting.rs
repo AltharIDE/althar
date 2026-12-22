@@ -25,6 +25,10 @@ pub enum QuitTold {
     CloseWindows,
     /// Quit now: the runtime stops, then the app.
     Quit,
+    /// The system asks Althar to end, and waits for it: a Mac's Dock, a logout, a shutdown.
+    EndAsked,
+    /// Althar goes on, which a system that asked it to end is told.
+    Stays,
 }
 
 /// The app's side of quitting, kept as the window's thread says it.
@@ -95,6 +99,9 @@ impl QuitHooks for AppQuit {
     }
     fn quit(&self) {
         let _ = self.told.try_send(QuitTold::Quit);
+    }
+    fn stays(&self) {
+        let _ = self.told.try_send(QuitTold::Stays);
     }
     fn quitting(&self) -> bool {
         self.quitting.load(Ordering::SeqCst)

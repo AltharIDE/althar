@@ -1,5 +1,7 @@
 import { execFileSync } from 'node:child_process'
 import { mkdtempSync, writeFileSync } from 'node:fs'
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -379,5 +381,64 @@ test('from the coordinator, the project’s run opens beside its conversation, t
     await expect.poll(() => inside.drawn()).toBeNull()
   } finally {
     await app.close()
+  }
+})
+
+test('the page takes its own keys to load again and go back and forward, and one that slept wakes where it was', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
+  const repo = repository(home)
+  const server = createServer((request, response) => {
+    const place = ['/one', '/two', '/other'].find((one) => one === request.url) ?? 'Elsewhere'
+    response.writeHead(200, { 'content-type': 'text/html' })
+    response.end(`<title>${place}</title><h1>${place}</h1>`)
+  })
+  await new Promise<void>((listening) => server.listen(0, '127.0.0.1', listening))
+  const at = `http://localhost:${(server.address() as AddressInfo).port}`
+  const { app, inside } = await launchWithPage(home)
+  const { window: page } = app
+  try {
+    await page.setSize(1440, 900)
+    await openFirstProject(app, repo)
+    await startTask(page, 'Look at a page')
+    await expect(page.getByText('Ready', { exact: true })).toBeVisible()
+    await page.getByRole('button', { name: /Open task/ }).click()
+    await toConversation(page)
+    await say(page, `[lead:page] page: ${at}/one shot: ${join(home, 'shot.png')}`)
+    const panel = page.getByRole('complementary', { name: 'Page' })
+    await expect(panel).toBeVisible()
+    await expect(shown(page, /^page_screenshot: /).last()).toBeVisible()
+    const owner = await inside.owner()
+    const path = () => inside.run<string>('location.pathname').catch(() => 'loading')
+    await inside.drive(owner, { op: 'open', url: `${at}/two` })
+    await expect.poll(path).toBe('/two')
+
+    await inside.key('Alt+ArrowLeft')
+    await expect.poll(path).toBe('/one')
+    await inside.key('Alt+ArrowRight')
+    await expect.poll(path).toBe('/two')
+    await inside.key('ControlOrMeta+[')
+    await expect.poll(path).toBe('/one')
+    await inside.key('ControlOrMeta+]')
+    await expect.poll(path).toBe('/two')
+    await pageReloading(inside, () => inside.key('ControlOrMeta+r'))
+    await pageReloading(inside, () => inside.key('F5'))
+    expect(await path()).toBe('/two')
+
+    // Out of sight behind the task's Outputs, and past the few pages kept awake, it sleeps; its conversation shown again
+    // wakes it where it was. Electron's sleeps only as another is hidden after it, which one task can't bring about.
+    if (app.kind === 'electron') return
+    await page.blur()
+    await page.keyboard.press('o')
+    await expect(panel).toHaveCount(0)
+    const others = [1, 2, 3, 4].map((n) => `task_${String(n).repeat(32)}`)
+    for (const other of others) expect((await inside.drive(other, { op: 'open', url: `${at}/other` })).error).toBeUndefined()
+    await expect.poll(async () => (await inside.drive(owner, { op: 'state' })).value?.text).toContain('Shown: asleep')
+    await page.keyboard.press('c')
+    await expect(panel.getByRole('textbox', { name: 'Address' })).toHaveValue(`${at.replace('http://', '')}/two`)
+    await expect.poll(path).toBe('/two')
+    await expect.poll(() => onItsPlace(inside, panel)).toBe(true)
+  } finally {
+    await app.close()
+    server.close()
   }
 })

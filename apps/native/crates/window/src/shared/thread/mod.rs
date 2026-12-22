@@ -22,3 +22,5 @@ pub mod turn_time;
 #[cfg(feature = "views")]
 pub mod view;
 pub mod r#virtual;
+#[cfg(feature = "views")]
+pub mod workbench_view;

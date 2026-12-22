@@ -643,7 +643,17 @@ fn compute_inner(
         let available_width = available_space.width.maybe_sub(content_box_inset.horizontal_axis_sum());
         let intrinsic_width = determine_content_based_container_width(tree, &items, available_width)
             + content_box_inset.horizontal_axis_sum();
-        intrinsic_width.maybe_clamp(min_size.width, max_size.width).maybe_max(Some(padding_border_size.width))
+        // A flex item's base size is its content's, which its own `min-width` and `max-width` don't clamp
+        // (https://drafts.csswg.org/css-flexbox/#algo-main-item): the share it shrinks or grows by is of that.
+        // Asked its height too, that is of the width it is clamped to.
+        let base_size = run_mode == RunMode::ComputeSize
+            && inputs.axis == RequestedAxis::Horizontal
+            && inputs.sizing_mode == SizingMode::ContentSize;
+        let intrinsic_width = match base_size {
+            true => intrinsic_width,
+            false => intrinsic_width.maybe_clamp(min_size.width, max_size.width),
+        };
+        intrinsic_width.maybe_max(Some(padding_border_size.width))
     });
 
     // Short-circuit if computing size and both dimensions known

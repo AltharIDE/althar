@@ -255,7 +255,7 @@ impl Issue {
                     .tab_index(0)
                     .cursor_pointer()
                     .aria_label(name)
-                    .on_click(move |_, _, cx| cx.open_url(&href)))
+                    .on_click(move |_, _, cx| althar_kit::links::open(&href, cx)))
                 .observed()
             }
         }

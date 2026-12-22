@@ -35,8 +35,8 @@ pub fn put_language_in_use(setting: &str, system: &[&str]) -> &'static str {
 }
 
 /// The languages the system prefers, most preferred first, as `LANGUAGE` and the locale's variables say them on Linux
-/// and macOS from a terminal. (A Mac's own list, `NSLocale.preferredLanguages`, and Windows' are read by GPUI's platform
-/// once it says them; until then this is what's read there too.)
+/// and macOS from a terminal. A Mac's own list and
+/// Windows' are read by the app.
 pub fn system_languages(env: &dyn Fn(&str) -> Option<String>) -> Vec<String> {
     let mut languages = Vec::new();
     if let Some(listed) = env("LANGUAGE") {

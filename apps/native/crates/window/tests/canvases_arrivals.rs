@@ -1,62 +1,63 @@
-//! What of a thread's canvases opens beside it as it arrives (the renderer's `features/canvases/arrivals.ts`).
+//! A canvas its agent opens beside the conversation, as it arrives (`arrivals.ts`).
 
 use althar_contract::ThreadItem;
 use althar_window::features::canvases::arrivals::Arrivals;
 use althar_window::features::canvases::model::OpenCanvas;
-use serde_json::json;
+use serde_json::{Value, json};
 
-fn canvas(sequence: u32, id: &str, version: u32, action: &str, open: bool) -> ThreadItem {
+fn item(id: &str, kind: &str, content: Value) -> ThreadItem {
     serde_json::from_value(json!({
-        "agentId": "claude-code", "createdAt": "2026-12-22T10:00:00.000Z", "id": format!("i{sequence}"),
-        "kind": "canvas", "sequence": sequence,
-        "content": {
-            "action": action, "canvasId": id, "canvasKind": "page", "name": id, "note": null, "open": open,
-            "title": id, "version": version,
-        },
+        "id": id, "threadId": "thr_1", "turnId": null, "kind": kind, "content": content,
+        "createdAt": "2026-09-29T12:00:00.000Z", "sequence": 1,
     }))
-    .expect("a canvas item")
+    .unwrap_or_else(|why| panic!("{id}: {why}"))
 }
 
-fn open(id: &str, version: Option<u32>, follow: bool) -> Option<OpenCanvas> {
+fn canvas(id: &str, action: &str, version: u32, open: bool) -> ThreadItem {
+    let content = json!({
+        "canvasId": format!("cnv_{id}"), "name": id, "title": id, "canvasKind": "html", "action": action,
+        "version": version, "note": null, "open": open,
+    });
+    item(id, "canvas", content)
+}
+
+fn opened(id: &str, version: Option<u32>) -> Option<OpenCanvas> {
     Some(OpenCanvas {
-        canvas_id: id.to_owned(),
+        canvas_id: format!("cnv_{id}"),
         version,
-        follow,
+        follow: version.is_none(),
     })
 }
 
 #[test]
-fn opens_the_newest_that_arrives_and_nothing_the_thread_had() {
+fn opens_the_newest_that_arrives_and_nothing_the_thread_held() {
     let mut arrivals = Arrivals::default();
-    let mut items = vec![canvas(4, "limits", 1, "published", true)];
-    assert_eq!(arrivals.heard(&items), None, "there when it was first read");
+    let mut items = vec![canvas("a", "published", 1, true)];
     assert_eq!(arrivals.heard(&items), None);
-    items.push(canvas(5, "plan", 1, "published", true));
-    items.push(canvas(6, "limits", 2, "published", true));
-    assert_eq!(arrivals.heard(&items), open("limits", None, true));
-    assert_eq!(arrivals.heard(&items), None, "once");
+    items.push(canvas("b", "published", 1, true));
+    items.push(canvas("c", "opened", 3, true));
+    // One published without asking to open leaves what is open.
+    items.push(canvas("d", "published", 1, false));
+    assert_eq!(arrivals.heard(&items), opened("c", Some(3)));
+    assert_eq!(arrivals.heard(&items), None);
+    items.push(canvas("e", "published", 2, true));
+    assert_eq!(arrivals.heard(&items), opened("e", None));
 }
 
 #[test]
-fn one_opened_shows_at_the_version_named_and_one_that_asks_for_nothing_opens_nothing() {
+fn an_earlier_page_read_opens_nothing() {
+    let mut arrivals = Arrivals::default();
+    let held = canvas("late", "published", 1, true);
+    assert_eq!(arrivals.heard(std::slice::from_ref(&held)), None);
+    let items = [canvas("early", "published", 1, true), held];
+    assert_eq!(arrivals.heard(&items), None);
+}
+
+#[test]
+fn shown_again_what_came_meanwhile_opens_nothing() {
     let mut arrivals = Arrivals::default();
     assert_eq!(arrivals.heard(&[]), None);
-    let mut items = vec![canvas(1, "limits", 2, "opened", true)];
-    assert_eq!(arrivals.heard(&items), open("limits", Some(2), false));
-    items.push(canvas(2, "limits", 3, "published", false));
+    arrivals.restart();
+    let items = [canvas("a", "published", 1, true)];
     assert_eq!(arrivals.heard(&items), None);
-}
-
-#[test]
-fn earlier_ones_read_later_open_nothing_nor_what_came_while_the_person_was_away() {
-    let mut arrivals = Arrivals::default();
-    let mut items = vec![canvas(8, "limits", 1, "published", true)];
-    arrivals.heard(&items);
-    items.insert(0, canvas(2, "plan", 1, "published", true));
-    assert_eq!(arrivals.heard(&items), None, "an earlier page");
-    arrivals.left();
-    items.push(canvas(9, "limits", 2, "published", true));
-    assert_eq!(arrivals.heard(&items), None, "back");
-    items.push(canvas(10, "limits", 3, "published", true));
-    assert_eq!(arrivals.heard(&items), open("limits", None, true));
 }
