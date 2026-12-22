@@ -773,6 +773,11 @@ impl RenderOnce for Diff {
             };
         let old = side_tokens("old", sides.as_ref().map(|s| &s.old), window, cx);
         let new = side_tokens("new", sides.as_ref().map(|s| &s.new), window, cx);
+        // Whether any of its words has a syntax ink yet, which the end-to-end specs' driver reads (`data-inked`).
+        let inked = [&old, &new]
+            .into_iter()
+            .flatten()
+            .any(|lines| lines.iter().flatten().any(|run| run.style.ink.is_some()));
         let drawing = Drawing {
             id: &id,
             lines,
@@ -790,6 +795,7 @@ impl RenderOnce for Diff {
         let mut root = el(&STYLES, "diff")
             .when(props.old_numbers, |root| root.class(&STYLES, "both"))
             .attr("data-diff", "")
+            .when(inked, |root| root.attr("data-inked", ""))
             .id(id.clone())
             .on(div()
                 .id(id.clone())
@@ -900,6 +906,34 @@ mod tests {
             text: format!("removed {old}"),
             changed: Vec::new(),
         }
+    }
+
+    #[test]
+    fn says_it_is_inked_once_its_words_have_syntax_colours() {
+        use crate::harness::{after, app, nodes, open};
+        use gpui_kit::IntoElement as _;
+        let mut app = app();
+        let lines = vec![DiffLine::Added {
+            new: 1,
+            text: "export const limit = 20".into(),
+            changed: Vec::new(),
+        }];
+        let cx = open(&mut app, move |_, _| {
+            Diff::new("diff", lines.clone())
+                .path("limits.ts")
+                .into_any_element()
+        });
+        for _ in 0..10 {
+            after(std::time::Duration::from_millis(200), cx);
+        }
+        let inked = nodes(cx).into_iter().any(|node| {
+            node.said.is_some_and(|said| {
+                said.attrs
+                    .iter()
+                    .any(|(name, _)| name.as_ref() == "data-inked")
+            })
+        });
+        assert!(inked);
     }
 
     #[test]

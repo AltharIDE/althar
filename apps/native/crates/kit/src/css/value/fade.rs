@@ -20,10 +20,10 @@ pub struct Place {
 }
 
 impl Place {
-    const START: Place = Place::share(0.);
-    const END: Place = Place::share(1.);
+    pub(super) const START: Place = Place::share(0.);
+    pub(super) const END: Place = Place::share(1.);
 
-    const fn share(share: f32) -> Place {
+    pub(super) const fn share(share: f32) -> Place {
         Place {
             px: 0.,
             em: 0.,
@@ -31,7 +31,7 @@ impl Place {
         }
     }
 
-    fn read(term: &Term, reading: &Reading) -> Option<Place> {
+    pub(super) fn read(term: &Term, reading: &Reading) -> Option<Place> {
         let (px, em, share) = match length(term, reading)? {
             Len::Px(px) => (px, 0., 0.),
             Len::Em(em) => (0., em, 0.),
@@ -48,6 +48,16 @@ impl Place {
             px: -self.px,
             em: -self.em,
             share: 1. - self.share,
+        }
+    }
+
+    /// The place `part` of the way to another.
+    pub(crate) fn mix(self, to: Place, part: f32) -> Place {
+        let mix = |from: f32, to: f32| from + (to - from) * part;
+        Place {
+            px: mix(self.px, to.px),
+            em: mix(self.em, to.em),
+            share: mix(self.share, to.share),
         }
     }
 
@@ -123,12 +133,7 @@ impl Fade {
                     let after = at + stops[at..].iter().position(|(place, _)| place.is_some())?;
                     let (from, to) = (stops[before].0?, stops[after].0?);
                     let part = (at - before) as f32 / (after - before) as f32;
-                    let mix = |from: f32, to: f32| from + (to - from) * part;
-                    Place {
-                        px: mix(from.px, to.px),
-                        em: mix(from.em, to.em),
-                        share: mix(from.share, to.share),
-                    }
+                    from.mix(to, part)
                 }
             };
             placed.push((place, *opacity));

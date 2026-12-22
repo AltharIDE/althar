@@ -56,6 +56,7 @@ import {
   type ExtraPiece,
   focusShown,
   loaded,
+  loadPictures,
   markForDevTools,
   keepLateModules,
   movedSoFar,
@@ -755,6 +756,7 @@ let done = 0
  */
 const open = async (context: BrowserContext, variants: readonly string[], clock = false): Promise<Tab> => {
   const page = await context.newPage()
+  await page.addInitScript(loadPictures)
   await page.addInitScript(watchPage)
   if (clock) await page.addInitScript(virtualClock, motionPlan)
   else await page.addInitScript(watchFrames)

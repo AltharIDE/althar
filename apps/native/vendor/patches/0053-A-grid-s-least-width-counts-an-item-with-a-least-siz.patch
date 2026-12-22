@@ -1,0 +1,61 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 22 Dec 2026 11:22:51 +0000
+Subject: [PATCH 53/56] A grid's least width counts an item with a least size
+ of its own by that
+
+Under a min-content constraint Taffy sized an auto track by its items'
+min-content contributions, whatever least size they say. Chromium takes an
+item's `min-width: 0` for its minimum contribution there too, so a line cut
+short in nested grids holds none of them open.
+---
+ taffy/src/compute/grid/track_sizing.rs    | 8 +++++---
+ taffy/src/compute/grid/types/grid_item.rs | 6 ++++++
+ 2 files changed, 11 insertions(+), 3 deletions(-)
+
+diff --git a/taffy/src/compute/grid/track_sizing.rs b/taffy/src/compute/grid/track_sizing.rs
+index e3cd8b6..f9178de 100644
+--- a/taffy/src/compute/grid/track_sizing.rs
++++ b/taffy/src/compute/grid/track_sizing.rs
+@@ -626,9 +626,10 @@ fn resolve_intrinsic_track_sizes<Tree: LayoutPartialTree>(
+                             //
+                             // However, in practice browsers only seem to apply this rule if the item is not a scroll container
+                             // (note that overflow:hidden counts as a scroll container), giving the automatic minimum size of scroll
+-                            // containers (zero) precedence over the min-content contributions.
++                            // containers (zero) precedence over the min-content contributions. Nor does Chromium
++                            // apply it to an item with a least size of its own (`min-width: 0`).
+                             AvailableSpace::MinContent | AvailableSpace::MaxContent
+-                                if !item.overflow.get(axis).is_scroll_container() =>
++                                if item.takes_min_content_as_minimum(axis) =>
+                             {
+                                 let axis_minimum_size = item_sizer.minimum_contribution(item, axis_tracks);
+                                 let axis_min_content_size = item_sizer.min_content_contribution(item, axis_tracks);
+@@ -722,9 +723,10 @@ fn resolve_intrinsic_track_sizes<Tree: LayoutPartialTree>(
+             //
+             // However, in practice browsers only seem to apply this rule if the item is not a scroll container (note that overflow:hidden counts as
+             // a scroll container), giving the automatic minimum size of scroll containers (zero) precedence over the min-content contributions.
++            // Nor does Chromium apply it to an item with a least size of its own (`min-width: 0`).
+             let space = match axis_available_grid_space {
+                 AvailableSpace::MinContent | AvailableSpace::MaxContent
+-                    if !item.overflow.get(axis).is_scroll_container() =>
++                    if item.takes_min_content_as_minimum(axis) =>
+                 {
+                     let axis_minimum_size = item_sizer.minimum_contribution(item, axis_tracks);
+                     let axis_min_content_size = item_sizer.min_content_contribution(item, axis_tracks);
+diff --git a/taffy/src/compute/grid/types/grid_item.rs b/taffy/src/compute/grid/types/grid_item.rs
+index 4a4e0a2..8862204 100644
+--- a/taffy/src/compute/grid/types/grid_item.rs
++++ b/taffy/src/compute/grid/types/grid_item.rs
+@@ -158,6 +158,12 @@ impl GridItem {
+         }
+     }
+ 
++    /// Whether its min-content contribution stands for its minimum one in a grid sized under a min- or max-content
++    /// constraint: where its least size is the automatic one, and it isn't a scroll container's zero.
++    pub fn takes_min_content_as_minimum(&self, axis: AbstractAxis) -> bool {
++        !self.overflow.get(axis).is_scroll_container() && self.min_size.get(axis).is_auto()
++    }
++
+     /// Whether the item has an auto margin in the block axis
+     #[inline(always)]
+     pub fn has_auto_block_margin(&self) -> bool {

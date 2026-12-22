@@ -15,12 +15,13 @@ use crate::{text::Case, theme::colour};
 mod calc;
 mod engine;
 mod fade;
+pub(super) mod layers;
 mod layout;
 
 pub use crate::text::inline::{TextWrap, VerticalAlign, WhiteSpace, WordBreak};
 use althar_tokens::{self as tokens, Gradient, Value as Token};
 pub use engine::{Animation, Extra, Placement, Transform, Transition, Vertical};
-pub use fade::Fade;
+pub use fade::{Fade, Place};
 pub use gpui_kit::OverflowWrap;
 use gpui_kit::{
     AbsoluteLength, BorderStyle, BoxShadow, DefiniteLength, FontStyle, FontWeight, Hsla, Length,
@@ -71,10 +72,9 @@ pub enum Len {
         share: f32,
         most: f32,
     },
-    /// `calc(100% + 8px)`: a share of its containing block and so much px. GPUI's lengths are one or the other, so
-    /// only an inset and a move hold it: an inset of what is placed absolutely takes the px as a margin on its side
-    /// ([`Css::apply_box`]), and a move (`translate`) both. A size, a margin or a padding of it isn't read
-    /// ([`Css::declare`]), so what was declared before it stands rather than its share alone.
+    /// `calc(100% + 8px)`: a share of its containing block and so much px. A size, a margin, an inset and a move
+    /// (`translate`) hold both. A padding or a gap of it isn't read ([`Css::declare`]), so what was declared before
+    /// it stands rather than its share alone.
     Calc {
         px: f32,
         share: f32,
@@ -87,6 +87,12 @@ pub enum Len {
     },
     /// So many advances of "0" in the element's font, `4ch`: px once the font is known ([`Css::settle_zeros`]).
     Ch(f32),
+    /// `max-content`: as wide as what it holds is at its widest, whatever room there is.
+    MaxContent,
+    /// `min-content`: as wide as what it holds is at its narrowest.
+    MinContent,
+    /// `fit-content`: as wide as what it holds, in the room there is.
+    FitContent,
 }
 
 impl Len {
@@ -104,14 +110,17 @@ impl Len {
             Len::Px(px) => gpui_kit::px(px).into(),
             Len::Em(times) => gpui_kit::px(times * em).into(),
             Len::Percent(share) => relative(share).into(),
-            Len::AtMost(_, share)
-            | Len::AtLeast(_, share)
-            | Len::Clamped { share, .. }
-            | Len::Calc { share, .. } => relative(share).into(),
+            Len::AtMost(_, share) | Len::AtLeast(_, share) | Len::Clamped { share, .. } => {
+                relative(share).into()
+            }
+            Len::Calc { px, share } => Length::Calc(gpui_kit::px(px), share),
             Len::Lh { px, .. } => gpui_kit::px(px).into(),
             // Half an em, as CSS takes it where the font can't be measured.
             Len::Ch(zeros) => gpui_kit::px(zeros * em / 2.).into(),
             Len::Auto => Length::Auto,
+            Len::MaxContent => Length::MaxContent,
+            Len::MinContent => Length::MinContent,
+            Len::FitContent => Length::FitContent,
         }
     }
 
@@ -211,8 +220,8 @@ pub struct Css {
     pub padding: [Option<Len>; 4],
     pub border: [Option<f32>; 4],
     pub border_colour: Option<Hsla>,
-    /// Whether its border is dashed; every other style is drawn solid.
-    pub border_dashed: Option<bool>,
+    /// How a border's line is broken up, one way for every side, as the engine draws a box's borders.
+    pub border_line: Option<BorderStyle>,
     pub radius: [Option<Len>; 4],
     pub background: Option<Paint>,
     pub shadows: Option<Vec<BoxShadow>>,
@@ -254,6 +263,8 @@ pub struct Css {
     pub decoration_colour: Option<Option<Hsla>>,
     /// `text-decoration-thickness`: a length, or `None` for `auto` (and `from-font`), a tenth of the font's size.
     pub decoration_thickness: Option<Option<Len>>,
+    /// `text-decoration-style`: how an underline is broken up.
+    pub decoration_line: Option<BorderStyle>,
     /// `text-underline-offset`: a length, or `None` for `auto`; it inherits.
     pub underline_offset: Option<Option<Len>>,
     pub case: Option<Option<Case>>,
@@ -489,15 +500,20 @@ impl Css {
             "border" => {
                 self.border = [None; 4];
                 self.border_colour = None;
-                self.border_dashed = None;
+                self.border_line = None;
             }
+            "border-style" => self.border_line = None,
             "border-width" => self.border = [None; 4],
             "border-color" => self.border_colour = None,
             "border-radius" => self.radius = [None; 4],
             "background" | "background-color" => {
                 self.background = None;
                 self.background_mixed = false;
+                if name == "background" {
+                    extra.layers = None;
+                }
             }
+            "background-image" => extra.layers = None,
             "box-shadow" => self.shadows = None,
             "opacity" => self.opacity = None,
             "overflow" => self.overflow = None,
@@ -540,6 +556,7 @@ impl Css {
                 self.line_through = None;
                 self.decoration_colour = None;
                 self.decoration_thickness = None;
+                self.decoration_line = None;
             }
             "text-decoration-line" => {
                 self.underline = None;
@@ -555,9 +572,11 @@ impl Css {
                 extra.transitions = None;
                 extra.transition_duration = None;
                 extra.transition_delay = None;
+                extra.transition_easing = None;
             }
             "transition-duration" => extra.transition_duration = None,
             "transition-delay" => extra.transition_delay = None,
+            "transition-timing-function" => extra.transition_easing = None,
             "animation" => {
                 extra.animations = None;
                 extra.animation_duration = None;
@@ -572,10 +591,14 @@ impl Css {
             "transform" => extra.transform = None,
             "rotate" => extra.rotate = None,
             "clip-path" => extra.clip = None,
-            "mask-image" | "-webkit-mask-image" => extra.fade = None,
+            "mask-image" | "-webkit-mask-image" | "mask" => {
+                (extra.fade, extra.masks) = (None, None);
+            }
+            "background-position" => extra.layers_at = None,
+            "background-clip" | "-webkit-background-clip" => extra.filled = false,
             "translate" => extra.translate = None,
             "transform-origin" => extra.origin = None,
-            "outline" => extra.outline = None,
+            "outline" => (extra.outline, extra.outline_line) = (None, None),
             "outline-offset" => extra.outline_offset = None,
             "scroll-padding-top" => extra.scroll_padding_top = None,
             "outline-color" => {
@@ -624,13 +647,32 @@ impl Css {
 
     /// Sets a property from its terms; whether it read them.
     fn property(&mut self, name: &str, terms: &[Term], reading: &Reading) -> bool {
-        // `calc()` of a share and px is held whole only by an inset and a move: GPUI's lengths are a share or px, and
-        // a size, a margin or a padding of the share alone would be wrong. Elsewhere it isn't read, so what an earlier
-        // declaration set stands, and it is named in `unread`.
+        // `calc()` of a share and px is held whole by a size, a margin, an inset and a move. Elsewhere, as in a
+        // padding, the share alone would be wrong: it isn't read, so what an earlier declaration set stands, and it is
+        // named in `unread`.
         let whole = matches!(
             name,
-            "top" | "right" | "bottom" | "left" | "inset" | "translate" | "transform"
-        );
+            "top"
+                | "right"
+                | "bottom"
+                | "left"
+                | "inset"
+                | "translate"
+                | "transform"
+                | "width"
+                | "height"
+                | "min-width"
+                | "min-height"
+                | "max-width"
+                | "max-height"
+                | "inline-size"
+                | "block-size"
+                | "flex-basis"
+        ) || name.starts_with("margin")
+            || name.starts_with("background")
+            || name.starts_with("mask")
+            || name.starts_with("-webkit-mask")
+            || name == "clip-path";
         if !whole
             && terms.iter().any(|term| {
                 matches!(term, Term::Function(calc, _) if calc == "calc")
@@ -644,6 +686,13 @@ impl Css {
             _ => None,
         };
         let one_length = |reading: &Reading| one().and_then(|term| length(term, reading));
+        // A size may be what the element holds, too.
+        let one_size = |reading: &Reading| match one() {
+            Some(Term::Ident(word)) if word == "max-content" => Some(Len::MaxContent),
+            Some(Term::Ident(word)) if word == "min-content" => Some(Len::MinContent),
+            Some(Term::Ident(word)) if word == "fit-content" => Some(Len::FitContent),
+            _ => one_length(reading),
+        };
         let ident = || match one() {
             Some(Term::Ident(ident)) => Some(ident.as_str()),
             _ => None,
@@ -695,7 +744,7 @@ impl Css {
             | "inline-size" | "block-size" => {
                 let len = match ident() {
                     Some("none") => None,
-                    _ => match one_length(reading) {
+                    _ => match one_size(reading) {
                         Some(len) => Some(len),
                         None => return false,
                     },
@@ -778,6 +827,9 @@ impl Css {
                 let Some((width, colour)) = border(terms, reading) else {
                     return false;
                 };
+                if let Some(line) = terms.iter().find_map(line_of) {
+                    self.border_line = Some(line);
+                }
                 let sides: &[usize] = match name {
                     "border-top" => &[0],
                     "border-right" => &[1],
@@ -785,8 +837,6 @@ impl Css {
                     "border-left" => &[3],
                     _ => &[0, 1, 2, 3],
                 };
-                let dashed = |term: &Term| matches!(term, Term::Ident(style) if style == "dashed");
-                self.border_dashed = Some(terms.iter().any(dashed));
                 for side in sides {
                     self.border[*side] = Some(width);
                 }
@@ -808,14 +858,34 @@ impl Css {
                 };
                 self.border_colour = Some(colour);
             }
-            "border-style" => {}
+            "border-style" | "border-top-style" | "border-right-style" | "border-bottom-style"
+            | "border-left-style" => {
+                if let Some(line) = one().and_then(line_of) {
+                    self.border_line = Some(line);
+                }
+            }
             "border-radius" => {
                 let Some(sides) = sides(terms, reading) else {
                     return false;
                 };
                 self.radius = sides.map(Some);
             }
+            "background"
+                if terms
+                    .iter()
+                    .any(|term| matches!(term, Term::Function(name, _) if name.ends_with("-gradient"))) =>
+            {
+                let Some((layers, under)) = layers::shorthand(terms, reading) else {
+                    return false;
+                };
+                (self.extra.layers, self.extra.filled) = (Some(layers), false);
+                self.background_mixed = false;
+                self.background = under.map(Paint::Colour);
+            }
             "background" | "background-color" => {
+                if name == "background" {
+                    (self.extra.layers, self.extra.filled) = (None, false);
+                }
                 self.background_mixed = one().is_some_and(mixed_colour);
                 self.background = Some(match one() {
                     Some(Term::Token(Token::Gradient(gradient))) => Paint::Gradient(*gradient),
@@ -923,7 +993,7 @@ impl Css {
                 }
             }
             "flex-basis" => {
-                let Some(basis) = one_length(reading) else {
+                let Some(basis) = one_size(reading) else {
                     return false;
                 };
                 self.basis = Some(basis);
@@ -1102,7 +1172,7 @@ impl Css {
             "font-variant-numeric" => self.tabular = Some(ident() == Some("tabular-nums")),
             "text-decoration" | "text-decoration-line" => {
                 // The shorthand says its line's colour and thickness too: `currentColor` and `auto` where it
-                // doesn't write them. Its style (`dotted`, `wavy`) isn't drawn: the line is solid.
+                // doesn't write them, and how the line is broken up. A `wavy` one is drawn solid.
                 let (mut colour, mut thickness) = (None, None);
                 for term in terms {
                     match term {
@@ -1131,6 +1201,8 @@ impl Css {
                 if name == "text-decoration" {
                     self.decoration_colour = Some(colour);
                     self.decoration_thickness = Some(thickness);
+                    // `auto` is a thickness here, and a whole line is `solid`'s, or no style's.
+                    self.decoration_line = Some(terms.iter().find_map(line_of).unwrap_or_default());
                 } else if colour.is_some() || thickness.is_some() {
                     return false;
                 }
@@ -1431,24 +1503,6 @@ impl Css {
                 *slot = Some(len.length(em));
             }
         }
-        // An inset of `calc(100% + 8px)` on what is placed absolutely: its share as the inset, and its px as a margin
-        // on that side, which moves the box as far, a margin there of its own added to it.
-        let placed = matches!(self.position, Some(Position::Absolute));
-        let mut margin = self.margin;
-        for (side, len) in self.inset.iter().enumerate() {
-            if let (true, Some(Len::Calc { px: by, .. })) = (placed, len) {
-                let opposite = self.inset[(side + 2) % 4];
-                margin[side] = match margin[side] {
-                    None => Some(Len::Px(*by)),
-                    // An `auto` margin is nothing where the opposite inset is `auto` too.
-                    Some(Len::Auto) if matches!(opposite, None | Some(Len::Auto)) => {
-                        Some(Len::Px(*by))
-                    }
-                    // One that centres it, or a share, stays, without the px: GPUI's length is one or the other.
-                    Some(own) => Some(own.px(em).map_or(own, |own| Len::Px(own + by))),
-                };
-            }
-        }
         if let Some(width) = self.width {
             style.size.width = Some(width.length(em));
         }
@@ -1499,7 +1553,7 @@ impl Css {
                 *least_slot = Some(px(least.max(over)).into());
             }
         }
-        let [top, right, bottom, left] = margin;
+        let [top, right, bottom, left] = self.margin;
         let margin = &mut style.margin;
         for (slot, len) in [
             (&mut margin.top, top),
@@ -1538,11 +1592,8 @@ impl Css {
         if let Some(colour) = self.border_colour {
             style.border_color = Some(colour);
         }
-        if let Some(dashed) = self.border_dashed {
-            style.border_style = Some(match dashed {
-                true => BorderStyle::Dashed,
-                false => BorderStyle::Solid,
-            });
+        if let Some(line) = self.border_line {
+            style.border_style = Some(line);
         }
         // A percentage radius is a share of the box as it is drawn, its border box, whatever sizes it: its width,
         // its insets, what it holds (vendor patch 0015). A length takes the corner back from a share set before it.
@@ -1658,6 +1709,7 @@ impl Css {
             thickness: px(thickness.floor() / scale),
             color: self.decoration_colour.flatten(),
             wavy: false,
+            line: self.decoration_line.unwrap_or_default(),
             offset: Some(px(below / scale)),
         }
     }
@@ -2388,6 +2440,17 @@ fn hex_colour(hex: &str) -> Option<tokens::Rgba> {
     ))
 }
 
+/// How a line of a border, an outline or an underline is broken up, where the term says: a `double` one is whole.
+fn line_of(term: &Term) -> Option<BorderStyle> {
+    let Term::Ident(word) = term else { return None };
+    match word.as_str() {
+        "solid" | "double" | "auto" => Some(BorderStyle::Solid),
+        "dashed" => Some(BorderStyle::Dashed),
+        "dotted" => Some(BorderStyle::Dotted),
+        _ => None,
+    }
+}
+
 /// `1px solid <colour>`, `0`, `none`: the width and any colour.
 fn border(terms: &[Term], reading: &Reading) -> Option<(f32, Option<Hsla>)> {
     let mut width = 0.;
@@ -2464,6 +2527,17 @@ fn shadows(terms: &[Term], reading: &Reading) -> Option<Vec<BoxShadow>> {
     Some(found)
 }
 
+/// How many times `repeat()` repeats: a whole number, a custom property's as well.
+fn repeats(count: &str, reading: &Reading) -> Option<usize> {
+    let count = expand(terms(count), reading, 0)?;
+    let [count] = count.as_slice() else {
+        return None;
+    };
+    number_in(count, reading)
+        .filter(|count| *count >= 1. && count.fract() == 0.)
+        .map(|count| count as usize)
+}
+
 /// `grid-template-columns`' tracks, with `repeat(<n>, …)` written out.
 fn tracks(terms: &[Term], reading: &Reading) -> Option<Vec<Track>> {
     let mut found = Vec::new();
@@ -2471,7 +2545,7 @@ fn tracks(terms: &[Term], reading: &Reading) -> Option<Vec<Track>> {
         match term {
             Term::Function(name, inner) if name == "repeat" => {
                 let (count, track) = inner.split_once(',')?;
-                let count: usize = count.trim().parse().ok()?;
+                let count = repeats(count, reading)?;
                 let each = tracks(&expand(self::terms(track), reading, 0)?, reading)?;
                 for _ in 0..count {
                     found.extend(each.iter().copied());
@@ -2579,43 +2653,31 @@ mod tests {
         assert_eq!(kept.white_space, Some(WhiteSpace::PreWrap));
     }
 
-    /// A size of `calc()` of a share and px isn't read, and the size declared before it stands.
+    /// A padding of `calc()` of a share and px isn't read, and the padding declared before it stands.
     #[test]
-    fn draws_a_dashed_border_dashed_and_every_other_style_solid() {
-        let dashed = |css: &[(&str, &str)]| read(css).border_dashed;
-        assert_eq!(dashed(&[("border", "1.5px dashed #ccc")]), Some(true));
-        assert_eq!(dashed(&[("border", "1px solid #ccc")]), Some(false));
-        assert_eq!(
-            dashed(&[("border", "1px dashed #ccc"), ("border", "initial")]),
-            None
-        );
-        assert_eq!(dashed(&[]), None);
+    fn calc_of_a_share_and_px_is_not_a_padding() {
+        let css = read(&[("padding-top", "30px"), ("padding-top", "calc(46% + 38px)")]);
+        assert_eq!(css.padding[0], Some(Len::Px(30.)));
+        assert_eq!(css.unread, ["padding-top: calc(46% + 38px)"]);
     }
 
+    /// An inset, a size and a margin of `calc()` of a share and px hold both, and a size may be its content's.
     #[test]
-    fn calc_of_a_share_and_px_is_not_a_size() {
-        let css = read(&[("min-height", "30px"), ("min-height", "calc(46% + 38px)")]);
-        assert_eq!(css.min_height, Some(Len::Px(30.)));
-        assert_eq!(css.unread, ["min-height: calc(46% + 38px)"]);
-    }
-
-    /// An inset of `calc()` of a share and px on what is placed absolutely takes its px as a margin on its side, with
-    /// the margin's own: `auto` there is nothing, as the opposite inset is `auto` too, and a share stays.
-    #[test]
-    fn an_inset_of_calc_adds_its_px_to_the_margin() {
-        let margin = |own: &str| {
-            let css = read(&[
-                ("position", "absolute"),
-                ("bottom", "calc(100% + 8px)"),
-                ("margin-bottom", own),
-            ]);
-            let mut div = gpui_kit::div();
-            div = css.apply_box(div, 16.);
-            div.style().margin.bottom
-        };
-        assert_eq!(margin("auto"), Some(gpui_kit::px(8.).into()));
-        assert_eq!(margin("2px"), Some(gpui_kit::px(10.).into()));
-        assert_eq!(margin("10%"), Some(relative(0.1).into()));
+    fn a_share_and_px_are_one_length() {
+        let css = read(&[
+            ("bottom", "calc(100% + 8px)"),
+            ("margin-bottom", "calc(10% - 2px)"),
+            ("width", "calc(100% - 24px)"),
+            ("max-width", "max-content"),
+        ]);
+        assert_eq!(css.unread, [""; 0]);
+        let mut div = css.apply_box(gpui_kit::div(), 16.);
+        let style = div.style();
+        let calc = |by: f32, share: f32| Some(Length::Calc(gpui_kit::px(by), share));
+        assert_eq!(style.inset.bottom, calc(8., 1.));
+        assert_eq!(style.margin.bottom, calc(-2., 0.1));
+        assert_eq!(style.size.width, calc(-24., 1.));
+        assert_eq!(style.max_size.width, Some(Length::MaxContent));
     }
 
     /// `min()`, `max()` and `clamp()` of a share and lengths keep the share and the lengths that hold it; of
@@ -2713,6 +2775,35 @@ mod tests {
         assert_eq!(css.extra.transition_delay, None);
     }
 
+    /// `transition-duration`'s list is each transition's in turn, round again where they are more, and
+    /// `transition-timing-function` is over every one's until a `transition` says them again.
+    #[test]
+    fn a_list_of_durations_is_each_transitions_and_an_easing_every_ones() {
+        let none = |_: &str| None;
+        let reading = Reading {
+            theme: &tokens::Theme::LIGHT,
+            var: &none,
+            viewport: (800., 600.),
+        };
+        let mut css = Css::default();
+        css.declare(
+            "transition",
+            "opacity 200ms linear, width 200ms linear, color 200ms linear",
+            &reading,
+        );
+        css.declare("transition-duration", "10ms, 20ms", &reading);
+        css.declare("transition-timing-function", "ease-out", &reading);
+        let transitions = css.extra.transitions.clone().expect("transitions");
+        let lasts: Vec<u128> = (transitions.iter())
+            .map(|transition| transition.duration.as_millis())
+            .collect();
+        assert_eq!(lasts, [10, 20, 10]);
+        assert!(css.extra.transition_easing.is_some());
+        assert_eq!(css.unread, [] as [&str; 0]);
+        css.declare("transition", "opacity 200ms linear", &reading);
+        assert_eq!(css.extra.transition_easing, None);
+    }
+
     /// `mask-image: linear-gradient()` is read along the box, from its top or its left, and `content: attr()` as the
     /// attribute it says; a radial mask, one at an angle and two at once are not.
     #[test]
@@ -2726,7 +2817,7 @@ mod tests {
         let fade = |value: &str| {
             let mut css = Css::default();
             css.declare("mask-image", value, &reading);
-            let fade = css.extra.fade.flatten()?;
+            let fade = css.extra.fade?.into_iter().next()?;
             Some((fade.down, fade.along(100., 10.)))
         };
         assert_eq!(
@@ -2774,7 +2865,28 @@ mod tests {
         };
         assert_eq!(across("scaleX(0.3)"), Some(0.3));
         assert_eq!(across("scaleX(-1)"), None);
-        assert_eq!(turns("rotate(90deg) translateX(4px)"), None);
+        // A move after a turn is along the turned axes, and a turn may be worked out.
+        let fanned = |value: &str| {
+            let two = |name: &str| (name == "--i").then(|| "2".into());
+            let mut css = Css::default();
+            css.declare(
+                "transform",
+                value,
+                &Reading {
+                    theme: &tokens::Theme::LIGHT,
+                    var: &two,
+                    viewport: (800., 600.),
+                },
+            );
+            css.extra.transform
+        };
+        let turned = fanned("rotate(calc(var(--i) * 45deg)) translateX(4px)").unwrap();
+        assert_eq!(turned.turns, 1.);
+        let Len::Px(down) = turned.y else {
+            panic!("moved by {:?}", turned.y)
+        };
+        assert!((down - 4.).abs() < 0.001);
+        assert_eq!(turns("rotate(90deg) translateX(50%)"), None);
         let mut css = Css::default();
         css.declare("rotate", "180deg", &reading);
         css.declare("clip-path", "inset(50%)", &reading);

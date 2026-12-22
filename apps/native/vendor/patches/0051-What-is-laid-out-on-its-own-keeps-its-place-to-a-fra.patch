@@ -1,0 +1,53 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 22 Dec 2026 09:46:55 +0000
+Subject: [PATCH 51/56] What is laid out on its own keeps its place to a
+ fraction of a pixel
+
+An element laid out as a root and placed (`prepaint_at`: a box in a line of
+text, a list's row, a cached view) was moved to the nearest whole pixel, up to
+half a pixel off what Chromium draws, and its box said so too. It keeps its
+place now, and is snapped as it's painted, like everything else; an offset
+that scrolls is whole pixels, as before.
+---
+ gpui/src/window.rs | 13 ++++++++-----
+ 1 file changed, 8 insertions(+), 5 deletions(-)
+
+diff --git a/gpui/src/window.rs b/gpui/src/window.rs
+index 6627390..1a224fe 100644
+--- a/gpui/src/window.rs
++++ b/gpui/src/window.rs
+@@ -5582,8 +5582,9 @@ impl Window {
+         self.scale_factor() * self.paint_scale.scale
+     }
+ 
+-    /// Updates the global element offset relative to the current offset. This is used to implement
+-    /// scrolling. This method should only be called during the prepaint phase of element drawing.
++    /// Updates the global element offset relative to the current offset, by whole device pixels: what
++    /// scrolls is moved by them, as Chromium moves it. This is used to implement scrolling. This
++    /// method should only be called during the prepaint phase of element drawing.
+     pub fn with_element_offset<R>(
+         &mut self,
+         offset: Point<Pixels>,
+@@ -5595,7 +5596,7 @@ impl Window {
+             return f(self);
+         };
+ 
+-        let abs_offset = self.element_offset() + offset;
++        let abs_offset = self.element_offset() + self.pixel_snap_point(offset);
+         self.with_absolute_element_offset(abs_offset, f)
+     }
+ 
+@@ -6929,8 +6930,10 @@ impl Window {
+             .unwrap()
+             .layout_bounds(layout_id, scale_factor)
+             .map(Into::into);
+-        let snapped_offset = self.pixel_snap_point(self.element_offset());
+-        bounds.origin += snapped_offset;
++        // Where the element is, a fraction of a pixel and all: a chip in a line of text or a row of a
++        // list stands where layout has it, and is snapped as it's painted. What scrolls is offset by
++        // whole pixels already (`with_element_offset`).
++        bounds.origin += self.element_offset();
+         bounds
+     }
+ 
