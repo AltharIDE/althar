@@ -835,7 +835,10 @@ impl RenderOnce for ConnectField {
                 }
                 .styling(field)
                 .style("flex", "1")
-                .style("min-width", "0"),
+                .style("min-width", "0")
+                // Twenty of its mono's letters wide before it grows, as the web's `<input>` is: the field itself sizes
+                // for Inter.
+                .when(self.mono, |el| el.style("width", "193px")),
             )
             .when_some(press, |row, press| row.element(press));
         let form = el(&STYLES, "field")

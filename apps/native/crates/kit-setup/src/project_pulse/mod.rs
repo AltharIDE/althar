@@ -307,6 +307,9 @@ impl RenderOnce for ProjectPulse {
                     window.refresh();
                 }
             });
+        if pulse.read(cx).draft.is_some() {
+            field = field.attr("data-own-escape", "");
+        }
         if let Some(problem) = problem {
             field = field.description(problem);
         }

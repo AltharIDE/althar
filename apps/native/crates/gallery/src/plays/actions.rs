@@ -147,7 +147,13 @@ impl<H: Host> Driver<'_, H> {
                 top,
                 left,
                 into,
-            } => self.scroll(target, top.as_ref(), left.as_ref(), *into),
+                centre,
+            } => match *into {
+                true => self
+                    .one(target)
+                    .and_then(|one| self.scroll_into_view(&one, *centre)),
+                false => self.scroll(target, top.as_ref(), left.as_ref()),
+            },
             Action::Pointer(actions) => actions.iter().try_for_each(|one| self.point(one)),
             Action::SelectWords(target) => {
                 let element = self.one(target)?;
@@ -625,12 +631,8 @@ impl<H: Host> Driver<'_, H> {
         target: &Target,
         top: Option<&Measure>,
         left: Option<&Measure>,
-        into: bool,
     ) -> Run<()> {
         let element = self.one(target)?;
-        if into {
-            return self.scroll_into_view(&element);
-        }
         let top = top.map(|top| self.measure(top)).transpose()?;
         let left = left.map(|left| self.measure(left)).transpose()?;
         let page = self.page()?;
@@ -669,7 +671,7 @@ impl<H: Host> Driver<'_, H> {
 
     /// `scrollIntoView()`: each scroller holding the element, the innermost first, scrolled until the element's start
     /// is at its own, as far as it goes.
-    fn scroll_into_view(&mut self, element: &Element) -> Run<()> {
+    fn scroll_into_view(&mut self, element: &Element, centre: bool) -> Run<()> {
         for (at, _, _) in targets::scrollers(self.page()?, element) {
             let page = self.page()?;
             let (Some(bounds), Some((far, most))) =
@@ -677,7 +679,16 @@ impl<H: Host> Driver<'_, H> {
             else {
                 continue;
             };
-            let from = page.dom[at].bounds.origin;
+            // Within what the scroller keeps clear at its top (`scroll-padding-top`).
+            let kept = (page.dom[at].computed.iter())
+                .find(|(name, _)| name.as_ref() == "scroll-padding-top")
+                .and_then(|(_, top)| top.trim_end_matches("px").parse::<f32>().ok());
+            let mut from = page.dom[at].bounds.origin;
+            from.y += px(kept.unwrap_or_default());
+            if centre {
+                let room = page.dom[at].bounds.bottom() - from.y;
+                from.y += (room - bounds.size.height) / 2.;
+            }
             let to = point(
                 (far.x + bounds.left() - from.x).clamp(px(0.), most.x),
                 (far.y + bounds.top() - from.y).clamp(px(0.), most.y),

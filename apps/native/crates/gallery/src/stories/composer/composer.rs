@@ -16,7 +16,7 @@ use gpui_kit::{
     Window, div, px,
 };
 
-use althar_kit::{aria::AriaExt as _, observe::Observe as _, text::inline::Inline};
+use althar_kit::{aria::AriaExt as _, css::El, observe::Observe as _, text::inline::Inline};
 use gpui_kit::{InteractiveElement as _, StatefulInteractiveElement as _};
 use serde::Deserialize as _;
 
@@ -459,7 +459,7 @@ fn example(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
     if takes_files {
         composer = composer.history(history);
     }
-    if let Some(above) = props.node("above") {
+    for above in props.nodes("above") {
         composer = composer.above(above);
     }
     if let Some(notice) = line(props, "notice") {
@@ -588,7 +588,7 @@ pub fn composer(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement 
     if let Some(meter) = props.node("meter") {
         composer = composer.meter(meter);
     }
-    if let Some(above) = props.node("above") {
+    for above in props.nodes("above") {
         composer = composer.above(above);
     }
     if let Some(notice) = line(props, "notice") {
@@ -782,7 +782,7 @@ fn send_while_dictating(props: &Props, window: &mut Window, cx: &mut App) -> Any
         .max_w(px(700.))
         .pt(px(60.))
         .child(composer)
-        .child(output)
+        .child(El::new().attr("data-testid", "sent").element(output))
         .into_any_element()
 }
 
