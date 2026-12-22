@@ -6,8 +6,6 @@
 //! the person's agents outside Althar: Same servers everywhere, which says before it turns on what each agent gets
 //! and what it leaves alone, and asks on the way off whether what it copied stays; and What it changed, while it
 //! changed something, which opens to each change with its Undo.
-//!
-//! Not done here yet: the list moving as a whole when the tiles change order (`ListMotion`).
 
 use std::rc::Rc;
 
@@ -15,6 +13,7 @@ use althar_kit::{
     css::{El, Module, el},
     forced::{self, Kind},
     foundations::{BrandMark, Icon, IconName},
+    motion::list_motion::{Lists, Options as MotionOptions, list_motion},
     observe::Observe as _,
     primitives::{
         Button, ButtonVariant, Dialog, HeadingLevel, LinkButton, Pressable, Problem, Provide,
@@ -322,7 +321,7 @@ impl RenderOnce for ServerTiles {
 }
 
 impl ServerTiles {
-    fn drawn(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn drawn(self, window: &mut Window, cx: &mut App) -> AnyElement {
         let (t, tw) = (
             &words().kit.setup.server_tiles,
             &words().kit.setup.tool_words,
@@ -375,64 +374,84 @@ impl ServerTiles {
                 let set_open = set_open.clone();
                 Rc::new(move |window, cx| set_open(None, window, cx))
             };
-            return root.element(sheet(server, back));
+            return root.element(sheet(server, back)).into_any_element();
         }
         if showing_changes {
             let back: Do = Rc::new(move |_, cx| set_changes(false, cx));
-            return root.element(changes_view(
-                &id,
-                self.sync.changes.as_deref().unwrap_or(&[]),
-                &self.agents,
-                back,
-                self.on_undo.clone(),
-                level,
-            ));
+            return root
+                .element(changes_view(
+                    &id,
+                    self.sync.changes.as_deref().unwrap_or(&[]),
+                    &self.agents,
+                    back,
+                    self.on_undo.clone(),
+                    level,
+                ))
+                .into_any_element();
         }
         if self.loading {
-            return root.element(TilesLoading::new((id, "loading"), tw.loading));
+            return root
+                .element(TilesLoading::new((id, "loading"), tw.loading))
+                .into_any_element();
         }
         if let Some(error) = self.error.clone() {
             let mut failed = TilesFailed::new((id, "failed"), error, tw.retry);
             if let Some(on_retry) = self.on_retry.clone() {
                 failed = failed.on_retry(move |window, cx| on_retry(window, cx));
             }
-            return root.element(failed);
+            return root.element(failed).into_any_element();
         }
 
         let on_add = self.on_add.clone();
-        let tile = |server: &ServerTileModel| -> AnyElement {
-            let waits = server_waits(server, &self.agents, self.sync.on);
-            let mut tile = ToolTile::new(
-                (
-                    id.clone(),
-                    SharedString::from(format!("tile-{}", server.id)),
-                ),
-                server.id.clone(),
-                server.name.clone(),
-                !server.roles.is_empty(),
-            )
-            .brand(server.brand);
-            match waits {
-                Some((tone, words)) => {
-                    let needs = match tone {
-                        TileTone::Yours => {
-                            format!(" , {}", althar_words::words().kit.setup.control_line.yours)
-                        }
-                        TileTone::Failed => String::new(),
-                    };
-                    tile = tile
-                        .opens_name(format!("{} {words}{needs}", server.name))
-                        .line(TileLine::new(Some(tone), words));
-                }
-                None => {
-                    let line = reach_of(server, &self.projects, tw);
-                    if !line.is_empty() {
+        // A tile as it stands: what fades once its server is gone, too.
+        let still = {
+            let (id, agents, projects, syncs) = (
+                id.clone(),
+                self.agents.clone(),
+                self.projects.clone(),
+                self.sync.on,
+            );
+            Rc::new(move |server: &ServerTileModel| -> ToolTile {
+                let waits = server_waits(server, &agents, syncs);
+                let mut tile = ToolTile::new(
+                    (
+                        id.clone(),
+                        SharedString::from(format!("tile-{}", server.id)),
+                    ),
+                    server.id.clone(),
+                    server.name.clone(),
+                    !server.roles.is_empty(),
+                )
+                .brand(server.brand);
+                match waits {
+                    Some((tone, words)) => {
+                        let needs = match tone {
+                            TileTone::Yours => {
+                                format!(" , {}", althar_words::words().kit.setup.control_line.yours)
+                            }
+                            TileTone::Failed => String::new(),
+                        };
                         tile = tile
-                            .opens_name(format!("{} {line}", server.name))
-                            .line(SharedString::from(line));
+                            .opens_name(format!("{} {words}{needs}", server.name))
+                            .line(TileLine::new(Some(tone), words));
+                    }
+                    None => {
+                        let line = reach_of(server, &projects, tw);
+                        if !line.is_empty() {
+                            tile = tile
+                                .opens_name(format!("{} {line}", server.name))
+                                .line(SharedString::from(line));
+                        }
                     }
                 }
-            }
+                tile
+            })
+        };
+        let tile = |lists: &Lists, server: &ServerTileModel| -> AnyElement {
+            let mut tile = still(server).moving(lists, {
+                let (still, server) = (still.clone(), server.clone());
+                move || still(&server)
+            });
             if let Some(on_roles) = self.on_roles.clone() {
                 let model = server.clone();
                 tile = tile.on_change(move |on, window, cx| {
@@ -446,7 +465,7 @@ impl ServerTiles {
             }
             tile.into_any_element()
         };
-        let sorted = |list: Vec<&ServerTileModel>| -> Vec<AnyElement> {
+        let sorted = |list: Vec<&ServerTileModel>| -> Vec<ServerTileModel> {
             let mut ranked: Vec<(u8, &ServerTileModel)> = list
                 .into_iter()
                 .map(|server| {
@@ -460,7 +479,10 @@ impl ServerTiles {
                 a.0.cmp(&b.0)
                     .then_with(|| a.1.name.to_lowercase().cmp(&b.1.name.to_lowercase()))
             });
-            ranked.into_iter().map(|(_, server)| tile(server)).collect()
+            ranked
+                .into_iter()
+                .map(|(_, server)| server.clone())
+                .collect()
         };
 
         let yours = sorted(
@@ -477,6 +499,30 @@ impl ServerTiles {
                 repositories.push(repository.clone());
             }
         }
+        let repositories: Vec<(SharedString, Vec<ServerTileModel>)> = (repositories.into_iter())
+            .map(|project| {
+                let theirs = (self.servers.iter())
+                    .filter(|one| one.repository.as_ref() == Some(&project))
+                    .collect();
+                let theirs = sorted(theirs);
+                (project, theirs)
+            })
+            .collect();
+        // The tiles move as one, in their own grid and each repository's.
+        let keys =
+            |list: &[ServerTileModel]| list.iter().map(|one| one.id.clone()).collect::<Vec<_>>();
+        let version = std::iter::once((SharedString::from("yours"), keys(&yours)))
+            .chain(repositories.iter().map(|(project, theirs)| {
+                (SharedString::from(format!("repo-{project}")), keys(theirs))
+            }))
+            .collect();
+        let lists = list_motion(
+            (id.clone(), "motion"),
+            version,
+            MotionOptions::default(),
+            window,
+            cx,
+        );
         let mut body = root;
         if yours.is_empty() {
             let places = self
@@ -532,8 +578,8 @@ impl ServerTiles {
             body = body.element(none);
         } else {
             let mut grid = TileGrid::new((id.clone(), "yours"));
-            for tile in yours {
-                grid = grid.child(tile);
+            for one in &yours {
+                grid = grid.child(tile(&lists, one));
             }
             if let Some(on_add) = on_add.clone() {
                 grid = grid.child(
@@ -543,16 +589,11 @@ impl ServerTiles {
             }
             body = body.element(grid);
         }
-        for project in repositories {
+        for (project, theirs) in repositories {
             let mut grid =
                 TileGrid::new((id.clone(), SharedString::from(format!("repo-{project}"))));
-            for tile in sorted(
-                self.servers
-                    .iter()
-                    .filter(|one| one.repository.as_ref() == Some(&project))
-                    .collect(),
-            ) {
-                grid = grid.child(tile);
+            for one in &theirs {
+                grid = grid.child(tile(&lists, one));
             }
             body = body.element(
                 ToolGroup::new(
@@ -584,7 +625,7 @@ impl ServerTiles {
         ) {
             outside = outside.child(part);
         }
-        body.element(outside)
+        lists.root(body.element(outside)).into_any_element()
     }
 }
 
