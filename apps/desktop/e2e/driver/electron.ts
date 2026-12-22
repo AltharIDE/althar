@@ -1,7 +1,8 @@
 import { expect, type Locator, type Page } from '@playwright/test'
 
+import { canvasView, inCanvas, pressIn, shoot } from '../canvasViews'
 import { chooseFolder, launch, sizeWindow, still } from '../support'
-import type { App, AriaAttribute, Expectations, Expected, LaunchOptions, Loc, RoleOptions, Scope, TextOptions, Win } from './app'
+import type { App, AriaAttribute, Canvas, Expectations, Expected, LaunchOptions, Loc, RoleOptions, Scope, TextOptions, Win } from './app'
 
 /* The driver on Electron's app: Playwright, as the specs drive it without one (e2e/support.ts), each call passed on. */
 
@@ -58,6 +59,14 @@ const loc = (locator: Locator): Loc => {
     fill: (text) => locator.fill(text),
     press: (chord) => locator.press(chord),
     pressSequentially: (text) => locator.pressSequentially(text),
+    selectWords: () =>
+      locator.evaluate((node) => {
+        const range = document.createRange()
+        range.selectNodeContents(node)
+        const selection = window.getSelection()
+        selection?.removeAllRanges()
+        selection?.addRange(range)
+      }),
     waitFor: (options) => locator.waitFor(options),
     scrollIntoViewIfNeeded: () => locator.scrollIntoViewIfNeeded(),
     boundingBox: () => locator.boundingBox(),
@@ -115,9 +124,37 @@ export const launchElectron = async (home: string, env: Record<string, string>, 
     await expect.poll(runtimePid).not.toBe(killed)
     await expect.poll(() => page.evaluate(() => 'beforeCrash' in window).catch(() => true)).toBe(false)
   }
+  const canvas: Canvas = {
+    shown: async () => {
+      const view = await canvasView(electronApp)
+      return view === null ? null : { address: view.address, profile: view.partition }
+    },
+    run: (script) => inCanvas(electronApp, script),
+    reloadWith: (script) =>
+      electronApp.evaluate(async ({ webContents }, source) => {
+        const contents = webContents.getAllWebContents().find((one) => one.getURL().startsWith('althar-canvas://'))
+        if (contents === undefined) throw new Error('No canvas view.')
+        contents.debugger.attach('1.3')
+        await contents.debugger.sendCommand('Page.enable')
+        await contents.debugger.sendCommand('Page.addScriptToEvaluateOnNewDocument', { source })
+        // Let go once the page has it: a view closed with its debugger on would keep it.
+        contents.once('did-finish-load', () => contents.debugger.isAttached() && contents.debugger.detach())
+        contents.reload()
+      }, script),
+    press: (at) => pressIn(electronApp, at),
+    screenshot: ({ path }, of) => shoot(page, electronApp, of === undefined ? page : locatorOf(of), path),
+  }
+  // Nothing goes to the person's real browser: what would is kept to look at.
+  await electronApp.evaluate(({ shell }) => {
+    const opened: Array<string> = []
+    Object.assign(globalThis, { openedOutside: opened })
+    shell.openExternal = async (url: string) => void opened.push(url)
+  })
   return {
     kind: 'electron',
     window,
+    canvas,
+    outside: () => electronApp.evaluate(() => (globalThis as unknown as { openedOutside: Array<string> }).openedOutside),
     crashRuntime,
     chooseFolder: (path) => chooseFolder(electronApp, path),
     close: () => electronApp.close(),

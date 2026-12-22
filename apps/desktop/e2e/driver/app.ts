@@ -82,6 +82,8 @@ export interface Loc extends Scope {
   fill(text: string): Promise<void>
   /** Presses a key or a chord on the part, as Playwright's `press` does (`Enter`, `ControlOrMeta+Shift+Comma`). */
   press(chord: string): Promise<void>
+  /** Selects its words, as a person drags over them. */
+  selectWords(): Promise<void>
   /** Types `text` key by key, after what the field holds. */
   pressSequentially(text: string): Promise<void>
   /** Until it shows. */
@@ -165,6 +167,23 @@ export interface Win extends Scope {
   reload(): Promise<void>
 }
 
+/**
+ * A canvas drawn as a page of its own over the window: Electron's in a view beside the window's page, the native app's in
+ * its web helper, painted into the window. The window's own parts don't have what is in it.
+ */
+export interface Canvas {
+  /** Its page's address, and the profile it keeps what it stores in; null while none shows. */
+  shown(): Promise<{ readonly address: string; readonly profile: string } | null>
+  /** What a script comes to in its page, run as its own scripts are. */
+  run<T>(script: string): Promise<T>
+  /** Loads its page again, with `script` run in it before its own. */
+  reloadWith(script: string): Promise<void>
+  /** A press in its page, at a point of it, as the person's mouse makes one; `panel` is the part of the window it fills. */
+  press(at: { readonly x: number; readonly y: number }, panel: Loc): Promise<void>
+  /** A picture of the window, or a part of it, with the canvas drawn where it shows, once it is still. */
+  screenshot(options: ShotOptions, of?: Loc): Promise<void>
+}
+
 export interface LaunchOptions {
   /** The app's appearance as its profile says, not light (Electron's `colorScheme: null`). */
   readonly scheme?: 'system'
@@ -174,6 +193,9 @@ export interface LaunchOptions {
 export interface App {
   readonly kind: 'electron' | 'native'
   readonly window: Win
+  readonly canvas: Canvas
+  /** What went to the person's own browser. From the launch on, nothing really does. */
+  outside(): Promise<ReadonlyArray<string>>
   /** Answers the folder picker with `path`, or several, as if the person chose them. */
   chooseFolder(path: string | ReadonlyArray<string>): Promise<void>
   /** Kills Althar's runtime as a crash would, and waits until another runs and the window has come back on it. */

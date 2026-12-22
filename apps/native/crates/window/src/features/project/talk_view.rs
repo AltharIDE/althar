@@ -18,6 +18,7 @@ use althar_kit::primitives::{IconButton, IconButtonSize, LinkButton, Problem};
 use althar_kit_composer::behind::{Behind, BehindProps};
 use althar_kit_composer::composer::{Composer, ComposerHandlers, ComposerProps};
 use althar_kit_composer::context_ring::{ContextRing, ContextRingProps};
+use althar_kit_reads::shell::CanvasRef;
 use althar_kit_reads::shell::ThreadShellProvider;
 use althar_kit_thread::asides::{Aside as KitAside, AsideMoves as KitMoves, AsidePill};
 use althar_kit_thread::clear_chat::{ClearChatDialog, ClearKind as KitClear, ClearedLine};
@@ -50,7 +51,10 @@ use crate::features::board::lanes::{Task as BoardedTask, lanes_of};
 use crate::features::board::screen::BoardScreen;
 use crate::features::browser::host::{opens, reopens};
 use crate::features::browser::opener::{ConversationRuns, PageRun, run_cards_of};
+use crate::features::canvases::arrivals::Arrivals;
+use crate::features::canvases::model::OpenCanvas;
 use crate::features::canvases::opening::ask_to_open;
+use crate::features::canvases::view::{CanvasDraft, CanvasScreen};
 use crate::features::task::composer_view::{AsideParts, RUNS, merging_back, merging_pills};
 use crate::features::task::screen::{TaskScreen, open_artifacts};
 use crate::features::team::ChangesTeam;
@@ -84,6 +88,7 @@ use crate::shared::thread::kit as thread_kit;
 use crate::shared::thread::view::{
     Answering, DrawAutomation, Draws, PartReads, ThreadAct, althar_mark, earlier_turns, ending_of,
 };
+use crate::shared::thread::workbench_view::{Benches, OverBoard};
 use crate::shared::ticks::Ticks;
 use crate::shared::window::preferences::{PreferenceStore, PreferencesModel};
 use crate::shared::words::{MINUTE, SECOND, ago};
@@ -123,6 +128,12 @@ impl gpui_kit::EventEmitter<ChangesTeam> for TalkScreen {}
 pub struct TalkScreen {
     /// What is open beside the conversation: a page of the project's.
     beside: Option<AnyView>,
+    /// The canvas shown there, by its id, where it is one.
+    canvas: Option<String>,
+    /// What is open beside it, and how wide, over the board where that shows.
+    benches: Benches,
+    board_place: OverBoard,
+    arrivals: Arrivals,
     project_id: String,
     live: Entity<Live>,
     goes: Goes,
@@ -276,8 +287,14 @@ impl TalkScreen {
             &scope,
         );
         let opened = ThreadHost::new(workspace.clone(), thread_id, code, parts.clone(), &scope);
+        let (mut benches, board_place) = (Benches::new(&kept, &scope), OverBoard::default());
+        benches.over(board_place.clone());
         let mut screen = TalkScreen {
             beside: None,
+            canvas: None,
+            benches,
+            board_place,
+            arrivals: Arrivals::default(),
             project_id: project_id.to_owned(),
             preferences: preferences.clone(),
             holds: Holds::new(workspace.clone()),
@@ -511,7 +528,7 @@ impl TalkScreen {
         }
         let (live, goes, saved) = (self.live.clone(), self.goes.clone(), self.saved.clone());
         let (shown, asides) = (self.shown, self.asides.clone());
-        let preferences = self.preferences.clone();
+        let (preferences, over) = (self.preferences.clone(), self.board_place.clone());
         let aside = cx.new(|cx| {
             let mut aside =
                 TaskScreen::aside(thread_id.to_owned(), live, goes, saved, &preferences, cx);
@@ -525,6 +542,7 @@ impl TalkScreen {
                 },
                 cx,
             );
+            aside.over_board(over);
             aside.set_shown(shown, cx);
             aside
         });
@@ -576,6 +594,9 @@ impl TalkScreen {
             return;
         }
         self.shown = shown;
+        if shown {
+            self.arrivals.restart();
+        }
         self.model.set_shown(shown);
         self.ticks.shown(shown, false);
         if let Some((_, aside)) = &self.aside {
@@ -665,7 +686,32 @@ impl TalkScreen {
     /// Shows `view` beside the conversation, or nothing.
     pub fn set_beside(&mut self, view: Option<AnyView>, cx: &mut Context<TalkScreen>) {
         self.beside = view;
+        self.canvas = None;
         cx.notify();
+    }
+
+    /// The place over the project's board, for whichever of its conversations shows.
+    pub fn board_place(&self) -> &OverBoard {
+        &self.board_place
+    }
+
+    /// Opens a canvas beside the conversation, or over the board: comments on it wait in the coordinator's draft.
+    fn open_canvas(&mut self, open: OpenCanvas, cx: &mut Context<TalkScreen>) {
+        self.opened.close_all();
+        let id = open.canvas_id.clone();
+        let draft = CanvasDraft {
+            comments: self.model.composing().comments.clone(),
+            key: self.model.draft().to_owned(),
+        };
+        let (live, me) = (self.live.clone(), cx.weak_entity());
+        let screen = cx.new(|cx| {
+            let close = move |_: &mut Window, cx: &mut App| {
+                let _ = me.update(cx, |this, cx| this.set_beside(None, cx));
+            };
+            CanvasScreen::new(live, open, Some(draft), close, cx)
+        });
+        self.set_beside(Some(screen.into()), cx);
+        self.canvas = Some(id);
     }
 
     /// Opens an address of the conversation's: a run's beside it, a link where the person has links open. The run to
@@ -999,7 +1045,7 @@ impl TalkScreen {
 }
 
 impl Render for TalkScreen {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<TalkScreen>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<TalkScreen>) -> impl IntoElement {
         if let Some(thread) = self.thread.clone() {
             self.model.read(&thread);
         }
@@ -1014,6 +1060,13 @@ impl Render for TalkScreen {
         };
         self.ticks.shown(self.shown, self.model.moves(&head));
         self.see();
+        // A canvas the coordinator publishes or opens beside its conversation opens as it arrives.
+        if self.shown
+            && self.thread.as_ref().is_some_and(|thread| thread.held.read)
+            && let Some(canvas) = self.arrivals.heard(&self.model.items())
+        {
+            self.open_canvas(canvas, cx);
+        }
         let open = self.asides.open();
         let now = Timestamp::now();
         let pill = self.pill(&open, now, cx);
@@ -1083,16 +1136,35 @@ impl Render for TalkScreen {
             }
         })
         .label(words().app.projects.project_view.conversation);
-        let mut face = TaskFace::new("coordinator-face")
+        let face = TaskFace::new("coordinator-face")
             .under(true)
             .blocks(&self.blocks, list)
             .composer(self.composer.clone());
-        if let Some(beside) = &self.beside {
-            face = face.panel(div().size_full().child(beside.clone()).into_any_element());
+        // Code or a file opened since takes a canvas's place, as a canvas opened takes theirs.
+        if self.canvas.is_some() && self.opened.is_open() {
+            self.canvas = None;
+            self.beside = None;
         }
+        let (beside, opened) = (self.beside.clone(), self.opened.clone());
+        let page = beside.is_some() || opened.is_page();
+        let face = (self.benches).lay(face, page, window, cx, |width, window, cx| match beside {
+            Some(beside) => Some(div().size_full().child(beside).into_any_element()),
+            None => opened.panel(width, now, "", &|_| String::new(), window, cx),
+        });
+        let mut shell = self.opened.shell_of_files();
+        shell.opened_canvas = self.canvas.clone().map(Into::into);
+        let opens = cx.weak_entity();
+        shell.open_canvas = Some(Rc::new(move |canvas: CanvasRef, _, cx| {
+            let open = OpenCanvas {
+                canvas_id: canvas.canvas_id.to_string(),
+                version: canvas.version,
+                follow: false,
+            };
+            let _ = opens.update(cx, |this, cx| this.open_canvas(open, cx));
+        }));
         under(
             el(&STYLES, "coordinatorFace")
-                .element(ThreadShellProvider::new(self.opened.shell(false), face))
+                .element(ThreadShellProvider::new(shell, face))
                 .children(
                     self.opened
                         .lightbox()
