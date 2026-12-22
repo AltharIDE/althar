@@ -597,26 +597,6 @@ fn agent_mark(agent: Option<&ToolAgentView>, size: f32) -> AnyElement {
     }
 }
 
-/// A `<button>`'s host and where the pointer has it.
-fn press(
-    id: &ElementId,
-    name: SharedString,
-    on_click: Do,
-    window: &mut Window,
-    cx: &mut App,
-) -> (
-    gpui_kit::Stateful<gpui_kit::Div>,
-    althar_kit::control::Pointer,
-) {
-    Pressable {
-        on_click: Some(Rc::new(
-            move |_: &ClickEvent, window: &mut Window, cx: &mut App| on_click(window, cx),
-        )),
-        ..Pressable::new(id.clone(), name, forced::take(Kind::new("button")))
-    }
-    .build(window, cx)
-}
-
 /// Same servers everywhere, and What it changed while it changed something; the questions on the way on and off.
 fn sync_tiles(
     id: &ElementId,
