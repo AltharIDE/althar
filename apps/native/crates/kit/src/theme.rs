@@ -49,14 +49,72 @@ pub struct Theme {
 
 impl Global for Theme {}
 
+/// Colours laid over both themes' own, each by its token's CSS name, as a sheet after the kit's lays them (the system's
+/// accent over Althar's violet).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Laid {
+    pub light: Vec<(&'static str, String)>,
+    pub dark: Vec<(&'static str, String)>,
+}
+
+/// What is laid over the themes now, and each it was: a theme lives as long as the app, so one laid again is taken up
+/// again rather than made again.
+#[derive(Default)]
+struct Over {
+    made: Vec<(Laid, [&'static tokens::Theme; 2])>,
+    now: Option<usize>,
+}
+
+impl Global for Over {}
+
+/// A theme with colours laid over its own, each as the theme itself has its tokens.
+fn laid_over(theme: &'static tokens::Theme, colours: &[(&'static str, String)]) -> tokens::Theme {
+    let mut over = *theme;
+    for (name, written) in colours {
+        if let Some(read) = crate::css::value::colour_in(written, theme) {
+            over.set(name, tokens::Value::Colour(read));
+        }
+    }
+    over
+}
+
 impl Theme {
     /// Shows `appearance` in every window, from their next frame.
     pub fn set(appearance: Appearance, cx: &mut App) {
-        cx.set_global(Theme {
-            appearance,
-            tokens: appearance.tokens(),
-        });
+        let over = cx.default_global::<Over>();
+        let tokens = match over.now {
+            Some(at) => match appearance {
+                Appearance::Light => over.made[at].1[0],
+                Appearance::Dark => over.made[at].1[1],
+            },
+            None => appearance.tokens(),
+        };
+        cx.set_global(Theme { appearance, tokens });
         cx.refresh_windows();
+    }
+
+    /// Lays colours over both themes, or takes away what was laid, in every window from their next frame.
+    pub fn lay(laid: Option<Laid>, cx: &mut App) {
+        let over = cx.default_global::<Over>();
+        let now = laid.map(|laid| {
+            if let Some(at) = over.made.iter().position(|(made, _)| *made == laid) {
+                return at;
+            }
+            let made = [
+                (&tokens::Theme::LIGHT, &laid.light),
+                (&tokens::Theme::DARK, &laid.dark),
+            ]
+            .map(|(theme, colours)| &*Box::leak(Box::new(laid_over(theme, colours))));
+            over.made.push((laid, made));
+            over.made.len() - 1
+        });
+        if over.now == now {
+            return;
+        }
+        over.now = now;
+        if let Some(theme) = cx.try_global::<Theme>().copied() {
+            Theme::set(theme.appearance, cx);
+        }
     }
 }
 
@@ -86,4 +144,42 @@ pub fn colour(colour: tokens::Rgba) -> Hsla {
 /// transparent in a premultiplied space keeps the channels and scales only the alpha, so this is exact.
 pub fn wash(colour: Hsla, share: f32) -> Hsla {
     colour.opacity(share)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[gpui_kit::test]
+    fn lays_colours_over_both_themes_and_takes_them_away(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(|cx| {
+            Theme::set(Appearance::Light, cx);
+            Theme::lay(
+                Some(Laid {
+                    light: vec![("--signal", "#102030".to_owned())],
+                    dark: vec![
+                        ("--signal", "#a0b0c0".to_owned()),
+                        ("--signal-dim", "rgba(160, 176, 192, 0.13)".to_owned()),
+                        (
+                            "--signal-paper",
+                            "color-mix(in oklab, #a0b0c0 7%, var(--n-1))".to_owned(),
+                        ),
+                    ],
+                }),
+                cx,
+            );
+            assert_eq!(cx.theme().tokens.signal.bytes(), [0x10, 0x20, 0x30, 255]);
+            assert_eq!(cx.theme().tokens.t_1, tokens::Theme::LIGHT.t_1);
+            // It stays laid as the theme changes.
+            Theme::set(Appearance::Dark, cx);
+            assert_eq!(cx.theme().tokens.signal.bytes(), [0xa0, 0xb0, 0xc0, 255]);
+            assert_eq!(cx.theme().tokens.signal_dim.bytes(), [0xa0, 0xb0, 0xc0, 33]);
+            assert_ne!(
+                cx.theme().tokens.signal_paper,
+                tokens::Theme::DARK.signal_paper
+            );
+            Theme::lay(None, cx);
+            assert_eq!(cx.theme().tokens.signal, tokens::Theme::DARK.signal);
+        });
+    }
 }

@@ -404,7 +404,13 @@ impl RenderOnce for WorkerSheet {
             t.facts.id,
             el(&STYLES, "inline")
                 .tag("span")
-                .child(Code::el(worker.id.clone()).class(&STYLES, "id"))
+                // The web never cuts it: `text-overflow` acts on a line that can't break, and the chip's words break
+                // anywhere. GPUI would cut them on their first line.
+                .child(
+                    Code::el(worker.id.clone())
+                        .class(&STYLES, "id")
+                        .style("text-overflow", "clip"),
+                )
                 .element(CopyButton::new(sub(&id, "copy-id"), worker.id.clone()).ghost(true))
                 .child(El::new().tag("span")),
         ));
