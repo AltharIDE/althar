@@ -1020,6 +1020,7 @@ impl WindowView {
                 let rooms = Rooms {
                     settings,
                     automations,
+                    preferences: self.preferences.clone(),
                     tabs: self.tabs.clone(),
                     preferences: self.preferences.clone(),
                 };
