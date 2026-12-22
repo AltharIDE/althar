@@ -156,6 +156,31 @@ pub fn saved_workspace(workspace: &RemoteWorkspace) -> Result<RemoteWorkspace, S
     Ok(workspace.clone())
 }
 
+/// Whether these are a workspace's names at a relay, as the contract's `RelayNames` has them: up to eight, each
+/// `h-<32 hex digits>.<region>.<domain>`. Electron reads homes.json too, and refuses all of it over one that isn't.
+pub(super) fn are_relay_names(names: &[String]) -> bool {
+    let label = |label: &str| {
+        (1..=63).contains(&label.len())
+            && !label.starts_with('-')
+            && !label.ends_with('-')
+            && (label.bytes())
+                .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+    };
+    (1..=8).contains(&names.len())
+        && names.iter().all(|name| {
+            let mut parts = name.split('.');
+            let home = parts.next().and_then(|first| first.strip_prefix("h-"));
+            let region = parts.next().unwrap_or_default();
+            let domain: Vec<&str> = parts.collect();
+            name.len() <= 253
+                && home.is_some_and(|hex| is_hex(hex, 32))
+                && (2..=8).contains(&region.len())
+                && region.bytes().all(|byte| byte.is_ascii_lowercase())
+                && domain.len() >= 2
+                && domain.into_iter().all(label)
+        })
+}
+
 /// A saved workspace as homes.json keeps it: its workspace's id under `homeId`, and exactly one way to reach it.
 #[derive(Serialize, Deserialize)]
 struct Kept {
@@ -430,6 +455,14 @@ impl SavedWorkspaces {
 
     /// A paired workspace's relay names, as it said them: kept where they changed, for reaching it from anywhere.
     pub fn relayed(&self, id: &str, relays: &[String]) -> Result<(), String> {
+        let changed = |one: &RemoteWorkspace| {
+            one.id == id
+                && (one.https())
+                    .is_some_and(|https| https.relays.as_deref().unwrap_or_default() != relays)
+        };
+        if !self.list()?.iter().any(changed) {
+            return Ok(());
+        }
         self.change(|mut workspaces| {
             if let Some(Reach::Https { https }) = workspaces
                 .iter_mut()
