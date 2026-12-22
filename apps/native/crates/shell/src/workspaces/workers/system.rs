@@ -17,7 +17,7 @@ use althar_contract::transport::ssh::{process_environment, ssh_environment, ssh_
 use serde_json::Value;
 
 use crate::workspaces::release::{HostRelease, ReleaseProblem};
-use crate::workspaces::run::{Cancel, Ran, RunOptions, stop};
+use crate::workspaces::run::{Cancel, Ran, RunOptions, Running, stop};
 use crate::workspaces::setup::{Program as SetupProgram, SetupSystem};
 
 /// One of OpenSSH's programs.
@@ -223,6 +223,7 @@ impl Interactive for NativeInteractive {
         }
         let mut child = command.spawn().map_err(|error| error.to_string())?;
         let pid = child.id();
+        let running = Running::of(pid);
         let ended = Arc::new(AtomicBool::new(false));
         let input = child.stdin.take();
         let mut stdout = child.stdout.take();
@@ -238,6 +239,7 @@ impl Interactive for NativeInteractive {
         });
         let finished = ended.clone();
         std::thread::spawn(move || {
+            let _running = running;
             let mut buffer = [0u8; 8192];
             // A character split between two reads is whole again, as Node's `setEncoding('utf8')` makes it.
             let mut held: Vec<u8> = Vec::new();

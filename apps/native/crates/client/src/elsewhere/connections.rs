@@ -410,6 +410,7 @@ impl Connections {
         let Link {
             client,
             identity,
+            relays,
             ended,
         } = link;
         let generations: Vec<(Owner, u64)> = self
@@ -434,6 +435,10 @@ impl Connections {
                 self.failed(id, launch, unexpected, false);
                 return;
             }
+        }
+        // Kept with it as it says them: one paired before its relay was on is reached from anywhere next time.
+        if let Some(relays) = relays {
+            let _ = self.options.controller.relayed(id, &relays);
         }
         let workspaces = self.options.workspaces.clone();
         let Some(number) = workspaces

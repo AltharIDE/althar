@@ -1,0 +1,261 @@
+//! An element's `title`: a few plain words by the pointer once it has rested on the element, as a browser shows them.
+//! Of one element inside another, the inner's.
+
+use std::{
+    collections::HashMap,
+    rc::Rc,
+    sync::atomic::{AtomicBool, Ordering},
+    time::Duration,
+};
+
+use gpui_kit::{
+    AnyElement, AnyTooltip, App, AppContext as _, Bounds, Context, Element, ElementId, Global,
+    GlobalElementId, Hitbox, HitboxBehavior, InspectorElementId, IntoElement, KeyDownEvent,
+    LayoutId, MouseDownEvent, MouseMoveEvent, ParentElement as _, Pixels, Point, Render,
+    ScrollEvent, SharedString, Styled as _, Task, Window, WindowId, div, point, px,
+};
+
+use crate::{
+    ActiveTheme as _,
+    fonts::Family,
+    text::{Line, Type, Typed as _},
+    theme::colour,
+};
+
+/// How long the pointer rests before the words show, and how long they stay, as Chromium has both.
+const AFTER: Duration = Duration::from_millis(500);
+const FOR: Duration = Duration::from_secs(10);
+/// How far under the pointer they stand, clear of its arrow.
+const UNDER: f32 = 18.;
+/// How wide they are at the most, before they wrap.
+const WIDEST: f32 = 400.;
+
+static LEFT_OUT: AtomicBool = AtomicBool::new(false);
+
+/// Leaves every title out, or shows them again: a browser's stand outside its page, so the web's captures have none.
+pub fn leave_out(left_out: bool) {
+    LEFT_OUT.store(left_out, Ordering::Relaxed);
+}
+
+/// Whether `title` is shown: it says something, and titles aren't left out.
+pub(super) fn shows(title: Option<&SharedString>) -> bool {
+    title.is_some_and(|title| !title.trim().is_empty()) && !LEFT_OUT.load(Ordering::Relaxed)
+}
+
+/// The element a window's pointer rests on, and its words as they show.
+#[derive(Default)]
+struct Resting {
+    on: Option<ElementId>,
+    /// Whether an element inside has taken the move being heard.
+    taken: bool,
+    shown: Option<(gpui_kit::Entity<Words>, Point<Pixels>)>,
+    /// Shows them, then puts them away.
+    waits: Option<Task<()>>,
+}
+
+#[derive(Default)]
+struct Titles(HashMap<WindowId, Resting>);
+
+impl Global for Titles {}
+
+fn state<'a>(window: &Window, cx: &'a mut App) -> &'a mut Resting {
+    let id = window.window_handle().window_id();
+    cx.default_global::<Titles>().0.entry(id).or_default()
+}
+
+/// Puts the words away; the pointer has to leave the element and come back for them.
+fn put_away(window: &mut Window, cx: &mut App) {
+    let resting = state(window, cx);
+    resting.waits = None;
+    if resting.shown.take().is_some() {
+        window.refresh();
+    }
+}
+
+struct Words(SharedString);
+
+impl Render for Words {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let tokens = cx.theme().tokens;
+        div()
+            .max_w(px(WIDEST))
+            .px(px(7.))
+            .py(px(4.))
+            .rounded(px(5.))
+            .border_1()
+            .border_color(colour(tokens.line_2))
+            .bg(colour(tokens.float))
+            .shadow_md()
+            .type_style(Type::new(400., 11.5, Line::Times(1.4), Family::Sans))
+            .text_color(colour(tokens.t_1))
+            .child(self.0.clone())
+    }
+}
+
+/// `child`, with the words of its `title`.
+pub(super) struct Titled {
+    child: AnyElement,
+    key: ElementId,
+    title: SharedString,
+}
+
+impl Titled {
+    /// `child` as it is where titles are left out, or `title` says nothing.
+    pub(super) fn of(
+        child: AnyElement,
+        key: Option<ElementId>,
+        title: &SharedString,
+    ) -> AnyElement {
+        if !shows(Some(title)) {
+            return child;
+        }
+        Titled {
+            child,
+            key: key
+                .unwrap_or_else(|| ElementId::from(SharedString::from(format!("title-{title}")))),
+            title: title.clone(),
+        }
+        .into_any_element()
+    }
+}
+
+impl Element for Titled {
+    type RequestLayoutState = ();
+    type PrepaintState = Hitbox;
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        (self.child.request_layout(window, cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Hitbox {
+        self.child.prepaint(window, cx);
+        // Over what is in it, which would keep the pointer to itself (a button), and lets it through.
+        let hitbox = window.insert_hitbox(bounds, HitboxBehavior::Normal);
+        let resting = state(window, cx);
+        // Not read with the page: a browser's aren't on it.
+        #[cfg(feature = "test-support")]
+        let read = window.keeps_painted_text();
+        #[cfg(not(feature = "test-support"))]
+        let read = false;
+        if resting.on.as_ref() == Some(&self.key)
+            && !read
+            && let Some((view, at)) = resting.shown.clone()
+        {
+            let key = self.key.clone();
+            window.set_tooltip(AnyTooltip {
+                view: view.into(),
+                mouse_position: at + point(px(0.), px(UNDER)),
+                check_visible_and_update: Rc::new(move |_, window, cx| {
+                    let resting = state(window, cx);
+                    resting.on.as_ref() == Some(&key) && resting.shown.is_some()
+                }),
+            });
+        }
+        hitbox
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        hitbox: &mut Hitbox,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let (hitbox, key, title) = (hitbox.clone(), self.key.clone(), self.title.clone());
+        window.on_mouse_event(move |_: &MouseMoveEvent, phase, window, cx| {
+            let hovered = hitbox.is_hovered(window);
+            let resting = state(window, cx);
+            if phase.capture() {
+                resting.taken = false;
+                return;
+            }
+            let ours = resting.on.as_ref() == Some(&key);
+            // What is drawn last hears first: an element inside another before it.
+            if !hovered || resting.taken {
+                if ours {
+                    resting.on = None;
+                    put_away(window, cx);
+                }
+                return;
+            }
+            resting.taken = true;
+            if ours {
+                return;
+            }
+            resting.on = Some(key.clone());
+            put_away(window, cx);
+            rest(title.clone(), window, cx);
+        });
+        window.on_mouse_event(|_: &MouseDownEvent, phase, window, cx| {
+            if phase.capture() {
+                put_away(window, cx);
+            }
+        });
+        window.on_mouse_event(|_: &ScrollEvent, phase, window, cx| {
+            if phase.capture() {
+                put_away(window, cx);
+            }
+        });
+        window.on_key_event(|_: &KeyDownEvent, phase, window, cx| {
+            if phase.capture() {
+                put_away(window, cx);
+            }
+        });
+        self.child.paint(window, cx);
+    }
+}
+
+/// Shows `title` once the pointer has rested, and puts it away in time.
+fn rest(title: SharedString, window: &mut Window, cx: &mut App) {
+    let waits = window.spawn(cx, async move |cx| {
+        cx.background_executor().timer(AFTER).await;
+        let shown = cx.update(|window, cx| {
+            let words = cx.new(|_| Words(title));
+            let at = window.mouse_position();
+            state(window, cx).shown = Some((words, at));
+            window.refresh();
+        });
+        if shown.is_err() {
+            return;
+        }
+        cx.background_executor().timer(FOR).await;
+        cx.update(|window, cx| {
+            state(window, cx).shown = None;
+            window.refresh();
+        })
+        .ok();
+    });
+    state(window, cx).waits = Some(waits);
+}
+
+/// The words shown in a window now.
+#[cfg(all(test, feature = "test-support"))]
+pub(super) fn said(window: &Window, cx: &mut App) -> Option<SharedString> {
+    let shown = state(window, cx).shown.clone()?;
+    Some(shown.0.read(cx).0.clone())
+}

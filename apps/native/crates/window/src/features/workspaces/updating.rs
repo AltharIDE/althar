@@ -28,6 +28,8 @@ use futures_lite::future::BoxedLocal;
 
 use crate::model::{Scope, State};
 
+/// The newest host release whose window can't make projects there.
+pub const LAST_WITHOUT_MAKING_PROJECTS: &str = "0.1.0";
 /// The newest host release whose window can't set it up: sign its agents in or connect its code hosts from here. A
 /// workspace on it, or older, is offered its update for that once a release past it is out, as for each below.
 pub const LAST_WITHOUT_SETTING_UP: &str = "0.2.0";
@@ -132,7 +134,7 @@ impl WorkspaceUpdating {
         };
         let installed = update_of(Some(&workspace)).1;
         if installed != WorkspaceInstalled::Custom {
-            self.ask_release(false);
+            self.look_released();
         }
         if installed == WorkspaceInstalled::Known {
             let (inner, checking) = (self.inner.clone(), self.host.check());
@@ -144,6 +146,26 @@ impl WorkspaceUpdating {
                 }
             });
         }
+    }
+
+    /// Asks for the newest release, once, whatever the workspace runs: whether it is behind at all.
+    pub fn look_released(&self) {
+        if self.inner.read(|inner| matches!(inner.news, News::Unasked)) {
+            self.ask_release(false);
+        }
+    }
+
+    /// The newest release published, where it's known.
+    pub fn newest(&self) -> Option<String> {
+        self.inner.read(|inner| match &inner.news {
+            News::Found(news) => news.newest.clone(),
+            _ => None,
+        })
+    }
+
+    /// What the person calls the workspace.
+    pub fn name(&self) -> Option<String> {
+        self.host.workspace().map(|workspace| workspace.name)
     }
 
     fn ask_release(&self, fresh: bool) {

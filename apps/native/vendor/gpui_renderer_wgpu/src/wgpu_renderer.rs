@@ -98,6 +98,8 @@ impl From<Bounds<ScaledPixels>> for PodBounds {
 struct SurfaceParams {
     bounds: PodBounds,
     content_mask: PodBounds,
+    rounding_bounds: PodBounds,
+    rounding_radii: [f32; 4],
 }
 
 #[repr(C)]
@@ -2866,7 +2868,7 @@ mod tests {
     use super::*;
     use gpui::{
         BorderStyle, ColorSpace, ContentMask, Corners, Edges, Hsla, MonochromeSprite, PathCurve,
-        PathPaint, PathTile, Point, PolychromeSprite, Quad, Shadow, Size, SubpixelSprite,
+        PathPaint, PathTile, Point, PolychromeSprite, Quad, Rounding, Shadow, Size, SubpixelSprite,
         Underline, linear_color_stop, linear_gradient,
     };
     #[cfg(target_os = "linux")]
@@ -2901,6 +2903,7 @@ mod tests {
             border_color: color,
             corner_radii: Corners::default(),
             border_widths: Edges::default(),
+            rounding: Rounding::default(),
         }
     }
 
@@ -2940,6 +2943,90 @@ mod tests {
         assert_pixel(&image, 24, 16, RED);
         assert_pixel(&image, 40, 16, BLUE);
         assert_pixel(&image, 56, 16, BLUE);
+        Ok(())
+    }
+
+    /// What is drawn in a box with round corners shows none of itself past them, of each kind of primitive, and all of
+    /// itself inside.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_round_clip_cuts_each_primitive_at_its_corners() -> anyhow::Result<()> {
+        let mut renderer = WgpuHeadlessRenderer::new()?;
+        let quad = solid_quad(0.0, 0.0, 32.0, 32.0, gpui::red());
+        let (bounds, content_mask, color) = (quad.bounds, quad.content_mask, gpui::red());
+        let rounding = Rounding {
+            bounds,
+            corner_radii: Corners {
+                top_left: 12.0.into(),
+                bottom_right: 12.0.into(),
+                ..Corners::default()
+            },
+        };
+        let mut builder = gpui::PathBuilder::fill();
+        builder.move_to(gpui::point(gpui::px(0.), gpui::px(0.)));
+        builder.line_to(gpui::point(gpui::px(32.), gpui::px(0.)));
+        builder.line_to(gpui::point(gpui::px(32.), gpui::px(32.)));
+        builder.line_to(gpui::point(gpui::px(0.), gpui::px(32.)));
+        builder.close();
+        let pixels = gpui::Bounds {
+            origin: gpui::point(gpui::px(0.), gpui::px(0.)),
+            size: gpui::size(gpui::px(32.), gpui::px(32.)),
+        };
+        let path = PaintedPath::new(
+            builder.build()?,
+            1.,
+            ContentMask { bounds: pixels },
+            color.into(),
+        );
+        let primitives: [gpui::Primitive; 4] = [
+            Quad {
+                border_widths: Edges::default(),
+                ..quad
+            }
+            .into(),
+            Underline {
+                order: 0,
+                pad: 0,
+                bounds,
+                content_mask,
+                color,
+                thickness: 32.0.into(),
+                wavy: false.into(),
+                rounding: Rounding::default(),
+            }
+            .into(),
+            Shadow {
+                order: 0,
+                blur_radius: 0.0.into(),
+                bounds,
+                corner_radii: Corners::default(),
+                content_mask,
+                color,
+                shape_bounds: bounds,
+                shape_corner_radii: Corners::default(),
+                element_bounds: Bounds::default(),
+                inset: false.into(),
+                pad: 0,
+                rounding: Rounding::default(),
+            }
+            .into(),
+            path.into(),
+        ];
+        for primitive in primitives {
+            let mut scene = Scene::default();
+            scene.insert_primitive(primitive.clone().rounded(rounding));
+            scene.finish();
+            let image = renderer.render_scene_to_image(&scene, device_size(32, 32))?;
+            for (x, y) in [(0, 0), (2, 2), (31, 31), (29, 29)] {
+                assert_pixel(&image, x, y, BLACK);
+            }
+            for (x, y) in [(31, 0), (0, 31), (16, 16), (12, 0), (0, 12), (5, 5)] {
+                assert_pixel(&image, x, y, RED);
+            }
+            // The arc's own edge is drawn part way through.
+            let edge = image.get_pixel(3, 3).0[0];
+            assert!((20..235).contains(&edge), "{edge}");
+        }
         Ok(())
     }
 
@@ -3127,15 +3214,15 @@ mod tests {
 
     #[test]
     fn webgl_record_sizes_match_shader_word_strides() {
-        assert_eq!(std::mem::size_of::<Quad>(), 40 * 4);
-        assert_eq!(std::mem::size_of::<Shadow>(), 32 * 4);
+        assert_eq!(std::mem::size_of::<Quad>(), 48 * 4);
+        assert_eq!(std::mem::size_of::<Shadow>(), 40 * 4);
         assert_eq!(std::mem::size_of::<PathTile>(), 14 * 4);
         assert_eq!(std::mem::size_of::<PathCurve>(), 10 * 4);
-        assert_eq!(std::mem::size_of::<PathPaint>(), 28 * 4);
-        assert_eq!(std::mem::size_of::<Underline>(), 16 * 4);
-        assert_eq!(std::mem::size_of::<MonochromeSprite>(), 28 * 4);
-        assert_eq!(std::mem::size_of::<SubpixelSprite>(), 28 * 4);
-        assert_eq!(std::mem::size_of::<PolychromeSprite>(), 24 * 4);
+        assert_eq!(std::mem::size_of::<PathPaint>(), 36 * 4);
+        assert_eq!(std::mem::size_of::<Underline>(), 24 * 4);
+        assert_eq!(std::mem::size_of::<MonochromeSprite>(), 36 * 4);
+        assert_eq!(std::mem::size_of::<SubpixelSprite>(), 36 * 4);
+        assert_eq!(std::mem::size_of::<PolychromeSprite>(), 32 * 4);
     }
 
     #[test]
@@ -3205,6 +3292,24 @@ mod tests {
                 bottom: 32.0.into(),
                 left: 33.0.into(),
             },
+            rounding: Rounding {
+                bounds: Bounds {
+                    origin: Point {
+                        x: 34.0.into(),
+                        y: 35.0.into(),
+                    },
+                    size: Size {
+                        width: 36.0.into(),
+                        height: 37.0.into(),
+                    },
+                },
+                corner_radii: Corners {
+                    top_left: 38.0.into(),
+                    top_right: 39.0.into(),
+                    bottom_right: 40.0.into(),
+                    bottom_left: 41.0.into(),
+                },
+            },
         };
 
         let bytes = unsafe { WgpuRendererCore::instance_bytes(std::slice::from_ref(&quad)) };
@@ -3252,6 +3357,14 @@ mod tests {
                 31.0_f32.to_bits(),
                 32.0_f32.to_bits(),
                 33.0_f32.to_bits(),
+                34.0_f32.to_bits(),
+                35.0_f32.to_bits(),
+                36.0_f32.to_bits(),
+                37.0_f32.to_bits(),
+                38.0_f32.to_bits(),
+                39.0_f32.to_bits(),
+                40.0_f32.to_bits(),
+                41.0_f32.to_bits(),
             ]
         );
     }

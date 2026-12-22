@@ -1436,11 +1436,12 @@ impl RenderOnce for Permissions {
                 .attr("aria-hidden", "true")
                 .style("bottom", format!("{}px", peeks.saturating_sub(k + 1) * 7))
                 .style("left", format!("{}px", 10 * (k + 1)))
-                .style("right", format!("{}px", 10 * (k + 1)))
-                .style("opacity", if k == 0 { "1" } else { "0.7" });
-            if k >= peeks {
-                peek = peek.class(&STYLES, "gone");
-            }
+                .style("right", format!("{}px", 10 * (k + 1)));
+            peek = match k >= peeks {
+                // `opacity: 0 !important`, over any it is given.
+                true => peek.class(&STYLES, "gone"),
+                false => peek.style("opacity", if k == 0 { "1" } else { "0.7" }),
+            };
             let name = if k == 0 { "peek" } else { "peek#2" };
             stack = stack.element(peek.into_any_element().part(name));
         }

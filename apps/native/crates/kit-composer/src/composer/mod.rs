@@ -966,6 +966,7 @@ impl RenderOnce for Composer {
                 let focus = state.read(cx).focus_handle(cx);
                 move |host| {
                     althar_kit::observe::say_focus(focus);
+                    althar_kit::observe::say_sized();
                     host.aria(Aria {
                         read_only: dictating,
                         ..Aria::default()
@@ -1317,16 +1318,12 @@ impl RenderOnce for Composer {
                             .on_click(move |_, window, cx| {
                                 // The system's picker, as the web's file input opens it; what is picked is read
                                 // from its paths.
-                                let picked = cx.prompt_for_paths(gpui_kit::PathPromptOptions {
-                                    files: true,
-                                    directories: true,
-                                    multiple: true,
-                                    prompt: None,
-                                });
+                                let picked = althar_kit::files::picker::pick_files(cx);
                                 let add = add.clone();
                                 window
                                     .spawn(cx, async move |cx| {
-                                        if let Ok(Ok(Some(paths))) = picked.await {
+                                        let paths = picked.await;
+                                        if !paths.is_empty() {
                                             cx.update(|window, cx| {
                                                 read_paths(paths, AddedBy::Pick, add, window, cx)
                                             })

@@ -11,10 +11,7 @@
 //! rail have one focus, so it goes with the lane as it folds or opens; where the board does either by itself from under
 //! the focus, the fold takes it.
 
-use std::{
-    rc::Rc,
-    time::{Duration, Instant},
-};
+use std::{rc::Rc, time::Instant};
 
 use althar_kit::{
     control::focus_handle,
@@ -159,38 +156,32 @@ struct Kept {
 /// var(--enter) var(--ease-out)`).
 #[derive(Clone)]
 struct ColumnsEase {
-    from: Vec<f32>,
+    from: Vec<Track>,
     since: Instant,
 }
 
-/// Each lane's track in a board `width` wide, as the grid lays it: a rail its own width, the rest sharing what the rails
-/// leave, between a lane's narrowest and widest.
-fn tracks(lanes: &[LaneCount], rails: &[BoardLane], width: f32, narrowest: f32) -> Vec<f32> {
-    let free = lanes.len() - rails.len();
-    let each = if free == 0 {
-        0.
-    } else {
-        ((width - rails.len() as f32 * RAIL) / free as f32).clamp(narrowest, WIDEST)
-    };
+/// Each lane's track, the least and the most it is wide: a rail its own width, the rest between a lane's narrowest and
+/// widest. The grid shares the board out among them.
+type Track = [f32; 2];
+
+fn tracks(lanes: &[LaneCount], rails: &[BoardLane], narrowest: f32) -> Vec<Track> {
     lanes
         .iter()
-        .map(|one| {
-            if rails.contains(&one.lane) {
-                RAIL
-            } else {
-                each
-            }
+        .map(|one| match rails.contains(&one.lane) {
+            true => [RAIL, RAIL],
+            false => [narrowest, WIDEST],
         })
         .collect()
 }
 
-/// What the columns are now, where they are still easing to `to`: asks for the frames until they are there.
+/// What the columns are now, where they are still easing to `to`: asks for the frames until they are there. As a
+/// transition of `grid-template-columns` does, each track's least and most ease, and the grid is laid out by them.
 fn easing_columns(
     ease: &ColumnsEase,
-    to: &[f32],
+    to: &[Track],
     window: &mut Window,
     cx: &mut App,
-) -> Option<Vec<f32>> {
+) -> Option<Vec<Track>> {
     let elapsed = now(cx).saturating_duration_since(ease.since);
     if reduced_motion(cx) || elapsed >= COLUMNS.duration {
         return None;
@@ -201,13 +192,10 @@ fn easing_columns(
         ease.from
             .iter()
             .zip(to)
-            .map(|(from, to)| mix(*from, *to, progress))
+            .map(|(from, to)| [0, 1].map(|end| mix(from[end], to[end], progress)))
             .collect(),
     )
 }
-
-/// The web's ResizeObserver changes the rails the frame after it measures, and a transition starts the frame after.
-const STARTS_AFTER: Duration = Duration::from_millis(36);
 
 /// How the columns ease.
 const COLUMNS: Timing = Timing {
@@ -293,35 +281,26 @@ impl RenderOnce for Board {
         let rails = rails_of(&self.lanes, &folds, width, self.narrowest);
         // Rails that change once the board has a width move its columns there.
         let narrowest = self.narrowest;
+        let to = tracks(&self.lanes, &rails, narrowest);
         let before = kept.read(cx).rails.clone();
         if let Some(before) = before.filter(|before| *before != rails && width > 0.) {
-            let was = tracks(&self.lanes, &before, width, narrowest);
+            let was = tracks(&self.lanes, &before, narrowest);
             let from = match kept.read(cx).ease.clone() {
                 Some(ease) => easing_columns(&ease, &was, window, cx).unwrap_or(was),
                 None => was,
             };
-            let since = now(cx) + STARTS_AFTER;
+            let since = now(cx);
             kept.update(cx, |kept, _| {
                 kept.ease = Some(ColumnsEase { from, since });
             });
         }
         kept.update(cx, |kept, _| kept.rails = Some(rails.clone()));
         let ease = kept.read(cx).ease.clone();
-        let eased = ease.filter(|ease| ease.from.len() == self.lanes.len());
+        let eased = (ease.filter(|ease| ease.from.len() == self.lanes.len()))
+            .and_then(|ease| easing_columns(&ease, &to, window, cx));
         // `safe center`: columns wider than the board start at its left edge (the engine centres what overflows).
-        let overflows = width > 0.
-            && tracks(&self.lanes, &rails, width, narrowest)
-                .iter()
-                .sum::<f32>()
-                > width + 0.5;
-        let eased = eased.and_then(|ease| {
-            easing_columns(
-                &ease,
-                &tracks(&self.lanes, &rails, width, narrowest),
-                window,
-                cx,
-            )
-        });
+        let least = |tracks: &[Track]| tracks.iter().map(|track| track[0]).sum::<f32>();
+        let overflows = width > 0. && least(eased.as_ref().unwrap_or(&to)) > width + 0.5;
         let controlled = self.folds.is_some();
         let fold: Fold = {
             let (kept, folds, on) = (kept.clone(), folds.clone(), self.on_folds_change.clone());
@@ -336,13 +315,10 @@ impl RenderOnce for Board {
                 window.refresh();
             })
         };
-        let overflows = eased
-            .as_ref()
-            .map_or(overflows, |widths| widths.iter().sum::<f32>() > width + 0.5);
         let columns = match eased {
             Some(widths) => widths
                 .iter()
-                .map(|width| format!("{width}px"))
+                .map(|[least, most]| format!("minmax({least}px, {most}px)"))
                 .collect::<Vec<_>>(),
             None => self
                 .lanes
@@ -728,13 +704,15 @@ impl RenderOnce for BoardColumn {
                 IconButton::new((id.clone(), "sort-button"), IconName::Sort, label)
                     .size(IconButtonSize::Small)
                     .tooltip(Some(Placement::Below))
-                    .tooltip_align(Align::End),
+                    .tooltip_align(Align::End)
+                    .dressed(move |button| {
+                        button.class(&BOARD, if sorted { "sort sorted" } else { "sort" })
+                    }),
                 order.label,
             )
             .align(Align::End);
             menu.extend([group.into_any_element()]);
-            head =
-                head.child(el(&BOARD, if sorted { "sort sorted" } else { "sort" }).element(menu));
+            head = head.element(menu);
         }
         if folding.is_some() {
             let label = match held {
@@ -742,20 +720,20 @@ impl RenderOnce for BoardColumn {
                 false => text.collapse(&name),
             };
             let fold = fold.clone();
-            head = head.child(
-                el(&BOARD, "collapse")
-                    .attr("data-fold", "collapse")
-                    .when(held, |wrap| wrap.attr("aria-disabled", "true"))
-                    .element(
-                        IconButton::new((id.clone(), "collapse"), IconName::ChevronL, label)
-                            .size(IconButtonSize::Small)
-                            .tooltip(Some(Placement::Below))
-                            .tooltip_align(Align::End)
-                            .expanded(true)
-                            .track_focus(&folds)
-                            .disabled(held)
-                            .on_click(move |_, window, cx| fold(true, window, cx)),
-                    ),
+            head = head.element(
+                IconButton::new((id.clone(), "collapse"), IconName::ChevronL, label)
+                    .dressed(move |button| {
+                        button
+                            .class(&BOARD, "collapse")
+                            .attr("data-fold", "collapse")
+                    })
+                    .size(IconButtonSize::Small)
+                    .tooltip(Some(Placement::Below))
+                    .tooltip_align(Align::End)
+                    .expanded(true)
+                    .track_focus(&folds)
+                    .unavailable(held)
+                    .on_click(move |_, window, cx| fold(true, window, cx)),
             );
         }
         let empty_words = match lane {

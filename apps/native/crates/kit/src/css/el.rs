@@ -46,6 +46,8 @@
 //!   context around it, for the eye and for the pointer; what is faded, moved, masked or `isolation: isolate` holds in
 //!   what stacks inside it. What is placed with no `z-index` is drawn where it is in the tree, under what follows it.
 //!
+//! - **Titles.** An element's `title` shows by the pointer once it has rested on it ([`super::titled`]).
+//!
 //! What isn't drawn yet, or GPUI can't draw: a transition of a margin or of a size to or from `auto`,
 //! `@starting-style`, a box turned by other than quarters (its icons and letters are; the box is drawn at the nearest
 //! quarter), a `clip-path` other than a square `inset()`, `pointer-events`, a border
@@ -80,6 +82,7 @@ use super::{
     resolve::{self, Media, Vars},
     select::State,
     sheet::Module,
+    titled::{self, Titled},
     tree::{Node, Tree},
     turned::{Rotated, Turned},
     value::{self, Animation, TextWrap, Transition, WhiteSpace, WordBreak},
@@ -1519,10 +1522,8 @@ impl Build {
             list: passed.and_then(|passed| passed.list),
             offset: passed.and_then(|passed| passed.offset),
         };
-        build
-            .emit(root, inherited, window, cx)
-            // `display: none`: nothing, not even a gap in the row it is an item of.
-            .unwrap_or_else(|| div().hidden().into_any_element())
+        // `display: none`: nothing, not even a gap in the row it is an item of.
+        (build.emit(root, inherited, window, cx)).unwrap_or_else(|| build.nothing())
     }
 
     /// The tree, while it is still the part's alone: before what is inside its foreign elements is drawn.
@@ -2206,12 +2207,45 @@ impl Build {
         Some((self.parts[at].key()?, self.stands(at, true)?))
     }
 
+    fn title(&self, at: usize) -> Option<&SharedString> {
+        self.tree.node(self.parts[at].node).attr("title")
+    }
+
+    /// `element`, what is drawn of the part `at`, with the words of its `title`.
+    fn titled(&self, at: usize, element: AnyElement) -> AnyElement {
+        match self.title(at) {
+            Some(title) => Titled::of(element, self.parts[at].key(), title),
+            None => element,
+        }
+    }
+
     /// The part `at` as its words stand in it, where they can be selected.
     fn stands(&self, at: usize, picks: bool) -> Option<Stand> {
         picks.then(|| Stand {
             tree: self.tree.clone(),
             node: self.parts[at].node,
         })
+    }
+
+    /// What is drawn of a part that isn't: nothing. Where the page is read it is on it all the same, with its words, as
+    /// a box of no size that takes no room.
+    fn nothing(&mut self) -> AnyElement {
+        let mut unshown = std::mem::take(&mut self.spans).into_iter();
+        let Some(first) = unshown.next() else {
+            return div().hidden().into_any_element();
+        };
+        let said = crate::observe::DomSaid {
+            tag: first.tag,
+            classes: first.classes,
+            attrs: first.attrs,
+            text: first.text,
+            says: first.says,
+            place: first.place,
+            within: self.within,
+            spans: unshown.collect(),
+            ..Default::default()
+        };
+        crate::observe::dom_element(div().absolute().size_0().into_any_element(), said)
     }
 
     /// Records the part `at`, which isn't drawn, and what is in it, with the element around it: a query finds them by
@@ -2340,11 +2374,12 @@ impl Build {
                     ..Default::default()
                 });
             }
-            span = span.host(match (part.finish.take(), part.observed) {
+            let host = match (part.finish.take(), part.observed) {
                 (Some(finish), _) => finish(host),
                 (None, true) => host.observe().into_any_element(),
                 (None, false) => host.into_any_element(),
-            });
+            };
+            span = span.host(self.titled(at, host));
             if look.is_some() {
                 crate::observe::unsay();
             }
@@ -2378,6 +2413,9 @@ impl Build {
                     ..Default::default()
                 },
             ));
+        }
+        if !span.has_host() && titled::shows(self.title(at)) {
+            span = span.host(self.titled(at, div().size_full().into_any_element()));
         }
         span.standing = self.stands(at, picks);
         pieces.push(Piece::Open(Box::new(span)));
@@ -3206,6 +3244,7 @@ impl Build {
             }
             .into_any_element();
         }
+        let element = self.titled(at, element);
         let element = placed(element, &css, &look);
         let item = || {
             (self.tree.node(self.parts[at].node).parent)
@@ -4207,6 +4246,63 @@ mod tests {
         });
         // A press alone puts it away.
         assert_eq!(drag(cx, at(2., 8.), at(2., 8.), 1), "");
+    }
+
+    /// A `title` shows once the pointer has rested on its element, the inner's of one inside another, and goes with the
+    /// pointer, a press or its time.
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn a_title_shows_where_the_pointer_rests() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            let part = |id: &'static str, title: &'static str| {
+                El::new()
+                    .id(id)
+                    .attr("title", title)
+                    .style("height", "20px")
+            };
+            part("row", "The row")
+                .style("width", "200px")
+                .style("height", "60px")
+                .child(part("name", "The whole name").on(div().id("name").occlude()))
+                .into_any_element()
+        });
+        let shown = |cx: &mut gpui_kit::VisualTestContext| {
+            frame(cx);
+            cx.update(|window, cx| {
+                // Its box is drawn over the row and the name, which have none.
+                let drawn = !window.painted_quads().is_empty();
+                assert_eq!(drawn, titled::said(window, cx).is_some());
+                drawn
+            })
+        };
+        let rest = |cx: &mut gpui_kit::VisualTestContext, y: f32, ms: u64| {
+            cx.simulate_mouse_move(inside(10., y), None, Modifiers::none());
+            after(Duration::from_millis(ms), cx);
+        };
+        rest(cx, 10., 300);
+        assert!(!shown(cx));
+        after(Duration::from_millis(300), cx);
+        assert!(shown(cx));
+        assert_eq!(
+            cx.update(|window, cx| titled::said(window, cx)).as_deref(),
+            Some("The whole name")
+        );
+        // From the name to the row around it.
+        rest(cx, 40., 600);
+        assert!(shown(cx));
+        assert_eq!(
+            cx.update(|window, cx| titled::said(window, cx)).as_deref(),
+            Some("The row")
+        );
+        cx.simulate_mouse_down(inside(10., 40.), MouseButton::Left, Modifiers::none());
+        assert!(!shown(cx));
+        rest(cx, 10., 600);
+        assert!(shown(cx));
+        after(Duration::from_secs(10), cx);
+        assert!(!shown(cx));
+        rest(cx, 300., 600);
+        assert!(!shown(cx));
     }
 
     /// A `z-index` counts in the stacking context around it, not among siblings alone: a button in a row's cell is over
@@ -6376,6 +6472,43 @@ mod tests {
         // One column: the panel's 500px of content are under its 520px.
         assert_eq!(f32::from(bounds_of(cx, Role::Note).size.width), 500.);
         assert_eq!(f32::from(bounds_of(cx, Role::Group).size.width), 500.);
+    }
+
+    /// `overflow: hidden` under a `border-radius` cuts what a box holds to its round corners, inside its border, as deep as
+    /// it is; what comes to none of them is drawn as it was.
+    #[test]
+    fn a_round_box_that_hides_its_overflow_cuts_its_corners() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            let filled = |height: &'static str, colour: &'static str| {
+                El::new()
+                    .style("height", height)
+                    .style("flex", "none")
+                    .style("background", colour)
+            };
+            El::new()
+                .style("display", "flex")
+                .style("flex-direction", "column")
+                .style("width", "100px")
+                .style("height", "60px")
+                .style("border", "2px solid #000")
+                .style("border-radius", "12px")
+                .style("overflow", "hidden")
+                .child(El::new().child(filled("16px", "#f00")))
+                .child(filled("20px", "#0f0"))
+                .into_any_element()
+        });
+        let quads = cx.update(|window, _| window.painted_quads());
+        let scale = cx.update(|window, _| window.scale_factor());
+        let rounding = |colour: u32| {
+            let quad = quads
+                .iter()
+                .find(|quad| quad.background.as_solid() == Some(gpui_kit::rgb(colour).into()))
+                .expect("what the box holds");
+            (quad.rounding.corner_radii.top_left.as_f32() / scale).round()
+        };
+        assert_eq!(rounding(0xff0000), 10.);
+        assert_eq!(rounding(0x00ff00), 0.);
     }
 
     /// The engine follows the focus into what it didn't make. A part that stands for a control a foreign element
