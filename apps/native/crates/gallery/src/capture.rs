@@ -16,8 +16,8 @@ use althar_kit::{Appearance, Theme, clock, observe};
 use anyhow::{Context as _, Result, anyhow, bail};
 use gpui_kit::{
     AnyWindowHandle, App, AppContext as _, Bounds, HeadlessAppContext, Modifiers, MouseMoveEvent,
-    Pixels, PlatformInput, TestAppContext, TestDispatcher, VisualTestContext, Window, point, px,
-    size,
+    Pixels, PlatformInput, ScrollbarLook, TestAppContext, TestDispatcher, VisualTestContext,
+    Window, point, px, size,
 };
 
 use crate::{
@@ -169,6 +169,17 @@ fn capture(
         viewport,
     };
     let drawing = || -> Result<_> { Ok(Rc::new(stories::drawing(data, story, frame, shown)?)) };
+
+    // Hidden, as headless Chromium hides them, but in the stories that are about them.
+    let look = match story
+        .id
+        .starts_with(stories::foundations::scrollbars::SHOWN)
+    {
+        true => ScrollbarLook::Classic,
+        false => ScrollbarLook::Hidden,
+    };
+    tree.update(|cx| althar_kit::show_scrollbars(Some(look), cx));
+    pixels.update(|cx| althar_kit::show_scrollbars(Some(look), cx));
 
     // The tree, the boxes and the text, where the story's play leaves them.
     let Read {

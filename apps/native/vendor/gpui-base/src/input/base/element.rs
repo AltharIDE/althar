@@ -519,7 +519,22 @@ impl<M: InputModeKind> Element for EditorScrollbar<M> {
         }
 
         let renderer = state.scrollbar_renderer.clone();
-        let mut scrollbar = if let Some(renderer) = renderer {
+        let mut scrollbar = if renderer.is_none() && cx.shows_scrollbars() {
+            // The app's own, as everything else that scrolls has.
+            let layout = &snapshot.layout;
+            let down = px(snapshot.scroll_height_f64 as f32) - layout.scroll_viewport_size.height;
+            let across = match snapshot.soft_wrap {
+                true => px(0.),
+                false => layout.scroll_size.width - layout.scroll_viewport_size.width,
+            };
+            gpui::scrollbars_over(
+                layout.bounds,
+                snapshot.cursor_scroll_offset,
+                point(across.max(px(0.)), down.max(px(0.))),
+                move |offset| scroll_handle.set_offset(offset),
+            )
+            .into_any_element()
+        } else if let Some(renderer) = renderer {
             let padding_y_f64 = f64::from(f32::from(
                 snapshot.layout.bounds.size.height - snapshot.layout.scroll_viewport_size.height,
             ));
@@ -2097,6 +2112,31 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
     /// when it doesn't wrap.
     fn wrap_width(state: &InputBaseState<M>, text_width: Pixels) -> Option<Pixels> {
         (state.is_multi_line() && state.soft_wrap).then(|| text_width - state.end_margin())
+    }
+
+    /// Wraps the text in a column `text_width` wide, less the room of a scrollbar where more rows than `fits` come of
+    /// it, and gives that room. It starts from what the last frame had, so an unchanged text is wrapped once.
+    fn wrap_beside_scrollbar(
+        state: &mut InputBaseState<M>,
+        text_width: Pixels,
+        fits: f64,
+        measures: bool,
+        cx: &mut gpui::Context<InputBaseState<M>>,
+    ) -> Pixels {
+        let taken = cx.scrollbar_room();
+        for _ in 0..2 {
+            let room = if state.beside_scrollbar { taken } else { px(0.) };
+            let wrap_width = Self::wrap_width(state, text_width - room);
+            if measures || (state.last_layout.as_ref()).is_none_or(|l| l.wrap_width != wrap_width) {
+                state.display_map.on_layout_changed(wrap_width, cx);
+            }
+            let over = state.display_map.display_row_count() as f64 > fits + 0.01;
+            if taken == px(0.) || over == state.beside_scrollbar {
+                return room;
+            }
+            state.beside_scrollbar = over;
+        }
+        if state.beside_scrollbar { taken } else { px(0.) }
     }
 
     /// Layout shaped lines for whitespace indicators (space and tab).
@@ -4117,8 +4157,8 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
                         // No gutter in auto grow; only a left scrollbar's
                         // clearance comes off the width, as in prepaint.
                         let (_, _, reserved) = Self::text_columns(state, px(0.), width, cx);
-                        let wrap_width = Self::wrap_width(state, width - reserved);
-                        state.display_map.on_layout_changed(wrap_width, cx);
+                        let fits = state.mode.max_rows() as f64;
+                        Self::wrap_beside_scrollbar(state, width - reserved, fits, true, cx);
                         state.mode.update_auto_grow(&state.display_map);
                     }
                     state.mode.max_rows().min(state.mode.rows())
@@ -4206,6 +4246,18 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
         let gutter_side = state.gutter_side;
         let (text_origin_x, gutter_origin_x, reserved_width) =
             Self::text_columns(&state, line_number_width, bounds.size.width, cx);
+        // A scrollbar beside the text has its room off the text's width once the rows overflow.
+        let room = if cx.scrollbar_room() > px(0.) && state.is_multi_line() && state.soft_wrap {
+            let width = bounds.size.width - reserved_width;
+            let fits = f64::from(bounds.size.height / window.line_height());
+            self.state.update(cx, |state, cx| {
+                Self::wrap_beside_scrollbar(state, width, fits, false, cx)
+            })
+        } else {
+            px(0.)
+        };
+        let state = self.state.read(cx);
+        let reserved_width = reserved_width + room;
         let text_width = bounds.size.width - reserved_width;
 
         let mut bounds = bounds;

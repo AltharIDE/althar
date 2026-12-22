@@ -124,7 +124,7 @@ impl RenderOnce for SettingDrill {
                             head.on(div().id((id.clone(), "head")).role(gpui_kit::Role::Banner))
                                 .observed()
                         })
-                        .child(el(&CONTROL, "back").tag("button").styling(back))
+                        .child(el(&CONTROL, "back").styling(back))
                         .child(
                             el(&CONTROL, "detailTitle").tag("h2").styling(
                                 Heading::new((id, "title"), self.heading_level, self.title)

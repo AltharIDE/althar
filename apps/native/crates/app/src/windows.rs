@@ -40,7 +40,17 @@ use crate::{
     pages, window_host, window_icon, window_size, workspace_updates, zoom,
 };
 use althar_shell::quit::{LastClosed, last_closed_does};
+use althar_shell::runtime::ToRuntime;
+use althar_shell::services::packaged;
 use althar_window::host::Hosted;
+
+/// Tells the specs' driver, which names a window as it was made, that it was made again.
+fn made_again(before: &Entity<WindowView>, since: &Entity<WindowView>) {
+    #[cfg(feature = "test-hooks")]
+    crate::hooks::made_again(before, since);
+    #[cfg(not(feature = "test-hooks"))]
+    let _ = (before, since);
+}
 
 /// One of Althar's OS windows.
 #[derive(Clone)]
@@ -329,6 +339,8 @@ impl Shell {
                     over_ssh: saved.is_some_and(|one| one.ssh().is_some()),
                     pictures: (self.pictures).of(saved.map(|one| one.workspace_id.clone())),
                     previews: self.previews.clone(),
+                    cx: cx.to_async(),
+                    elsewhere: self.elsewhere.clone(),
                 })
             }
         };
@@ -371,23 +383,51 @@ impl Shell {
         Ok(view)
     }
 
-    /// Makes a workspace elsewhere's window again from what it kept, where it was, as a page's reload does.
-    #[cfg(feature = "test-hooks")]
+    /// Makes a workspace's window again from what it kept, where it was, as a page's reload does.
     pub(crate) fn remake(
         self: &Rc<Shell>,
         id: &str,
         cx: &mut App,
     ) -> Result<Entity<WindowView>, String> {
         let window = self.holding(id, cx).ok_or("no window is on it")?;
-        let saved = (self.elsewhere.controller().list()?.into_iter()).find(|one| one.id == id);
-        let saved = saved.ok_or("this computer's window is made again as the app starts")?;
-        let view = self.window_on(id, WindowWorkspace::of(saved), cx)?;
+        let workspace = match id {
+            HERE => WindowWorkspace::Local,
+            _ => {
+                let saved = self.elsewhere.controller().list()?;
+                let saved = saved.into_iter().find(|one| one.id == id);
+                WindowWorkspace::of(saved.ok_or("this computer doesn't have it")?)
+            }
+        };
+        let view = self.window_on(id, workspace, cx)?;
         let at = (self.view_of(id, cx)).map(|before| before.read(cx).navigator().asked().clone());
         if let Some(at) = at {
             view.update(cx, |view, cx| view.go(at, cx));
         }
         (window.frame).update(cx, |frame, cx| frame.replace(id, view.clone(), cx));
+        if id == HERE {
+            pages::show_beside(view.clone(), cx);
+            pages::open_from(&view, self.services.preferences().clone(), cx);
+        }
         Ok(view)
+    }
+
+    /// The person's new language, as Settings keeps it: the menu says it at once, the runtime is told, and every window
+    /// is made again in it, where it was (Electron's `changeLanguage`).
+    pub(crate) fn change_language(self: &Rc<Shell>, setting: &str, cx: &mut App) {
+        let locale = crate::put_in_use(setting);
+        crate::menus::say(packaged(), !packaged(), cx);
+        self.here.runtime().post(ToRuntime::Language {
+            locale: locale.to_owned(),
+        });
+        for window in self.os_windows() {
+            for (id, before) in window.views(cx) {
+                match self.remake(&id, cx) {
+                    Ok(since) => made_again(&before, &since),
+                    Err(why) => eprintln!("a window wasn't made again in the new language: {why}"),
+                }
+            }
+        }
+        cx.refresh_windows();
     }
 
     /// An OS window has opened on a workspace: what waited for it is done.
@@ -400,6 +440,8 @@ impl Shell {
         if id == HERE {
             pages::show_beside(view.clone(), cx);
             pages::open_from(&view, self.services.preferences().clone(), cx);
+            // The runtime may have been ready before there were pages to ask of.
+            pages::look_for_settled(self.services.clone());
         }
         // Quit's question, if it waited for this window, is asked in it now.
         let waiting = self.waiting_ask.borrow_mut().take();

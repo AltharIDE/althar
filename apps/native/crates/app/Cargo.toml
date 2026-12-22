@@ -122,6 +122,7 @@ image = { version = "=0.25.10", default-features = false, features = ["ico", "pn
 # or stdin, speaking gpui-kit's protocol with the app's own commands besides. A release never has it.
 test-hooks = [
   "dep:althar-kit-thread",
+  "image/png",
   "dep:althar-kit-coordinator",
   "althar-kit-coordinator/test-hooks",
   "gpui-kit/driver",

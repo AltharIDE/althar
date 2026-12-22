@@ -249,7 +249,7 @@ impl ProjectScreen {
             preferences: rooms.preferences,
             visit: 0,
             swapped: saved.get(SWAPPED).as_deref() == Some("true"),
-            width: BenchWidth::new(saved.clone(), TALK_BENCH, 1280., &scope),
+            width: BenchWidth::unmeasured(saved.clone(), TALK_BENCH, &scope),
             dismissed: None,
             shown: false,
             ready: false,
@@ -822,6 +822,15 @@ impl Render for ProjectScreen {
         );
         let width = self.width.width(None) as f32;
         let divider = self.divider(width, cx);
+        // With the board closed there is no card to come down on.
+        let flights = (self.talk.as_ref())
+            .filter(|_| panes.board && matches!(self.room, Room::Talk | Room::Board | Room::Both))
+            .map(|talk| talk.read(cx).flights().clone());
+        let flying = flights
+            .as_ref()
+            .and_then(|flights| flights.draw(window, cx));
+        let landing = flights.and_then(|flights| flights.landing());
+        self.board.update(cx, |board, _| board.landing = landing);
         let laid = self.talk.as_ref().map(|talk| {
             let place = talk.read(cx).board_place();
             let all = f64::from(f32::from(window.viewport_size().width));
@@ -853,6 +862,7 @@ impl Render for ProjectScreen {
                 over,
                 docked,
                 laid,
+                flying,
                 board: div()
                     .size_full()
                     .flex()

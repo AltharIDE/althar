@@ -637,9 +637,11 @@ impl RenderOnce for Composer {
                 }
                 input.set_selected_range(caret..caret, cx);
             });
-            // Once it is drawn, so what the focus moves is drawn after.
+            // In this frame, not after it: a key pressed as the window waits to be drawn is given out as soon as it is, and
+            // one for a composer whose place this takes would find no field. What the focus moves is drawn after.
             let focus = state.read(cx).focus_handle(cx);
-            window.defer(cx, move |window, cx| focus.focus(window, cx));
+            focus.focus(window, cx);
+            window.defer(cx, |window, _| window.refresh());
         }
 
         let attached = self.comments.len() + p.images.len() + p.files.len();
@@ -1543,7 +1545,7 @@ impl RenderOnce for Composer {
                     .when_some(on.on_remove_image.clone(), |li, remove| {
                         let image_id = image.id.clone();
                         li.child(
-                            el(&STYLES, "imageRemove").element(
+                            el(&STYLES, "imageRemove").styling(
                                 IconButton::new(
                                     (item.clone(), "remove"),
                                     IconName::Close,

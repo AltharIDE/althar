@@ -329,8 +329,11 @@ fn preview(
             )
         })
         .collect();
+    // The web's preview is a portal at the page's end: it takes nothing from where the count stands, such as a header's
+    // words kept to one line.
     let mut list = el(&STYLES, "needs")
         .tag("ul")
+        .style("white-space", "normal")
         .on(div()
             .id((id.clone(), "needs"))
             .role(Role::List)
@@ -378,11 +381,20 @@ fn preview(
         .hover(true)
         .initial_focus(InitialFocus::First)
         .child(
-            div()
-                .id((id.clone(), "rows"))
-                .p(px(5.))
-                .max_h(px(420.))
-                .overflow_y_scroll()
+            El::new()
+                // `data-align`, as Radix says on the box round the list.
+                .attr(
+                    "data-align",
+                    match align {
+                        PreviewAlign::Start => "start",
+                        PreviewAlign::End => "end",
+                    },
+                )
+                .on(div()
+                    .id((id.clone(), "rows"))
+                    .p(px(5.))
+                    .max_h(px(420.))
+                    .overflow_y_scroll())
                 .child(list),
         )
 }

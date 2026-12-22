@@ -121,7 +121,7 @@ pub(super) fn benefits(id: &ElementId, layout: Layout, cx: &App) -> El {
     let anywhere = sub(id, "anywhere");
     let teams = sub(id, "teams");
     let (homes, tasks) = (sub(id, "workspaces"), sub(id, "sandboxes"));
-    let framed = |scene, id: &ElementId| picture::framed(scene, id, near, cx);
+    let framed = |scene, id: &ElementId| picture::framed(scene, id, near);
     let tiles = [
         (
             picture::drawn(RoadmapPicture::Phone, &anywhere, near, cx),

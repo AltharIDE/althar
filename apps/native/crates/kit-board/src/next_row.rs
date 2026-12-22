@@ -166,7 +166,7 @@ fn press(
         .pointer(pointer)
         .on(root)
         .observed()
-        .element(Icon::new(icon).size(GLYPH))
+        .glyph(Icon::new(icon).size(GLYPH))
         .text(words)
 }
 

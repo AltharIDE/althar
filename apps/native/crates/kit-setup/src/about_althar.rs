@@ -15,8 +15,8 @@ use althar_kit::{
 use althar_words::words;
 use gpui_kit::{
     AnyElement, App, ClickEvent, ElementId, InteractiveElement as _, IntoElement,
-    ParentElement as _, RenderOnce, Role, SharedString, StatefulInteractiveElement as _, Window,
-    div, prelude::FluentBuilder as _,
+    ParentElement as _, RenderOnce, Role, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 
 use crate::preferences::{SettingGroup, SettingList, SettingRow};
@@ -241,16 +241,17 @@ fn out(
             .on(root)
             .finish(|link| link.role(Role::Link).observe().into_any_element())
             .when(discord, |link| {
-                link.child(
-                    el(&STYLES, "mark")
-                        .tag("svg")
-                        .style("width", "13px")
-                        .style("height", "13px")
-                        .element(Picture::new(DISCORD)),
+                // Drawn as a glyph, whose box it fills: an `<svg>` element draws no children of its own.
+                link.glyph(
+                    div()
+                        .w(px(13.))
+                        .h(px(13.))
+                        .flex_none()
+                        .child(Picture::new(DISCORD)),
                 )
             })
             .text(label)
-            .element(Icon::new(IconName::External).size(11.)),
+            .glyph(Icon::new(IconName::External).size(11.)),
     )
 }
 

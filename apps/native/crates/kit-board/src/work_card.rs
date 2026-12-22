@@ -166,7 +166,7 @@ impl RenderOnce for WorkCard {
                 foot.child(
                     el(&STYLES, "added")
                         .tag("span")
-                        .element(Icon::new(IconName::Plus).size(10.))
+                        .glyph(Icon::new(IconName::Plus).size(10.))
                         .child(El::new().tag("span").text(text.added(props.added as f64))),
                 )
             });
