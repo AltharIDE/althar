@@ -13,6 +13,8 @@ pub mod crops;
 pub mod drafts;
 pub mod help_me_fix;
 pub mod history;
+#[cfg(feature = "views")]
+pub mod kit;
 pub mod open_coordinator;
 pub mod picked;
 pub mod plan_it;

@@ -2,11 +2,13 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { expect, type Page, test } from '@playwright/test'
+import { test } from '@playwright/test'
 
 import { repository } from '../tests/repository'
 import { fakeCloud } from './fakeCloud'
-import { launch, openFirstProject, sizeWindow, still, withFeatures } from './support'
+import { expect, launch, type Win } from './driver/driver'
+import { openFirstProject } from './driver/flows'
+import { withFeatures } from './support'
 
 /*
  * The person's Althar account in the built app, against Althar Cloud faked on this computer (fakeCloud.ts): signed in
@@ -18,9 +20,9 @@ import { launch, openFirstProject, sizeWindow, still, withFeatures } from './sup
 const MARA = { id: 'act_1', name: 'Mara Okafor', handle: 'mara', email: 'mara@kestrel.dev' }
 const LENA = { id: 'act_2', name: 'Lena Brandt', handle: 'lena', email: 'lena@kestrel.dev' }
 
-const shoot = async (page: Page, name: string) => {
-  await still(page)
-  await page.screenshot({ path: `test-results/account/${name}.png`, scale: 'css', animations: 'disabled' })
+const shoot = async (page: Win, name: string) => {
+  await page.still()
+  await page.screenshot({ path: `test-results/account/${name}.png`, animations: 'disabled' })
 }
 
 test('signs in from Settings, deletes the account once signed in again, cancels it, and deletes nothing for another account', async () => {
@@ -29,7 +31,8 @@ test('signs in from Settings, deletes the account once signed in again, cancels 
   const repo = repository(home)
   // Accounts are behind their feature flag, off until they ship: on here, as a build from source's Feature flags menu turns them on.
   withFeatures(home, { accounts: true })
-  const { electronApp, page } = await launch(home, { ALTHAR_CLOUD_ORIGIN: cloud.origin })
+  const app = await launch(home, { ALTHAR_CLOUD_ORIGIN: cloud.origin })
+  const page = app.window
   const main = page.getByRole('main')
   const banner = page.getByRole('status').filter({ hasText: 'Your account will be deleted on' })
   /** Delete account, which the cloud answers by asking for a sign-in from the last ten minutes; signed in again in the browser as `who`. */
@@ -44,13 +47,13 @@ test('signs in from Settings, deletes the account once signed in again, cancels 
     cloud.confirm(who)
   }
   try {
-    await sizeWindow(electronApp, page, 1180, 800)
+    await page.setSize(1180, 800)
     // A first run meets the door before the welcome, and goes on with no account.
     await expect(page.getByRole('heading', { name: 'Welcome to Althar', level: 1 })).toBeVisible()
     await expect(page.getByRole('list', { name: 'What an Althar account brings' }).getByRole('listitem')).toHaveCount(4)
     await shoot(page, 'account-00-door')
     await page.getByRole('button', { name: /^Use Althar on this / }).click()
-    await openFirstProject(electronApp, page, repo)
+    await openFirstProject(app, repo)
     await page.keyboard.press('ControlOrMeta+Shift+Comma')
     await page.getByRole('button', { name: /^Sign in to Althar/ }).click()
     await main.getByRole('button', { name: 'Sign in', exact: true }).click()
@@ -88,7 +91,7 @@ test('signs in from Settings, deletes the account once signed in again, cancels 
     await expect.poll(() => cloud.signOuts()).toBe(1)
     await shoot(page, 'account-05-signed-out')
   } finally {
-    await electronApp.close()
+    await app.close()
     await cloud.close()
   }
 })

@@ -2953,6 +2953,8 @@ pub(crate) const APP: App = App {
             download: crate::generated::en::app::projects_around::page_view_download,
             download_outside: "Download in your browser",
             failed: crate::generated::en::app::projects_around::page_view_failed,
+            preview_loading: crate::generated::en::app::projects_around::page_view_preview_loading,
+            preview_failed: "The preview couldn’t load a file it needs. Check the run’s output.",
             gone: "The page stopped.",
             reload: "Reload",
             run_stopped: crate::generated::en::app::projects_around::page_view_run_stopped,
@@ -6683,6 +6685,11 @@ pub(crate) mod projects_around {
     /// `app.projects.pageView.failed`
     pub(crate) fn page_view_failed(host: &str) -> String {
         format!("{} didn’t answer.", if host == "" { "The page" } else { host })
+    }
+
+    /// `app.projects.pageView.previewLoading`
+    pub(crate) fn page_view_preview_loading(n: f64) -> String {
+        match crate::formats::EN_GB.plural(n) { Plural::One => String::from("Loading preview… 1 file received"), _ => format!("Loading preview… {} files received", crate::formats::EN_GB.number(n)), }
     }
 
     /// `app.projects.pageView.runStopped`

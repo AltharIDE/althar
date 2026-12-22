@@ -162,6 +162,9 @@ pub struct Looped {
     /// Its own move across and down from where its round starts, in shares of its own size (`transform:
     /// translate(%)`), where its keyframes move it: what the web reads of a pseudo-element, which has no box.
     pub shift: Option<(f32, f32)>,
+    /// Where its round starts, its own translate there, in shares of its size: what a change of its size moves it by,
+    /// as the web reads it against where it settles (`translateX(-110%)` of a bar still widening).
+    pub from: (f32, f32),
     /// Whether it is a pseudo-element on the web (`::after`), whose box the web's capture can't read.
     pub pseudo: bool,
     /// Whether it ends: a turn a transition makes (a chevron's quarter over `--fast`), not a round that goes on. The
@@ -630,6 +633,17 @@ mod recording {
         window.window_handle().window_id().as_u64()
     }
 
+    thread_local! {
+        /// Whether what is drawn is recorded: always, but in an app read only when asked ([`record`]).
+        static RECORDS: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+    }
+
+    /// Records what is drawn from now on, or none of it: an app that is read now and then
+    /// (`apps/native/crates/app/src/hooks.rs`) records only the frame it is read from, so what it drew before isn't kept.
+    pub fn record(on: bool) {
+        RECORDS.set(on);
+    }
+
     /// Forgets what the window drew before: call it before the frame to read.
     pub fn begin_frame(window: &Window) {
         LAYER.set((0, 0));
@@ -861,6 +875,12 @@ mod recording {
             window: &mut Window,
             cx: &mut App,
         ) -> Self::PrepaintState {
+            if !RECORDS.get() {
+                let prepainted = self
+                    .inner
+                    .prepaint(id, inspector, bounds, layout, window, cx);
+                return (prepainted, None);
+            }
             // Recorded before the part's children prepaint, so a parent comes before what it holds.
             // Where it's drawn: a part scaled as it's painted (a button pressed, an overlay popping open) has its
             // box scaled, as a browser's box is under `transform: scale()`.
@@ -1050,8 +1070,11 @@ mod recording {
             window: &mut Window,
             cx: &mut App,
         ) {
-            let visible = shows(bounds, window);
             let inner = &mut self.inner;
+            if !RECORDS.get() {
+                return inner.paint(id, inspector, bounds, layout, &mut prepaint.0, window, cx);
+            }
+            let visible = shows(bounds, window);
             let mut paint = |window: &mut Window| {
                 window.painted_opacity(|window| {
                     inner.paint(id, inspector, bounds, layout, &mut prepaint.0, window, cx)

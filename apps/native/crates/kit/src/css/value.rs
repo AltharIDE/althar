@@ -366,6 +366,14 @@ impl Css {
             self.vars.push((name.into(), value.into()));
             return;
         }
+        // The app's lines run from left to right, so where a line ends is its right.
+        let name = match name {
+            "inset-inline-start" => "left",
+            "inset-inline-end" => "right",
+            "inset-block-start" => "top",
+            "inset-block-end" => "bottom",
+            name => name,
+        };
         let done = match value {
             "inherit" => self.inherit(name),
             "unset" | "revert" | "revert-layer" => self.unset(name),
@@ -565,7 +573,7 @@ impl Css {
                     *colour = None;
                 }
             }
-            "content" => (extra.content, extra.content_of) = (None, None),
+            "content" => (extra.content, extra.content_attr) = (None, None),
             "z-index" => extra.z_index = None,
             "pointer-events" => extra.pointer_events = None,
             "grid-template-rows" => extra.template_rows = None,
@@ -1790,12 +1798,9 @@ fn terms(value: &str) -> Vec<Term> {
             continue;
         }
         if letter == '"' || letter == '\'' {
-            let end = chars[at + 1..]
-                .iter()
-                .position(|other| *other == letter)
-                .map_or(chars.len(), |end| at + 1 + end);
-            found.push(Term::Quoted(chars[at + 1..end].iter().collect()));
-            at = end + 1;
+            let (said, end) = quoted(&chars, at + 1, letter);
+            found.push(Term::Quoted(said));
+            at = end;
             continue;
         }
         // A word, a number or a function, to the next space, comma or slash outside brackets.
@@ -1815,6 +1820,40 @@ fn terms(value: &str) -> Vec<Term> {
         found.push(term(&word));
     }
     found
+}
+
+/// The string that starts at `at` and ends at `quote`, its escapes read (`'\\2212'` is a minus sign: up to six
+/// hexadecimal digits, and a space that ends them; any other character after a backslash, itself), and where what
+/// follows it starts.
+fn quoted(chars: &[char], mut at: usize, quote: char) -> (String, usize) {
+    let mut said = String::new();
+    while let Some(letter) = chars.get(at).copied() {
+        at += 1;
+        if letter == quote {
+            break;
+        }
+        if letter != '\\' {
+            said.push(letter);
+            continue;
+        }
+        let digits: String = chars[at..]
+            .iter()
+            .take(6)
+            .take_while(|digit| digit.is_ascii_hexdigit())
+            .collect();
+        if digits.is_empty() {
+            said.extend(chars.get(at));
+            at += 1;
+            continue;
+        }
+        at += digits.len();
+        if chars.get(at).is_some_and(|after| after.is_whitespace()) {
+            at += 1;
+        }
+        let code = u32::from_str_radix(&digits, 16).ok();
+        said.push(code.and_then(char::from_u32).unwrap_or('\u{fffd}'));
+    }
+    (said, at)
 }
 
 fn term(word: &str) -> Term {
@@ -2652,14 +2691,6 @@ mod tests {
         );
         assert_eq!(fade("linear-gradient(45deg, transparent, #000)"), None);
         assert_eq!(fade("radial-gradient(circle, #000, transparent)"), None);
-        let mut css = Css::default();
-        css.declare("content", "attr(data-words)", &reading);
-        assert_eq!(css.extra.content_of, Some("data-words".into()));
-        css.declare("content", "'·'", &reading);
-        assert_eq!(
-            (css.extra.content_of, css.extra.content),
-            (None, Some(Some("·".into())))
-        );
     }
 
     /// `transform: rotate()` and `rotate` are read as quarter turns, at any angle, and `clip-path` as a square
@@ -2683,6 +2714,14 @@ mod tests {
         assert_eq!(turns("translateY(-50%) rotate(0.75turn)"), Some(3.));
         assert_eq!(turns("rotate(-45deg)"), Some(-0.5));
         assert_eq!(turns("rotate(360deg)"), Some(4.));
+        // One axis alone, and never a mirror.
+        let across = |value: &str| {
+            let mut css = Css::default();
+            css.declare("transform", value, &reading);
+            css.extra.transform.map(|transform| transform.across)
+        };
+        assert_eq!(across("scaleX(0.3)"), Some(0.3));
+        assert_eq!(across("scaleX(-1)"), None);
         assert_eq!(turns("rotate(90deg) translateX(4px)"), None);
         let mut css = Css::default();
         css.declare("rotate", "180deg", &reading);
@@ -2708,5 +2747,27 @@ mod tests {
         css.declare("rotate", "x 45deg", &reading);
         assert_eq!(css.unread.len(), 3);
         assert_eq!(css.extra.rotate, Some(0.5));
+    }
+
+    #[test]
+    fn reads_an_inset_by_the_way_the_line_runs() {
+        assert_eq!(
+            read(&[("inset-inline-end", "4px"), ("inset-block-start", "2px")]),
+            read(&[("right", "4px"), ("top", "2px")])
+        );
+    }
+
+    /// A string's escapes are the characters they stand for, and `attr()` names what the element says itself.
+    #[test]
+    fn reads_what_a_pseudo_element_says() {
+        let said = |value: &str| read(&[("content", value)]).extra.content.flatten();
+        assert_eq!(said("'\\2212'").as_deref(), Some("\u{2212}"));
+        assert_eq!(said("'a\\b7  b'").as_deref(), Some("a\u{b7} b"));
+        assert_eq!(said("'it\\'s'").as_deref(), Some("it's"));
+        assert_eq!(said("none"), None);
+        let own = read(&[("content", "attr(data-words)")]);
+        assert_eq!(own.extra.content_attr.as_deref(), Some("data-words"));
+        let after = read(&[("content", "attr(data-words)"), ("content", "'+'")]);
+        assert_eq!(after.extra.content_attr, None);
     }
 }

@@ -14,13 +14,14 @@
 //! Whatever the platform, what the mark is told comes from the window's thread, and what it hears goes back there as a
 //! [`Heard`] on a channel.
 
-use althar_shell::edge::{TrayItem, mark_file};
+use althar_shell::edge::{Rect, TrayItem, mark_file};
 
 /// What the person did with the mark.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Heard {
-    /// A click on the mark: the sheet opens or closes.
-    Clicked,
+    /// A click on the mark: the sheet opens or closes, beside where the mark is in the screens' own pixels, where the
+    /// system says it ([`in_points`]); a StatusNotifierItem never does.
+    Clicked(Option<Rect>),
     /// Open Althar, from its menu.
     Open,
     /// Quit, from its menu.
@@ -97,12 +98,24 @@ pub fn put(shown: Shown, heard: async_channel::Sender<Heard>) -> Option<Box<dyn 
     platform::put(shown, heard)
 }
 
+/// A place the tray gave in the screens' own pixels, in the points GPUI places windows in: a screen's scale divides it,
+/// which only the system says of the screen it is on.
+pub fn in_points(place: Rect) -> Rect {
+    let scale = platform::scale_at(&place);
+    Rect {
+        x: place.x / scale,
+        y: place.y / scale,
+        width: place.width / scale,
+        height: place.height / scale,
+    }
+}
+
 #[cfg(target_os = "linux")]
 mod platform {
     use ksni::blocking::TrayMethods as _;
     use ksni::menu::{MenuItem, StandardItem};
 
-    use super::{Heard, Mark, Shown, rgba};
+    use super::{Heard, Mark, Rect, Shown, rgba};
     use althar_shell::edge::TrayItem;
 
     /// The StatusNotifierItem: what it shows, and where what it hears goes.
@@ -142,7 +155,7 @@ mod platform {
             }]
         }
         fn activate(&mut self, _x: i32, _y: i32) {
-            let _ = self.heard.try_send(Heard::Clicked);
+            let _ = self.heard.try_send(Heard::Clicked(None));
         }
         fn menu(&self) -> Vec<MenuItem<Self>> {
             self.shown
@@ -183,6 +196,11 @@ mod platform {
         }
     }
 
+    /// Never asked: no place is given here.
+    pub fn scale_at(_place: &Rect) -> f64 {
+        1.0
+    }
+
     pub fn put(shown: Shown, heard: async_channel::Sender<Heard>) -> Option<Box<dyn Mark>> {
         // Inside Flatpak's sandbox a well-known name can't be owned (ksni's note, as Chromium found).
         let sandboxed = std::path::Path::new("/.flatpak-info").exists();
@@ -208,11 +226,63 @@ mod platform {
         Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent,
     };
 
-    use super::{Heard, Mark, Shown, rgba};
+    use super::{Heard, Mark, Rect, Shown, rgba};
     use althar_shell::edge::{TrayAction, TrayItem};
 
     struct Native {
         icon: TrayIcon,
+    }
+
+    /// The scale of the screen the menu bar's mark is on: the one whose frame holds it, once its pixels are divided by that
+    /// screen's own scale. AppKit counts a frame up from the primary's foot; the mark is placed down from its top.
+    #[cfg(target_os = "macos")]
+    pub fn scale_at(place: &Rect) -> f64 {
+        use objc2::MainThreadMarker;
+        use objc2_app_kit::NSScreen;
+
+        let Some(main) = MainThreadMarker::new() else {
+            return 1.0;
+        };
+        let screens = NSScreen::screens(main);
+        // The primary is the first.
+        let Some(primary) = screens.iter().next() else {
+            return 1.0;
+        };
+        let height = primary.frame().size.height;
+        screens
+            .iter()
+            .find(|screen| {
+                let (scale, frame) = (screen.backingScaleFactor(), screen.frame());
+                let across = (place.x + place.width / 2.0) / scale;
+                let down = (place.y + place.height / 2.0) / scale;
+                let top = height - frame.origin.y - frame.size.height;
+                across >= frame.origin.x
+                    && across < frame.origin.x + frame.size.width
+                    && down >= top
+                    && down < top + frame.size.height
+            })
+            .unwrap_or(primary)
+            .backingScaleFactor()
+    }
+
+    /// The scale of the monitor the taskbar's mark is on, as GPUI reads it: its dots per inch against 96.
+    #[cfg(target_os = "windows")]
+    pub fn scale_at(place: &Rect) -> f64 {
+        use windows_sys::Win32::Foundation::POINT;
+        use windows_sys::Win32::Graphics::Gdi::{MONITOR_DEFAULTTONEAREST, MonitorFromPoint};
+        use windows_sys::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
+
+        let at = POINT {
+            x: (place.x + place.width / 2.0) as i32,
+            y: (place.y + place.height / 2.0) as i32,
+        };
+        let (mut across, mut down) = (96, 96);
+        // SAFETY: a monitor the system names for the point, and two numbers for it to write.
+        unsafe {
+            let monitor = MonitorFromPoint(at, MONITOR_DEFAULTTONEAREST);
+            GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut across, &mut down);
+        }
+        f64::from(across.max(1)) / 96.0
     }
 
     fn icon(shown: &Shown) -> Option<Icon> {
@@ -260,10 +330,16 @@ mod platform {
             if let TrayIconEvent::Click {
                 button: MouseButton::Left,
                 button_state: MouseButtonState::Up,
+                rect,
                 ..
             } = event
             {
-                let _ = clicks.try_send(Heard::Clicked);
+                let _ = clicks.try_send(Heard::Clicked(Some(Rect {
+                    x: rect.position.x,
+                    y: rect.position.y,
+                    width: f64::from(rect.size.width),
+                    height: f64::from(rect.size.height),
+                })));
             }
         }));
         MenuEvent::set_event_handler(Some(std::sync::Arc::new(move |event: MenuEvent| {
@@ -302,7 +378,11 @@ mod platform {
 
 #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
 mod platform {
-    use super::{Heard, Mark, Shown};
+    use super::{Heard, Mark, Rect, Shown};
+
+    pub fn scale_at(_place: &Rect) -> f64 {
+        1.0
+    }
 
     pub fn put(_shown: Shown, _heard: async_channel::Sender<Heard>) -> Option<Box<dyn Mark>> {
         None

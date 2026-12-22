@@ -2,8 +2,7 @@
 //! code scrolls sideways. In a peek (`around`), only the lines named and a few around them, with a gap either side
 //! that shows more.
 //!
-//! Not yet as the web's: the lines named brought a third of the way down a scrolled box, a long file's chunks laid
-//! out only near the screen, and the numbers held still as the lines scroll sideways (`position: sticky`).
+//! Not yet as the web's: a long file's chunks laid out only near the screen, and the numbers held still as the lines scroll sideways (`position: sticky`).
 
 use std::sync::Arc;
 
@@ -16,7 +15,8 @@ use althar_kit::{
 use althar_words::{types::CodeLinesText, words};
 use gpui_kit::{
     App, ElementId, InteractiveElement as _, IntoElement, ParentElement as _, RenderOnce,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
+    ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, point,
+    px,
 };
 
 use super::CodeRead;
@@ -58,6 +58,19 @@ pub fn shown_lines(
     };
     (lo, hi)
 }
+
+/// Where a file's lines are scrolled: what they were last brought to, the text and the line named in it.
+#[derive(Default)]
+struct Scrolled {
+    handle: ScrollHandle,
+    at: Option<(SharedString, Option<u32>)>,
+    /// How many frames more it is brought there.
+    frames: u8,
+}
+
+/// How many frames a file just opened takes to be laid out: its own, and one for each part above it that is as tall as
+/// what it measured the frame before.
+const SETTLING: u8 = 4;
 
 /// A file's lines, read-only.
 #[derive(IntoElement)]
@@ -126,6 +139,36 @@ impl RenderOnce for CodeLines {
 
         // How wide the lines' window is, for the gaps that span it however far the lines scroll sideways.
         let width = window.use_keyed_state(child("box"), cx, |_, _| None::<f32>);
+        // The lines named a third of the way down, as an editor puts a line it goes to, once where each is is known.
+        let line = mark.map(|(line, _)| line.clamp(lo, hi));
+        let scroll = window.use_keyed_state(child("scroll"), cx, |_, _| Scrolled::default());
+        let handle = scroll.read(cx).handle.clone();
+        let opened = (read.text.clone(), line);
+        if scroll.read(cx).at.as_ref() != Some(&opened) {
+            scroll.update(cx, |scroll, _| {
+                scroll.at = Some(opened);
+                scroll.frames = SETTLING;
+            });
+        }
+        // Brought there again while what is around it takes its place: the box is measured as it is drawn, so its
+        // height is known a frame after what holds it is.
+        let frames = scroll.read(cx).frames;
+        if frames > 0 {
+            window.request_animation_frame();
+            let before = usize::from(around.is_some() && lo > 1);
+            let top = match line {
+                Some(line) => handle
+                    .bounds_for_item(before + (line - lo) as usize)
+                    .map(|row| {
+                        row.top() - handle.bounds().top() - handle.bounds().size.height / 3.
+                    }),
+                None => Some(px(0.)),
+            };
+            if let Some(top) = top.filter(|_| frames < SETTLING) {
+                handle.set_offset(point(px(0.), -top.max(px(0.))));
+            }
+            scroll.update(cx, |scroll, _| scroll.frames -= 1);
+        }
         let mut lines = el(&STYLES, "lines").tag("pre");
         if let Some(width) = *width.read(cx) {
             lines = lines.style("--box", format!("{width}px"));
@@ -141,7 +184,8 @@ impl RenderOnce for CodeLines {
                 .id(child("lines"))
                 .track_focus(&focus)
                 .tab_index(0)
-                .overflow_scroll())
+                .overflow_scroll()
+                .track_scroll(&handle))
             // measured on the host itself, out of the tree selectors read (`.gap:first-child`)
             .finish(move |host| {
                 host.child(

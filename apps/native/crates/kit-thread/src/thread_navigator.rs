@@ -15,6 +15,7 @@
 use std::{rc::Rc, time::Duration};
 
 use althar_kit::{
+    aria::{Aria, AriaExt as _},
     control::focus_handle,
     css::{El, Module, el},
     forced::{self, Kind},
@@ -144,7 +145,14 @@ fn tick(
         .id(id)
         .pointer(pointer)
         .on(root)
-        .finish(|stop| stop.observe().into_any_element());
+        .finish(move |stop| {
+            stop.aria(Aria {
+                current: current.then_some(gpui_kit::accesskit::AriaCurrent::Location),
+                ..Aria::default()
+            })
+            .observe()
+            .into_any_element()
+        });
     if current {
         stop = stop.attr("aria-current", "location");
     }

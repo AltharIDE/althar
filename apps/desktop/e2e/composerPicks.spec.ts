@@ -2,10 +2,11 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { expect, type Page, test } from '@playwright/test'
+import { test } from '@playwright/test'
 
 import { repository } from '../tests/repository'
-import { launch, openFirstProject, still } from './support'
+import { expect, launch, type Win } from './driver/driver'
+import { openFirstProject } from './driver/flows'
 
 /*
  * The composer's `/` in a real window, against the real runtime (DEV-276): before the coordinator's agent has started,
@@ -20,8 +21,8 @@ const skill = (folder: string, name: string, description: string) => {
 }
 
 /** The composer, with its list where it is open: the window cut to them, at 1×. */
-const shoot = async (page: Page, name: string) => {
-  await still(page)
+const shoot = async (page: Win, name: string) => {
+  await page.still()
   const list = page.getByRole('listbox', { name: 'Commands' })
   const boxes = [
     await page.getByRole('textbox', { name: /^Tell .* something/ }).boundingBox(),
@@ -33,7 +34,6 @@ const shoot = async (page: Page, name: string) => {
   const right = Math.max(...boxes.map((one) => one.x + one.width)) + 32
   await page.screenshot({
     path: `test-results/composer-picks-${name}.png`,
-    scale: 'css',
     clip: { x: Math.max(0, left), y: Math.max(0, top), width: right - Math.max(0, left), height: bottom - Math.max(0, top) },
   })
 }
@@ -47,9 +47,10 @@ test('lists the skills in its agent’s folders before it starts, and puts one t
     skill(folder, 'review', 'Review the change on this branch for bugs and missed cases')
     skill(folder, 'release-notes', 'Draft the release notes from merged pull requests')
   }
-  const { electronApp, page } = await launch(home, { CLAUDE_CONFIG_DIR: join(home, '.claude'), CODEX_HOME: join(home, '.codex') })
+  const app = await launch(home, { CLAUDE_CONFIG_DIR: join(home, '.claude'), CODEX_HOME: join(home, '.codex') })
+  const page = app.window
   try {
-    await openFirstProject(electronApp, page, repository(projects))
+    await openFirstProject(app, repository(projects))
     const box = page.getByRole('textbox', { name: /^Tell .* something/ })
     await box.click()
     await box.pressSequentially('Before you push, run /')
@@ -67,13 +68,13 @@ test('lists the skills in its agent’s folders before it starts, and puts one t
     await box.pressSequentially('on the change')
     await shoot(page, 'chip-light')
 
-    await page.emulateMedia({ colorScheme: 'dark' })
+    await page.emulate({ colorScheme: 'dark' })
     await shoot(page, 'chip-dark')
     await box.press('End')
     await box.pressSequentially(', then /')
     await expect(list.getByRole('option', { name: /\/release-notes/ })).toBeVisible()
     await shoot(page, 'open-dark')
   } finally {
-    await electronApp.close()
+    await app.close()
   }
 })

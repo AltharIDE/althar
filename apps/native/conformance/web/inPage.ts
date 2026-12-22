@@ -583,6 +583,13 @@ export const readTexts = (extras: readonly ExtraPiece[]): Line[] => {
     return segments
   }
 
+  // A block's first words, its `::first-letter` as it is painted: no element's style says it.
+  const startsBlock = (block: Element) => !pieces.some((piece) => piece.block === block && piece.rect !== null)
+  const firstLetter = (block: Element, text: string) =>
+    getComputedStyle(block, '::first-letter').textTransform === 'uppercase'
+      ? text.replace(/\p{L}/u, (letter) => letter.toUpperCase())
+      : text
+
   const readNode = (node: Text) => {
     const element = node.parentElement
     if (!element || node.data.length === 0 || !shown(element) || !inked(element)) return
@@ -620,7 +627,17 @@ export const readTexts = (extras: readonly ExtraPiece[]): Line[] => {
         if (rect.top >= clip.bottom - 0.5) hiddenBelow.add(block)
         continue
       }
-      pieces.push({ block, text: transform(text, element), rect, node, start, end, element, color: inkOf(element) })
+      const said = transform(text, element)
+      pieces.push({
+        block,
+        text: startsBlock(block) ? firstLetter(block, said) : said,
+        rect,
+        node,
+        start,
+        end,
+        element,
+        color: inkOf(element),
+      })
     }
   }
 
@@ -796,8 +813,9 @@ export const readTexts = (extras: readonly ExtraPiece[]): Line[] => {
   // Where a block's lines end, as painted: the right of its content box, scaled as the block is.
   const contentRight = (block: Element) => {
     const box = block.getBoundingClientRect()
-    const inner = block.clientLeft + block.clientWidth - Number.parseFloat(style(block).paddingRight)
-    return box.left + inner * scaleOf(block)
+    const own = style(block)
+    /* measured whole: `clientWidth` is rounded, and a line cut by less than half a pixel is cut all the same */
+    return box.right - (Number.parseFloat(own.borderRightWidth) + Number.parseFloat(own.paddingRight)) * scaleOf(block)
   }
 
   const out: Line[] = []
@@ -805,8 +823,7 @@ export const readTexts = (extras: readonly ExtraPiece[]): Line[] => {
     const own = block instanceof Element ? style(block) : null
     const clamp = own ? Number.parseInt((own as any).webkitLineClamp, 10) : Number.NaN
     const clamped = !Number.isNaN(clamp) && clamp > 0 && (lines.length > clamp || (lines.length === clamp && hiddenBelow.has(block)))
-    const overflowing =
-      own?.textOverflow === 'ellipsis' && own.overflowX !== 'visible' && (block as Element).scrollWidth > (block as Element).clientWidth
+    const overflowing = own?.textOverflow === 'ellipsis' && own.overflowX !== 'visible'
     const kept = clamped ? lines.slice(0, clamp) : lines
     kept.forEach((line, index) => {
       const text = line.pieces
@@ -817,7 +834,7 @@ export const readTexts = (extras: readonly ExtraPiece[]): Line[] => {
       if (text === '') return
       const right = own && (clamped || overflowing) ? contentRight(block as Element) : Infinity
       const lastClamped = clamped && index === kept.length - 1
-      if (own && ((overflowing && line.box.right > right + 0.5) || lastClamped)) {
+      if (own && ((overflowing && line.box.right > right + 0.05) || lastClamped)) {
         const ellipsis = ellipsisWidth(block as Element)
         out.push(cut(line, right - ellipsis, ellipsis))
         return

@@ -1,0 +1,857 @@
+//! The coordinator's conversation as the project's screen shows it (the renderer's `ProjectView`'s talk column): its
+//! thread, drawn in part, with the plans it proposed as cards, over the composer that tells it something.
+
+use std::collections::{BTreeMap, HashSet};
+use std::rc::Rc;
+use std::sync::Arc;
+
+use althar_contract::{CoordinatorSnapshot, ThreadItem};
+use althar_kit::css::{Module, el};
+use althar_kit::primitives::{LinkButton, Problem};
+use althar_kit_composer::composer::{Composer, ComposerHandlers, ComposerProps};
+use althar_kit_composer::context_ring::{ContextRing, ContextRingProps};
+use althar_kit_reads::shell::ThreadShellProvider;
+use althar_kit_thread::clear_chat::{ClearChatDialog, ClearKind as KitClear, ClearedLine};
+use althar_kit_thread::part::Held;
+use althar_kit_thread::task_face::{TaskFace, clear};
+use althar_kit_thread::thread::ThreadMeasure;
+use althar_kit_thread::thread_skeleton::ThreadSkeleton;
+use althar_kit_thread::virtual_blocks::{Block as KitBlock, Blocks, Ending, VirtualBlocks};
+use althar_store::screens::Thread;
+use althar_store::wire::CollectionKey;
+use althar_words::words;
+use gpui_kit::{
+    AnyElement, App, AppContext as _, Context, Entity, IntoElement, ListScrollEvent, ParentElement,
+    Render, SharedString, Styled, Subscription, Task, WeakEntity, Window, div,
+};
+use jiff::Timestamp;
+
+use super::clear_chat::{ClearKind, cleared_line_shown, command};
+use super::talk::TalkModel;
+use crate::model::Task as Work;
+use crate::models::Earlier;
+use crate::navigation::{At, Place, place::ProjectSearch};
+use crate::shared::code::view::CodeBeside;
+use crate::shared::composer::attachments::{Receiver, takes_images};
+use crate::shared::composer::composer_commands::{
+    ComposerCommand, commands_of, compact_command_of, interrupt_command_of, press_of,
+};
+use crate::shared::composer::kit;
+use crate::shared::conversation::Composing;
+use crate::shared::conversation::composer::Sending;
+use crate::shared::models::view::model_choice;
+use crate::shared::thread::blocks::Block;
+use crate::shared::thread::kit as thread_kit;
+use crate::shared::thread::view::{
+    Answering, Draws, PartReads, ThreadAct, earlier_turns, ending_of,
+};
+use crate::shared::words::{MINUTE, SECOND};
+use crate::state::Saved;
+use crate::styles;
+use crate::views::Goes;
+use crate::views::live::{Holds, Live, scope};
+
+static STYLES: Module = styles::module("renderer/features/project/Project.module.css");
+
+/// What its blocks were last made of.
+#[derive(PartialEq)]
+struct MadeOf {
+    head: *const CoordinatorSnapshot,
+    items: *const Vec<ThreadItem>,
+    heard: u64,
+    pending: bool,
+    tick: i64,
+}
+
+/// The coordinator's blocks, and what each is drawn with.
+struct Made {
+    blocks: Vec<Block>,
+    draws: Rc<Draws>,
+}
+
+/// The coordinator's conversation: its thread over its composer.
+pub struct TalkScreen {
+    project_id: String,
+    live: Entity<Live>,
+    goes: Goes,
+    holds: Holds,
+    model: Rc<TalkModel>,
+    composer: Entity<TalkComposer>,
+    thread: Option<Arc<Thread>>,
+    shown: bool,
+    blocks: Blocks,
+    made: Option<Rc<Made>>,
+    made_of: Option<MadeOf>,
+    heard: u64,
+    parts: PartReads,
+    code: CodeBeside,
+    answers: BTreeMap<String, Answering>,
+    earlier: Earlier,
+    at_top: bool,
+    moving: Rc<std::cell::Cell<bool>>,
+    _observing: [Subscription; 2],
+    _telling: Task<()>,
+    _ticking: Work,
+}
+
+impl TalkScreen {
+    pub fn new(
+        project_id: &str,
+        thread_id: &str,
+        conversation: crate::shared::conversation::Conversation<CoordinatorSnapshot>,
+        live: Entity<Live>,
+        goes: Goes,
+        saved: Saved,
+        cx: &mut Context<TalkScreen>,
+    ) -> TalkScreen {
+        let workspace = live.read(cx).workspace().clone();
+        let (scope, telling) = scope(&workspace, cx);
+        let moving = Rc::new(std::cell::Cell::new(false));
+        let ticking = {
+            let (ticks, moves) = (scope.clone(), moving.clone());
+            scope.spawn(async move {
+                // Each second while something of it moves by itself, else each minute, for how long ago each was said.
+                let mut still = 0;
+                loop {
+                    ticks.sleep(SECOND as u64).await;
+                    still += SECOND;
+                    if moves.get() || still >= MINUTE {
+                        still = 0;
+                        ticks.changed();
+                    }
+                }
+            })
+        };
+        let composer = {
+            let (at, project, thread) = (
+                workspace.clone(),
+                project_id.to_owned(),
+                thread_id.to_owned(),
+            );
+            let me = cx.entity().downgrade();
+            let scope = scope.clone();
+            cx.new(|cx| {
+                let (own, telling) = self::scope(&workspace, cx);
+                let composing = Composing::new(&saved, &own);
+                TalkComposer {
+                    model: Rc::new(TalkModel::new(
+                        at,
+                        &project,
+                        &thread,
+                        conversation,
+                        &composing,
+                        &scope,
+                    )),
+                    saved: saved.clone(),
+                    asking: None,
+                    sent: Rc::new(move |cx: &mut App| {
+                        let _ = me.update(cx, |this: &mut TalkScreen, cx| {
+                            this.blocks.to_bottom();
+                            this.refresh(cx);
+                            cx.notify();
+                        });
+                    }),
+                    _telling: telling,
+                }
+            })
+        };
+        let model = composer.read(cx).model.clone();
+        let blocks = Blocks::new();
+        let me = cx.entity().downgrade();
+        blocks
+            .list()
+            .set_scroll_handler(move |event: &ListScrollEvent, _, cx| {
+                let at_top = event.visible_range.start == 0;
+                let _ = me.update(cx, |this: &mut TalkScreen, cx| this.scrolled(at_top, cx));
+            });
+        let observing = [
+            cx.observe(&live, |this: &mut TalkScreen, _, cx| this.refresh(cx)),
+            cx.observe_self(|this: &mut TalkScreen, cx| {
+                this.heard += 1;
+                if this.shown {
+                    this.composer.update(cx, |_, cx| cx.notify());
+                }
+            }),
+        ];
+        let mut screen = TalkScreen {
+            project_id: project_id.to_owned(),
+            holds: Holds::new(workspace.clone()),
+            parts: PartReads::new(workspace.clone(), &scope),
+            code: CodeBeside::new(workspace, thread_id, &scope),
+            live,
+            goes,
+            model,
+            composer,
+            thread: None,
+            shown: false,
+            blocks,
+            made: None,
+            made_of: None,
+            heard: 0,
+            answers: BTreeMap::new(),
+            earlier: Earlier::default(),
+            at_top: false,
+            moving,
+            _observing: observing,
+            _telling: telling,
+            _ticking: ticking,
+        };
+        screen.refresh(cx);
+        screen
+    }
+
+    pub fn model(&self) -> &Rc<TalkModel> {
+        &self.model
+    }
+
+    fn key(&self) -> CollectionKey {
+        CollectionKey::items(self.model.thread_id().to_owned())
+    }
+
+    /// It shows, or no longer does: it holds its thread while it shows, and lets it go as it hides.
+    pub fn set_shown(&mut self, shown: bool, cx: &mut Context<TalkScreen>) {
+        if self.shown == shown {
+            return;
+        }
+        self.shown = shown;
+        self.model.set_shown(shown);
+        self.holds
+            .set(if shown { vec![self.key()] } else { Vec::new() });
+        self.refresh(cx);
+        cx.notify();
+    }
+
+    /// Puts the person in its composer.
+    pub fn focus_composer(&self, cx: &mut App) {
+        self.composer.update(cx, |composer, cx| {
+            let model = composer.model.clone();
+            model.composing().drafts.focus_draft(model.draft(), None);
+            cx.notify();
+        });
+    }
+
+    fn refresh(&mut self, cx: &mut Context<TalkScreen>) {
+        if !self.shown && self.thread.is_some() {
+            return;
+        }
+        let workspace = self.live.read(cx).workspace().clone();
+        let synced = workspace.synced();
+        let thread = synced
+            .store()
+            .screens()
+            .thread(self.model.thread_id())
+            .read(&synced.snapshot());
+        if self
+            .thread
+            .as_ref()
+            .is_some_and(|was| Arc::ptr_eq(was, &thread))
+        {
+            return;
+        }
+        self.thread = Some(thread);
+        cx.notify();
+    }
+
+    /// The person scrolled: at the top, the next earlier page is read, where there is one.
+    fn scrolled(&mut self, at_top: bool, cx: &mut Context<TalkScreen>) {
+        let arrived = at_top && !self.at_top;
+        self.at_top = at_top;
+        let again = self.earlier.failed().is_none() || arrived;
+        let ready = self.thread.is_some() && self.model.head().is_some();
+        if ready && again && self.earlier.wants(at_top, !self.model.earlier()) {
+            self.read_earlier(cx);
+        }
+    }
+
+    fn read_earlier(&mut self, cx: &mut Context<TalkScreen>) {
+        let workspace = self.live.read(cx).workspace().clone();
+        self.earlier.begin();
+        cx.notify();
+        let older = workspace.synced().older(&self.key());
+        cx.spawn(async move |this: WeakEntity<TalkScreen>, cx| {
+            let failed = older
+                .await
+                .err()
+                .map(|refusal| refusal.map(|refusal| refusal.name).unwrap_or_default());
+            let _ = this.update(cx, |this, cx| {
+                this.earlier.end(failed);
+                this.refresh(cx);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn go(&self, at: At, cx: &mut App) {
+        let workspace = self.model.workspace().id.clone();
+        self.goes.go(Place::on(workspace, at), cx);
+    }
+
+    /// Does what is pressed in the thread.
+    fn act(&mut self, act: ThreadAct, cx: &mut Context<TalkScreen>) {
+        let model = self.model.clone();
+        match act {
+            ThreadAct::TryAgain => model.conversation().try_again(),
+            ThreadAct::Compact => model.conversation().compact(),
+            ThreadAct::SignIn(_) => self.go(
+                At::Settings {
+                    section: "agents".into(),
+                },
+                cx,
+            ),
+            ThreadAct::Rules => self.go(
+                At::Project {
+                    project_id: self.project_id.clone(),
+                    search: ProjectSearch {
+                        room: Some("settings".into()),
+                        section: Some("rules".into()),
+                        automation: None,
+                    },
+                },
+                cx,
+            ),
+            ThreadAct::OpenTask(thread) => self.goes.go(
+                Place::thread(thread).in_workspace(model.workspace().id.clone()),
+                cx,
+            ),
+            ThreadAct::PassOn(words) => {
+                let sending = model.say(&words, false, &Default::default());
+                cx.spawn(async move |_, _| {
+                    sending.await;
+                })
+                .detach();
+            }
+            ThreadAct::Answer {
+                attention_id,
+                answers,
+                picked,
+            } => {
+                // Said at once, and so it stays once the runtime says so.
+                let mine = self.answers.entry(attention_id.clone()).or_default();
+                mine.error = None;
+                mine.answering = true;
+                mine.sent = Some(picked);
+                let answering = model.conversation().answer_question(&attention_id, answers);
+                cx.spawn(async move |this, cx| {
+                    let failed = answering.await;
+                    let _ = this.update(cx, |this, cx| {
+                        let mine = this.answers.entry(attention_id).or_default();
+                        mine.answering = false;
+                        if failed.is_some() {
+                            mine.sent = None;
+                        }
+                        mine.error = failed;
+                        cx.notify();
+                    });
+                })
+                .detach();
+            }
+            ThreadAct::StopRun(id) => model.conversation().stop_launch(&id),
+            ThreadAct::RunAgain(runnable) => {
+                model.run_project(&self.project_id, runnable.as_deref())
+            }
+            ThreadAct::OpenUrl(url) => cx.open_url(&url),
+            // A task's own: none of these is in the coordinator's thread.
+            ThreadAct::TrustBot(_)
+            | ThreadAct::UndoFrom(_)
+            | ThreadAct::Push { .. }
+            | ThreadAct::JoinChange(_)
+            | ThreadAct::DropChange(_)
+            | ThreadAct::OpenFile(_) => {}
+        }
+        cx.notify();
+    }
+
+    /// Its blocks as of now: the ones it has, where nothing they are made of moved.
+    fn made(
+        &mut self,
+        head: &Rc<CoordinatorSnapshot>,
+        items: &Rc<Vec<ThreadItem>>,
+        now: Timestamp,
+        cx: &mut Context<TalkScreen>,
+    ) -> Rc<Made> {
+        let pace = if self.model.moves(head) {
+            SECOND
+        } else {
+            MINUTE
+        };
+        let made_of = MadeOf {
+            head: Rc::as_ptr(head),
+            items: Rc::as_ptr(items),
+            heard: self.heard,
+            pending: self.model.conversation().pending(),
+            tick: now.as_millisecond() / pace,
+        };
+        if let Some(made) = &self.made
+            && self.made_of.as_ref() == Some(&made_of)
+        {
+            return made.clone();
+        }
+        let me = cx.entity().downgrade();
+        let busy = head
+            .session
+            .as_ref()
+            .is_some_and(|session| session.turn_running);
+        let blocks = self.model.blocks(head, items, now);
+        let made = Rc::new(Made {
+            draws: Rc::new(Draws {
+                thread_id: self.model.thread_id().to_owned(),
+                project: head.project.name.clone(),
+                worktree: None,
+                session: head.session.clone(),
+                names: Rc::new(self.model.names()),
+                signed: Some(words().app.conversation.signed.coordinator.into()),
+                card: None,
+                retryable: head.retryable == Some(true),
+                ways_out: !busy,
+                undoable: HashSet::new(),
+                answers: self.answers.clone(),
+                asking: None,
+                editor: false,
+                reads: self.parts.clone(),
+                previews: self.model.composing().previews.clone(),
+                here: None,
+                now,
+                versions: Rc::new(|_| String::new()),
+                on: Rc::new(move |act, _, cx| {
+                    let _ = me.update(cx, |this, cx| this.act(act, cx));
+                }),
+            }),
+            blocks,
+        });
+        let mut keys = vec![KitBlock {
+            key: "opening".into(),
+            ..KitBlock::default()
+        }];
+        keys.extend(made.blocks.iter().map(|block| KitBlock {
+            key: block.id().to_owned().into(),
+            stop: match block {
+                Block::You(you) => Some((you.text.clone().into(), SharedString::default())),
+                _ => None,
+            },
+            items: vec![block.id().to_owned().into()],
+        }));
+        keys.push(KitBlock {
+            key: "closing".into(),
+            ..KitBlock::default()
+        });
+        self.blocks.set(keys);
+        // What is in view is laid out as it is now: its words streamed, its clock ticked.
+        self.blocks.list().remeasure();
+        self.made = Some(made.clone());
+        self.made_of = Some(made_of);
+        made
+    }
+}
+
+impl Render for TalkScreen {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<TalkScreen>) -> impl IntoElement {
+        if let Some(thread) = self.thread.clone() {
+            self.model.read(&thread);
+        }
+        let Some(head) = self.model.head() else {
+            return match self.model.conversation().error() {
+                None => el(&STYLES, "reading").element(ThreadMeasure::new().child(
+                    ThreadSkeleton::new("talk-reading", words().app.shared.pending.thread),
+                )),
+                Some(error) => el(&STYLES, "loading").element(Problem::new("talk-failed", error)),
+            }
+            .into_any_element();
+        };
+        self.moving.set(self.shown && self.model.moves(&head));
+        let items = self.model.items();
+        let made = self.made(&head, &items, Timestamp::now(), cx);
+        let count = made.blocks.len();
+        let earlier = (
+            self.earlier.reading(),
+            self.earlier.failed().map(str::to_owned),
+        );
+        // Where a cleared view begins: none while there is more of it to read before.
+        let view = &head.view;
+        let cleared = cleared_line_shown(view.cleared, self.model.earlier(), view.earlier_open)
+            .then(|| (self.model.clone(), view.earlier_open));
+        // The thread's last turn or wait: a failed one has its ways out.
+        let last = made
+            .blocks
+            .iter()
+            .rposition(|block| matches!(block, Block::Turn(_) | Block::Waiting(_)));
+        let (me, drawn) = (cx.entity().downgrade(), made.clone());
+        let list = VirtualBlocks::new(&self.blocks, move |at, window, cx| {
+            if at == 0 {
+                let me = me.clone();
+                let mut opening = earlier_turns(&earlier, move |cx| {
+                    let _ = me.update(cx, |this, cx| this.read_earlier(cx));
+                });
+                opening.extend(cleared.as_ref().map(cleared_line));
+                return opening;
+            }
+            match drawn.blocks.get(at - 1) {
+                Some(block) => drawn
+                    .draws
+                    .block(block, Some(at - 1) == last, false, window, cx),
+                None => vec![Held::El(clear())],
+            }
+        })
+        .ending(move |at| {
+            if at == 0 || at > count {
+                Ending::default()
+            } else {
+                made.blocks.get(at - 1).map(ending_of).unwrap_or_default()
+            }
+        })
+        .label(words().app.projects.project_view.conversation);
+        let face = TaskFace::new("coordinator-face")
+            .under(true)
+            .blocks(&self.blocks, list)
+            .composer(self.composer.clone());
+        el(&STYLES, "coordinatorFace")
+            .element(ThreadShellProvider::new(self.code.shell(), face))
+            .into_any_element()
+    }
+}
+
+/// Where the cleared view begins, at the top of the thread: the conversation from before it, and its Undo.
+fn cleared_line((model, open): &(Rc<TalkModel>, bool)) -> Held {
+    let (shows, backs, undoes) = (model.clone(), model.clone(), model.clone());
+    Held::any(ClearedLine::new(
+        "cleared-line",
+        *open,
+        move |_, _| shows.show_earlier(true),
+        move |_, _| backs.show_earlier(false),
+        move |_, _| undoes.undo_clear(),
+    ))
+}
+
+/// What is done with a message or an attachment of the composer's, by its id.
+type OnMessage = Rc<dyn Fn(&TalkModel, &str)>;
+
+/// The coordinator's composer, an entity of its own: what is typed draws it alone.
+pub struct TalkComposer {
+    model: Rc<TalkModel>,
+    saved: Saved,
+    /// What the question about clearing the chat is open on.
+    asking: Option<ClearKind>,
+    sent: Rc<dyn Fn(&mut App)>,
+    _telling: Task<()>,
+}
+
+impl TalkComposer {
+    fn receiver(&self, head: &CoordinatorSnapshot) -> Receiver {
+        let receiving = self.model.receiving(head);
+        let models = self.model.models();
+        Receiver {
+            name: receiving
+                .as_deref()
+                .map(|id| {
+                    self.model
+                        .agents()
+                        .and_then(|agents| {
+                            agents
+                                .iter()
+                                .find(|agent| agent.id == id)
+                                .map(|agent| agent.name.clone())
+                        })
+                        .unwrap_or_else(|| id.to_owned())
+                })
+                .unwrap_or_default(),
+            takes: takes_images(
+                models.as_ref().map(|models| models.as_slice()),
+                receiving.as_deref(),
+            ),
+        }
+    }
+
+    /// What the composer sends: asking to clear the chat is not said to the coordinator; anything else goes with its
+    /// images and comments, unless they can't go yet, when the composer says why and keeps it all.
+    fn submit(&mut self, body: &str, now: bool, cx: &mut Context<TalkComposer>) {
+        let Some(head) = self.model.head() else {
+            return;
+        };
+        let asks = command(body, head.view.forgettable);
+        if asks.is_command() {
+            if let super::clear_chat::Command::Asks(asking) = asks {
+                self.asking = asking;
+            }
+            self.model.composing().drafts.sent(self.model.draft());
+            cx.notify();
+            return;
+        }
+        let model = self.model.clone();
+        self.model.composer().submit(
+            body,
+            now,
+            Sending {
+                receiver: self.receiver(&head),
+                deliver: Box::new(move |words, now, outgoing| model.say(&words, now, &outgoing)),
+                taken: None,
+                lines_kept: None,
+            },
+        );
+        (self.sent)(cx);
+        cx.notify();
+    }
+
+    fn commands(
+        &self,
+        head: &CoordinatorSnapshot,
+        me: &WeakEntity<TalkComposer>,
+        cx: &mut App,
+    ) -> Vec<ComposerCommand> {
+        let clears = &words().app.conversation.composer_commands.clear;
+        let busy = head
+            .session
+            .as_ref()
+            .is_some_and(|session| session.turn_running);
+        let (compacts, stops) = (self.model.clone(), self.model.clone());
+        commands_of(vec![
+            compact_command_of(
+                head.session.as_ref(),
+                Rc::new(move || compacts.conversation().compact()),
+            ),
+            interrupt_command_of(
+                busy,
+                words().app.projects.project_view.coordinator_in_sentence,
+                Rc::new(move || stops.interrupt()),
+            ),
+            head.view.forgettable.then(|| {
+                let (me, later) = (me.clone(), cx.to_async());
+                let asks = Rc::new(move || {
+                    let me = me.clone();
+                    // Heard on this pane once the command has run.
+                    later
+                        .spawn(async move |cx| {
+                            let _ = me.update(cx, |this, cx| this.ask(ClearKind::View, cx));
+                        })
+                        .detach();
+                });
+                press_of("clear", clears.does, "remove", asks, None)
+            }),
+        ])
+    }
+
+    /// Asks whether to clear the chat, opened on `kind`.
+    fn ask(&mut self, kind: ClearKind, cx: &mut Context<TalkComposer>) {
+        self.asking = Some(kind);
+        cx.notify();
+    }
+
+    /// The question about clearing the chat, while it is asked.
+    fn clear_dialog(
+        &self,
+        head: &CoordinatorSnapshot,
+        me: &WeakEntity<TalkComposer>,
+    ) -> Option<ClearChatDialog> {
+        let asking = self.asking?;
+        let (model, closes) = (self.model.clone(), me.clone());
+        Some(
+            ClearChatDialog::new(
+                "clear-chat",
+                head.view.clearable,
+                move |kind, _, _| model.clear(kind == KitClear::Forget),
+                move |_, cx| {
+                    let _ = closes.update(cx, |this, cx| {
+                        this.asking = None;
+                        cx.notify();
+                    });
+                },
+            )
+            .start_on(match asking {
+                ClearKind::View => KitClear::View,
+                ClearKind::Forget => KitClear::Forget,
+            }),
+        )
+    }
+
+    /// The lines about who answers, and what went wrong, on the composer's edge.
+    fn notice(&self, head: &CoordinatorSnapshot) -> Option<AnyElement> {
+        let text = &words().app.projects.project_view;
+        let names = self.model.names();
+        let session = head.session.as_ref();
+        let held = session.is_some_and(|session| session.held);
+        let mut lines: Vec<AnyElement> = Vec::new();
+        if let Some(error) = self.model.conversation().error() {
+            let dismisses = self.model.clone();
+            lines.push(
+                el(&STYLES, "failure")
+                    .element(
+                        Problem::new("talk-error", error).action(
+                            LinkButton::new("talk-dismiss", text.dismiss)
+                                .on_click(move |_, _, _| dismisses.conversation().dismiss_error()),
+                        ),
+                    )
+                    .into_any_element(),
+            );
+        }
+        if let (Some(waiting), Some(session)) = (self.model.lead().waiting(session), session) {
+            let from = names
+                .model(Some(&session.agent_id), session.model.as_deref(), None)
+                .name;
+            let to = names
+                .model(Some(&waiting.agent_id), waiting.model.as_deref(), None)
+                .name;
+            let keeps = self.model.clone();
+            lines.push(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap_1()
+                    .child(SharedString::from(text.handing_over(&to, &from)))
+                    .child(
+                        LinkButton::new("talk-keep", text.keep(&from))
+                            .on_click(move |_, _, _| keeps.lead().keep()),
+                    )
+                    .into_any_element(),
+            );
+        } else if !held && self.model.agents().is_some_and(|agents| agents.is_empty()) {
+            lines.push(div().child(text.needs_agent).into_any_element());
+        }
+        (!lines.is_empty()).then(|| div().flex().flex_col().children(lines).into_any_element())
+    }
+}
+
+/// Tokens as the context's ring says them, in thousands.
+fn thousands(tokens: f64) -> f64 {
+    (tokens / 1000.0).round()
+}
+
+impl Render for TalkComposer {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<TalkComposer>) -> impl IntoElement {
+        let text = &words().app.projects.project_view;
+        let me = cx.entity().downgrade();
+        let Some(head) = self.model.head() else {
+            return div().into_any_element();
+        };
+        let items = self.model.items();
+        let model = self.model.clone();
+        let session = head.session.as_ref();
+        let busy = session.is_some_and(|session| session.turn_running);
+        let receiver = self.receiver(&head);
+        model
+            .composer()
+            .set_agent(model.receiving(&head).as_deref());
+        let drafts = model.composing().drafts.clone();
+        let draft = model.draft().to_owned();
+        let queued = Rc::new(model.queued(&head, &items));
+        let (images, files, note) = kit::attachments(&model.images().props(&receiver));
+        let props = ComposerProps {
+            value: drafts.text(&draft).into(),
+            placeholder: if busy {
+                text.placeholder_busy.into()
+            } else {
+                text.placeholder.into()
+            },
+            busy,
+            queued: queued.iter().map(kit::queued).collect(),
+            images,
+            files,
+            file_note: note,
+            ..ComposerProps::default()
+        };
+        let heard = |then: fn(&mut TalkComposer, SharedString, &mut Context<TalkComposer>)| {
+            let me = me.clone();
+            Rc::new(move |words: SharedString, _: &mut Window, cx: &mut App| {
+                let _ = me.update(cx, |this, cx| then(this, words, cx));
+            }) as Rc<dyn Fn(SharedString, &mut Window, &mut App)>
+        };
+        let with = |act: OnMessage| {
+            let model = model.clone();
+            Rc::new(move |id: SharedString, _: &mut Window, _: &mut App| act(&model, &id))
+                as Rc<dyn Fn(SharedString, &mut Window, &mut App)>
+        };
+        let (editing, sending, stops) = (queued.clone(), queued.clone(), model.clone());
+        let handlers = ComposerHandlers {
+            on_change: Some(heard(|this, words, cx| {
+                let draft = this.model.draft().to_owned();
+                this.model
+                    .composing()
+                    .drafts
+                    .set_text(&draft, |_| words.to_string());
+                cx.notify();
+            })),
+            on_submit: Some(heard(|this, words, cx| this.submit(&words, false, cx))),
+            on_send_now: Some(heard(|this, words, cx| this.submit(&words, true, cx))),
+            on_stop_agent: busy.then(|| {
+                Rc::new(move |_: &mut Window, _: &mut App| stops.interrupt())
+                    as Rc<dyn Fn(&mut Window, &mut App)>
+            }),
+            on_edit_queued: Some(with(Rc::new(move |model, id| {
+                model.composer().edit(id, &editing)
+            }))),
+            on_send_queued_now: Some(with(Rc::new(move |model, id| {
+                model
+                    .composer()
+                    .send_queued_now(id, &sending, model.last_sequence())
+            }))),
+            on_unqueue: Some(with(Rc::new(|model, id| {
+                model.conversation().take_back(id, || {});
+            }))),
+            on_remove_image: Some(with(Rc::new(|model, id| model.images().remove_image(id)))),
+            on_remove_file: Some(with(Rc::new(|model, id| model.images().remove_file(id)))),
+            ..ComposerHandlers::default()
+        };
+        let mut composer = Composer::new("coordinator-composer", props)
+            .handlers(handlers)
+            .commands(
+                self.commands(&head, &me, cx)
+                    .iter()
+                    .map(kit::command)
+                    .collect(),
+            )
+            .picks(model.composer().picks().iter().map(kit::picks).collect());
+        if let Some(notice) = self.notice(&head) {
+            composer = composer.notice(notice);
+        }
+        if let Some(session) = session
+            && let Some(context) = session
+                .context
+                .as_ref()
+                .filter(|context| context.size.get() > 0.0)
+        {
+            let (used, total) = (thousands(context.used.get()), thousands(context.size.get()));
+            let compacts = model.clone();
+            composer = composer.meter(
+                ContextRing::new("coordinator-context", used, total)
+                    .props(ContextRingProps {
+                        used,
+                        total,
+                        model: Some(thread_kit::model(&model.names().model(
+                            Some(&session.agent_id),
+                            session.model.as_deref(),
+                            session.account.as_deref(),
+                        ))),
+                        ..ContextRingProps::default()
+                    })
+                    .on_compact(move |_, _| compacts.conversation().compact())
+                    .on_clear({
+                        let me = me.clone();
+                        move |_, cx| {
+                            let _ = me.update(cx, |this, cx| this.ask(ClearKind::Forget, cx));
+                        }
+                    }),
+            );
+        }
+        if let Some(agents) = model.agents().filter(|agents| !agents.is_empty())
+            && let Some(choice) = model.chosen(&head)
+        {
+            let known = model.models();
+            let picks = model.clone();
+            composer = composer.picker(model_choice(
+                "coordinator-model",
+                text.coordinator,
+                known.as_ref().map_or(&[][..], |known| known.as_slice()),
+                &agents,
+                &choice,
+                &self.saved,
+                Rc::new(move |choice, _, _| {
+                    let session = picks.conversation().session();
+                    picks.lead().choose(session.as_ref(), choice);
+                }),
+            ));
+        }
+        let mut drawn = el(&STYLES, "composer").element(composer);
+        if let Some(dialog) = self.clear_dialog(&head, &me) {
+            drawn = drawn.element(dialog);
+        }
+        drawn.into_any_element()
+    }
+}

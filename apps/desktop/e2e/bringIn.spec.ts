@@ -5,10 +5,11 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 
 import { isoAfter } from '@althar/testing'
-import { expect, test } from '@playwright/test'
+import { test } from '@playwright/test'
 
 import { author, repository } from '../tests/repository'
-import { chooseFolder, launch, openAside, openMadeProject, shown, still, toFirstProject } from './support'
+import { expect, launch } from './driver/driver'
+import { openAside, openMadeProject, shown, toFirstProject } from './driver/flows'
 
 /*
  * Moving to Althar from other tools (docs/decisions/folders-and-runs.md, "Bringing in other tools' work"), in the
@@ -122,10 +123,11 @@ test('other tools’ worktrees, setup and conversations come in on the welcome, 
   )
   const theirs = [join(home, '.claude'), join(home, 'conductor'), join(home, 'orca')].map(digest)
 
-  const { electronApp, page } = await launch(home)
+  const app = await launch(home)
+  const page = app.window
   try {
     await toFirstProject(page)
-    await chooseFolder(electronApp, repo)
+    await app.chooseFolder(repo)
     await page.getByRole('button', { name: /Choose a folder/ }).click()
     await expect(
       page.getByRole('list', { name: 'Repositories for the project' }).getByRole('checkbox', { checked: true }).first(),
@@ -142,36 +144,36 @@ test('other tools’ worktrees, setup and conversations come in on the welcome, 
       await expect(card.getByRole('button', { name: new RegExp(`^${tool}`) })).toBeVisible()
     await expect(card.getByRole('button', { name: /^Conductor/ })).toContainText('1 worktree')
     await expect(page.getByRole('button', { name: 'Not now' })).toBeVisible()
-    await still(page)
-    await card.screenshot({ path: `${SHOTS}/found.png`, scale: 'css' })
+    await page.still()
+    await card.screenshot({ path: `${SHOTS}/found.png` })
 
     // Conductor's opens under its row, its worktree and setup to pick inside.
     await card.getByRole('button', { name: 'What’s in Conductor' }).click()
     await expect(card.getByRole('checkbox', { name: /^lima/ })).toBeVisible()
     await expect(card.getByRole('checkbox', { name: /Conductor’s setup/ })).toBeVisible()
-    await still(page)
-    await card.screenshot({ path: `${SHOTS}/open.png`, scale: 'css' })
+    await page.still()
+    await card.screenshot({ path: `${SHOTS}/open.png` })
 
     // Take all of Conductor, and one conversation of Claude Code's.
     await card.getByRole('button', { name: /^Conductor/ }).click()
     await card.getByRole('button', { name: 'What’s in Claude Code' }).click()
     await card.getByRole('checkbox', { name: /Gyroscope fixture flaky/ }).click()
-    await still(page)
-    await card.screenshot({ path: `${SHOTS}/taken.png`, scale: 'css' })
+    await page.still()
+    await card.screenshot({ path: `${SHOTS}/taken.png` })
     await page.getByRole('button', { name: 'Bring in 1 worktree, 1 setup and 1 conversation' }).click()
     await openMadeProject(page)
 
     // Conductor's worktree is a task held Up next, in Conductor's own folder, its conversation its history.
     const upNext = page.getByRole('region', { name: 'Up next' }).filter({ visible: true })
     await expect(upNext.getByText('Held. Starts when you say')).toBeVisible()
-    await still(page)
-    await upNext.screenshot({ path: `${SHOTS}/up-next.png`, scale: 'css' })
+    await page.still()
+    await upNext.screenshot({ path: `${SHOTS}/up-next.png` })
     await upNext.getByRole('button', { name: 'Checkout retry' }).click()
     await expect(shown(page, 'Brought in from Conductor').first()).toBeVisible()
     await expect(shown(page, 'Retry the checkout three times before failing').first()).toBeVisible()
     await expect(shown(page, 'Done: retry.ts retries three times.').first()).toBeVisible()
-    await still(page)
-    await page.screenshot({ path: `${SHOTS}/task.png`, scale: 'css' })
+    await page.still()
+    await page.screenshot({ path: `${SHOTS}/task.png` })
     // The conversation from the checkout is an aside beside the coordinator's, in the pill's menu.
     await page.keyboard.press('Escape')
     await page.getByRole('tablist', { name: 'Conversations' }).filter({ visible: true }).getByRole('tab', { selected: true }).click()
@@ -183,7 +185,7 @@ test('other tools’ worktrees, setup and conversations come in on the welcome, 
     expect(git(lima, 'status', '--porcelain')).toBe('?? notes.md')
     expect([join(home, '.claude'), join(home, 'conductor'), join(home, 'orca')].map(digest)).toEqual(theirs)
   } finally {
-    await electronApp.close()
+    await app.close()
   }
 })
 
@@ -202,23 +204,23 @@ test('a conversation brought in waits while Claude Code still has it open, and g
   const terminal = spawn(process.execPath, [join(home, 'bin', 'claude'), '--resume', id], { stdio: 'ignore' })
   const line = 'Claude Code still has this conversation open in another window. Close it there and send again.'
 
-  const { electronApp, page } = await launch(home)
+  const app = await launch(home)
+  const page = app.window
   // An aside's composer is a task's own, embedded: Reply, or while its lead works, to queue or steer.
   const composer = page.getByRole('textbox', { name: /^(Reply|Add to the queue|Steer the lead)/ }).filter({ visible: true })
   /** The conversation's column with its composer, at 1×. */
   const shoot = async (name: string) => {
     const box = await composer.boundingBox()
     if (box === null) return
-    await still(page)
+    await page.still()
     await page.screenshot({
       path: `${SHOTS}/${name}.png`,
       clip: { x: Math.max(0, box.x - 24), y: Math.max(0, box.y - 260), width: box.width + 48, height: box.height + 300 },
-      scale: 'css',
     })
   }
   try {
     await toFirstProject(page)
-    await chooseFolder(electronApp, repo)
+    await app.chooseFolder(repo)
     await page.getByRole('button', { name: /Choose a folder/ }).click()
     await expect(
       page.getByRole('list', { name: 'Repositories for the project' }).getByRole('checkbox', { checked: true }).first(),
@@ -245,10 +247,10 @@ test('a conversation brought in waits while Claude Code still has it open, and g
     await expect(page.getByText(line).filter({ visible: true })).toBeVisible()
     await expect(composer).toHaveValue('Is it fixed now?')
     for (const scheme of ['light', 'dark'] as const) {
-      await page.emulateMedia({ colorScheme: scheme })
+      await page.emulate({ colorScheme: scheme })
       await shoot(`open-elsewhere-${scheme}`)
     }
-    await page.emulateMedia({ colorScheme: 'light' })
+    await page.emulate({ colorScheme: 'light' })
 
     // Closed there, the same send goes.
     await stop(terminal)
@@ -259,7 +261,7 @@ test('a conversation brought in waits while Claude Code still has it open, and g
     await shoot('open-elsewhere-closed')
   } finally {
     await stop(terminal)
-    await electronApp.close()
+    await app.close()
   }
 })
 

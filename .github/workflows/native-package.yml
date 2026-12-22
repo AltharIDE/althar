@@ -1,0 +1,97 @@
+name: native-package
+
+# The native app as people get it (apps/native/scripts/package), on each system: packaged, then installed, opened,
+# updated from a feed on the runner and taken away again by `bun run smoke`, which says what each of those checks. Nobody
+# has a Mac or a Windows machine at hand, so this is what shows that a package works there. Signed ad hoc on macOS and
+# not at all on Windows: a release's signing and notarizing are laid out in the same script and want only their secrets.
+#
+# Run by hand, or from the branch the native port is checked from, until the app ships: then a release makes it.
+on:
+  workflow_dispatch:
+  push:
+    branches: [claude/native-ci]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-package-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  package:
+    name: Native package (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 75
+    defaults:
+      run:
+        working-directory: apps/native
+        shell: bash
+    env:
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - uses: actions/checkout@v5
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .node-version
+      - uses: ./.github/actions/electron
+        with:
+          binary: 'false'
+      - if: runner.os == 'Linux'
+        run: >-
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends libxkbcommon-dev libxkbcommon-x11-dev
+          libwayland-dev libx11-xcb-dev libxcb1-dev libfontconfig-dev libfreetype-dev libzstd-dev ninja-build xvfb
+          mesa-vulkan-drivers rpm
+      - if: runner.os == 'macOS'
+        run: command -v ninja || brew install ninja
+      - if: runner.os == 'Windows'
+        run: command -v ninja || choco install ninja -y --no-progress
+      - run: rustup show
+      - id: built
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            apps/native/target
+            !apps/native/target/release/libcef.so
+            !apps/native/target/release/libcef.dll
+          key: native-package-built-${{ matrix.os }}-${{ hashFiles('apps/native/Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: native-package-built-${{ matrix.os }}-
+      - id: package
+        run: bun run package --unsigned
+      - if: ${{ !cancelled() && steps.package.outcome == 'success' && steps.built.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            apps/native/target
+            !apps/native/target/release/libcef.so
+            !apps/native/target/release/libcef.dll
+          key: native-package-built-${{ matrix.os }}-${{ hashFiles('apps/native/Cargo.lock', 'rust-toolchain.toml') }}
+      - name: Install, open, update and take away
+        timeout-minutes: 15
+        run: ${{ runner.os == 'Linux' && 'xvfb-run -a -s "-screen 0 1400x900x24" ' || '' }}bun run smoke
+      # To install by hand on a machine of one's own: a Mac opens an app signed ad hoc only once its quarantine is
+      # taken off (`xattr -dr com.apple.quarantine Althar.app`), and Windows' SmartScreen warns (More info, Run anyway).
+      - if: ${{ !cancelled() && steps.package.outcome == 'success' }}
+        uses: actions/upload-artifact@v6
+        with:
+          name: native-${{ matrix.os }}
+          path: |
+            apps/native/out/dist/*.dmg
+            apps/native/out/dist/*-setup.exe
+            apps/native/out/dist/*.AppImage
+            apps/native/out/dist/*.deb
+          if-no-files-found: error
+          retention-days: 7

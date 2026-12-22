@@ -4,7 +4,21 @@
 use std::{cell::RefCell, rc::Rc};
 
 use althar_kit::css::El;
+#[cfg(feature = "composer")]
+use althar_kit::foundations::vocabulary::Delivery;
+#[cfg(feature = "composer")]
+use althar_kit_composer::composer::{Composer, ComposerHandlers, ComposerProps};
+#[cfg(feature = "composer")]
+use althar_kit_reads::shell::DocRef;
 use althar_kit_reads::shell::{ThreadShell, ThreadShellProvider};
+#[cfg(feature = "composer")]
+use althar_kit_thread::{
+    doc_panel::{DocPanel, DocPanelProps},
+    part::Held,
+    thread::Thread,
+    turn::{Turn, prose},
+    you::You,
+};
 use althar_kit_thread::{
     part::IntoEl as _,
     task_face::TaskFace,
@@ -13,8 +27,10 @@ use althar_kit_thread::{
         navigation::{self, ThreadStop},
     },
 };
+#[cfg(feature = "composer")]
+use gpui_kit::AnyElement;
 use gpui_kit::{
-    App, IntoElement, ParentElement as _, SharedString, Styled as _, Window, canvas, div,
+    App, ElementId, IntoElement, ParentElement as _, SharedString, Styled as _, Window, canvas, div,
 };
 
 use super::flow::{held, says};
@@ -45,10 +61,142 @@ pub fn register(registry: &mut Registry) {
                     shell.open_step =
                         Some(Rc::new(move |step, _, _| open.call(step.id.to_string())));
                 }
+                if let Some(open) = value.handler("openFile") {
+                    shell.open_file =
+                        Some(Rc::new(move |file, _, _| open.call(file.path.to_string())));
+                }
+                if let Some(open) = value.handler("openLink") {
+                    shell.open_link = Some(Rc::new(move |href, _, _| open.call(href.to_string())));
+                }
+                if let Some(open) = value.handler("openCanvas") {
+                    shell.open_canvas = Some(Rc::new(move |canvas, _, _| {
+                        open.call(canvas.canvas_id.to_string())
+                    }));
+                }
+                shell.opened_canvas = value.get("openedCanvas");
             }
-            ThreadShellProvider::new(shell, div().children(props.children())).into_any_element()
+            // A provider has no element of its own.
+            let mut children = props.children();
+            let held = match children.len() {
+                1 => children.remove(0),
+                _ => div().children(children).into_any_element(),
+            };
+            ThreadShellProvider::new(shell, held).into_any_element()
         },
     );
+    #[cfg(feature = "composer")]
+    registry.local(STORIES, "Face", face);
+}
+
+#[cfg(feature = "composer")]
+const STORIES: &str = "src/thread/TaskFace/TaskFace.stories.tsx";
+
+/// What `Face`'s host keeps: the document open beside the thread, what is written, and what was said since.
+#[cfg(feature = "composer")]
+#[derive(Clone, Default)]
+struct Hosted {
+    doc: Option<DocRef>,
+    draft: SharedString,
+    said: Vec<SharedString>,
+}
+
+/// `Face`: the host a product would write. What is sent while the lead is idle it answers; while it works, it waits.
+#[cfg(feature = "composer")]
+fn face(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
+    let id = props.id();
+    let busy = props.bool("busy");
+    let hosted = window.use_keyed_state((id.clone(), "hosted"), cx, |_, _| Hosted {
+        doc: props.get("initialDoc"),
+        ..Hosted::default()
+    });
+    let now = hosted.read(cx).clone();
+    let kept = hosted.clone();
+    let shell = ThreadShell {
+        open_doc: Some(Rc::new(move |doc, _, cx| {
+            kept.update(cx, |hosted, cx| {
+                hosted.doc = Some(doc);
+                cx.notify();
+            })
+        })),
+        open_image: Some(Rc::new(|_, _, _, _| {})),
+        ..ThreadShell::default()
+    };
+    let (change, send) = (hosted.clone(), hosted.clone());
+    let composer = Composer::new(
+        (id.clone(), "composer"),
+        ComposerProps {
+            value: now.draft.clone(),
+            placeholder: "Tell the lead".into(),
+            hint: Some("/".into()),
+            busy,
+            ..ComposerProps::default()
+        },
+    )
+    .handlers(ComposerHandlers {
+        on_change: Some(Rc::new(move |draft, _, cx| {
+            change.update(cx, |hosted, cx| {
+                hosted.draft = draft;
+                cx.notify();
+            })
+        })),
+        on_submit: Some(Rc::new(move |text, _, cx| {
+            send.update(cx, |hosted, cx| {
+                hosted.draft = SharedString::default();
+                hosted.said.push(text);
+                cx.notify();
+            })
+        })),
+        ..ComposerHandlers::default()
+    });
+    let children = props.nodes("children");
+    let mut prompts = Vec::new();
+    prompts_of(&children, &mut prompts);
+    let mut thread = held(children, window, cx);
+    for (at, text) in now.said.iter().enumerate() {
+        prompts.push(text.to_string());
+        let you = You::new((id.clone(), format!("you-{at}")))
+            .at("just now")
+            .delivery(if busy {
+                Delivery::Queued
+            } else {
+                Delivery::Delivered
+            })
+            .said(text.clone());
+        thread.push(Held::part(you, window, cx));
+        if !busy {
+            let model = crate::stories::reads::code::fixture_of("world/models", "OPUS");
+            let answer = prose(false)
+                .text("Understood. I’ll take that into what I do next and say here what changed.");
+            let turn = Turn::model((id.clone(), format!("turn-{at}")), model)
+                .at("just now")
+                .held([Held::El(answer)]);
+            thread.push(Held::part(turn, window, cx));
+        }
+    }
+    let thread = Thread::new((id.clone(), "thread"), "Task 432")
+        .busy(busy)
+        .held(thread);
+    let mut face = TaskFace::new((id.clone(), "face"))
+        .composer(composer)
+        .held([Held::part(thread, window, cx)]);
+    if let Some(doc) = now.doc {
+        face = face.panel(DocPanel::new(
+            (id.clone(), "doc"),
+            DocPanelProps {
+                doc,
+                ..DocPanelProps::default()
+            },
+            move |_, cx| {
+                hosted.update(cx, |hosted, cx| {
+                    hosted.doc = None;
+                    cx.notify();
+                })
+            },
+        ));
+    }
+    let face = navigated(&id, face, prompts, window, cx);
+    let page = div().w_full().h(window.viewport_size().height).child(face);
+    ThreadShellProvider::new(shell, page).into_any_element()
 }
 
 pub fn part(props: &Props, window: &mut Window, cx: &mut App) -> El {
@@ -67,10 +215,20 @@ pub fn part(props: &Props, window: &mut Window, cx: &mut App) -> El {
     if let Some(unseen) = props.f32("unseen") {
         face = face.unseen(unseen as u32);
     }
-    // The navigator the web's face draws over its scroller: its stops are the person's messages in the thread, and
-    // where they stand is read from what the last frame drew, as the web's reads its scroller.
     let mut prompts = Vec::new();
     prompts_of(&props.nodes("children"), &mut prompts);
+    navigated(&props.id(), face, prompts, window, cx)
+}
+
+/// The face with the navigator the web's draws over its scroller: its stops are the person's messages in the thread,
+/// and where they stand is read from what the last frame drew, as the web's reads its scroller.
+fn navigated(
+    id: &ElementId,
+    mut face: TaskFace,
+    prompts: Vec<String>,
+    window: &mut Window,
+    cx: &mut App,
+) -> El {
     let stops: Vec<ThreadStop> = prompts
         .into_iter()
         .enumerate()
@@ -82,7 +240,7 @@ pub fn part(props: &Props, window: &mut Window, cx: &mut App) -> El {
         })
         .collect();
     let stood = window
-        .use_keyed_state((props.id(), "stood"), cx, |_, _| Stood::default())
+        .use_keyed_state((id.clone(), "stood"), cx, |_, _| Stood::default())
         .read(cx)
         .clone();
     let (tops, overflow) = stood.0.borrow().clone();
@@ -91,7 +249,7 @@ pub fn part(props: &Props, window: &mut Window, cx: &mut App) -> El {
         tops.get(at).copied()
     });
     face = face.navigator(
-        ThreadNavigator::new((props.id(), "navigator"), stops)
+        ThreadNavigator::new((id.clone(), "navigator"), stops)
             .active(active)
             .overflow(overflow),
     );
