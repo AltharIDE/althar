@@ -6,7 +6,7 @@
 //! what it handed back) and one fact. A task an automation's run started says which, quietly, at its foot, as one
 //! another task's lead started says that task. Last, what it offers to do: a strip its width.
 //!
-//! The web's `title` on its cut lines (the whole of them on hover) has no counterpart in GPUI.
+//! Its cut lines have the web's `title`, the whole of them on hover.
 
 use std::rc::Rc;
 
@@ -133,6 +133,7 @@ pub struct BoardCard {
     corner: Option<AnyElement>,
     on_open: Option<Open>,
     on_open_started_by: Option<Open>,
+    kind_words: Option<SharedString>,
     style: StyleRefinement,
 }
 
@@ -148,6 +149,7 @@ impl BoardCard {
             corner: None,
             on_open: None,
             on_open_started_by: None,
+            kind_words: None,
             style: StyleRefinement::default(),
         }
     }
@@ -184,6 +186,12 @@ impl BoardCard {
 
     pub fn on_open(mut self, open: impl Fn(&mut Window, &mut App) + 'static) -> BoardCard {
         self.on_open = Some(Rc::new(open));
+        self
+    }
+
+    /// The window's own words for what it makes (`text.kind`): Prüfung.
+    pub fn kind_words(mut self, words: impl Into<SharedString>) -> BoardCard {
+        self.kind_words = Some(words.into());
         self
     }
 
@@ -305,15 +313,16 @@ impl RenderOnce for BoardCard {
         let id = self.id;
         let props = self.props;
         let status = props.status.unwrap_or(TaskStatus::Running);
-        let own = match props.kind {
-            None => "",
-            Some(TaskKind::Review) => text.kind.review,
-            Some(TaskKind::Change) => text.kind.change,
-            Some(TaskKind::Plain) => text.kind.plain,
+        let own: SharedString = match (self.kind_words, props.kind) {
+            (_, None) => "".into(),
+            (Some(words), _) => words,
+            (None, Some(TaskKind::Review)) => text.kind.review.into(),
+            (None, Some(TaskKind::Change)) => text.kind.change.into(),
+            (None, Some(TaskKind::Plain)) => text.kind.plain.into(),
         };
         let named: SharedString = match props.local {
-            true => text.local(own).into(),
-            false => own.into(),
+            true => text.local(&own).into(),
+            false => own,
         };
         let shell = card(&id, Shape::Card, props.current, self.on_open.clone())
             .class(&STYLES, "card")
@@ -387,10 +396,10 @@ impl RenderOnce for BoardCard {
         let changes = props.changes.filter(|changes| *changes > 1).map(|changes| {
             let marks = props.marks.iter().enumerate().map(|(at, mark)| {
                 let tone = match mark.tone {
-                    ChangeMarkTone::Signal => "mark markSignal",
-                    ChangeMarkTone::Live => "mark markLive",
-                    ChangeMarkTone::Danger => "mark markDanger",
-                    ChangeMarkTone::Ok => "mark markOk",
+                    ChangeMarkTone::Signal => "mark mark-signal",
+                    ChangeMarkTone::Live => "mark mark-live",
+                    ChangeMarkTone::Danger => "mark mark-danger",
+                    ChangeMarkTone::Ok => "mark mark-ok",
                     ChangeMarkTone::Still => "mark",
                 };
                 el(&STYLES, tone)
@@ -400,6 +409,8 @@ impl RenderOnce for BoardCard {
                         .id((id.clone(), SharedString::from(format!("mark-{at}"))))
                         .role(Role::ListItem))
                     .observed()
+                    .attr("role", "listitem")
+                    .attr("title", mark.says.clone())
                     .inline(VisuallyHidden::new(mark.says.clone()))
             });
             el(&STYLES, "changes")

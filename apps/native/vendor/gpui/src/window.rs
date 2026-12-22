@@ -4,8 +4,8 @@ use crate::DebugFrameOverlayMode;
 use crate::Inspector;
 #[cfg(feature = "profiler")]
 use crate::profiler;
-use crate::subscription::SingleSubscriberSet;
 use crate::stacking::StackMark;
+use crate::subscription::SingleSubscriberSet;
 use crate::taffy::TaffyLayoutEngine;
 use crate::{
     Action, AnyDrag, AnyElement, AnyImageCache, AnyTooltip, AnyView, App, AppContext, Arena, Asset,
@@ -7466,7 +7466,10 @@ impl Window {
         let old_modality = self.last_input_modality;
         self.last_input_modality = match &event {
             PlatformInput::KeyDown(_) => InputModality::Keyboard,
-            PlatformInput::MouseMove(_) | PlatformInput::MouseDown(_) => InputModality::Mouse,
+            // A file dragged in from another app comes with no mouse moves of its own.
+            PlatformInput::MouseMove(_)
+            | PlatformInput::MouseDown(_)
+            | PlatformInput::FileDrop(_) => InputModality::Mouse,
             PlatformInput::Touch(_) => InputModality::Touch,
             _ => self.last_input_modality,
         };
@@ -11259,6 +11262,53 @@ mod tests {
         path: PathBuf,
         observed_drag_moves: Rc<RefCell<Vec<Point<Pixels>>>>,
         observed_drops: Rc<RefCell<Vec<PathBuf>>>,
+    }
+
+    /// A file dragged in from another app comes with no mouse moves of its own, so what is under it is found though the
+    /// last thing the person did was type.
+    #[gpui::test]
+    fn a_file_is_dropped_after_typing(cx: &mut TestAppContext) {
+        struct Target(Rc<RefCell<Vec<PathBuf>>>);
+
+        impl Render for Target {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let dropped = self.0.clone();
+                div()
+                    .size_full()
+                    .on_drop(move |paths: &ExternalPaths, _, _| {
+                        dropped.borrow_mut().extend(paths.paths().to_vec());
+                    })
+            }
+        }
+
+        let dropped = Rc::new(RefCell::new(Vec::new()));
+        let window = cx.add_window({
+            let dropped = dropped.clone();
+            move |_, _| Target(dropped)
+        });
+        let position = point(px(10.), px(10.));
+        let path = PathBuf::from("/tmp/notes.md");
+        cx.update_window(window.into(), |_, window, cx| {
+            window.draw(cx).clear(cx);
+            for event in [
+                PlatformInput::KeyDown(crate::KeyDownEvent {
+                    keystroke: Keystroke::parse("a").unwrap(),
+                    is_held: false,
+                    prefer_character_input: false,
+                }),
+                PlatformInput::FileDrop(FileDropEvent::Entered {
+                    position,
+                    paths: ExternalPaths([path.clone()].into_iter().collect()),
+                }),
+                PlatformInput::FileDrop(FileDropEvent::Pending { position }),
+                PlatformInput::FileDrop(FileDropEvent::Submit { position }),
+            ] {
+                window.dispatch_event(event, cx);
+                window.draw(cx).clear(cx);
+            }
+        })
+        .unwrap();
+        assert_eq!(*dropped.borrow(), [path]);
     }
 
     struct FileDropExitView(Rc<Cell<usize>>);

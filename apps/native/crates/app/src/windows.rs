@@ -31,14 +31,13 @@ use gpui_kit::{
     WindowOptions, point, px, size,
 };
 
-use crate::edge::EdgeDoes as _;
 use crate::elsewhere_host::ElsewhereHost;
 #[cfg(feature = "test-hooks")]
 use crate::hooks;
 use crate::places::Places;
 use crate::{
-    ATTENTION_HERE, Act, Shell, ask_quit_in, chrome, computer, dictation, editors_elsewhere,
-    elsewhere, pages, window_host, window_icon, window_size, workspace_updates, zoom,
+    ATTENTION_HERE, Shell, ask_quit_in, chrome, computer, dictation, editors_elsewhere, elsewhere,
+    pages, window_host, window_icon, window_size, workspace_updates, zoom,
 };
 use althar_shell::quit::{LastClosed, last_closed_does};
 use althar_window::host::Hosted;
@@ -258,8 +257,18 @@ impl Shell {
     /// What every window needs of the app, set as each opens.
     fn set_up_windows(self: &Rc<Shell>, cx: &mut App) {
         dictation::set_up(&Places::here().profile, cx);
-        let opens = Act(self.clone());
-        computer::set_up(move |thread, cx| opens.open_thread(thread, cx), cx);
+        let opens = self.clone();
+        computer::set_up(
+            move |thread, cx| {
+                let thread = thread.to_owned();
+                opens.forward_here(cx);
+                opens.on_here(
+                    move |view, cx| view.update(cx, |view, cx| view.go_to_asking(&thread, cx)),
+                    cx,
+                );
+            },
+            cx,
+        );
         let (elsewhere, workspaces) = (self.elsewhere.clone(), self.workspaces.clone());
         let async_cx = cx.to_async();
         let editors = move |id: &str| {
@@ -275,6 +284,9 @@ impl Shell {
         // A link pressed opens in the browser, as the window it is in may: over https, or on this computer; one on a
         // workspace elsewhere only what the web reaches (Electron's `setWindowOpenHandler`).
         let opens = |address: &str, cx: &mut App| {
+            if althar_window::views::host(cx).open_preview(address, cx) {
+                return;
+            }
             if let Some(address) = outside_address(address) {
                 althar_window::views::host(cx).open_page(&address);
             }
@@ -311,11 +323,13 @@ impl Shell {
             HERE => self.host.clone(),
             _ => {
                 let saved = workspace.workspace();
-                Rc::new(ElsewhereHost(
-                    self.host.clone(),
-                    saved.is_some_and(|one| one.ssh().is_some()),
-                    (self.pictures).of(saved.map(|one| one.workspace_id.clone())),
-                ))
+                Rc::new(ElsewhereHost {
+                    here: self.host.clone(),
+                    id: id.to_owned(),
+                    over_ssh: saved.is_some_and(|one| one.ssh().is_some()),
+                    pictures: (self.pictures).of(saved.map(|one| one.workspace_id.clone())),
+                    previews: self.previews.clone(),
+                })
             }
         };
         if self.elsewhere.owner_of(id).is_none() {
@@ -741,6 +755,7 @@ impl Shell {
                 self.windows.places.borrow_mut().gone(&id);
                 view.read(cx).gone(cx);
                 self.reported.borrow_mut().remove(&id);
+                self.previews.closed(&id, cx);
                 if !quitting {
                     self.elsewhere.closed(&id);
                 }

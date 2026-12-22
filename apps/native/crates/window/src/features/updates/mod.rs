@@ -3,6 +3,7 @@
 //!
 
 pub mod hidden;
+#[cfg(feature = "views")]
 pub mod model;
 #[cfg(feature = "views")]
 pub mod view;

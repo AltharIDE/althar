@@ -42,7 +42,11 @@
 //! Not done: right-to-left text, and an `inline-block` of several lines sits on its first line's baseline rather
 //! than its last's.
 
-use std::{cell::RefCell, ops::Range, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    ops::Range,
+    rc::Rc,
+};
 
 use gpui_kit::{
     AlignItems, AnyElement, App, AvailableSpace, Bounds, Corners, CursorStyle, DispatchPhase,
@@ -219,7 +223,8 @@ impl Styled for Span {
 pub struct Atom {
     element: AnyElement,
     baseline: Baseline,
-    align: VerticalAlign,
+    /// Where the line is told to put it: where its own element says, if it isn't ([`say_align`]).
+    align: Option<VerticalAlign>,
     /// The element it is, where its words can be selected.
     pub(crate) standing: Option<Stand>,
 }
@@ -229,7 +234,7 @@ impl Atom {
         Atom {
             element: element.into_any_element(),
             baseline: Baseline::Auto,
-            align: VerticalAlign::Baseline,
+            align: None,
             standing: None,
         }
     }
@@ -240,9 +245,34 @@ impl Atom {
     }
 
     pub fn vertical_align(mut self, align: VerticalAlign) -> Self {
-        self.align = align;
+        self.align = Some(align);
         self
     }
+}
+
+thread_local! {
+    /// Whether a box in a line is being laid out whose own element hasn't been met yet.
+    static ASKED: Cell<bool> = const { Cell::new(false) };
+    /// Where that element says it sits in the line.
+    static SAID: Cell<Option<VerticalAlign>> = const { Cell::new(None) };
+}
+
+/// What an element's own CSS says of where it sits in a line (`vertical-align`), said as it is laid out: heard where it
+/// is the outermost of a box in one. So a component's root is placed by its own module's rule, as on the web, whoever
+/// puts it in the line.
+pub(crate) fn say_align(align: impl FnOnce() -> Option<VerticalAlign>) {
+    if ASKED.replace(false) {
+        SAID.set(align());
+    }
+}
+
+/// Lays out a box in a line, and gives back where its own element says it sits in it.
+fn asking<R>(lay_out: impl FnOnce() -> R) -> (R, Option<VerticalAlign>) {
+    let outer = (ASKED.replace(true), SAID.take());
+    let laid = lay_out();
+    let said = SAID.replace(outer.1);
+    ASKED.set(outer.0);
+    (laid, said)
 }
 
 enum Item {
@@ -276,6 +306,18 @@ pub struct Inline {
     hosted: Vec<bool>,
 }
 
+thread_local! {
+    /// What the picture measured last says of its shape ([`keeps_its_shape`]).
+    static SHAPE: Cell<Option<Size<Pixels>>> = const { Cell::new(None) };
+}
+
+/// Said by a picture as it is measured, `size` as it comes out: narrower, it is as much shorter. A line that holds it then
+/// knows how tall it is where its block has it narrower, before its block's height is settled, and nothing is laid out
+/// again for it.
+pub fn keeps_its_shape(size: Size<Pixels>) {
+    SHAPE.set(Some(size));
+}
+
 struct DrawnAtom {
     element: AnyElement,
     /// Its strut and row, once laid out, and where its baseline is taken from.
@@ -288,13 +330,14 @@ struct DrawnAtom {
 }
 
 impl DrawnAtom {
-    /// Its size laid out in a width, and its baseline from its top.
+    /// Its size laid out in a width, its baseline from its top, and whether it is a picture, which keeps its shape.
     fn measure(
         &mut self,
         width: AvailableSpace,
         window: &mut Window,
         cx: &mut App,
-    ) -> (Size<Pixels>, Pixels) {
+    ) -> (Size<Pixels>, Pixels, bool) {
+        SHAPE.take();
         let DrawnAtom {
             element,
             strut,
@@ -314,7 +357,11 @@ impl DrawnAtom {
             Baseline::Bottom => measured.height,
             Baseline::At(baseline) => baseline,
         };
-        (measured, baseline)
+        let shaped = SHAPE.take().is_some_and(|shape| {
+            (shape.width - measured.width).abs() < px(0.5)
+                && (shape.height - measured.height).abs() < px(0.5)
+        });
+        (measured, baseline, shaped)
     }
 }
 
@@ -482,6 +529,8 @@ struct AtomBox {
     /// Its baseline, from its top.
     baseline: Pixels,
     align: VerticalAlign,
+    /// Narrower, it is as much shorter.
+    shaped: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1124,12 +1173,13 @@ impl Core {
                         inherits,
                         shown: false,
                     };
-                    let (measured, baseline) =
-                        drawn.measure(AvailableSpace::MaxContent, reader.window, cx);
+                    let ((measured, baseline, shaped), said) =
+                        asking(|| drawn.measure(AvailableSpace::MaxContent, reader.window, cx));
                     reader.core.atoms.push(AtomBox {
                         size: measured,
                         baseline,
-                        align: atom.align,
+                        align: atom.align.or(said).unwrap_or_default(),
+                        shaped,
                     });
                     inline.drawn.push(drawn);
                     let mut object = [0; 4];
@@ -2378,11 +2428,32 @@ impl Core {
     fn at_width(&mut self, wrap: Option<Pixels>, window: &Window) -> &Laid {
         let found = self.laid.iter().position(|laid| laid.wrap == wrap);
         let index = found.unwrap_or_else(|| {
+            let whole = self.fit(wrap);
             let laid = self.lay_out(wrap, window);
+            for (index, size, baseline) in whole {
+                (self.atoms[index].size, self.atoms[index].baseline) = (size, baseline);
+            }
             self.laid.push(laid);
             self.laid.len() - 1
         });
         &self.laid[index]
+    }
+
+    /// Has each picture wider than `wrap` as narrow as it and as much shorter, as it is drawn there; what each was.
+    fn fit(&mut self, wrap: Option<Pixels>) -> Vec<(usize, Size<Pixels>, Pixels)> {
+        let Some(wrap) = wrap.filter(|wrap| *wrap > px(0.)) else {
+            return Vec::new();
+        };
+        (self.atoms.iter_mut().enumerate())
+            .filter(|(_, atom)| atom.shaped && atom.size.width > wrap)
+            .map(|(index, atom)| {
+                let was = (index, atom.size, atom.baseline);
+                let share = wrap / atom.size.width;
+                atom.size = size(wrap, atom.size.height * share);
+                atom.baseline *= share;
+                was
+            })
+            .collect()
     }
 
     fn drawn(&self) -> Option<&Laid> {
@@ -2514,7 +2585,7 @@ impl Element for Inline {
             let Some(core) = core.as_mut() else {
                 return clicks;
             };
-            for (index, (size, baseline)) in fitted {
+            for (index, (size, baseline, _)) in fitted {
                 if size != core.atoms[index].size {
                     core.atoms[index].size = size;
                     core.atoms[index].baseline = baseline;
@@ -3417,6 +3488,54 @@ mod tests {
             seen[1].size.width,
             px(40.),
             "a box that fits is as wide as it is"
+        );
+    }
+
+    /// A picture wider than its block keeps to it and its shape, and what comes after it stands right under it: the
+    /// block is as tall as the picture is drawn.
+    #[test]
+    fn a_picture_wider_than_its_block_is_as_much_shorter_and_so_is_its_block() {
+        use crate::foundations::picture::Still;
+
+        let mut app = app();
+        let cx = app.add_empty_window();
+        cx.simulate_scale_factor_change(1.);
+        let image = std::sync::Arc::new(gpui_kit::RenderImage::new(vec![image::Frame::new(
+            image::RgbaImage::new(400, 200),
+        )]));
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        let record = |seen: &Rc<RefCell<Vec<Bounds<Pixels>>>>| {
+            let seen = seen.clone();
+            canvas(
+                move |bounds, _, _| seen.borrow_mut().push(bounds),
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .size_full()
+        };
+        cx.draw(
+            point(px(0.), px(0.)),
+            size(px(900.), px(900.)).map(AvailableSpace::Definite),
+            |_, cx| {
+                let theme = *cx.theme();
+                let picture = div()
+                    .relative()
+                    .min_w_0()
+                    .child(Still::new(image))
+                    .child(record(&seen));
+                div()
+                    .root_type(&theme)
+                    .w(px(100.))
+                    .child(Inline::new().atom(picture))
+                    .child(div().relative().h(px(10.)).child(record(&seen)))
+            },
+        );
+        let seen = seen.borrow();
+        assert_eq!(seen[0].size, size(px(100.), px(50.)), "{seen:?}");
+        // Under it, but for the room a line keeps under its baseline.
+        assert!(
+            seen[1].top() >= px(50.) && seen[1].top() < px(62.),
+            "{seen:?}"
         );
     }
 

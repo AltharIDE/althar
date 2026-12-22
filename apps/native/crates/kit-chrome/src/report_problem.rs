@@ -7,7 +7,7 @@
 //! address of `image/svg+xml`), laid in its frame as `object-fit: cover; object-position: top left` lays it; a raster
 //! picture is not drawn, as the kit has no decoder for one yet.
 
-use std::{cell::Cell, rc::Rc};
+use std::{cell::Cell, rc::Rc, sync::Arc};
 
 use althar_kit::{
     css::{El, Module, el},
@@ -18,10 +18,11 @@ use althar_kit::{
     },
 };
 use althar_words::words;
+use base64::Engine as _;
 use gpui_kit::{
-    AnyElement, App, ElementId, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
-    RenderOnce, Role, SharedString, StatefulInteractiveElement as _, Window, div,
-    prelude::FluentBuilder as _,
+    AnyElement, App, ElementId, Entity, Image, ImageFormat, InteractiveElement as _, IntoElement,
+    ObjectFit, ParentElement as _, RenderOnce, Role, SharedString, StatefulInteractiveElement as _,
+    Styled as _, StyledImage as _, Window, div, img, prelude::FluentBuilder as _, relative,
 };
 use serde::Deserialize;
 
@@ -202,6 +203,27 @@ pub fn cover_document(address: &str) -> Option<String> {
     Some(format!("{crop}{}", &svg[root_end..]))
 }
 
+/// The PNG a data address holds, as the app takes a window's picture, and its width over its height.
+fn png_of(address: &str) -> Option<(Arc<Image>, f32)> {
+    let body = address.strip_prefix("data:image/png;base64,")?;
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(body)
+        .ok()?;
+    // Its first chunk, after the signature, says its size.
+    let side = |at: usize| Some(u32::from_be_bytes(bytes.get(at..at + 4)?.try_into().ok()?));
+    let (width, height) = (side(16)?, side(20)?);
+    (bytes.starts_with(b"\x89PNG\r\n\x1a\n") && width > 0 && height > 0).then(|| {
+        let ratio = width as f32 / height as f32;
+        (Arc::new(Image::from_bytes(ImageFormat::Png, bytes)), ratio)
+    })
+}
+
+/// How wide and high a picture of `ratio` is laid in the frame, in the frame's own sides, so that it covers it.
+fn covers(ratio: f32) -> (f32, f32) {
+    let wider = ratio / SHOT_RATIO;
+    (wider.max(1.), (1. / wider).max(1.))
+}
+
 impl RenderOnce for ReportProblem {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = &words().kit.chrome.report_problem;
@@ -231,6 +253,11 @@ impl RenderOnce for ReportProblem {
         }
 
         let has_shot = props.screenshot.is_some();
+        // Read once: a window's picture is long.
+        let png = window.use_keyed_state((id.clone(), "png"), cx, |_, _| {
+            props.screenshot.as_deref().and_then(png_of)
+        });
+        let png = png.read(cx).clone();
         let form = window.use_keyed_state((id.clone(), "form"), cx, {
             let email = props.default_email.to_string();
             move |_, _| Form {
@@ -352,17 +379,33 @@ impl RenderOnce for ReportProblem {
 
         let screenshot_option = props.screenshot.as_ref().map(|address| {
             let picture = shot
-                .then(|| cover_document(address))
+                .then(|| match &png {
+                    Some((png, ratio)) => {
+                        let (wide, high) = covers(*ratio);
+                        // From its top left: what is over the frame's sides is cut.
+                        let laid = img(png.clone())
+                            .absolute()
+                            .top_0()
+                            .left_0()
+                            .w(relative(wide))
+                            .h(relative(high))
+                            .object_fit(ObjectFit::Fill);
+                        Some(laid.into_any_element())
+                    }
+                    None => cover_document(address)
+                        .map(|document| Picture::new(document).into_any_element()),
+                })
                 .flatten()
-                .map(|document| {
+                .map(|picture| {
                     El::new()
                         .tag("img")
+                        .style("position", "relative")
                         .on(div()
                             .id((id.clone(), "picture"))
                             .role(Role::Image)
                             .aria_label(t.screenshot_alt))
                         .observed()
-                        .element(Picture::new(document))
+                        .element(picture)
                 });
             let frame = el(&STYLES, "shot")
                 .when(!shot, |frame| frame.class(&STYLES, "shotOff"))
@@ -694,5 +737,26 @@ mod tests {
         let document = cover_document(SHOT).expect("an svg");
         assert!(document.contains(r#"viewBox="0 0 1280 800""#), "{document}");
         assert!(cover_document("data:image/png;base64,AAAA").is_none());
+        // A picture of pixels, laid over the frame: a wide one by its height, a tall one by its width.
+        assert_eq!(covers(SHOT_RATIO), (1., 1.));
+        assert_eq!(covers(SHOT_RATIO * 2.), (2., 1.));
+        assert_eq!(covers(SHOT_RATIO / 2.), (1., 2.));
+    }
+
+    /// The app takes the window as a PNG: the person sees what goes, before it goes.
+    #[test]
+    fn shows_the_picture_the_app_takes() {
+        const PNG: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAADklEQVR4nGP4z8AAQv8BD/kD/YURmXYAAAAASUVORK5CYII=";
+        let (_, ratio) = png_of(PNG).expect("a png");
+        assert_eq!(ratio, 2.);
+        assert!(png_of("data:image/png;base64,AAAA").is_none());
+        let (mut app, sent) = (harness::app(), sent());
+        let shown = ReportProblemProps {
+            screenshot: Some(PNG.into()),
+            ..props()
+        };
+        let cx = harness::open(&mut app, report(shown, &sent));
+        harness::after(tokens::ENTER, cx);
+        harness::node(cx, Role::Image, "Screenshot of this window");
     }
 }

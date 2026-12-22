@@ -12,6 +12,14 @@ pub fn register(registry: &mut Registry) {
 
 fn board_card(props: &Props, _: &mut Window, _: &mut App) -> AnyElement {
     let mut card = props.placed(BoardCard::new(props.id(), props.de::<BoardCardProps>()));
+    // The window's own words for its kind (`text.kind.review`), where the story translates them.
+    if let Some(words) = props
+        .at("text")
+        .and_then(|text| text.at("kind"))
+        .and_then(|kinds| kinds.str(props.str("kind")?).map(str::to_owned))
+    {
+        card = card.kind_words(words);
+    }
     if let Some(object) = props.node("object") {
         card = card.object(object);
     }
