@@ -438,6 +438,11 @@ export const launchNative = async (home: string, env: Record<string, string>, op
         state((element) => element.disabled),
         not,
       ),
+      toBeEditable: is(
+        'false',
+        state((element) => element.disabled === true || element.readOnly === true),
+        not,
+      ),
       toBeFocused: is(
         'true',
         state((element) => element.focused),
