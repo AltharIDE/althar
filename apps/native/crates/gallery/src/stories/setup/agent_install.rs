@@ -47,8 +47,10 @@ fn downloading(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
         "name": "OpenCode", "brand": "opencode", "size": "45 MB",
     }))
     .expect("OpenCode's props read as AgentInstall's");
+    let heard = props.module_mock("onInstall");
     AgentInstall::new(id, AgentInstallProps { state, ..given })
         .on_install(move |_, cx| {
+            heard.call(());
             started.update(cx, |started, cx| {
                 *started = true;
                 cx.notify();
