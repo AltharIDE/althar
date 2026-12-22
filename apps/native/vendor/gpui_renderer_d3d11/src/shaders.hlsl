@@ -1204,7 +1204,8 @@ float4 underline_fragment(UnderlineFragmentInput input): SV_Target {
 
 struct MonochromeSprite {
     uint order;
-    uint pad;
+    // The highest bit says it is of a shape, not of a glyph.
+    uint kind;
     AtlasTile tile;
     Bounds bounds;
     Bounds content_mask;
@@ -1219,6 +1220,7 @@ struct MonochromeSpriteFragmentInput {
     nointerpolation float4 color: COLOR;
     // The sprite whose round clip cuts it, and one more; 0 for none.
     nointerpolation uint rounded: TEXCOORD0;
+    nointerpolation uint is_shape: TEXCOORD1;
     float4 clip_distance: SV_ClipDistance;
 };
 
@@ -1239,6 +1241,7 @@ MonochromeSpriteFragmentInput monochrome_sprite_vertex(uint vertex_id: SV_Vertex
     output.tile_position = tile_position;
     output.color = color;
     output.rounded = is_rounded(sprite.rounding) ? sprite_id + 1u : 0u;
+    output.is_shape = sprite.kind >> 31u;
     output.clip_distance = clip_distance;
     return output;
 }
@@ -1303,7 +1306,11 @@ float3 apply_contrast_and_gamma_correction3(float3 sample, float3 color, float e
 
 float4 monochrome_sprite_fragment(MonochromeSpriteFragmentInput input): SV_Target {
     float sample = t_sprite.Sample(s_sprite, input.tile_position).r;
-    float alpha_corrected = apply_contrast_and_gamma_correction(sample, input.color.rgb, grayscale_enhanced_contrast, gamma_ratios);
+    // A shape is drawn as a path is, by its coverage alone.
+    float alpha_corrected = sample;
+    if (input.is_shape == 0u) {
+        alpha_corrected = apply_contrast_and_gamma_correction(sample, input.color.rgb, grayscale_enhanced_contrast, gamma_ratios);
+    }
     return float4(input.color.rgb, input.color.a * alpha_corrected * mono_sprite_rounding(input));
 }
 
@@ -1383,4 +1390,118 @@ float4 polychrome_sprite_fragment(PolychromeSpriteFragmentInput input): SV_Targe
     color.a *= input.opacity * saturate(0.5 - distance)
         * rounding_alpha(input.position.xy, sprite.rounding);
     return color;
+}
+
+/*
+**
+**              Backdrops
+**
+*/
+
+// A box that shows what is drawn under it blurred. What is under it is halved until its blur is a few pixels wide,
+// blurred across and then down, and laid back in the box at its own size. As gpui's `BackdropParams`.
+cbuffer BackdropParams: register(b2) {
+    // The part of the source read, in its texels: where it starts, then its size.
+    float4 backdrop_source;
+    // The size of what is drawn, in its texels.
+    float2 backdrop_size;
+    // Which way the blur goes: across or down.
+    float2 backdrop_direction;
+    float4 backdrop_bounds;
+    float4 backdrop_content_mask;
+    float4 backdrop_rounding;
+    float4 backdrop_corner_radii;
+    float4 backdrop_rounding_radii;
+    float2 backdrop_viewport_size;
+    // The blur's standard deviation, in the texels it is drawn in.
+    float backdrop_sigma;
+    float backdrop_saturation;
+    float backdrop_opacity;
+    float3 backdrop_pad;
+};
+
+Bounds bounds_of(float4 rectangle) {
+    Bounds bounds;
+    bounds.origin = rectangle.xy;
+    bounds.size = rectangle.zw;
+    return bounds;
+}
+
+Corners corners_of(float4 radii) {
+    Corners corners;
+    corners.top_left = radii.x;
+    corners.top_right = radii.y;
+    corners.bottom_right = radii.z;
+    corners.bottom_left = radii.w;
+    return corners;
+}
+
+float4 backdrop_sample(float2 texel) {
+    float2 size;
+    t_sprite.GetDimensions(size.x, size.y);
+    return t_sprite.SampleLevel(s_sprite, texel / size, 0.0);
+}
+
+float4 backdrop_whole(uint vertex_id) {
+    float2 unit_vertex = float2(float(vertex_id & 1u), 0.5 * float(vertex_id & 2u));
+    return float4(unit_vertex * float2(2.0, -2.0) + float2(-1.0, 1.0), 0.0, 1.0);
+}
+
+float4 backdrop_halve_vertex(uint vertex_id: SV_VertexID): SV_Position {
+    return backdrop_whole(vertex_id);
+}
+
+// Halves the source, each pixel the mean of four.
+float4 backdrop_halve_fragment(float4 position: SV_Position): SV_Target {
+    float2 least = backdrop_source.xy + 0.5;
+    float2 most = backdrop_source.xy + backdrop_source.zw - 0.5;
+    return backdrop_sample(clamp(backdrop_source.xy + position.xy * 2.0, least, max(least, most)));
+}
+
+float4 backdrop_blur_vertex(uint vertex_id: SV_VertexID): SV_Position {
+    return backdrop_whole(vertex_id);
+}
+
+// The blur reads past the box as if the box were mirrored there, as Chromium's does: nothing outside it shows in it.
+float4 backdrop_blur_fragment(float4 position: SV_Position): SV_Target {
+    int2 size = int2(backdrop_size);
+    int2 center = int2(position.xy);
+    int2 along = int2(backdrop_direction);
+    int reach = int(ceil(backdrop_sigma * 3.0));
+    float4 color = 0.0;
+    float total = 0.0;
+    [loop]
+    for (int i = -reach; i <= reach; i++) {
+        int2 texel = center + along * i;
+        texel = texel < 0 ? -1 - texel : texel;
+        texel = texel >= size ? 2 * size - 1 - texel : texel;
+        texel = clamp(texel, 0, size - 1);
+        float weight = exp(-float(i * i) / (2.0 * backdrop_sigma * backdrop_sigma));
+        color += t_sprite.Load(int3(texel, 0)) * weight;
+        total += weight;
+    }
+    return color / total;
+}
+
+float4 backdrop_vertex(uint vertex_id: SV_VertexID): SV_Position {
+    float2 unit_vertex = float2(float(vertex_id & 1u), 0.5 * float(vertex_id & 2u));
+    ClippedVertex clipped = clip_to_mask(unit_vertex, bounds_of(backdrop_bounds), bounds_of(backdrop_content_mask));
+    float2 position = clipped.position / backdrop_viewport_size;
+    return float4(position * float2(2.0, -2.0) + float2(-1.0, 1.0), 0.0, 1.0);
+}
+
+// Lays the blurred source back in the box, `backdrop_source` being where what was blurred is in the window.
+float4 backdrop_fragment(float4 position: SV_Position): SV_Target {
+    float2 texel = (position.xy - backdrop_source.xy) / backdrop_source.zw * backdrop_size;
+    float4 color = backdrop_sample(clamp(texel, 0.5, max(0.5, backdrop_size - 0.5)));
+    // `saturate()` as Filter Effects has it.
+    float3 gray = dot(color.rgb, float3(0.213, 0.715, 0.072));
+    float3 saturated = saturate(lerp(gray, color.rgb, backdrop_saturation));
+    Rounding rounding;
+    rounding.bounds = bounds_of(backdrop_rounding);
+    rounding.corner_radii = corners_of(backdrop_rounding_radii);
+    float alpha = saturate(0.5 - quad_sdf(position.xy, bounds_of(backdrop_bounds), corners_of(backdrop_corner_radii)))
+        * rounding_alpha(position.xy, rounding) * backdrop_opacity;
+    // What a frame holds is premultiplied by its alpha, however what is drawn on it is blended.
+    return float4(saturated, color.a) * alpha;
 }

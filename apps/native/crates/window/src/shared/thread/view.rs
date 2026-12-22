@@ -59,7 +59,7 @@ use althar_words::args::{
     AppConversationThreadBlocksSetupFailedSetup, SetupShown, WorkerCantFetchItem,
 };
 use althar_words::words;
-use gpui_kit::{AnyElement, App, IntoElement, SharedString, Window};
+use gpui_kit::{AnyElement, App, FocusHandle, IntoElement, SharedString, Window};
 use indexmap::IndexMap;
 
 use super::blocks::{ArrivalBlock, Block, Delivery, TurnBlock, YouBlock};
@@ -309,6 +309,8 @@ pub struct Draws {
     pub pushing: bool,
     /// The person's comments on lines open what the task changed there: it changed something.
     pub opens_comments: bool,
+    /// The block a search found, by its id, and the focus it takes.
+    pub found: Option<(String, FocusHandle)>,
     pub on: OnAct,
 }
 
@@ -525,6 +527,7 @@ pub(crate) fn canvas_kind(kind: &str, entry: Option<&str>) -> CanvasKind {
         "svg" => CanvasKind::Svg,
         "picture" => CanvasKind::Picture,
         "file" => CanvasKind::File,
+        "boards" => CanvasKind::Boards,
         "html" if entry.is_some_and(|entry| entry.ends_with(".canvas")) => CanvasKind::Boards,
         _ => CanvasKind::Html,
     }
@@ -1238,7 +1241,16 @@ impl Draws {
         if !copy.is_empty() && !block.live {
             turn = turn.copy(copy);
         }
+        if let Some(focus) = self.found(&block.id) {
+            turn = turn.focus(focus);
+        }
         Held::part(turn, window, cx)
+    }
+
+    /// The focus a block takes, where a search found it.
+    fn found(&self, id: &str) -> Option<FocusHandle> {
+        let found = self.found.as_ref().filter(|(found, _)| found == id);
+        found.map(|(_, focus)| focus.clone())
     }
 
     /// What the person said, with what was sent with it. `on_failed`: the failed last turn's Try again is the one for it.
@@ -1246,6 +1258,9 @@ impl Draws {
         let mut you = You::new(id_of("you", &block.id))
             .at(block.at.clone())
             .delivery(kit::delivery(block.delivery));
+        if let Some(focus) = self.found(&block.id) {
+            you = you.focus(focus);
+        }
         if !block.text.is_empty() {
             you = you.said(block.text.clone());
         }

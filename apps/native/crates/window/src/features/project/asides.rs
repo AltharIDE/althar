@@ -162,6 +162,15 @@ impl AsideOpen {
             AsideOpen::New { task_id, .. } | AsideOpen::Aside { task_id, .. } => Some(task_id),
         }
     }
+
+    /// Whether it is the aside on `thread`, whose own prompts (a computer-use permission) show where it is open.
+    pub fn is_on(&self, thread: &str) -> bool {
+        match self {
+            AsideOpen::Coordinator => false,
+            AsideOpen::New { thread_id, .. } => thread_id.as_deref() == Some(thread),
+            AsideOpen::Aside { thread_id, .. } => thread_id == thread,
+        }
+    }
 }
 
 pub const COORDINATOR: AsideOpen = AsideOpen::Coordinator;

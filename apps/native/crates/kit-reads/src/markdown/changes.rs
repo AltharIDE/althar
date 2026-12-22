@@ -311,7 +311,7 @@ pub fn is_relative(href: &str) -> bool {
 }
 
 /// A path as an address writes it, its `%20`s read; as written where a stray `%` is part of the name.
-fn decoded(path: &str) -> String {
+pub(super) fn decoded(path: &str) -> String {
     let bytes = path.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut at = 0;

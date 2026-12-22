@@ -376,6 +376,14 @@ impl Web {
         }
     }
 
+    /// Stops the helper, and waits until it has.
+    pub fn stop_now(&self) {
+        let process = locked(&self.inner.process).take();
+        if let Some(process) = process {
+            process.stop(GRACE);
+        }
+    }
+
     fn ended(&self, which: u64) {
         if self.inner.started.load(Ordering::SeqCst) != which {
             return;
