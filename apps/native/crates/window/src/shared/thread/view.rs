@@ -77,6 +77,7 @@ use crate::shared::calls::server_brand;
 use crate::shared::calls::{
     QuestionAnswer, QuestionPick as Pick, answers_of, parts_of, picked_of, question_text,
 };
+use crate::shared::cards::run_of::RunOpen;
 use crate::shared::code::view::SaidIn;
 use crate::shared::items::files::file_attachments;
 use crate::shared::items::handed::{Handed, HandedFile, Ran, bytes_text, lines_of};
@@ -126,6 +127,8 @@ pub enum ThreadAct {
     /// Opens a file of the task's in the person's editor.
     OpenFile(String),
     OpenUrl(String),
+    /// A run's address, and the run it is of: beside the conversation wherever links open.
+    OpenRun(String, RunOpen),
 }
 
 /// Who hears what is pressed.
@@ -1710,7 +1713,15 @@ impl Draws {
                     .held([Held::El(self.waiting(waiting))]);
                 vec![Held::part(turn, window, cx)]
             }
-            // A review offered, or what other tools have: until its card stands, its question in Althar's words.
+            Block::Offer(super::blocks::OfferBlock {
+                id,
+                text,
+                offer: althar_contract::NoticeItemContentOffer::Review(offer),
+                ..
+            }) => cards_view::review_offer(id, text, offer, &self.cards, &self.names)
+                .into_iter()
+                .collect(),
+            // What other tools have: until its card stands, its question in Althar's words.
             Block::Offer(offer) => vec![self.notice_line(
                 &offer.id,
                 &offer.text,
@@ -1773,7 +1784,15 @@ impl Draws {
         };
         let mut card = RunCard::new(id_of("run", id), props);
         if let Some(url) = &run.url {
-            card = card.on_open(self.act(ThreadAct::OpenUrl(url.clone())));
+            card = card.on_open(self.act(ThreadAct::OpenRun(
+                url.clone(),
+                RunOpen {
+                    id: run.launch_id.clone(),
+                    shown: run.shown.clone(),
+                    task_id: run.task_id.clone(),
+                    runnable_id: run.runnable_id.clone(),
+                },
+            )));
         }
         card = if run.ended.is_none() {
             card.on_stop(self.act(ThreadAct::StopRun(run.launch_id.clone())))

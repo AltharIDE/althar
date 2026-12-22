@@ -8,7 +8,7 @@ use std::rc::Rc;
 use althar_client::reads::Watch;
 use althar_client::reads::keys;
 use althar_contract::{
-    AgentModels, AgentStatus, BoardTask, CanvasSummary, Lane, Status, TaskPhase, WorkspaceWorkers,
+    BoardTask, BoardTaskPlan, CanvasSummary, Lane, Status, TaskPhase, WorkspaceWorkers,
 };
 use althar_kit::primitives::Problem;
 use althar_kit_board::MoveAnswer;
@@ -27,15 +27,13 @@ use super::lanes::lanes_of;
 use super::model::BoardModel;
 use super::running_order::{keep_running_order, running_order};
 use super::runs_on::runs_on_of;
-use super::view::{BoardIntent, BoardShown, Closing, On, OnMove, Shelf, board};
+use super::view::{BoardIntent, BoardShown, Closing, On, OnMove, Shelf, Teams, board};
 use crate::data::merges::Merges;
 use crate::data::models::{Models, Watching};
 use crate::features::project::room::ProjectRoom;
-use crate::features::team::team_line;
+use crate::features::team::ChangesTeam;
 use crate::model::{Scope, State};
 use crate::navigation::Place;
-use crate::shared::models::agents::can_pick;
-use crate::shared::models::model_names::ModelNames;
 use crate::shared::ticks::Ticks;
 use crate::shared::words::workspace_name;
 use crate::state::Saved;
@@ -45,7 +43,28 @@ use crate::views::{Goes, Going};
 /// How often the workspace's workers are read again while the board shows them, in milliseconds.
 const WORKERS_EVERY: u64 = 3_000;
 
+/// Sends a plan's start or hold, by its id: whether it went.
+pub type MovesPlan = Rc<dyn Fn(&str) -> BoxedLocal<bool>>;
+
+/// A plan's team in a line.
+pub type TeamLine = Rc<dyn Fn(&BoardTaskPlan, &App) -> Option<String>>;
+
+/// What a plan's row does with its team, as the project's front gives it.
+pub struct TeamWays {
+    pub start: MovesPlan,
+    pub hold: MovesPlan,
+    pub line: TeamLine,
+}
+
+impl EventEmitter<ChangesTeam> for BoardScreen {}
+
 pub struct BoardScreen {
+    team: Option<TeamWays>,
+    /// Plans starting or being held from their rows.
+    starting: State<HashSet<String>>,
+    /// The row whose Abandon is being asked about, and the last one the runtime wouldn't abandon.
+    asking: Option<String>,
+    unabandoned: State<Option<String>>,
     workspace: String,
     model: BoardModel,
     status: Watch<Status>,
@@ -58,11 +77,6 @@ pub struct BoardScreen {
     shelf: Shelf,
     /// The project's own presses, which start and hold its plans.
     room: ProjectRoom,
-    /// The plans starting or held from their rows, by id, until the runtime has answered.
-    starting: State<HashSet<String>>,
-    /// The task whose Abandon is asked about, and the last one that wasn't abandoned, which says why over the line.
-    asking: Option<String>,
-    unabandoned: State<Option<String>>,
     models: Models,
     watching: Option<Watching>,
     /// The workspace's workers, read while the board shows: what a card says its task runs on.
@@ -101,6 +115,10 @@ impl BoardScreen {
                 (workspace.reads())
                     .watch(&keys::canvases(&project_id), false, move || scope.changed())
             },
+            team: None,
+            starting: State::new(HashSet::new(), &scope),
+            asking: None,
+            unabandoned: State::new(None, &scope),
             status: workspace.reads().watch(&keys::status(), false, told),
             workspace: workspace.id.clone(),
             model,
@@ -109,9 +127,6 @@ impl BoardScreen {
             shelf: Shelf::default(),
             place: BoardPlace::Alone,
             room,
-            starting: State::new(HashSet::new(), &scope),
-            asking: None,
-            unabandoned: State::new(None, &scope),
             models: Models::of(&workspace),
             watching: None,
             workers: None,
@@ -143,6 +158,23 @@ impl BoardScreen {
             self.place = place;
             cx.notify();
         }
+    }
+
+    /// Its rows start a plan, hold it, and change its team.
+    pub fn set_team(&mut self, team: TeamWays) {
+        self.team = Some(team);
+    }
+
+    /// Starts or holds a plan from its row, which offers neither until it has.
+    fn moves_plan(&self, plan_id: String, going: Option<BoxedLocal<bool>>) {
+        let Some(going) = going else { return };
+        self.starting
+            .update(|starting| starting.insert(plan_id.clone()));
+        let starting = self.starting.clone();
+        self.scope.detach(async move {
+            going.await;
+            starting.update(|starting| starting.remove(&plan_id));
+        });
     }
 
     /// It shows, or no longer does: what it holds of the store goes as it hides.
@@ -189,43 +221,6 @@ impl BoardScreen {
             && (self.room.moves()
                 || (self.model.board()).is_some_and(|board| board.tasks.iter().any(counts)));
         self.ticks.shown(shown, moves);
-    }
-
-    /// The agents the person can put on a step, and every agent's models: what a task's team is picked from.
-    pub fn agents(&self) -> Vec<AgentStatus> {
-        let status = self.status.data();
-        let agents = status.iter().flat_map(|status| &status.agents);
-        agents.filter(|agent| can_pick(agent)).cloned().collect()
-    }
-
-    pub fn models(&self) -> Option<Rc<Vec<AgentModels>>> {
-        self.models.known()
-    }
-
-    /// Starts or holds a plan from its row, which offers neither again until the runtime has answered (`starting`).
-    fn moves_plan(&self, plan_id: &str, went: BoxedLocal<bool>) {
-        self.starting.update(|now| now.insert(plan_id.to_owned()));
-        let (starting, plan_id) = (self.starting.clone(), plan_id.to_owned());
-        self.scope.detach(async move {
-            went.await;
-            starting.update(|now| now.remove(&plan_id));
-        });
-    }
-
-    /// Abandons the task asked about: where it isn't, why is said over the line.
-    fn abandon(&mut self, cx: &mut Context<BoardScreen>) {
-        let Some(task_id) = self.asking.take() else {
-            return;
-        };
-        self.unabandoned.set(None);
-        let went = self.model.actions().abandon(&task_id);
-        let unabandoned = self.unabandoned.clone();
-        self.scope.detach(async move {
-            if !went.await {
-                unabandoned.set(Some(task_id));
-            }
-        });
-        cx.notify();
     }
 
     /// Read, or said why it can't be: it draws as itself, never as empty before then.
@@ -304,14 +299,26 @@ impl BoardScreen {
             BoardIntent::CancelTurn { thread_id } => self.run(self.model.cancel_turn(&thread_id)),
             BoardIntent::StartAnyway { task_id } => self.run(self.model.start_anyway(&task_id)),
             BoardIntent::OpenArtifact { id } => cx.emit(OpensArtifact(id)),
+            BoardIntent::AskAbandon { task_id } => self.asking = Some(task_id),
             BoardIntent::StartPlan { plan_id } => {
-                self.moves_plan(&plan_id, self.room.start_plan(&plan_id, None))
+                let going = self.team.as_ref().map(|team| (team.start)(&plan_id));
+                self.moves_plan(plan_id, going);
             }
             BoardIntent::HoldPlan { plan_id } => {
-                self.moves_plan(&plan_id, self.room.hold_plan(&plan_id))
+                let going = self.team.as_ref().map(|team| (team.hold)(&plan_id));
+                self.moves_plan(plan_id, going);
             }
-            BoardIntent::ChangeTeam { task_id } => cx.emit(ChangesTeam(task_id)),
-            BoardIntent::Abandon { task_id } => self.asking = Some(task_id),
+            BoardIntent::ChangeTeam { task_id } => cx.emit(ChangesTeam { task_id }),
+            BoardIntent::Abandon { task_id } => {
+                self.asking = None;
+                self.unabandoned.set(None);
+                let (going, failed) = (actions.abandon(&task_id), self.unabandoned.clone());
+                self.scope.detach(async move {
+                    if !going.await {
+                        failed.set(Some(task_id));
+                    }
+                });
+            }
             BoardIntent::Resume { task_id, note } => {
                 if let Some(task) = self.task(&task_id) {
                     self.run(actions.send_back(&task, &note, true));
@@ -332,11 +339,6 @@ impl BoardScreen {
 pub struct Talk;
 
 impl EventEmitter<Talk> for BoardScreen {}
-
-/// The person asked to change a task's team, from its row up next (`team.change`): its id.
-pub struct ChangesTeam(pub String);
-
-impl EventEmitter<ChangesTeam> for BoardScreen {}
 
 /// The person opened an artifact from its tile, by its canvas, or, before its first version, its chat's task.
 pub struct OpensArtifact(pub String);
@@ -410,35 +412,43 @@ impl Render for BoardScreen {
             .detach();
             answer
         });
-        let known = self.models.known();
-        let named = ModelNames::new(
-            known.as_ref().map(|known| known.as_slice()),
-            (self.status.data().as_ref()).map(|status| status.agents.as_slice()),
-        );
         let workers = (self.workers.as_ref()).and_then(|(workers, _)| workers.data());
         let worker = |id: &str| runs_on_of(workers.as_deref(), id);
-        let abandon_failed = self.unabandoned.read(|one| {
-            let failure = failed.get(one.as_ref()?)?;
-            Some(failure.message.clone())
-        });
-        if self.asking.is_some() {
-            let (abandons, closes) = (cx.entity().downgrade(), cx.entity().downgrade());
-            page = page.child(
-                AbandonTask::new("abandon-from-row", AbandonTaskProps::default())
-                    .on_abandon(move |_, _, cx| {
-                        let _ = abandons.update(cx, |this, cx| this.abandon(cx));
-                    })
-                    .on_close(move |_, cx| {
-                        let _ = closes.update(cx, |this, cx| {
-                            this.asking = None;
-                            cx.notify();
-                        });
-                    }),
-            );
-        }
         let closing = self.model.closing();
         let (older_error, line_failed) = (self.model.older_error(), self.model.line_failed());
-        page.child(
+        // One the runtime wouldn't abandon says why over the line.
+        let unabandoned = self
+            .unabandoned
+            .cloned()
+            .and_then(|id| Some(failed.get(&id)?.message.clone()));
+        let team = self.team.as_ref().map(|ways| Teams {
+            lines: lanes
+                .next
+                .iter()
+                .filter_map(|work| {
+                    let line = (ways.line)(work.plan.as_ref()?, cx)?;
+                    Some((work.task_id.clone(), line))
+                })
+                .collect(),
+            starting: self.starting.cloned(),
+        });
+        // Abandoning a row up next, asked first: nothing of it has begun, so there is no branch, worktree or pull request
+        // to say.
+        let asking = self.asking.clone().map(|task_id| {
+            let (abandons, closes) = (on.clone(), cx.entity().downgrade());
+            AbandonTask::new("board-abandon", AbandonTaskProps::default())
+                .on_abandon(move |_, window, cx| {
+                    let task_id = task_id.clone();
+                    abandons(BoardIntent::Abandon { task_id }, window, cx)
+                })
+                .on_close(move |_, cx| {
+                    let _ = closes.update(cx, |this, cx| {
+                        this.asking = None;
+                        cx.notify();
+                    });
+                })
+        });
+        page.children(asking).child(
             div().flex_1().min_h_0().child(board(
                 &BoardShown {
                     lanes: &lanes,
@@ -463,8 +473,6 @@ impl Render for BoardScreen {
                     can_talk: true,
                     can_see_places: false,
                     agents_off: &self.models.agents_off(),
-                    starting: &self.starting.get(),
-                    team_line: &|plan| team_line(plan, &named),
                     worker: &worker,
                     place: &workspace_name(self.workspace != althar_client::HERE, None).title,
                     canvases: self
@@ -475,7 +483,8 @@ impl Render for BoardScreen {
                     unanswered: &|call| self.model.unanswered(call),
                     answer: self.model.answers_artifact(),
                     tasks: &snapshot.tasks,
-                    abandon_failed: abandon_failed.as_deref(),
+                    abandon_failed: unabandoned.as_deref(),
+                    team,
                 },
                 on,
                 on_move,

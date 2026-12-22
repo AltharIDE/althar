@@ -5,6 +5,7 @@
 pub mod card_of;
 pub mod model;
 pub mod schedule;
+pub mod thread;
 #[cfg(feature = "views")]
 pub mod view;
 pub mod words;

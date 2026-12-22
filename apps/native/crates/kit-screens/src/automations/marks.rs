@@ -11,11 +11,14 @@ use gpui_kit::{
     StatefulInteractiveElement as _, div, prelude::FluentBuilder as _,
 };
 
+use serde::Deserialize;
+
 pub(super) static STYLES: Module = Module::new("screens/Automations/Automations.module.css");
 
 /// Where an automation stands, as its colour says it: violet where it waits on you, cobalt while it runs, quiet once
 /// paused.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub enum AutomationTone {
     Yours,
     Paused,
@@ -25,7 +28,8 @@ pub enum AutomationTone {
 }
 
 /// What starts it: a time, or something that happens to a pull request, the default branch or an issue.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub enum AutomationTrigger {
     #[default]
     Time,
@@ -47,7 +51,7 @@ impl AutomationTrigger {
 }
 
 /// One run, as its mark and its line show it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 pub struct AutomationRunMark {
     pub id: SharedString,
     pub state: AutomationRunState,

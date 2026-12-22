@@ -229,6 +229,11 @@ static COLLATOR: LazyLock<CollatorBorrowed<'static>> = LazyLock::new(|| {
         .expect("the collator's data is compiled in")
 });
 
+/// Two texts in the order the person's language sorts them (`localeCompare`).
+pub fn locale_compare(a: &str, b: &str) -> Ordering {
+    COLLATOR.compare(a, b)
+}
+
 /// Oldest first by when each task was made, then by id, each in the person's language's order (`localeCompare`).
 fn by_made(a: &Shown, b: &Shown) -> Ordering {
     COLLATOR

@@ -325,6 +325,7 @@ dependencies = [
  "althar-kit-setup",
  "althar-kit-thread",
  "althar-tokens",
+ "althar-words",
  "anyhow",
  "gpui-kit",
  "image",
