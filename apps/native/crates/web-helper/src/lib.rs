@@ -152,6 +152,7 @@ pub fn run(sandbox: *mut c_void) -> i32 {
         .map(PathBuf::from)
         .unwrap_or_else(|| std::env::temp_dir().join("althar-web-cache"));
     let _ = std::fs::create_dir_all(&cache);
+    #[cfg(not(windows))]
     let exe = std::env::current_exe().unwrap_or_default();
     let sandboxed = sandbox::usable(&cef_dir, sandbox);
     #[cfg(target_os = "macos")]
@@ -170,9 +171,15 @@ pub fn run(sandbox: *mut c_void) -> i32 {
         multi_threaded_message_loop: 0,
         external_message_pump: 0,
         command_line_args_disabled: 0,
+        // Not on Windows, where it is this program unless said, and saying it has CEF go without its sandbox.
+        #[cfg(not(windows))]
         browser_subprocess_path: path(&exe),
         #[cfg(target_os = "macos")]
         framework_dir_path: path(&cef_dir.join("Chromium Embedded Framework.framework")),
+        // Each process opens it as it starts, from inside its sandbox, and stops where it can't: Althar's own bundle, which
+        // it would be, is out of reach there ([`sandbox::let_in`]).
+        #[cfg(target_os = "macos")]
+        main_bundle_path: path(&cef_dir),
         root_cache_path: path(&cache),
         resources_dir_path: path(&cef_dir),
         locales_dir_path: path(&cef_dir.join("locales")),

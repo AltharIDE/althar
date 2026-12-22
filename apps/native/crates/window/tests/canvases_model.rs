@@ -7,6 +7,7 @@ use althar_window::features::canvases::model::{
     BoardPart, CanvasModel, Drawn, OpenCanvas, comments_shown, number_of, pins_of, shown_version,
 };
 use althar_window::shared::composer::comments::{CanvasSpot, CommentOn, GatheredComment};
+use althar_window::shared::composer::picked::{Picked, Rect};
 use serde_json::{Value, json};
 use support::{Opened, opened};
 
@@ -258,4 +259,51 @@ fn a_comment_on_all_of_it_is_on_the_version_shown() {
     };
     assert_eq!((&*spot.canvas_id, spot.version), (CANVAS, 1.0));
     assert_eq!(comment.note, "Shorter");
+}
+
+#[test]
+fn a_comment_on_a_part_stays_on_the_version_it_was_pointed_at_on() {
+    let opened = opened();
+    let held = detail(
+        &[
+            version(1, "boards", "canvas.json"),
+            version(2, "boards", "canvas.json"),
+        ],
+        json!([]),
+        None,
+    );
+    let model = mount(&opened, held, at(None, true));
+    let picked = Picked {
+        selector: "#go".into(),
+        label: "button".into(),
+        text: "Go".into(),
+        rect: Rect {
+            x: 100.,
+            y: 100.,
+            width: 200.,
+            height: 100.,
+        },
+        font: "Inter 13px".into(),
+        colour: "rgb(0, 0, 0)".into(),
+        background: "rgb(255, 0, 0)".into(),
+        page: (400., 300.),
+    };
+    let part = BoardPart {
+        page: "Main".into(),
+        board: "Start".into(),
+        selector: "#go".into(),
+    };
+    assert_eq!(model.title_of(1).as_deref(), Some("Sign-in flow"));
+    assert_eq!(model.title_of(9), None);
+    // Pointed at on the first, while the second shows.
+    let on = model.part_comment(&part, &picked, &(1, "Sign-in flow".into()));
+    let Some(CommentOn::Canvas(spot)) = on else {
+        panic!("a comment on the canvas: {on:?}");
+    };
+    assert_eq!((spot.version, spot.canvas_id.as_str()), (1., CANVAS));
+    assert_eq!(spot.picked.as_ref(), Some(&picked));
+    let comment = GatheredComment::new("c1", "Say Continue", CommentOn::Canvas(spot));
+    let (pins, numbers) = pins_of(&[], &[comment], CANVAS);
+    assert_eq!(numbers.get("c1"), Some(&1));
+    assert_eq!((pins[0].part.clone(), pins[0].draft), (part, true));
 }
