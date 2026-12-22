@@ -372,6 +372,12 @@ pub fn cloud_sign_in_ways() -> Read<althar_contract::CloudSignInWays> {
     Read::call::<calls::GetCloudSignInWays>(ReadKey::new("cloudSignInWays"), NoPayload)
 }
 
+/// How the workspace's relay stands, reaching it from anywhere (`['relay', 'reach']`): never fresh.
+pub fn relay_reach() -> Read<althar_contract::RelayReach> {
+    Read::call::<calls::GetRelayReach>(ReadKey::new("relay").and("reach"), NoPayload)
+        .stale_after(Some(0))
+}
+
 /// Where the person is signed in to their Althar account (`['cloudPlaces']`).
 pub fn cloud_places() -> Read<Vec<althar_contract::CloudPlace>> {
     Read::call::<calls::GetCloudPlaces>(ReadKey::new("cloudPlaces"), NoPayload)

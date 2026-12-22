@@ -5,6 +5,7 @@ use std::{cell::Cell, rc::Rc};
 use gpui_kit::{
     AnyElement, App, ElementId, FontWeight, IntoElement, ParentElement, Refineable, RenderOnce,
     SharedString, StyleRefinement, Styled, Window, canvas, div, prelude::FluentBuilder as _, px,
+    relative,
 };
 
 use crate::{
@@ -150,7 +151,7 @@ impl RenderOnce for FormRow {
                     label.child(
                         div()
                             .text_size(px(11.5))
-                            .line_height(px(11.5 * 1.5))
+                            .line_height(relative(1.5))
                             .text_color(colour(theme.t_3))
                             .child(note),
                     )

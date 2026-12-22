@@ -656,24 +656,8 @@ mod recording {
             frames.get(&key(window))?.lines.last().cloned()
         });
         if let Some(line) = last.filter(|line| line.text != whole) {
-            keep_whole(&line, whole);
+            set_whole(&line, whole.to_string());
         }
-    }
-
-    /// Keeps the words of a line whole, where it was drawn cut.
-    pub(crate) fn keep_whole(line: &PaintedText, whole: gpui_kit::SharedString) {
-        if RECORDS.get() {
-            WHOLE.with(|kept| kept.borrow_mut().push((line.clone(), whole)));
-        }
-    }
-
-    /// The words of a line painted since [`begin_frame`] whole, as the web's page holds them, where it was drawn cut.
-    pub fn whole_of(line: &PaintedText) -> Option<gpui_kit::SharedString> {
-        WHOLE.with(|kept| {
-            (kept.borrow().iter())
-                .find(|(of, _)| of.text == line.text && of.bounds == line.bounds)
-                .map(|(_, whole)| whole.clone())
-        })
     }
 
     thread_local! {
@@ -707,9 +691,8 @@ mod recording {
     thread_local! {
         /// Whether what is drawn is recorded: always, but in an app read only when asked ([`record`]).
         static RECORDS: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
-        /// The lines drawn cut, and their words whole ([`whole_of`]).
-        static WHOLE: RefCell<Vec<(PaintedText, gpui_kit::SharedString)>> =
-            const { RefCell::new(Vec::new()) };
+        /// The lines cut short with an ellipsis, and all they say ([`whole_of`]).
+        static CUT: RefCell<Vec<(PaintedText, String)>> = const { RefCell::new(Vec::new()) };
         /// The lines with a box set among their words, and those words run by run ([`runs_of`]).
         static AMONG: RefCell<Vec<(PaintedText, Vec<PaintedText>)>> = const { RefCell::new(Vec::new()) };
     }
@@ -732,6 +715,23 @@ mod recording {
         })
     }
 
+    /// Keeps all the words of a line cut short with an ellipsis.
+    pub(crate) fn set_whole(line: &PaintedText, whole: String) {
+        if RECORDS.get() {
+            CUT.with(|cut| cut.borrow_mut().push((line.clone(), whole)));
+        }
+    }
+
+    /// All a line painted since [`begin_frame`] says, as the DOM's text has it, where it is drawn cut short: none for a
+    /// line drawn whole.
+    pub fn whole_of(line: &PaintedText) -> Option<String> {
+        CUT.with(|cut| {
+            (cut.borrow().iter())
+                .find(|(short, _)| short.bounds == line.bounds && short.text == line.text)
+                .map(|(_, whole)| whole.clone())
+        })
+    }
+
     /// Records what is drawn from now on, or none of it: an app that is read now and then
     /// (`apps/native/crates/app/src/hooks.rs`) records only the frame it is read from, so what it drew before isn't kept.
     pub fn record(on: bool) {
@@ -744,7 +744,7 @@ mod recording {
         DOM_STACK.with(|stack| stack.borrow_mut().clear());
         ABOVE.with(|stack| stack.borrow_mut().clear());
         AMONG.with(|among| among.borrow_mut().clear());
-        WHOLE.with(|kept| kept.borrow_mut().clear());
+        CUT.with(|cut| cut.borrow_mut().clear());
         FRAMES.with(|frames| frames.borrow_mut().remove(&key(window)));
     }
 

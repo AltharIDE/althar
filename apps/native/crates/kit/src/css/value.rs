@@ -23,9 +23,9 @@ pub use engine::{Animation, Extra, Placement, Transform, Transition, Vertical};
 pub use fade::Fade;
 pub use gpui_kit::OverflowWrap;
 use gpui_kit::{
-    AbsoluteLength, BoxShadow, DefiniteLength, FontStyle, FontWeight, Hsla, Length, Overflow,
-    Position, SharedString, Styled, TextAlign, TextOverflow, line_height_normal, linear_color_stop,
-    linear_gradient, point, px, relative,
+    AbsoluteLength, BorderStyle, BoxShadow, DefiniteLength, FontStyle, FontWeight, Hsla, Length,
+    Overflow, Position, SharedString, Styled, TextAlign, TextOverflow, line_height_normal,
+    linear_color_stop, linear_gradient, point, px, relative,
 };
 
 /// `list-style-type`: what a list item's `::marker` says.
@@ -211,6 +211,8 @@ pub struct Css {
     pub padding: [Option<Len>; 4],
     pub border: [Option<f32>; 4],
     pub border_colour: Option<Hsla>,
+    /// Whether its border is dashed; every other style is drawn solid.
+    pub border_dashed: Option<bool>,
     pub radius: [Option<Len>; 4],
     pub background: Option<Paint>,
     pub shadows: Option<Vec<BoxShadow>>,
@@ -487,6 +489,7 @@ impl Css {
             "border" => {
                 self.border = [None; 4];
                 self.border_colour = None;
+                self.border_dashed = None;
             }
             "border-width" => self.border = [None; 4],
             "border-color" => self.border_colour = None,
@@ -780,6 +783,8 @@ impl Css {
                     "border-left" => &[3],
                     _ => &[0, 1, 2, 3],
                 };
+                let dashed = |term: &Term| matches!(term, Term::Ident(style) if style == "dashed");
+                self.border_dashed = Some(terms.iter().any(dashed));
                 for side in sides {
                     self.border[*side] = Some(width);
                 }
@@ -1533,6 +1538,12 @@ impl Css {
         }
         if let Some(colour) = self.border_colour {
             style.border_color = Some(colour);
+        }
+        if let Some(dashed) = self.border_dashed {
+            style.border_style = Some(match dashed {
+                true => BorderStyle::Dashed,
+                false => BorderStyle::Solid,
+            });
         }
         // A percentage radius is a share of the box as it is drawn, its border box, whatever sizes it: its width,
         // its insets, what it holds (vendor patch 0015). A length takes the corner back from a share set before it.
@@ -2570,6 +2581,18 @@ mod tests {
     }
 
     /// A size of `calc()` of a share and px isn't read, and the size declared before it stands.
+    #[test]
+    fn draws_a_dashed_border_dashed_and_every_other_style_solid() {
+        let dashed = |css: &[(&str, &str)]| read(css).border_dashed;
+        assert_eq!(dashed(&[("border", "1.5px dashed #ccc")]), Some(true));
+        assert_eq!(dashed(&[("border", "1px solid #ccc")]), Some(false));
+        assert_eq!(
+            dashed(&[("border", "1px dashed #ccc"), ("border", "initial")]),
+            None
+        );
+        assert_eq!(dashed(&[]), None);
+    }
+
     #[test]
     fn calc_of_a_share_and_px_is_not_a_size() {
         let css = read(&[("min-height", "30px"), ("min-height", "calc(46% + 38px)")]);

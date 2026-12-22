@@ -4,7 +4,7 @@ use althar_tokens as tokens;
 use gpui_kit::{
     AnyElement, App, ElementId, FontWeight, InteractiveElement, IntoElement, ParentElement,
     Refineable, RenderOnce, Role, SharedString, StatefulInteractiveElement, StyleRefinement,
-    Styled, Window, div, prelude::FluentBuilder as _, px,
+    Styled, Window, div, prelude::FluentBuilder as _, px, relative,
 };
 
 use crate::{
@@ -12,7 +12,10 @@ use crate::{
     control::edge,
     observe::Observe as _,
     primitives::{Heading, HeadingLevel},
-    text::{Tracking, Typed as _},
+    text::{
+        Tracking, Typed as _,
+        inline::{Inline, Span},
+    },
     theme::colour,
 };
 
@@ -123,11 +126,14 @@ impl RenderOnce for Panel {
             .when_some(self.kicker, |head, kicker| {
                 head.child(
                     // A span in the head's line: its words in the root's line box.
-                    div()
-                        .line_height(px(ROOT * LINE))
-                        .text_size(px(11.5))
-                        .text_color(colour(theme.t_3))
-                        .child(kicker),
+                    div().line_height(relative(LINE)).text_size(px(ROOT)).child(
+                        Inline::new().span(
+                            Span::new()
+                                .text_size(px(11.5))
+                                .text_color(colour(theme.t_3)),
+                            |words| words.text(kicker),
+                        ),
+                    ),
                 )
             })
             .child(
@@ -135,7 +141,7 @@ impl RenderOnce for Panel {
                     .mt(px(4.))
                     .mb(px(0.))
                     .text_size(px(17.))
-                    .line_height(px(17. * LINE))
+                    .line_height(relative(LINE))
                     .font_weight(FontWeight::SEMIBOLD)
                     .tracking(Tracking::Em(-0.01))
                     .text_color(colour(theme.t_1)),
@@ -145,7 +151,7 @@ impl RenderOnce for Panel {
                     div()
                         .mt(px(4.))
                         .text_size(px(12.5))
-                        .line_height(px(12.5 * LINE))
+                        .line_height(relative(LINE))
                         .text_color(colour(theme.t_3))
                         .child(lede),
                 )
@@ -165,7 +171,7 @@ impl RenderOnce for Panel {
                 .border_t_1()
                 .border_color(colour(theme.line))
                 .text_size(px(11.5))
-                .line_height(px(11.5 * 1.5))
+                .line_height(relative(1.5))
                 .text_color(colour(theme.t_3))
                 .children(self.foot)
         });

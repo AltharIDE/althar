@@ -45,12 +45,12 @@ export interface Element {
 
 export interface Line {
   readonly text: string
+  /** All it says, where it is drawn cut short with an ellipsis; null where it is drawn whole. */
+  readonly whole?: string | null
   readonly bounds: Box
   readonly visible: boolean
   /** Which of the lines painted it is, from 0. */
   readonly at?: number
-  /** Its words whole, where it is drawn cut with an ellipsis: what the web's page holds. */
-  readonly whole?: string
   /** Its words between what is set among them (a picker, a chip), each run where it stands; none in a line of words alone. */
   readonly runs?: ReadonlyArray<{ readonly text: string; readonly bounds: Box }>
 }
