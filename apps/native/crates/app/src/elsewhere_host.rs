@@ -34,9 +34,9 @@ pub struct ElsewhereHost {
     /// What reads that workspace's pictures.
     pub pictures: Arc<dyn HttpClient>,
     pub previews: Rc<Previews>,
+    pub cx: AsyncApp,
     /// What the app knows of every workspace: this computer's projects among it.
     pub elsewhere: Rc<Elsewhere>,
-    pub cx: AsyncApp,
 }
 
 impl Host for ElsewhereHost {

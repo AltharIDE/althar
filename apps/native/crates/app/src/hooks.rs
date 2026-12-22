@@ -75,6 +75,7 @@
 //! - `shown`: the files the app showed in the file manager, which opens nothing for a spec;
 //! - `quit`: quits as the menu's Quit does, answered before the app goes;
 //! - `menu`, `menu workspaces`: the app's menus, by their labels, their items', and whether a bar shows them; or picks Workspaces;
+//! - `menu fill`: picks the menu's full screen, which the system answers in its own time (`window`'s `fullScreen`);
 //! - `full screen in|out`: tells the windows they are in full screen, as the system does, without filling it;
 //! - `go <address>`: goes to an address as the window writes them (`state`'s `asked`);
 //! - `watch <label>`, `watched <label>`: whether a part by that label shows in any frame drawn from then on;
@@ -1116,6 +1117,7 @@ fn window_facts(window: &Window, cx: &App) -> Value {
         "width": f32::from(size.width),
         "height": f32::from(size.height),
         "scale": window.scale_factor(),
+        "fullScreen": window.is_fullscreen(),
         "appearance": cx.theme().appearance.name(),
         "reducedMotion": cx.reduce_motion(),
         "visibility": format!("{:?}", window.visibility()).to_lowercase(),

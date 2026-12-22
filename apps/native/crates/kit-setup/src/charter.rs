@@ -641,15 +641,12 @@ impl RenderOnce for CommandToken {
             code.into_any_element()
         };
         let remove = self.on_remove.map(|remove| {
-            el(&STYLES, "remove")
-                .tag("button")
-                .attr("data-remove", "")
-                .styling(
-                    IconButton::new((id.clone(), "remove"), IconName::Close, t.remove(&command))
-                        .size(IconButtonSize::Small)
-                        .tipped((id.clone(), "remove-tip"), window, cx)
-                        .on_click(move |event, window, cx| remove(event, window, cx)),
-                )
+            el(&STYLES, "remove").attr("data-remove", "").styling(
+                IconButton::new((id.clone(), "remove"), IconName::Close, t.remove(&command))
+                    .size(IconButtonSize::Small)
+                    .tipped((id.clone(), "remove-tip"), window, cx)
+                    .on_click(move |event, window, cx| remove(event, window, cx)),
+            )
         });
         el(&STYLES, "token")
             .tag("span")
@@ -698,10 +695,7 @@ impl RenderOnce for AddCommand {
         if let Some(on) = self.on_click {
             button = button.on_click(move |event, window, cx| on(event, window, cx));
         }
-        el(&STYLES, "add")
-            .tag("button")
-            .attr("data-add", "")
-            .styling(button)
+        el(&STYLES, "add").attr("data-add", "").styling(button)
     }
 }
 

@@ -16,8 +16,8 @@ use gpui_kit::{
 use super::PARTS;
 use crate::said::Said;
 
-/// The card's width, as its `<HoverCard width={300}>` says it.
-const CARD: f32 = 300.;
+/// The card's width: its `<HoverCard width={300}>`, held to `.card`'s `max-width` of 280, as the web's is.
+const CARD: f32 = 280.;
 
 /// An ⓘ beside a name, which says the rest: a page never has a lede and a section never a line under its name; a row
 /// has at most one short line under it, and the rest goes here.
