@@ -265,11 +265,13 @@ impl<H: Host> Driver<'_, H> {
     fn press(&mut self, element: &Element, count: usize) -> Run<()> {
         let at = self.spot(element)?;
         self.pointer_to(at)?;
-        for click in 1..=count.max(1) {
+        self.op(Op::PressX(Some(0.)))?;
+        let pressed = (1..=count.max(1)).try_for_each(|click| {
             self.button(at, click, true)?;
-            self.button(at, click, false)?;
-        }
-        Ok(())
+            self.button(at, click, false)
+        });
+        self.op(Op::PressX(None))?;
+        pressed
     }
 
     /// The pointer's button pressed, or let go, where it is; then a frame.

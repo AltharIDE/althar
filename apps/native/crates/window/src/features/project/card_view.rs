@@ -437,6 +437,8 @@ fn plan_card(
                 &cards.saved,
                 Rc::new(move |choice, _, _| plans.choose(&plan, key, &choice)),
             );
+            let opened = pick.on_open_change;
+            let choice = choice.on_open_change(move |open, window, cx| opened(open, window, cx));
             match pick.skip {
                 Some((label, skip)) => choice
                     .in_a_row(Some(label))
