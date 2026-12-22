@@ -50,6 +50,7 @@ use crate::features::board::lanes::{Task as BoardedTask, lanes_of};
 use crate::features::board::screen::BoardScreen;
 use crate::features::browser::host::{opens, reopens};
 use crate::features::browser::opener::{ConversationRuns, PageRun, run_cards_of};
+use crate::features::canvases::opening::ask_to_open;
 use crate::features::task::changes::ran_last;
 use crate::features::task::composer_view::{AsideParts, RUNS, merging_back, merging_pills};
 use crate::features::task::screen::{TaskScreen, open_artifacts};
@@ -814,8 +815,12 @@ impl TalkScreen {
             ThreadAct::OpenRun(url, run) => self.opens_address(&url, Some(run), cx),
             // A review's findings and comments on lines are a task's.
             ThreadAct::OpenFindings { .. } | ThreadAct::OpenComment { .. } => {}
-            ThreadAct::OpenArtifact { project_id, .. } => {
+            ThreadAct::OpenArtifact {
+                project_id,
+                artifact,
+            } => {
                 let workspace = model.workspace().id.clone();
+                ask_to_open(&workspace, &project_id, &artifact);
                 open_artifacts(&self.goes, &workspace, project_id, cx);
             }
             // A task's own: none of these is in the coordinator's thread.

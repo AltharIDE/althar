@@ -186,6 +186,7 @@ pub fn notifications(
             },
         )
         .count(device().count.is_some())
+        .badge(words().app.settings.setting.badge(device().count))
         .on_change(move |key, on, _, _| {
             let key = match key {
                 "calls" => "notifyCalls",
