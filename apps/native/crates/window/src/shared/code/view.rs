@@ -83,7 +83,7 @@ fn place_of(place: CodeWhere) -> kit::CodeWhere {
     }
 }
 
-fn read_of(text: &CodeText) -> kit::CodeRead {
+pub(crate) fn read_of(text: &CodeText) -> kit::CodeRead {
     kit::CodeRead {
         text: text.text.clone().into(),
         from: u32::try_from(text.from).unwrap_or(1),
@@ -92,12 +92,15 @@ fn read_of(text: &CodeText) -> kit::CodeRead {
     }
 }
 
+/// What names name, watched.
+pub type FoundWatch = Watch<HashMap<String, CodeFound>>;
+
 type Names = (Option<String>, Vec<SharedString>);
 type Found = (Rc<HashMap<String, CodeFound>>, Rc<FoundNames>);
 
 /// What a text's names name, as last read, and as the kit was last given it.
 struct Asked {
-    watch: Watch<HashMap<String, CodeFound>>,
+    watch: FoundWatch,
     given: Option<Found>,
 }
 
@@ -207,6 +210,11 @@ impl CodeBeside {
         if kept.as_deref() != task_id {
             *kept = task_id.map(str::to_owned);
         }
+    }
+
+    /// Watches which file a path names, where the thread's agent works.
+    pub fn find(&self, path: &str) -> FoundWatch {
+        self.0.host.use_found(None, &[path.to_owned()])
     }
 
     pub fn is_open(&self) -> bool {

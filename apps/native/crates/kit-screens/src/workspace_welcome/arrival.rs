@@ -28,7 +28,8 @@ use gpui_kit::{
 };
 
 use super::{
-    FoundThere, NeedState, STYLES, WelcomeMark, WorkspaceDoor, WorkspaceWelcome, fix, letters,
+    FoundThere, LAST, NeedState, Piece, STYLES, WelcomeMark, WorkspaceDoor, WorkspaceWelcome, fix,
+    said,
 };
 use crate::update_workspace::{UpdateWorkspace, WorkspaceRelease, WorkspaceUpdateOffer};
 use crate::whats_new::{listed, sub};
@@ -37,7 +38,11 @@ use crate::whats_new::{listed, sub};
 const UPDATE: &str = "update";
 
 /// The line over an older workspace's update: that it's older, or, where no release would help yet, what's to come.
-fn older_line(t: &WorkspaceWelcomeText, name: &str, update: &WorkspaceUpdateOffer) -> String {
+pub(super) fn older_line(
+    t: &WorkspaceWelcomeText,
+    name: &str,
+    update: &WorkspaceUpdateOffer,
+) -> String {
     match update.release {
         Some(WorkspaceRelease::Unreleased) => t.unreleased.arrival(name),
         _ => t.older(name),
@@ -141,40 +146,25 @@ impl WorkspaceWelcome {
     ) -> El {
         let p = &self.props;
         let name = &p.name;
-        let eyebrow = match &p.machine {
-            None => p.at.clone(),
-            Some(machine) => format!("{} · {}", p.at, machine.system).into(),
-        };
         let focus = focus_handle(&sub(&self.id, "title"), window, cx);
-        let title = el(&STYLES, "display")
-            .class(&STYLES, "arrivalTitle")
-            .tag("h1")
+        let title = said(p, LAST, Piece::Title, t)
             .on(div()
                 .id(sub(&self.id, "title"))
                 .track_focus(&focus)
                 .role(Role::Heading)
                 .aria_level(1)
                 .aria_label(t.welcome_workspace(name)))
-            .observed()
-            .child(
-                el(&STYLES, "welcome")
-                    .tag("span")
-                    .text(t.welcome_to.clone()),
-            )
-            .child(letters(name));
-        let line = match &p.update {
-            None => t.arrival_line(name),
-            Some(update) => older_line(t, name, update),
-        };
+            .observed();
+        let piece = |piece| self.piece(LAST, piece, said(p, LAST, piece, t));
         let head = el(&STYLES, "arrivalHead")
             .child(
                 el(&STYLES, "mark")
                     .tag("svg")
                     .styling(HalftoneMark::new(sub(&self.id, "mark")).size(64.)),
             )
-            .child(el(&STYLES, "eyebrow").tag("span").text(eyebrow))
-            .child(title)
-            .child(el(&STYLES, "arrivalLine").tag("p").text(line));
+            .child(piece(Piece::Eyebrow))
+            .child(self.piece(LAST, Piece::Title, title))
+            .child(piece(Piece::Line));
         let arrival = el(&STYLES, "arrival").child(head);
         if let Some(update) = &p.update {
             return arrival.element(self.updating(update, copied));

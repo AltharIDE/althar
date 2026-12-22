@@ -76,6 +76,7 @@ test('a still coordinator thread stays still for a minute', async () => {
     await expect(page.getByRole('region', { name: 'Conversation' })).not.toHaveAttribute('aria-busy', 'true')
     const watch = stillWatch(app)
     // Settled: the replies are in, the first task has finished, and nothing is still moving in.
+    await watch.reveal('tidy-the-readme')
     await expect(watch.card('tidy-the-readme')).toContainText('Did the task.')
     await page.still()
     await watch.growFinishedCards()

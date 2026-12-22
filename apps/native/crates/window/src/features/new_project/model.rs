@@ -592,6 +592,19 @@ impl NewProjectModel {
         self.drafting.choose_clone_into();
     }
 
+    /// A repository's address, pasted on its workspace's welcome: chosen to clone, which names the project where the person
+    /// named it nothing yet.
+    pub fn clone_pasted(&self, address: &str) {
+        self.on_way(Way::Clone);
+        self.on_query(address);
+        let pasted = self.shown().hosts.pasted;
+        // Chosen already, on a draft kept: choosing it again would leave it out.
+        let fresh = pasted.filter(|one| self.draft().clones.iter().all(|had| had.id != one.id));
+        if let Some(one) = fresh {
+            self.choose_clone(&one.id);
+        }
+    }
+
     /// The computer its workspace is on, as the page names it.
     pub fn place(&self) -> &WorkspaceName {
         &self.place

@@ -80,7 +80,11 @@ pub fn answer(line: &str, shell: &Rc<Shell>, cx: &mut AsyncApp) -> Option<Result
         ["computers"] => Ok(json!({ "states": crate::computer::under_way() })),
         ["runtime"] => Ok(json!({ "pid": shell.here.runtime().pid() })),
         ["runtime", "hold"] => {
-            hold::hold();
+            hold::hold(None);
+            done()
+        }
+        ["runtime", "hold", only] => {
+            hold::hold(Some((*only).to_owned()));
             done()
         }
         ["runtime", "release"] => hold::let_go()
@@ -112,6 +116,10 @@ pub fn answer(line: &str, shell: &Rc<Shell>, cx: &mut AsyncApp) -> Option<Result
             Ok(
                 json!({ "notifications": shown, "count": caught::count(), "holds": caught::holds() }),
             )
+        }
+        ["online", is] => {
+            caught::go_offline(*is == "false");
+            done()
         }
         ["power", source] => {
             caught::power(*source == "battery");

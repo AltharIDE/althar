@@ -6,6 +6,10 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
+[features]
+# The native app's test driver sets up what a spec needs of a task's card (task_card.rs). Never in a release.
+test-hooks = []
+
 [dependencies]
 althar-kit = { path = "../kit" }
 althar-tokens = { path = "../tokens" }

@@ -984,7 +984,11 @@ fn file(
                             if looped.from != (0., 0.)
                                 && let Some((across, down)) = looped.shift =>
                         {
-                            let (now, then) = (row.laid.size, rest.laid.size);
+                            // Gone by the end, it rests at no move at all, as the web reads it.
+                            let (now, then) = match stays {
+                                true => (row.laid.size, rest.laid.size),
+                                false => (row.laid.size, Size::default()),
+                            };
                             (
                                 across * f32::from(now.width)
                                     + looped.from.0 * f32::from(now.width - then.width),

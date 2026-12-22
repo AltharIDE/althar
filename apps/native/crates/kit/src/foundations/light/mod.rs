@@ -150,6 +150,7 @@ pub struct Light {
     height: f32,
     motion: LightMotion,
     sink: bool,
+    stretch: f32,
     on_sunk: Option<Sunk>,
     style: StyleRefinement,
 }
@@ -162,6 +163,7 @@ impl Light {
             height: Light::default_height(),
             motion: LightMotion::default(),
             sink: false,
+            stretch: 1.,
             on_sunk: None,
             style: StyleRefinement::default(),
         }
@@ -192,6 +194,13 @@ impl Light {
     /// Lie down, from the edges in.
     pub fn sink(mut self, sink: bool) -> Light {
         self.sink = sink;
+        self
+    }
+
+    /// What holds it is stretched to `stretch` times its own height, as `scaleY` stretches it: its grain, which is
+    /// drawn to its height, is stretched with it.
+    pub fn stretch(mut self, stretch: f32) -> Light {
+        self.stretch = stretch;
         self
     }
 
@@ -578,7 +587,10 @@ impl RenderOnce for Light {
                 }
             }))
             // Grain only where the light is.
-            .child(div().absolute().inset_0().child(Grain { strength }))
+            .child(div().absolute().inset_0().child(Grain {
+                strength,
+                stretch: self.stretch,
+            }))
             // `.light`, which the web's motion capture samples swaying: it moves of itself, though it is laid out where
             // it has swayed to.
             .looping_part(
@@ -688,6 +700,7 @@ fn hex(colour: Hsla) -> String {
 /// from its foot as `mask-image: radial-gradient(ellipse 52% 40% at 50% 100%, #000 25%, transparent 78%)` does.
 struct Grain {
     strength: f32,
+    stretch: f32,
 }
 
 /// The grain drawn so far, by its size in px and strength.
@@ -768,7 +781,9 @@ impl Element for Grain {
         cx: &mut App,
     ) {
         let width = f32::from(bounds.size.width).ceil() as u32;
-        let height = f32::from(bounds.size.height).ceil() as u32;
+        // To a hundredth, so a stretch under way finds the same one.
+        let height = f32::from(bounds.size.height) / self.stretch;
+        let height = ((height * 100.).round() / 100.).ceil() as u32;
         if width == 0 || height == 0 || self.strength <= 0. {
             return;
         }
@@ -795,7 +810,7 @@ impl Element for Grain {
         let snap = |logical: Pixels| px((f32::from(logical) * scale + 0.5).floor() / scale);
         let at = Bounds::new(
             point(snap(bounds.origin.x), snap(bounds.origin.y)),
-            size(px(width as f32), px(height as f32)),
+            size(px(width as f32), px(height as f32 * self.stretch)),
         );
         let _ = window.paint_image(at, at, Corners::default(), image, 0, false);
     }
