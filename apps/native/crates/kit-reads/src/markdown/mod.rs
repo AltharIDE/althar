@@ -10,8 +10,15 @@ use std::{
     rc::Rc,
 };
 
+mod changes;
+mod diagram;
 mod draw;
 
+pub use changes::{MarkedMarkdown, is_relative, mark_changes, new_text_of, resolve_path};
+pub use diagram::{
+    DiagramColours, DiagramResult, DiagramWords, Diagrams, DrawDiagram, DrawnDiagram,
+};
+use draw::LinkHost;
 pub use draw::{blocks_of, code_names_in, safe_href, words_of};
 
 use althar_kit::{
@@ -173,9 +180,8 @@ impl Styled for Markdown {
 
 impl RenderOnce for Markdown {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        // What isn't drawn yet as the web draws it (draw.rs): a file's images and links, a change's marks, and the
-        // pace and fade of what is still being written; meanwhile a file and its marks are kept.
-        let _ = (&self.file, &self.marks);
+        // What isn't drawn yet as the web draws it (draw.rs): a file's HTML and the pictures its words carry, and the
+        // pace and fade of what is still being written.
         let props = &self.props;
         let text = althar_words::words().kit.thread.markdown;
         let blocks = draw::blocks_of(&props.source);
@@ -192,8 +198,11 @@ impl RenderOnce for Markdown {
         let mut drawing = draw::Drawing {
             found,
             code,
+            link: LinkHost::of(&crate::shell::thread_shell()),
             in_link: false,
             id: &self.id,
+            source: &props.source,
+            file: self.file.clone(),
             base: props.heading_level.unwrap_or(3),
             text: &text,
             made: 0,
@@ -207,9 +216,14 @@ impl RenderOnce for Markdown {
             .when(self.file.is_some(), |root| root.class(&STYLES, "file"))
             .when(props.streaming, |root| root.attr("aria-busy", "true"))
             .refine(&self.style);
-        for block in &blocks[from..to] {
-            root = drawing.block(block).add_to(root);
+        match &self.marks {
+            None => {
+                for block in &blocks[from..to] {
+                    root = drawing.block(block).add_to(root);
+                }
+                root
+            }
+            Some(marks) => drawing.marked(root, &blocks, from..to, marks),
         }
-        root
     }
 }

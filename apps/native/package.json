@@ -22,6 +22,7 @@
     "contract:fixtures": "bun scripts/contractFixtures.ts",
     "stories": "bun scripts/stories.ts",
     "stories:check": "bun scripts/stories.ts --check",
+    "diagrams": "bun scripts/diagrams.ts",
     "plays": "bun scripts/plays.ts",
     "plays:check": "bun scripts/plays.ts --check",
     "capture": "bun conformance/web/capture.ts",

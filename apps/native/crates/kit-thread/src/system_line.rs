@@ -10,7 +10,7 @@ use althar_kit::{
     css::{El, Module, el},
     dom::Rhythm,
     forced::{self, Kind},
-    foundations::{Icon, IconName},
+    foundations::Turning,
     observe::Observe as _,
     primitives::{Disclosure, DisclosureTrigger, Fold, OpenWith, Pressable},
 };
@@ -132,7 +132,7 @@ impl IntoEl for SystemLine {
         if !self.words.is_empty() {
             head = head.child(el(&STYLES, "words").tag("span").text(self.words.clone()));
         }
-        head = going(&self.words, self.now, head).child(chevron(open));
+        head = going(&self.words, self.now, head).child(chevron((id.clone(), "turn").into(), open));
         let toggle_id: ElementId = (id.clone(), "head").into();
         // Named by what it holds: its words and what goes on now (the dot between them is hidden from a reader).
         let name: SharedString = [Some(self.words.as_ref()), now_words.as_deref()]
@@ -189,15 +189,10 @@ impl IntoEl for SystemLine {
 }
 
 /// The chevron that says a line or a row opens: pointing on, and down once open.
-fn chevron(open: bool) -> El {
-    el(&STYLES, "chevron").tag("svg").styling(
-        Icon::new(if open {
-            IconName::ChevronD
-        } else {
-            IconName::Chevron
-        })
-        .size(10.),
-    )
+fn chevron(id: ElementId, open: bool) -> El {
+    el(&STYLES, "chevron")
+        .tag("svg")
+        .styling(Turning::on(id, 10.).turned(open))
 }
 
 /// A button its disclosure's trigger presses. `fits`: as wide as its words, where the module says `width:
@@ -343,7 +338,7 @@ impl IntoEl for SystemLineRow {
         };
 
         let mut head = el(&STYLES, "row opens").tag("button").child(words);
-        head = head.child(chevron(open));
+        head = head.child(chevron((id.clone(), "turn").into(), open));
         if let Some(when) = when {
             head = head.child(when);
         }

@@ -3,10 +3,10 @@
 //! drawn as the kit's own elements. Nothing is drawn as HTML: raw HTML shows as its text, and a link is a link only
 //! when it is http or https.
 //!
-//! Not yet drawn as the web draws them: a ```mermaid block's drawing (its source shows, as before it is drawn), the
-//! names in code a thread's host finds, a link's own press, and the list's markers.
+//! A ```mermaid block is drawn by `diagram.rs`.
 
 use std::{
+    ops::Range,
     rc::Rc,
     sync::{Arc, LazyLock},
 };
@@ -17,15 +17,20 @@ use althar_kit::{
 };
 use althar_words::types::MarkdownText;
 use gpui_kit::{
-    AnyElement, ElementId, InteractiveElement as _, IntoElement as _, Role, SharedString,
-    StatefulInteractiveElement as _, div,
+    AnyElement, App, ElementId, InteractiveElement as _, IntoElement, RenderOnce, Role,
+    SharedString, StatefulInteractiveElement as _, Window, div, prelude::FluentBuilder as _,
 };
 use markdown::mdast::{AlignKind, Node};
 use regex::Regex;
 
+use super::{
+    CarriedImage, DrawImage, FileImage, MarkdownFile, MarkdownMarks,
+    changes::resolve_path,
+    diagram::{Diagram, closed_fence, is_diagram},
+};
 use crate::{
     code::{CodeRef, FoundCode, PLAIN_PATH, may_be_code, plain_paths},
-    shell::{CodeShell, FoundNames},
+    shell::{CodeShell, FoundNames, Handler, LinkNote, ThreadShell},
     table::{Cell, ColumnAlign, Table},
 };
 
@@ -79,6 +84,8 @@ impl Drawn {
 /// What every block of one text is drawn with.
 pub struct Drawing<'a> {
     pub id: &'a ElementId,
+    /// The markdown the blocks were read from, which their positions are in.
+    pub source: &'a str,
     /// The rank a `#` heading takes.
     pub base: u8,
     pub text: &'a MarkdownText,
@@ -87,6 +94,10 @@ pub struct Drawing<'a> {
     /// What the names in the text name, as the thread's host found them, and the host that opens them.
     pub found: Option<Rc<FoundNames>>,
     pub code: Option<Rc<CodeShell>>,
+    /// The file the markdown is, whose images and links beside it the host draws and opens.
+    pub file: Option<Rc<MarkdownFile>>,
+    /// What the thread's host does with a link.
+    pub link: LinkHost,
     /// Inside a link, where a name can't open a file.
     pub in_link: bool,
     /// Drawing inside a quote or a loose list's item, where a paragraph keeps the browser's own margins: the module
@@ -94,7 +105,199 @@ pub struct Drawing<'a> {
     pub nested: bool,
 }
 
+/// What a thread's host does with a web link: opens it as it chooses, and what the link says it does.
+#[derive(Clone, Default)]
+pub struct LinkHost {
+    open: Option<Handler<SharedString>>,
+    note: Option<LinkNote>,
+}
+
+impl LinkHost {
+    pub fn of(shell: &ThreadShell) -> LinkHost {
+        LinkHost {
+            open: shell.open_link.clone(),
+            note: shell.link_note.clone(),
+        }
+    }
+}
+
+/// An image the host draws, made as it is laid out.
+#[derive(IntoElement)]
+struct HostImage<Image: 'static> {
+    image: Image,
+    draw: DrawImage<Image>,
+}
+
+impl<Image: 'static> RenderOnce for HostImage<Image> {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        (self.draw)(&self.image, window, cx)
+    }
+}
+
 impl Drawing<'_> {
+    /// Blocks with what a change marks: runs of added blocks in one tint, and what was taken out, drawn before the
+    /// block it stood at, as it was. Each run is a group with its name for a screen reader; the sign in its margin is
+    /// for those who don't tell the tints apart.
+    pub fn marked(
+        &mut self,
+        mut root: El,
+        blocks: &[Node],
+        shown: Range<usize>,
+        marks: &MarkdownMarks,
+    ) -> El {
+        let end = shown.end;
+        let mut run: Option<El> = None;
+        for at in shown.start..=end {
+            // Past the last block shown, only what was taken out at its end.
+            if let Some(taken) = marks.removed.get(&at)
+                && (at < end || end == blocks.len())
+            {
+                root = root.children(run.take());
+                for text in taken {
+                    let removed = self.changed("removed", self.text.removed);
+                    root = root.child(self.removed(removed, text));
+                }
+            }
+            let Some(block) = blocks.get(at).filter(|_| at < end) else {
+                break;
+            };
+            let block = self.block(block);
+            if marks.added.contains(&at) {
+                let added = match run.take() {
+                    Some(run) => run,
+                    None => self.changed("added", self.text.added),
+                };
+                run = Some(block.add_to(added));
+            } else {
+                root = block.add_to(root.children(run.take()));
+            }
+        }
+        root.children(run)
+    }
+
+    /// A run of what a change added or took out.
+    fn changed(&mut self, change: &'static str, name: &'static str) -> El {
+        let id = self.next_id(change);
+        el(&STYLES, change)
+            .attr("data-change", change)
+            .on(div().id(id).role(Role::Group).aria_label(name))
+            .observed()
+    }
+
+    /// Text a change took out, as it was.
+    fn removed(&mut self, mut group: El, text: &str) -> El {
+        let id = self.next_id("removed-text");
+        let mut drawing = Drawing {
+            id: &id,
+            source: text,
+            file: self.file.clone(),
+            link: self.link.clone(),
+            base: self.base,
+            text: self.text,
+            made: 0,
+            found: self.found.clone(),
+            code: self.code.clone(),
+            in_link: false,
+            nested: false,
+        };
+        for block in &blocks_of(text) {
+            group = drawing.block(block).add_to(group);
+        }
+        group
+    }
+
+    /// A link out: a plain press opens it as the thread's host chooses, or in the person's browser; with a modifier,
+    /// always there.
+    fn out_link(&mut self, parent: El, url: &str, title: Option<&str>, children: &[Node]) -> El {
+        let id = self.next_id("link");
+        let href: SharedString = url.trim().to_owned().into();
+        let note = match (&self.link.open, &self.link.note) {
+            (Some(_), Some(note)) => note.of(&href),
+            _ => self.text.new_tab.into(),
+        };
+        let words: String = children.iter().map(words_of).collect();
+        let open = self.link.open.clone();
+        let host = div()
+            .id(id)
+            .role(Role::Link)
+            .aria_label(format!("{words} {note}"))
+            .when_some(title.map(str::to_owned), |host, title| {
+                host.aria_description(title)
+            })
+            .tab_index(0)
+            .on_click(move |event, window, cx| {
+                let held = event.modifiers();
+                let plain = !(held.platform || held.control || held.shift || held.alt);
+                match &open {
+                    Some(open) if plain => open(href.clone(), window, cx),
+                    _ => cx.open_url(&href),
+                }
+            });
+        let in_link = std::mem::replace(&mut self.in_link, true);
+        let link = self.inline(El::new().tag("a").on(host).observed(), children);
+        self.in_link = in_link;
+        parent.child(link.element(VisuallyHidden::new(format!(" {note}"))))
+    }
+
+    /// A link to a file beside this one, where the host opens files; otherwise only its words.
+    fn file_link(&mut self, parent: El, url: &str, title: Option<&str>, children: &[Node]) -> El {
+        let found = self.file.as_ref().and_then(|file| {
+            let open = file.open.clone()?;
+            Some((open, resolve_path(&file.folder, url)?))
+        });
+        let Some((open, path)) = found else {
+            return self.inline(parent, children);
+        };
+        let id = self.next_id("file-link");
+        let words: String = children.iter().map(words_of).collect();
+        let host = div()
+            .id(id)
+            .role(Role::Button)
+            .aria_label(words)
+            .aria_description(title.unwrap_or(&path).to_owned())
+            .tab_index(0)
+            .on_click(move |_, window, cx| open(&path, window, cx));
+        let in_link = std::mem::replace(&mut self.in_link, true);
+        let button = self.inline(
+            el(&STYLES, "fileLink").tag("button").on(host).observed(),
+            children,
+        );
+        self.in_link = in_link;
+        parent.child(button)
+    }
+
+    /// An image the file names beside it, or its words carry whole, as the host draws it; otherwise its words.
+    /// Nothing is ever fetched.
+    fn image(&self, parent: El, url: &str, alt: &str, title: Option<&str>) -> El {
+        let Some(file) = &self.file else {
+            return parent.text(alt.to_owned());
+        };
+        let carried = url
+            .get(..11)
+            .is_some_and(|start| start.eq_ignore_ascii_case("data:image/"));
+        if let Some(draw) = file.carried.clone().filter(|_| carried) {
+            return parent.inline(HostImage {
+                image: CarriedImage {
+                    url: url.to_owned().into(),
+                    alt: alt.to_owned().into(),
+                },
+                draw,
+            });
+        }
+        match (&file.image, resolve_path(&file.folder, url)) {
+            (Some(draw), Some(path)) => parent.inline(HostImage {
+                image: FileImage {
+                    path: path.into(),
+                    alt: alt.to_owned().into(),
+                    title: title.map(|title| title.to_owned().into()),
+                    width: None,
+                },
+                draw: draw.clone(),
+            }),
+            _ => parent.text(alt.to_owned()),
+        }
+    }
+
     fn next_id(&mut self, what: &str) -> ElementId {
         self.made += 1;
         ElementId::NamedChild(
@@ -189,7 +392,24 @@ impl Drawing<'_> {
                 }
                 out
             }
-            Node::Code(code) => self.code_block(&code.value),
+            Node::Code(code) if is_diagram(code.lang.as_deref()) => {
+                let raw = code
+                    .position
+                    .as_ref()
+                    .and_then(|at| self.source.get(at.start.offset..at.end.offset));
+                return Drawn::Any(
+                    Diagram {
+                        id: self.next_id("diagram"),
+                        source: code.value.clone().into(),
+                        done: raw.is_some_and(closed_fence),
+                    }
+                    .into_any_element(),
+                );
+            }
+            Node::Code(code) => {
+                let id = self.next_id("copy");
+                code_block(id, &code.value)
+            }
             Node::Blockquote(quote) => {
                 if let Some((kind, rest)) = alert_of(&quote.children) {
                     let name: SharedString = alert_name(kind, self.text).into();
@@ -263,11 +483,15 @@ impl Drawing<'_> {
                 let children = cell.children().cloned().unwrap_or_default();
                 let (id, base, text, made) = (self.id.clone(), self.base, *self.text, self.made);
                 let (found, code) = (self.found.clone(), self.code.clone());
+                let (file, link) = (self.file.clone(), self.link.clone());
                 // the ids a cell's parts take, apart from the rest
                 self.made += 1000;
                 Cell::drawn(words_of(cell), move |el| {
                     Drawing {
                         id: &id,
+                        source: "",
+                        file: file.clone(),
+                        link: link.clone(),
                         base,
                         text: &text,
                         made,
@@ -280,29 +504,6 @@ impl Drawing<'_> {
                 })
             })
             .collect()
-    }
-
-    /// A fenced block: its code, and its copy waiting in the corner over a band the code keeps clear of; beside a
-    /// single line instead.
-    fn code_block(&mut self, text: &str) -> El {
-        let id = self.next_id("copy");
-        let mut block = el(&STYLES, "block");
-        if !text.contains('\n') {
-            block = block.class(&STYLES, "oneLine");
-        }
-        block
-            .child(
-                El::new()
-                    .tag("pre")
-                    .child(El::new().tag("code").text(text.to_owned())),
-            )
-            .child(
-                el(&STYLES, "copy")
-                    .tag("span")
-                    .element(CopyButton::new(id, text.to_owned()).ghost(true))
-                    // the web's CopyButton says what it did in a span beside it, which the corner's gap spaces
-                    .child(El::new().tag("span").attr("aria-live", "polite")),
-            )
     }
 
     /// Inline parts, added to `parent`.
@@ -339,21 +540,15 @@ impl Drawing<'_> {
                 },
                 Node::Break(_) => parent.text("\n"),
                 Node::Link(link) if safe_href(&link.url) => {
-                    let in_link = std::mem::replace(&mut self.in_link, true);
-                    let link_el = self.inline(El::new().tag("a"), &link.children);
-                    self.in_link = in_link;
-                    parent.child(
-                        link_el.element(VisuallyHidden::new(format!(" {}", self.text.new_tab))),
-                    )
+                    self.out_link(parent, &link.url, link.title.as_deref(), &link.children)
                 }
                 Node::Link(link) => {
-                    let in_link = std::mem::replace(&mut self.in_link, true);
-                    let parent = self.inline(parent, &link.children);
-                    self.in_link = in_link;
-                    parent
+                    self.file_link(parent, &link.url, link.title.as_deref(), &link.children)
                 }
                 Node::LinkReference(link) => self.inline(parent, &link.children),
-                Node::Image(image) => parent.text(image.alt.clone()),
+                Node::Image(image) => {
+                    self.image(parent, &image.url, &image.alt, image.title.as_deref())
+                }
                 Node::ImageReference(image) => parent.text(image.alt.clone()),
                 Node::Html(html) => parent.text(html.value.clone()),
                 node => match node.children() {
@@ -402,6 +597,28 @@ impl Drawing<'_> {
         }
         parent
     }
+}
+
+/// A fenced block's text, as code, with its copy waiting in the corner over a band the code keeps clear of; beside a
+/// single line instead.
+pub(super) fn code_block(copy: ElementId, text: &str) -> El {
+    let mut block = el(&STYLES, "block");
+    if !text.contains('\n') {
+        block = block.class(&STYLES, "oneLine");
+    }
+    block
+        .child(
+            El::new()
+                .tag("pre")
+                .child(El::new().tag("code").text(text.to_owned())),
+        )
+        .child(
+            el(&STYLES, "copy")
+                .tag("span")
+                .element(CopyButton::new(copy, text.to_owned()).ghost(true))
+                // the web's CopyButton says what it did in a span beside it, which the corner's gap spaces
+                .child(El::new().tag("span").attr("aria-live", "polite")),
+        )
 }
 
 /// The names a text's blocks may name code by, in order: what is in backticks, and paths written into its words; none

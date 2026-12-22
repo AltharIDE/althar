@@ -1,8 +1,8 @@
 //! `thread/DocPanel`: a document at reading width, in the side panel: a file as a page (or its source), or the words
 //! written into the thread. Loading, unreadable and empty each say so in its place.
 //!
-//! Not yet as the web's: the page with what the task changed marked (`markChanges`), and the key through the ways
-//! (`onKeyDown`); the change shows as the diff of the source.
+//! A markdown file is a page first, with what the task changed in it marked, and as it is, and its source, a press or
+//! a key away; a document with no file behind it is only its words.
 
 use std::{rc::Rc, sync::Arc};
 
@@ -17,7 +17,7 @@ use althar_kit::{
 use althar_kit_reads::{
     code::{CodeLines, CodeRead, is_markdown_path},
     diff::{Diff, DiffLine},
-    markdown::{Markdown, MarkdownFile, MarkdownSize},
+    markdown::{Markdown, MarkdownFile, MarkdownSize, MarkedMarkdown, mark_changes},
     shell::DocRef,
 };
 use althar_words::{types::DocPanelText, words};
@@ -159,8 +159,8 @@ impl RenderOnce for DocPanel {
         } = props;
         let chosen = window.use_keyed_state(child("way"), cx, |_, _| None::<PageWay>);
         let page = doc.path.as_deref().is_some_and(is_markdown_path);
-        // The page marked with the change isn't drawn yet: it offers no such way.
-        let ways = ways_of(false);
+        let marked = change.as_deref().and_then(mark_changes);
+        let ways = ways_of(marked.as_ref().is_some_and(MarkedMarkdown::has_marks));
         let way = way_of(*chosen.read(cx), &ways);
         let diff = change
             .as_ref()
@@ -196,12 +196,10 @@ impl RenderOnce for DocPanel {
                         PageWay::Source => t.source,
                     };
                     let mut option = SegmentedOption::new(way.value(), label);
-                    if false {
-                        option.tooltip = Some(OptionTip {
-                            label: tip.into(),
-                            kbd: Some(t.show_key.into()),
-                        });
-                    }
+                    option.tooltip = Some(OptionTip {
+                        label: tip.into(),
+                        kbd: Some(t.show_key.into()),
+                    });
                     option
                 })
                 .collect();
@@ -277,8 +275,14 @@ impl RenderOnce for DocPanel {
             )
             .into_any_element()
         } else if readable {
-            let mut markdown =
-                Markdown::new(child("page"), doc.body.clone()).size(MarkdownSize::Panel);
+            let source = match &marked {
+                Some(marked) => marked.source.clone(),
+                None => doc.body.clone(),
+            };
+            let mut markdown = Markdown::new(child("page"), source).size(MarkdownSize::Panel);
+            if let Some(marked) = marked.filter(|_| way == PageWay::Changes) {
+                markdown = markdown.marks(marked.marks);
+            }
             if let Some(file) = file {
                 markdown = markdown.file(file);
             }

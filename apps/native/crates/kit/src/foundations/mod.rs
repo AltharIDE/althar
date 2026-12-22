@@ -16,6 +16,7 @@ pub mod marks;
 pub mod merge_line;
 pub mod picture;
 pub mod project_mark;
+pub mod turning;
 pub mod usage;
 #[rustfmt::skip]
 pub mod vocabulary;
@@ -30,5 +31,6 @@ pub use light::{Light, LightMotion, LightProps};
 pub use logo::{LOGO_BORE, LOGO_SECTION, Logo, LogoProps};
 pub use marks::{BrandChip, BrandChipProps, BrandMark, BrandMarkProps};
 pub use project_mark::{ProjectInk, ProjectMark, ProjectMarkProps, project_ink};
+pub use turning::Turning;
 pub use vocabulary::*;
 pub use vocabulary_text::*;
