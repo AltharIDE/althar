@@ -4,8 +4,9 @@
 //! A key's name is the renderer's, so the feed's rules (which reads a change touches) read the same here.
 
 use althar_contract::{
-    AppSettings, CoordinatorSnapshot, GetCoordinatorPayload, GetInstructionsPayload,
-    GetThreadPayload, Instructions, ListRepositoryOwnersPayload, NoPayload, RepositoryOwner,
+    AgentTools, AppSettings, CoordinatorSnapshot, GetAgentToolsPayload, GetCoordinatorPayload,
+    GetInstructionsPayload, GetServerDetailPayload, GetThreadPayload, Instructions,
+    ListRepositoryOwnersPayload, NoPayload, RepositoryOwner, ServerDetail, SkillList,
     ThreadSnapshot, calls,
 };
 
@@ -58,6 +59,37 @@ pub fn home(since: &HomeSince) -> Read<althar_contract::HomeSnapshot> {
 /// Althar's settings, as Settings shows them.
 pub fn settings() -> Read<AppSettings> {
     Read::call::<calls::GetSettings>(ReadKey::new("settings"), NoPayload)
+}
+
+/// The person's MCP servers and skills, for every project: read again after each change from Settings.
+pub fn agent_tools() -> Read<AgentTools> {
+    Read::call::<calls::GetAgentTools>(
+        ReadKey::new("agentTools").of(None::<String>),
+        GetAgentToolsPayload::default(),
+    )
+}
+
+/// A server opened out: each agent's file as it keeps it, and its tools counted. Counting them starts the server: read as
+/// it opens, and again only once it is opened again.
+pub fn server_detail(name: &str, repository: Option<&str>) -> Read<ServerDetail> {
+    Read::call::<calls::GetServerDetail>(
+        ReadKey::new("agentTools")
+            .of(Some("server".to_owned()))
+            .of(Some(name.to_owned()))
+            .of(repository.map(str::to_owned)),
+        GetServerDetailPayload {
+            name: name.to_owned(),
+            repository: repository.map(str::to_owned),
+            ..Default::default()
+        },
+    )
+    .stale_after(Some(60_000))
+    .kept_for(Some(60_000))
+}
+
+/// The skills in Althar's own store, whether each is up to date looked for apart.
+pub fn skills() -> Read<SkillList> {
+    Read::call::<calls::ListSkills>(ReadKey::new("skills"), NoPayload)
 }
 
 /// The person's instructions: every project's, then the project's where one is named.
