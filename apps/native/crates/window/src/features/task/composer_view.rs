@@ -124,6 +124,11 @@ pub struct ComposerPane {
 }
 
 impl ComposerPane {
+    /// Its dictation, where the window can dictate.
+    pub fn voice(&self) -> Option<&Voice> {
+        self.voice.as_ref()
+    }
+
     /// Puts a prompt about a failed run in it, unsent, with the end of what it printed.
     pub fn help(&self, run: &Fix, output: Option<String>) {
         let busy = (self.model.head())
