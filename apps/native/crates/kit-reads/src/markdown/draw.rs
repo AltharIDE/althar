@@ -236,7 +236,9 @@ impl Drawing<'_> {
         let in_link = std::mem::replace(&mut self.in_link, true);
         let link = self.inline(El::new().tag("a").on(host).observed(), children);
         self.in_link = in_link;
-        parent.child(link.element(VisuallyHidden::new(format!(" {note}"))))
+        // The note is in its name alone: an element of its own among the words would make the link a box that never
+        // breaks.
+        parent.child(link)
     }
 
     /// A link to a file beside this one, where the host opens files; otherwise only its words.

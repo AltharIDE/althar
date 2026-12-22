@@ -1150,7 +1150,8 @@ impl Build {
         };
         build
             .emit(root, inherited, window, cx)
-            .unwrap_or_else(|| div().into_any_element())
+            // `display: none`: nothing, not even a gap in the row it is an item of.
+            .unwrap_or_else(|| div().hidden().into_any_element())
     }
 
     /// The tree, while it is still the part's alone: before what is inside its foreign elements is drawn.
@@ -1274,6 +1275,16 @@ impl Build {
             let pseudo = |name: &str| {
                 let (css, _) =
                     resolve::resolve(&self.tree, node, Some(name), &vars, &self.media, false);
+                // `content: attr()`: the element's own attribute, which the style, kept by its rules, doesn't know.
+                let css = match css.extra.content_attr.clone() {
+                    Some(name) => {
+                        let mut said = (*css).clone();
+                        let value = self.tree.node(node).attr(&name).cloned();
+                        said.extra.content = Some(Some(value.unwrap_or_default()));
+                        Rc::new(said)
+                    }
+                    None => css,
+                };
                 // `display: none` draws none, whatever `content` an earlier rule gave it.
                 (matches!(css.extra.content, Some(Some(_))) && css.display != Some(Display::None))
                     .then_some(css)

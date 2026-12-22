@@ -2,23 +2,11 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { expect, type Page, test } from '@playwright/test'
+import { test } from '@playwright/test'
 
 import { repository } from '../tests/repository'
-import {
-  closeLayout,
-  expectPanes,
-  launch,
-  layoutItem,
-  openFirstProject,
-  openLayout,
-  pickLayout,
-  planTask,
-  say,
-  showPanes,
-  sizeWindow,
-  still,
-} from './support'
+import { expect, launch, type Win } from './driver/driver'
+import { closeLayout, expectPanes, layoutItem, openFirstProject, openLayout, pickLayout, planTask, say, showPanes } from './driver/flows'
 
 /*
  * A project's home in a real window: its conversation and board, either
@@ -31,7 +19,7 @@ import {
  */
 
 /** Where the header's ⋯ stands on the screen, and how wide it is: what must not move as the layout changes. */
-const placeOf = async (page: Page) => {
+const placeOf = async (page: Win) => {
   const box = await page.getByRole('button', { name: 'More', exact: true }).boundingBox()
   return box === null ? null : { x: Math.round(box.x), width: Math.round(box.width) }
 }
@@ -43,14 +31,15 @@ for (const appearance of ['light', 'dark'] as const) {
     mkdirSync(projects)
     mkdirSync(join(home, 'profile'), { recursive: true })
     writeFileSync(join(home, 'profile', 'desktop.json'), JSON.stringify({ appearance }))
-    const { electronApp, page } = await launch(home, {}, { scheme: 'system' })
+    const app = await launch(home, {}, { scheme: 'system' })
+    const page = app.window
     const shoot = async (name: string) => {
-      await still(page)
-      await page.screenshot({ path: `test-results/panes-${name}-${appearance}.png`, animations: 'disabled', scale: 'css' })
+      await page.still()
+      await page.screenshot({ path: `test-results/panes-${name}-${appearance}.png`, animations: 'disabled' })
     }
     try {
-      await sizeWindow(electronApp, page, 1440, 860)
-      await openFirstProject(electronApp, page, repository(projects))
+      await page.setSize(1440, 860)
+      await openFirstProject(app, repository(projects))
       await planTask(page, 'Retry webhook deliveries with backoff')
       await showPanes(page, { conversation: true, board: true })
       const work = page.getByRole('region', { name: 'The project’s work' })
@@ -60,7 +49,7 @@ for (const appearance of ['light', 'dark'] as const) {
       await shoot('1-both')
 
       // The board hidden by b, from outside the composer, where it is a letter: the conversation alone, which can't be hidden too.
-      await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
+      await page.blur()
       await page.keyboard.press('b')
       await expect(work).toHaveCount(0)
       await openLayout(page)
@@ -99,15 +88,12 @@ for (const appearance of ['light', 'dark'] as const) {
         .click()
       await expectPanes(page, { conversation: false, board: false })
       expect(await placeOf(page)).toEqual(place)
-      await page
-        .locator('header')
-        .filter({ has: page.getByRole('heading', { level: 1 }) })
-        .screenshot({ path: `test-results/panes-5-away-${appearance}.png`, scale: 'css' })
+      await page.screenshot({ path: `test-results/panes-5-away-${appearance}.png`, clip: { x: 0, y: 0, width: 1100, height: 110 } })
       await pickLayout(page, 'Board')
       await expectPanes(page, { conversation: true, board: true })
 
       // At the narrowest window the app allows, ⋯ is still in reach and lays out the home as wide.
-      await sizeWindow(electronApp, page, 880, 700)
+      await page.setSize(880, 700)
       const more = await page.getByRole('button', { name: 'More', exact: true }).boundingBox()
       expect((more?.x ?? Infinity) + (more?.width ?? 0)).toBeLessThanOrEqual(880)
       expect(await left()).toBeGreaterThan(300)
@@ -122,7 +108,7 @@ for (const appearance of ['light', 'dark'] as const) {
       await expect(work).toBeVisible()
       await shoot('8-narrow-swapped')
     } finally {
-      await electronApp.close()
+      await app.close()
     }
   })
 }

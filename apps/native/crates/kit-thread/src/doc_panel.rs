@@ -299,6 +299,25 @@ impl RenderOnce for DocPanel {
         for part in head {
             panel = panel.head(part);
         }
+        // The key goes through the ways, back to the first after the last; not one typed into a field.
+        if page {
+            panel = panel.on_key_down(move |event, window, cx| {
+                let pressed = &event.keystroke;
+                if !pressed.key.eq_ignore_ascii_case(t.show_key)
+                    || pressed.modifiers.modified()
+                    || window.default_prevented()
+                {
+                    return;
+                }
+                window.prevent_default();
+                let at = ways.iter().position(|one| *one == way).unwrap_or(0);
+                let next = ways[(at + 1) % ways.len()];
+                chosen.update(cx, |chosen, cx| {
+                    *chosen = Some(next);
+                    cx.notify();
+                });
+            });
+        }
         panel
             .actions(actions)
             .child(SidePanelBody::new(child("body")).child(shown))
