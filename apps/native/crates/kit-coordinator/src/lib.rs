@@ -15,3 +15,5 @@ mod issue;
 mod task_card;
 pub use issue::*;
 pub use task_card::*;
+mod issue_changes;
+pub use issue_changes::*;
