@@ -14,8 +14,8 @@ use althar_kit_chrome::room_switch::ArtifactsNews;
 use althar_store::wire::CollectionKey;
 use althar_words::words;
 use gpui_kit::{
-    AnyElement, AnyView, App, AppContext, Context, Entity, IntoElement, Keystroke, ParentElement,
-    Render, Styled, Subscription, Task, Window, div,
+    AnyElement, AnyView, App, AppContext, Context, Entity, InteractiveElement as _, IntoElement,
+    Keystroke, ParentElement, Render, Styled, Subscription, Task, Window, div, px,
 };
 use jiff::Timestamp;
 
@@ -45,6 +45,7 @@ use crate::navigation::tabs::Tabs;
 use crate::navigation::{Place, place::ProjectSearch};
 use crate::shared::code::bench::{BenchWidth, TALK_BENCH};
 use crate::shared::composer::open_coordinator::{Coordinators, Showing};
+use crate::shared::thread::host_view::Over;
 use crate::shared::ticks::Ticks;
 use crate::shared::window::preferences::PreferenceStore;
 use crate::state::Saved;
@@ -53,6 +54,9 @@ use crate::views::{Goes, host, taken};
 
 /// Whether the conversation is on the right of the board, as the person last put it.
 const SWAPPED: &str = "althar.swapped";
+
+/// The least of the board what opens over it leaves, about a lane; less, and it takes all of it.
+const LANE: f64 = 240.;
 
 /// Makes the project's settings, beside its board, which says what trackers its tasks are on.
 pub type MakesSettings =
@@ -345,6 +349,7 @@ impl ProjectScreen {
             let shows = self.shown && (panes.talk || panes.board);
             talk.update(cx, |talk, cx| {
                 talk.set_docked(panes.board && !panes.talk, cx);
+                talk.set_over_board(panes.board && panes.talk, cx);
                 talk.set_shown(shows, cx);
             });
         }
@@ -615,6 +620,11 @@ impl ProjectScreen {
             return false;
         }
         // The home's panes: away from it, the pane picked goes back to it, showing.
+        if keystroke.key == "escape"
+            && (self.talk.as_ref()).is_some_and(|talk| talk.read(cx).close_opened())
+        {
+            return true;
+        }
         let pane = match keystroke.key.as_str() {
             "c" => Pane::Talk,
             "b" => Pane::Board,
@@ -804,6 +814,27 @@ impl Render for ProjectScreen {
         );
         let width = self.width.width(None) as f32;
         let divider = self.divider(width, cx);
+        // What is open beside the conversation goes over the board, against the conversation (`BoardWorkbench`).
+        let above = Over {
+            room: f64::from(f32::from(window.viewport_size().width) - width),
+            keep: LANE,
+            edge: match self.swapped {
+                true => Edge::Start,
+                false => Edge::End,
+            },
+        };
+        let talk = self.talk.clone().filter(|_| panes.talk && panes.board);
+        let swapped = self.swapped;
+        let opened = talk
+            .and_then(|talk| talk.update(cx, |talk, cx| talk.workbench(Some(above), window, cx)))
+            .map(|(width, drawn)| {
+                let held = div().absolute().top_0().bottom_0().w(px(width)).occlude();
+                match swapped {
+                    true => held.right_0(),
+                    false => held.left_0(),
+                }
+                .child(drawn)
+            });
         project(
             ProjectShown {
                 name: &name,
@@ -825,11 +856,13 @@ impl Render for ProjectScreen {
                 over,
                 docked,
                 board: div()
+                    .relative()
                     .size_full()
                     .flex()
                     .flex_col()
                     .children(failed)
                     .child(div().flex_1().min_h_0().child(self.board.clone()))
+                    .children(opened)
                     .into_any_element(),
                 instead: match self.room {
                     Room::Settings => self.settings.clone().map(IntoElement::into_any_element),
