@@ -9,11 +9,13 @@ pub mod issue_draft;
 pub mod setting_change;
 pub mod task_ask;
 pub mod task_card;
+pub mod team_dialog;
 
 use crate::tree::Registry;
 
 pub fn register(registry: &mut Registry) {
     aside_card::register(registry);
+    team_dialog::register(registry);
     issue_draft::register(registry);
     issue_changes::register(registry);
     task_card::register(registry);

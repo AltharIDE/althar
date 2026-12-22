@@ -19,3 +19,5 @@ mod issue_changes;
 pub use issue_changes::*;
 mod issue_draft;
 pub use issue_draft::*;
+mod team_dialog;
+pub use team_dialog::*;
