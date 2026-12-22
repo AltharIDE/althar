@@ -285,7 +285,7 @@ impl RenderOnce for Line {
             ..Open::default()
         });
         let mark = el(&STYLES, "mark").tag("span").map(|mark| match self.file {
-            true => mark.element(Icon::new(IconName::File).size(12.)),
+            true => mark.glyph(Icon::new(IconName::File).size(12.)),
             false => mark.text(self.n.to_string()),
         });
         if open.read(cx).typed.is_some() {
@@ -439,7 +439,7 @@ impl RenderOnce for Adding {
         let open = window.use_keyed_state((id.clone(), "open"), cx, |_, _| Open::default());
         let mark = el(&STYLES, "mark")
             .tag("span")
-            .element(Icon::new(IconName::Plus).size(12.));
+            .glyph(Icon::new(IconName::Plus).size(12.));
         let add = self.part.of(&self.t.add);
         if open.read(cx).typed.is_none() {
             let button_id = sub(&id, "add");
@@ -632,7 +632,7 @@ impl RenderOnce for SetupTimeline {
                 .child(
                     el(&STYLES, "node")
                         .tag("span")
-                        .element(Icon::new(part.icon()).size(13.)),
+                        .glyph(Icon::new(part.icon()).size(13.)),
                 )
                 .child(
                     el(&STYLES, "stepHead")
@@ -748,7 +748,7 @@ impl RenderOnce for SetupTimeline {
                         el(&STYLES, "node")
                             .tag("span")
                             .attr("data-lead", "")
-                            .element(Icon::new(IconName::Agents).size(13.)),
+                            .glyph(Icon::new(IconName::Agents).size(13.)),
                     )
                     .child(el(&STYLES, "leadWords").tag("span").text(t.lead)),
             )

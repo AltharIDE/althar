@@ -121,7 +121,7 @@ impl RenderOnce for SetupSection {
                             .role(Role::Image)
                             .aria_label(project_setup_text().done))
                         .observed()
-                        .element(Icon::new(IconName::Check).size(10.)),
+                        .glyph(Icon::new(IconName::Check).size(10.)),
                 ),
                 SetupStatus::Idle | SetupStatus::Waiting => head,
             });
@@ -399,7 +399,7 @@ impl SetupConnectRow {
             .child(
                 el(&STYLES, "pickMark away")
                     .tag("span")
-                    .element(BrandMark::new(self.brand).size(16.)),
+                    .glyph(BrandMark::new(self.brand).size(16.)),
             )
             .child(
                 el(&STYLES, "pickTitle")
@@ -587,7 +587,7 @@ impl RenderOnce for SetupWays {
                     self.hosts
                         .iter()
                         .fold(el(&STYLES, "wayMarks").tag("span"), |marks, host| {
-                            marks.element(BrandMark::new(host.brand).size(20.))
+                            marks.glyph(BrandMark::new(host.brand).size(20.))
                         }),
                 ),
                 SetupWay::Folder => (

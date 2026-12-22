@@ -491,7 +491,7 @@ impl RenderOnce for SetupRepositories {
                             connect.on_click(move |_, window, cx| on_connect(&host, window, cx));
                     }
                     el(&STYLES, "connectHost")
-                        .element(BrandMark::new(host.brand).size(26.))
+                        .glyph(BrandMark::new(host.brand).size(26.))
                         .child(
                             el(&STYLES, "connectHostName")
                                 .tag("span")
@@ -594,7 +594,7 @@ impl RenderOnce for SetupRepositories {
                                 facts.child(
                                     el(&STYLES, "from")
                                         .tag("span")
-                                        .element(Icon::new(IconName::Computer).size(11.))
+                                        .glyph(Icon::new(IconName::Computer).size(11.))
                                         .text(from.clone()),
                                 )
                             } else if let Some(landing) = landing {
@@ -605,7 +605,7 @@ impl RenderOnce for SetupRepositories {
                                         .on(div()
                                             .id(sub(&id, format!("landing-{}-{landing}", one.id))))
                                         .finish(|host| host.part("mono").into_any_element())
-                                        .element(Icon::new(IconName::Folder).size(11.))
+                                        .glyph(Icon::new(IconName::Folder).size(11.))
                                         .text(landing),
                                 )
                             } else if one.archived {
@@ -641,7 +641,7 @@ impl RenderOnce for SetupRepositories {
                                     el(&STYLES, "repoMark")
                                         .tag("span")
                                         .when_some(mark, |part, mark| {
-                                            part.element(BrandMark::new(mark).size(20.))
+                                            part.glyph(BrandMark::new(mark).size(20.))
                                         }),
                                 )
                                 .child(
@@ -661,9 +661,7 @@ impl RenderOnce for SetupRepositories {
                                                         .text(one.name.clone()),
                                                 )
                                                 .when(one.private, |name| {
-                                                    name.element(
-                                                        Icon::new(IconName::Lock).size(11.),
-                                                    )
+                                                    name.glyph(Icon::new(IconName::Lock).size(11.))
                                                 })
                                                 .when(one.like, |name| {
                                                     name.child(
@@ -692,7 +690,7 @@ impl RenderOnce for SetupRepositories {
                                                     }
                                                     false => host.into_any_element(),
                                                 })
-                                                .element(
+                                                .glyph(
                                                     Icon::new(if on {
                                                         IconName::Check
                                                     } else if one.here.is_none() {

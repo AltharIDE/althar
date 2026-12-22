@@ -614,6 +614,7 @@ impl TaskModel {
             .into_iter()
             .map(|queued| QueuedMessage {
                 id: queued.id,
+                r#move: queued.r#move,
                 text: queued.text,
                 said: Said {
                     pictures: queued.pictures,
