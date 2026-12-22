@@ -5,21 +5,22 @@ use crate::Inspector;
 #[cfg(feature = "profiler")]
 use crate::profiler;
 use crate::subscription::SingleSubscriberSet;
+use crate::stacking::StackMark;
 use crate::taffy::TaffyLayoutEngine;
 use crate::{
     Action, AnyDrag, AnyElement, AnyImageCache, AnyTooltip, AnyView, App, AppContext, Arena, Asset,
-    AsyncWindowContext, AtlasKey, AtlasTextureId, AtlasTile, AvailableSpace, Background,
-    BorderStyle, Bounds, BoxShadow, Capslock, Context, Corners, CursorHideMode, CursorStyle,
-    Decorations, DevicePixels, DispatchActionListener, DispatchNodeId, DispatchTree, DisplayId,
-    Edges, Effect, Entity, EntityId, EventEmitter, FileDropEvent, FontId, Global, GlobalElementId,
-    GlyphId, GpuSpecs, Hsla, ImageId, InputHandler, InputPreference, IsZero, KeyBinding,
-    KeyContext, KeyDownEvent, KeyEvent, Keystroke, KeystrokeEvent, LayoutId, LetterSpacing,
-    LineLayoutIndex, LoopMotion, Modifiers, ModifiersChangedEvent, MonochromeSprite, MouseButton,
-    MouseEvent, MouseMoveEvent, MouseUpEvent, PaintedLoop, PaintedPath, Path, PathHash, Pixels,
-    PlatformAtlas, PlatformDisplay, PlatformInput, PlatformInputHandler, PlatformWindow, Point,
-    PolychromeSprite, Priority, PromptButton, PromptLevel, Quad, Radians, Render,
-    RenderGlyphParams, RenderImage, RenderImageParams, RenderSvgParams, Replay, ResizeEdge, Rgba,
-    RoundedClip, Rounding, SMOOTH_SVG_SCALE_FACTOR, SUBPIXEL_VARIANTS_X, SUBPIXEL_VARIANTS_Y,
+    AsyncWindowContext, AtlasKey, AtlasTextureId, AtlasTile, AvailableSpace, Backdrop,
+    BackdropFilter, Background, BorderStyle, Bounds, BoxShadow, Capslock, Context, Corners,
+    CursorHideMode, CursorStyle, Decorations, DevicePixels, DispatchActionListener, DispatchNodeId,
+    DispatchTree, DisplayId, Edges, Effect, Entity, EntityId, EventEmitter, FileDropEvent, FontId,
+    Global, GlobalElementId, GlyphId, GpuSpecs, Hsla, ImageId, InputHandler, InputPreference,
+    IsZero, KeyBinding, KeyContext, KeyDownEvent, KeyEvent, Keystroke, KeystrokeEvent, LayoutId,
+    LetterSpacing, LineLayoutIndex, LoopMotion, Modifiers, ModifiersChangedEvent, MonochromeSprite,
+    MouseButton, MouseEvent, MouseMoveEvent, MouseUpEvent, PaintedLoop, PaintedPath, Path,
+    PathHash, Pixels, PlatformAtlas, PlatformDisplay, PlatformInput, PlatformInputHandler,
+    PlatformWindow, Point, PolychromeSprite, Priority, PromptButton, PromptLevel, Quad, Radians,
+    Render, RenderGlyphParams, RenderImage, RenderImageParams, RenderSvgParams, Replay, ResizeEdge,
+    Rgba, RoundedClip, Rounding, SMOOTH_SVG_SCALE_FACTOR, SUBPIXEL_VARIANTS_X, SUBPIXEL_VARIANTS_Y,
     ScaledPixels, Scene, Shadow, SharedString, Size, SpriteAnimation, SpriteAnimationId,
     StrikethroughStyle, Style, SubpixelSprite, Subscription, SystemWindowTab,
     SystemWindowTabController, TabStopMap, Task, TextInputConfiguration, TextInputStateChange,
@@ -252,6 +253,10 @@ impl WindowInvalidator {
         if let Some(waker) = waker {
             waker();
         }
+    }
+
+    pub(crate) fn phase(&self) -> DrawPhase {
+        self.inner.borrow().draw_phase
     }
 
     pub fn set_phase(&self, phase: DrawPhase) {
@@ -1073,6 +1078,9 @@ pub(crate) struct Frame {
     pub(crate) dispatch_tree: DispatchTree,
     pub(crate) scene: Scene,
     pub(crate) hitboxes: Vec<Hitbox>,
+    pub(crate) stacked_hitboxes: crate::stacking::StackedHitboxes,
+    /// Whether a stack was started whose own box hasn't been drawn yet ([`Window::stack_content`]).
+    stack_opened: bool,
     pub(crate) window_control_hitboxes: Vec<(WindowControlArea, Hitbox)>,
     pub(crate) deferred_draws: Vec<DeferredDraw>,
     pub(crate) input_handlers: Vec<Option<PlatformInputHandler>>,
@@ -1093,6 +1101,7 @@ pub(crate) struct Frame {
 #[derive(Clone, Default)]
 pub(crate) struct PrepaintStateIndex {
     hitboxes_index: usize,
+    hitbox_marks_index: usize,
     tooltips_index: usize,
     deferred_draws_index: usize,
     dispatch_tree_index: usize,
@@ -1131,6 +1140,8 @@ impl Frame {
             dispatch_tree,
             scene: Scene::default(),
             hitboxes: Vec::new(),
+            stacked_hitboxes: Default::default(),
+            stack_opened: false,
             window_control_hitboxes: Vec::new(),
             deferred_draws: Vec::new(),
             input_handlers: Vec::new(),
@@ -1163,6 +1174,8 @@ impl Frame {
         self.cursor_styles.clear();
         self.painted_images.clear();
         self.hitboxes.clear();
+        self.stacked_hitboxes.clear();
+        self.stack_opened = false;
         self.window_control_hitboxes.clear();
         self.deferred_draws.clear();
         self.tab_stops.clear();
@@ -1199,7 +1212,9 @@ impl Frame {
     pub(crate) fn hit_test(&self, position: Point<Pixels>) -> HitTest {
         let mut set_hover_hitbox_count = false;
         let mut hit_test = HitTest::default();
-        for hitbox in self.hitboxes.iter().rev() {
+        let order = self.stacked_hitboxes.order.as_deref();
+        for at in (0..self.hitboxes.len()).rev() {
+            let hitbox = &self.hitboxes[order.map_or(at, |order| order[at])];
             let bounds = hitbox.bounds.intersect(&hitbox.content_mask.bounds);
             let position = if hitbox.paint_scale.is_identity() {
                 position
@@ -1845,6 +1860,8 @@ pub struct KeptInteractive {
 pub struct PaintedText {
     /// Its text, without the spaces at its end, which hang past it, or at its start.
     pub text: SharedString,
+    /// All it says from its start, where it was cut short with an ellipsis.
+    pub whole: Option<SharedString>,
     /// Its line box, in the element space it was painted in: from its first printed glyph to the
     /// end of its last character, letter-spacing included, and as tall as its line height.
     pub bounds: Bounds<Pixels>,
@@ -4843,7 +4860,9 @@ impl Window {
             .as_mut()
             .unwrap()
             .stretch_auto_size_to_fill(root_layout_id, root_size, scale_factor);
-        root_element.prepaint_as_root(Point::default(), root_size.into(), self, cx);
+        self.with_stacking(0, |window| {
+            root_element.prepaint_as_root(Point::default(), root_size.into(), window, cx)
+        });
 
         #[cfg(any(feature = "inspector", debug_assertions))]
         let inspector_element = self.prepaint_inspector(_inspector_width, cx);
@@ -4873,13 +4892,15 @@ impl Window {
             tooltip_element = self.prepaint_tooltip(cx);
         }
 
+        let hitboxes = self.next_frame.hitboxes.len();
+        self.next_frame.stacked_hitboxes.sort(hitboxes);
         self.mouse_hit_test = self.next_frame.hit_test(self.mouse_position);
 
         // Now actually paint the elements.
         #[cfg(feature = "profiler")]
         let paint_start = Instant::now();
         self.invalidator.set_phase(DrawPhase::Paint);
-        root_element.paint(self, cx);
+        self.with_stacking(0, |window| root_element.paint(window, cx));
 
         #[cfg(any(feature = "inspector", debug_assertions))]
         self.paint_inspector(inspector_element, cx);
@@ -5047,6 +5068,7 @@ impl Window {
                     )
                 };
                 self.next_frame.dispatch_tree.set_active_node(parent_node);
+                self.start_stack(0);
 
                 let prepaint_start = self.prepaint_index();
                 if let Some(mut element) = element {
@@ -5076,6 +5098,7 @@ impl Window {
                     self.reuse_prepaint(prepaint_range);
                 }
                 let prepaint_end = self.prepaint_index();
+                self.end_stack();
                 self.next_frame.deferred_draws[deferred_draw_ix].prepaint_range =
                     prepaint_start..prepaint_end;
             }
@@ -5105,6 +5128,7 @@ impl Window {
                 .dispatch_tree
                 .set_active_node(deferred_draw.parent_node);
 
+            self.start_stack(0);
             let paint_start = self.paint_index();
             let content_mask = deferred_draw.content_mask;
             if let Some(element) = deferred_draw.element.as_mut() {
@@ -5122,6 +5146,7 @@ impl Window {
                 self.reuse_paint(deferred_draw.paint_range.clone());
             }
             let paint_end = self.paint_index();
+            self.end_stack();
             deferred_draw.paint_range = paint_start..paint_end;
         }
         self.next_frame.deferred_draws = deferred_draws;
@@ -5138,6 +5163,7 @@ impl Window {
     pub(crate) fn prepaint_index(&self) -> PrepaintStateIndex {
         PrepaintStateIndex {
             hitboxes_index: self.next_frame.hitboxes.len(),
+            hitbox_marks_index: self.next_frame.stacked_hitboxes.marks.len(),
             tooltips_index: self.next_frame.tooltip_requests.len(),
             deferred_draws_index: self.next_frame.deferred_draws.len(),
             dispatch_tree_index: self.next_frame.dispatch_tree.len(),
@@ -5147,6 +5173,13 @@ impl Window {
     }
 
     pub(crate) fn reuse_prepaint(&mut self, range: Range<PrepaintStateIndex>) {
+        let (was, now) = (range.start.hitboxes_index, self.next_frame.hitboxes.len());
+        self.next_frame.stacked_hitboxes.marks.extend(
+            self.rendered_frame.stacked_hitboxes.marks
+                [range.start.hitbox_marks_index..range.end.hitbox_marks_index]
+                .iter()
+                .map(|(at, mark)| (at - was + now, *mark)),
+        );
         self.next_frame.hitboxes.extend(
             self.rendered_frame.hitboxes[range.start.hitboxes_index..range.end.hitboxes_index]
                 .iter()
@@ -5724,6 +5757,10 @@ impl Window {
         if result.is_err() {
             self.next_frame.hitboxes.truncate(index.hitboxes_index);
             self.next_frame
+                .stacked_hitboxes
+                .marks
+                .truncate(index.hitbox_marks_index);
+            self.next_frame
                 .tooltip_requests
                 .truncate(index.tooltips_index);
             self.next_frame
@@ -6011,6 +6048,46 @@ impl Window {
         });
     }
 
+    /// What `f` prepaints or paints stacks as one at `level` among what is around it, as CSS's `z-index` stacks a
+    /// stacking context: over what is at a lower level, whichever is drawn first, for the eye and for the pointer.
+    /// What isn't in a stack of its own is at 0, and so is a stack that only holds in what stacks inside it. Below 0
+    /// is behind the rest of the stack around it, and over that stack's own box.
+    ///
+    /// An element calls it around its child in both phases. Inside a paint layer or a loop the order is as painted.
+    pub fn with_stacking<R>(&mut self, level: i32, f: impl FnOnce(&mut Self) -> R) -> R {
+        self.start_stack(level);
+        let result = f(self);
+        self.end_stack();
+        result
+    }
+
+    fn start_stack(&mut self, level: i32) {
+        self.mark_stack(StackMark::Start(level));
+        self.next_frame.stack_opened = true;
+    }
+
+    fn end_stack(&mut self) {
+        self.mark_stack(StackMark::End);
+        self.next_frame.stack_opened = false;
+    }
+
+    /// Notes that an element's own box is drawn, and its children come next.
+    pub(crate) fn stack_content(&mut self) {
+        if mem::take(&mut self.next_frame.stack_opened) {
+            self.mark_stack(StackMark::Content);
+        }
+    }
+
+    fn mark_stack(&mut self, mark: StackMark) {
+        self.invalidator.debug_assert_paint_or_prepaint();
+        if self.invalidator.phase() == DrawPhase::Paint {
+            self.next_frame.scene.mark_stack(mark);
+        } else {
+            let at = self.next_frame.hitboxes.len();
+            self.next_frame.stacked_hitboxes.marks.push((at, mark));
+        }
+    }
+
     /// Creates a new painting layer. A "layer" is a batch of geometry that are
     /// non-overlapping and have the same draw order. This is typically used
     /// for performance reasons.
@@ -6094,6 +6171,37 @@ impl Window {
                 rounding: Rounding::default(),
             });
         }
+    }
+
+    /// Shows what is painted under `bounds` so far blurred, within `corner_radii`, as CSS's
+    /// `backdrop-filter: blur() saturate()` does. What is painted there after shows over it.
+    ///
+    /// Each one costs the frames that show it a pass over the box and a few smaller ones, and textures kept while it
+    /// shows; a frame with none costs nothing. As a paint fade ([`Self::with_paint_fade`]) can't cut one, it is whole
+    /// there.
+    pub fn paint_backdrop(
+        &mut self,
+        bounds: Bounds<Pixels>,
+        corner_radii: Corners<Pixels>,
+        backdrop: BackdropFilter,
+    ) {
+        self.invalidator.debug_assert_paint();
+        let scale = self.painted_scale_factor();
+        let opacity = self.element_opacity();
+        if opacity <= 0. || backdrop.blur <= Pixels::ZERO {
+            return;
+        }
+        let primitive = Backdrop {
+            order: 0,
+            blur_radius: backdrop.blur.scale(scale),
+            bounds: self.painted_bounds(bounds),
+            content_mask: self.snapped_content_mask(),
+            corner_radii: corner_radii.scale(scale),
+            rounding: Rounding::default(),
+            saturation: backdrop.saturation,
+            opacity,
+        };
+        self.next_frame.scene.insert_primitive(primitive);
     }
 
     /// Paint the inset shadows from `shadows` into the scene at the current z-index. Should
@@ -6619,7 +6727,7 @@ impl Window {
 
         let sprite = MonochromeSprite {
             order: 0,
-            animation: SpriteAnimationId::NONE,
+            animation: SpriteAnimationId::NONE.of_a_shape(),
             bounds: final_bounds,
             content_mask,
             color: color.opacity(element_opacity),

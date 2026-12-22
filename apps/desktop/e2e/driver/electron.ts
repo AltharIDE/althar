@@ -175,7 +175,8 @@ declare global {
   var driven:
     | {
         shown?: Array<Notified>
-        click?: () => void
+        /** Clicks each of them, in the same order. */
+        clicks?: Array<() => void>
         count?: number
         awake?: Set<number>
         onBattery?: boolean
@@ -293,6 +294,7 @@ const attentionOf = (electronApp: ElectronApplication): Attention => ({
     electronApp.evaluate(({ app, Notification, powerMonitor, powerSaveBlocker }) => {
       const driven = (globalThis.driven ??= {})
       const shown: Array<Notified> = (driven.shown = [])
+      driven.clicks = []
       const awake = (driven.awake = new Set<number>())
       // Wherever the tests run: not every desktop shows notifications or a count on its launcher.
       Notification.isSupported = () => true
@@ -302,7 +304,7 @@ const attentionOf = (electronApp: ElectronApplication): Attention => ({
       }
       Notification.prototype.show = function (this: Electron.Notification) {
         shown.push({ title: this.title, body: this.body, silent: this.silent })
-        driven.click = () => this.emit('click')
+        driven.clicks?.push(() => this.emit('click'))
       }
       driven.onBattery = false
       powerMonitor.isOnBatteryPower = () => driven.onBattery === true
@@ -325,7 +327,14 @@ const attentionOf = (electronApp: ElectronApplication): Attention => ({
       app.emit(away ? 'browser-window-blur' : 'browser-window-focus')
     }, is),
   notifications: () => electronApp.evaluate(() => globalThis.driven?.shown ?? []),
-  click: () => electronApp.evaluate(() => globalThis.driven?.click?.()),
+  click: (title) =>
+    electronApp.evaluate((_electron, title) => {
+      const { shown = [], clicks = [] } = globalThis.driven ?? {}
+      const at = title === undefined ? shown.length - 1 : shown.findLastIndex((one) => one.title === title)
+      const click = clicks[at]
+      if (click === undefined) throw new Error('No such notification was shown')
+      click()
+    }, title),
   count: () => electronApp.evaluate(() => globalThis.driven?.count ?? null),
   holds: () => electronApp.evaluate(() => globalThis.driven?.awake?.size ?? 0),
   power: (source) =>

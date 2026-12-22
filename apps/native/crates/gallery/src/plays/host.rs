@@ -13,6 +13,7 @@ use std::{
 
 use std::path::PathBuf;
 
+use super::page::with_spans;
 use althar_kit::observe;
 use anyhow::{Result, bail};
 use gpui_kit::{
@@ -73,7 +74,9 @@ pub enum Held {
 impl Held {
     fn focus(&self, published: &Published) -> Option<FocusHandle> {
         match self {
-            Held::Dom(at) => published.dom.get(*at)?.interactive.as_ref()?.focus.clone(),
+            Held::Dom(at) => (with_spans(&published.dom).get(*at)?.interactive.as_ref())?
+                .focus
+                .clone(),
             Held::Node(path) => (published.nodes.iter())
                 .find(|node| same_part(&node.path, path))
                 .and_then(|node| node.said.as_ref()?.focus.clone()),
@@ -82,7 +85,9 @@ impl Held {
 
     fn scroll(&self, published: &Published) -> Option<Rc<RefCell<Point<Pixels>>>> {
         match self {
-            Held::Dom(at) => published.dom.get(*at)?.interactive.as_ref()?.scroll.clone(),
+            Held::Dom(at) => (with_spans(&published.dom).get(*at)?.interactive.as_ref())?
+                .scroll
+                .clone(),
             Held::Node(_) => None,
         }
     }

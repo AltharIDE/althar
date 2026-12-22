@@ -362,7 +362,7 @@ fn open_connection(runtime: &Runtime) -> Result<Opened, Unopened> {
 }
 
 /// Shows a file in the system's file manager: selected in Finder on a Mac, its folder opened elsewhere.
-fn show_in_folder(path: &Path) {
+pub(crate) fn show_in_folder(path: &Path) {
     // A spec asks what would have been shown: nothing opens on its desktop.
     #[cfg(feature = "test-hooks")]
     if crate::hooks::keeps_shown(path) {

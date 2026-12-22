@@ -133,6 +133,9 @@ impl Render for StoryView {
             let mut counts = self.drawing.counts.borrow_mut();
             counts.next_frame();
             if !self.drawing.pseudo.rules.is_empty() {
+                // The one before is this window's own: whoever draws it may begin no frame, as what takes its picture
+                // doesn't, and another app's window may have its id.
+                althar_kit::observe::begin_frame(window);
                 counts.dom = althar_kit::observe::last_dom(window);
             }
         }

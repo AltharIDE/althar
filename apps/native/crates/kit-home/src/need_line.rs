@@ -260,7 +260,8 @@ impl RenderOnce for NeedLine {
                 whose.child(ProjectWord::new(project).el())
             })
             .when_some(task, |whose, task| {
-                whose.inline(VisuallyHidden::new(text.task_read(text.task, &task)))
+                // Out of the flow, as the web's is: alone, it takes no line of its own.
+                whose.element(VisuallyHidden::new(text.task_read(text.task, &task)))
             });
         let actions = match answer {
             Some(answer) => Some(

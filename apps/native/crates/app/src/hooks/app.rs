@@ -98,7 +98,9 @@ pub fn answer(line: &str, shell: &Rc<Shell>, cx: &mut AsyncApp) -> Option<Result
             caught::go_away(false);
             done()
         }
-        ["attention", "click"] => match caught::click_notification() {
+        ["attention", "click", ..] => match caught::click_notification(
+            line.trim().strip_prefix("attention click ").map(str::trim),
+        ) {
             true => done(),
             false => Err("no notification was shown".to_owned()),
         },

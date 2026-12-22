@@ -542,7 +542,9 @@ fn query(page: &Page, refs: &Refs, target: &Target) -> Result<Vec<Element>, Why>
             .clone()
             .filter(|node| {
                 node.role == Some(role.as_str())
-                    && name.as_ref().is_none_or(|name| name.names(&node.name))
+                    && name
+                        .as_ref()
+                        .is_none_or(|name| name.names(&node.name) || titled(page, node, name))
                     && description
                         .as_ref()
                         .is_none_or(|description| description.matches(&node.description))
@@ -637,6 +639,16 @@ enum Within {
     Node(u64),
     Dom(usize),
     Nothing,
+}
+
+/// Whether a heading's `title` is the name asked for: Testing Library takes it over what the heading holds, where
+/// Chromium's tree has the words of the button in it.
+fn titled(page: &Page, node: &super::page::Node, name: &Text) -> bool {
+    node.role == Some("heading")
+        && (page.dom.iter())
+            .filter(|element| element.bounds == node.bounds)
+            .flat_map(|element| element.attrs.iter())
+            .any(|(attr, value)| attr.as_ref() == "title" && name.names(value))
 }
 
 /// Roles whose name comes from what they hold, which no label gives them.
@@ -807,6 +819,7 @@ fn texts(page: &Page, within: &Within, text: &Text) -> Vec<Element> {
             let element = &page.dom[at];
             let middle = element.bounds.center();
             element.layer == block.layer
+                && !element.bounds.is_empty()
                 && match page.is_span(at) {
                     true => block.bounds.contains(&middle),
                     false => {

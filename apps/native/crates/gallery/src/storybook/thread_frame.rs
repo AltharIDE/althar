@@ -86,6 +86,13 @@ fn room(column: El, panel: Option<AnyElement>) -> El {
     }
 }
 
+/// What a story draws natively in the frame, on the reading width.
+#[cfg(feature = "composer")]
+pub fn framed(inside: impl IntoElement) -> El {
+    let column = el(&FRAME, "column").style("max-width", format!("{}px", tokens::MEASURE));
+    room(column.element(inside), None)
+}
+
 /// What the frame has open, as the web's keeps it in its state.
 #[cfg(feature = "thread")]
 #[derive(Default)]

@@ -1312,3 +1312,123 @@ bool has_border(Edges_ScaledPixels border_widths) {
 bool is_shaped(Quad quad) {
   return has_rounded_corners(quad.corner_radii) || has_border(quad.border_widths);
 }
+
+// A box that shows what is drawn under it blurred. What is under it is halved until its blur is a few pixels wide,
+// blurred across and then down, and laid back in the box at its own size. As `Params` in backdrop.rs.
+struct BackdropParams {
+  // The part of the source read, in its texels: where it starts, then its size.
+  float4 source;
+  // The size of what is drawn, in its texels.
+  float2 size;
+  // Which way the blur goes: across or down.
+  float2 direction;
+  float4 bounds;
+  float4 content_mask;
+  float4 rounding;
+  float4 corner_radii;
+  float4 rounding_radii;
+  float2 viewport_size;
+  // The blur's standard deviation, in the texels it is drawn in.
+  float sigma;
+  float saturation;
+  float opacity;
+  float pad[3];
+};
+
+struct BackdropFragmentInput {
+  float4 position [[position]];
+};
+
+constexpr sampler backdrop_sampler(mag_filter::linear, min_filter::linear,
+                                   address::clamp_to_edge);
+
+Bounds_ScaledPixels backdrop_bounds(float4 rectangle) {
+  Bounds_ScaledPixels bounds;
+  bounds.origin.x = rectangle.x;
+  bounds.origin.y = rectangle.y;
+  bounds.size.width = rectangle.z;
+  bounds.size.height = rectangle.w;
+  return bounds;
+}
+
+Corners_ScaledPixels backdrop_corners(float4 radii) {
+  Corners_ScaledPixels corners;
+  corners.top_left = radii.x;
+  corners.top_right = radii.y;
+  corners.bottom_right = radii.z;
+  corners.bottom_left = radii.w;
+  return corners;
+}
+
+float2 backdrop_texel_position(texture2d<float> texture, float2 texel) {
+  return texel / float2(texture.get_width(), texture.get_height());
+}
+
+vertex BackdropFragmentInput backdrop_whole_vertex(uint vertex_id [[vertex_id]]) {
+  float2 unit_vertex = float2(float(vertex_id & 1u), 0.5 * float(vertex_id & 2u));
+  return BackdropFragmentInput{
+      float4(unit_vertex * float2(2., -2.) + float2(-1., 1.), 0., 1.)};
+}
+
+// Halves the source, each pixel the mean of four.
+fragment float4 backdrop_halve_fragment(BackdropFragmentInput input [[stage_in]],
+                                        constant BackdropParams &params [[buffer(0)]],
+                                        texture2d<float> source [[texture(0)]]) {
+  float2 least = params.source.xy + 0.5;
+  float2 most = params.source.xy + params.source.zw - 0.5;
+  float2 texel = clamp(params.source.xy + input.position.xy * 2., least, max(least, most));
+  return source.sample(backdrop_sampler, backdrop_texel_position(source, texel));
+}
+
+// The blur reads past the box as if the box were mirrored there, as Chromium's does: nothing outside it shows in it.
+fragment float4 backdrop_blur_fragment(BackdropFragmentInput input [[stage_in]],
+                                       constant BackdropParams &params [[buffer(0)]],
+                                       texture2d<float> source [[texture(0)]]) {
+  int2 size = int2(params.size);
+  int2 center = int2(input.position.xy);
+  int2 step = int2(params.direction);
+  int reach = int(ceil(params.sigma * 3.));
+  float4 color = float4(0.);
+  float total = 0.;
+  for (int i = -reach; i <= reach; i++) {
+    int2 texel = center + step * i;
+    texel = select(texel, -1 - texel, texel < 0);
+    texel = select(texel, 2 * size - 1 - texel, texel >= size);
+    texel = clamp(texel, int2(0), size - 1);
+    float weight = exp(-float(i * i) / (2. * params.sigma * params.sigma));
+    color += source.read(uint2(texel)) * weight;
+    total += weight;
+  }
+  return color / total;
+}
+
+vertex BackdropFragmentInput backdrop_vertex(uint vertex_id [[vertex_id]],
+                                             constant BackdropParams &params [[buffer(0)]]) {
+  float2 unit_vertex = float2(float(vertex_id & 1u), 0.5 * float(vertex_id & 2u));
+  ClippedVertex clipped = clip_to_mask(unit_vertex, backdrop_bounds(params.bounds),
+                                       backdrop_bounds(params.content_mask));
+  float2 position = clipped.position / params.viewport_size;
+  return BackdropFragmentInput{
+      float4(position * float2(2., -2.) + float2(-1., 1.), 0., 1.)};
+}
+
+// Lays the blurred source back in the box, `source` being where what was blurred is in the window.
+fragment float4 backdrop_fragment(BackdropFragmentInput input [[stage_in]],
+                                  constant BackdropParams &params [[buffer(0)]],
+                                  texture2d<float> blurred [[texture(0)]]) {
+  float2 position = input.position.xy;
+  float2 texel = (position - params.source.xy) / params.source.zw * params.size;
+  texel = clamp(texel, float2(0.5), max(float2(0.5), params.size - 0.5));
+  float4 color = blurred.sample(backdrop_sampler, backdrop_texel_position(blurred, texel));
+  // `saturate()` as Filter Effects has it.
+  float3 gray = float3(dot(color.rgb, float3(0.213, 0.715, 0.072)));
+  float3 saturated = saturate(mix(gray, color.rgb, params.saturation));
+  Rounding rounding;
+  rounding.bounds = backdrop_bounds(params.rounding);
+  rounding.corner_radii = backdrop_corners(params.rounding_radii);
+  float alpha = saturate(0.5 - quad_sdf(position, backdrop_bounds(params.bounds),
+                                        backdrop_corners(params.corner_radii))) *
+                rounding_alpha(position, rounding) * params.opacity;
+  // What a frame holds is premultiplied by its alpha, however what is drawn on it is blended.
+  return float4(saturated, color.a) * alpha;
+}

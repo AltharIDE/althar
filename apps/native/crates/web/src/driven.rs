@@ -9,6 +9,7 @@
 //!
 //! Blocking: each call is carried out on a thread of the shell's own.
 
+use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -48,6 +49,8 @@ pub(crate) struct Desk {
     refs: Mutex<Option<Option<u64>>>,
     /// It asked to stay, as an agent's action left it.
     pub(crate) left_unsaved: AtomicBool,
+    /// The sites it and its frames have shown, whose storage goes as it is cleared.
+    pub(crate) origins: Mutex<HashSet<String>>,
 }
 
 /// A page's DevTools for an agent: a call stops where the page opens a dialog, which holds everything in it.

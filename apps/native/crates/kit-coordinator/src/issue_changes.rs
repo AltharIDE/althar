@@ -155,7 +155,7 @@ fn link(id: ElementId, classes: &'static str, url: String, words_of: SharedStrin
             .id(id)
             .role(Role::Link)
             .aria_label(name)
-            .on_click(move |_, _, cx| cx.open_url(&url)))
+            .on_click(move |_, _, cx| althar_kit::links::open(&url, cx)))
         .observed()
         // Its words alone, so it stands in its line; its name says it opens a tab.
         .text(words_of)

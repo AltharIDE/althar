@@ -76,7 +76,7 @@
 //! - `computers`: the tasks that use the computer, or ask to;
 //! - `runtime`: its process; `runtime hold`, `runtime release`: holds what the window sends it, or sends it on (hold.rs);
 //! - `attention catch`, `attention away|back`, `attention`, `attention click`: catches notifications, the count and what
-//!   keeps this computer awake; has the person be in another app, or back; what was caught; clicks the last notification;
+//!   keeps this computer awake; has the person be in another app, or back; what was caught; clicks the last notification, or with a title after it, the last of that title;
 //! - `power battery|mains`: what powers this computer, once attention is caught;
 //! - `outside catch`, `outside`: catches the pages opened outside; those opened since last asked;
 //! - `buttons catch`, `buttons`: catches what the bar's window buttons ask for; what they asked for;
@@ -122,8 +122,8 @@ use gpui_kit::driver::Session;
 use gpui_kit::test::{ElementSnapshot, TestQueryExt, TestWindowExt};
 use gpui_kit::{
     AnyWindowHandle, App, AppContext as _, AsyncApp, Bounds, ClipboardEntry, ClipboardItem,
-    Context, Entity, ExternalPaths, FileDropEvent, IntoElement, PaintedText, ParentElement as _,
-    Pixels, PlatformInput, Render, Styled as _, Window, div, px,
+    Context, Entity, ExternalPaths, FileDropEvent, ImgResourceLoader, IntoElement, PaintedText,
+    ParentElement as _, Pixels, PlatformInput, Render, Resource, Styled as _, Window, div, px,
 };
 use serde_json::{Value, json};
 
@@ -692,9 +692,9 @@ async fn run(
             }),
             Err(_) => Err(format!("a place in px, not {at}")),
         },
-        ["still"] => still(view, WAIT, cx).await,
+        ["still"] => still(view, window, WAIT, cx).await,
         ["still", ms] => match ms.parse() {
-            Ok(ms) => still(view, Duration::from_millis(ms), cx).await,
+            Ok(ms) => still(view, window, Duration::from_millis(ms), cx).await,
             Err(_) => Err(format!("still waits a number of ms, not {ms}")),
         },
         ["state"] => Ok(cx.update(|cx| state(view, cx))),
@@ -956,6 +956,9 @@ fn tree(window: AnyWindowHandle, cx: &mut AsyncApp) -> Result<Value, String> {
                 .map(|part| {
                     let node = nodes.iter().find(|node| node.path == part.path());
                     let mut said = element(part, node);
+                    if let Some(picture) = drawn_picture(&said, cx) {
+                        said["picture"] = picture;
+                    }
                     // What holds a live region stays, as Radix leaves it (its `hideOthers`).
                     let holds_live = |held: &observe::Node| {
                         (nodes.iter()).any(|one| {
@@ -1012,6 +1015,17 @@ fn window_facts(window: &Window, cx: &App) -> Value {
         "reducedMotion": cx.reduce_motion(),
         "visibility": format!("{:?}", window.visibility()).to_lowercase(),
     })
+}
+
+/// The picture a part draws by its address, once it is read: where from, and how wide it is in itself.
+fn drawn_picture(part: &Value, cx: &mut App) -> Option<Value> {
+    let address = part["attrs"]["src"].as_str()?;
+    if !address.starts_with("althar-picture://") {
+        return None;
+    }
+    let read = Resource::Uri(address.to_owned().into());
+    let read = cx.fetch_asset::<ImgResourceLoader>(&read)?.ok()?;
+    Some(json!({ "address": address, "width": i32::from(read.size(0).width) }))
 }
 
 /// An observed part, as the driver reads it: with what the kit says of the same part, where it is one of the kit's
@@ -1084,21 +1098,17 @@ fn role_name(role: gpui_kit::Role) -> String {
 /// shows.
 fn text(line: &PaintedText, viewport: Bounds<Pixels>) -> Value {
     let drawn = line.paint_scale.map_bounds(line.bounds);
-    let runs: Vec<Value> = (observe::runs_of(line).iter())
-        .map(|run| {
-            let drawn = run.paint_scale.map_bounds(run.bounds);
-            json!({ "text": run.text.as_ref(), "bounds": bounds(drawn) })
-        })
-        .collect();
-    let pieces: Vec<Value> = (observe::pieces_of(line).iter())
-        .map(|piece| {
-            let drawn = piece.paint_scale.map_bounds(piece.bounds);
-            json!({ "text": piece.text.as_ref(), "bounds": bounds(drawn) })
-        })
-        .collect();
+    let parts = |parts: Vec<PaintedText>| -> Vec<Value> {
+        (parts.iter())
+            .map(|part| {
+                let drawn = part.paint_scale.map_bounds(part.bounds);
+                json!({ "text": part.text.as_ref(), "bounds": bounds(drawn) })
+            })
+            .collect()
+    };
     json!({
-        "runs": runs,
-        "pieces": pieces,
+        "runs": parts(observe::runs_of(line)),
+        "spans": parts(observe::spans_of(line)),
         "text": line.text.as_ref(),
         "whole": observe::whole_of(line),
         "bounds": bounds(drawn),
@@ -1796,8 +1806,30 @@ fn end(view: &Entity<WindowView>, cx: &mut AsyncApp) -> Result<Value, String> {
     Ok(cx.update(|cx| state(view, cx)))
 }
 
+/// How long what moves is waited for, once nothing else is awaited: longer than any motion that ends.
+const MOVES: Duration = Duration::from_secs(3);
+
+/// Where each part of the last frame drawn stands: the same from one look to the next once no height or place eases.
+fn laid(window: AnyWindowHandle, cx: &mut App) -> Vec<[i32; 4]> {
+    let place = |bounds: Bounds<Pixels>| {
+        let quarters = |px: Pixels| (f32::from(px) * 4.) as i32;
+        let (at, size) = (bounds.origin, bounds.size);
+        [at.x, at.y, size.width, size.height].map(quarters)
+    };
+    let read = window.update(cx, |_, window, _| {
+        (window.elements().iter())
+            .filter(|part| part.visible())
+            .map(|part| place(part.bounds()))
+            .collect()
+    });
+    read.unwrap_or_default()
+}
+
+/// Answered once the window awaits nothing and what it draws has come to rest. What moves for as long as it shows is
+/// waited for no longer than [`MOVES`].
 async fn still(
     view: &Entity<WindowView>,
+    window: AnyWindowHandle,
     within: Duration,
     cx: &mut AsyncApp,
 ) -> Result<Value, String> {
@@ -1813,6 +1845,14 @@ async fn still(
     })
     .await
     .map_err(|_| "the window didn't come to rest".to_owned())?;
+    let by = cx.background_executor().now() + MOVES;
+    let (mut before, mut same) = (cx.update(|cx| laid(window, cx)), 0);
+    while same < STILL_LOOKS && cx.background_executor().now() < by {
+        cx.background_executor().timer(LOOK).await;
+        let now = cx.update(|cx| laid(window, cx));
+        same = if now == before { same + 1 } else { 0 };
+        before = now;
+    }
     let waited = cx
         .background_executor()
         .now()

@@ -201,6 +201,11 @@ impl Voice {
         &self.0.key
     }
 
+    /// Whether the composer's field is dictation's: it listens, or writes down what it heard.
+    pub fn writing(&self) -> bool {
+        self.0.dictations.session(&self.0.key).phase != Phase::Idle
+    }
+
     /// Where the composer says its caret is, for what is said to land there.
     pub fn field(&self) -> &ComposerField {
         &self.0.field

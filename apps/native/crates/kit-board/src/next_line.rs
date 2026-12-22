@@ -907,8 +907,10 @@ fn hear(
                     // Escape puts the row back, wherever the focus is: heard for as long as it is dragged.
                     if state.read(cx).escape.is_none() {
                         let (ctx, kept) = (ctx.clone(), state.clone());
+                        // The app hears every window's keys: another's Escape is its own.
+                        let here = window.window_handle();
                         let sub = cx.intercept_keystrokes(move |event, window, cx| {
-                            if event.keystroke.key != "escape" {
+                            if event.keystroke.key != "escape" || window.window_handle() != here {
                                 return;
                             }
                             if kept.read(cx).reorder.dragging().is_none() {

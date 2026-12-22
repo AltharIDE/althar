@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Tue, 22 Dec 2026 09:11:38 +0000
-Subject: [PATCH 48/53] Glyphs filled with a gradient across a box
+Subject: [PATCH 48/57] Glyphs filled with a gradient across a box
 
 CSS's `background-clip: text` fills an element's words with its background.
 `Window::with_paint_ink` colours the glyphs and underlines painted in it by
@@ -198,7 +198,7 @@ index 5e79548..e3154f0 100644
      fn what_is_painted_fades_in_strips() {
          let mut scene = Scene::default();
 diff --git a/gpui/src/window.rs b/gpui/src/window.rs
-index 3a1ea72..6627390 100644
+index 383a9b9..7ebbeae 100644
 --- a/gpui/src/window.rs
 +++ b/gpui/src/window.rs
 @@ -7,7 +7,7 @@ use crate::profiler;
