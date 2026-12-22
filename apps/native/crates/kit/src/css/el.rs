@@ -1519,10 +1519,8 @@ impl Build {
             list: passed.and_then(|passed| passed.list),
             offset: passed.and_then(|passed| passed.offset),
         };
-        build
-            .emit(root, inherited, window, cx)
-            // `display: none`: nothing, not even a gap in the row it is an item of.
-            .unwrap_or_else(|| div().hidden().into_any_element())
+        // `display: none`: nothing, not even a gap in the row it is an item of.
+        (build.emit(root, inherited, window, cx)).unwrap_or_else(|| build.nothing())
     }
 
     /// The tree, while it is still the part's alone: before what is inside its foreign elements is drawn.
@@ -2199,6 +2197,27 @@ impl Build {
             tree: self.tree.clone(),
             node: self.parts[at].node,
         })
+    }
+
+    /// What is drawn of a part that isn't: nothing. Where the page is read it is on it all the same, with its words, as
+    /// a box of no size that takes no room.
+    fn nothing(&mut self) -> AnyElement {
+        let mut unshown = std::mem::take(&mut self.spans).into_iter();
+        let Some(first) = unshown.next() else {
+            return div().hidden().into_any_element();
+        };
+        let said = crate::observe::DomSaid {
+            tag: first.tag,
+            classes: first.classes,
+            attrs: first.attrs,
+            text: first.text,
+            says: first.says,
+            place: first.place,
+            within: self.within,
+            spans: unshown.collect(),
+            ..Default::default()
+        };
+        crate::observe::dom_element(div().absolute().size_0().into_any_element(), said)
     }
 
     /// Records the part `at`, which isn't drawn, and what is in it, with the element around it: a query finds them by
