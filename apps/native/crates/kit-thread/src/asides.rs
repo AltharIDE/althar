@@ -17,7 +17,7 @@ use althar_kit::{
     aria::{Aria, AriaExt as _, HasPopup},
     css::{El, Module, el},
     forced::{self, Kind},
-    foundations::{Icon, IconName},
+    foundations::{Icon, IconName, Turning},
     motion::typed_title::typed_title,
     observe::Observe as _,
     primitives::{
@@ -681,12 +681,10 @@ impl RenderOnce for HeadingButton {
             .child(el(&STYLES, "name").tag("span").text(shown))
             .child(
                 el(&STYLES, "chev").tag("svg").styling(
-                    Icon::new(if expanded {
-                        IconName::ChevronU
-                    } else {
-                        IconName::ChevronD
-                    })
-                    .size(12.),
+                    Turning::over((id.clone(), "chev"), 12.)
+                        .eased(althar_tokens::FAST, althar_tokens::EASE)
+                        .named("chev")
+                        .turned(expanded),
                 ),
             );
         if count > 0 {

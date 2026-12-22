@@ -3,12 +3,13 @@
 //!
 //! Not ported here: `running.ts` (the Running pill's rows, which stand on the thread's `RunContent`, the kit's
 //! `RunningProcess` and the contract's worker helpers), `useDrafts.ts` and `taskTitle.ts` (hooks on the live feed and
-//! the agent renames: they come with the thread), and `local.ts` (a name for `words().app.shared.local`).
+//! the agent renames: they come with the thread), `local.ts` is how a wait for the checkout is said.
 
 mod aside_title;
 mod blockers;
 mod checks;
 mod generated;
+pub mod local;
 mod outcome;
 mod ship_route;
 mod shipping;
