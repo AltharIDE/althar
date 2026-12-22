@@ -25,7 +25,7 @@ use althar_kit::{
     primitives::provide::provided,
     primitives::{Button, ButtonSize, IconButton, IconButtonSize, LinkButton},
 };
-use althar_words::words;
+use althar_words::{types::DictationTrayText, words};
 use gpui_kit::{
     AnyElement, App, ElementId, InteractiveElement as _, IntoElement, KeyDownEvent, RenderOnce,
     Role, SharedString, StatefulInteractiveElement as _, Window, div, prelude::FluentBuilder as _,
@@ -118,6 +118,7 @@ type Handler = Rc<dyn Fn(&mut Window, &mut App)>;
 pub struct DictationTray {
     id: ElementId,
     state: DictationState,
+    text: Option<DictationTrayText>,
     on_download: Option<Handler>,
     on_cancel: Option<Handler>,
     on_retry: Option<Handler>,
@@ -131,6 +132,7 @@ impl DictationTray {
         DictationTray {
             id: id.into(),
             state,
+            text: None,
             on_download: None,
             on_cancel: None,
             on_retry: None,
@@ -148,6 +150,12 @@ impl DictationTray {
     /// Where dictation stands, over what it was made with.
     pub fn state(mut self, state: DictationState) -> DictationTray {
         self.state = state;
+        self
+    }
+
+    /// What it says, in place of the kit's own words, which are the Mac's.
+    pub fn text(mut self, text: DictationTrayText) -> DictationTray {
+        self.text = Some(text);
         self
     }
 
@@ -206,7 +214,8 @@ struct View {
 
 impl RenderOnce for DictationTray {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let t = words().kit.composer.dictation_tray(device().this);
+        let t = (self.text.clone())
+            .unwrap_or_else(|| words().kit.composer.dictation_tray(device().this));
         let id = self.id.clone();
         let kind = self.state.kind();
         let first = focus_handle(&(id.clone(), "first").into(), window, cx);
@@ -511,7 +520,8 @@ mod tests {
         let cx = open(&mut app, |_, _| {
             DictationTray::new("tray", offer()).into_any_element()
         });
-        let t = words().kit.composer.dictation_tray(device().this);
+        let t = (self.text.clone())
+            .unwrap_or_else(|| words().kit.composer.dictation_tray(device().this));
         let line = format!("{} · {}", t.offer, t.offer_facts("480 MB"));
         assert!(lines(cx).contains(&line), "{:?}", lines(cx));
         // The status is the headline alone, and what names it is nothing: it is read as it changes.

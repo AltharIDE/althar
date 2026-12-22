@@ -707,7 +707,7 @@ fn send_while_dictating(props: &Props, window: &mut Window, cx: &mut App) -> Any
         elapsed: (now.phase == Phase::Recording).then(|| clock(now.seconds).into()),
         levels: Some(voice(now.tick)),
         busy: now.phase == Phase::Writing,
-        failed: now.failed.then_some(serde::de::IgnoredAny),
+        failed: now.failed.then_some(FailedRecording(1)),
         kbd: Some("⌘⇧D".into()),
         ..Dictation::default()
     };

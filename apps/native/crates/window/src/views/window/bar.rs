@@ -247,7 +247,7 @@ impl WindowView {
     }
 
     /// The project whose tab has the window: the one on show, or a task's.
-    fn current_tab(&self) -> Option<String> {
+    pub(super) fn current_tab(&self) -> Option<String> {
         let asked = self.navigator.asked();
         match &asked.at {
             At::Thread { thread_id } => self.tabs.get().project_of(thread_id).map(str::to_owned),

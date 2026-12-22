@@ -705,7 +705,7 @@ mod dictation {
         frame(cx);
         set(&log, |l| {
             l.dictation = Some(Dictation {
-                failed: Some(serde::de::IgnoredAny),
+                failed: Some(FailedRecording(1)),
                 ..Dictation::default()
             })
         });
@@ -730,7 +730,7 @@ mod dictation {
         let log = log();
         shot(&log);
         said(&log, "Typed.");
-        let kept = || Some(serde::de::IgnoredAny);
+        let kept = || Some(FailedRecording(1));
         set(&log, |l| {
             l.dictation = Some(Dictation {
                 failed: kept(),

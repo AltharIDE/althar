@@ -75,6 +75,18 @@ pub struct DictationInput {
     pub label: SharedString,
 }
 
+/// A recording that couldn't be written down, by a number each has its own of: what is sent while dictating is held back
+/// where a new one fails, and goes where the one kept is from before.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FailedRecording(pub u64);
+
+impl<'de> Deserialize<'de> for FailedRecording {
+    /// Whatever a story keeps as its recording.
+    fn deserialize<D: serde::Deserializer<'de>>(from: D) -> Result<FailedRecording, D::Error> {
+        serde::de::IgnoredAny::deserialize(from).map(|_| FailedRecording(0))
+    }
+}
+
 /// Dictation, as the consumer has it: idle, getting ready, or hearing you.
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -90,8 +102,8 @@ pub struct Dictation {
     pub busy: bool,
     pub arrived: bool,
     pub progress: Option<f32>,
-    /// What went wrong writing down the last recording, where it did: only whether there is one is read.
-    pub failed: Option<serde::de::IgnoredAny>,
+    /// The recording that couldn't be written down, where one is kept: which it is, never what it holds.
+    pub failed: Option<FailedRecording>,
     pub expanded: Option<bool>,
     pub inputs: Option<Vec<DictationInput>>,
     pub input: Option<SharedString>,
@@ -251,6 +263,29 @@ pub struct ComposerHandlers {
     pub on_start_dictation: Option<Then>,
     pub on_stop_dictation: Option<Then>,
     pub on_choose_input: Option<On<Option<SharedString>>>,
+    /// The menu of microphones opened, or closed: what there is to choose is read as it opens.
+    pub on_open_inputs: Option<On<bool>>,
+}
+
+/// Where a composer's caret is and whether its field has the focus, as it was last drawn: for what is said to land there,
+/// and for the shortcut that dictates where the person is. Clones are the same.
+#[derive(Clone, Default)]
+pub struct ComposerField(Rc<std::cell::Cell<Option<(usize, bool)>>>);
+
+impl ComposerField {
+    /// Where the caret is, a byte of the words; none before it was drawn.
+    pub fn caret(&self) -> Option<usize> {
+        self.0.get().map(|(caret, _)| caret)
+    }
+
+    pub fn focused(&self) -> bool {
+        self.0.get().is_some_and(|(_, focused)| focused)
+    }
+
+    /// Says where it is, as the composer does as it is drawn.
+    pub fn set(&self, caret: usize, focused: bool) {
+        self.0.set(Some((caret, focused)));
+    }
 }
 
 /// An ask for the focus, taken as the composer is drawn: none where none was asked, else where the caret goes in its words
@@ -268,6 +303,7 @@ pub struct Composer {
     above: Vec<AnyElement>,
     notice: Option<AnyElement>,
     carried: Option<AnyElement>,
+    field: Option<ComposerField>,
     tray: Option<AnyElement>,
     comments: Vec<AnyElement>,
     commands: Vec<ComposerCommand>,
@@ -292,6 +328,7 @@ impl Composer {
             above: Vec::new(),
             notice: None,
             carried: None,
+            field: None,
             tray: None,
             comments: Vec::new(),
             commands: Vec::new(),
@@ -349,6 +386,23 @@ impl Composer {
     /// picked opens into what it acts on, and Enter does it rather than sending the words.
     pub fn commands(mut self, commands: Vec<ComposerCommand>) -> Composer {
         self.commands = commands;
+        self
+    }
+
+    /// Dictation as it stands, over the props it was made with, and what its microphone does, added to its handlers.
+    pub fn dictating(
+        mut self,
+        dictation: Dictation,
+        handles: impl FnOnce(&mut ComposerHandlers),
+    ) -> Composer {
+        self.props.dictation = Some(dictation);
+        handles(&mut self.on);
+        self
+    }
+
+    /// Says where its caret is, and whether it has the focus, each time it is drawn.
+    pub fn field(mut self, field: &ComposerField) -> Composer {
+        self.field = Some(field.clone());
         self
     }
 
@@ -606,6 +660,13 @@ impl RenderOnce for Composer {
         let commanding_kept = window.use_keyed_state((id.clone(), "commanding"), cx, |_, _| {
             commanding::Kept::default()
         });
+        if let Some(field) = &self.field {
+            let input = state.read(cx);
+            field.set(
+                input.selected_range().start,
+                input.focus_handle(cx).is_focused(window),
+            );
+        }
         let caret = {
             let input = state.read(cx);
             let focused = input.focus_handle(cx).is_focused(window);
@@ -676,14 +737,14 @@ impl RenderOnce for Composer {
 
         // Sent while dictating, it waits for what was said, stopping the recording first; once written down, it goes
         // with the rest, or, where writing it down failed, isn't sent and says so.
-        let failed_now = p.dictation.as_ref().is_some_and(|d| d.failed.is_some());
+        let failed_now = p.dictation.as_ref().and_then(|d| d.failed);
         let finish = window.use_keyed_state((id.clone(), "finish"), cx, |_, _| Finish::default());
-        if !failed_now && finish.read(cx).not_sent {
+        if failed_now.is_none() && finish.read(cx).not_sent {
             finish.update(cx, |finish, _| finish.not_sent = false);
         }
         if let (Some((now, failed_before)), false) = (finish.read(cx).finishing, dictating) {
             finish.update(cx, |finish, _| finish.finishing = None);
-            if failed_before != failed_now {
+            if failed_now.is_some() && failed_before != failed_now {
                 finish.update(cx, |finish, _| finish.not_sent = true);
             } else {
                 let deliver = deliver.clone();
@@ -1182,6 +1243,9 @@ impl RenderOnce for Composer {
                     .width(260.);
                 if listed.is_empty() {
                     menu = menu.note(t.inputs_note.clone());
+                }
+                if let Some(on) = on.on_open_inputs.clone() {
+                    menu = menu.on_open_change(move |open, window, cx| on(open, window, cx));
                 }
                 menu.child(group).into_any_element()
             });
@@ -1704,7 +1768,7 @@ impl RenderOnce for Composer {
 /// before; and whether the last such send failed to go.
 #[derive(Default)]
 struct Finish {
-    finishing: Option<(bool, bool)>,
+    finishing: Option<(bool, Option<FailedRecording>)>,
     not_sent: bool,
 }
 
