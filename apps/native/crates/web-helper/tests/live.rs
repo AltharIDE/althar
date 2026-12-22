@@ -1836,12 +1836,12 @@ fn a_diagram_is_drawn_as_shapes_and_words_and_its_page_goes_when_idle() {
         eprintln!("skipped: ALTHAR_CEF_DIR doesn't hold CEF");
         return;
     };
-    let overlay =
+    let script =
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../desktop/dist/overlay/diagram.js");
-    let Ok(script) = std::fs::read_to_string(&overlay) else {
-        eprintln!("skipped: no {}", overlay.display());
+    if !script.is_file() {
+        eprintln!("skipped: no {}", script.display());
         return;
-    };
+    }
     let faces = vec![(
         400,
         &include_bytes!("../../kit/assets/fonts/inter-variable-400.ttf")[..],
