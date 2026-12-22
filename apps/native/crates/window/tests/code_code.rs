@@ -381,6 +381,22 @@ fn is_dragged_wider_by_its_edge_and_keeps_the_width() {
 }
 
 #[test]
+fn starts_as_wide_as_the_window_it_is_first_drawn_in_says_and_stays_as_that_is_sized() {
+    let opened = opened();
+    let saved = Saved::in_memory();
+    let bench = BenchWidth::unmeasured(saved.clone(), BENCH, &opened.scope);
+    bench.resized(1_440.0);
+    assert_eq!(bench.width(None), 480.0);
+    bench.resized(1_800.0);
+    assert_eq!(bench.width(None), 480.0);
+    // One the person dragged is as they left it.
+    bench.keep(444.0);
+    let again = BenchWidth::unmeasured(saved, BENCH, &opened.scope);
+    again.resized(1_440.0);
+    assert_eq!(again.width(None), 444.0);
+}
+
+#[test]
 fn reads_it_around_the_line_as_it_is_now_and_as_it_was_when_said_around_the_line_it_named() {
     let opened = opened();
     let choice = Rc::new(Choice::default());
