@@ -18,7 +18,7 @@ use althar_kit::{
     foundations::{Icon, IconName},
     primitives::{Button, ButtonSize, ButtonVariant, Field, LinkButton, Pressable},
 };
-use althar_words::words;
+use althar_words::{types::LineCommentsText, words};
 use gpui_kit::{
     App, ElementId, InteractiveElement as _, IntoElement, RenderOnce, Role, SharedString,
     StatefulInteractiveElement as _, Window, div, prelude::FluentBuilder as _,
@@ -241,6 +241,7 @@ pub struct LineCommentBox {
     on_submit: OnNote,
     on_cancel: Act,
     on_remove: Option<Act>,
+    text: LineCommentsText,
 }
 
 impl LineCommentBox {
@@ -261,7 +262,14 @@ impl LineCommentBox {
             on_submit: Rc::new(on_submit),
             on_cancel: Rc::new(on_cancel),
             on_remove: None,
+            text: words().kit.outputs.line_comments,
         }
+    }
+
+    /// The box's words, in place of the kit's.
+    pub fn text(mut self, text: LineCommentsText) -> LineCommentBox {
+        self.text = text;
+        self
     }
 
     pub fn default_value(mut self, value: impl Into<SharedString>) -> LineCommentBox {
@@ -283,7 +291,7 @@ impl LineCommentBox {
 
 impl RenderOnce for LineCommentBox {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let t = &words().kit.outputs.line_comments;
+        let t = self.text;
         let id = self.id;
         let default = self.default_value.clone();
         let kept = window.use_keyed_state((id.clone(), "note"), cx, move |_, _| default);
@@ -388,6 +396,7 @@ pub struct LineCommentNote {
     show_path: bool,
     on_edit: Option<Act>,
     on_remove: Option<Act>,
+    text: LineCommentsText,
 }
 
 impl LineCommentNote {
@@ -399,7 +408,14 @@ impl LineCommentNote {
             show_path: false,
             on_edit: None,
             on_remove: None,
+            text: words().kit.outputs.line_comments,
         }
+    }
+
+    /// The note's words, in place of the kit's.
+    pub fn text(mut self, text: LineCommentsText) -> LineCommentNote {
+        self.text = text;
+        self
     }
 
     /// The one opened from the thread: marked.
@@ -428,11 +444,15 @@ impl LineCommentNote {
 
 impl RenderOnce for LineCommentNote {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        let t = &words().kit.outputs.line_comments;
+        let t = self.text;
         let id = self.id;
         let comment = &self.comment;
         let draft = comment.state == CommentState::Draft;
-        let lines = lines_of(&comment.lines);
+        let lines = t.lines(
+            comment.lines.side.as_str(),
+            comment.lines.start as f64,
+            comment.lines.end as f64,
+        );
         let state = match comment.state {
             CommentState::Draft if comment.line.is_none() => t.earlier,
             CommentState::Draft => t.draft,

@@ -1,0 +1,21 @@
+[package]
+name = "althar-terminal"
+version = "0.0.0"
+publish = false
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "The person's terminals: a terminal's grid and escapes (alacritty_terminal), drawn by GPUI in the kit's colours, as xterm.js is on the web."
+
+[dependencies]
+althar-kit = { path = "../kit" }
+althar-kit-chrome = { path = "../kit-chrome" }
+althar-tokens = { path = "../tokens" }
+# The grid, its history and what a program's escapes do to it. Its own processes are never started: the shell is the
+# runtime's, reached over the contract.
+alacritty_terminal = "=0.26.0"
+gpui-kit.workspace = true
+regex = "=1.13.2"
+
+[dev-dependencies]
+gpui-kit = { workspace = true, features = ["test-support"] }

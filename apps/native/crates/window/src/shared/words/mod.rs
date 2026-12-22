@@ -23,6 +23,7 @@ pub use products::{
     Brand, IssuePriority, IssueStatus, issue_priority, issue_status, product_brand, product_name,
 };
 pub use time::{
-    MINUTE, SECOND, ago, ago_in, clock, clock_in, running, time_left, took, took_between,
+    MINUTE, SECOND, ago, ago_in, clock, clock_in, day_and_month, running, time_left, took,
+    took_between,
 };
 pub use workspace_name::{WorkspaceName, workspace_name};

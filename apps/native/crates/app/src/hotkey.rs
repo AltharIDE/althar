@@ -3,10 +3,6 @@
 //! `global-hotkey`: an X11 grab on Linux (so not on a Wayland session without XWayland, where it is said in main.log
 //! and nothing is bound, as Electron's own shortcut fails there too), a Carbon hot key on a Mac and `RegisterHotKey` on
 //! Windows (both unverified, no runner).
-//!
-//! What it stops, computer use, runs in a Node helper main starts that the native shell doesn't start yet (wave 4):
-//! until it does, the key is held for it and pressing it stops nothing, which is what it stops today, there being
-//! nothing running.
 
 use global_hotkey::hotkey::{Code, HotKey, Modifiers};
 use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};

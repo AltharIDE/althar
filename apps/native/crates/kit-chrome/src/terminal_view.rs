@@ -27,7 +27,8 @@ use althar_kit::{
 use althar_words::words;
 use gpui_kit::{
     AnyElement, App, ElementId, InteractiveElement, IntoElement, KeyDownEvent, RenderOnce, Role,
-    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _,
+    StatefulInteractiveElement as _, StyleRefinement, Styled, Window, div,
+    prelude::FluentBuilder as _,
 };
 
 static STYLES: Module = Module::new("chrome/TerminalView/TerminalView.module.css");
@@ -83,12 +84,40 @@ pub struct TerminalSession {
     results: Rc<Cell<FindResults>>,
 }
 
+/// What a backend tells its session of finding, held by the backend itself (which the session holds in turn).
+#[derive(Clone, Default)]
+pub struct FindHand {
+    find_asked: Rc<Cell<bool>>,
+    results: Rc<Cell<FindResults>>,
+}
+
+impl FindHand {
+    /// As [`TerminalSession::ask_find`].
+    pub fn ask_find(&self) {
+        self.find_asked.set(true);
+    }
+
+    /// As [`TerminalSession::set_results`].
+    pub fn set_results(&self, results: FindResults) {
+        self.results.set(results);
+    }
+}
+
 impl TerminalSession {
     pub fn new(backend: Rc<dyn TerminalBackend>) -> TerminalSession {
         TerminalSession {
             backend,
             find_asked: Rc::default(),
             results: Rc::default(),
+        }
+    }
+
+    /// A session whose backend tells of finding through `hand`.
+    pub fn found_by(backend: Rc<dyn TerminalBackend>, hand: FindHand) -> TerminalSession {
+        TerminalSession {
+            backend,
+            find_asked: hand.find_asked,
+            results: hand.results,
         }
     }
 
@@ -225,6 +254,14 @@ pub struct TerminalView {
     id: ElementId,
     session: TerminalSession,
     auto_focus: bool,
+    style: StyleRefinement,
+}
+
+/// How its holder places it (`className`): a drawer gives it its whole height.
+impl Styled for TerminalView {
+    fn style(&mut self) -> &mut StyleRefinement {
+        &mut self.style
+    }
 }
 
 impl TerminalView {
@@ -233,6 +270,7 @@ impl TerminalView {
             id: id.into(),
             session,
             auto_focus: false,
+            style: StyleRefinement::default(),
         }
     }
 
@@ -276,6 +314,7 @@ impl RenderOnce for TerminalView {
         });
         el(&STYLES, "view")
             .id(id)
+            .refine(&self.style)
             .child(el(&STYLES, "host").element(host))
             .when_some(bar, |view, bar| view.element(bar))
     }
