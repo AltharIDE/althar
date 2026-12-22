@@ -4,5 +4,6 @@
 //!   opens.
 
 pub mod formats;
+pub mod picker;
 
 pub use formats::{FileFormat, format_of, is_shown_format, is_written_format, name_of};

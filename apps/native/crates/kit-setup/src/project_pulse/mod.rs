@@ -622,4 +622,26 @@ mod tests {
         click(beside.bounds.center(), cx);
         assert_eq!(*inks.borrow(), [INK_WHEEL[at % INK_WHEEL.len()]]);
     }
+
+    /// The ends move along the wheel and choose nothing; Space chooses the ink they reached.
+    #[test]
+    fn space_chooses_the_ink_the_keys_are_on() {
+        let inks = Rc::new(RefCell::new(Vec::new()));
+        let mut app = app();
+        let cx = pulse(&mut app, &Log::default(), &inks);
+        let chosen = cx
+            .update(|window, _| althar_kit::observe::nodes(window))
+            .into_iter()
+            .find(|node| {
+                node.node.role() == Role::RadioButton
+                    && node.node.toggled() == Some(gpui_kit::accesskit::Toggled::True)
+            })
+            .expect("the chosen ink");
+        click(chosen.bounds.center(), cx);
+        inks.borrow_mut().clear();
+        keys("end", cx);
+        assert!(inks.borrow().is_empty());
+        keys("space", cx);
+        assert_eq!(*inks.borrow(), [INK_WHEEL[INK_WHEEL.len() - 1]]);
+    }
 }

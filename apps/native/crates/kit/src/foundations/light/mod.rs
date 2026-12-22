@@ -565,8 +565,9 @@ impl RenderOnce for Light {
                                 picture::WIDTH,
                                 picture::HEIGHT,
                             ))
-                            // `canvas.column`, which the web's motion capture samples rising and leaning.
-                            .part("column"),
+                            // `canvas.column`, which the web's motion capture samples rising and leaning: its size is
+                            // its own move, whatever holds it.
+                            .sized_part("column"),
                     );
                 match columns.next() {
                     Some((breathes, glows)) => breathes

@@ -123,7 +123,7 @@ pub enum Bar {
     /// Its tab closes: nothing is made.
     CloseNew,
     /// It was made, by its id: its tab becomes the project's.
-    Made(String),
+    Made(Place),
 }
 
 /// The window's way, as its screens have it: asked from inside a screen's own update, it moves once that is over.
@@ -227,7 +227,8 @@ struct KeptHost(Hosted);
 
 impl gpui_kit::Global for KeptHost {}
 
-/// Keeps the app's host for the window's parts, as the window is made.
+/// Keeps the app's host as a window has it for its parts, as the window is drawn, and as it is pressed: windows on
+/// other workspaces have less of this computer's, and several may show at once.
 pub(crate) fn keep_host(host: Hosted, cx: &mut gpui_kit::App) {
     cx.set_global(KeptHost(host));
 }

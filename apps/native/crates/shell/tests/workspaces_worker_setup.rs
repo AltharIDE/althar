@@ -507,13 +507,13 @@ fn logs_a_sign_ins_failure_with_its_words_and_its_other_steps_by_kind_only() {
     };
     let mut stdout = child.stdout.lock().unwrap().take().unwrap();
     stdout(&sign(
-        json!({ "state": "started", "kind": "device", "code": "WXYZ-1234", "page": "https://x.test/device", "minutes": 15 }),
+        json!({ "kind": "device", "code": "WXYZ-1234", "page": "https://x.test/device", "minutes": 15 }),
     ));
     stdout(&sign(
-        json!({ "state": "done", "kind": "refused", "message": "Pasted ABCD-9876 was wrong" }),
+        json!({ "kind": "refused", "message": "Pasted ABCD-9876 was wrong" }),
     ));
     stdout(&sign(
-        json!({ "state": "failed", "kind": "failed", "message": "The provider stopped answering." }),
+        json!({ "kind": "failed", "message": "The provider stopped answering." }),
     ));
     assert_eq!(said.lock().unwrap().len(), 3);
     let failed = one.lines.find("Worker sign-in failed").unwrap();
