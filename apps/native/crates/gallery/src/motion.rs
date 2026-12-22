@@ -526,6 +526,11 @@ fn file(
                 Some(name) => (*name).to_owned(),
                 None => continue,
             },
+            // A node gone by the end goes by its class.
+            Key::Node(id) if !index.contains_key(id) => match alias(key) {
+                Some(name) => name.to_owned(),
+                None => continue,
+            },
             Key::Node(_) => continue,
         };
         if moves_itself(recorder, key) {
@@ -560,7 +565,10 @@ fn file(
                 }
                 // A node gone by the end isn't one of the case's: the web names it as a part, by its class, where
                 // the kit says it (an overlay's panel).
-                (None, Some(name)) => json!({ "part": name, "what": name, "gone": true }),
+                (None, Some(_)) => {
+                    let name = &renamed[key];
+                    json!({ "part": name, "what": name, "gone": true })
+                }
                 (None, None) => continue,
             },
             Key::Part(_) | Key::Kept(_) => {
@@ -578,7 +586,13 @@ fn file(
         let mut rest = **drawn.last()?;
         // One a list takes away stays as its animation left it: the web undoes a transform alone.
         if !stays && !rest.moves.is_some_and(|moves| moves.kept) {
-            rest.bounds = rest.laid;
+            // Its own scale is undone; one of what holds it (a card that shrinks away) isn't its own to undo.
+            if rest
+                .moves
+                .is_none_or(|moves| (moves.scale - 1.).abs() > 0.0005)
+            {
+                rest.bounds = rest.laid;
+            }
             // Its laid box is where its own move had taken it: undone too.
             if let Some(moves) = rest.moves {
                 let size = rest.laid.size;
@@ -594,7 +608,7 @@ fn file(
     let keyed = |key: &Key| match key {
         Key::Node(id) => match index.get(id) {
             Some(at) => json!({ "index": at }),
-            None => json!({ "part": alias(key) }),
+            None => json!({ "part": renamed.get(key) }),
         },
         Key::Part(_) | Key::Kept(_) => json!({ "part": renamed[key] }),
     };
