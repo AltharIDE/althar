@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from 'node:util'
+
 import {
   type AutomationDefinition,
   type AutomationRun,
@@ -42,6 +44,7 @@ import { addItem, updateItem } from '../../store/threads/threads'
 import { contentOf } from '../../store/threads/itemContent'
 import type { Issues } from '../../connections/issues/issues'
 import { type Sighted, type Sighting, sight } from './automationEvents'
+import { ofChange, passing as passingOf, PatternTooSlow } from './automationFilters'
 
 /*
  * Automations (docs/plans/automations.md): work Althar starts by itself on a
@@ -918,6 +921,8 @@ export class Automations extends Context.Service<
       const subjectsOf = (
         row: Row,
         work: Extract<AutomationWork, { readonly kind: 'review' }> | undefined,
+        /** What it reviews on: an event's filters narrow which. */
+        schedule: AutomationDefinition['schedule'],
         /** What was open when it started listening, which a look that found it doesn't review. */
         before?: ReadonlySet<string>,
       ): Effect.Effect<Listed, unknown, Store> =>
@@ -987,13 +992,18 @@ export class Automations extends Context.Service<
               }
               if (!whole) short.push({ name: binding.name, read: read.size })
               if (read.size > 0) anyListed = true
-              return [...read.values()].filter((one) => one.author !== null && one.author.login.toLowerCase() !== me)
+              const others = [...read.values()].filter((one) => one.author !== null && one.author.login.toLowerCase() !== me)
+              return isTimed(schedule) ? others : yield* passingOf(schedule, others, ofChange)
             }).pipe(
               Effect.catch((error) => {
                 if (!(error instanceof ConnectorFailed) || (error.reason !== 'unreachable' && error.reason !== 'rate_limited'))
                   passing = false
                 return Effect.succeed(
-                  error instanceof ConnectorFailed ? failureWords(error, place.host.words.noun) : `${binding.name} couldn't be listed.`,
+                  error instanceof ConnectorFailed
+                    ? failureWords(error, place.host.words.noun)
+                    : error instanceof PatternTooSlow
+                      ? error.message
+                      : `${binding.name} couldn't be listed.`,
                 )
               }),
             )
@@ -1065,7 +1075,7 @@ export class Automations extends Context.Service<
           const reviewRequested = work?.reviewRequested
           // One that listens never reviews what was open when it started, unless the person asks it to run now.
           const before = cause === 'schedule' && !isTimed(definition.schedule) ? yield* openBefore(row) : null
-          const listed = heard ?? (yield* subjectsOf(row, work, before ?? undefined))
+          const listed = heard ?? (yield* subjectsOf(row, work, definition.schedule, before ?? undefined))
           if (!('subjects' in listed)) return yield* end(occurrenceId, 'failed', listed.failed)
           if (listed.subjects.length === 0)
             return yield* end(
@@ -1389,7 +1399,7 @@ export class Automations extends Context.Service<
           }
           if (definition.work.kind !== 'review') return at + every
           const before = yield* openBefore(row)
-          const listed = yield* subjectsOf(row, definition.work, before ?? undefined)
+          const listed = yield* subjectsOf(row, definition.work, definition.schedule, before ?? undefined)
           const failed = 'subjects' in listed ? listed.failed.join(' ') : listed.failed
           if (!listed.passing && failed !== '') yield* couldNotList(row, at, failed)
           if (!('subjects' in listed)) return at + every
@@ -1861,7 +1871,16 @@ export class Automations extends Context.Service<
           provide(
             Effect.gen(function* () {
               const row = yield* load(automationId)
-              yield* define(row, definition, actorId, 'automation.changed')
+              const was = Option.getOrUndefined(definitionOf(row))
+              // On another event, or narrowed another way, what is so already is so before it: only what comes after runs it.
+              const listens = !isTimed(definition.schedule) && !isDeepStrictEqual(was?.schedule, definition.schedule)
+              yield* define(
+                row,
+                definition,
+                actorId,
+                'automation.changed',
+                row.state === 'on' && listens ? { since: yield* timestamp } : {},
+              )
             }),
           ),
         changeFor: (input) =>

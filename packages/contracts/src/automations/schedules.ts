@@ -1,7 +1,8 @@
 import { words } from '@althar/words'
-import { Schema } from 'effect'
+import { Schema, SchemaGetter } from 'effect'
 
 import { OpenUnion } from '../versions/open'
+import { EventFilter, type FilterField, FILTERS_MOST, LABEL_MATCHES, patternOf } from './filters'
 
 /*
  * When an automation runs (docs/plans/automations.md, "Schedules" and
@@ -14,7 +15,8 @@ import { OpenUnion } from '../versions/open'
  * shape, so the card, the page and the coordinator say it the same way. A
  * workspace sends and takes only the kinds it knows; a client reads one a
  * newer workspace has as `unknown` (`HeardSchedule`), so a kind can be added:
- * each event is a kind of its own for that.
+ * each event is a kind of its own for that. An event can be narrowed by filters
+ * on what it happened to (filters.ts), said with it as one schedule.
  */
 
 /** A day of the week, as ISO numbers it: 1 is Monday, 7 is Sunday. */
@@ -75,8 +77,43 @@ export type EventSubject = 'pullRequest' | 'branch' | 'issue'
 /** A label as an issue's tracker names it: Bug, needs triage. */
 const Label = Schema.String.check(Schema.isPattern(/\S/), Schema.isMaxLength(100))
 
-/** An event with nothing more to say than what it is. */
-const on = <const E extends Exclude<AutomationEvent, 'issueLabeled'>>(every: E) => Schema.Struct({ every: Schema.Literal(every) })
+/** What each event can be narrowed by: what a look knows of each thing it is so of. A branch's new commits, by nothing. */
+export const EVENT_FIELDS = {
+  pullRequestOpened: ['title', 'author', 'source', 'target'],
+  reviewRequested: ['title', 'author', 'source', 'target'],
+  pullRequestPushed: ['title', 'author', 'source', 'target'],
+  checksFailed: ['title', 'author', 'source', 'target', 'check'],
+  pullRequestConflicted: ['title', 'author', 'source', 'target'],
+  pullRequestApproved: ['title', 'author', 'source', 'target'],
+  changesRequested: ['title', 'author', 'source', 'target'],
+  pullRequestCommented: ['comment', 'commenter', 'title', 'author', 'source', 'target'],
+  mentioned: ['comment', 'commenter', 'title', 'author', 'source', 'target'],
+  pullRequestMerged: ['title', 'author', 'source', 'target'],
+  pullRequestClosed: ['title', 'author', 'source', 'target'],
+  branchPushed: [],
+  branchChecksFailed: ['check'],
+  issueOpened: ['title', 'label'],
+  issueAssigned: ['title', 'label'],
+  issueLabeled: ['title'],
+} as const satisfies Record<AutomationEvent, ReadonlyArray<FilterField>>
+
+/** The fields an event can be narrowed by. */
+export const fieldsOf = (event: AutomationEvent): ReadonlyArray<FilterField> => EVENT_FIELDS[event]
+
+/** Only what holds of every filter runs it: left out, each thing the event is so of. */
+const onlyOn = (event: AutomationEvent) =>
+  Schema.optional(
+    Schema.Array(EventFilter).check(
+      Schema.isMaxLength(FILTERS_MOST),
+      Schema.makeFilter<ReadonlyArray<EventFilter>>((only) => only.every(({ field }) => fieldsOf(event).includes(field)), {
+        expected: `filters on what ${event} can be narrowed by`,
+      }),
+    ),
+  )
+
+/** An event with nothing more to say than what it is, and what narrows it. */
+const on = <const E extends Exclude<AutomationEvent, 'issueLabeled'>>(every: E) =>
+  Schema.Struct({ every: Schema.Literal(every), only: onlyOn(every) })
 
 export const Schedule = Schema.Union([
   /** On the days named, at the time, where the computer is. */
@@ -103,7 +140,18 @@ export const Schedule = Schema.Union([
   on('branchChecksFailed'),
   on('issueOpened'),
   on('issueAssigned'),
-  Schema.Struct({ every: Schema.Literal('issueLabeled'), label: Label }),
+  /** Its label compared as `match` says: left out, it is the one named. */
+  Schema.Struct({
+    every: Schema.Literal('issueLabeled'),
+    label: Label,
+    match: Schema.optional(Schema.Literals(LABEL_MATCHES)),
+    only: onlyOn('issueLabeled'),
+  }).check(
+    Schema.makeFilter<{ readonly label: string; readonly match?: string | undefined }>(
+      ({ label, match }) => match !== 'matches' || patternOf(label) !== null,
+      { expected: 'a regular expression' },
+    ),
+  ),
 ])
 export type Schedule = typeof Schedule.Type
 
@@ -124,12 +172,46 @@ export const subjectOf = (event: AutomationEvent): EventSubject =>
       ? 'branch'
       : 'issue'
 
+/** What narrows a schedule: nothing, for one at a time, or on every thing its event is so of. */
+export const filtersOf = (schedule: HeardSchedule): ReadonlyArray<EventFilter> => ('only' in schedule ? (schedule.only ?? []) : [])
+
+/** An event narrowed by those of the filters it can be narrowed by, in place of its own; any other schedule as it is. */
+export const narrowed = (schedule: Schedule, filters: ReadonlyArray<EventFilter>): Schedule => {
+  if (isTimed(schedule)) return schedule
+  const { only: _, ...event } = schedule
+  const only = filters.filter(({ field }) => fieldsOf(schedule.every).includes(field))
+  return only.length === 0 ? event : { ...event, only }
+}
+
+/**
+ * An event this client knows, narrowed in a way it doesn't: by a field or a match a newer workspace has. Read as a
+ * schedule it doesn't know, since said without its filter it would seem to run on more than it does.
+ */
+const NewlyNarrowed = Schema.Struct({
+  every: Schema.Literals([...PULL_REQUEST_EVENTS, ...BRANCH_EVENTS, ...ISSUE_EVENTS]),
+  match: Schema.optional(Schema.String),
+  only: Schema.optional(Schema.Array(Schema.Struct({ field: Schema.String, match: Schema.String }))),
+})
+  .check(
+    Schema.makeFilter<{ readonly match?: string | undefined; readonly only?: ReadonlyArray<unknown> | undefined }>(
+      ({ match, only }) => match !== undefined || only !== undefined,
+      { expected: 'a filter' },
+    ),
+  )
+  .pipe(
+    Schema.decodeTo(Schema.Struct({ every: Schema.Literal('unknown') }), {
+      decode: SchemaGetter.succeed({ every: 'unknown' as const }),
+      encode: SchemaGetter.forbidden(() => '"unknown" is what a client makes of a filter it doesn\'t know, and is never sent'),
+    }),
+  )
+
 /**
  * A schedule as a client reads it from its home: one of a kind a newer workspace
- * has and this client doesn't know is `unknown`, which it says in words of its
- * own and never sends back. A workspace sends a `Schedule`, never `unknown`.
+ * has and this client doesn't know, or narrowed in a way it doesn't, is `unknown`,
+ * which it says in words of its own and never sends back. A workspace sends a
+ * `Schedule`, never `unknown`.
  */
-export const HeardSchedule = OpenUnion('every', Schedule.members, 'unknown')
+export const HeardSchedule = Schema.Union([OpenUnion('every', Schedule.members, 'unknown'), NewlyNarrowed])
 export type HeardSchedule = typeof HeardSchedule.Type
 
 /** Whether a client knows the schedule it read. */
@@ -156,11 +238,25 @@ export const daysWords = (days: ReadonlyArray<Weekday>) => {
 /** The schedule in words, inside a sentence: "runs every weekday at 9:00", its days' names as they are. */
 export const scheduleInLine = (schedule: Schedule) => words.errors.work.schedule.inLine(scheduleWords(schedule))
 
+/** A filter in words, inside a sentence: its title contains “fix”. */
+const filterWords = ({ field, match, value }: EventFilter) => {
+  const said = words.errors.work.schedule
+  return said.filter(said.fields[field], said.matches[match](value.trim()))
+}
+
+/** An event in words: "When a pull request opens, if its title contains “fix”". */
+const eventWords = (schedule: EventSchedule) => {
+  const said = words.errors.work.schedule
+  const event =
+    schedule.every === 'issueLabeled' ? said.issueLabeled(schedule.label.trim(), schedule.match ?? 'is') : said.on[schedule.every]
+  const only = filtersOf(schedule)
+  return only.length === 0 ? event : said.only(event, only.map(filterWords))
+}
+
 /** The schedule in words, as the card and the page say it: "Every weekday at 9:00", "Every night at 2:00", "Every hour at :15", "When a pull request opens". */
 export const scheduleWords = (schedule: Schedule) => {
   const said = words.errors.work.schedule
-  if (schedule.every === 'issueLabeled') return said.issueLabeled(schedule.label.trim())
-  if (!isTimed(schedule)) return said.on[schedule.every]
+  if (!isTimed(schedule)) return eventWords(schedule)
   if (schedule.every === 'hour') return schedule.minute === 0 ? said.everyHour : said.everyHourAt(String(schedule.minute).padStart(2, '0'))
   // Every day in the small hours is every night.
   const night = daysOf(schedule.days).length === 7 && schedule.at < '06:00'

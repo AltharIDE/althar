@@ -7,6 +7,7 @@ import { SqlClient } from 'effect/sql'
 import { Connections } from '../../connections/connections'
 import { failureWords } from '../../connections/codeHosts/pullRequestList'
 import { type IssueSearch, Issues } from '../../connections/issues/issues'
+import { labelled, ofChange, passes, passing as passingOf, PatternTooSlow, reads } from './automationFilters'
 
 /*
  * What happened for an automation that runs on an event (docs/plans/automations.md, "Events"): each look reads the
@@ -14,7 +15,8 @@ import { type IssueSearch, Issues } from '../../connections/issues/issues'
  * as a sighting, keyed by what it happened to and, where it can happen again to the same one, its version: a pull
  * request at its head, a branch's head, a comment. The automation keeps what it has seen (automation_seen) and runs on
  * what it hasn't; a condition that stops holding, where the look read everything, is let go, so it runs again once it
- * holds again. Nothing here starts anything.
+ * holds again. What the automation narrows its event to (automationFilters.ts) is part of what the event is so of: a
+ * pull request retitled so its filters hold is one it comes to be so of. Nothing here starts anything.
  *
  * What Althar's own tasks opened is theirs to watch: a pull request one of them opened is no one else's to run on
  * while it is open. One it opened that merges or closes is, as anyone's is.
@@ -31,6 +33,12 @@ const READ_COMMENTS = 10
 
 /** Issues a look reads. */
 const ISSUES = 50
+
+/**
+ * Pages of issues a look reads at most, a hundred each, where no search finds the ones it is after: whose label
+ * contains or matches something. Read to the end, so one labelled before it was turned on isn't taken for a new one.
+ */
+const ISSUE_PAGES = 10
 
 /** Something that happened, as a look sights it. */
 export interface Sighting {
@@ -104,7 +112,7 @@ const pullRequestsOf = (
   ours: ReadonlySet<string>,
   schedule: EventSchedule,
   at: LookAt,
-): Effect.Effect<Found, ConnectorFailed> =>
+): Effect.Effect<Found, ConnectorFailed | PatternTooSlow> =>
   Effect.gen(function* () {
     const every = schedule.every
     const ended = every === 'pullRequestMerged' || every === 'pullRequestClosed'
@@ -128,7 +136,8 @@ const pullRequestsOf = (
       pullRequest: true,
     })
     // An open one Althar's own task opened is that task's to watch.
-    const theirs = ended ? list.changes : list.changes.filter((one) => !ours.has(one.url.toLowerCase()))
+    const others = ended ? list.changes : list.changes.filter((one) => !ours.has(one.url.toLowerCase()))
+    const theirs = yield* passingOf(schedule, others, ofChange)
     const quoted = (one: ListedChange) => `${prefix}${one.number} (titled “${one.title}”)`
     switch (every) {
       case 'pullRequestOpened':
@@ -157,9 +166,11 @@ const pullRequestsOf = (
         let read = 0
         let whole = list.whole
         const failing: Array<ListedChange> = []
+        // Narrowed by which checks fail, those that fail are read for their names, which no listing says.
+        const byName = reads(schedule, 'check')
         for (const one of theirs) {
           if (one.headSha === null) continue
-          if (one.checks !== null) {
+          if (one.checks !== null && !(byName && one.checks === 'failed')) {
             if (one.checks === 'failed') failing.push(one)
             continue
           }
@@ -168,8 +179,8 @@ const pullRequestsOf = (
             continue
           }
           read += 1
-          const checks = yield* place.host.checks(repository, one.headSha)
-          if (checks.some((check) => check.state === 'failed')) failing.push(one)
+          const failed = (yield* place.host.checks(repository, one.headSha)).filter((check) => check.state === 'failed')
+          if (failed.length > 0 && (yield* passes(schedule, { check: failed.map((check) => check.name) }))) failing.push(one)
         }
         return {
           sightings: failing.map((one) =>
@@ -220,6 +231,7 @@ const pullRequestsOf = (
           for (const comment of activity.comments) {
             if (timeOf(comment.at) <= timeOf(at.since) || comment.author.bot || comment.author.login.toLowerCase() === me) continue
             if (every === 'mentioned' && !place.host.hosting.mentions(comment.body, me)) continue
+            if (!(yield* passes(schedule, { comment: [comment.body], commenter: [comment.author.login] }))) continue
             sightings.push({
               ...sighting(
                 one,
@@ -243,7 +255,7 @@ const branchOf = (
   place: { readonly connectionId: string; readonly host: CodeHost; readonly path: ReadonlyArray<string> },
   repository: Repository,
   schedule: EventSchedule,
-): Effect.Effect<Found, ConnectorFailed> =>
+): Effect.Effect<Found, ConnectorFailed | PatternTooSlow> =>
   Effect.gen(function* () {
     const branch = repository.defaultBranch
     const sha = yield* place.host.branchHead(repository, branch)
@@ -260,11 +272,9 @@ const branchOf = (
     if (schedule.every === 'branchPushed')
       return { sightings: [sighting(`${where} got new commits: its head is ${short(sha)}.`)], whole: true }
     const failed = (yield* place.host.checks(repository, sha)).filter((check) => check.state === 'failed')
+    const passed = failed.length > 0 && (yield* passes(schedule, { check: failed.map((check) => check.name) }))
     return {
-      sightings:
-        failed.length === 0
-          ? []
-          : [sighting(`Checks failed on ${where}, at ${short(sha)}: ${failed.map((check) => check.name).join(', ')}.`)],
+      sightings: !passed ? [] : [sighting(`Checks failed on ${where}, at ${short(sha)}: ${failed.map((check) => check.name).join(', ')}.`)],
       whole: true,
     }
   })
@@ -303,7 +313,11 @@ const onHosts = (projectId: ProjectId, schedule: EventSchedule, at: LookAt) =>
         Effect.catch((error) => {
           if (!(error instanceof ConnectorFailed) || (error.reason !== 'unreachable' && error.reason !== 'rate_limited')) passing = false
           return Effect.succeed(
-            error instanceof ConnectorFailed ? failureWords(error, place.host.words.noun) : `${binding.name} couldn't be read.`,
+            error instanceof ConnectorFailed
+              ? failureWords(error, place.host.words.noun)
+              : error instanceof PatternTooSlow
+                ? error.message
+                : `${binding.name} couldn't be read.`,
           )
         }),
       )
@@ -329,22 +343,38 @@ const onHosts = (projectId: ProjectId, schedule: EventSchedule, at: LookAt) =>
 const onTrackers = (projectId: ProjectId, schedule: EventSchedule, at: LookAt) =>
   Effect.gen(function* () {
     const issues = yield* Issues
+    // Only the label itself is one a tracker finds issues by: one that contains it, or matches it, is read of each issue.
+    const exact = schedule.every === 'issueLabeled' && (schedule.match ?? 'is') === 'is'
     const search: IssueSearch =
       schedule.every === 'issueOpened'
         ? { state: 'open', updatedSince: at.since, limit: ISSUES }
         : schedule.every === 'issueAssigned'
           ? { state: 'open', mine: true, limit: ISSUES }
-          : { state: 'open', labels: schedule.every === 'issueLabeled' ? [schedule.label.trim()] : [], limit: ISSUES }
-    const found = yield* issues.find(projectId, search)
+          : { state: 'open', labels: exact ? [schedule.label.trim()] : [], limit: ISSUES }
+    const found = yield* exact || schedule.every !== 'issueLabeled'
+      ? issues.find(projectId, search)
+      : Effect.gen(function* () {
+          let read = yield* issues.find(projectId, { ...search, limit: 100 })
+          for (let page = 1; page < ISSUE_PAGES && read.next !== null; page += 1) {
+            const more = yield* issues.find(projectId, { ...search, limit: 100, cursor: read.next })
+            read = { issues: [...read.issues, ...more.issues], failed: [...read.failed, ...more.failed], next: more.next }
+          }
+          return read
+        })
     if (found.issues.length === 0 && found.failed.length > 0) return { failed: found.failed.join(' '), passing: false }
     const said = (issue: (typeof found.issues)[number]) => {
       const named = `${issue.key} (titled “${issue.title}”) on ${products[issue.product].name}`
       if (schedule.every === 'issueOpened') return `Issue ${named} was opened.`
       if (schedule.every === 'issueAssigned') return `Issue ${named} was assigned to the person.`
-      return `Issue ${named} is labelled “${schedule.every === 'issueLabeled' ? schedule.label.trim() : ''}”.`
+      return `Issue ${named} is labelled “${exact ? schedule.label.trim() : issue.labels.join('”, “')}”.`
     }
+    const wanted =
+      schedule.every === 'issueLabeled' && !exact
+        ? yield* Effect.filter(found.issues, (issue) => labelled(schedule, issue.labels))
+        : found.issues
+    const theirs = yield* passingOf(schedule, wanted, (issue) => ({ title: [issue.title], label: issue.labels }))
     return {
-      sightings: found.issues
+      sightings: theirs
         // Opened since it was turned on, where the tracker says when it was made; else one it hadn't seen.
         .filter((issue) => schedule.every !== 'issueOpened' || issue.createdAt === undefined || timeOf(issue.createdAt) > timeOf(at.since))
         .map((issue) => ({
@@ -361,7 +391,11 @@ const onTrackers = (projectId: ProjectId, schedule: EventSchedule, at: LookAt) =
       failed: found.failed,
       passing: true,
     }
-  })
+  }).pipe(
+    Effect.catch((error) =>
+      error instanceof PatternTooSlow ? Effect.succeed({ failed: error.message, passing: false }) : Effect.fail(error),
+    ),
+  )
 
 /** What a look sights for an automation's event, on the project's repositories or its trackers. */
 export const sight = (
