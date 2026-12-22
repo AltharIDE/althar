@@ -86,6 +86,35 @@ impl Launched {
             return answer;
         }
     }
+
+    /// Waits for the app to go, with nothing wrong, its one runtime having stopped itself.
+    fn goes_clean(&mut self) {
+        let by = Instant::now() + SOON;
+        let status = loop {
+            match self.child.try_wait() {
+                Ok(Some(status)) => break status,
+                Ok(None) if Instant::now() < by => std::thread::sleep(Duration::from_millis(50)),
+                Ok(None) => self.fail(&format!("the app didn't quit within {SOON:?}")),
+                Err(error) => self.fail(&format!("the app couldn't be waited on: {error}")),
+            }
+        };
+        if !status.success() {
+            self.fail(&format!("the app quit with {status}"));
+        }
+        let runtime =
+            fs::read_to_string(self.home.join("profile/logs/runtime.log")).unwrap_or_default();
+        for said in [
+            "The runtime started: launch=1",
+            "The runtime exited: code=Some(0) killed=false",
+        ] {
+            if !runtime.contains(said) {
+                self.fail(&format!("runtime.log doesn't say `{said}`"));
+            }
+        }
+        if runtime.contains("launch=2") {
+            self.fail("the runtime started more than once");
+        }
+    }
 }
 
 /// Starts the app on a home of the test's own, as the end-to-end specs start it (apps/desktop/e2e/support.ts,
@@ -167,29 +196,75 @@ fn starts_its_runtime_draws_its_window_from_what_the_runtime_answers_and_quits_c
 
     // Quit, as the menu's: the runtime is asked to stop, stops itself, and the app goes with nothing wrong.
     app.ask("quit", SOON);
-    let by = Instant::now() + SOON;
-    let status = loop {
-        match app.child.try_wait() {
-            Ok(Some(status)) => break status,
-            Ok(None) if Instant::now() < by => std::thread::sleep(Duration::from_millis(50)),
-            Ok(None) => app.fail(&format!("the app didn't quit within {SOON:?}")),
-            Err(error) => app.fail(&format!("the app couldn't be waited on: {error}")),
+    app.goes_clean();
+    let _ = fs::remove_dir_all(&home);
+}
+
+/// Windows ending the session, as it tells every top-level window: the app stops its runtime and quits by itself,
+/// before the system would end it.
+/// This app's own window that hears the session end, among any other Althar's.
+#[cfg(windows)]
+fn session_window(app: &mut Launched) -> windows_sys::Win32::Foundation::HWND {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{FindWindowExW, GetWindowThreadProcessId};
+
+    let mut window = std::ptr::null_mut();
+    loop {
+        let mut process = 0;
+        // SAFETY: the class's name is a literal, and a window that has gone since is answered with 0.
+        unsafe {
+            window = FindWindowExW(
+                std::ptr::null_mut(),
+                window,
+                windows_sys::core::w!("AltharSession"),
+                std::ptr::null(),
+            );
+            if window.is_null() {
+                app.fail("no window hears the session end");
+            }
+            GetWindowThreadProcessId(window, &mut process);
         }
+        if process == app.child.id() {
+            return window;
+        }
+    }
+}
+
+#[cfg(windows)]
+#[test]
+#[ignore = "starts the built app with the real runtime: needs a display, Node 24 and apps/desktop's runtime bundle"]
+fn quits_clean_as_windows_ends_the_session() {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        PostMessageW, SendMessageW, WM_ENDSESSION, WM_QUERYENDSESSION,
     };
-    if !status.success() {
-        app.fail(&format!("the app quit with {status}"));
+
+    let home = std::env::temp_dir().join(format!("althar-native-session-{}", std::process::id()));
+    let mut app = launch(&home);
+    app.ask("ready", READY);
+    let window = session_window(&mut app);
+    // SAFETY: a window's handle, and messages with no pointers in them.
+    let may_end = unsafe { SendMessageW(window, WM_QUERYENDSESSION, 0, 0) };
+    if may_end != 1 {
+        app.fail("the app wouldn't let the session end");
     }
-    let runtime = fs::read_to_string(home.join("profile/logs/runtime.log")).unwrap_or_default();
-    for said in [
-        "The runtime started: launch=1",
-        "The runtime exited: code=Some(0) killed=false",
-    ] {
-        if !runtime.contains(said) {
-            app.fail(&format!("runtime.log doesn't say `{said}`"));
-        }
-    }
-    if runtime.contains("launch=2") {
-        app.fail("the runtime started more than once");
-    }
+    // SAFETY: as above; posted, as the window holds whoever tells it until the app has quit.
+    unsafe { PostMessageW(window, WM_ENDSESSION, 1, 0) };
+    app.goes_clean();
+    let _ = fs::remove_dir_all(&home);
+}
+
+/// As `taskkill` and an installer ask: whichever window of the process they pick, this hidden one among them.
+#[cfg(windows)]
+#[test]
+#[ignore = "starts the built app with the real runtime: needs a display, Node 24 and apps/desktop's runtime bundle"]
+fn quits_clean_as_a_program_asks_its_hidden_window_to_close() {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_CLOSE};
+
+    let home = std::env::temp_dir().join(format!("althar-native-closed-{}", std::process::id()));
+    let mut app = launch(&home);
+    app.ask("ready", READY);
+    let window = session_window(&mut app);
+    // SAFETY: a window's handle, and a message with no pointers in it.
+    unsafe { PostMessageW(window, WM_CLOSE, 0, 0) };
+    app.goes_clean();
     let _ = fs::remove_dir_all(&home);
 }

@@ -1,5 +1,5 @@
 //! The update feed, as electron-builder writes it and electron-updater reads it: `latest-linux.yml` (and
-//! `latest-linux-arm64.yml`) on the repository's latest GitHub Release, naming the version and its files, each with its
+//! `latest-linux-arm64.yml`), `latest-mac.yml` or `latest.yml` (Windows') on the repository's latest GitHub Release, naming the version and its files, each with its
 //! SHA-512 (base64) and size. electron-builder writes a plain YAML: scalars, a list of maps under `files`. Only that is
 //! read here.
 
@@ -102,11 +102,14 @@ pub fn parse(text: &str) -> Result<Feed, String> {
     Ok(feed)
 }
 
-/// The feed's file name on Linux, by the architecture, as electron-updater names it: no suffix for x64.
-pub fn channel_file(arch: &str) -> String {
-    match arch {
-        "x64" => "latest-linux.yml".to_owned(),
-        other => format!("latest-linux-{other}.yml"),
+/// The feed's file name, as electron-updater names it: one for a Mac's two processors and one for Windows, and on Linux
+/// one for each processor, with no suffix for x64.
+pub fn channel_file(platform: &str, arch: &str) -> String {
+    match (platform, arch) {
+        ("darwin", _) => "latest-mac.yml".to_owned(),
+        ("win32", _) => "latest.yml".to_owned(),
+        (_, "x64") => "latest-linux.yml".to_owned(),
+        (_, other) => format!("latest-linux-{other}.yml"),
     }
 }
 
@@ -210,8 +213,10 @@ releaseDate: '2026-12-01T10:00:00.000Z'
 
     #[test]
     fn names_the_feed_by_architecture_and_finds_its_files_beside_it() {
-        assert_eq!(channel_file("x64"), "latest-linux.yml");
-        assert_eq!(channel_file("arm64"), "latest-linux-arm64.yml");
+        assert_eq!(channel_file("linux", "x64"), "latest-linux.yml");
+        assert_eq!(channel_file("linux", "arm64"), "latest-linux-arm64.yml");
+        assert_eq!(channel_file("darwin", "arm64"), "latest-mac.yml");
+        assert_eq!(channel_file("win32", "x64"), "latest.yml");
         assert_eq!(
             resolve("http://127.0.0.1:4100/feed/", "a.AppImage"),
             "http://127.0.0.1:4100/feed/a.AppImage"

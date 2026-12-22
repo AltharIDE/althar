@@ -1,0 +1,542 @@
+//! The coordinator's conversation as its screen has it (the renderer's `useProject` and `ProjectView`'s own of it): its
+//! thread and what the person does in it on the window's one conversation model, who it runs on, what its composer sends,
+//! and the presses on the plans its cards propose.
+
+use std::cell::{Cell, RefCell};
+use std::collections::HashSet;
+use std::rc::Rc;
+use std::sync::Arc;
+
+use althar_client::reads::{Watch, keys};
+use althar_client::{Failed, Workspace};
+use althar_contract::{
+    AgentModels, AgentStatus, Call, CoordinatorSnapshot, Status, ThreadItem, calls,
+};
+use althar_store::screens::Thread;
+use futures_lite::future::{BoxedLocal, FutureExt};
+use serde::de::DeserializeOwned;
+use serde_json::{Value, json};
+
+use crate::model::{Scope, State};
+use crate::shared::composer::attachments::{Attachments, Outgoing, Said};
+use crate::shared::composer::drafts::draft_key;
+use crate::shared::conversation::composer::{Composer, Queued as QueuedMessage};
+use crate::shared::conversation::lead::{Choose, Lead};
+use crate::shared::conversation::picks::Picks;
+use crate::shared::conversation::{Composing, Conversation, LiveThread, session_of, start_of};
+use crate::shared::items::model::{
+    Accepting, id_of, in_view, reading_locally_of, reading_now, sequence_of,
+};
+use crate::shared::models::Choice;
+use crate::shared::models::agents::can_pick;
+use crate::shared::models::model_names::ModelNames;
+use crate::shared::thread::blocks::{Block, ThreadSource, blocks_of};
+use crate::shared::thread::lines::fold_lines::fold_lines;
+use crate::shared::thread::turn_time::turns_by_id;
+use crate::shared::words::ago;
+
+/// The press a plan's or a run's is under way by: what it changes is read again.
+const ACT: &str = "act";
+
+/// The coordinator's conversation.
+pub struct TalkModel {
+    workspace: Rc<Workspace>,
+    thread_id: String,
+    conversation: Conversation<CoordinatorSnapshot>,
+    lead: Lead,
+    composer: Composer<CoordinatorSnapshot>,
+    images: Attachments,
+    composing: Composing,
+    draft: String,
+    status: Watch<Status>,
+    models: Watch<Vec<AgentModels>>,
+    live: LiveThread,
+    shown: Cell<bool>,
+    /// What a clear takes from the thread, gone from the press until its view is read rewritten: the view's version as
+    /// it was pressed on, and what goes, by id.
+    rewriting: State<Option<Rewriting>>,
+    /// The view as it was cut, by its version.
+    cut: RefCell<Option<(i64, Watch<CoordinatorSnapshot>)>>,
+    scope: Scope,
+}
+
+#[derive(Clone)]
+struct Rewriting {
+    version: i64,
+    gone: Rc<HashSet<String>>,
+}
+
+/// What may still be open in the thread, which a clear leaves: a task's card, a draft, a question.
+fn may_stay(item: &ThreadItem) -> bool {
+    matches!(
+        item,
+        ThreadItem::TaskItem(_)
+            | ThreadItem::IssueDraftItem(_)
+            | ThreadItem::IssueChangesItem(_)
+            | ThreadItem::QuestionItem(_)
+            | ThreadItem::TaskAskItem(_)
+            | ThreadItem::SettingItem(_)
+            | ThreadItem::AutomationItem(_)
+    )
+}
+
+fn accepting(head: &CoordinatorSnapshot) -> Option<Accepting> {
+    match head.accepting.as_ref()?.as_str() {
+        "now" => Some(Accepting::Now),
+        "queued" => Some(Accepting::Queued),
+        _ => None,
+    }
+}
+
+impl TalkModel {
+    pub fn new(
+        workspace: Rc<Workspace>,
+        project_id: &str,
+        thread_id: &str,
+        conversation: Conversation<CoordinatorSnapshot>,
+        composing: &Composing,
+        scope: &Scope,
+    ) -> TalkModel {
+        let choose: Choose = {
+            let conversation = conversation.clone();
+            Rc::new(move |choice| conversation.choose(choice))
+        };
+        let lead = Lead::new(scope, choose);
+        let draft = draft_key::coordinator(project_id);
+        let images = Attachments::new(&draft, &composing.drafts, composing.previews.clone(), scope);
+        let composer = Composer::new(
+            &draft,
+            &composing.drafts,
+            images.clone(),
+            &composing.comments,
+            composing.previews.clone(),
+            lead.clone(),
+            conversation.clone(),
+            Picks::new(workspace.clone(), scope),
+            scope,
+        );
+        let told = || {
+            let scope = scope.clone();
+            move || scope.changed()
+        };
+        TalkModel {
+            status: workspace.reads().watch(&keys::status(), false, told()),
+            models: workspace.reads().watch(&keys::models(), false, told()),
+            live: LiveThread::new(workspace.clone(), thread_id, scope),
+            thread_id: thread_id.to_owned(),
+            composing: composing.clone(),
+            conversation,
+            lead,
+            composer,
+            images,
+            draft,
+            shown: Cell::new(false),
+            rewriting: State::new(None, scope),
+            cut: RefCell::default(),
+            scope: scope.clone(),
+            workspace,
+        }
+    }
+
+    /// It shows, or no longer does: hidden, what it held of what streamed goes, as it may miss the rest.
+    pub fn set_shown(&self, shown: bool) {
+        self.shown.set(shown);
+        self.status.set_shown(shown);
+        self.models.set_shown(shown);
+        if let Some((_, watch)) = self.cut.borrow_mut().as_mut() {
+            watch.set_shown(shown);
+        }
+        if !shown {
+            self.live.forget();
+        }
+    }
+
+    /// Reads the thread's items as the store has them now.
+    pub fn read(&self, thread: &Arc<Thread>) {
+        let head = self.conversation.head();
+        let running = head
+            .as_ref()
+            .and_then(|head| head.session.as_ref())
+            .is_some_and(|session| session.turn_running);
+        self.live
+            .read(thread, running, head.map(|head| head.view.version));
+    }
+
+    pub fn thread_id(&self) -> &str {
+        &self.thread_id
+    }
+
+    pub fn workspace(&self) -> &Rc<Workspace> {
+        &self.workspace
+    }
+
+    pub fn conversation(&self) -> &Conversation<CoordinatorSnapshot> {
+        &self.conversation
+    }
+
+    pub fn lead(&self) -> &Lead {
+        &self.lead
+    }
+
+    pub fn composer(&self) -> &Composer<CoordinatorSnapshot> {
+        &self.composer
+    }
+
+    pub fn composing(&self) -> &Composing {
+        &self.composing
+    }
+
+    pub fn images(&self) -> &Attachments {
+        &self.images
+    }
+
+    /// The composer's draft, by its key.
+    pub fn draft(&self) -> &str {
+        &self.draft
+    }
+
+    pub fn head(&self) -> Option<Rc<CoordinatorSnapshot>> {
+        self.conversation.head()
+    }
+
+    /// The thread has earlier items to read. A view cut at a clear is read a page of its own, and offers no more.
+    pub fn earlier(&self) -> bool {
+        let cut = self
+            .conversation
+            .head()
+            .is_some_and(|head| head.view.from.is_some());
+        !cut && self.live.earlier()
+    }
+
+    pub fn last_sequence(&self) -> f64 {
+        self.live.last_sequence()
+    }
+
+    /// Its items, oldest first, with those the person took back marked so.
+    pub fn items(&self) -> Rc<Vec<ThreadItem>> {
+        let head = self.conversation.head();
+        let items = self.live.shown(
+            &self.conversation,
+            head.as_ref().map(|head| head.items.as_slice()),
+            &mut self.composing.sendings.borrow_mut(),
+        );
+        let items = match head.as_ref().filter(|head| head.view.from.is_some()) {
+            None => items,
+            Some(head) => self.in_cut_view(head, &items),
+        };
+        let rewriting = self.rewriting.get().clone();
+        let Some(rewriting) = rewriting
+            .filter(|rewriting| head.is_some_and(|head| head.view.version == rewriting.version))
+        else {
+            return items;
+        };
+        Rc::new(
+            items
+                .iter()
+                .filter(|item| !rewriting.gone.contains(id_of(item)))
+                .cloned()
+                .collect(),
+        )
+    }
+
+    /// The items of the view cut at its mark: the store's that are in it, and what it carries in from before the mark, as
+    /// the cut view's own read has them.
+    fn in_cut_view(
+        &self,
+        head: &CoordinatorSnapshot,
+        items: &Rc<Vec<ThreadItem>>,
+    ) -> Rc<Vec<ThreadItem>> {
+        let view = &head.view;
+        let mut cut = self.cut.borrow_mut();
+        if cut
+            .as_ref()
+            .is_none_or(|(version, _)| *version != view.version)
+        {
+            let scope = self.scope.clone();
+            let read = keys::coordinator_view(&head.project.id, view.version);
+            let watch = self
+                .workspace
+                .reads()
+                .watch(&read, self.shown.get(), move || scope.changed());
+            *cut = Some((view.version, watch));
+        }
+        let page = cut.as_ref().and_then(|(_, watch)| watch.data());
+        let carried = page.as_ref().map_or(&[][..], |page| page.items.as_slice());
+        let mut shown: Vec<ThreadItem> = items
+            .iter()
+            .filter(|item| in_view(view, carried, item))
+            .cloned()
+            .collect();
+        let there: HashSet<String> = items.iter().map(|item| id_of(item).to_owned()).collect();
+        shown.extend(
+            carried
+                .iter()
+                .filter(|item| !there.contains(id_of(item)))
+                .cloned(),
+        );
+        shown.sort_by(|a, b| sequence_of(a).total_cmp(&sequence_of(b)));
+        Rc::new(shown)
+    }
+
+    /// Clears the thread's view, or has the coordinator forget the conversation too: gone at once, but what may still be
+    /// open, and back where it didn't go through.
+    pub fn clear(&self, forget: bool) {
+        let Some(head) = self.conversation.head() else {
+            return;
+        };
+        let gone = self
+            .items()
+            .iter()
+            .filter(|item| !may_stay(item))
+            .map(|item| id_of(item).to_owned())
+            .collect();
+        self.rewriting.set(Some(Rewriting {
+            version: head.view.version,
+            gone: Rc::new(gone),
+        }));
+        let payload = json!({ "threadId": self.thread_id });
+        let clearing = if forget {
+            self.press::<calls::ForgetConversation>(payload)
+        } else {
+            self.press::<calls::ClearView>(payload)
+        };
+        let rewriting = self.rewriting.clone();
+        self.conversation.go(async move {
+            let went = clearing.await;
+            if !went {
+                rewriting.set(None);
+            }
+            went
+        }
+        .boxed_local());
+    }
+
+    /// Shows the conversation from before the clear, or goes back to now.
+    pub fn show_earlier(&self, open: bool) {
+        self.does::<calls::ShowEarlier>(json!({ "threadId": self.thread_id, "open": open }));
+    }
+
+    pub fn undo_clear(&self) {
+        self.does::<calls::UndoClearView>(json!({ "threadId": self.thread_id }));
+    }
+
+    /// Agents it could run on: signed in, or that don't say; none until they are read.
+    pub fn agents(&self) -> Option<Vec<AgentStatus>> {
+        let status = self.status.data()?;
+        Some(
+            status
+                .agents
+                .iter()
+                .filter(|agent| can_pick(agent))
+                .cloned()
+                .collect(),
+        )
+    }
+
+    pub fn models(&self) -> Option<Rc<Vec<AgentModels>>> {
+        self.models.data()
+    }
+
+    pub fn names(&self) -> ModelNames {
+        let (models, status) = (self.models.data(), self.status.data());
+        ModelNames::new(
+            models.as_ref().map(|models| models.as_slice()),
+            status.as_ref().map(|status| status.agents.as_slice()),
+        )
+    }
+
+    /// Who it runs on, or would: who leads or was picked, else what it ran on last while that agent can, else the first
+    /// that can.
+    pub fn chosen(&self, head: &CoordinatorSnapshot) -> Option<Choice> {
+        let session = head.session.as_ref();
+        self.lead
+            .leading(session)
+            .or_else(|| self.lead.picked(session))
+            .or_else(|| {
+                let last = head.suggested.as_ref().filter(|last| last.available)?;
+                Some(Choice::new(
+                    &last.agent_id,
+                    last.model.as_deref(),
+                    last.effort.as_deref(),
+                ))
+            })
+            .or_else(|| {
+                let first = self.agents()?.into_iter().next()?;
+                Some(Choice::new(&first.id, None, None))
+            })
+    }
+
+    /// The agent what the person says goes to: one picked to take over, else the one it runs on.
+    pub fn receiving(&self, head: &CoordinatorSnapshot) -> Option<String> {
+        self.lead
+            .waiting(head.session.as_ref())
+            .or_else(|| self.chosen(head))
+            .map(|choice| choice.agent_id)
+    }
+
+    /// What waits its turn, as its composer's queue shows it.
+    pub fn queued(&self, head: &CoordinatorSnapshot, items: &[ThreadItem]) -> Vec<QueuedMessage> {
+        let sendings = self.composing.sendings.borrow();
+        let session = session_of(head.session.as_ref());
+        let accepting = accepting(head);
+        let shown = sendings.queue_shown(session, self.conversation.pending(), accepting, items);
+        sendings
+            .queued_of(items, shown, reading_locally_of(session, accepting, false))
+            .into_iter()
+            .map(|queued| QueuedMessage {
+                id: queued.id,
+                text: queued.text,
+                said: Said {
+                    pictures: queued.pictures,
+                    files: queued.files,
+                    dictated: queued.dictated,
+                    comments: (!queued.comments.is_empty()).then_some(queued.comments),
+                },
+            })
+            .collect()
+    }
+
+    /// Its thread's blocks as of `now`, with what it is saying and what its commands print, each run of small lines as one.
+    pub fn blocks(
+        &self,
+        head: &CoordinatorSnapshot,
+        items: &[ThreadItem],
+        now: jiff::Timestamp,
+    ) -> Vec<Block> {
+        let session = session_of(head.session.as_ref());
+        let accepting = accepting(head);
+        let pending = self.conversation.pending();
+        let so_far = self.live.printed(items);
+        let turns = turns_by_id(head.turns.as_deref());
+        let sendings = self.composing.sendings.borrow();
+        let at = |at: fn(&althar_contract::SessionSummary) -> Option<&str>| {
+            head.session.as_ref().and_then(at)
+        };
+        let source = ThreadSource {
+            items,
+            turn_running: session.is_some_and(|session| session.turn_running),
+            worktree: None,
+            queue: Some(sendings.queue_shown(session, pending, accepting, items)),
+            outputs: Some(&so_far),
+            turn_started: at(|session| session.turn_started_at.as_deref()),
+            opened_at: None,
+            reading: reading_now(session, pending, false, accepting),
+            resending: pending,
+            reading_locally: reading_locally_of(session, accepting, false),
+            turn_ended: at(|session| session.turn_ended_at.as_deref()),
+            earlier_at: None,
+            turns: Some(&turns),
+            sendings: Some(&sendings),
+        };
+        let blocks = blocks_of(
+            &source,
+            &self.live.streaming(items),
+            &|iso| ago(iso, now),
+            &now.to_string(),
+        );
+        fold_lines(blocks, items, None)
+    }
+
+    /// Something of its thread moves by itself: a turn, a run, or what the person sent on its way.
+    pub fn moves(&self, head: &CoordinatorSnapshot) -> bool {
+        self.conversation.pending()
+            || head
+                .session
+                .as_ref()
+                .is_some_and(|session| session.turn_running || session.state.as_str() == "starting")
+            || head.launches.iter().any(|launch| launch.ended.is_none())
+    }
+
+    /// Says something to the coordinator, started first where none runs, as it reads it: whether Althar has it. A start
+    /// that fails leaves the words in the composer, not queued for a second send.
+    pub fn say(&self, body: &str, now: bool, outgoing: &Outgoing) -> BoxedLocal<bool> {
+        let Some(head) = self.conversation.head() else {
+            return async { false }.boxed_local();
+        };
+        let held = head.session.as_ref().is_some_and(|session| session.held);
+        let first: Option<BoxedLocal<Result<(), Failed>>> =
+            (!held).then(|| self.chosen(&head)).flatten().map(|choice| {
+                let start = self.conversation.call::<calls::StartSession>(start_of(
+                    &self.thread_id,
+                    &choice,
+                    None,
+                ));
+                async move {
+                    match start.await {
+                        // Another window started it meanwhile: it reads the words all the same.
+                        Err(failed)
+                            if althar_client::refusal_of(failed.error())
+                                .is_some_and(|refusal| refusal.name == "SessionRunning") =>
+                        {
+                            Ok(())
+                        }
+                        went => went,
+                    }
+                }
+                .boxed_local()
+            });
+        self.conversation.say_with(
+            body,
+            now && held,
+            self.last_sequence(),
+            outgoing,
+            first,
+            None,
+        )
+    }
+
+    /// Stops the coordinator's turn.
+    pub fn interrupt(&self) {
+        self.does::<calls::Interrupt>(json!({ "threadId": self.thread_id }));
+    }
+
+    /// A press on what its cards hold: under way from the press, its thread's head read again after it.
+    pub fn press<C: Call>(&self, payload: Value) -> BoxedLocal<bool>
+    where
+        C::Payload: DeserializeOwned,
+        C::Success: 'static,
+    {
+        self.conversation
+            .act(ACT, self.conversation.call::<C>(payload))
+    }
+
+    fn does<C: Call>(&self, payload: Value)
+    where
+        C::Payload: DeserializeOwned,
+        C::Success: 'static,
+    {
+        self.conversation.go(self.press::<C>(payload));
+    }
+
+    /// Starts a plan at once rather than waiting out its countdown.
+    pub fn start_plan(&self, plan_id: &str) -> BoxedLocal<bool> {
+        self.press::<calls::StartPlan>(json!({ "planId": plan_id }))
+    }
+
+    /// Holds a plan's countdown.
+    pub fn hold_plan(&self, plan_id: &str) {
+        self.does::<calls::HoldPlan>(json!({ "planId": plan_id }));
+    }
+
+    pub fn stop_waiting(&self, task_id: &str, on: &str) {
+        self.does::<calls::StopWaiting>(json!({ "taskId": task_id, "on": on }));
+    }
+
+    pub fn reopen_task(&self, task_id: &str) {
+        self.does::<calls::ReopenTask>(json!({ "taskId": task_id }));
+    }
+
+    /// Discards a draft: whether it went.
+    pub fn discard_task(&self, task_id: &str) -> BoxedLocal<bool> {
+        self.press::<calls::AbandonTask>(json!({ "taskId": task_id }))
+    }
+
+    pub fn run_project(&self, project_id: &str, runnable_id: Option<&str>) {
+        let mut payload =
+            json!({ "projectId": project_id, "taskId": null, "threadId": self.thread_id });
+        if let Some(id) = runnable_id {
+            payload["runnableId"] = json!(id);
+        }
+        self.does::<calls::RunProject>(payload);
+    }
+}

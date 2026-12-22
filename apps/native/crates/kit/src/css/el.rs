@@ -59,10 +59,10 @@ use std::{
 };
 
 use gpui_kit::{
-    AnyElement, App, Bounds, BoxShadow, Div, Element, ElementId, Entity, FocusHandle, Global,
-    GlobalElementId, Hsla, InspectorElementId, InteractiveElement, IntoElement, LayoutId,
-    MouseButton, ParentElement, Pixels, Refineable as _, RenderOnce, SharedString, Stateful,
-    StatefulInteractiveElement, StyleRefinement, Styled, TextAlign, Window,
+    AbsoluteLength, AnyElement, App, Bounds, BoxShadow, DefiniteLength, Div, Element, ElementId,
+    Entity, FocusHandle, Global, GlobalElementId, Hsla, InspectorElementId, InteractiveElement,
+    IntoElement, LayoutId, Length, MouseButton, ParentElement, Pixels, Refineable as _, RenderOnce,
+    SharedString, Stateful, StatefulInteractiveElement, StyleRefinement, Styled, TextAlign, Window,
     base::{Interpolate, MotionStatus, Transition as Policy, transition_with_status},
     canvas, div, point, px,
 };
@@ -715,6 +715,8 @@ struct Look {
     shadows: Option<Shadows>,
     opacity: f32,
     scale: f32,
+    /// `scaleX()`: the share of its width it is drawn at.
+    across: f32,
     dx: f32,
     dy: f32,
     /// A further move by shares of its own width and height: `translate: -50%`.
@@ -725,6 +727,9 @@ struct Look {
     /// Its `width` and `height`, where they are lengths: what a transition of a size eases (Switch's knob).
     width: Option<f32>,
     height: Option<f32>,
+    /// Where the round of an animation that moves it for ever starts, in shares of its own size: where the web has it
+    /// settle.
+    round: Option<(f32, f32)>,
     /// Whether an animation or a transition of its own runs, or has just ended.
     ran: bool,
 }
@@ -763,6 +768,7 @@ impl Look {
             shadows: css.shadows.clone().map(Shadows),
             opacity: css.opacity.unwrap_or(1.),
             scale: transform.map_or(1., |transform| transform.scale) * css.scale.unwrap_or(1.),
+            across: transform.map_or(1., |transform| transform.across),
             dx: moved(
                 transform.map(|transform| transform.x),
                 alone.map(|(x, _)| x),
@@ -783,6 +789,7 @@ impl Look {
                 + css.extra.rotate.unwrap_or(0.),
             width: css.width.and_then(|width| width.px(em)),
             height: css.height.and_then(|height| height.px(em)),
+            round: None,
             ran: false,
         }
     }
@@ -796,6 +803,14 @@ impl Look {
             turns: self.turns,
             ran: self.ran,
         }
+    }
+
+    /// What the web's motion capture reads of an animation that `loops` for ever: how far through its round it moved.
+    fn looped(&self, loops: bool) -> Option<crate::observe::Looped> {
+        loops.then(|| crate::observe::Looped {
+            shift: self.round.map(|(x, y)| (self.sx - x, self.sy - y)),
+            ..Default::default()
+        })
     }
 
     /// Whether it is drawn elsewhere than where it is laid out, or faded.
@@ -829,6 +844,7 @@ impl Look {
             },
             opacity: motion::mix(self.opacity, to.opacity, progress),
             scale: motion::mix(self.scale, to.scale, progress),
+            across: motion::mix(self.across, to.across, progress),
             dx: motion::mix(self.dx, to.dx, progress),
             dy: motion::mix(self.dy, to.dy, progress),
             sx: motion::mix(self.sx, to.sx, progress),
@@ -836,6 +852,7 @@ impl Look {
             turns: motion::mix(self.turns, to.turns, progress),
             width: to.width,
             height: to.height,
+            round: self.round,
         }
     }
 }
@@ -915,7 +932,9 @@ fn sample(
         look.shadows = at.shadows.clone()
     });
     property(&declared.opacity, |look, at| look.opacity = at.opacity);
-    property(&declared.scale, |look, at| look.scale = at.scale);
+    property(&declared.scale, |look, at| {
+        (look.scale, look.across) = (at.scale, at.across)
+    });
     property(&declared.moved, |look, at| {
         (look.dx, look.dy, look.sx, look.sy) = (at.dx, at.dy, at.sx, at.sy);
         look.turns = at.turns;
@@ -1147,7 +1166,8 @@ impl Build {
         };
         build
             .emit(root, inherited, window, cx)
-            .unwrap_or_else(|| div().into_any_element())
+            // `display: none`: nothing, not even a gap in the row it is an item of.
+            .unwrap_or_else(|| div().hidden().into_any_element())
     }
 
     /// The tree, while it is still the part's alone: before what is inside its foreign elements is drawn.
@@ -1269,13 +1289,18 @@ impl Build {
             }
             self.tree().settle(node, &css, vars.clone());
             let pseudo = |name: &str| {
-                let (mut css, _) =
+                let (css, _) =
                     resolve::resolve(&self.tree, node, Some(name), &vars, &self.media, false);
-                // `content: attr(data-words)`: what its element's attribute says, nothing where it hasn't it.
-                if let Some(name) = css.extra.content_of.clone() {
-                    let said = self.tree.node(node).attr(&name).cloned();
-                    Rc::make_mut(&mut css).extra.content = Some(Some(said.unwrap_or_default()));
-                }
+                // `content: attr()`: the element's own attribute, which the style, kept by its rules, doesn't know.
+                let css = match css.extra.content_attr.clone() {
+                    Some(name) => {
+                        let mut said = (*css).clone();
+                        let value = self.tree.node(node).attr(&name).cloned();
+                        said.extra.content = Some(Some(value.unwrap_or_default()));
+                        Rc::new(said)
+                    }
+                    None => css,
+                };
                 // `display: none` draws none, whatever `content` an earlier rule gave it.
                 (matches!(css.extra.content, Some(Some(_))) && css.display != Some(Display::None))
                     .then_some(css)
@@ -1480,6 +1505,9 @@ impl Build {
             if let Some((id, policy)) = eased("css-scale", &["transform", "scale"]) {
                 look.scale = ease(&mut ran, id, look.scale, policy, window, cx);
             }
+            if let Some((id, policy)) = eased("css-scale-x", &["transform"]) {
+                look.across = ease(&mut ran, id, look.across, policy, window, cx);
+            }
             if let Some((id, policy)) = eased("css-move", &["transform", "translate"]) {
                 let Offset(dx, dy) =
                     ease(&mut ran, id, Offset(look.dx, look.dy), policy, window, cx);
@@ -1610,9 +1638,21 @@ impl Build {
             .iter()
             .map(|(offset, css)| (*offset, Look::of(css, em)))
             .collect();
-        Some(sample(look, &looks, &declared, progress, |progress| {
-            animation.easing.sample(progress)
-        }))
+        let at = |progress| {
+            sample(look, &looks, &declared, progress, |progress| {
+                animation.easing.sample(progress)
+            })
+        };
+        let mut now = at(progress);
+        // Moved by shares of its size alone, which is what the capture reads a loop's own move by.
+        if looping
+            && looks.iter().any(|(_, look)| look.sx != 0. || look.sy != 0.)
+            && looks.iter().all(|(_, look)| look.dx == 0. && look.dy == 0.)
+        {
+            let start = at(if animation.reverse { 1. } else { 0. });
+            now.round = Some((start.sx, start.sy));
+        }
+        Some(now)
     }
 
     /// Whether the part `at` is an inline element whose words are set in its block's own lines: nothing but words
@@ -2384,7 +2424,7 @@ impl Build {
                     focus: None,
                     part: None,
                     // An animation that runs for ever loops, as the web's motion capture doesn't wait for it.
-                    looped: css.extra.loops().then(crate::observe::Looped::default),
+                    looped: look.looped(css.extra.loops()),
                     modal: false,
                     moves: Some(look.moves()),
                 };
@@ -2445,7 +2485,7 @@ impl Build {
                     kept,
                     look.background,
                     look.colour,
-                    css.extra.loops().then(crate::observe::Looped::default),
+                    look.looped(css.extra.loops()),
                     look.moves(),
                 )
             }
@@ -2788,6 +2828,17 @@ fn follow_pointer(host: Stateful<Div>, followed: Entity<Followed>) -> Stateful<D
         })
 }
 
+/// A `share` of a length.
+fn scaled(length: DefiniteLength, share: f32) -> DefiniteLength {
+    match length {
+        DefiniteLength::Absolute(AbsoluteLength::Pixels(length)) => (length * share).into(),
+        DefiniteLength::Absolute(AbsoluteLength::Rems(length)) => {
+            AbsoluteLength::Rems(gpui_kit::rems(length.0 * share)).into()
+        }
+        DefiniteLength::Fraction(length) => DefiniteLength::Fraction(length * share),
+    }
+}
+
 /// An element's style and what it holds, to put on its host.
 struct Dress<'a> {
     css: &'a Css,
@@ -2823,6 +2874,17 @@ impl Dress<'_> {
         }
         if let Some(height) = look.height {
             style.size.height = Some(px(height).into());
+        }
+        // `transform: scaleX()`: GPUI scales the same both ways, so a box whose width is known is drawn that much
+        // narrower where it stands, the room it leaves shared either side by where its origin is.
+        if look.across != 1.
+            && let Some(Length::Definite(width)) = style.size.width
+        {
+            let left = css.extra.origin.map_or(0.5, |(x, _)| x);
+            let room = |share: f32| Some(scaled(width, (1. - look.across) * share).into());
+            style.margin.left = room(left);
+            style.margin.right = room(1. - left);
+            style.size.width = Some(scaled(width, look.across).into());
         }
         if let Some(background) = look.background {
             style.background = Some(background.into());
@@ -3013,6 +3075,7 @@ mod tests {
             shadows: None,
             opacity: 1.,
             scale: 1.,
+            across: 1.,
             dx: 0.,
             dy: 0.,
             sx: 0.,
@@ -3020,6 +3083,7 @@ mod tests {
             turns: 0.,
             width: None,
             height: None,
+            round: None,
             ran: false,
         };
         let frame = |opacity: f32, dy: f32| Look {

@@ -631,6 +631,7 @@ fn named_by_content(role: Option<&str>) -> bool {
                 | "menuitemradio"
                 | "listitem"
                 | "gridcell"
+                | "cell"
                 | "row"
                 | "tooltip"
                 | "treeitem"

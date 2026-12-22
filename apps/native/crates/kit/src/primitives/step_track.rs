@@ -221,6 +221,8 @@ impl RenderOnce for StepTrack {
                                 Looped {
                                     pseudo: true,
                                     opacity: Some(1.),
+                                    shift: Some((shift + 1.1, 0.)),
+                                    from: (-1.1, 0.),
                                     ..Looped::default()
                                 },
                             ),

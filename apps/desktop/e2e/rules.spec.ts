@@ -2,10 +2,11 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { expect, type Page, test } from '@playwright/test'
+import { test } from '@playwright/test'
 
 import { repository } from '../tests/repository'
-import { backToWork, launch, openFirstProject, projectSettings, say, startTask } from './support'
+import { expect, launch, type Win } from './driver/driver'
+import { backToWork, openFirstProject, projectSettings, say, startTask } from './driver/flows'
 
 /*
  * A project's rules (ADR-013), as the person changes them: from the
@@ -14,28 +15,28 @@ import { backToWork, launch, openFirstProject, projectSettings, say, startTask }
  */
 
 /** The project's rules, a section of its settings. */
-const openRules = (page: Page) => projectSettings(page, 'Rules')
+const openRules = (page: Win) => projectSettings(page, 'Rules')
 
 /** One sentence of the Tasks, by its word in the margin. */
-const sentence = (page: Page, label: string) => page.getByRole('listitem', { name: label })
+const sentence = (page: Win, label: string) => page.getByRole('listitem', { name: label })
 
 /** A rule's control, by what it is about: what it says is where the rule puts it. */
-const rule = (page: Page, name: string) => page.getByRole('combobox', { name, exact: true })
+const rule = (page: Win, name: string) => page.getByRole('combobox', { name, exact: true })
 
 /** Picks where a rule puts what it is about. */
-const pick = async (page: Page, name: string, option: string) => {
+const pick = async (page: Win, name: string, option: string) => {
   await rule(page, name).click()
   await page.getByRole('option', { name: option, exact: true }).click()
 }
 
 /** The switch that lets agents do anything without asking but what can't be undone. */
-const allowAll = (page: Page) => page.getByRole('switch', { name: 'Do anything without asking' })
+const allowAll = (page: Win) => page.getByRole('switch', { name: 'Do anything without asking' })
 
 /** The commands with a rule of their own. */
-const commands = (page: Page) => page.getByRole('list', { name: 'Commands' })
+const commands = (page: Win) => page.getByRole('list', { name: 'Commands' })
 
 /** Opens a Tasks sentence's built-in word's menu and picks what it should be. */
-const choose = async (page: Page, word: string, option: string) => {
+const choose = async (page: Win, word: string, option: string) => {
   await page.getByRole('button', { name: word, exact: true }).click()
   await page.getByRole('menuitemradio', { name: option }).click()
 }
@@ -43,9 +44,10 @@ const choose = async (page: Page, word: string, option: string) => {
 test('changes a project’s rules from its settings, and keeps them', async () => {
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
   const repo = repository(home)
-  const { electronApp, page } = await launch(home)
+  const app = await launch(home)
+  const page = app.window
   try {
-    await openFirstProject(electronApp, page, repo)
+    await openFirstProject(app, repo)
     await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
     await openRules(page)
     await expect(page.getByRole('heading', { name: 'Rules', level: 2 })).toBeVisible()
@@ -70,7 +72,7 @@ test('changes a project’s rules from its settings, and keeps them', async () =
     await page.keyboard.press('Enter')
     await expect(commands(page).getByText('terraform *', { exact: true })).toBeVisible()
     await expect(rule(page, 'terraform *')).toHaveText('Ask me')
-    await page.screenshot({ path: 'test-results/rules.png', animations: 'disabled', fullPage: true })
+    await page.screenshot({ path: 'test-results/rules.png', animations: 'disabled' })
 
     // How a task ends is the project's Tasks, not its rules: the sentence is there, with the pull request it makes.
     await expect(sentence(page, 'Finished')).toHaveCount(0)
@@ -88,15 +90,16 @@ test('changes a project’s rules from its settings, and keeps them', async () =
     await projectSettings(page, 'Tasks')
     await expect(sentence(page, 'Finished')).toContainText('A finished task pushes its branch alone')
   } finally {
-    await electronApp.close()
+    await app.close()
   }
 })
 
 test('the coordinator answers a task permission, leaves always-ask items to the person, and appears in the workspace summary', async () => {
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
-  const { electronApp, page } = await launch(home)
+  const app = await launch(home)
+  const page = app.window
   try {
-    await openFirstProject(electronApp, page, repository(home))
+    await openFirstProject(app, repository(home))
     // On the project first: its settings are a view of it.
     await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
     await openRules(page)
@@ -134,6 +137,6 @@ test('the coordinator answers a task permission, leaves always-ask items to the 
     await expect(page.getByText('Coordinator answered 1 permission ask')).toBeVisible()
     await page.screenshot({ path: 'test-results/coordinator-home.png', animations: 'disabled' })
   } finally {
-    await electronApp.close()
+    await app.close()
   }
 })

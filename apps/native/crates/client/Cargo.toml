@@ -16,6 +16,7 @@ althar-store = { path = "../store" }
 # What a refusal is said in: the person's language, by its code.
 althar-words = { path = "../words" }
 futures-lite.workspace = true
+indexmap.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 # A command's id: `cmd_` and a random UUID without its dashes, as the window's client names one (`newCommandId`).

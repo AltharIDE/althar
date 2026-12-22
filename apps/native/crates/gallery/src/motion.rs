@@ -111,6 +111,8 @@ struct Recorder {
     rest: HashMap<Key, Row>,
     /// The order things were first drawn in.
     seen: Vec<Key>,
+    /// How far the window's clock is behind [`Self::now`].
+    behind: Duration,
     /// The play's presses, releases and keys, and when.
     interactions: Vec<Value>,
     /// Whether the last frame drawn asked for another.
@@ -270,7 +272,10 @@ impl Recorder {
                 self.now += left;
                 return Ok(());
             }
-            self.tick(until, tree)?;
+            // A timer due just then rings once the sample is taken, as the web's clock draws a frame before it.
+            let short = Duration::from_nanos(1).min(until);
+            self.tick(until - short, tree)?;
+            self.behind = short;
             self.now += until;
             left -= until;
             self.sample(tree)?;
@@ -279,6 +284,7 @@ impl Recorder {
 
     /// The window's clock moved on. What a timer changes on the way shows from the first frame drawn after.
     fn tick(&mut self, by: Duration, tree: &mut Tree) -> Result<()> {
+        let by = by + std::mem::take(&mut self.behind);
         self.showing(Some(false), || tree.apply(&Op::Tick(by)))?;
         Ok(())
     }
@@ -486,6 +492,7 @@ pub fn capture(
         samples: Vec::new(),
         rest: HashMap::new(),
         seen: Vec::new(),
+        behind: Duration::ZERO,
         interactions: Vec::new(),
         asked: 0,
         parents: HashMap::new(),
@@ -703,9 +710,11 @@ fn file(
                     // A pseudo-element's are its own transform's alone, as the web reads them: what scales or moves
                     // the part it is in (a panel's entrance) isn't its move.
                     let (scale, opacity) = (
-                        looped
-                            .scale
-                            .unwrap_or(if looped.pseudo { 1. } else { scale }),
+                        match looped.scale {
+                            Some(own) => own,
+                            None if looped.pseudo => 1.,
+                            None => scale,
+                        },
                         row.opacity * looped.opacity.unwrap_or(1.),
                     );
                     // What an own transform moves by, across and down.
@@ -720,6 +729,20 @@ fn file(
                         (true, Some(now), Some(then)) => {
                             let (to, from) = (by(now, row.laid.size), by(then, rest.laid.size));
                             (to.0 - from.0, to.1 - from.1)
+                        }
+                        // A loop that says where its round starts says its own move from there: what a change of its
+                        // size moves it by too.
+                        (true, ..)
+                            if looped.from != (0., 0.)
+                                && let Some((across, down)) = looped.shift =>
+                        {
+                            let (now, then) = (row.laid.size, rest.laid.size);
+                            (
+                                across * f32::from(now.width)
+                                    + looped.from.0 * f32::from(now.width - then.width),
+                                down * f32::from(now.height)
+                                    + looped.from.1 * f32::from(now.height - then.height),
+                            )
                         }
                         // One a component draws: where it is in what holds it, against where it rests there, whatever
                         // moves and scales what holds it meanwhile.
@@ -742,14 +765,7 @@ fn file(
                             let (now, then) = (within(row, read), within(rest, &recorder.rest));
                             (now.0 - then.0, now.1 - then.1)
                         }
-                        // A loop's own move is its keyframes' too, from where its round starts.
-                        _ => match looped.shift {
-                            Some((across, down)) => (
-                                across * f32::from(row.bounds.size.width),
-                                down * f32::from(row.bounds.size.height),
-                            ),
-                            None => (here.0 - there.0, here.1 - there.1),
-                        },
+                        _ => (here.0 - there.0, here.1 - there.1),
                     };
                     // What turns, and a pseudo-element, are scaled as their own transforms say.
                     let scale = match (row.moves, rest.moves) {
@@ -780,10 +796,11 @@ fn file(
                         entry["rotate"] = json!(round(degrees, 100.));
                     }
                     // A pseudo-element has no box the web can read; a part turned is boxed as a browser boxes it,
-                    // round its turned corners, and one scaled, scaled.
+                    // round its turned corners, and one a transition scales, scaled: one that loops says the box
+                    // it is drawn in.
                     if !looped.pseudo {
                         let drawn = turned(row.bounds, degrees.unwrap_or(turned_by * 90.));
-                        let drawn = match looped.scale {
+                        let drawn = match looped.scale.filter(|_| looped.settles) {
                             Some(scale) => Bounds::centered_at(
                                 drawn.center(),
                                 gpui_kit::size(drawn.size.width * scale, drawn.size.height * scale),
@@ -870,12 +887,16 @@ fn moves_itself(recorder: &Recorder, key: &Key) -> bool {
             .windows(2)
             .any(|two| two[0].0.looped != two[1].0.looped);
     }
-    // What loops for ever moves of itself, whatever holds it, where its round turns, scales, fades or moves it.
+    // What loops for ever moves of itself, whatever holds it, where its round turns, scales, fades or moves it: one
+    // that moves back as far as what holds it moves on stands where it stood (the words under a sheen).
     if pairs
         .iter()
         .any(|(row, _)| row.looped.is_some_and(|looped| looped != Looped::default()))
     {
-        return pairs.windows(2).any(|two| differ(two[0].0, two[1].0));
+        return pairs.windows(2).any(|two| {
+            differ(two[0].0, two[1].0)
+                || matches!((&two[0].0.moves, &two[1].0.moves), (Some(a), Some(b)) if a.shift != b.shift)
+        });
     }
     // Its own opacity, where its parent's shows it: unknown where the parent is transparent.
     let own: Vec<f32> = held
@@ -1221,6 +1242,7 @@ mod tests {
                 .collect(),
             rest: Default::default(),
             seen: vec![key.clone()],
+            behind: Default::default(),
             interactions: Vec::new(),
             asked: 0,
             parents: HashMap::new(),
@@ -1268,6 +1290,7 @@ mod tests {
             ],
             rest: Default::default(),
             seen: vec![fold.clone(), under.clone(), slid.clone()],
+            behind: Default::default(),
             interactions: Vec::new(),
             asked: 0,
             parents: Default::default(),

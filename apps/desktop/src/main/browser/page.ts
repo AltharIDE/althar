@@ -21,6 +21,8 @@ export type PageLine =
   | { readonly kind: 'download'; readonly name: string; readonly offered: boolean }
   /** The address didn't answer: a run that stopped, a host that isn't there. */
   | { readonly kind: 'failed'; readonly host: string }
+  /** A script or stylesheet needed to draw the worker preview failed. */
+  | { readonly kind: 'preview' }
   /** The page's process stopped. */
   | { readonly kind: 'gone' }
 
@@ -59,6 +61,8 @@ export interface PageState {
   readonly address: string
   /** The run on a worker it shows, where it shows one through its tunnel: the window says where it answers there, and whether it stopped. */
   readonly run?: PageRun
+  /** Files received during this worker page's load, for progress before the app draws. */
+  readonly previewFiles?: number
   readonly title: string
   readonly loading: boolean
   readonly back: boolean

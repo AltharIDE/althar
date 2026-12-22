@@ -105,7 +105,7 @@ impl ImageView {
             image,
             class: None,
             thumb: false,
-            loaded: true,
+            loaded: false,
             fit: Fit::Contain,
             text: words().kit.thread.image_view,
         }

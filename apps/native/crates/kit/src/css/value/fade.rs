@@ -1,7 +1,7 @@
 //! `mask-image: linear-gradient(…)`: how opaque what an element paints is along its box.
 use super::{Len, Reading, Term, colour_of, expand, length, terms};
 
-/// A linear mask along a side of the box: GPUI fades what is painted in it (vendor patch 38). A mask at an angle, a
+/// A linear mask along a side of the box: GPUI fades what is painted in it (vendor patch 39). A mask at an angle, a
 /// radial one, and several laid over each other aren't read, so nothing fades.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Fade {

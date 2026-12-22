@@ -12,6 +12,8 @@
 //!   fails after two minutes;
 //! - `thread through [px]`: and from there down to its end, `px` (40) a frame, as the budget scrolls Electron's;
 //! - `thread end`: or there at once;
+//! - `page open <url>`, `page link <url>`: opens a page beside the conversation on show, whatever the setting, or as a link
+//!   pressed in it goes; `page state`, `page eval <script>`, `page close`: what it shows, what a script says in it, gone;
 //! - `still [ms]`: answered once nothing moves (no place opening, no read under way), or fails after `ms`;
 //! - `workspaces`: the workspaces saved, how each window's stands, and the window on show;
 //! - `check <ssh target> [launcher] [profile]`: checks a host over SSH, as Add a workspace does, for the window on show: its check's id;
@@ -31,6 +33,7 @@
 //! - `tree`: what the end-to-end specs' driver finds parts by (apps/desktop/e2e/driver/native.ts), from a frame drawn
 //!   for it: each observed part (its role, label, value, description, states, box and whether it shows), each line of
 //!   text painted (its words, box and whether it shows), and the window as `window` says it;
+//! - `blur`: takes the keys from whatever has them, as a page's `blur()`;
 //! - `window`: the window's inner size, its scale, the theme it shows and whether motion is reduced;
 //! - `appearance light|dark`: shows the kit's theme, as a page's `prefers-color-scheme` does Electron's;
 //! - `motion reduce|full`: reduces motion or lets it play, as a page's `prefers-reduced-motion` does;
@@ -44,9 +47,10 @@ use std::rc::Rc;
 use std::sync::Mutex;
 use std::time::Duration;
 
+use althar_kit::observe;
 use althar_kit::theme::{ActiveTheme, Appearance, Theme};
 use althar_window::navigation::{At, Place};
-use althar_window::views::{Screen, ThreadScreen, WindowView};
+use althar_window::views::{Screen, TaskScreen, WindowView};
 use gpui_kit::driver::Session;
 use gpui_kit::test::{ElementSnapshot, TestQueryExt, TestWindowExt};
 use gpui_kit::{AnyWindowHandle, App, AsyncApp, Bounds, Entity, PaintedText, Pixels, Window, px};
@@ -71,13 +75,6 @@ static CHOSEN: Mutex<Option<Vec<PathBuf>>> = Mutex::new(None);
 
 /// What the folder picker answers in a test build, where a spec has said (`choose folder`): the shell's picker asks it
 /// before the system's, as Electron's main has its dialog replaced.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the shell's folder picker asks it once the welcome is ported"
-    )
-)]
 pub fn chosen_folders() -> Option<Vec<PathBuf>> {
     CHOSEN.lock().ok()?.clone()
 }
@@ -106,6 +103,8 @@ pub fn start(window: AnyWindowHandle, shell: Rc<Shell>, edge: Option<Rc<Edge>>, 
         eprintln!("the driver can't listen: {error}");
         return;
     }
+    // Only the frame a `tree` is read from: what an app draws besides would be kept for ever.
+    observe::record(false);
     let mut session = Session::new();
     session.add_window(window);
     cx.spawn(async move |cx: &mut AsyncApp| {
@@ -323,9 +322,26 @@ async fn run(
             }
             None => Err("the app has no edge".into()),
         },
+        // What the edge shows: the sheet, or the island round the notch.
+        ["tray", "tree"] => match edge.and_then(|edge| edge.shown_window()) {
+            Some(window) => tree(window, cx),
+            None => Err("the edge shows nothing".into()),
+        },
+        // The pointer onto the island, or off it, as the watch on it says where there is one to move.
+        ["tray", "point", on] => match edge {
+            Some(edge) => {
+                cx.update(|cx| edge.point(*on == "on", cx));
+                Ok(json!({}))
+            }
+            None => Err("the app has no edge".into()),
+        },
         ["tray", "state"] => Ok(json!({
             "inTray": edge.is_some_and(|edge| edge.in_tray()),
             "sheetOpen": edge.is_some_and(|edge| edge.sheet_open()),
+            "island": edge.and_then(|edge| edge.island()).map(|stands| json!({
+                "visible": stands.visible,
+                "pointed": stands.pointed,
+            })),
         })),
         ["quit"] => {
             // Asked once this line is answered: the app may be gone before another is read.
@@ -336,6 +352,10 @@ async fn run(
             Ok(json!({}))
         }
         ["tree"] => tree(window, cx),
+        ["blur"] => cx
+            .update(|cx| window.update(cx, |_, window, cx| window.blur(cx)))
+            .map(|()| json!({}))
+            .map_err(|_| "the window has closed".to_owned()),
         ["window"] => cx
             .update(|cx| window.update(cx, |_, window, cx| window_facts(window, cx)))
             .map_err(|_| "the window has closed".to_owned()),
@@ -362,6 +382,7 @@ async fn run(
             _ => Err(format!("motion is reduce or full, not {motion}")),
         },
         ["page", "open", url] => page_open(view, url, cx).await,
+        ["page", "link", url] => page_link(view, url, cx).await,
         ["page", "state"] => Ok(cx.update(page_state)),
         ["page", "eval", ..] => page_eval(line.splitn(3, ' ').nth(2).unwrap_or(""), cx).await,
         ["page", "close"] => page_close(view, cx),
@@ -410,12 +431,24 @@ fn tree(window: AnyWindowHandle, cx: &mut AsyncApp) -> Result<Value, String> {
         window.update(cx, |_, window, cx| {
             // Lines a cached view replays aren't painted again: `render_frame` refreshes the window first.
             window.keep_painted_text(true);
+            observe::record(true);
+            observe::begin_frame(window);
             window.render_frame(cx);
-            let lines = window.take_painted_text();
+            let lines = observe::painted_text(window);
+            let nodes = observe::nodes(window);
+            observe::begin_frame(window);
+            observe::record(false);
             window.keep_painted_text(false);
             let viewport = window.viewport_size();
             let mut facts = window_facts(window, cx);
-            facts["elements"] = window.elements().iter().map(element).collect();
+            facts["elements"] = window
+                .elements()
+                .iter()
+                .map(|part| {
+                    let node = nodes.iter().find(|node| node.path == part.path());
+                    element(part, node)
+                })
+                .collect();
             facts["texts"] = lines
                 .iter()
                 .map(|line| text(line, Bounds::new(Default::default(), viewport)))
@@ -438,8 +471,9 @@ fn window_facts(window: &Window, cx: &App) -> Value {
     })
 }
 
-/// An observed part, as the driver reads it.
-fn element(element: &ElementSnapshot) -> Value {
+/// An observed part, as the driver reads it: with what the kit says of the same part, where it is one of the kit's
+/// (`observe::nodes`), its web element's attributes and its heading's level.
+fn element(element: &ElementSnapshot, node: Option<&observe::Node>) -> Value {
     let mut said = json!({
         "path": element.path().iter().map(ToString::to_string).collect::<Vec<_>>(),
         "role": element.role().map(role_name),
@@ -448,7 +482,8 @@ fn element(element: &ElementSnapshot) -> Value {
         "description": element.description(),
         "placeholder": element.placeholder(),
         "bounds": bounds(element.bounds()),
-        "visible": element.visible(),
+        // Playwright's `toBeVisible` counts a part with an opacity of 0, as a tab's × before it is pointed at.
+        "visible": element.visible() || element.transparent(),
     });
     for (name, state) in [
         ("checked", element.checked()),
@@ -460,6 +495,25 @@ fn element(element: &ElementSnapshot) -> Value {
     ] {
         if let Some(state) = state {
             said[name] = state.into();
+        }
+    }
+    if let Some(number) = element.numeric_value() {
+        said["number"] = number.into();
+    }
+    if let Some(node) = node {
+        if let Some(level) = node.node.level() {
+            said["level"] = level.into();
+        }
+        if node.focused {
+            said["focused"] = true.into();
+        }
+        if let Some(kit) = &node.said {
+            said["attrs"] = kit
+                .attrs
+                .iter()
+                .map(|(name, value)| (name.to_string(), Value::from(value.to_string())))
+                .collect::<serde_json::Map<_, _>>()
+                .into();
         }
     }
     said
@@ -654,7 +708,7 @@ async fn through(
 }
 
 /// How far down the conversation is scrolled, in px.
-fn scrolled(thread: &Entity<ThreadScreen>, cx: &App) -> f32 {
+fn scrolled(thread: &Entity<TaskScreen>, cx: &App) -> f32 {
     f32::from(-thread.read(cx).list().scroll_px_offset_for_scrollbar().y)
 }
 
@@ -681,6 +735,43 @@ async fn page_open(
     let pane = cx
         .update(|cx| crate::pages::open_beside(&thread, url.to_owned(), &owner, cx))
         .ok_or_else(|| format!("{owner} is neither a task nor a project: no page opens for it"))?;
+    page_drawn(pane, cx).await
+}
+
+/// `page link <url>`: a link pressed in the conversation on show, going where the person keeps links: the page beside
+/// it as `page open` answers it, or `outside` where it went to their browser.
+async fn page_link(
+    view: &Entity<WindowView>,
+    url: &str,
+    cx: &mut AsyncApp,
+) -> Result<Value, String> {
+    use althar_window::features::browser::{host, opener};
+    let thread = cx
+        .update(|cx| view.read(cx).shown_thread())
+        .ok_or("no conversation on show")?;
+    let beside = cx.update(|cx| {
+        let owner = {
+            let thread = thread.read(cx);
+            thread.task().unwrap_or(thread.thread_id()).to_owned()
+        };
+        let links = host::links(Some(&owner), cx);
+        host::open_link(Some(&owner), url, None, cx);
+        opener::link_opens_beside(links, url)
+    });
+    if !beside {
+        return Ok(json!({ "outside": url }));
+    }
+    let pane = cx
+        .update(|cx| crate::pages::pane_of(&thread, cx))
+        .ok_or("no page opened beside the conversation")?;
+    page_drawn(pane, cx).await
+}
+
+/// Answered once the pane's page has drawn, or says why it can't.
+async fn page_drawn(
+    pane: Entity<althar_web_view::PagePane>,
+    cx: &mut AsyncApp,
+) -> Result<Value, String> {
     PAGE.with(|shown| *shown.borrow_mut() = Some(pane.clone()));
     let by = cx.background_executor().now() + Duration::from_secs(300);
     loop {
@@ -852,8 +943,8 @@ fn state(view: &Entity<WindowView>, cx: &App) -> Value {
             "whole": thread.whole(),
             "ready": thread.ready(),
             "made": thread.views_made(),
-            "composer": thread.composer().text(),
-            "unsent": thread.composer().failed(),
+            "composer": thread.model().composing().drafts.text(thread.model().draft()),
+            "unsent": thread.conversation().error(),
         })
     });
     let workspace = &navigator.asked().workspace;
