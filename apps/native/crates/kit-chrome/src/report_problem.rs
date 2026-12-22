@@ -345,7 +345,7 @@ impl RenderOnce for ReportProblem {
             let aside_class = aside.is_some();
             el(&STYLES, "option")
                 .when(aside_class, |option| option.class(&STYLES, "withAside"))
-                .child(El::new().tag("button").styling(switch))
+                .element(switch)
                 .child(words)
                 .when_some(aside, |option, aside| option.child(aside))
         };
