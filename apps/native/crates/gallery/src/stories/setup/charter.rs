@@ -225,7 +225,8 @@ fn adding(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
     let field = NewCommand::new(
         (id.clone(), "field"),
         NewCommandProps {
-            value: given.initial.clone(),
+            // The box grows with what is typed.
+            value: typed.clone(),
             invalid: given.error.is_some(),
             aria_label: Some("A command, as it starts".into()),
         },

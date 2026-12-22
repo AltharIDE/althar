@@ -203,10 +203,11 @@ impl Workspaces {
             id,
             driver,
             commands,
-            Calls::connected(connected),
+            Calls::connected(connected.clone()),
             runtime,
         ));
         link.set(workspace.feed().clone());
+        workspace.follow_live(connected);
         self.with_mut(id, |entry| {
             entry.opening = false;
             entry.workspace = Some(workspace.clone());

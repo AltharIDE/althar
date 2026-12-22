@@ -28,6 +28,7 @@ use althar_kit::{
     aria::{Aria, AriaExt as _},
     control::focus_handle,
     css::{El, Module, el},
+    dom::floats::telling_floats,
     forced::{self, Forced, Kind},
     foundations::{
         Icon, IconName,
@@ -1554,6 +1555,7 @@ impl RenderOnce for Composer {
                     .when_some(self.notice, |floats, notice| {
                         floats.child(el(&STYLES, "notice").element(notice))
                     })
+                    .when_some(telling_floats(), El::element)
             });
 
         el(&STYLES, "stack")

@@ -6,11 +6,14 @@
 //! `EmptyState` (`setup/EmptyState`) is the other half of the area's to port: [`empty`] stands in for it, drawn on
 //! its own module as it renders, until it lands.
 
-use std::{cell::Cell, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
 
 use althar_kit::{
     control::focus_handle,
-    css::{Module, el},
+    css::{El, Module, el},
     foundations::{Icon, IconName},
     primitives::{
         Button, ButtonSize, ButtonVariant, Field, FieldError, Heading, HeadingLevel, IconButton,
@@ -21,13 +24,16 @@ use althar_kit_reads::markdown::Markdown;
 use althar_words::words;
 use gpui_kit::{
     AnyElement, App, ElementId, FocusHandle, InteractiveElement as _, IntoElement, RenderOnce,
-    Role, SharedString, StatefulInteractiveElement as _, StyleRefinement, Styled, Window, div,
-    prelude::FluentBuilder as _,
+    Role, SharedString, StatefulInteractiveElement as _, StyleRefinement, Styled, Window, canvas,
+    div, prelude::FluentBuilder as _,
 };
 use serde::Deserialize;
 
 /// What a press does.
 type Do = Rc<dyn Fn(&mut Window, &mut App)>;
+
+/// The gap between the list's columns, and under each card.
+const GAP: f32 = 12.;
 
 static STYLES: Module = Module::new("setup/ProjectNotes/ProjectNotes.module.css");
 static EMPTY: Module = Module::new("setup/EmptyState/EmptyState.module.css");
@@ -180,6 +186,55 @@ struct Editing {
     refocus: Option<Refocus>,
 }
 
+/// The list's width and each card's height, as last drawn.
+#[derive(Default)]
+struct Columns {
+    width: Option<f32>,
+    heights: Vec<Option<f32>>,
+}
+
+type Laid = Rc<RefCell<Columns>>;
+
+/// How many columns of at least 280px, 12px apart, a list this wide holds.
+fn columns_in(width: f32) -> usize {
+    (((width + GAP) / (280. + GAP)).floor() as usize).max(1)
+}
+
+/// The column each card goes in: in turn, none taller than the least height that fits them all in `count`
+/// columns. Until every card has been measured, they are all in the first.
+fn balanced(heights: &[Option<f32>], count: usize) -> Vec<usize> {
+    let Some(heights) = heights.iter().copied().collect::<Option<Vec<f32>>>() else {
+        return vec![0; heights.len()];
+    };
+    let filled = |most: f32| {
+        let (mut column, mut tall) = (0, 0.);
+        heights
+            .iter()
+            .map(|height| {
+                if tall > 0. && tall + height + GAP > most {
+                    (column, tall) = (column + 1, 0.);
+                }
+                tall += height + GAP;
+                column
+            })
+            .collect::<Vec<usize>>()
+    };
+    let mut tried: Vec<f32> = (0..heights.len())
+        .flat_map(|from| {
+            heights[from..].iter().scan(0., |sum, height| {
+                *sum += height + GAP;
+                Some(*sum)
+            })
+        })
+        .collect();
+    tried.sort_by(f32::total_cmp);
+    tried
+        .into_iter()
+        .map(filled)
+        .find(|places| places.last().is_none_or(|last| *last < count))
+        .unwrap_or_else(|| vec![0; heights.len()])
+}
+
 impl RenderOnce for ProjectNotes {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = &words().kit.setup.project_notes;
@@ -226,17 +281,46 @@ impl RenderOnce for ProjectNotes {
                 &none_focus,
             )
         } else {
-            el(&STYLES, "list")
-                .tag("ul")
-                .on(div().id(sub(&id, "list")).role(Role::List))
-                .observed()
-                .children(props.notes.iter().enumerate().map(|(index, note)| {
+            // `.list { columns: 280px }`, which the engine doesn't draw: as many columns as the width holds, filled
+            // in turn and as even as their cards let them be, from the heights each was last drawn at.
+            let laid = window
+                .use_keyed_state((id.clone(), "columns"), cx, |_, _| Laid::default())
+                .read(cx)
+                .clone();
+            laid.borrow_mut().heights.resize(props.notes.len(), None);
+            let (count, places) = {
+                let laid = laid.borrow();
+                let count = laid.width.map_or(1, columns_in);
+                (count, balanced(&laid.heights, count))
+            };
+            let rows: Vec<El> = props
+                .notes
+                .iter()
+                .enumerate()
+                .map(|(index, note)| {
                     let row = el(&STYLES, "note")
                         .tag("li")
                         .on(div()
                             .id(sub(&id, format!("note-{}", note.id)))
                             .role(Role::ListItem))
                         .observed();
+                    let row = row.style("position", "relative").element({
+                        let laid = laid.clone();
+                        canvas(
+                            move |bounds, window, _| {
+                                let height = f32::from(bounds.size.height);
+                                let mut laid = laid.borrow_mut();
+                                if let Some(kept) = laid.heights.get_mut(index)
+                                    && kept.replace(height) != Some(height)
+                                {
+                                    window.request_animation_frame();
+                                }
+                            },
+                            |_, _, _, _| {},
+                        )
+                        .absolute()
+                        .inset_0()
+                    });
                     let note_id = sub(&id, format!("of-{}", note.id));
                     match (&on_edit, open.as_ref() == Some(&note.id)) {
                         (Some(on_edit), true) => {
@@ -413,7 +497,46 @@ impl RenderOnce for ProjectNotes {
                             )
                         }
                     }
+                })
+                .collect();
+            let mut columns: Vec<Vec<El>> = (0..count).map(|_| Vec::new()).collect();
+            for (row, at) in rows.into_iter().zip(places) {
+                columns[at].push(row);
+            }
+            // A card's margin where a column breaks after it is truncated, as CSS fragments it.
+            let filled = columns.iter().filter(|column| !column.is_empty()).count();
+            for column in columns.iter_mut().take(filled.saturating_sub(1)) {
+                if let Some(last) = column.pop() {
+                    column.push(last.style("margin-bottom", "0"));
+                }
+            }
+            el(&STYLES, "list")
+                .tag("ul")
+                .on(div().id(sub(&id, "list")).role(Role::List))
+                .observed()
+                .style("display", "flex")
+                .style("gap", "12px")
+                .style("position", "relative")
+                .children(columns.into_iter().map(|rows| {
+                    El::new()
+                        .style("flex", "1 1 0px")
+                        .style("min-width", "0")
+                        .children(rows)
                 }))
+                .element({
+                    let laid = laid.clone();
+                    canvas(
+                        move |bounds, window, _| {
+                            let width = f32::from(bounds.size.width);
+                            if laid.borrow_mut().width.replace(width) != Some(width) {
+                                window.request_animation_frame();
+                            }
+                        },
+                        |_, _, _, _| {},
+                    )
+                    .absolute()
+                    .inset_0()
+                })
                 .into_any_element()
         };
         el(&STYLES, "notes")
@@ -610,5 +733,19 @@ mod tests {
         keys("enter", cx);
         frame(cx);
         assert_eq!(edited.borrow().len(), 1);
+    }
+
+    #[test]
+    fn fills_its_columns_in_turn_as_even_as_the_cards_let_it() {
+        use super::{balanced, columns_in};
+
+        assert_eq!(columns_in(716.), 2);
+        assert_eq!(columns_in(200.), 1);
+        let heights = |all: &[f32]| all.iter().copied().map(Some).collect::<Vec<_>>();
+        assert_eq!(balanced(&heights(&[98., 98., 98.]), 2), [0, 0, 1]);
+        assert_eq!(balanced(&heights(&[98., 98., 78.]), 2), [0, 1, 1]);
+        assert_eq!(balanced(&heights(&[200., 50., 50.]), 2), [0, 1, 1]);
+        assert_eq!(balanced(&heights(&[80., 80.]), 3), [0, 1]);
+        assert_eq!(balanced(&[Some(80.), None], 2), [0, 0]);
     }
 }

@@ -38,7 +38,7 @@ use althar_window::features::browser::opener::Links;
 use althar_window::features::canvases::model::{BoardPart, Pin};
 use althar_window::shared::cards::run_of::RunOpen;
 use althar_window::shared::composer::picked::{Picked, Rect};
-use althar_window::views::{ThreadScreen, WindowView};
+use althar_window::views::{TaskScreen, WindowView};
 use gpui_kit::{App, AppContext, AsyncApp, Entity, Global, Task, WeakEntity};
 
 use crate::control::PagesAsk;
@@ -301,7 +301,7 @@ pub fn show_beside(view: Entity<WindowView>, cx: &mut App) {
 }
 
 /// The pane beside a conversation, where it is a page's.
-pub fn pane_of(thread: &Entity<ThreadScreen>, cx: &App) -> Option<Entity<PagePane>> {
+pub fn pane_of(thread: &Entity<TaskScreen>, cx: &App) -> Option<Entity<PagePane>> {
     thread
         .read(cx)
         .beside()
@@ -309,11 +309,7 @@ pub fn pane_of(thread: &Entity<ThreadScreen>, cx: &App) -> Option<Entity<PagePan
 }
 
 /// The pane for `owner`'s page beside `thread`: the one there already, else a new one put there.
-fn pane_beside(
-    thread: &Entity<ThreadScreen>,
-    owner: &str,
-    cx: &mut App,
-) -> Option<Entity<PagePane>> {
+fn pane_beside(thread: &Entity<TaskScreen>, owner: &str, cx: &mut App) -> Option<Entity<PagePane>> {
     if let Some(pane) = pane_of(thread, cx).filter(|pane| pane.read(cx).owner() == owner) {
         return Some(pane);
     }
@@ -361,7 +357,7 @@ fn attach(view: &Entity<WindowView>, owner: &str, page: Option<PageId>, cx: &mut
 /// project's id), as a link in the conversation or an address typed opens one: the pane shows at once, the browser
 /// engine is fetched first where it isn't there yet, and the page goes there. `None` where the owner gets no page.
 pub fn open_beside(
-    thread: &Entity<ThreadScreen>,
+    thread: &Entity<TaskScreen>,
     url: String,
     owner: &str,
     cx: &mut App,

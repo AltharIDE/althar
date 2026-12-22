@@ -277,6 +277,7 @@ dependencies = [
  "althar-store",
  "althar-words",
  "futures-lite",
+ "indexmap",
  "libc",
  "serde",
  "serde_json",
@@ -412,6 +413,7 @@ dependencies = [
  "althar-tokens",
  "althar-words",
  "gpui-kit",
+ "serde",
 ]
 
 [[package]]
@@ -498,6 +500,7 @@ dependencies = [
  "althar-tokens",
  "althar-words",
  "gpui-kit",
+ "serde",
 ]
 
 [[package]]
@@ -690,11 +693,14 @@ dependencies = [
  "althar-kit-composer",
  "althar-kit-home",
  "althar-kit-reads",
+ "althar-kit-screens",
+ "althar-kit-setup",
  "althar-kit-thread",
  "althar-store",
  "althar-tokens",
  "althar-words",
  "async-channel",
+ "fancy-regex",
  "futures-lite",
  "gpui-kit",
  "icu_normalizer",

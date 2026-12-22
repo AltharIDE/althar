@@ -66,6 +66,8 @@ pub fn run(options: Options) -> Result<()> {
     // What gpui-base sets up as the app does (a field's keys: Backspace, Ctrl-A, Home, End), for a play's keys.
     pixels.update(gpui_kit::base::init);
     tree.update(gpui_kit::base::init);
+    pixels.update(stories::prepare);
+    tree.update(stories::prepare);
 
     let (mut captured, mut skipped, mut failed) = (0, 0, 0);
     for story in selected {

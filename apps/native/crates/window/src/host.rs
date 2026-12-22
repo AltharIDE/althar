@@ -9,7 +9,40 @@
 //!
 //! A porter adds the members their modules use, as the renderer's `Host` has them, one method each, with its doc.
 
+use std::cell::{Cell, RefCell};
+use std::path::PathBuf;
 use std::rc::Rc;
+
+use futures_lite::future::{BoxedLocal, FutureExt};
+use serde_json::Value;
+
+use crate::shared::window::preferences::Preferences;
+
+/// A repository found where people keep code: known by the shell's id and where it is, never by its path.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FoundRepository {
+    pub id: String,
+    pub name: String,
+    /// Where it is, as the person knows the place: ~/Projects/kestrel.
+    pub place: String,
+    pub branch: Option<String>,
+    /// When it was last worked on, in milliseconds since the epoch; 0 for never.
+    pub worked: i64,
+}
+
+/// The repositories where people keep code on this computer, newest work first, and the places looked in.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FoundRepositories {
+    pub looked_in: Vec<String>,
+    pub repositories: Vec<FoundRepository>,
+}
+
+/// What a folder is chosen for: an account's is often hidden, as ~/.codex-work is, and those show too.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PickFor {
+    Project,
+    Account,
+}
 
 /// The system the app runs on, as the window words things by it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -42,6 +75,38 @@ impl Platform {
     }
 }
 
+/// Whether the system shows Althar's notifications, as far as it has said (`NotificationsState`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NotificationsShown {
+    Allowed,
+    Refused,
+    Unknown,
+}
+
+/// A place Althar keeps its data in (`StoragePlace`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum StoragePlace {
+    Profile,
+    Logs,
+    Worktrees,
+}
+
+impl StoragePlace {
+    pub const ALL: [StoragePlace; 3] = [
+        StoragePlace::Profile,
+        StoragePlace::Logs,
+        StoragePlace::Worktrees,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            StoragePlace::Profile => "profile",
+            StoragePlace::Logs => "logs",
+            StoragePlace::Worktrees => "worktrees",
+        }
+    }
+}
+
 /// What the window asks of the shell.
 pub trait Host {
     /// The system the app runs on (`host.platform`).
@@ -58,13 +123,117 @@ pub trait Host {
     fn language(&self) -> Option<String> {
         None
     }
+
+    /// Asks for a folder with the system's picker, and gives its grant (`host.pickFolder`); none where the person
+    /// cancels.
+    fn pick_folder(&self, _purpose: PickFor) -> BoxedLocal<Option<String>> {
+        async { None }.boxed_local()
+    }
+
+    /// The grant of a folder dropped on the window (`host.grantDropped`); none for what isn't a folder.
+    fn grant_dropped(&self, _path: PathBuf) -> BoxedLocal<Option<String>> {
+        async { None }.boxed_local()
+    }
+
+    /// The repositories where people keep code on this computer (`host.findRepositories`); none where the look failed.
+    fn find_repositories(&self) -> BoxedLocal<Option<FoundRepositories>> {
+        async { None }.boxed_local()
+    }
+
+    /// The grant of a repository found, by its id (`host.grantFound`); none where it is no longer the one found.
+    fn grant_found(&self, _id: &str) -> BoxedLocal<Option<String>> {
+        async { None }.boxed_local()
+    }
+
+    /// Opens a page in the person's browser (`window.open(url, '_blank')`).
+    fn open_page(&self, _url: &str) {}
+
+    /// The clipboard's words, where they are one token's (`host.clipboardToken`): one word, and no longer than a token is.
+    /// Read only as the window comes back while a step waits for one.
+    fn clipboard_token(&self) -> Option<String> {
+        None
+    }
+
+    /// The app's own preferences, as kept (`host.preferences`).
+    fn preferences(&self) -> Preferences {
+        Preferences::default()
+    }
+
+    /// Keeps one, by its key, and acts on it (`host.setPreference`): all of them as kept; none where it wasn't.
+    fn set_preference(&self, _key: &str, _value: Value) -> BoxedLocal<Option<Preferences>> {
+        async { None }.boxed_local()
+    }
+
+    /// The languages Althar's words can be in, by tag (`host.languages`).
+    fn languages(&self) -> Vec<String> {
+        Vec::new()
+    }
+
+    /// This Mac's alert sounds, by name (`host.sounds`); none off a Mac.
+    fn sounds(&self) -> Vec<String> {
+        Vec::new()
+    }
+
+    /// Plays one once, as a notification would (`host.playSound`).
+    fn play_sound(&self, _sound: &str) {}
+
+    /// Whether the system refused to keep this computer awake when Althar last asked (`host.awake.refused`).
+    fn awake_refused(&self) -> bool {
+        false
+    }
+
+    /// Whether the system shows Althar's notifications (`host.notifications.state`); none where it has no such setting.
+    fn notifications(&self) -> Option<NotificationsShown> {
+        None
+    }
+
+    /// Opens the system's settings for them (`host.notifications.openSettings`).
+    fn open_notification_settings(&self) {}
+
+    /// Sends a notification now, as Althar's would (`host.notifications.test`); false where it couldn't.
+    fn test_notification(&self) -> bool {
+        false
+    }
+
+    /// Where Althar keeps its data on this computer (`host.storage.places`).
+    fn storage_places(&self) -> Vec<(StoragePlace, String)> {
+        Vec::new()
+    }
+
+    /// Shows one in the system's file manager (`host.storage.show`), or why it couldn't.
+    fn show_storage(&self, _place: StoragePlace) -> Result<(), String> {
+        Ok(())
+    }
+
+    /// The person's shell asks nothing be sent (`host.doNotTrack`).
+    fn do_not_track(&self) -> bool {
+        false
+    }
+
+    /// Whether the person's Althar account is on, a feature not released yet (`useFeature('accounts')`).
+    fn accounts(&self) -> bool {
+        false
+    }
 }
 
-/// A host for a test: the platform it says, and the rest on their defaults.
+/// A host for a test: what it says, and the rest on their defaults.
 #[derive(Clone, Debug, Default)]
 pub struct FakeHost {
     pub platform: Platform,
     pub app_version: Option<String>,
+    /// The grant of the folder the person picks next.
+    pub picks: Option<String>,
+    /// What is found where people keep code; none where the look fails.
+    pub found: Option<FoundRepositories>,
+    /// The token on the clipboard.
+    pub clipboard: Rc<RefCell<Option<String>>>,
+    /// The pages opened in the person's browser.
+    pub opened: Rc<RefCell<Vec<String>>>,
+    /// The preferences as kept, and each change asked for.
+    pub preferences: Rc<RefCell<Preferences>>,
+    pub set: Rc<RefCell<Vec<(String, Value)>>>,
+    /// No change is kept, as with a disk that is full.
+    pub keeps_nothing: Rc<Cell<bool>>,
 }
 
 impl Host for FakeHost {
@@ -74,6 +243,58 @@ impl Host for FakeHost {
 
     fn app_version(&self) -> Option<String> {
         self.app_version.clone()
+    }
+
+    fn pick_folder(&self, _purpose: PickFor) -> BoxedLocal<Option<String>> {
+        let picks = self.picks.clone();
+        async { picks }.boxed_local()
+    }
+
+    /// A folder is a path with no dot in its name, granted as `dropped:<its name>`.
+    fn grant_dropped(&self, path: PathBuf) -> BoxedLocal<Option<String>> {
+        let name = path
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .filter(|name| !name.contains('.'));
+        async { name.map(|name| format!("dropped:{name}")) }.boxed_local()
+    }
+
+    fn open_page(&self, url: &str) {
+        self.opened.borrow_mut().push(url.to_owned());
+    }
+
+    fn preferences(&self) -> Preferences {
+        self.preferences.borrow().clone()
+    }
+
+    fn set_preference(&self, key: &str, value: Value) -> BoxedLocal<Option<Preferences>> {
+        self.set.borrow_mut().push((key.to_owned(), value.clone()));
+        if self.keeps_nothing.get() {
+            return async { None }.boxed_local();
+        }
+        let now = self.preferences.borrow().with(key, &value);
+        *self.preferences.borrow_mut() = now.clone();
+        async { Some(now) }.boxed_local()
+    }
+
+    fn clipboard_token(&self) -> Option<String> {
+        self.clipboard.borrow().clone()
+    }
+
+    fn find_repositories(&self) -> BoxedLocal<Option<FoundRepositories>> {
+        let found = self.found.clone();
+        async { found }.boxed_local()
+    }
+
+    /// Those it found, granted as `found:<id>`.
+    fn grant_found(&self, id: &str) -> BoxedLocal<Option<String>> {
+        let grant = self
+            .found
+            .iter()
+            .flat_map(|found| &found.repositories)
+            .any(|one| one.id == id)
+            .then(|| format!("found:{id}"));
+        async { grant }.boxed_local()
     }
 }
 

@@ -34,6 +34,7 @@
 //! - `tree`: what the end-to-end specs' driver finds parts by (apps/desktop/e2e/driver/native.ts), from a frame drawn
 //!   for it: each observed part (its role, label, value, description, states, box and whether it shows), each line of
 //!   text painted (its words, box and whether it shows), and the window as `window` says it;
+//! - `blur`: takes the keys from whatever has them, as a page's `blur()`;
 //! - `window`: the window's inner size, its scale, the theme it shows and whether motion is reduced;
 //! - `appearance light|dark`: shows the kit's theme, as a page's `prefers-color-scheme` does Electron's;
 //! - `motion reduce|full`: reduces motion or lets it play, as a page's `prefers-reduced-motion` does;
@@ -50,7 +51,7 @@ use std::time::Duration;
 use althar_kit::observe;
 use althar_kit::theme::{ActiveTheme, Appearance, Theme};
 use althar_window::navigation::{At, Place};
-use althar_window::views::{Screen, ThreadScreen, WindowView};
+use althar_window::views::{Screen, TaskScreen, WindowView};
 use gpui_kit::driver::Session;
 use gpui_kit::test::{ElementSnapshot, TestQueryExt, TestWindowExt};
 use gpui_kit::{
@@ -78,13 +79,6 @@ static CHOSEN: Mutex<Option<Vec<PathBuf>>> = Mutex::new(None);
 
 /// What the folder picker answers in a test build, where a spec has said (`choose folder`): the shell's picker asks it
 /// before the system's, as Electron's main has its dialog replaced.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the shell's folder picker asks it once the welcome is ported"
-    )
-)]
 pub fn chosen_folders() -> Option<Vec<PathBuf>> {
     CHOSEN.lock().ok()?.clone()
 }
@@ -362,6 +356,10 @@ async fn run(
             Ok(json!({}))
         }
         ["tree"] => tree(window, cx),
+        ["blur"] => cx
+            .update(|cx| window.update(cx, |_, window, cx| window.blur(cx)))
+            .map(|()| json!({}))
+            .map_err(|_| "the window has closed".to_owned()),
         ["window"] => cx
             .update(|cx| window.update(cx, |_, window, cx| window_facts(window, cx)))
             .map_err(|_| "the window has closed".to_owned()),
@@ -491,7 +489,8 @@ fn element(element: &ElementSnapshot, node: Option<&observe::Node>) -> Value {
         "description": element.description(),
         "placeholder": element.placeholder(),
         "bounds": bounds(element.bounds()),
-        "visible": element.visible(),
+        // Playwright's `toBeVisible` counts a part with an opacity of 0, as a tab's × before it is pointed at.
+        "visible": element.visible() || element.transparent(),
     });
     for (name, state) in [
         ("checked", element.checked()),
@@ -716,7 +715,7 @@ async fn through(
 }
 
 /// How far down the conversation is scrolled, in px.
-fn scrolled(thread: &Entity<ThreadScreen>, cx: &App) -> f32 {
+fn scrolled(thread: &Entity<TaskScreen>, cx: &App) -> f32 {
     f32::from(-thread.read(cx).list().scroll_px_offset_for_scrollbar().y)
 }
 
@@ -1050,8 +1049,8 @@ fn state(view: &Entity<WindowView>, cx: &App) -> Value {
             "whole": thread.whole(),
             "ready": thread.ready(),
             "made": thread.views_made(),
-            "composer": thread.composer().text(),
-            "unsent": thread.composer().failed(),
+            "composer": thread.model().composing().drafts.text(thread.model().draft()),
+            "unsent": thread.conversation().error(),
         })
     });
     let workspace = &navigator.asked().workspace;

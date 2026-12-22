@@ -49,6 +49,8 @@ pub struct Node {
     pub shortcut: Option<String>,
     pub orientation: Option<String>,
     pub numbers: [Option<f64>; 3],
+    /// Its words selected, or its caret, as places in its value; where native publishes them.
+    pub selection: Option<(usize, usize)>,
     /// The attributes the kit's CSS engine drew it with (`aria-busy`, `data-status`), as the web's element has them.
     pub attrs: Vec<(String, String)>,
     pub bounds: Bounds<Pixels>,
@@ -95,11 +97,22 @@ pub struct Page {
     /// The node GPUI says has focus, and the descendant a focused container says is active.
     pub focus: Option<u64>,
     pub active: Option<u64>,
+    /// The element of the CSS engine's that has focus, which may be no node; and whether focus shows, as the last
+    /// input was the keyboard's (`:focus-visible`).
+    pub focus_dom: Option<usize>,
+    pub focus_shows: bool,
     /// The story's root (`#storybook-root`) and the viewport.
     pub root: Bounds<Pixels>,
     pub viewport: Bounds<Pixels>,
     /// The elements the kit's CSS engine drew, each after what it stands in: what a selector finds.
     pub dom: Vec<observe::Dom>,
+    /// The elements by where they are in their trees, and those drawn at each place of another's; the lines painted
+    /// at one.
+    places: HashMap<observe::Place, usize>,
+    drawn: HashMap<observe::Place, Vec<usize>>,
+    slots: HashMap<observe::Place, Range<usize>>,
+    /// The element that is each node, where the engine drew it.
+    dom_by_node: HashMap<u64, usize>,
 }
 
 impl Page {
@@ -163,10 +176,22 @@ impl Page {
                     .map(|node| node.id)
             }),
             active: tree["active_descendant_focus"].as_str().and_then(id_of),
+            focus_dom: None,
+            focus_shows: published.keyboard,
             root,
             viewport,
             dom: with_spans(&published.dom),
+            places: HashMap::new(),
+            drawn: HashMap::new(),
+            slots: published.slots.clone(),
+            dom_by_node: HashMap::new(),
         };
+        page.know_dom();
+        page.focus_dom = (page.dom.iter()).position(|element| {
+            published.focused.is_some()
+                && (element.interactive.as_ref())
+                    .is_some_and(|kept| kept.focus == published.focused)
+        });
         page.lines = published
             .lines
             .iter()
@@ -208,17 +233,66 @@ impl Page {
             .filter(move |node| self.holds(outer, node.id))
     }
 
-    /// The words of a node, as its text content has them: each block inside it, in the order they were painted.
+    /// Which element is at each place, and which is each node.
+    fn know_dom(&mut self) {
+        for (at, element) in self.dom.iter().enumerate() {
+            self.places.insert(element.place, at);
+            if let Some(place) = element.within {
+                self.drawn.entry(place).or_default().push(at);
+            }
+            if let Some(node) = element.node {
+                self.dom_by_node.insert(node, at);
+            }
+        }
+    }
+
+    /// The element of the CSS engine's that is a node, where one is.
+    pub fn dom_of_node(&self, id: u64) -> Option<usize> {
+        self.dom_by_node.get(&id).copied()
+    }
+
+    /// What an element says, in the document's order, as `textContent` reads it.
+    fn says(&self, at: usize, out: &mut String) {
+        for said in &self.dom[at].says {
+            match said {
+                observe::Says::Words(words) => out.push_str(words),
+                observe::Says::Element(place) => {
+                    if let Some(&inner) = self.places.get(place) {
+                        self.says(inner, out);
+                    }
+                }
+                observe::Says::Slot(place) => {
+                    match (self.drawn.get(place), self.slots.get(place)) {
+                        (Some(inner), _) => inner.iter().for_each(|&inner| self.says(inner, out)),
+                        // Drawn by GPUI alone: what it painted there.
+                        (None, Some(lines)) => out.push_str(&self.painted_in(lines, None)),
+                        (None, None) => {}
+                    }
+                }
+            }
+        }
+    }
+
+    /// The words of a node, as its text content has them: what its element says, or, where the engine drew none for
+    /// it, each block inside it, in the order they were painted.
     pub fn text_of(&self, id: u64) -> String {
+        if let Some(at) = self.dom_of_node(id) {
+            return self.dom_text(at);
+        }
         let Some(node) = self.node(id) else {
             return String::new();
         };
+        self.painted_in(&node.lines, Some(node.layer))
+    }
+
+    /// The words painted among `lines`, on one layer where one is given.
+    fn painted_in(&self, lines: &Range<usize>, layer: Option<usize>) -> String {
         self.blocks
             .iter()
             .filter(|block| {
-                block.lines.start >= node.lines.start
-                    && block.lines.end <= node.lines.end
-                    && block.layer == node.layer
+                block.lines.start >= lines.start
+                    && block.lines.end <= lines.end
+                    && layer.is_none_or(|layer| block.layer == layer)
             })
             .fold(
                 (String::new(), None::<&Block>),
@@ -260,19 +334,11 @@ impl Page {
 
     /// The words an element of the CSS engine's holds, as [`Page::text_of`] reads a node's.
     pub fn dom_text(&self, at: usize) -> String {
-        let Some(element) = self.dom.get(at) else {
-            return String::new();
-        };
-        if self.is_span(at) {
-            return element.text.to_string();
+        let mut said = String::new();
+        if at < self.dom.len() {
+            self.says(at, &mut said);
         }
-        self.blocks
-            .iter()
-            .filter(|block| {
-                block.lines.start >= element.lines.start && block.lines.end <= element.lines.end
-            })
-            .map(|block| block.text.as_str())
-            .collect()
+        said
     }
 
     /// Whether an element of the CSS engine's is a span set in another's line of text ([`with_spans`]).
@@ -368,7 +434,8 @@ fn node_of(aria: &Value, record: &observe::Node, parent: Option<u64>) -> Node {
     Node {
         id: record.id,
         parent,
-        role: roles::aria(raw),
+        // A table's cells, which a capture leaves out and a query finds.
+        role: roles::aria(raw).or_else(|| (raw == "Cell").then_some("cell")),
         name: text("label").unwrap_or_default(),
         description: text("description").unwrap_or_default(),
         // A field of several lines keeps its lines, as a browser gives its value.
@@ -410,6 +477,7 @@ fn node_of(aria: &Value, record: &observe::Node, parent: Option<u64>) -> Node {
             .flat_map(|said| &said.attrs)
             .map(|(name, value)| (name.to_string(), value.to_string()))
             .collect(),
+        selection: None,
         numbers: [
             aria["numeric_value"].as_f64(),
             aria["min_numeric_value"].as_f64(),
@@ -509,18 +577,7 @@ pub(crate) fn with_spans(dom: &[observe::Dom]) -> Vec<observe::Dom> {
         own.parent = element.parent.map(|parent| moved[parent]);
         own.spans = Vec::new();
         out.push(own);
-        for (index, span) in element.spans.iter().enumerate() {
-            // What it holds: its own words, then those of the spans in it.
-            let mut words = span.text.to_string();
-            for (at, inner) in element.spans.iter().enumerate().skip(index + 1) {
-                let mut above = element.spans[at].parent;
-                while let Some(parent) = above.filter(|parent| *parent != index) {
-                    above = element.spans[parent].parent;
-                }
-                if above == Some(index) {
-                    words.push_str(&inner.text);
-                }
-            }
+        for span in &element.spans {
             let mut attrs = span.attrs.clone();
             attrs.push((SPAN.into(), "".into()));
             out.push(observe::Dom {
@@ -532,7 +589,12 @@ pub(crate) fn with_spans(dom: &[observe::Dom]) -> Vec<observe::Dom> {
                 layer: element.layer,
                 lines: element.lines.clone(),
                 visible: element.visible,
-                text: words.into(),
+                text: span.text.clone(),
+                says: span.says.clone(),
+                place: span.place,
+                within: None,
+                node: None,
+                interactive: None,
                 spans: Vec::new(),
                 style: Vec::new(),
                 computed: element.computed.clone(),
@@ -540,4 +602,67 @@ pub(crate) fn with_spans(dom: &[observe::Dom]) -> Vec<observe::Dom> {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use althar_kit::observe::{Dom, DomSpan, Says};
+    use gpui_kit::Bounds;
+
+    use super::{Page, with_spans};
+
+    fn element(place: u32, says: Vec<Says>, parent: Option<usize>) -> Dom {
+        Dom {
+            tag: "div".into(),
+            classes: Vec::new(),
+            attrs: Vec::new(),
+            bounds: Bounds::default(),
+            parent,
+            layer: 0,
+            lines: 0..0,
+            visible: true,
+            text: Default::default(),
+            says,
+            place: (1, place),
+            within: None,
+            node: None,
+            interactive: None,
+            spans: Vec::new(),
+            style: Vec::new(),
+            computed: Vec::new(),
+        }
+    }
+
+    /// `<div>Reviewed by <b>GPT</b> and <Mark/></div>`: an element's text is its words and its children's in the
+    /// document's order, a span's and a component's drawn in its place among them, whatever order they were painted
+    /// in and however they were cut.
+    #[test]
+    fn an_element_says_its_words_in_the_documents_order() {
+        let mut line = element(
+            0,
+            vec![
+                Says::Words("Reviewed by ".into()),
+                Says::Element((1, 1)),
+                Says::Words(" and ".into()),
+                Says::Slot((1, 2)),
+            ],
+            None,
+        );
+        line.spans = vec![DomSpan {
+            tag: "b".into(),
+            text: "GPT".into(),
+            says: vec![Says::Words("GPT".into())],
+            place: (1, 1),
+            ..Default::default()
+        }];
+        let mut mark = element(0, vec![Says::Words("Claude".into())], Some(0));
+        (mark.place, mark.within) = ((2, 0), Some((1, 2)));
+        let mut page = Page {
+            dom: with_spans(&[line, mark]),
+            ..Default::default()
+        };
+        page.know_dom();
+        assert_eq!(page.dom_text(0), "Reviewed by GPT and Claude");
+        assert_eq!(page.dom_text(1), "GPT");
+    }
 }

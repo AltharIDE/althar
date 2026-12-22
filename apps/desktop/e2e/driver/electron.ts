@@ -20,6 +20,7 @@ const checks = (on: Checks): Expectations => ({
   toBeEnabled: (options) => on.toBeEnabled(options),
   toBeFocused: (options) => on.toBeFocused(options),
   toBeInViewport: (options) => on.toBeInViewport(options),
+  toHaveAccessibleDescription: (description, options) => on.toHaveAccessibleDescription(description, options),
   toHaveAccessibleName: (name, options) => on.toHaveAccessibleName(name, options),
   toHaveValue: (value, options) => on.toHaveValue(value, options),
 })
@@ -61,6 +62,7 @@ const loc = (locator: Locator): Loc => {
     boundingBox: () => locator.boundingBox(),
     all: async () => (await locator.all()).map(loc),
     count: () => locator.count(),
+    isChecked: () => locator.isChecked(),
     isVisible: () => locator.isVisible(),
     textContent: () => locator.textContent(),
     getAttribute: (name: AriaAttribute) => locator.getAttribute(name),
@@ -77,6 +79,7 @@ export const launchElectron = async (home: string, env: Record<string, string>, 
   const window: Win = {
     ...scope(page),
     keyboard: { press: (chord) => page.keyboard.press(chord), type: (text) => page.keyboard.type(text) },
+    blur: () => page.evaluate(() => (document.activeElement instanceof HTMLElement ? document.activeElement.blur() : undefined)),
     mouse: {
       move: (x, y, options) => page.mouse.move(x, y, options),
       down: () => page.mouse.down(),

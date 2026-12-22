@@ -3,14 +3,19 @@
 //! feature (PORTING.md). Each is ported by its own porter, behind its switch until it compiles, passes clippy and its
 //! tests.
 
+pub mod accounts;
 pub mod board;
 pub mod browser;
 pub mod canvases;
+pub mod connections;
 pub mod edge;
 pub mod elsewhere;
 pub mod finder;
 pub mod foot;
 pub mod home;
 pub mod project;
+pub mod settings;
+pub mod start;
 pub mod tabs;
+pub mod task;
 pub mod workspaces;
