@@ -38,7 +38,7 @@ pub use calls::{Commands, ContractCalls};
 pub use connected::Connected;
 pub use errors::{Failed, code_words, error_words, refusal_of};
 pub use live::{Hearing, LiveLane};
-pub use press::{Press, command_id};
+pub use press::{Press, command_id, new_project_id};
 pub use pressing::{PressOrder, Pressed, Presses};
 pub use reads::{Read, ReadKey, Reads};
 pub use workspace::{Listener, Sender, Synced, Workspace};

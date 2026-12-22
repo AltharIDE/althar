@@ -22,6 +22,7 @@ use crate::navigation::Place;
 
 pub use crate::features::board::screen::BoardScreen;
 pub use crate::features::home::view::HomeScreen;
+pub use crate::features::new_project::view::NewProjectScreen;
 pub use crate::features::project::screen::ProjectScreen;
 pub use crate::features::settings::page::{SettingsScreen, SettingsState};
 pub use crate::features::task::screen::TaskScreen;
@@ -74,6 +75,12 @@ pub enum Bar {
     Open(String),
     /// The settings' tab closes; where it had the window, the first project's has it, else the home's.
     CloseSettings,
+    /// A new project, in a tab of its own: the one being made, or one started now.
+    NewProject,
+    /// Its tab closes: nothing is made.
+    CloseNew,
+    /// It was made, by its id: its tab becomes the project's.
+    Made(String),
 }
 
 /// The window's way, as its screens have it: asked from inside a screen's own update, it moves once that is over.

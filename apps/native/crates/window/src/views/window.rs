@@ -34,7 +34,8 @@ mod bar;
 
 use super::style::{self, EDGE, GAP, colour, theme};
 use super::{
-    Goes, Going, HomeScreen, Live, ProjectScreen, SettingsScreen, SettingsState, TaskScreen,
+    Goes, Going, HomeScreen, Live, NewProjectScreen, ProjectScreen, SettingsScreen, SettingsState,
+    TaskScreen,
 };
 use crate::features::finder::screen::FinderOverlay;
 use crate::features::start::screen::StartScreen;
@@ -79,6 +80,7 @@ pub enum Screen {
     Board(Entity<ProjectScreen>),
     Thread(Entity<TaskScreen>),
     Settings(Entity<SettingsScreen>),
+    New(Entity<NewProjectScreen>),
 }
 
 impl Screen {
@@ -88,6 +90,7 @@ impl Screen {
             Screen::Board(board) => board.read(cx).ready(),
             Screen::Thread(thread) => thread.read(cx).ready(),
             Screen::Settings(settings) => settings.read(cx).ready(),
+            Screen::New(new) => new.read(cx).ready(),
         }
     }
 
@@ -99,6 +102,8 @@ impl Screen {
             Screen::Settings(settings) => {
                 settings.update(cx, |settings, cx| settings.set_shown(shown, cx))
             }
+            // What it holds is the person's, read on whether it shows or not.
+            Screen::New(_) => {}
         }
     }
 
@@ -108,6 +113,7 @@ impl Screen {
             Screen::Board(board) => board.clone().into(),
             Screen::Thread(thread) => thread.clone().into(),
             Screen::Settings(settings) => settings.clone().into(),
+            Screen::New(new) => new.clone().into(),
         }
     }
 }
@@ -149,6 +155,10 @@ pub struct WindowView {
     preferences: Rc<PreferenceStore>,
     /// What the settings hold from one section to another, in each workspace, while their tab is open.
     settings: HashMap<String, Entity<SettingsState>>,
+    /// The project being made, one a window, while its tab is open: the same whichever tab the person went to meanwhile.
+    new_project: Option<Entity<NewProjectScreen>>,
+    /// It was made, or its tab closed: its page stays until the next one shows, then goes.
+    leaving_new: bool,
     /// Each workspace's finder, once it was opened: drawn over the window, closed or not, so what it says shows.
     finders: HashMap<String, Entity<FinderOverlay>>,
     /// The screens made, by their key: those kept, the one opening, and the one read ahead.
@@ -216,6 +226,8 @@ impl WindowView {
             saved,
             preferences: PreferenceStore::new(host.clone()),
             settings: HashMap::new(),
+            new_project: None,
+            leaving_new: false,
             host,
             start: None,
             coordinators: HashMap::new(),
@@ -316,7 +328,7 @@ impl WindowView {
     pub fn go(&mut self, place: Place, cx: &mut Context<WindowView>) {
         let place = self.not_home(place);
         let Some(key) = key_of(&place) else {
-            // Settings, a new project, a page and Althar's own tab are wave 2's and later screens.
+            // A page and Althar's own tab are later screens.
             return;
         };
         let ready = match self.screen(&key, &place, cx) {
@@ -670,6 +682,9 @@ impl WindowView {
         if let Some(Screen::Settings(settings)) = self.asked_screen() {
             settings.read(cx).came_forward(cx);
         }
+        if let Some(new) = &self.new_project {
+            new.read(cx).came_forward();
+        }
     }
 
     fn look(&mut self, cx: &mut Context<WindowView>) {
@@ -766,6 +781,12 @@ impl WindowView {
                     let state = self.settings_state(&place.workspace, &live, cx);
                     Screen::Settings(cx.new(|cx| SettingsScreen::new(section, state, goes, cx)))
                 }
+                At::New => {
+                    let (host, saved) = (self.host.clone(), self.saved.clone());
+                    let new = cx.new(|cx| NewProjectScreen::new(live, host, goes, saved, cx));
+                    self.new_project = Some(new.clone());
+                    Screen::New(new)
+                }
                 _ => {
                     let (saved, coordinators) =
                         (self.saved.clone(), self.coordinators_of(place, &live, cx));
@@ -783,6 +804,8 @@ impl WindowView {
             Screen::Settings(settings) => {
                 cx.observe(settings, |this: &mut WindowView, _, cx| this.moved(cx))
             }
+            // Its tab is named and coloured as it is.
+            Screen::New(new) => cx.observe(new, |_: &mut WindowView, _, cx| cx.notify()),
         };
         self.screens.insert(key.to_owned(), screen.clone());
         self.shown.insert(key.to_owned(), false);
@@ -793,6 +816,10 @@ impl WindowView {
     /// Makes the screens kept, opening and read ahead whose workspace is open, lets go of the others, and tells each
     /// whether it shows: the one on show, and the one opening, which reads what it shows meanwhile.
     fn sync(&mut self, cx: &mut Context<WindowView>) {
+        let new = key_of(&Place::on(HERE, At::New));
+        if self.navigator.asked().at != At::New && self.navigator.shown() != new.as_deref() {
+            self.let_new_go();
+        }
         let mut wanted: Vec<(String, Place)> = self
             .navigator
             .kept()
