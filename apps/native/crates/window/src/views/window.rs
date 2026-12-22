@@ -1617,7 +1617,11 @@ impl WindowView {
         window: &mut Window,
         cx: &mut Context<WindowView>,
     ) {
-        if event.action.is_some() || self.drawn_in != Some(window.window_handle().window_id()) {
+        // Parked behind another in the same OS window, it isn't the one the person is pressing keys in.
+        if event.action.is_some()
+            || self.parked
+            || self.drawn_in != Some(window.window_handle().window_id())
+        {
             return;
         }
         let keystroke = &event.keystroke;
