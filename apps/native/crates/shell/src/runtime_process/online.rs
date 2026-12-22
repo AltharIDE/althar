@@ -15,6 +15,10 @@ pub const EVERY: Duration = Duration::from_secs(2);
 
 /// Whether the computer is online now.
 pub fn is_online() -> bool {
+    #[cfg(feature = "test-hooks")]
+    if crate::caught::offline() {
+        return false;
+    }
     platform::is_online()
 }
 
