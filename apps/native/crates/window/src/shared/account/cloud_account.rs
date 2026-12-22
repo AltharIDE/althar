@@ -19,7 +19,7 @@ use std::pin::Pin;
 use std::rc::Rc;
 use std::task::{Context, Poll, Waker};
 
-use althar_client::reads::{Again, Watch, keys};
+use althar_client::reads::{Again, keys};
 use althar_client::{Failed, Pressed, Presses, Workspace, command_id, refusal_of};
 use althar_contract::{
     CloudAccount, CloudPerson, CloudPersonDeletion, CloudPlace, CloudPlaceVia, CloudProvider,
@@ -32,6 +32,7 @@ use althar_words::words;
 use jiff::{Timestamp, tz::TimeZone};
 
 use super::cloud_sign_in::CloudSignInPort;
+use crate::data::while_shown::WhileShown;
 use crate::model::{Scope, State};
 use crate::shared::words::{ago, device};
 
@@ -343,8 +344,8 @@ pub struct CloudAccountModel {
     workspace: Rc<Workspace>,
     scope: Scope,
     sign_in: Rc<dyn CloudSignInPort>,
-    ways: Watch<CloudSignInWays>,
-    places: Watch<Vec<CloudPlace>>,
+    ways: WhileShown<CloudSignInWays>,
+    places: WhileShown<Vec<CloudPlace>>,
     held: State<Held>,
     asked: Timestamp,
     presses: Presses,
@@ -368,17 +369,9 @@ impl CloudAccountModel {
         sign_in: Rc<dyn CloudSignInPort>,
         now: Timestamp,
     ) -> Rc<CloudAccountModel> {
-        let signed = sign_in
-            .account()
-            .is_some_and(|account| account.person.is_some());
-        let (told, also) = (scope.clone(), scope.clone());
         let model = CloudAccountModel {
-            ways: workspace
-                .reads()
-                .watch(&keys::cloud_sign_in_ways(), signed, move || told.changed()),
-            places: workspace
-                .reads()
-                .watch(&keys::cloud_places(), signed, move || also.changed()),
+            ways: WhileShown::new(workspace.clone(), keys::cloud_sign_in_ways, scope),
+            places: WhileShown::new(workspace.clone(), keys::cloud_places, scope),
             workspace,
             scope: scope.clone(),
             sign_in,
@@ -390,6 +383,7 @@ impl CloudAccountModel {
             picture_sent: Rc::new(Turns::default()),
             handled_sign_in: Cell::new(false),
         };
+        model.reconcile();
         Rc::new(model)
     }
 
