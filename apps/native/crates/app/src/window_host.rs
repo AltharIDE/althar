@@ -31,6 +31,9 @@ use althar_window::host::{
     NotificationsShown, OpenedReport, PickFor, ReportChoices, SentReport, StoragePlace,
     UpdateGlance,
 };
+use althar_window::shared::account::cloud_account::{
+    CLOUD_PICTURE_BYTES, Picture as Portrait, choose_picture_words,
+};
 use althar_window::shared::items::files::{Attached, Why};
 use althar_window::shared::items::images::{PictureType, ReadImage, picture_url};
 use althar_window::shared::window::preferences::Preferences;
@@ -172,6 +175,11 @@ fn picking(
         multiple: several,
         prompt: Some(prompt.into()),
     };
+    asked_for(options, cx)
+}
+
+/// What the system's picker gives for `options`: none where the person cancels.
+fn asked_for(options: PathPromptOptions, cx: &AsyncApp) -> BoxedLocal<Vec<PathBuf>> {
     let picked = cx.update(|cx| cx.prompt_for_paths(options));
     async move {
         match picked.await {
@@ -184,6 +192,30 @@ fn picking(
         }
     }
     .boxed_local()
+}
+
+/// The person's picture in a file, its kind by its name as a browser says it. One larger than the cloud takes is refused
+/// by its size, so it isn't read.
+fn portrait_at(path: &Path) -> Option<Portrait> {
+    let size = usize::try_from(std::fs::metadata(path).ok()?.len()).ok()?;
+    let ending = path.extension()?.to_str()?.to_ascii_lowercase();
+    let media_type = match ending.as_str() {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "webp" => "image/webp",
+        _ => "",
+    };
+    let body_base64 = if size > CLOUD_PICTURE_BYTES || media_type.is_empty() {
+        String::new()
+    } else {
+        base64::engine::general_purpose::STANDARD.encode(std::fs::read(path).ok()?)
+    };
+    Some(Portrait {
+        media_type: media_type.to_owned(),
+        size,
+        shown: format!("data:{media_type};base64,{body_base64}"),
+        body_base64,
+    })
 }
 
 /// A place as the person knows it, from ~: `path` has its links followed, as their home may not.
@@ -366,6 +398,27 @@ impl Host for AppHost {
                 height: read.size.map(|(_, height)| f64::from(height)),
             })
         })
+    }
+
+    fn pick_portrait(&self) -> BoxedLocal<Option<Portrait>> {
+        let prompt = choose_picture_words();
+        let options = PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some(prompt.into()),
+        };
+        let picked = asked_for(options, &self.cx);
+        let executor = self.cx.background_executor().clone();
+        async move {
+            let path = picked.await.into_iter().next()?;
+            executor.spawn(async move { portrait_at(&path) }).await
+        }
+        .boxed_local()
+    }
+
+    fn read_portrait(&self, path: PathBuf) -> BoxedLocal<Option<Portrait>> {
+        self.behind(move || portrait_at(&path))
     }
 
     fn attach(&self, path: PathBuf) -> BoxedLocal<Option<Attached>> {

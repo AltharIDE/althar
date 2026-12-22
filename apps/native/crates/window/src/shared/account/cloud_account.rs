@@ -1072,8 +1072,14 @@ fn set_problem(problems: &mut ProfileProblems, field: &str, problem: Option<Stri
 
 /// What Settings › Your account says that the model says too.
 struct YourAccount {
+    choose_picture: String,
     another_account: String,
     account_unread: String,
+}
+
+/// What the system's picker says as it asks for the person's picture.
+pub fn choose_picture_words() -> String {
+    your_account().choose_picture
 }
 
 fn your_account() -> YourAccount {
@@ -1086,6 +1092,7 @@ fn your_account() -> YourAccount {
             This: device.This,
         });
     YourAccount {
+        choose_picture: text.choose_picture,
         another_account: text.another_account,
         account_unread: text.account_unread,
     }

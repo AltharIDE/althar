@@ -14,13 +14,14 @@ use althar_contract::{AgentStatus, PlanStep, ProjectSummary, SignIn};
 use althar_kit::css::{El, Module, el};
 use althar_kit::foundations::RuntimeState;
 use althar_kit::primitives::{Button, ButtonSize, Problem};
+use althar_kit_screens::account_door::AccountDoor;
 use althar_kit_screens::{Welcome, WelcomeBring, WelcomeError, WelcomeProps, WelcomeStep};
 use althar_kit_setup::repository_pick::{RepositoryChoice, RepositoryPick, RepositoryPickProps};
 use althar_kit_setup::{CrashReportsLine, OtherTools, PinnedDownload, RuntimeEntry, Said};
 use althar_words::words;
 use gpui_kit::{
-    AnyElement, Context, ElementId, Entity, InteractiveElement as _, IntoElement, KeyDownEvent,
-    ParentElement, Render, SharedString, Styled, Task, Window, div,
+    AnyElement, App, Context, ElementId, Entity, InteractiveElement as _, IntoElement,
+    KeyDownEvent, ParentElement, Render, SharedString, Styled, Task, Window, div,
 };
 
 use super::first_project::FirstProject;
@@ -42,6 +43,8 @@ use crate::features::new_project::side_view::Side;
 use crate::host::Hosted;
 use crate::model::{Scope, State};
 use crate::navigation::Place;
+use crate::shared::account::cloud_sign_in::CloudSignIn;
+use crate::shared::account::view::{door_step, open_code_page};
 use crate::shared::models::agents::{brand_of, pinned_of};
 use crate::shared::repositories::host_repositories::ready_hosts;
 use crate::shared::window::preferences::{PreferenceStore, PreferencesModel};
@@ -80,6 +83,8 @@ pub struct StartScreen {
     seen: bool,
     step: WelcomeStep,
     made: Option<ProjectSummary>,
+    /// The door before the welcome: the person's Althar account's, until it is passed on this computer.
+    door: Option<Rc<CloudSignIn>>,
     /// Its last step opened the project, or it was left: the window shows its own screens again.
     ended: bool,
     preferences: PreferencesModel,
@@ -162,6 +167,9 @@ impl StartScreen {
         let workspace = live.read(cx).workspace().clone();
         let (scope, _telling) = scope(&workspace, cx);
         let seen = welcome::toured(&saved);
+        // Off, a first run starts at the welcome, and the door isn't marked passed, so one with accounts on meets it.
+        let door = (host.accounts() && !welcome::door_passed(&saved))
+            .then(|| CloudSignIn::new(workspace.clone(), &scope, true));
         let model = StartModel::new(workspace.clone(), &scope, true, false);
         StartScreen {
             accounts: AccountSignIn::new(model.clone(), host.clone(), &scope),
@@ -190,6 +198,7 @@ impl StartScreen {
                 WelcomeStep::Projects
             },
             made: None,
+            door,
             ended: false,
             find: Rc::new(Cell::new(false)),
             _telling,
@@ -276,6 +285,36 @@ impl StartScreen {
                 facts: Some(one.facts.into()),
             })
             .collect(),
+        )
+    }
+
+    /// The door before the welcome, on a first run: using Althar on this computer with no account, or signing in to the
+    /// person's Althar account by a code the browser confirms. Either way the welcome goes on, and the door is passed for
+    /// good on this computer; the account is in Settings from then on. Turned off at the door, the welcome goes on.
+    fn door(&self, cx: &mut Context<StartScreen>) -> Option<AccountDoor> {
+        let account = self.door.clone().filter(|_| self.host.accounts())?;
+        let me = cx.entity().downgrade();
+        let pass = move |cx: &mut App| {
+            let _ = me.update(cx, |this, cx| {
+                welcome::mark_door_passed(&this.saved);
+                this.door = None;
+                cx.notify();
+            });
+        };
+        let (local, on) = (account.clone(), pass.clone());
+        let (signs_in, opens, cancels) = (account.clone(), account.clone(), account.clone());
+        let host = self.host.clone();
+        Some(
+            AccountDoor::new("door", door_step(account.step()))
+                .on_local(move |_, cx| {
+                    // A sign-in under way stops: this computer is used with no account.
+                    local.cancel();
+                    on(cx);
+                })
+                .on_sign_in(move |_, _| signs_in.sign_in())
+                .on_open_page(move |_, _| open_code_page(&opens, &host))
+                .on_cancel(move |_, _| cancels.cancel())
+                .on_continue(move |_, cx| pass(cx)),
         )
     }
 
@@ -499,6 +538,9 @@ impl Drop for StartScreen {
 
 impl Render for StartScreen {
     fn render(&mut self, _: &mut Window, cx: &mut Context<StartScreen>) -> impl IntoElement {
+        if let Some(door) = self.door(cx) {
+            return div().id("start").size_full().flex().flex_col().child(door);
+        }
         let me = cx.entity().downgrade();
         self.accounts.look();
         let agents = self.model.agents();

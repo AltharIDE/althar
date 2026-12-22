@@ -2,11 +2,13 @@
 //! side, the quick settings' cards and every section by what it is about; beside them the section open. Each change goes
 //! out at once; one that can't be kept is said where it was made, and what was kept comes back.
 //!
-//! Not ported yet: of the agents' section, the catalog and what of the person's own setup wasn't loaded; the computers, the
-//! person's Althar account; of Appearance, where Althar shows in other apps and the app's icon; of this computer, the task
+//! Not ported yet: of the agents' section, the catalog and what of the person's own setup wasn't loaded; the computers; of
+//! Appearance, where Althar shows in other apps and the app's icon; of this computer, the task
 //! folders and dictation; of Tasks, the projects that differ; `ChangedBy`; and what a window on an older
 //! workspace elsewhere offers in a section's place (`WorkspaceBehind`).
 
+#[cfg(feature = "views")]
+pub mod account_view;
 pub mod agent_tools;
 #[cfg(feature = "views")]
 pub mod agents_view;

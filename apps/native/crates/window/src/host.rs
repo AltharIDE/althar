@@ -17,6 +17,7 @@ use std::sync::Arc;
 use futures_lite::future::{BoxedLocal, FutureExt};
 use serde_json::Value;
 
+use crate::shared::account::cloud_account::Picture;
 use crate::shared::items::files::Attached;
 use crate::shared::items::images::{PictureType, ReadImage, picture_url};
 use crate::shared::window::preferences::Preferences;
@@ -193,6 +194,17 @@ pub trait Host {
         _from: AddedFrom,
     ) -> BoxedLocal<Result<ReadImage, ImageRefused>> {
         async { Err(ImageRefused::Unreadable) }.boxed_local()
+    }
+
+    /// Asks for a picture of the person with the system's picker (Your account's `<input type=file>`), and reads it; none
+    /// where the person cancels.
+    fn pick_portrait(&self) -> BoxedLocal<Option<Picture>> {
+        async { None }.boxed_local()
+    }
+
+    /// Reads a picture of the person dropped on theirs; none where it can't be read.
+    fn read_portrait(&self, _path: PathBuf) -> BoxedLocal<Option<Picture>> {
+        async { None }.boxed_local()
     }
 
     /// Measures and grants a file or folder added to a message (`host.attach`): what the window is told of it, never its

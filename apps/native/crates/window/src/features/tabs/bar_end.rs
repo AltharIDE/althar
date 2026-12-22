@@ -24,6 +24,8 @@ use crate::features::usage::model::PlanModel;
 use crate::features::usage::view::{OnSignIn, plan_bar, sign_in_ending};
 use crate::host::Hosted;
 use crate::model::State;
+use crate::shared::account::signed_out::SignedOut;
+use crate::shared::account::view::signed_out_line;
 use crate::shared::computers::places::PlacesModel;
 use crate::shared::window::preferences::{PreferenceStore, PreferencesModel};
 use crate::state::Saved;
@@ -41,6 +43,8 @@ pub struct BarEnd {
     /// This computer's Althar, by its runtime; another workspace's says its own release, so the app's is the host's.
     status: Option<Watch<Status>>,
     signs_in: OnSignIn,
+    /// The person's Althar account, in this computer's own window.
+    signed_out: Option<Rc<SignedOut>>,
     _telling: Task<()>,
 }
 
@@ -57,6 +61,8 @@ impl BarEnd {
         let (scope, _telling) = scope(&workspace, cx);
         let told = scope.clone();
         let signing = goes.clone();
+        let signed_out =
+            (workspace.id == HERE).then(|| Rc::new(SignedOut::new(workspace.clone(), &scope)));
         BarEnd {
             updates: Rc::new(UpdatesModel::new(
                 workspace.clone(),
@@ -91,6 +97,7 @@ impl BarEnd {
                     cx,
                 );
             }),
+            signed_out,
             workspace,
             _telling,
         }
@@ -179,6 +186,12 @@ impl BarEnd {
         parts.extend(
             sign_in_ending(&self.plan, now, &self.signs_in).map(IntoElement::into_any_element),
         );
+        if let Some(signed_out) = &self.signed_out {
+            // Read only while accounts are on and the window is here.
+            signed_out.set_shown(self.shown.get() && self.quick.host.accounts());
+            let line = signed_out_line(signed_out, &self.quick.goes);
+            parts.extend(line.map(IntoElement::into_any_element));
+        }
         parts.push(quick_settings(&self.quick, version).into_any_element());
         parts
     }

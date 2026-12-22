@@ -1,7 +1,7 @@
 //! The page of Althar's settings (the renderer's `SettingsPage.tsx`): down the side, the quick settings' cards and every
 //! section; beside them the section open, on a sheet of its own.
 
-use std::cell::RefCell;
+use std::cell::{OnceCell, RefCell};
 use std::rc::Rc;
 
 use althar_client::{HERE, Workspace};
@@ -17,6 +17,7 @@ use gpui_kit::{
     Styled, Subscription, Task, Window, div,
 };
 
+use super::account_view::{AccountSection, OwnAccount};
 use super::agent_tools::Tool;
 use super::agents_view::Agents;
 use super::choices::Choices;
@@ -69,6 +70,8 @@ pub struct SettingsState {
     elsewhere: Option<String>,
     /// The sign-in asked for from elsewhere in the window, until it starts.
     asked: RefCell<Option<AskedIn>>,
+    /// The person's Althar account, in this computer's own window.
+    account: Option<Rc<OwnAccount>>,
     /// The agent Agents opens on next: the one asked about.
     to_open: RefCell<Option<String>>,
     _telling: Task<()>,
@@ -98,7 +101,9 @@ impl SettingsState {
         let start = StartModel::new(workspace.clone(), &scope, true, false);
         let models = Models::of(&workspace);
         let told = scope.clone();
+        let own = elsewhere.is_none();
         SettingsState {
+            account: own.then(|| OwnAccount::new(workspace.clone(), &scope)),
             _models: models.watch(move || told.changed()),
             models,
             accounts: AccountSignIn::new(start.clone(), host.clone(), &scope),
@@ -140,6 +145,19 @@ impl SettingsState {
             at: self.start.checked(),
         });
         self.start.recheck();
+    }
+
+    /// Asked to sign in to Althar again, as the window's bar does: Your account starts it, once for each ask.
+    pub fn sign_in_to_althar(&self, cx: &mut Context<SettingsState>) {
+        if let Some(account) = &self.account {
+            account.ask();
+        }
+        cx.notify();
+    }
+
+    /// The person's Althar account, while accounts are on.
+    fn account(&self) -> Option<&Rc<OwnAccount>> {
+        self.account.as_ref().filter(|_| self.host.accounts())
     }
 
     /// Starts the sign-in asked for, once the agents are read as they stand now.
@@ -247,6 +265,8 @@ pub struct SettingsScreen {
     own: State<Own>,
     storage: Option<Rc<StorageModel>>,
     removal: Rc<AccountRemoval>,
+    /// The person's Althar account, where that is the section, made as it is first drawn.
+    account: OnceCell<Rc<AccountSection>>,
     /// The MCP servers, or the skills, where that is the section.
     tools: Option<Rc<ToolsSection>>,
     /// The switch of a whole agent the runtime didn't take.
@@ -283,6 +303,7 @@ impl SettingsScreen {
         let storage = (section == "about" && !remote)
             .then(|| Rc::new(StorageModel::new(workspace, host, &scope)));
         SettingsScreen {
+            account: OnceCell::new(),
             _hearing: cx.observe(&state, |_, _, cx| cx.notify()),
             own: State::new(
                 Own {
@@ -312,6 +333,15 @@ impl SettingsScreen {
         &self.section
     }
 
+    /// The section drawn: Your account's address opens the first section where there is none, elsewhere or while accounts
+    /// are off.
+    fn drawn<'a>(&'a self, state: &SettingsState) -> &'a str {
+        match self.section.as_str() {
+            "account" if state.account().is_none() => FIRST_SECTION,
+            section => section,
+        }
+    }
+
     pub fn set_shown(&mut self, shown: bool, cx: &mut Context<SettingsScreen>) {
         if self.section == "instructions" {
             let instructions = self.state.read(cx).instructions.clone();
@@ -329,6 +359,9 @@ impl SettingsScreen {
     /// The window came back to the front, as from a service's page a token was made on.
     pub fn came_forward(&self, cx: &App) {
         self.state.read(cx).start.recheck();
+        if let Some(account) = self.account.get() {
+            account.came_forward();
+        }
         let walk = self.own.read(|own| own.walk.clone());
         if let Some((_, walk)) = walk {
             walk.came_forward();
@@ -371,10 +404,18 @@ impl SettingsScreen {
         let goes = self.goes.clone();
         let t = &words().app.settings.setting;
         // The column's own gap (`.side`), which reaches what it holds through no element of its own on the web.
-        let mut side = El::new()
-            .style("display", "grid")
-            .style("gap", "20px")
-            .element(cards);
+        let mut side = El::new().style("display", "grid").style("gap", "20px");
+        // Who the person is, on top.
+        let open = self.goes.clone();
+        let card = state.account().and_then(|account| {
+            account.card(self.section == "account", move |_, cx| {
+                open.tell(Going::OpenSettings(Some("account".to_owned())), cx);
+            })
+        });
+        if let Some(card) = card {
+            side = side.element(card);
+        }
+        side = side.element(cards);
         if let Some(said) = draws::failed("cards-failed", model.failed(), t.failed) {
             side = side.element(said);
         }
@@ -384,7 +425,7 @@ impl SettingsScreen {
                 SettingsNavProps {
                     label: t.settings.into(),
                     groups,
-                    value: self.section.clone().into(),
+                    value: self.drawn(state).to_owned().into(),
                     action: None,
                     text: SettingsNavText::default(),
                 },
@@ -420,7 +461,16 @@ impl SettingsScreen {
     fn body(&self, cx: &App) -> Vec<AnyElement> {
         let state = self.state.read(cx);
         let model = &state.preferences;
-        match self.section.as_str() {
+        match self.drawn(state) {
+            "account" => {
+                let Some(own) = state.account() else {
+                    return Vec::new();
+                };
+                let section = self.account.get_or_init(|| {
+                    AccountSection::new(state.workspace.clone(), state.host.clone(), &self.scope)
+                });
+                section.draw(own)
+            }
             "agents" => {
                 let own = self.own.clone();
                 Agents {
@@ -546,7 +596,8 @@ impl Render for SettingsScreen {
         let state = self.state.read(cx);
         state.accounts.look();
         state.start_asked();
-        if self.section == "agents"
+        let section = self.drawn(state).to_owned();
+        if section == "agents"
             && let Some(agent) = state.to_open.take()
         {
             self.own.update(|own| own.opened = Some(agent));
@@ -555,12 +606,11 @@ impl Render for SettingsScreen {
             El::new().style("display", "grid").style("gap", "30px"),
             El::element,
         );
-        div().size_full().child(SettingsLayout::new(
-            "settings",
-            self.section.clone(),
-            section_title(&self.section),
-            side,
-            body,
-        ))
+        let title = section_title(&section);
+        let mut layout = SettingsLayout::new("settings", section, title, side, body);
+        if let Some(banner) = state.account().and_then(|account| account.banner()) {
+            layout = layout.banner(banner);
+        }
+        div().size_full().child(layout)
     }
 }
