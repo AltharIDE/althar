@@ -564,8 +564,7 @@ impl Drawing<'_> {
         if let Some(said) = said {
             // `<VisuallyHidden>` is a span with a style of its own, so `.line span[style]` fades its ink in from the
             // line's over `--base`, as it does the code's: the web's motion capture samples it (`sign span`), the
-            // only thing of a diff that moves as it comes. Worked out here: the engine samples an element for a
-            // transition of its colours, not for an animation.
+            // first thing of a diff that moves as it comes. Worked out here: it isn't an element of the engine's.
             let theme = althar_kit::ActiveTheme::theme(cx).tokens;
             let (from, to) = match line {
                 DiffLine::Removed { .. } => (theme.del_ink, theme.del_sign),
@@ -606,12 +605,23 @@ impl Drawing<'_> {
                 },
             ));
         }
+        // Its inks fade in from its own over `--base` once it has them, and are plain spans after.
+        let runs = self.runs(at);
+        let coming = runs.is_some() && !althar_kit::motion::reduced_motion(cx) && {
+            let line = ElementId::NamedChild(
+                std::sync::Arc::new(self.id.clone()),
+                format!("coloured-{at}").into(),
+            );
+            let now = althar_kit::motion::now(cx);
+            let since = *window.use_keyed_state(line, cx, |_, _| now).read(cx);
+            now.saturating_duration_since(since) < tokens::BASE
+        };
         let mut words = El::new().tag("span");
-        for run in paint(line.text(), self.runs(at), line.changed()) {
+        for run in paint(line.text(), runs, line.changed()) {
             words = if run.marked {
-                words.child(inked(El::new().tag("mark"), &run.stretches))
+                words.child(inked(El::new().tag("mark"), &run.stretches, coming))
             } else {
-                inked(words, &run.stretches)
+                inked(words, &run.stretches, coming)
             };
         }
         row.child(sign_cell).child(words)
