@@ -16,7 +16,7 @@ use gpui_kit::{
 };
 use serde::Deserialize;
 
-mod picture;
+pub(crate) mod picture;
 
 pub use picture::RoadmapPicture;
 
