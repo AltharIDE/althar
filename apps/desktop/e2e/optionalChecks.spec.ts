@@ -3,10 +3,11 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { expect, test } from '@playwright/test'
+import { test } from '@playwright/test'
 
 import { repository } from '../tests/repository'
-import { connectGitHub, launch, openFirstProject, say, showPanes } from './support'
+import { expect, launch } from './driver/driver'
+import { connectGitHub, openFirstProject, say, showPanes } from './driver/flows'
 
 /*
  * An optional check's failure holds nothing back (#1117), in a real window with the fake agent and the fake GitHub
@@ -22,7 +23,7 @@ test('a pull request whose only failure is an optional check reads as ready to a
   execFileSync('git', ['init', '-q', '--bare', '-b', 'main', remote])
   execFileSync('git', ['remote', 'add', 'origin', 'https://github.test/kestrel/api.git'], { cwd: repo })
   execFileSync('git', ['push', '-q', remote, 'main'], { cwd: repo })
-  const { electronApp, page } = await launch(home, {
+  const app = await launch(home, {
     ALTHAR_FAKE_REMOTE: remote,
     ALTHAR_FAKE_CHECKS: JSON.stringify([
       { name: 'test', state: 'passed' },
@@ -30,10 +31,11 @@ test('a pull request whose only failure is an optional check reads as ready to a
     ]),
     ALTHAR_FAKE_RULES: JSON.stringify({ requiredChecks: ['test'], needs: [] }),
   })
+  const page = app.window
   const title = 'Althar stays light on memory with nothing running'
   try {
-    await electronApp.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setSize(1440, 900))
-    await openFirstProject(electronApp, page, repo)
+    await page.setSize(1440, 900)
+    await openFirstProject(app, repo)
     await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
     await connectGitHub(page)
 
@@ -48,8 +50,8 @@ test('a pull request whose only failure is an optional check reads as ready to a
     await expect(card.getByText('Not ready to accept')).toHaveCount(0)
     await expect(card.getByText('1 required check passed')).toBeVisible()
     await page.mouse.move(1400, 300)
-    await card.screenshot({ path: 'test-results/optional-checks-card.png', animations: 'disabled', scale: 'css' })
+    await card.screenshot({ path: 'test-results/optional-checks-card.png', animations: 'disabled' })
   } finally {
-    await electronApp.close()
+    await app.close()
   }
 })

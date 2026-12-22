@@ -8862,6 +8862,8 @@ pub struct AppProjectsPageView {
     pub(crate) download: fn(&str) -> String,
     pub download_outside: &'static str,
     pub(crate) failed: fn(&str) -> String,
+    pub(crate) preview_loading: fn(f64) -> String,
+    pub preview_failed: &'static str,
     pub gone: &'static str,
     pub reload: &'static str,
     pub(crate) run_stopped: fn(Option<&str>) -> String,
@@ -8897,6 +8899,10 @@ impl AppProjectsPageView {
 
     pub fn failed(&self, host: &str) -> String {
         crate::js::Whole::whole((self.failed)(host))
+    }
+
+    pub fn preview_loading(&self, n: f64) -> String {
+        crate::js::Whole::whole((self.preview_loading)(n))
     }
 
     /// A run the page shows, once it ended or was stopped: where it answered no longer does.

@@ -9,8 +9,7 @@ import type { AriaAttribute, Role, RoleOptions, TextOptions } from './app'
  * the text painted inside it. A part is inside another where its path in the window's elements starts with the
  * other's, as an element is inside another in the DOM; a line of text is inside a part where it was painted in the
  * part's box, as lines carry no path. Where Playwright counts a part scrolled out of view as visible, the native window
- * counts only what shows inside its clip, so `toBeVisible` asks more of it. A heading's level isn't in the tree yet,
- * so `level` isn't checked.
+ * counts only what shows inside its clip, so `toBeVisible` asks more of it.
  */
 
 export interface Box {
@@ -34,6 +33,12 @@ export interface Element {
   readonly expanded?: boolean
   readonly disabled?: boolean
   readonly focused?: boolean
+  /** A heading's level, where it says one. */
+  readonly level?: number
+  /** A value that is a number: a slider's, a splitter's. */
+  readonly number?: number
+  /** The attributes of the web element a kit part stands for (`aria-pressed`, `aria-current`). */
+  readonly attrs?: Readonly<Record<string, string>>
 }
 
 export interface Line {
@@ -58,10 +63,12 @@ export type Found = { readonly element: Element } | { readonly line: Line }
 export type Step =
   | { readonly by: 'role'; readonly role: Role; readonly options: RoleOptions }
   | { readonly by: 'text'; readonly text: string | RegExp; readonly options: TextOptions }
+  | { readonly by: 'label'; readonly text: string | RegExp; readonly options: TextOptions }
+  | { readonly by: 'placeholder'; readonly text: string | RegExp; readonly options: TextOptions }
   | { readonly by: 'first' }
   | { readonly by: 'last' }
   | { readonly by: 'nth'; readonly index: number }
-  | { readonly by: 'filter'; readonly hasText?: string | RegExp; readonly visible?: boolean }
+  | { readonly by: 'filter'; readonly hasText?: string | RegExp; readonly has?: ReadonlyArray<Step>; readonly visible?: boolean }
   | { readonly by: 'or'; readonly other: ReadonlyArray<Step> }
 
 /** ARIA's roles by AccessKit's, where the names differ: the rest are the same name. */
@@ -105,7 +112,7 @@ export const textOf = (tree: Tree, found: Found): string =>
         .join(' ')
 
 /** A part's accessible name: its label, or the text inside it. */
-const nameOf = (tree: Tree, element: Element) => normal(element.label ?? textOf(tree, { element }))
+export const nameOf = (tree: Tree, element: Element) => normal(element.label ?? textOf(tree, { element }))
 
 export const boundsOf = (found: Found): Box => ('line' in found ? found.line.bounds : found.element.bounds)
 
@@ -115,6 +122,9 @@ export const visibleOf = (found: Found): boolean => ('line' in found ? found.lin
 export const attributeOf = (found: Found, name: AriaAttribute): string | null => {
   if ('line' in found) return null
   const { element } = found
+  // The label is the tree's: the web's `aria-labelledby` names another part, which has none here.
+  const said = element.attrs?.[name]
+  if (said !== undefined && name !== 'aria-label') return said
   const state = (value: boolean | undefined) => (value === undefined ? null : String(value))
   if (name === 'aria-checked') return state(element.checked)
   if (name === 'aria-selected') return state(element.selected)
@@ -122,7 +132,8 @@ export const attributeOf = (found: Found, name: AriaAttribute): string | null =>
   if (name === 'aria-disabled') return state(element.disabled)
   if (name === 'aria-label') return element.label
   if (name === 'aria-description') return element.description
-  if (name === 'aria-valuenow' || name === 'aria-valuetext') return element.value
+  if (name === 'aria-valuenow') return element.number === undefined ? element.value : String(element.number)
+  if (name === 'aria-valuetext') return element.value
   return null
 }
 
@@ -149,21 +160,33 @@ const byRole = (tree: Tree, role: Role, options: RoleOptions) => {
       element.role !== null &&
       roles.includes(element.role) &&
       (options.name === undefined || matches(nameOf(tree, element), options.name, options.exact)) &&
+      // One that says no level is still a heading: a screen not on the kit's engine says none.
+      (options.level === undefined || element.level === undefined || element.level === options.level) &&
       (options.checked === undefined || element.checked === options.checked) &&
       (options.selected === undefined || element.selected === options.selected),
   )
 }
 
-/** What a locator's steps find in the tree, in the window's order. */
-export const resolve = (tree: Tree, steps: ReadonlyArray<Step>): Array<Found> => {
-  let found: Array<Found | undefined> = [undefined]
+/** What a step that looks for parts finds in the whole window, wherever it looks from. */
+const candidatesOf = (tree: Tree, step: Extract<Step, { by: 'role' | 'text' | 'label' | 'placeholder' }>): ReadonlyArray<Found> => {
+  if (step.by === 'role') return byRole(tree, step.role, step.options).map((element) => ({ element }))
+  if (step.by === 'text') return tree.texts.filter((line) => matches(line.text, step.text, step.options.exact)).map((line) => ({ line }))
+  // A field's label is its name; a placeholder is kept apart from it.
+  return tree.elements
+    .filter((element) => {
+      const said = step.by === 'label' ? element.label : element.placeholder
+      return said !== null && matches(said, step.text, step.options.exact)
+    })
+    .map((element) => ({ element }))
+}
+
+/** What a locator's steps find in the tree, in the window's order: inside `from`, where a filter's `has` looks. */
+export const resolve = (tree: Tree, steps: ReadonlyArray<Step>, from?: Found): Array<Found> => {
+  let found: Array<Found | undefined> = [from]
   for (const step of steps) {
     const scopes = found
-    if (step.by === 'role' || step.by === 'text') {
-      const candidates: ReadonlyArray<Found> =
-        step.by === 'role'
-          ? byRole(tree, step.role, step.options).map((element) => ({ element }))
-          : tree.texts.filter((line) => matches(line.text, step.text, step.options.exact)).map((line) => ({ line }))
+    if (step.by === 'role' || step.by === 'text' || step.by === 'label' || step.by === 'placeholder') {
+      const candidates = candidatesOf(tree, step)
       found = ordered(candidates.filter((candidate) => scopes.some((scope) => inside(scope, candidate))))
     } else {
       const some = found.filter((one): one is Found => one !== undefined)
@@ -172,9 +195,12 @@ export const resolve = (tree: Tree, steps: ReadonlyArray<Step>): Array<Found> =>
       else if (step.by === 'nth') found = some.slice(step.index, step.index + 1)
       else if (step.by === 'or') found = ordered([...some, ...resolve(tree, step.other)])
       else {
-        const { hasText, visible } = step
+        const { hasText, has, visible } = step
         found = some.filter(
-          (one) => (hasText === undefined || matches(textOf(tree, one), hasText)) && (visible === undefined || visibleOf(one) === visible),
+          (one) =>
+            (hasText === undefined || matches(textOf(tree, one), hasText)) &&
+            (has === undefined || resolve(tree, has, one).length > 0) &&
+            (visible === undefined || visibleOf(one) === visible),
         )
       }
     }

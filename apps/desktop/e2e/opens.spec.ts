@@ -2,10 +2,11 @@ import { mkdirSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { expect, test } from '@playwright/test'
+import { test } from '@playwright/test'
 
 import { repository } from '../tests/repository'
-import { launch, openFirstProject, planTask, say, showPanes } from './support'
+import { expect, launch } from './driver/driver'
+import { openFirstProject, planTask, say, showPanes } from './driver/flows'
 
 /*
  * Where a task opens from the board: a change that is ready opens on its
@@ -17,9 +18,10 @@ test('opens a change on its outputs and a quick task on its conversation', async
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
   const projects = join(home, 'Projects')
   mkdirSync(projects)
-  const { electronApp, page } = await launch(home)
+  const app = await launch(home)
+  const page = app.window
   try {
-    await openFirstProject(electronApp, page, repository(projects))
+    await openFirstProject(app, repository(projects))
     await showPanes(page, { conversation: true, board: true })
     const work = page.getByRole('region', { name: 'The project’s work' })
 
@@ -41,6 +43,6 @@ test('opens a change on its outputs and a quick task on its conversation', async
     await expect(page.getByRole('radio', { name: /Outputs/ })).toHaveAttribute('aria-checked', 'true')
     await page.screenshot({ path: 'test-results/opens-change.png', animations: 'disabled' })
   } finally {
-    await electronApp.close()
+    await app.close()
   }
 })

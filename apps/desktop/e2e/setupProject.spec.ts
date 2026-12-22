@@ -3,21 +3,11 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { expect, type Page, test } from '@playwright/test'
+import { test } from '@playwright/test'
 
 import { repository } from '../tests/repository'
-import {
-  backToWork,
-  chooseFolder,
-  launch,
-  openFirstProject,
-  openMadeProject,
-  projectSettings,
-  startTask,
-  still,
-  toConversation,
-  toFirstProject,
-} from './support'
+import { expect, launch, type Win } from './driver/driver'
+import { backToWork, openFirstProject, openMadeProject, projectSettings, startTask, toConversation, toFirstProject } from './driver/flows'
 
 /*
  * A project set up where it starts, on the New project page: its code from
@@ -32,20 +22,20 @@ import {
 const git = (cwd: string, ...args: ReadonlyArray<string>) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim()
 
 /** The page, still, at 1×: the window's whole tab. */
-const shoot = async (page: Page, name: string) => {
-  await still(page)
-  await page.screenshot({ path: `test-results/setup-${name}.png`, scale: 'css' })
+const shoot = async (page: Win, name: string) => {
+  await page.still()
+  await page.screenshot({ path: `test-results/setup-${name}.png` })
 }
 
 /** Starts a new project, named. */
-const newProject = async (page: Page, name: string) => {
+const newProject = async (page: Win, name: string) => {
   await page.getByRole('navigation', { name: 'Projects' }).getByRole('button', { name: 'New project' }).click()
   const field = page.getByRole('textbox', { name: 'Name' })
   await expect(field).toBeFocused()
   await field.fill(name)
 }
 
-const way = (page: Page, name: RegExp) => page.getByRole('radiogroup', { name: 'Where its code comes from' }).getByRole('radio', { name })
+const way = (page: Win, name: RegExp) => page.getByRole('radiogroup', { name: 'Where its code comes from' }).getByRole('radio', { name })
 
 test('sets up a project from folders that aren’t repositories yet, and refuses one that is a project already', async () => {
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
@@ -57,9 +47,10 @@ test('sets up a project from folders that aren’t repositories yet, and refuses
   writeFileSync(join(tidepool, '.env'), 'SECRET=1\n')
   const empty = join(home, 'code', 'empty')
   mkdirSync(empty)
-  const { electronApp, page } = await launch(home)
+  const app = await launch(home)
+  const page = app.window
   try {
-    await openFirstProject(electronApp, page, kestrel)
+    await openFirstProject(app, kestrel)
     await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
 
     // Nothing connected: Clone offers the hosts to connect, in place.
@@ -71,14 +62,14 @@ test('sets up a project from folders that aren’t repositories yet, and refuses
     // A folder with files and no git: said so, and Create starts git in it.
     await way(page, /^A folder/).click()
     await shoot(page, '02-folder-none-chosen')
-    await chooseFolder(electronApp, tidepool)
+    await app.chooseFolder(tidepool)
     await page.getByRole('button', { name: 'Choose a folder…' }).click()
     await expect(page.getByText('No git yet. It starts on main, with what’s in it as the first commit.')).toBeVisible()
     await expect(page.getByText('Create starts git in it. Its code stays on')).toBeVisible()
     await shoot(page, '03-folder-files-no-git')
-    await page.emulateMedia({ colorScheme: 'dark' })
+    await page.emulate({ colorScheme: 'dark' })
     await shoot(page, '03-folder-files-no-git-dark')
-    await page.emulateMedia({ colorScheme: 'light' })
+    await page.emulate({ colorScheme: 'light' })
     await page.getByRole('button', { name: /^Create Tidepool/ }).click()
     await expect(page.getByRole('heading', { name: 'Tidepool', level: 1 })).toBeVisible()
     expect(git(tidepool, 'branch', '--show-current')).toBe('main')
@@ -102,7 +93,7 @@ test('sets up a project from folders that aren’t repositories yet, and refuses
     // An empty folder: said so, and made with a first commit.
     await newProject(page, 'Empty')
     await way(page, /^A folder/).click()
-    await chooseFolder(electronApp, empty)
+    await app.chooseFolder(empty)
     await page.getByRole('button', { name: 'Choose a folder…' }).click()
     await expect(page.getByText('Empty. Git starts in it on main, with a first commit.')).toBeVisible()
     await page.getByRole('button', { name: /^Create Empty/ }).click()
@@ -112,14 +103,14 @@ test('sets up a project from folders that aren’t repositories yet, and refuses
     // A folder that is a project already: said so, with the way to it; Create makes no second project.
     await newProject(page, 'Again')
     await way(page, /^A folder/).click()
-    await chooseFolder(electronApp, tidepool)
+    await app.chooseFolder(tidepool)
     await page.getByRole('button', { name: 'Choose a folder…' }).click()
     await expect(page.getByText('It’s Tidepool already.')).toBeVisible()
     await shoot(page, '05-folder-a-project-already')
     await page.getByRole('button', { name: 'Open Tidepool' }).first().click()
     await expect(page.getByRole('heading', { name: 'Tidepool', level: 1 })).toBeVisible()
   } finally {
-    await electronApp.close()
+    await app.close()
   }
 })
 
@@ -134,9 +125,10 @@ test('clones a repository from GitHub, and puts a new one on GitHub as it is mad
   const harbour = join(home, 'code', 'harbour')
   mkdirSync(harbour, { recursive: true })
   writeFileSync(join(harbour, 'index.html'), '<p>Harbour</p>\n')
-  const { electronApp, page } = await launch(home, { ALTHAR_FAKE_REMOTE_API: api, ALTHAR_FAKE_REMOTE_HARBOUR: fresh })
+  const app = await launch(home, { ALTHAR_FAKE_REMOTE_API: api, ALTHAR_FAKE_REMOTE_HARBOUR: fresh })
+  const page = app.window
   try {
-    await openFirstProject(electronApp, page, kestrel)
+    await openFirstProject(app, kestrel)
 
     // GitHub connected in place, from Clone, where its repositories would be; then they're there.
     await newProject(page, 'Api')
@@ -166,21 +158,21 @@ test('clones a repository from GitHub, and puts a new one on GitHub as it is mad
     // A folder put on GitHub as it is made: a new repository there, pushed and followed.
     await newProject(page, 'Harbour')
     await way(page, /^A folder/).click()
-    await chooseFolder(electronApp, harbour)
+    await app.chooseFolder(harbour)
     await page.getByRole('button', { name: 'Choose a folder…' }).click()
     const code = page.getByRole('radiogroup', { name: 'Where its code lives' })
     await expect(code.getByRole('radio', { name: /A new repository on GitHub/ })).toHaveAttribute('aria-checked', 'true')
     await expect(page.getByText('Create starts git in it and puts it on GitHub.')).toBeVisible()
     await shoot(page, '09-folder-to-github')
-    await page.emulateMedia({ colorScheme: 'dark' })
+    await page.emulate({ colorScheme: 'dark' })
     await shoot(page, '09-folder-to-github-dark')
-    await page.emulateMedia({ colorScheme: 'light' })
+    await page.emulate({ colorScheme: 'light' })
     await page.getByRole('button', { name: /^Create Harbour/ }).click()
     await expect(page.getByRole('heading', { name: 'Harbour', level: 1 })).toBeVisible()
     expect(git(fresh, 'rev-parse', 'main')).toBe(git(harbour, 'rev-parse', 'HEAD'))
     expect(git(harbour, 'rev-parse', '--abbrev-ref', 'main@{upstream}')).toBe('origin/main')
   } finally {
-    await electronApp.close()
+    await app.close()
   }
 })
 
@@ -194,13 +186,14 @@ test('clones several repositories from GitHub at once into one project, and says
   git(home, 'clone', '--quiet', '--bare', kestrel, web)
   // Where the person keeps code, which each is cloned into.
   mkdirSync(join(home, 'code'))
-  const { electronApp, page } = await launch(home, {
+  const app = await launch(home, {
     ALTHAR_FAKE_REMOTE_API: api,
     ALTHAR_FAKE_REMOTE_WEB: web,
     ALTHAR_FAKE_LIMITED: '1',
   })
+  const page = app.window
   try {
-    await openFirstProject(electronApp, page, kestrel)
+    await openFirstProject(app, kestrel)
     await newProject(page, 'Kestrel')
     await page.getByRole('button', { name: 'Connect GitHub' }).click()
     await page
@@ -214,9 +207,9 @@ test('clones several repositories from GitHub at once into one project, and says
     await page.getByRole('button', { name: 'Clone kestrel/api' }).click()
     await page.getByRole('button', { name: 'Clone kestrel/web' }).click()
     await shoot(page, '13-clone-several-chosen')
-    await page.emulateMedia({ colorScheme: 'dark' })
+    await page.emulate({ colorScheme: 'dark' })
     await shoot(page, '13-clone-several-chosen-dark')
-    await page.emulateMedia({ colorScheme: 'light' })
+    await page.emulate({ colorScheme: 'light' })
     await expect(page.getByRole('button', { name: 'Chosen kestrel/api' })).toBeVisible()
     await expect(page.getByRole('button', { name: 'Chosen kestrel/web' })).toBeVisible()
     await expect(page.getByText('Create clones kestrel/api and kestrel/web.')).toBeVisible()
@@ -228,7 +221,7 @@ test('clones several repositories from GitHub at once into one project, and says
     expect(git(join(home, 'code', 'web'), 'remote', 'get-url', 'origin')).toBe(web)
     await shoot(page, '14-clone-several-made')
   } finally {
-    await electronApp.close()
+    await app.close()
   }
 })
 
@@ -241,9 +234,10 @@ test('a task finished in a project only on this computer merges here, or puts th
   git(home, 'init', '--quiet', '--bare', remote)
   const address = 'https://github.test/you/kestrel.git'
   writeFileSync(join(home, '.gitconfig'), `[url "${remote}"]\n\tpushInsteadOf = ${address}\n`, { flag: 'a' })
-  const { electronApp, page } = await launch(home, { ALTHAR_FAKE_REMOTE_KESTREL: address })
+  const app = await launch(home, { ALTHAR_FAKE_REMOTE_KESTREL: address })
+  const page = app.window
   try {
-    await openFirstProject(electronApp, page, kestrel)
+    await openFirstProject(app, kestrel)
     // GitHub connected in place, from a new project's Clone, then that tab closed: nothing made.
     await newProject(page, 'Scratch')
     await page.getByRole('button', { name: 'Connect GitHub' }).click()
@@ -276,28 +270,28 @@ test('a task finished in a project only on this computer merges here, or puts th
     await expect(card.getByText(/No code host/)).toHaveCount(0)
     const putOn = card.getByRole('button', { name: 'Push to…' })
     await expect(putOn).toBeVisible()
-    await card.screenshot({ path: 'test-results/setup-10-task-only-here.png', scale: 'css' })
-    await page.emulateMedia({ colorScheme: 'dark' })
-    await still(page)
-    await card.screenshot({ path: 'test-results/setup-10-task-only-here-dark.png', scale: 'css' })
-    await page.emulateMedia({ colorScheme: 'light' })
+    await card.screenshot({ path: 'test-results/setup-10-task-only-here.png' })
+    await page.emulate({ colorScheme: 'dark' })
+    await page.still()
+    await card.screenshot({ path: 'test-results/setup-10-task-only-here-dark.png' })
+    await page.emulate({ colorScheme: 'light' })
 
     // On GitHub from the card: made there, main pushed, and the card opens its pull request there from then.
     await putOn.click()
     await page.getByRole('menuitem', { name: 'A new repository on GitHub' }).click()
     const form = page.getByRole('heading', { name: 'A new repository on GitHub' })
     await expect(form).toBeVisible()
-    await still(page)
-    await page.screenshot({ path: 'test-results/setup-11-task-put-on-github.png', scale: 'css' })
+    await page.still()
+    await page.screenshot({ path: 'test-results/setup-11-task-put-on-github.png' })
     await page.getByRole('button', { name: 'Create and push' }).click()
     await expect(page.getByRole('button', { name: 'Open a draft pull request' })).toBeVisible()
     await expect(card.getByRole('button', { name: 'Push to…' })).toHaveCount(0)
     expect(git(remote, 'rev-parse', 'main')).toBe(git(kestrel, 'rev-parse', 'main'))
     expect(git(kestrel, 'config', 'remote.origin.url')).toBe(address)
-    await still(page)
-    await page.screenshot({ path: 'test-results/setup-12-task-on-github.png', scale: 'css' })
+    await page.still()
+    await page.screenshot({ path: 'test-results/setup-12-task-on-github.png' })
   } finally {
-    await electronApp.close()
+    await app.close()
   }
 })
 
@@ -306,13 +300,14 @@ test('the first run takes a folder with no git yet, among three ways in, and mak
   const notes = join(home, 'Documents', 'notes')
   mkdirSync(notes, { recursive: true })
   writeFileSync(join(notes, 'ideas.md'), '# Ideas\n')
-  const { electronApp, page } = await launch(home)
+  const app = await launch(home)
+  const page = app.window
   try {
     await toFirstProject(page)
     await expect(way(page, /^A folder/)).toHaveAttribute('aria-checked', 'true')
     await expect(way(page, /^Clone/)).toBeVisible()
     await expect(way(page, /^Start empty/)).toBeVisible()
-    await chooseFolder(electronApp, notes)
+    await app.chooseFolder(notes)
     await page.getByRole('button', { name: /Choose a folder/ }).click()
     await expect(page.getByText('no git yet, git starts in it')).toBeVisible()
     await shoot(page, '13-first-run-folder-no-git')
@@ -322,7 +317,7 @@ test('the first run takes a folder with no git yet, among three ways in, and mak
     expect(git(notes, 'branch', '--show-current')).toBe('main')
     expect(git(notes, 'ls-files').split('\n').toSorted()).toEqual(['.gitignore', 'ideas.md'])
   } finally {
-    await electronApp.close()
+    await app.close()
   }
 })
 
@@ -330,7 +325,8 @@ test('the first run starts empty: named first, placed, and made a repository wit
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
   const code = join(home, 'code')
   mkdirSync(code, { recursive: true })
-  const { electronApp, page } = await launch(home)
+  const app = await launch(home)
+  const page = app.window
   try {
     await toFirstProject(page)
     // Chosen by the keyboard, as a radio group is: focus shows on the way, uncut.
@@ -341,13 +337,13 @@ test('the first run starts empty: named first, placed, and made a repository wit
     await expect(page.getByRole('button', { name: 'Name it first' })).toBeDisabled()
     await shoot(page, '14-first-run-start-empty')
     await page.getByLabel('Project name').fill('Lighthouse')
-    await chooseFolder(electronApp, code)
+    await app.chooseFolder(code)
     await page.getByRole('button', { name: 'Choose where it goes…' }).click()
     await expect(page.getByText('A new repository, on main')).toBeVisible()
     await shoot(page, '15-first-run-start-empty-placed')
-    await page.emulateMedia({ colorScheme: 'dark' })
+    await page.emulate({ colorScheme: 'dark' })
     await shoot(page, '15-first-run-start-empty-placed-dark')
-    await page.emulateMedia({ colorScheme: 'light' })
+    await page.emulate({ colorScheme: 'light' })
     await page.getByRole('button', { name: /^Make the project/ }).click()
     await openMadeProject(page)
     await expect(page.getByRole('heading', { name: 'Lighthouse', level: 1 })).toBeVisible()
@@ -355,7 +351,7 @@ test('the first run starts empty: named first, placed, and made a repository wit
     expect(git(made, 'branch', '--show-current')).toBe('main')
     expect(git(made, 'rev-list', '--count', 'HEAD')).toBe('1')
   } finally {
-    await electronApp.close()
+    await app.close()
   }
 })
 
@@ -367,7 +363,8 @@ test('the first run clones an empty repository from GitHub, gives it a first com
   git(api, 'init', '--quiet', '--bare', '--initial-branch=main')
   // Where the person keeps code, where a clone goes unasked.
   mkdirSync(join(home, 'code'))
-  const { electronApp, page } = await launch(home, { ALTHAR_FAKE_REMOTE_API: api })
+  const app = await launch(home, { ALTHAR_FAKE_REMOTE_API: api })
+  const page = app.window
   try {
     await toFirstProject(page)
     await way(page, /^Clone/).click()
@@ -384,9 +381,9 @@ test('the first run clones an empty repository from GitHub, gives it a first com
     await expect(page.getByRole('button', { name: 'Chosen kestrel/api' })).toBeVisible()
     await expect(page.getByText('Into ~/code')).toBeVisible()
     await shoot(page, '16-first-run-clone-chosen')
-    await page.emulateMedia({ colorScheme: 'dark' })
+    await page.emulate({ colorScheme: 'dark' })
     await shoot(page, '16-first-run-clone-chosen-dark')
-    await page.emulateMedia({ colorScheme: 'light' })
+    await page.emulate({ colorScheme: 'light' })
     await page.getByRole('button', { name: /^Make the project/ }).click()
     // Its code lives where it came from: no step to put it on a host.
     await expect(page.getByRole('heading', { name: /code/i, level: 1 })).toHaveCount(0)
@@ -399,6 +396,6 @@ test('the first run clones an empty repository from GitHub, gives it a first com
     await startTask(page, 'Write the README')
     await expect.poll(() => git(cloned, 'worktree', 'list').split('\n').length).toBeGreaterThan(1)
   } finally {
-    await electronApp.close()
+    await app.close()
   }
 })

@@ -2,10 +2,11 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { expect, type Page, test } from '@playwright/test'
+import { test } from '@playwright/test'
 
 import { repository } from '../tests/repository'
-import { launch, openFirstProject, shown, startTask } from './support'
+import { expect, launch, type Win } from './driver/driver'
+import { openFirstProject, shown, startTask } from './driver/flows'
 
 /*
  * A task's course from its menu (DEV-31): stopped in the middle of its step,
@@ -13,7 +14,7 @@ import { launch, openFirstProject, shown, startTask } from './support'
  * scripted fake, which works until it is stopped (`[lead:wait]`).
  */
 
-const menu = async (page: Page) => {
+const menu = async (page: Win) => {
   await page.getByRole('button', { name: 'More for this task' }).click()
   await expect(page.getByRole('menu')).toBeVisible()
   return page.getByRole('menu')
@@ -22,9 +23,10 @@ const menu = async (page: Page) => {
 test('stops, resumes, abandons and reopens a task from its menu', async () => {
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
   const repo = repository(home)
-  const { electronApp, page } = await launch(home)
+  const app = await launch(home)
+  const page = app.window
   try {
-    await openFirstProject(electronApp, page, repo)
+    await openFirstProject(app, repo)
     await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
     await startTask(page, 'Keep the session alive', '[lead:wait]')
     await expect(shown(page, 'Running', { exact: true }).first()).toBeVisible()
@@ -69,6 +71,6 @@ test('stops, resumes, abandons and reopens a task from its menu', async () => {
     await items.getByRole('menuitem', { name: /Resume/ }).press('Escape')
     await expect(page.getByRole('menu')).toHaveCount(0)
   } finally {
-    await electronApp.close()
+    await app.close()
   }
 })

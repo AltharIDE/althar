@@ -103,15 +103,6 @@ export const running = (from: string, now: string): string => {
   return words.app.shared.time.daysHours(Math.floor(hours / 24), hours % 24)
 }
 
-/**
- * How long something has run, for a place meant to be glanced at, as the board: "just now" for its first minute, then as
- * `running` says it, so the words change once a minute rather than with every second.
- */
-export const runningCalmly = (from: string, now: string): string => {
-  if (!known(from, now)) return ''
-  return new Date(now).getTime() - new Date(from).getTime() < 60_000 ? words.app.shared.time.justNow : running(from, now)
-}
-
 /** The paces the time is read at: each second, for how long something has worked; each minute, for how long ago it was. */
 export const SECOND = 1000
 export const MINUTE = 60_000

@@ -1,7 +1,7 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto'
-import { createServer, request, type IncomingHttpHeaders, type IncomingMessage, type ServerResponse } from 'node:http'
+import { Agent, createServer, request, type IncomingHttpHeaders, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import type { Duplex } from 'node:stream'
+import { duplexPair, type Duplex } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { ApiError, errorWords, type WorkerPreviewResponse } from '@althar/contracts'
 import { words } from '@althar/words'
@@ -65,6 +65,60 @@ const linkFor = (value: string, origin: string) => {
   return origin + link.pathname + link.search + link.hash
 }
 
+/**
+ * Chromium asks for a dev server's modules in bursts. The runtime admits three sockets per run, including
+ * the live reload WebSocket. Queue HTTP requests here and hand each socket straight to the next request.
+ * Return the stream synchronously so Agent counts opens in flight.
+ */
+const previewAgent = (connect: (signal: AbortSignal) => Promise<Duplex>, signal: AbortSignal) => {
+  const agent = new Agent({ maxSockets: 2, keepAlive: true })
+  // These streams have no TCP keep-alive timer. Let the server end idle connections, or give the slot
+  // back after a short gap between requests.
+  const idle = new WeakMap<Duplex, NodeJS.Timeout>()
+  const clearIdle = (socket: Duplex) => {
+    clearTimeout(idle.get(socket))
+    idle.delete(socket)
+  }
+  agent.keepSocketAlive = (socket) => {
+    idle.set(
+      socket,
+      setTimeout(() => socket.destroy(), 3_000),
+    )
+    return true
+  }
+  agent.createConnection = () => {
+    const [client, bridge] = duplexPair()
+    const controller = new AbortController()
+    client.once('close', () => {
+      clearIdle(client)
+      controller.abort()
+      bridge.destroy()
+    })
+    void connect(AbortSignal.any([signal, controller.signal])).then(
+      (worker) => {
+        if (client.destroyed) worker.destroy()
+        else void pipeline(bridge, worker, bridge).catch(() => client.destroy())
+      },
+      (error: unknown) => client.destroy(new OpenFailed(error)),
+    )
+    // Agent.reuseSocket calls ref() when it takes a stream out of the idle pool.
+    return Object.assign(client, { ref: () => clearIdle(client) })
+  }
+  return agent
+}
+
+/** Interpret the workspace's reply here. An HTTP peer's error is never a workspace error to decode. */
+class OpenFailed extends Error {
+  readonly unreached: boolean
+  readonly answered: boolean
+  constructor(error: unknown) {
+    super(reasonOf(error))
+    const code = error instanceof ApiError ? error.code : undefined
+    this.unreached = code?._tag === 'LaunchRefused' && code.why === 'preview_unreached'
+    this.answered = answered(error)
+  }
+}
+
 /** A throwaway loopback origin for just one browser partition and one live worker run. */
 export const workerPreviewLoopback = async (
   connect: (signal: AbortSignal) => Promise<Duplex>,
@@ -98,6 +152,8 @@ export const workerPreviewLoopback = async (
     host: API_ORIGIN.host,
     ...(incoming.headers.origin === undefined ? {} : { origin: REMOTE_ORIGIN }),
   })
+  const agent = previewAgent(connect, signal)
+  const used = new WeakSet<Duplex>()
   const local = createServer({ headersTimeout: 5_000, requestTimeout: 30_000, maxHeaderSize: 16 * 1024 }, (incoming, response) => {
     const method = incoming.method
     if (!allowed(incoming) || method === undefined || !METHODS.has(method)) {
@@ -107,41 +163,68 @@ export const workerPreviewLoopback = async (
     const controller = new AbortController()
     response.once('close', () => controller.abort())
     const localSignal = AbortSignal.any([signal, controller.signal])
-    void (async () => {
-      const socket = await connect(localSignal).catch(async (error: unknown) => {
-        if (olderWorkspace === undefined || answered(error) || (method !== 'GET' && method !== 'HEAD')) throw error
-        const cached = await olderWorkspace(incoming.url ?? '/', method, localSignal)
-        const location = cached.location === null ? null : linkFor(cached.location, origin)
-        const away = leaving(cached.status, cached.location ?? undefined, location)
-        if (away !== null) {
-          refuse(response, away)
-          return null
-        }
-        response.writeHead(cached.status, {
-          'content-type': cached.contentType,
-          'cache-control': 'no-store',
-          ...(location === null ? {} : { location }),
+    const failed = async (error: OpenFailed) => {
+      if (olderWorkspace === undefined || error.answered || (method !== 'GET' && method !== 'HEAD')) {
+        refuse(response, error.message)
+        return
+      }
+      const cached = await olderWorkspace(incoming.url ?? '/', method, localSignal)
+      const location = cached.location === null ? null : linkFor(cached.location, origin)
+      const away = leaving(cached.status, cached.location ?? undefined, location)
+      if (away !== null) {
+        refuse(response, away)
+        return
+      }
+      response.writeHead(cached.status, {
+        'content-type': cached.contentType,
+        'cache-control': 'no-store',
+        ...(location === null ? {} : { location }),
+      })
+      response.end(method === 'HEAD' ? undefined : Buffer.from(cached.bodyBase64, 'base64'))
+    }
+    // A worker can still be releasing the previous navigation's sockets, and a dev server can close
+    // an idle socket while the next request is on its way. Only retry a bodyless read before any headers.
+    const read =
+      (method === 'GET' || method === 'HEAD') &&
+      incoming.headers['transfer-encoding'] === undefined &&
+      (incoming.headers['content-length'] ?? '0') === '0'
+    const send = (again: boolean) => {
+      // Invalid request options can throw before a ClientRequest exists to emit an error.
+      let peer
+      try {
+        peer = request({
+          hostname: API_ORIGIN.hostname,
+          path: incoming.url,
+          method,
+          headers: outgoingHeaders(incoming),
+          agent,
+          signal: localSignal,
         })
-        response.end(method === 'HEAD' ? undefined : Buffer.from(cached.bodyBase64, 'base64'))
-        return null
-      })
-      if (socket === null) return
-      const peer = request({
-        hostname: API_ORIGIN.hostname,
-        path: incoming.url,
-        method,
-        headers: { ...outgoingHeaders(incoming), connection: 'close' },
-        createConnection: () => socket,
-        signal: localSignal,
-      })
+      } catch {
+        refuse(response, unavailable())
+        return
+      }
       // Until the app sends its headers; a page it streams after may take as long as it likes.
-      let late = false
+      let reused = false
+      peer.once('socket', (socket) => {
+        reused = used.has(socket)
+        used.add(socket)
+      })
       const deadline = setTimeout(() => {
-        late = true
+        refuse(response, stalled())
         peer.destroy()
       }, answerWithin)
       peer.once('close', () => clearTimeout(deadline))
-      peer.on('error', () => refuse(response, late ? stalled() : unavailable()))
+      peer.on('error', (error) => {
+        clearTimeout(deadline)
+        if (localSignal.aborted || response.headersSent) return
+        if (read && !again && (reused || (error instanceof OpenFailed && error.unreached))) {
+          send(true)
+          return
+        }
+        if (error instanceof OpenFailed) void failed(error).catch((cause: unknown) => refuse(response, reasonOf(cause)))
+        else refuse(response, unavailable())
+      })
       peer.once('response', (result) => {
         clearTimeout(deadline)
         const headers = headersFor(result.headers, ['location', 'set-cookie'])
@@ -158,9 +241,11 @@ export const workerPreviewLoopback = async (
         response.writeHead(result.statusCode ?? 502, headers)
         void pipeline(result, response).catch(() => response.destroy())
       })
-      incoming.once('error', () => peer.destroy())
-      incoming.pipe(peer)
-    })().catch((error: unknown) => refuse(response, reasonOf(error)))
+      if (again) peer.end()
+      else incoming.pipe(peer)
+    }
+    incoming.once('error', () => controller.abort())
+    send(false)
   })
   local.maxConnections = 16
   local.on('connection', (socket) => {
@@ -201,6 +286,7 @@ export const workerPreviewLoopback = async (
       .catch(() => browser.destroy())
   })
   const close = () => {
+    agent.destroy()
     local.close()
     for (const socket of sockets) socket.destroy()
   }

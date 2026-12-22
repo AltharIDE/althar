@@ -2,10 +2,11 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { expect, test } from '@playwright/test'
+import { test } from '@playwright/test'
 
 import { repository } from '../tests/repository'
-import { launch, openFirstProject, startTask } from './support'
+import { expect, launch } from './driver/driver'
+import { openFirstProject, startTask } from './driver/flows'
 
 /*
  * Renaming a task from its header: pressing the title edits it where it is,
@@ -16,9 +17,10 @@ import { launch, openFirstProject, startTask } from './support'
 
 test('renames a task from its header, and the new title shows everywhere', async () => {
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
-  const { electronApp, page } = await launch(home)
+  const app = await launch(home)
+  const page = app.window
   try {
-    await openFirstProject(electronApp, page, repository(home))
+    await openFirstProject(app, repository(home))
     await startTask(page, 'Keep the session alive', '[lead:wait]')
     await expect(page.getByText('Running', { exact: true }).first()).toBeVisible()
     await page.getByRole('button', { name: /Open task/ }).click()
@@ -54,6 +56,6 @@ test('renames a task from its header, and the new title shows everywhere', async
     await expect(page.getByRole('heading', { name: 'Keep the session alive across a restart', level: 1 })).toHaveCount(0)
     await page.screenshot({ path: 'test-results/rename-4-project.png', animations: 'disabled' })
   } finally {
-    await electronApp.close()
+    await app.close()
   }
 })

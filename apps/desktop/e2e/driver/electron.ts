@@ -1,27 +1,46 @@
 import { expect, type Locator, type Page } from '@playwright/test'
 
 import { chooseFolder, launch, sizeWindow, still } from '../support'
-import type { App, AriaAttribute, Expectations, LaunchOptions, Loc, RoleOptions, Scope, TextOptions, Win } from './app'
+import type { App, AriaAttribute, Expectations, Expected, LaunchOptions, Loc, RoleOptions, Scope, TextOptions, Win } from './app'
 
 /* The driver on Electron's app: Playwright, as the specs drive it without one (e2e/support.ts), each call passed on. */
 
-const expectations = (locator: Locator): Expectations => ({
-  toBeVisible: (options) => expect(locator).toBeVisible(options),
-  toBeHidden: (options) => expect(locator).toBeHidden(options),
-  toHaveCount: (count, options) => expect(locator).toHaveCount(count, options),
-  toHaveText: (text, options) => expect(locator).toHaveText(text, options),
-  toContainText: (text, options) => expect(locator).toContainText(text, options),
-  toHaveAttribute: (name, value, options) => expect(locator).toHaveAttribute(name, value, options),
-  toBeChecked: (options) => expect(locator).toBeChecked(options),
+type Checks = Pick<ReturnType<typeof expect<Locator>>, keyof Expectations>
+
+const checks = (on: Checks): Expectations => ({
+  toBeVisible: (options) => on.toBeVisible(options),
+  toBeHidden: (options) => on.toBeHidden(options),
+  toHaveCount: (count, options) => on.toHaveCount(count, options),
+  toHaveText: (text, options) => on.toHaveText(text, options),
+  toContainText: (text, options) => on.toContainText(text, options),
+  toHaveAttribute: (name, value, options) => on.toHaveAttribute(name, value, options),
+  toBeChecked: (options) => on.toBeChecked(options),
+  toBeAttached: (options) => on.toBeAttached(options),
+  toBeDisabled: (options) => on.toBeDisabled(options),
+  toBeEnabled: (options) => on.toBeEnabled(options),
+  toBeFocused: (options) => on.toBeFocused(options),
+  toBeInViewport: (options) => on.toBeInViewport(options),
+  toHaveAccessibleName: (name, options) => on.toHaveAccessibleName(name, options),
+  toHaveValue: (value, options) => on.toHaveValue(value, options),
 })
+
+const expectations = (locator: Locator): Expected => ({ ...checks(expect(locator)), not: checks(expect(locator).not) })
 
 const scope = (on: Page | Locator): Scope => ({
   getByRole: (role, options?: RoleOptions) => loc(on.getByRole(role, options)),
   getByText: (text, options?: TextOptions) => loc(on.getByText(text, options)),
+  getByLabel: (text, options?: TextOptions) => loc(on.getByLabel(text, options)),
+  getByPlaceholder: (text, options?: TextOptions) => loc(on.getByPlaceholder(text, options)),
 })
 
-/** Kept with each of the driver's locators, for `or`. */
+/** Kept with each of the driver's locators, for one that takes another (`or`, a filter's `has`). */
 const LOCATORS = new WeakMap<Loc, Locator>()
+
+const locatorOf = (other: Loc): Locator => {
+  const theirs = LOCATORS.get(other)
+  if (theirs === undefined) throw new Error('A locator takes another of the same app')
+  return theirs
+}
 
 const loc = (locator: Locator): Loc => {
   const made: Loc = {
@@ -29,15 +48,18 @@ const loc = (locator: Locator): Loc => {
     first: () => loc(locator.first()),
     last: () => loc(locator.last()),
     nth: (index) => loc(locator.nth(index)),
-    filter: (options) => loc(locator.filter(options)),
-    or: (other) => {
-      const theirs = LOCATORS.get(other)
-      if (theirs === undefined) throw new Error('`or` takes a locator of the same app')
-      return loc(locator.or(theirs))
-    },
-    click: () => locator.click(),
+    filter: ({ has, ...options }) => loc(locator.filter({ ...options, ...(has ? { has: locatorOf(has) } : {}) })),
+    or: (other) => loc(locator.or(locatorOf(other))),
+    click: (options) => locator.click(options),
+    hover: () => locator.hover(),
+    focus: () => locator.focus(),
     fill: (text) => locator.fill(text),
     press: (chord) => locator.press(chord),
+    pressSequentially: (text) => locator.pressSequentially(text),
+    waitFor: (options) => locator.waitFor(options),
+    scrollIntoViewIfNeeded: () => locator.scrollIntoViewIfNeeded(),
+    boundingBox: () => locator.boundingBox(),
+    all: async () => (await locator.all()).map(loc),
     count: () => locator.count(),
     isVisible: () => locator.isVisible(),
     textContent: () => locator.textContent(),
@@ -55,11 +77,18 @@ export const launchElectron = async (home: string, env: Record<string, string>, 
   const window: Win = {
     ...scope(page),
     keyboard: { press: (chord) => page.keyboard.press(chord), type: (text) => page.keyboard.type(text) },
+    mouse: {
+      move: (x, y, options) => page.mouse.move(x, y, options),
+      down: () => page.mouse.down(),
+      up: () => page.mouse.up(),
+      click: (x, y) => page.mouse.click(x, y),
+      wheel: (x, y) => page.mouse.wheel(x, y),
+    },
     setSize: (width, height) => sizeWindow(electronApp, page, width, height),
     emulate: (media) => page.emulateMedia(media),
     appearance: async () => ((await page.locator('html').getAttribute('data-theme')) === 'dark' ? 'dark' : 'light'),
     still: () => still(page).then(() => {}),
-    screenshot: ({ path, animations }) => page.screenshot({ path, scale: 'css', ...(animations ? { animations } : {}) }).then(() => {}),
+    screenshot: (options) => page.screenshot({ ...options, scale: 'css' }).then(() => {}),
     reload: () => page.reload().then(() => {}),
   }
   return { kind: 'electron', window, chooseFolder: (path) => chooseFolder(electronApp, path), close: () => electronApp.close() }
