@@ -45,6 +45,7 @@ use jiff::Timestamp;
 
 use super::add_worker::{AddWorker, Outside};
 use super::choices::{Choices, alike};
+use super::page::held_settings;
 use super::sections_view::{MOST_AT_ONCE, at_once_note, failed};
 use super::task_folders::TaskFoldersModel;
 use super::task_folders_view::task_folders;
@@ -55,6 +56,7 @@ use crate::features::start::model::StartModel;
 use crate::features::tabs::load::{SLOTS, glance_of};
 use crate::features::tabs::load_view::{agents_of, drawn_glance};
 use crate::features::updates::view::update_of;
+use crate::features::workspaces::holds_view::Holds;
 use crate::features::workspaces::window_workspace::{Away, WindowWorkspace, workspace_of};
 use crate::host::Hosted;
 use crate::model::{Scope, State};
@@ -65,6 +67,7 @@ use crate::shared::computers::polled::Polled;
 use crate::shared::computers::worker_check::{WorkerChecks, WorkerReaches, checked_worker};
 use crate::shared::computers::worker_presses::WorkerPresses;
 use crate::shared::computers::worker_reach::{Between, away_facts_of, away_line_of, away_view_of};
+use crate::shared::computers::worker_release::WorkerRelease;
 use crate::shared::computers::worker_sign_in::{Step as SignStep, WorkerSignIns};
 use crate::shared::computers::worker_updates::{WorkerUpdates, updated_of};
 use crate::shared::words::device;
@@ -90,6 +93,8 @@ pub struct ComputersSection {
     projects: Watch<ProjectList>,
     presses: Rc<WorkerPresses>,
     updates: WorkerUpdates,
+    /// What they are brought to.
+    release: WorkerRelease,
     _updates: Rc<Scope>,
     signing: Rc<WorkerSignIns>,
     checks: Rc<WorkerChecks>,
@@ -154,6 +159,7 @@ impl ComputersSection {
             projects,
             presses: Rc::new(WorkerPresses::new(workspace.clone(), scope)),
             _updates: updates.hear(scope),
+            release: WorkerRelease::new(host.workers(), scope),
             updates,
             signing: WorkerSignIns::new(bridge.clone(), scope),
             checks: Rc::new(WorkerChecks::new(bridge.clone(), scope)),
@@ -376,7 +382,12 @@ impl ComputersSection {
         let folders = (self.folders.as_ref())
             .and_then(|model| task_folders(model, false, around.goes, &self.workspace.id))
             .map(|folders| SettingList::new().child(folders).into_any_element());
-        at_once.into_iter().chain(folders).collect()
+        let parts: Vec<_> = at_once.into_iter().chain(folders).collect();
+        if parts.is_empty() {
+            return parts;
+        }
+        let holds = Holds::of(&self.workspace, here.name.clone());
+        held_settings(&holds, "held-computer", parts)
     }
 
     fn at_once(&self, choices: &Rc<Choices>, here: &WindowWorkspace) -> Option<AnyElement> {
@@ -421,7 +432,11 @@ impl ComputersSection {
         let here = self.here();
         let read = self.workers.data();
         self.follow(read.as_ref());
-        let shown = read.as_ref().map(|read| self.presses.over(read));
+        let shown = read.as_ref().map(|read| {
+            let mut shown = self.presses.over(read);
+            shown.release = self.release.of(Some(&shown));
+            shown
+        });
         let computers = Computers::new(
             "computers",
             ComputerWorkspace {

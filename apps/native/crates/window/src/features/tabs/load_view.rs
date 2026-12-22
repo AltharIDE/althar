@@ -106,7 +106,8 @@ pub fn load_meter(
     now: Timestamp,
 ) -> Option<LoadMeter> {
     let glance = drawn_glance(model.glance()?);
-    let (peeks, opens, hides) = (model.clone(), model.clone(), preferences.clone());
+    let (peeks, opens, closes) = (model.clone(), model.clone(), model.clone());
+    let hides = preferences.clone();
     let (goes, shows, on) = (goes.clone(), goes.clone(), workspace.to_owned());
     let workers = model.workers(now);
     Some(
@@ -118,8 +119,9 @@ pub fn load_meter(
             .on_open_change(move |open, _, _| {
                 peeks.open.update(|was| *was = open);
             })
-            .on_worker(move |_, _, cx| {
-                shows.tell(Going::OpenSettings(Some("computers".to_owned())), cx);
+            .on_worker(move |id, _, cx| {
+                closes.open.update_if(std::mem::take);
+                shows.tell(Going::OpenComputer(Some(id.to_string())), cx);
             })
             .on_open(move |id, _, cx| {
                 if let Some(place) = opens.opens(id) {

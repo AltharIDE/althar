@@ -21,6 +21,7 @@ mod conversation;
 mod dictation;
 mod dock;
 mod edge;
+mod editors_elsewhere;
 mod elsewhere;
 mod executor;
 mod heard;
@@ -41,11 +42,13 @@ mod quitting;
 mod setups;
 mod signals;
 mod task_folders;
+mod tools_here;
 mod tray;
 mod tunnels;
 mod updating;
 mod window_host;
 mod workers;
+mod workspace_updates;
 mod zoom;
 
 use std::cell::{Cell, RefCell};
@@ -67,12 +70,16 @@ use althar_shell::runtime::{Runtime, RuntimeOptions, ToRuntime};
 use althar_shell::services::{Services, ServicesOptions, packaged};
 use althar_shell::windows::{OPENS_AT, SMALLEST};
 use althar_window::features::report::words::About;
+use althar_window::features::workspaces::behind_view::set_update_hosts;
 use althar_window::features::workspaces::connect::Connect;
 use althar_window::features::workspaces::connect_view::ConnectWorkspace;
 use althar_window::features::workspaces::manage::Manage;
 use althar_window::features::workspaces::manage_view::ManageWorkspaces;
+use althar_window::features::workspaces::updating::UpdateHost;
 use althar_window::host::Hosted;
 use althar_window::navigation::place::{At, Place};
+use althar_window::shared::code::open_in::WorkspaceEditors;
+use althar_window::shared::code::view::set_editors_elsewhere;
 use althar_window::shared::composer::drafts::Drafts;
 use althar_window::state::{self, Saved};
 use althar_window::views::{Ask, Frame, WindowView};
@@ -462,12 +469,12 @@ pub(crate) struct Shell {
     zoom: Rc<Cell<f32>>,
     /// Quit's question, waiting for the window it is asked in to open.
     waiting_ask: RefCell<Option<WaitingAsk>>,
-    /// What the window keeps of its own (its tabs, drafts, folds, widths), in the window folder: moved from Electron's
-    /// profile on the first launch (`althar_window::state`).
     /// Connect a workspace is open: a setup under way is said there.
     connecting: Cell<bool>,
     /// What the window's stores run on.
     stores: althar_store::sync::Runtime,
+    /// What the window keeps of its own (its tabs, drafts, folds, widths), in the window folder: moved from Electron's
+    /// profile on the first launch (`althar_window::state`).
     saved: Saved,
     /// Waits for what `saved` was told to be on the disk, as the app quits.
     written: state::Written,
@@ -635,6 +642,27 @@ impl Shell {
         dictation::set_up(&Places::here().profile, cx);
         let opens = Act(self.clone());
         computer::set_up(move |thread, cx| opens.open_thread(thread, cx), cx);
+        let (elsewhere, workspaces) = (self.elsewhere.clone(), self.workspaces.clone());
+        let async_cx = cx.to_async();
+        let editors = move |id: &str| {
+            let saved = elsewhere.controller().list().ok()?;
+            let one = saved.into_iter().find(|one| one.id == id)?;
+            Some(Rc::new(editors_elsewhere::AppEditorsElsewhere {
+                reach: one.reach,
+                workspaces: workspaces.clone(),
+                cx: async_cx.clone(),
+            }) as Rc<dyn WorkspaceEditors>)
+        };
+        set_editors_elsewhere(editors, cx);
+        let elsewhere = self.elsewhere.clone();
+        let updates = move |id: &str| {
+            elsewhere.owner_of(id)?;
+            Some(Rc::new(workspace_updates::UpdatesOf {
+                id: id.to_owned(),
+                elsewhere: elsewhere.clone(),
+            }) as Rc<dyn UpdateHost>)
+        };
+        set_update_hosts(updates, cx);
         if !cx.has_global::<pages::Pages>() {
             pages::set_up(&Places::here().profile, cx);
             pages::reach_through(self.here.runtime().clone());
@@ -1066,6 +1094,9 @@ impl Shell {
                         .into_iter()
                         .find(|one| one.id == id)
                 });
+                let shell = self.clone();
+                let async_cx = cx.to_async();
+                view.on_tools_here(move |id| shell.tools_here(id, &async_cx));
                 view.go(home, cx);
             });
             frame.update(cx, |frame, cx| frame.park(id.clone(), view, cx));
@@ -1085,6 +1116,24 @@ impl Shell {
             );
             view.update(cx, |view, cx| view.go(place, cx));
         }
+    }
+
+    /// This computer's own MCP servers and skills, for a window on a saved workspace elsewhere.
+    fn tools_here(
+        &self,
+        id: &str,
+        cx: &AsyncApp,
+    ) -> Option<Rc<dyn althar_window::host::ToolsHere>> {
+        let saved = self.elsewhere.controller().list().ok()?;
+        let one = saved.into_iter().find(|one| one.id == id)?;
+        Some(Rc::new(tools_here::AppToolsHere {
+            id: one.id,
+            name: one.name,
+            workspaces: self.workspaces.clone(),
+            services: self.services.clone(),
+            adding: Rc::default(),
+            cx: cx.clone(),
+        }))
     }
 
     /// Althar was opened again while open, as Electron's `second-instance`: a link among its arguments goes where it

@@ -16,6 +16,7 @@ pub mod worker_host;
 pub mod worker_presses;
 #[cfg(feature = "views")]
 pub mod worker_reach;
+pub mod worker_release;
 pub mod worker_sign_in;
 pub mod worker_updates;
 pub mod workers;

@@ -153,7 +153,7 @@ fn standing<T: ?Sized>(hearers: &RefCell<Vec<Weak<T>>>) -> Vec<Rc<T>> {
 }
 
 /// `work` on a thread of its own, its answer awaited here.
-fn apart<T: Send + 'static>(
+pub fn apart<T: Send + 'static>(
     work: impl FnOnce() -> Result<T, String> + Send + 'static,
 ) -> BoxedLocal<Result<T, String>> {
     let (answers, answer) = async_channel::bounded(1);

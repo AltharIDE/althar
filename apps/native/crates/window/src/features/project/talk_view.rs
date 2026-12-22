@@ -38,7 +38,7 @@ use crate::features::team::ChangesTeam;
 use crate::models::Earlier;
 use crate::navigation::{At, Place, place::ProjectSearch};
 use crate::shared::cards::run_of::RunOpen;
-use crate::shared::code::view::{CodeBeside, PickedEditor};
+use crate::shared::code::view::{CodeBeside, PickedEditor, editors_elsewhere};
 use crate::shared::composer::attachments::{Receiver, takes_images};
 use crate::shared::composer::composer_commands::{
     ComposerCommand, commands_of, compact_command_of, interrupt_command_of, press_of,
@@ -194,7 +194,8 @@ impl TalkScreen {
             holds: Holds::new(workspace.clone()),
             parts: PartReads::new(workspace.clone(), &scope),
             code: CodeBeside::new(
-                workspace,
+                workspace.clone(),
+                editors_elsewhere(&workspace.id, cx),
                 thread_id,
                 Rc::new(PickedEditor::default()),
                 &scope,

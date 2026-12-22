@@ -1,12 +1,10 @@
 //! A worker's update, as the window offers and runs it (`shared/computers/workerUpdates.ts`): the release its workspace
-//! brings its workers to (`WorkspaceWorkers.release`), each worker's release against it, and what its workspace says of
+//! brings its workers to ([`super::worker_release`]), each worker's release against it, and what its workspace says of
 //! its update (`WorkspaceWorker.update`).
 //!
 //! What the person pressed shows at once and holds, by worker, until a read the workspace answered after taking it says
 //! so: a read that left before it can't put Update or Cancel back meanwhile. Where the workspace refuses an update, that
 //! worker's update says why until it's asked again; a Cancel too late says so on the update under way.
-//!
-//! Not ported: the newest worker release published, for an older workspace that names none (`host.workers.release`).
 
 use std::cell::RefCell;
 use std::collections::HashMap;

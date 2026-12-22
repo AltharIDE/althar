@@ -46,6 +46,7 @@ use gpui_kit::App;
 
 use crate::keys::ThreadedKeys;
 use crate::setups::AppSetups;
+use crate::workspace_updates::AppUpdates;
 
 /// How many items a page of a thread reads, as this computer's workspace reads them.
 const ITEMS_PAGE: i64 = 100;
@@ -130,6 +131,8 @@ pub struct Elsewhere {
     next: Cell<Owner>,
     /// A workspace being set up, one for the whole app.
     pub setups: Rc<AppSetups>,
+    /// Older workspaces updated from their windows.
+    pub updates: Rc<AppUpdates>,
 }
 
 /// The first window's owner: this computer's.
@@ -155,6 +158,12 @@ impl Elsewhere {
             computer_name(),
             services.clone(),
             cx,
+        );
+        let updates = AppUpdates::new(
+            ssh_tools(),
+            threaded.owners(),
+            computer_name(),
+            services.clone(),
         );
         let attention = WorkspaceAttention::new(
             Rc::new(OwnConnection(workspaces.clone())),
@@ -259,6 +268,7 @@ impl Elsewhere {
             owners: RefCell::new(HashMap::from([(HERE.to_owned(), FIRST)])),
             next: Cell::new(FIRST + 1),
             setups,
+            updates,
         });
         (elsewhere, openings)
     }
@@ -289,6 +299,7 @@ impl Elsewhere {
     /// The app quits: no connection is made again.
     pub fn close(&self) {
         self.attention.stop();
+        self.updates.stop();
         self.setups.stop();
         self.connections.close();
     }

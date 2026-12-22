@@ -1,8 +1,7 @@
 //! A part of a screen as the window's workspace lets this window have it, drawn (the renderer's `WorkspaceHolds.tsx`)
 //! from how it holds (`holds::holding`), by the renderer's `Workspaces.module.css`.
-//!
-//! Stood in for until the kit has it: the screens' `UpdateWorkspace`, where an older workspace's update would be offered
-//! (its title alone, without the update's own controls).
+
+use std::rc::Rc;
 
 use althar_client::{HERE, Workspace};
 use althar_contract::{Client, ConnectionInfo};
@@ -10,12 +9,13 @@ use althar_kit::css::{El, Module, el};
 use althar_kit::foundations::{Icon, IconName};
 use althar_kit_setup::{EmptyState, EmptyStateVariant};
 use althar_words::words;
-use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement, Styled, div,
 };
 
+use super::behind_view::{Behind, WorkspaceBehind};
 use super::holds::{Holding, can_call, holding};
+use crate::behind;
 
 static STYLES: Module = Module::new("renderer/features/workspaces/Workspaces.module.css");
 
@@ -34,20 +34,22 @@ pub struct Part {
     pub changes: &'static [&'static str],
     pub unshown: Unshown,
     /// What its update brings, where an older workspace doesn't show it.
-    pub behind: String,
+    pub behind: Behind,
 }
 
 /// How the window's workspace holds the parts of its screens; every part is itself in this computer's own.
 pub struct Holds {
+    workspace: Rc<Workspace>,
     client: Option<Client>,
     /// The workspace, by name.
     name: String,
 }
 
 impl Holds {
-    pub fn of(workspace: &Workspace, name: String) -> Holds {
+    pub fn of(workspace: &Rc<Workspace>, name: String) -> Holds {
         let client = (workspace.id != HERE).then(|| workspace.calls().client());
         Holds {
+            workspace: workspace.clone(),
             client: client.flatten(),
             name,
         }
@@ -68,8 +70,13 @@ impl Holds {
     }
 
     /// What the workspace's update brings, in place of what it can't do for this window yet.
-    pub fn update(&self, line: String) -> AnyElement {
-        line_of(None, line).into_any_element()
+    pub fn update(&self, line: Behind) -> AnyElement {
+        WorkspaceBehind {
+            workspace: self.workspace.clone(),
+            name: self.name.clone(),
+            line,
+        }
+        .into_any_element()
     }
 
     /// The part `drawn`, as the workspace holds it.
@@ -88,13 +95,12 @@ impl Holds {
             }
             Holding::Held { behind } => behind,
         };
-        let above = if held_behind {
-            line_of(None, said.workspace_behind.settings.update(&self.name))
+        let holds = el(&STYLES, "holds");
+        let holds = if held_behind {
+            holds.element(self.update(behind!(settings, &self.name, part.behind.since)))
         } else {
-            let line = said.workspace_holds.cant_change(&self.name);
-            line_of(Some(IconName::Lock), line)
+            holds.child(cant_change(said.workspace_holds.cant_change(&self.name)))
         };
-        let holds = el(&STYLES, "holds").child(above);
         vec![holds.element(held(part.id, drawn())).into_any_element()]
     }
 }
@@ -115,16 +121,14 @@ pub fn held(id: &'static str, parts: Vec<AnyElement>) -> AnyElement {
         .into_any_element()
 }
 
-/// One quiet line over the part, with its icon where it has one.
-fn line_of(icon: Option<IconName>, text: String) -> El {
+/// One quiet line over the part: only the workspace's own computer changes it.
+fn cant_change(line: String) -> El {
     el(&STYLES, "holdsLine")
         .tag("p")
-        .when_some(icon, |line, icon| {
-            line.child(
-                el(&STYLES, "holdsIcon")
-                    .tag("svg")
-                    .styling(Icon::new(icon).size(13.)),
-            )
-        })
-        .text(text)
+        .child(
+            el(&STYLES, "holdsIcon")
+                .tag("svg")
+                .styling(Icon::new(IconName::Lock).size(13.)),
+        )
+        .text(line)
 }

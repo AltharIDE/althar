@@ -41,6 +41,7 @@ use super::task_folder_place::TaskFolderPlaceModel;
 use super::task_folders::TaskFoldersModel;
 use super::task_folders_view::task_folders;
 use super::tools_view::ToolsSection;
+use crate::behind;
 use crate::data::models::{Models, Watching};
 use crate::features::accounts::removal::AccountRemoval;
 use crate::features::accounts::sign_in::AccountSignIn;
@@ -50,12 +51,18 @@ use crate::features::connections::ways::connections_of;
 use crate::features::edge::model::EdgeModel;
 use crate::features::edge::view::glance_of;
 use crate::features::start::model::StartModel;
+use crate::features::workspaces::behind_view::Behind;
 use crate::features::workspaces::holds_view::{Holds, Part, Unshown, held};
+use crate::features::workspaces::updating::{
+    LAST_WITHOUT_HOME_SETTINGS, LAST_WITHOUT_INSTRUCTIONS, LAST_WITHOUT_PROJECT_SETTINGS,
+    LAST_WITHOUT_SETTING_UP,
+};
 use crate::features::workspaces::window_workspace::Away;
-use crate::host::Hosted;
+use crate::host::{Hosted, ToolsHere};
 use crate::model::{Scope, State};
 use crate::navigation::tabs::{FIRST_SECTION, settings_section_of};
 use crate::shared::code::open_in::{EditorKept, EditorList};
+use crate::shared::code::view::editors_elsewhere;
 use crate::shared::computers::places::PlacesModel;
 use crate::shared::dictation::dictation;
 use crate::shared::instructions::view::InstructionsSection;
@@ -88,6 +95,8 @@ pub struct SettingsState {
     instructions: Entity<InstructionsSection>,
     /// The workspace, by name, where the window is on another computer's.
     elsewhere: Option<Away>,
+    /// This computer's own MCP servers and skills, where the workspace is another computer's.
+    tools_here: Option<Rc<dyn ToolsHere>>,
     /// Add a worker was asked for from elsewhere in the window, until Computers opens it.
     adding: RefCell<bool>,
     /// Sent to the task folders to free space, from About: their row comes into view and lights as it opens.
@@ -113,6 +122,7 @@ impl SettingsState {
         store: &Rc<PreferenceStore>,
         saved: Saved,
         elsewhere: Option<Away>,
+        tools_here: Option<Rc<dyn ToolsHere>>,
         cx: &mut Context<SettingsState>,
     ) -> SettingsState {
         let workspace = live.read(cx).workspace().clone();
@@ -134,7 +144,7 @@ impl SettingsState {
             start,
             editors: Rc::new(EditorList::new(
                 workspace.clone(),
-                None,
+                editors_elsewhere(&workspace.id, cx),
                 Rc::new(EditorKept(preferences.clone())),
                 &scope,
             )),
@@ -144,6 +154,7 @@ impl SettingsState {
             workspace,
             host,
             elsewhere,
+            tools_here,
             adding: RefCell::default(),
             freeing: RefCell::default(),
             asked: RefCell::default(),
@@ -338,6 +349,25 @@ pub struct SettingsScreen {
     _telling: Task<()>,
 }
 
+/// A workspace's own settings, as it has them; where it doesn't take a change from this window yet, as they stand there,
+/// under one strip that offers its update (`WorkspaceSettings.tsx`).
+pub(super) fn held_settings(
+    holds: &Holds,
+    id: &'static str,
+    parts: Vec<AnyElement>,
+) -> Vec<AnyElement> {
+    if holds.can("SetPlansAndReviews") {
+        return parts;
+    }
+    let line = behind!(settings, holds.name(), LAST_WITHOUT_HOME_SETTINGS);
+    vec![
+        el(&STYLES, "heldPage")
+            .element(holds.update(line))
+            .element(held(id, parts))
+            .into_any_element(),
+    ]
+}
+
 impl SettingsScreen {
     pub fn new(
         section: &str,
@@ -424,7 +454,10 @@ impl SettingsScreen {
                 "skills" => Some(Tool::Skill),
                 _ => None,
             }
-            .map(|kind| ToolsSection::new(kind, start.clone(), elsewhere, &scope)),
+            .map(|kind| {
+                let tools_here = state.read(cx).tools_here.clone();
+                ToolsSection::new(kind, start.clone(), elsewhere, tools_here, &scope)
+            }),
             removal: AccountRemoval::new(start, &scope),
             not_turned: State::new(None, &scope),
             section,
@@ -516,24 +549,30 @@ impl SettingsScreen {
     /// The section, as another computer's workspace lets this window have it: its own settings as they stand there where
     /// it takes no change from here, and its update in place of what an older one can't do yet.
     fn held(&self, holds: &Holds, editors: &EditorList, parts: Vec<AnyElement>) -> Vec<AnyElement> {
-        let behind = &words().app.connections.workspace_behind;
         let name = holds.name();
-        let older = |tag: &str, line: String| (!holds.can(tag)).then(|| vec![holds.update(line)]);
+        let older = |tag: &str, line: Behind| (!holds.can(tag)).then(|| vec![holds.update(line)]);
         match self.section.as_str() {
             "agents" if !holds.can("StartAccountSignIn") => {
-                let mut held = vec![holds.update(behind.agents.update(name))];
+                let mut held = vec![holds.update(behind!(agents, name, LAST_WITHOUT_SETTING_UP))];
                 held.extend(parts);
                 held
             }
-            "mcp-servers" => older("GetAgentTools", behind.servers.update(name)).unwrap_or(parts),
-            "skills" => older("ListSkills", behind.skills.update(name)).unwrap_or(parts),
-            "code-hosts" => older("ConnectToken", behind.hosts.update(name)).unwrap_or(parts),
-            "tasks" | "pull-requests" if !holds.can("SetPlansAndReviews") => vec![
-                el(&STYLES, "heldPage")
-                    .element(holds.update(behind.settings.update(name)))
-                    .element(held("held-settings", parts))
-                    .into_any_element(),
-            ],
+            "mcp-servers" => older(
+                "GetAgentTools",
+                behind!(servers, name, LAST_WITHOUT_HOME_SETTINGS),
+            )
+            .unwrap_or(parts),
+            "skills" => older(
+                "ListSkills",
+                behind!(skills, name, LAST_WITHOUT_HOME_SETTINGS),
+            )
+            .unwrap_or(parts),
+            "code-hosts" => older(
+                "ConnectToken",
+                behind!(hosts, name, LAST_WITHOUT_SETTING_UP),
+            )
+            .unwrap_or(parts),
+            "tasks" | "pull-requests" => held_settings(holds, "held-settings", parts),
             "instructions" => {
                 let t = &words().app.settings.instructions_elsewhere;
                 let part = Part {
@@ -545,13 +584,14 @@ impl SettingsScreen {
                         title: t.title(name),
                         line: t.line(&words().app.connections.workspace_holds.far("them")),
                     },
-                    behind: behind.instructions.update(name),
+                    behind: behind!(instructions, name, LAST_WITHOUT_INSTRUCTIONS),
                 };
                 holds.part(part, || parts)
             }
             // The browser is this computer's; its editor needs the workspace to place a task's files here.
             "editor-and-browser" if !holds.can("PlaceInTask") => {
-                let mut held = vec![holds.update(behind.editor.update(name))];
+                let mut held =
+                    vec![holds.update(behind!(editor, name, LAST_WITHOUT_PROJECT_SETTINGS))];
                 held.extend(parts.into_iter().skip(usize::from(!editors.loading())));
                 held
             }
