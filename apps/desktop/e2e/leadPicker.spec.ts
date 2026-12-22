@@ -37,6 +37,9 @@ test("a plan card's pickers stay within their row beside the board, through pick
     await page.keyboard.press('Home')
     await say(page, 'Rework how the cache expires. [coordinator:plan-effort] [coordinator:plan-no-review] [lead:finish]')
     const conversation = page.getByRole('region', { name: 'Conversation' })
+    // Once the coordinator has answered under the card, which moves it up.
+    await expect(conversation.getByText(/Planned rework/).last()).toBeVisible()
+    await page.still()
     await conversation.getByRole('button', { name: 'Hold', exact: true }).click()
     await expect(conversation.getByRole('button', { name: 'Start', exact: true })).toBeVisible()
     await page.still()

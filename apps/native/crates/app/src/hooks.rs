@@ -37,6 +37,9 @@
 //!   show, or takes it away;
 //! - `reconnect`: connects the workspace on show again, as Reconnect does;
 //! - `tray click`: a click on Althar's mark in the tray, which a spec can't press, as Electron's specs emit it;
+//! - `tray tree`, `tray press <x> <y>`: what its sheet shows, as `tree` says a window, and a click in it;
+//! - `tray said`: the notifications that said Althar is in the tray;
+//! - `computer states`: how many turns ask for this computer or use it;
 //! - `tray state`: whether the mark is in the tray and its sheet is open;
 //! - `state`: where the window is (the workspace of the place asked for, and how it stands), and what the conversation
 //!   on show holds: its rows, how many times its view was made, its composer's words, and why its last message
@@ -49,10 +52,22 @@
 //! - `appearance light|dark`: shows the kit's theme, as a page's `prefers-color-scheme` does Electron's;
 //! - `motion reduce|full`: reduces motion or lets it play, as a page's `prefers-reduced-motion` does;
 //! - `kept <key>`, `keep <key> <value>`: what the window keeps under a key between launches, as a page's `localStorage`;
+//! - `menu report`: presses a Mac's Help › Report a problem;
+//! - `features`: the features the window is told are on, and whether it may change them;
+//! - `shown`: the files the app showed in the file manager, which opens nothing for a spec;
 //! - `quit`: quits as the menu's Quit does, answered before the app goes;
+//! - `windows`: whether Althar's window is open, the id it was opened with, whether it has the keys, and how many times
+//!   Althar has asked the system to bring it forward;
+//! - `close`: closes the window as its own button does, answered before it goes; `close reopening closing|destroyed`: with
+//!   the Dock's icon pressed as it goes, or once it is gone;
+//! - `reopen`: presses the Dock's icon, which brings the window forward, or opens it again where none is;
 //! - `choose folder ["<path>", …]`: what the folder picker answers from now on, as the specs answer Electron's
 //!   (`dialog.showOpenDialog` replaced), taken by [`chosen_folders`];
-//! - `drop <x> <y> ["<path>", …]`: files dragged over the window and dropped there, as from the desktop;
+//! - `pick files ["<path>", …]`: what the picker of files answers from now on, as a page's file input is given them;
+//! - `drag files <x> <y> ["<path>", …]`, `drop files <x> <y>`: files on disk held over a point of the window, then let go,
+//!   as from the file manager;
+//! - `copy files ["<path>", …]`: files on the clipboard, as the file manager's Copy puts them there;
+//! - `clipboard`: the words on the clipboard;
 //! - `save into <path>`: the folder what is saved goes in from now on, under the name its dialog offers
 //!   (`dialog.showSaveDialog` replaced);
 //! - `save picture <address> <name>`: saves a picture of Althar's, by its address, as Download on it does;
@@ -64,10 +79,12 @@ use std::io::{BufRead, Write};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use althar_client::Standing;
 use althar_client::reads::ReadEvent;
+use althar_kit::files::picker::FilesPicked;
 use althar_kit::foundations::{ProjectInk, ProjectMark, TaskStatus};
 use althar_kit::observe;
 use althar_kit::primitives::{LiveDot, Skeleton, Spinner, StepTrack, TaskGlyph, track_of};
@@ -81,9 +98,9 @@ use althar_window::views::{Screen, TaskScreen, WindowView};
 use gpui_kit::driver::Session;
 use gpui_kit::test::{ElementSnapshot, TestQueryExt, TestWindowExt};
 use gpui_kit::{
-    AnyWindowHandle, App, AppContext as _, AsyncApp, Bounds, Context, Entity, ExternalPaths,
-    FileDropEvent, IntoElement, PaintedText, ParentElement as _, Pixels, PlatformInput, Render,
-    Styled as _, Window, div, px,
+    AnyWindowHandle, App, AppContext as _, AsyncApp, Bounds, ClipboardEntry, ClipboardItem,
+    Context, Entity, ExternalPaths, FileDropEvent, IntoElement, PaintedText, ParentElement as _,
+    Pixels, PlatformInput, Render, Styled as _, Window, div, px,
 };
 use serde_json::{Value, json};
 
@@ -100,6 +117,18 @@ const LOOK: Duration = Duration::from_millis(25);
 const STILL_LOOKS: u32 = 4;
 
 type Line = (String, async_channel::Sender<String>);
+
+/// The files shown in the file manager, in order.
+static SHOWN: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+/// Keeps a file that would be shown in the file manager, where a spec drives the app; whether it was kept.
+pub fn keeps_shown(path: &std::path::Path) -> bool {
+    let driven = std::env::var("ALTHAR_DRIVER").is_ok_and(|asked| !asked.is_empty());
+    if driven && let Ok(mut shown) = SHOWN.lock() {
+        shown.push(path.to_owned());
+    }
+    driven
+}
 
 /// The folders the folder picker answers with, once a spec has said (`choose folder`).
 static CHOSEN: Mutex<Option<Vec<PathBuf>>> = Mutex::new(None);
@@ -121,8 +150,34 @@ pub fn chosen_folders() -> Option<Vec<PathBuf>> {
     CHOSEN.lock().ok()?.clone()
 }
 
+/// What Althar said, the window gone, of where it is: title and words.
+static SAID_IN_TRAY: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
+
+/// Althar says, as a notification, that it is in the tray.
+pub fn said_in_tray(title: &str, body: &str) {
+    if let Ok(mut said) = SAID_IN_TRAY.lock() {
+        said.push((title.to_owned(), body.to_owned()));
+    }
+}
+
+/// How many times Althar has brought its window forward.
+static FORWARDS: AtomicUsize = AtomicUsize::new(0);
+
+/// Althar brought its window forward, or opened it again.
+pub fn came_forward() {
+    FORWARDS.fetch_add(1, Ordering::SeqCst);
+}
+
+/// Whether the driver has started: it outlives the window it started with.
+static STARTED: AtomicBool = AtomicBool::new(false);
+
 /// Starts the driver where `ALTHAR_DRIVER` asks for one.
-pub fn start(window: AnyWindowHandle, shell: Rc<Shell>, edge: Option<Rc<Edge>>, cx: &mut App) {
+///
+/// Called for each window opened: the first starts it, and it goes on with the window open now.
+pub fn start(shell: Rc<Shell>, cx: &mut App) {
+    if STARTED.swap(true, Ordering::SeqCst) {
+        return;
+    }
     // Only the frame a `tree` is read from: what an app draws besides would be kept for ever.
     observe::record(false);
     let Some(asked) = std::env::var("ALTHAR_DRIVER")
@@ -148,13 +203,27 @@ pub fn start(window: AnyWindowHandle, shell: Rc<Shell>, edge: Option<Rc<Edge>>, 
         return;
     }
     let mut session = Session::new();
-    session.add_window(window);
+    let mut driven = None;
     cx.spawn(async move |cx: &mut AsyncApp| {
         while let Ok((line, answer)) = heard.recv().await {
+            if let Some(said) = app_command(&line, &shell, cx) {
+                let _ = answer.send(said).await;
+                continue;
+            }
             // Each command acts on the window on show: the workspace's window shown last.
-            let Some((_, view)) = cx.update(|cx| shell.shown(cx)) else {
+            let window = shell.window.borrow().as_ref().map(|(window, _)| *window);
+            let shown = cx.update(|cx| shell.shown(cx));
+            let (Some(window), Some((_, view))) = (window, shown) else {
+                let none = said(Err("no window is open".to_owned()));
+                let _ = answer.send(none).await;
                 continue;
             };
+            if driven != Some(window) {
+                session = Session::new();
+                session.add_window(window);
+                driven = Some(window);
+            }
+            let edge = shell.edge.borrow().clone();
             let said = match workspace_command(&line, &shell, cx).await {
                 Some(said) => said,
                 None => run(&line, &view, window, edge.as_ref(), &mut session, cx).await,
@@ -211,6 +280,99 @@ fn serve(reader: impl BufRead, mut writer: impl Write, lines: &async_channel::Se
             break;
         }
     }
+}
+
+/// The app's own commands, answered whether or not a window is open; none where the line isn't one.
+fn app_command(line: &str, shell: &Rc<Shell>, cx: &mut AsyncApp) -> Option<String> {
+    let words: Vec<&str> = line.split_whitespace().collect();
+    let window = shell.window.borrow().as_ref().map(|(window, _)| *window);
+    let sheet = || {
+        let edge = shell.edge.borrow().clone();
+        edge.and_then(|edge| edge.shown_window())
+    };
+    // Done once this line is answered: the app may be gone before another is read.
+    let after = |cx: &mut AsyncApp, does: Box<dyn FnOnce(&mut App)>| {
+        cx.spawn(async move |cx: &mut AsyncApp| cx.update(does))
+            .detach();
+        Ok(json!({}))
+    };
+    let answer = match words.as_slice() {
+        ["windows"] => {
+            let active = window.and_then(|window| {
+                cx.update(|cx| window.update(cx, |_, window, _| window.is_window_active()))
+                    .ok()
+            });
+            Ok(json!({
+                "open": active.is_some(),
+                "id": window.map(|window| window.window_id().as_u64().to_string()),
+                "active": active == Some(true),
+                "forwards": FORWARDS.load(Ordering::SeqCst),
+            }))
+        }
+        ["quit"] => after(cx, Box::new(|cx| cx.dispatch_action(&crate::menus::Quit))),
+        ["tray", "click"] => match shell.edge.borrow().clone() {
+            Some(edge) => {
+                cx.update(|cx| edge.clicked(cx));
+                Ok(json!({}))
+            }
+            None => Err("the app has no edge".to_owned()),
+        },
+        // What the edge shows: the sheet, or the island round the notch.
+        ["tray", "tree"] => match sheet() {
+            Some(window) => tree(window, cx),
+            None => Err("the edge shows nothing".to_owned()),
+        },
+        ["tray", "press", x, y] => match sheet() {
+            Some(window) => {
+                let mut session = Session::new();
+                session.add_window(window);
+                return cx.update(|cx| session.execute(&format!("click {x} {y}"), cx));
+            }
+            None => Err("the edge shows nothing".to_owned()),
+        },
+        ["tray", "said"] => {
+            Ok(json!({ "said": SAID_IN_TRAY.lock().map(|said| said.clone()).unwrap_or_default() }))
+        }
+        ["computer", "states"] => Ok(json!({ "states": crate::computer::under_way() })),
+        ["reopen"] => {
+            let shell = shell.clone();
+            after(cx, Box::new(move |cx| shell.forward(cx)))
+        }
+        ["close", rest @ ..] => match (window, rest) {
+            (None, _) => Err("no window is open".to_owned()),
+            (Some(window), []) => after(
+                cx,
+                Box::new(move |cx| {
+                    let _ = window.update(cx, |_, window, _| window.remove_window());
+                }),
+            ),
+            (Some(window), ["reopening", "closing"]) => {
+                let shell = shell.clone();
+                after(
+                    cx,
+                    Box::new(move |cx| {
+                        let _ = window.update(cx, |_, window, cx| {
+                            window.remove_window();
+                            shell.forward(cx);
+                        });
+                    }),
+                )
+            }
+            (Some(window), ["reopening", "destroyed"]) => {
+                let shell = shell.clone();
+                after(
+                    cx,
+                    Box::new(move |cx| {
+                        let _ = window.update(cx, |_, window, _| window.remove_window());
+                        shell.forward(cx);
+                    }),
+                )
+            }
+            _ => Err("close reopening is closing or destroyed".to_owned()),
+        },
+        _ => return None,
+    };
+    Some(said(answer))
 }
 
 /// The workspaces' own commands, answered as the others are; none where the line isn't one.
@@ -331,9 +493,6 @@ async fn run(
             kept => Ok(json!({ "kept": kept == PictureKept::Kept })),
         });
     }
-    if let Some(rest) = line.trim().strip_prefix("drop ") {
-        return said(dropped(rest, window, cx));
-    }
     if line.trim() == "saves" {
         let offered = SAVES
             .lock()
@@ -351,7 +510,13 @@ async fn run(
         });
         return said(answer);
     }
+    if let ["pick" | "drag" | "drop" | "copy", "files", ..] = words.as_slice() {
+        return said(files(line.trim(), window, cx));
+    }
     let answer = match words.as_slice() {
+        ["clipboard"] => Ok(json!({
+            "text": cx.update(|cx| cx.read_from_clipboard().and_then(|held| held.text())),
+        })),
         ["ready"] => ready(view, window, cx).await,
         ["open", "home"] => open(Place::home(), view, cx).await,
         ["open", "project", id] => open(Place::project(*id), view, cx).await,
@@ -376,18 +541,6 @@ async fn run(
             Err(_) => Err(format!("still waits a number of ms, not {ms}")),
         },
         ["state"] => Ok(cx.update(|cx| state(view, cx))),
-        ["tray", "click"] => match edge {
-            Some(edge) => {
-                cx.update(|cx| edge.clicked(cx));
-                Ok(json!({}))
-            }
-            None => Err("the app has no edge".into()),
-        },
-        // What the edge shows: the sheet, or the island round the notch.
-        ["tray", "tree"] => match edge.and_then(|edge| edge.shown_window()) {
-            Some(window) => tree(window, cx),
-            None => Err("the edge shows nothing".into()),
-        },
         // The pointer onto the island, or off it, as the watch on it says where there is one to move.
         ["tray", "point", on] => match edge {
             Some(edge) => {
@@ -404,13 +557,16 @@ async fn run(
                 "pointed": stands.pointed,
             })),
         })),
-        ["quit"] => {
-            // Asked once this line is answered: the app may be gone before another is read.
-            cx.spawn(async move |cx: &mut AsyncApp| {
-                cx.update(|cx| cx.dispatch_action(&crate::menus::Quit));
-            })
-            .detach();
+        ["menu", "report"] => {
+            cx.update(|cx| cx.dispatch_action(&crate::menus::Report));
             Ok(json!({}))
+        }
+        ["features"] => Ok(cx.update(|cx| {
+            let host = view.read(cx).host();
+            json!({ "accounts": host.accounts(), "changes": host.changes_features() })
+        })),
+        ["shown"] => {
+            Ok(json!({ "shown": SHOWN.lock().map(|shown| shown.clone()).unwrap_or_default() }))
         }
         ["tree"] => tree(window, cx),
         ["blur"] => cx
@@ -525,36 +681,6 @@ fn said(answer: Result<Value, String>) -> String {
     }
 }
 
-/// Files dragged over the window and dropped at a place of it: `<x> <y> ["<path>", …]`.
-fn dropped(rest: &str, window: AnyWindowHandle, cx: &mut AsyncApp) -> Result<Value, String> {
-    let mut parts = rest.splitn(3, ' ');
-    let mut at = || parts.next()?.parse::<f32>().ok();
-    let (Some(x), Some(y)) = (at(), at()) else {
-        return Err("drop names where, x then y".into());
-    };
-    let paths: Vec<PathBuf> = serde_json::from_str(parts.next().unwrap_or_default())
-        .map_err(|error| format!("drop's paths aren't a JSON list: {error}"))?;
-    let position = gpui_kit::point(px(x), px(y));
-    let events = [
-        FileDropEvent::Entered {
-            position,
-            paths: ExternalPaths(paths.into_iter().collect()),
-        },
-        FileDropEvent::Pending { position },
-        FileDropEvent::Submit { position },
-    ];
-    for event in events {
-        cx.update(|cx| {
-            window.update(cx, |_, window, cx| {
-                window.dispatch_event(PlatformInput::FileDrop(event), cx);
-                window.refresh();
-            })
-        })
-        .map_err(|_| "the window has closed".to_owned())?;
-    }
-    Ok(json!({}))
-}
-
 /// The folders `choose folder` names: a JSON list of paths, or one path, the rest of the line.
 fn chosen(rest: &str) -> Result<Vec<PathBuf>, String> {
     let rest = rest.trim();
@@ -572,6 +698,50 @@ fn chosen(rest: &str) -> Result<Vec<PathBuf>, String> {
     Ok(vec![PathBuf::from(rest)])
 }
 
+/// Files on disk as the person hands them to the window: picked, held over it and let go, or copied.
+fn files(line: &str, window: AnyWindowHandle, cx: &mut AsyncApp) -> Result<Value, String> {
+    let mut words = line.splitn(3, ' ');
+    let verb = words.next().unwrap_or_default();
+    let rest = words.nth(1).unwrap_or_default();
+    let (at, listed) = match verb {
+        "drag" | "drop" => {
+            let mut parts = rest.splitn(3, ' ');
+            let mut number = || parts.next().and_then(|word| word.parse::<f32>().ok());
+            let (Some(x), Some(y)) = (number(), number()) else {
+                return Err(format!("{verb} files takes a point of the window"));
+            };
+            (gpui_kit::point(px(x), px(y)), parts.next().unwrap_or(""))
+        }
+        _ => (Default::default(), rest),
+    };
+    let event = if verb == "drop" {
+        FileDropEvent::Submit { position: at }
+    } else {
+        let paths = chosen(listed)?;
+        if verb == "pick" {
+            cx.update(|cx| cx.set_global(FilesPicked(paths)));
+            return Ok(json!({}));
+        }
+        let paths = ExternalPaths(paths.into());
+        if verb == "copy" {
+            let entries = vec![ClipboardEntry::ExternalPaths(paths)];
+            cx.update(|cx| cx.write_to_clipboard(ClipboardItem { entries }));
+            return Ok(json!({}));
+        }
+        FileDropEvent::Entered {
+            position: at,
+            paths,
+        }
+    };
+    cx.update(|cx| {
+        window.update(cx, |_, window, cx| {
+            window.dispatch_event(PlatformInput::FileDrop(event), cx);
+        })
+    })
+    .map(|()| json!({}))
+    .map_err(|_| "the window has closed".to_owned())
+}
+
 /// What a frame drawn now shows: each observed part and each line of text, as the specs' driver finds them.
 fn tree(window: AnyWindowHandle, cx: &mut AsyncApp) -> Result<Value, String> {
     cx.update(|cx| {
@@ -583,6 +753,8 @@ fn tree(window: AnyWindowHandle, cx: &mut AsyncApp) -> Result<Value, String> {
             window.render_frame(cx);
             let lines = observe::painted_text(window);
             let nodes = observe::nodes(window);
+            // What is under a modal dialog is hidden from assistive technology, as a page's is.
+            let modal = observe::modal_layer(&nodes);
             let viewport = window.viewport_size();
             // Read before the frame is forgotten, and a line's runs with it.
             let texts: Vec<Value> = (lines.iter().enumerate())
@@ -601,7 +773,14 @@ fn tree(window: AnyWindowHandle, cx: &mut AsyncApp) -> Result<Value, String> {
                 .iter()
                 .map(|part| {
                     let node = nodes.iter().find(|node| node.path == part.path());
-                    element(part, node)
+                    let mut said = element(part, node);
+                    if node
+                        .zip(modal)
+                        .is_some_and(|(node, modal)| node.layer < modal)
+                    {
+                        said["under"] = true.into();
+                    }
+                    said
                 })
                 .collect();
             facts["texts"] = texts.into();
@@ -654,8 +833,7 @@ fn element(element: &ElementSnapshot, node: Option<&observe::Node>) -> Value {
         said["number"] = number.into();
     }
     if let Some(node) = node {
-        // The lines painted before it are of what is under it; and what it is seen through.
-        said["from"] = node.lines.start.into();
+        // What it is seen through.
         said["clip"] = bounds(node.clip);
         if let Some(level) = node.node.level() {
             said["level"] = level.into();
@@ -689,7 +867,8 @@ fn role_name(role: gpui_kit::Role) -> String {
         .collect()
 }
 
-/// A line of text as it was painted: its words, its box where it was drawn, and whether any of it shows.
+/// A line of text as it was painted: its words, its box where it was drawn, what it is seen through, and whether any of it
+/// shows.
 fn text(line: &PaintedText, viewport: Bounds<Pixels>) -> Value {
     let drawn = line.paint_scale.map_bounds(line.bounds);
     let runs: Vec<Value> = (observe::runs_of(line).iter())
@@ -698,11 +877,19 @@ fn text(line: &PaintedText, viewport: Bounds<Pixels>) -> Value {
             json!({ "text": run.text.as_ref(), "bounds": bounds(drawn) })
         })
         .collect();
+    let pieces: Vec<Value> = (observe::pieces_of(line).iter())
+        .map(|piece| {
+            let drawn = piece.paint_scale.map_bounds(piece.bounds);
+            json!({ "text": piece.text.as_ref(), "bounds": bounds(drawn) })
+        })
+        .collect();
     json!({
         "runs": runs,
+        "pieces": pieces,
         "text": line.text.as_ref(),
         "whole": observe::whole_of(line),
         "bounds": bounds(drawn),
+        "clip": bounds(line.content_mask),
         "visible": line.opacity > 0. && shows(drawn, line.content_mask, viewport),
     })
 }

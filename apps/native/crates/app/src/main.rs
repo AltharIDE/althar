@@ -329,6 +329,7 @@ fn main() {
             elsewhere,
             window: RefCell::new(None),
             frame: RefCell::new(None),
+            opening: Cell::new(false),
             quitting: Cell::new(false),
             services,
             quit_state,
@@ -473,6 +474,8 @@ pub(crate) struct Shell {
     window: RefCell<Option<(AnyWindowHandle, Entity<WindowView>)>>,
     /// What the OS window holds: a window for each workspace it has shown.
     pub(crate) frame: RefCell<Option<Entity<Frame>>>,
+    /// A window is being opened, and isn't Althar's yet.
+    opening: Cell<bool>,
     /// Quitting: the runtime is stopping, and the app quits once it has.
     quitting: Cell<bool>,
     services: Arc<Services>,
@@ -634,6 +637,7 @@ impl Shell {
     }
 
     fn open_window(self: &Rc<Shell>, cx: &mut App) {
+        self.opening.set(true);
         // 1280×840, centred, never smaller than 880×600, as Electron's opens (althar_shell::windows).
         let (width, height) = window_size().unwrap_or(OPENS_AT);
         let bounds =
@@ -716,11 +720,13 @@ impl Shell {
             // stays alive in it, as GPUI can't hide or move an OS window once open.
             // The edge steps aside while it is in front, once the window's own update is over.
             let steps_aside = shell.clone();
+            let fronted = shell.services.clone();
             let frame = cx.new(|cx| {
                 cx.observe_window_activation(window, move |frame: &mut Frame, window, cx| {
                     let active = window.is_window_active();
                     hooks.focused(active.then(|| ATTENTION_HERE.to_owned()));
                     if active {
+                        fronted.usage().window_opened();
                         frame.shown().read(cx).came_forward(cx);
                     }
                     let shell = steps_aside.clone();
@@ -740,6 +746,7 @@ impl Shell {
         let shell = self.clone();
         cx.spawn(async move |cx: &mut AsyncApp| {
             let opened = opening.await;
+            shell.opening.set(false);
             if let Err(error) = &opened {
                 eprintln!("Althar's window didn't open: {error}");
             }
@@ -752,6 +759,7 @@ impl Shell {
                     pages::show_beside(view.clone(), cx);
                     pages::open_from(&view, shell.services.preferences().clone(), cx);
                 });
+                shell.services.usage().window_opened();
                 shell
                     .app_quit
                     .windows
@@ -769,9 +777,7 @@ impl Shell {
                     }
                 });
                 #[cfg(feature = "test-hooks")]
-                cx.update(|cx| {
-                    hooks::start(window, shell.clone(), shell.edge.borrow().clone(), cx)
-                });
+                cx.update(|cx| hooks::start(shell.clone(), cx));
                 #[cfg(not(feature = "test-hooks"))]
                 let _ = cx;
             }
@@ -1302,7 +1308,9 @@ impl Shell {
                 .update(cx, |_, window, _| window.activate_window())
                 .is_ok()
         });
-        if !shown {
+        #[cfg(feature = "test-hooks")]
+        hooks::came_forward();
+        if !shown && !self.opening.get() {
             self.open_window(cx);
         }
         cx.activate(true);
@@ -1322,6 +1330,8 @@ impl Shell {
             return;
         }
         *self.window.borrow_mut() = None;
+        // What it held goes with it: a question is asked in the window opened next, never in one gone.
+        *self.frame.borrow_mut() = None;
         computer::stop(words().main.processes.computer.window_closed);
         self.window_hooks.focused(None);
         if let Some(edge) = self.edge.borrow().clone() {
@@ -1329,9 +1339,17 @@ impl Shell {
         }
         // With no window left to draw, the background work starts all the same (Electron's `window-all-closed`).
         self.services.launch().first_screen();
-        self.app_quit
-            .windows
-            .store(0, std::sync::atomic::Ordering::SeqCst);
+        // Quit's question went with it: a Cancel, which brings a window back where nothing else keeps Althar in reach.
+        if !self.opening.get() {
+            self.app_quit
+                .windows
+                .store(0, std::sync::atomic::Ordering::SeqCst);
+        }
+        let asked = self.quit_state.window_closed();
+        // Another is on its way, asked for as this one went: Althar isn't left without one.
+        if asked || self.opening.get() {
+            return;
+        }
         if !self.quit_testing.without_asking {
             self.quit_state.last_closed();
             return;
