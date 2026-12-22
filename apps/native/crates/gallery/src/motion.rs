@@ -575,11 +575,7 @@ impl Host for Sampled<'_, '_> {
         // first waits, as each act of user-event's does.
         if self.recorder.samples.is_empty() {
             match op {
-                Op::Focus(_) | Op::Frame | Op::Park => {
-                    // What the focus starts shows from the frame after the first, as anything the play does.
-                    let tree = &mut *self.tree;
-                    return self.recorder.showing(Some(true), || tree.apply(op));
-                }
+                Op::Focus(_) | Op::Frame | Op::Park => return self.tree.apply(op),
                 _ => self.recorder.sample(self.tree)?,
             }
         }
@@ -1333,9 +1329,9 @@ fn moves_as_styled(pairs: &[(&Row, Option<&Row>)]) -> Option<bool> {
         (f32::from(size.width), f32::from(size.height))
     };
     let (width, height) = size(row);
-    let changed = said.iter().any(|(_, other)| {
+    let changed = said.iter().any(|(moves, other)| {
         let (wide, tall) = size(other);
-        !near(wide, width) || !near(tall, height) || colours(other) != ink
+        !near(wide, width) || !near(tall, height) || (!moves.sized && colours(other) != ink)
     });
     Some(moved || (ran && changed))
 }
