@@ -337,8 +337,12 @@ impl TalkScreen {
 
     /// Opens an address of the conversation's: a run's beside it, a link where the person has links open. The run to
     /// start again, where the link is to one of the project's that has stopped.
-    fn opens_address(&self, url: &str, run: Option<RunOpen>, cx: &mut App) -> Option<PageRun> {
-        self.with_runs(|runs| opens(Some(&self.project_id), url, run, runs, cx))
+    fn opens_address(&self, url: &str, run: Option<RunOpen>, cx: &mut App) {
+        let model = self.model.clone();
+        let again = Box::new(move |run: PageRun, _: &mut App| {
+            model.run_project(run.opened.runnable_id.as_deref());
+        });
+        self.with_runs(|runs| opens(Some(&self.project_id), url, run, runs, again, cx));
     }
 
     /// What the conversation has of runs, for the page beside it; none before it is read.
@@ -416,14 +420,8 @@ impl TalkScreen {
             }
             ThreadAct::StopRun(id) => model.conversation().stop_launch(&id),
             ThreadAct::RunAgain(runnable) => model.run_project(runnable.as_deref()),
-            ThreadAct::OpenUrl(url) => {
-                if let Some(again) = self.opens_address(&url, None, cx) {
-                    model.run_project(again.opened.runnable_id.as_deref());
-                }
-            }
-            ThreadAct::OpenRun(url, run) => {
-                self.opens_address(&url, Some(run), cx);
-            }
+            ThreadAct::OpenUrl(url) => self.opens_address(&url, None, cx),
+            ThreadAct::OpenRun(url, run) => self.opens_address(&url, Some(run), cx),
             // A review's findings and comments on lines are a task's.
             ThreadAct::OpenFindings { .. } | ThreadAct::OpenComment { .. } => {}
             ThreadAct::OpenArtifact { project_id, .. } => {
