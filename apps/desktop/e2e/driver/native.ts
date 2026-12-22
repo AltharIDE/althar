@@ -1,8 +1,18 @@
 import { type ChildProcess, execFileSync, spawn } from 'node:child_process'
-import { createWriteStream, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import {
+  createWriteStream,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { createConnection, type Socket } from 'node:net'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { delimiter, dirname, join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 
 import { budget } from '@althar/testing/budget'
@@ -196,6 +206,14 @@ export const launchNative = async (home: string, env: Record<string, string>, op
   const folder = mkdtempSync(join(tmpdir(), 'althar-native-'))
   const socket = join(folder, 'driver.sock')
   const log = join(home, 'native.log')
+  // What GPUI itself opens outside goes past what the app catches: written down, where the system opens it by a program on
+  // the path.
+  const [opener, outside] = [join(folder, 'bin'), join(folder, 'outside')]
+  mkdirSync(opener)
+  writeFileSync(outside, '')
+  writeFileSync(join(opener, 'xdg-open'), `#!/bin/sh\nprintf '%s\\n' "$1" >> '${outside}'\n`, { mode: 0o755 })
+  /** How many of those were asked for already. */
+  let asked = 0
   // The engine its pages run on, from this computer rather than downloaded again for each spec (`ALTHAR_NATIVE_WEB`, a
   // folder the app fetched one into), its cache the spec's own.
   const engines = process.env.ALTHAR_NATIVE_WEB
@@ -208,9 +226,11 @@ export const launchNative = async (home: string, env: Record<string, string>, op
   /** Starts the app on the home, until its first screen shows. */
   const start = async (link?: string) => {
     rmSync(socket, { force: true })
+    const given = appEnv(home, env)
     const child = spawn(program(), link === undefined ? [] : [link], {
       env: {
-        ...appEnv(home, env),
+        ...given,
+        PATH: `${opener}${delimiter}${given.PATH ?? ''}`,
         ...(options.voice === undefined ? {} : { ALTHAR_FAKE_VOICE: options.voice }),
         ALTHAR_DRIVER: `socket:${socket}`,
       },
@@ -871,7 +891,12 @@ export const launchNative = async (home: string, env: Record<string, string>, op
       if (code !== 0) throw new Error(`The second launch ended with ${code}, not handing its link over`)
     },
     catchOutside: () => say('outside catch'),
-    outside: async () => (await hooks.ask('outside')).opened as ReadonlyArray<string>,
+    outside: async () => {
+      const lines = readFileSync(outside, 'utf8').split('\n').slice(0, -1)
+      const opened = [...((await hooks.ask('outside')).opened as ReadonlyArray<string>), ...lines.slice(asked)]
+      asked = lines.length
+      return opened
+    },
     catchButtons: () => say('buttons catch'),
     buttons: async () => (await hooks.ask('buttons')).asked as ReadonlyArray<'minimize' | 'maximize' | 'unmaximize'>,
     attention: {
