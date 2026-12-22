@@ -621,10 +621,6 @@ impl Host for AppHost {
         self.behind(move || services.allow_folder(&still_found(&found?)?, GRANT_WAIT))
     }
 
-    fn clear_pages(&self) -> Option<BoxedLocal<bool>> {
-        Some(self.behind(crate::pages::clear_all))
-    }
-
     fn save_picture(&self, address: &str, name: &str) -> BoxedLocal<PictureKept> {
         crate::save_picture::save(
             address.to_owned(),
