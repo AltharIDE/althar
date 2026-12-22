@@ -4,10 +4,14 @@
 
 mod board_fixtures;
 
-use althar_contract::{Draft, DraftStep, TaskCard};
+use std::collections::HashMap;
+use std::rc::Rc;
+
+use althar_contract::{Draft, DraftStep, TaskCard, ThreadItem};
 use althar_window::features::project::drafting_card::{
-    LaunchPhase, being_drafted, draft_of_card, phase_of,
+    LaunchPhase, being_drafted, draft_of_card, phase_of, place, stand_in_id,
 };
+use althar_window::shared::items::model::id_of;
 use board_fixtures::{decoded, over, task_json};
 use serde_json::{Value, json};
 
@@ -157,4 +161,99 @@ fn follows_drafting_through_brief_sizing_lead_review_and_ending_allowing_review_
         })),
         LaunchPhase::End
     );
+}
+
+fn said(id: &str, at: &str) -> Value {
+    json!({
+        "id": id, "sequence": 1, "createdAt": at, "agentId": null, "kind": "user_message",
+        "content": { "text": "Add a retry", "links": [], "pictures": [], "files": [] },
+    })
+}
+
+fn task_item(id: &str, with: Value) -> Value {
+    json!({
+        "id": id, "sequence": 2, "createdAt": "2026-10-01T10:01:00.000Z", "agentId": null, "kind": "task",
+        "content": over(task_json(json!({})), with),
+    })
+}
+
+fn items(all: Vec<Value>) -> Rc<Vec<ThreadItem>> {
+    Rc::new(serde_json::from_value(Value::Array(all)).unwrap_or_else(|failed| panic!("{failed}")))
+}
+
+fn ids(items: &[ThreadItem]) -> Vec<&str> {
+    items.iter().map(id_of).collect()
+}
+
+fn of_task(task: &str) -> Draft {
+    draft(|draft| {
+        draft.key = format!("draft_{task}");
+        draft.task_id = Some(task.to_owned());
+        draft.title = Some("Add a retry".to_owned());
+        draft.slug = Some("add-a-retry".to_owned());
+    })
+}
+
+#[test]
+fn a_draft_not_yet_a_task_shows_after_the_thread() {
+    let thread = items(vec![said("i1", "2026-10-01T10:00:00.000Z")]);
+    let placed = place(&thread, &[draft(|_| {})], &mut HashMap::new());
+    assert_eq!(placed.shown.len(), 1);
+    assert_eq!(ids(&placed.items), ["i1"]);
+}
+
+#[test]
+fn a_draft_that_is_a_task_stands_where_the_thread_was_until_its_card_is_read_there() {
+    let mut heard = HashMap::new();
+    let first = said("i1", "2026-10-01T10:00:00.000Z");
+    let second = said("i2", "2026-10-01T10:02:00.000Z");
+    let drafts = [of_task("t9")];
+    place(&items(vec![first.clone()]), &drafts, &mut heard);
+    // What the person says from then on comes after it.
+    let placed = place(
+        &items(vec![first.clone(), second.clone()]),
+        &drafts,
+        &mut heard,
+    );
+    assert_eq!(ids(&placed.items), ["i1", &stand_in_id("t9"), "i2"]);
+    assert!(placed.shown.is_empty());
+    let ThreadItem::TaskItem(stands) = &placed.items[1] else {
+        panic!("a task's card stands there");
+    };
+    let filled = placed
+        .in_place(&stands.content)
+        .expect("its draft fills it");
+    assert_eq!(filled.key, "draft_t9");
+    // Its card read, that is where it shows.
+    let card = task_item(
+        "i3",
+        json!({ "taskId": "t9", "phase": "drafting", "plan": null }),
+    );
+    let placed = place(&items(vec![first, card, second]), &drafts, &mut heard);
+    assert_eq!(ids(&placed.items), ["i1", "i3", "i2"]);
+}
+
+#[test]
+fn a_plan_that_is_in_is_the_threads_card() {
+    let mut planned = of_task("t1");
+    planned.planned = true;
+    let thread = items(vec![task_item("i1", json!({}))]);
+    let placed = place(&thread, &[planned], &mut HashMap::new());
+    assert!(placed.in_place(&card(json!({}))).is_none());
+}
+
+#[test]
+fn a_card_read_before_its_draft_is_heard_to_be_its_task_is_filled_by_the_draft_of_its_title() {
+    let thread = items(vec![task_item(
+        "i1",
+        json!({ "phase": "drafting", "plan": null }),
+    )]);
+    let live = draft(|draft| draft.title = Some("Add a retry".to_owned()));
+    let placed = place(&thread, &[live], &mut HashMap::new());
+    assert!(placed.shown.is_empty());
+    let read = card(json!({ "phase": "drafting", "plan": null }));
+    assert_eq!(placed.in_place(&read).unwrap().key, "draft_1");
+    // With nothing live to fill it, it says it is being drafted all the same.
+    let placed = place(&thread, &[], &mut HashMap::new());
+    assert_eq!(placed.in_place(&read).unwrap().key, "task:t1");
 }

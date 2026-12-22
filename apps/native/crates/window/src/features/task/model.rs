@@ -6,7 +6,7 @@
 //! held over the head as read until a head read after its answer is in (`shows`), so a read from before never takes it
 //! back. What its lead is saying and what its commands print are heard while it shows, and held apart.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -25,6 +25,8 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 use super::goal::{GoalChange, next_goal};
+use super::outputs::Outputs;
+use crate::data::models::{Models, Watching};
 use crate::model::{Scope, State};
 use crate::shared::calls::unmoved_why;
 use crate::shared::composer::attachments::{Attachments, Outgoing, Said};
@@ -40,6 +42,7 @@ use crate::shared::models::agents::can_pick;
 use crate::shared::models::model_names::ModelNames;
 use crate::shared::models::{Choice, upcoming_on};
 use crate::shared::thread::blocks::ThreadSource;
+use crate::shared::thread::cards::Cards;
 use crate::shared::thread::lines::fold_lines::fold_lines;
 use crate::shared::thread::rounds::{RoundBlock, rounds_of};
 use crate::shared::thread::turn_time::turns_by_id;
@@ -69,6 +72,7 @@ pub mod doing {
     pub const LEAVE_AFTER_MERGE: &str = "leave-after-merge";
     pub const MARK_DONE: &str = "mark-done";
     pub const KEEP: &str = "keep";
+    pub const BRING_IN: &str = "bring-in";
     pub const PUSH_FROM_WORKER: &str = "push-from-worker";
 }
 
@@ -95,8 +99,12 @@ pub struct TaskModel {
     composing: Composing,
     draft: String,
     status: Watch<Status>,
-    models: Watch<Vec<AgentModels>>,
+    models: Models,
+    /// While it shows, it hears the models, read again as it comes up.
+    watching: RefCell<Option<Watching>>,
     live: LiveThread,
+    cards: Cards,
+    outputs: Outputs,
     shows: State<Vec<Showing>>,
     pressed: Cell<u64>,
     ship_pressed: State<Option<ShipUnderWay>>,
@@ -144,8 +152,10 @@ impl TaskModel {
             move || scope.changed()
         };
         let status = workspace.reads().watch(&keys::status(), false, told(scope));
-        let models = workspace.reads().watch(&keys::models(), false, told(scope));
+        let models = Models::of(&workspace);
         TaskModel {
+            cards: Cards::new(workspace.clone(), &conversation, scope),
+            outputs: Outputs::new(workspace.clone(), thread_id, conversation.clone(), scope),
             conversation,
             lead,
             composer,
@@ -154,6 +164,7 @@ impl TaskModel {
             draft,
             status,
             models,
+            watching: RefCell::default(),
             live: LiveThread::new(workspace.clone(), thread_id, scope),
             shows: State::new(Vec::new(), scope),
             pressed: Cell::new(0),
@@ -172,7 +183,10 @@ impl TaskModel {
         self.shown.set(shown);
         self.conversation.set_shown(shown);
         self.status.set_shown(shown);
-        self.models.set_shown(shown);
+        *self.watching.borrow_mut() = shown.then(|| {
+            let scope = self.scope.clone();
+            self.models.watch(move || scope.changed())
+        });
         if !shown {
             self.live.forget();
             self.seen.set(false);
@@ -203,6 +217,11 @@ impl TaskModel {
             });
         }
         moved
+    }
+
+    /// The cards its agent leaves for the person to press.
+    pub fn cards(&self) -> &Cards {
+        &self.cards
     }
 
     pub fn thread_id(&self) -> &str {
@@ -277,12 +296,12 @@ impl TaskModel {
     }
 
     pub fn models(&self) -> Option<Rc<Vec<AgentModels>>> {
-        self.models.data()
+        self.models.known()
     }
 
     /// The naming of models and efforts, as they are known now.
     pub fn names(&self) -> ModelNames {
-        let models = self.models.data();
+        let models = self.models.known();
         let status = self.status.data();
         ModelNames::new(
             models.as_ref().map(|models| models.as_slice()),
@@ -1029,6 +1048,11 @@ impl TaskModel {
         )
     }
 
+    /// The presses on what it made.
+    pub fn outputs(&self) -> &Outputs {
+        &self.outputs
+    }
+
     /// Its Ship as pressed here, under way at once, until a read has it under way, or it failed.
     pub fn ship_pressed(&self) -> Option<ShipUnderWay> {
         self.ship_pressed.read(Clone::clone)
@@ -1037,11 +1061,10 @@ impl TaskModel {
     /// Ships what waits on its branch for Ship, on its own route: its review first where the route has one, then the
     /// commits go up, as far as the route goes.
     pub fn ship(&self) {
-        let route: Option<ShipRoute> = self.conversation.head().and_then(|head| {
-            head.task
-                .ship_route
-                .as_ref()
-                .map(|route| route.route.clone())
+        let choice = self.outputs.ship_choice();
+        let route: Option<ShipRoute> = choice.clone().or_else(|| {
+            let head = self.conversation.head()?;
+            Some(head.task.ship_route.as_ref()?.route.clone())
         });
         if let Some(route) = route {
             let at = if route.review {
@@ -1056,10 +1079,17 @@ impl TaskModel {
                 extra: Default::default(),
             }));
         }
-        let press = self.on_task::<calls::Ship>(doing::SHIP, None, json!({}));
-        let pressed = self.ship_pressed.clone();
+        let with = match &choice {
+            Some(route) => json!({ "route": route }),
+            None => json!({}),
+        };
+        let press = self.on_task::<calls::Ship>(doing::SHIP, None, with);
+        let (pressed, outputs) = (self.ship_pressed.clone(), self.outputs.clone());
         self.scope.detach(async move {
-            press.await;
+            // Shipped, the choice was this Ship's. Refused, it stays, for the next press.
+            if press.await {
+                outputs.choose_route(None);
+            }
             pressed.set(None);
         });
     }
@@ -1096,11 +1126,7 @@ impl TaskModel {
 
     /// Pushes the task's branch to its pull request, up to the commit the person saw.
     pub fn push(&self, head: &str, url: &str) {
-        self.go(self.on_task::<calls::Push>(
-            doing::PUSH,
-            None,
-            json!({ "head": head, "url": url }),
-        ));
+        self.outputs.push(head, url);
     }
 
     /// Marks each of these draft pull requests ready for review, in turn.

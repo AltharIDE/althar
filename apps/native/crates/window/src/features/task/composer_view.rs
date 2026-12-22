@@ -697,7 +697,9 @@ impl Render for ComposerPane {
         if let Some(notice) = self.notice(&head, &items) {
             composer = composer.notice(notice);
         }
-        if let Some(goal) = self.goal(&head, &me) {
+        // /goal picked shows the goal itself where it is typed: its line over the composer steps aside.
+        let commanding = drafts.text(&draft).starts_with("/goal ");
+        if let Some(goal) = self.goal(&head, &me).filter(|_| !commanding) {
             composer = composer.above(goal);
         }
         if let Some(session) = session

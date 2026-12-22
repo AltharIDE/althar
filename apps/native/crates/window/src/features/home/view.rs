@@ -130,9 +130,8 @@ impl HomeScreen {
         // What is written in the home's composer, kept as the renderer kept it (`althar.drafts`).
         let drafts = Drafts::of(&saved, &scope);
         let ask = AskModel::new(&saved, &drafts, &coordinators, &scope);
-        // The window's merges, wherever Merge was pressed: until the window keeps them for every screen, the home's
-        // own.
-        let merges = Merges::new(&scope);
+        // The window's merges, wherever Merge was pressed.
+        let merges = Merges::of(&workspace, &scope);
         let model = HomeModel::new(workspace.clone(), merges, &scope);
         let told = {
             let scope = scope.clone();

@@ -190,6 +190,8 @@ pub struct TaskLaunchProps {
     pub end: Option<TaskEnd>,
     pub default_end: Option<TaskEnd>,
     pub rule_end: Option<TaskEnd>,
+    /// Projects have no rule for how a task ends, so no ending's note says it is the rule's.
+    pub no_rule: bool,
     pub project: SharedString,
     pub estimate: Option<SharedString>,
     pub limited: Option<Limited>,
@@ -1294,7 +1296,7 @@ impl RenderOnce for TaskLaunch {
                 );
                 for one in ENDS {
                     let words_of = task_end_text(one);
-                    let hint: SharedString = if one == rule_end {
+                    let hint: SharedString = if one == rule_end && !props.no_rule {
                         text.rule_note(&props.project, &words_of.note).into()
                     } else {
                         words_of.note.clone()

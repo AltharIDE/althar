@@ -301,6 +301,15 @@ pub struct TaskMarkProps {
     pub last: bool,
 }
 
+impl TaskCardWords {
+    /// The status in another word than the kit's: Ready, where the board says it so.
+    pub fn status(status: TaskStatus, word: impl Into<SharedString>) -> TaskCardWords {
+        TaskCardWords {
+            status: [(status_class(status).to_owned(), word.into())].into(),
+        }
+    }
+}
+
 type OnJump = Rc<dyn Fn(&mut Window, &mut App)>;
 
 /// The line that marks where a task changed.

@@ -16,7 +16,7 @@ use jiff::Timestamp;
 
 use super::model::ProjectModel;
 use super::rooms::{HomeRoom, Pane, Room, home_of, shown_of, toggled};
-use super::talk_view::TalkScreen;
+use super::talk_view::{Said, TalkScreen};
 use super::view::{On, ProjectIntent, ProjectShown, project};
 use crate::features::board::lanes::{lanes_of, yours_of};
 use crate::features::board::needs::{first_need_of, needs_of};
@@ -26,7 +26,7 @@ use crate::shared::code::bench::{BenchWidth, TALK_BENCH};
 use crate::shared::composer::open_coordinator::{Coordinators, Showing};
 use crate::state::Saved;
 use crate::views::live::{Live, scope};
-use crate::views::{Goes, typing};
+use crate::views::{Goes, taken};
 
 /// Whether the conversation is on the right of the board, as the person last put it.
 const SWAPPED: &str = "althar.swapped";
@@ -57,6 +57,7 @@ pub struct ProjectScreen {
     shown: bool,
     /// Its board is read, or said why it can't be.
     ready: bool,
+    _saying: Option<Subscription>,
     _telling: Task<()>,
     _observing: [Subscription; 2],
 }
@@ -108,6 +109,7 @@ impl ProjectScreen {
             shown: false,
             ready: false,
             saved,
+            _saying: None,
             _telling: telling,
             _observing: observing,
         }
@@ -132,11 +134,19 @@ impl ProjectScreen {
             let talk = cx.new(|cx| {
                 TalkScreen::new(&project, &thread_id, conversation, live, goes, saved, cx)
             });
+            // Said from under the board, the conversation comes back for the answer.
+            self._saying = Some(cx.subscribe(&talk, |this, _, _: &Said, cx| {
+                let panes = shown_of(this.room);
+                if panes.board && !panes.talk {
+                    this.asked(ProjectIntent::TogglePane(Pane::Talk), cx);
+                }
+            }));
             self.talk = Some(talk);
         }
         let panes = shown_of(self.room);
         if let Some(talk) = &self.talk {
-            let shows = self.shown && panes.talk;
+            // Its composer shows under the board where the conversation doesn't.
+            let shows = self.shown && (panes.talk || panes.board);
             talk.update(cx, |talk, cx| talk.set_shown(shows, cx));
         }
         let shows = self.shown && panes.board;
@@ -201,7 +211,7 @@ impl ProjectScreen {
         cx: &mut Context<ProjectScreen>,
     ) -> bool {
         let modifiers = keystroke.modifiers;
-        if modifiers.control || modifiers.alt || modifiers.platform || typing(window) {
+        if modifiers.control || modifiers.alt || modifiers.platform || taken(window, cx) {
             return false;
         }
         // The home's panes: away from it, there is no layout to change.
@@ -317,6 +327,12 @@ impl Render for ProjectScreen {
             Some(talk) => talk.clone().into_any_element(),
             None => div().size_full().into_any_element(),
         };
+        let panes = shown_of(self.room);
+        let docked = self
+            .talk
+            .as_ref()
+            .filter(|_| panes.board && !panes.talk)
+            .map(|talk| talk.read(cx).composer().clone().into_any_element());
         self.width
             .resized(f64::from(f32::from(window.viewport_size().width)));
         let width = self.width.width(None) as f32;
@@ -331,13 +347,14 @@ impl Render for ProjectScreen {
                 first_need: first_need.as_deref(),
                 needs: &needs,
                 room: self.room,
-                panes: shown_of(self.room),
+                panes,
                 swapped: self.swapped,
                 keys: self.shown,
                 error: error.as_deref(),
                 talk_width: width,
                 divider: Some(divider),
                 conversation,
+                docked,
                 board: self.board.clone().into_any_element(),
             },
             on,

@@ -30,6 +30,7 @@ use althar_kit_chrome::task_menu::{
     TaskMenuHandlers, TaskMenuProps,
 };
 use althar_kit_chrome::title_bar::{Lights, TitleBar, TitleBarProps};
+use althar_kit_outputs::{NoOutputs, NoOutputsProps};
 use althar_kit_reads::shell::ThreadShellProvider;
 use althar_kit_thread::part::Held;
 use althar_kit_thread::task_face::{TaskFace, clear};
@@ -51,6 +52,9 @@ use jiff::Timestamp;
 use super::calls_view::{CallAct, OnCall, calls};
 use super::composer_view::{ComposerPane, Ways, lead_name};
 use super::model::{TaskModel, ToClose, doing, presses};
+use super::no_outputs::{looked_of, nothing_of};
+use super::outputs::has_outputs;
+use super::outputs_view::{Shown, outputs};
 use super::rounds_view::{Reviewing, Rounds, reviewing_line};
 use super::standing::{
     Face, StandingBy, StepStands, calls_of, elapsed_of, opening_face, status_of, steps_of, took_of,
@@ -68,13 +72,13 @@ use crate::shared::models::catalog::ModelPrefs;
 use crate::shared::tasks::TaskStatus;
 use crate::shared::thread::kit;
 use crate::shared::thread::view::{Answering, Draws, PartReads, ThreadAct, earlier_turns};
-use crate::shared::words::{MINUTE, SECOND, clock, short_folder};
+use crate::shared::words::{MINUTE, SECOND, clock, short_folder, workspace_name};
 use crate::state::Saved;
 use crate::styles;
 use crate::views::live::{Holds, Live, scope};
-use crate::views::{Goes, Going, typing};
+use crate::views::{Goes, Going, taken};
 
-static STYLES: Module = styles::module("renderer/features/task/Task.module.css");
+pub(super) static STYLES: Module = styles::module("renderer/features/task/Task.module.css");
 
 /// How long a title may be, as the runtime keeps it.
 const TITLE_LENGTH: usize = 60;
@@ -622,6 +626,7 @@ impl TaskScreen {
             names: Rc::new(self.model.names()),
             signed: None,
             card: None,
+            cards: self.model.cards().clone(),
             retryable: head.retryable == Some(true),
             ways_out: !busy && !stuck,
             undoable: if undoing {
@@ -1174,6 +1179,68 @@ impl TaskScreen {
         }
     }
 
+    /// What it made: its change and what it can do with it, or, before it made anything, what is true of it.
+    fn outputs_face(
+        &self,
+        head: &ThreadSnapshot,
+        items: &[ThreadItem],
+        cx: &mut Context<TaskScreen>,
+    ) -> AnyElement {
+        let face = el(&STYLES, "outputsFace");
+        let names = self.model.names();
+        if !has_outputs(&head.task) && head.usage.as_deref().unwrap_or_default().is_empty() {
+            let lead = head.session.as_ref().map_or_else(
+                || words().app.task.view.lead.to_owned(),
+                |session| {
+                    let model = self.model.lead_model(session);
+                    names
+                        .model(Some(&session.agent_id), model.as_deref(), None)
+                        .name
+                },
+            );
+            let nothing = nothing_of(head, &lead);
+            let looked = looked_of(head.task.worktree.as_deref(), items);
+            return face
+                .element(NoOutputs::new(
+                    "no-outputs",
+                    NoOutputsProps {
+                        title: nothing.title.into(),
+                        note: Some(nothing.note.into()),
+                        working: nothing.working,
+                        looked: looked.into_iter().map(Into::into).collect(),
+                        heading_level: None,
+                    },
+                ))
+                .into_any_element();
+        }
+        let me = cx.entity().downgrade();
+        let tell = Rc::new(move |words: String, _: &mut Window, cx: &mut App| {
+            let _ = me.update(cx, |this, cx| {
+                let sending = this.model.send(&words, false, None, Default::default());
+                this.model.scope().detach(async move {
+                    sending.await;
+                });
+                cx.notify();
+            });
+        });
+        let goes = self.goes.clone();
+        let place = workspace_name(self.workspace != althar_client::HERE, None).name;
+        face.element(outputs(&Shown {
+            head,
+            items,
+            model: &self.model,
+            names: &names,
+            saved: &self.saved,
+            place: &place,
+            on_file: None,
+            tell,
+            on_connect: Rc::new(move |_, cx| {
+                goes.tell(Going::OpenSettings(Some("connections".into())), cx)
+            }),
+        }))
+        .into_any_element()
+    }
+
     /// Abandoning it asks first, saying what happens to its worktree and branch, and offering to close its pull requests.
     fn abandon_dialog(
         &self,
@@ -1338,7 +1405,10 @@ impl TaskScreen {
             return false;
         }
         // Never while something is typed, or with something else open.
-        if self.abandoning.is_some() || self.attaching.is_some() || self.renaming || typing(window)
+        if self.abandoning.is_some()
+            || self.attaching.is_some()
+            || self.renaming
+            || taken(window, cx)
         {
             return false;
         }
@@ -1414,8 +1484,9 @@ impl Render for TaskScreen {
         let bar = self.bar(&head, &items, now, cx);
         let face = match self.shown_face(&head) {
             Face::Talk => self.conversation_face(&head, &items, now, window, cx),
-            // What it made (`Outputs.tsx`) and its steps (`GraphFace.tsx`) are drawn next.
-            Face::Out | Face::Graph => el(&STYLES, "outputsFace").into_any_element(),
+            Face::Out => self.outputs_face(&head, &items, cx),
+            // Its steps (`GraphFace.tsx`) are drawn next.
+            Face::Graph => el(&STYLES, "outputsFace").into_any_element(),
         };
         let mut over: Vec<AnyElement> = Vec::new();
         over.extend(
