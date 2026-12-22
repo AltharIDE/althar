@@ -1,0 +1,283 @@
+import { execFileSync, spawn, spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import {
+  chmodSync,
+  cpSync,
+  createReadStream,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
+import { createServer } from 'node:http'
+import { tmpdir } from 'node:os'
+import { basename, join } from 'node:path'
+
+import { macBuild } from '../../../desktop/scripts/archs.ts'
+import { agentProgramsIn } from '../../../desktop/scripts/binaries.ts'
+import { signApp } from './mac.ts'
+import { productName, version } from './stage.ts'
+
+/*
+ * The packaged native app, tried as a person gets it, on the system it was packaged for (`bun run package`, then `bun run smoke`):
+ *
+ * - installed: Windows' installer run silently, and what it leaves checked (the person's own folder, Start menu, Apps list and
+ *   althar:// links); a Mac's app out of its zip, its signature checked; Linux's AppImage as it is;
+ * - its own Node runs, and loads the speech engine, the computer's driver and a terminal's shell from its packages; no agent's own
+ *   program ships;
+ * - Althar opens on a profile of its own, with no Node on its PATH, until its first screen is drawn from its runtime;
+ * - a newer version on a feed on this computer is found, downloaded, checked and in place once Althar quits;
+ * - uninstalled, on Windows, it leaves nothing it put there.
+ *
+ * It needs a display (`xvfb-run` on Linux). It says nothing of signing in, a task or dictation. `--no-update` leaves out the update.
+ */
+
+const dist = join(import.meta.dirname, '..', '..', 'out', 'dist')
+const mac = process.platform === 'darwin'
+const windows = process.platform === 'win32'
+const updating = !process.argv.includes('--no-update')
+/** A version newer than any. */
+const NEWER = '99.0.0'
+
+let failed = 0
+const ok = (line: string) => process.stdout.write(`PASS: ${line}\n`)
+const bad = (line: string) => {
+  failed += 1
+  process.stdout.write(`FAIL: ${line}\n`)
+}
+const check = (what: string, holds: boolean, otherwise = '') =>
+  holds ? ok(what) : bad(`${what}${otherwise === '' ? '' : `: ${otherwise}`}`)
+const tries = (what: string, run: () => string) => {
+  try {
+    ok(`${what}: ${run()}`)
+  } catch (error) {
+    bad(`${what}: ${String(error)}`)
+  }
+}
+const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms))
+const until = async (holds: () => boolean, seconds: number) => {
+  for (let tried = 0; tried < seconds * 4; tried += 1) {
+    if (holds()) return true
+    await sleep(250)
+  }
+  return holds()
+}
+const read = (path: string) => (existsSync(path) ? readFileSync(path, 'utf8') : '')
+const made = (end: string) => {
+  const name = readdirSync(dist).find((one) => one.endsWith(end))
+  if (name === undefined) throw new Error(`No ${end} in ${dist}: run bun run package first.`)
+  return join(dist, name)
+}
+const registry = (...args: ReadonlyArray<string>) => spawnSync('reg', ['query', ...args], { encoding: 'utf8' })
+
+// The real path: a Mac's temporary folder is behind a link, and its app must know itself by the one it runs from.
+const home = realpathSync(mkdtempSync(join(tmpdir(), 'althar-smoke-')))
+
+/** The installed app: its program, its resources, and how it is taken away. */
+interface Installed {
+  readonly program: string
+  readonly resources: string
+  readonly remove: () => Promise<void>
+}
+
+const windowsFolder = join(process.env.LOCALAPPDATA ?? '', 'Programs', 'althar')
+const LINKS = String.raw`HKCU\Software\Classes\althar`
+
+const installWindows = async (): Promise<Installed> => {
+  execFileSync(made('-setup.exe'), ['/S'], { stdio: 'inherit' })
+  const program = join(windowsFolder, 'Althar.exe')
+  const uninstaller = join(windowsFolder, 'Uninstall Althar.exe')
+  const menu = join(process.env.APPDATA ?? '', 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Althar.lnk')
+  check(`installed in ${windowsFolder}, with its uninstaller`, await until(() => existsSync(program) && existsSync(uninstaller), 120))
+  check('a Start menu entry', await until(() => existsSync(menu), 20))
+  const listed = registry(String.raw`HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall`, '/s', '/f', 'Althar', '/d')
+  check("in the person's own Apps list", listed.stdout.includes('DisplayName'))
+  const opens = registry(String.raw`${LINKS}\shell\open\command`, '/ve')
+  check('althar:// links open Althar', opens.stdout.toLowerCase().includes('althar.exe" "%1"'), opens.stdout)
+  return {
+    program,
+    resources: join(windowsFolder, 'resources'),
+    remove: async () => {
+      execFileSync(uninstaller, ['/S'], { stdio: 'inherit' })
+      check('uninstalled', await until(() => !existsSync(program), 120))
+      check('its Start menu entry gone', await until(() => !existsSync(menu), 60))
+      check('its links forgotten', await until(() => registry(LINKS).status !== 0, 60))
+    },
+  }
+}
+
+const installMac = (): Installed => {
+  const applications = join(home, 'Applications')
+  mkdirSync(applications)
+  execFileSync('ditto', ['-x', '-k', join(dist, macBuild(productName, version, process.arch).zip), applications])
+  const app = join(applications, 'Althar.app')
+  tries('its signature holds, every program in it', () => {
+    execFileSync('codesign', ['--verify', '--deep', '--strict', app], { stdio: 'pipe' })
+    return 'yes'
+  })
+  const scheme = execFileSync('plutil', ['-extract', 'CFBundleURLTypes.0.CFBundleURLSchemes.0', 'raw', join(app, 'Contents', 'Info.plist')])
+  check('althar:// links open Althar', scheme.toString().trim() === 'althar')
+  return { program: join(app, 'Contents', 'MacOS', 'Althar'), resources: join(app, 'Contents', 'Resources'), remove: async () => {} }
+}
+
+const installLinux = (): Installed => {
+  const program = join(home, 'Althar.AppImage')
+  cpSync(made('.AppImage'), program)
+  chmodSync(program, 0o755)
+  const entry = spawnSync('dpkg-deb', ['--fsys-tarfile', made('.deb')], { maxBuffer: 1 << 30 })
+  if (entry.status === 0) {
+    const desktop = spawnSync('tar', ['-xO', './usr/share/applications/althar.desktop'], { input: entry.stdout, encoding: 'utf8' }).stdout
+    check('the deb opens althar:// links', desktop.includes('x-scheme-handler/althar'), desktop)
+  }
+  return { program, resources: join(dist, 'linux-unpacked', 'resources'), remove: async () => {} }
+}
+
+/** Starts Althar on a profile of its own, as from the desktop: no Node on its PATH, and none of this shell's choices. */
+const start = (program: string, profile: string, feed?: string) => {
+  mkdirSync(profile, { recursive: true })
+  // Closing the window quits it, as a person may choose: with no tray to keep it in, or one.
+  writeFileSync(join(profile, 'desktop.json'), JSON.stringify({ keepWorkingOnClose: false, openAtLogin: false }))
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    PATH: windows ? String.raw`C:\Windows\System32;C:\Windows` : '/usr/bin:/bin:/usr/sbin:/sbin',
+    ALTHAR_PROFILE: profile,
+    ALTHAR_WORKTREES: join(profile, 'worktrees'),
+    XDG_CACHE_HOME: join(home, 'cache'),
+    DO_NOT_TRACK: '1',
+    // A runner has no FUSE: the AppImage unpacks itself to run.
+    APPIMAGE_EXTRACT_AND_RUN: '1',
+    ...(feed === undefined ? {} : { ALTHAR_UPDATE_FEED: feed }),
+  }
+  for (const name of ['ALTHAR_NODE', 'ALTHAR_RUNTIME', 'NODE_OPTIONS']) delete env[name]
+  // Only what goes wrong is said here: an AppImage that unpacks itself names every file it writes.
+  const child = spawn(program, [], { env, stdio: ['ignore', 'ignore', 'inherit'] })
+  return { child, main: join(profile, 'logs', 'main.log'), runtime: join(profile, 'logs', 'runtime.log') }
+}
+
+type Started = ReturnType<typeof start>
+
+/** Quits it as the system asks an app to: its window closed on Windows, a signal elsewhere. Whether it said it quit. */
+const quit = async ({ child, main }: Started) => {
+  // The AppImage's own process runs the app as its child: the signal is the app's, by the pid its log names.
+  const pid = /message="Althar started".* pid=(\d+)/.exec(read(main))?.[1]
+  if (windows) spawnSync('taskkill', ['/PID', pid ?? String(child.pid)], { stdio: 'inherit' })
+  else process.kill(Number(pid ?? child.pid), 'SIGTERM')
+  return until(() => read(main).includes('message="Althar quit"') && (child.exitCode !== null || child.signalCode !== null), 60)
+}
+
+const logs = ({ main, runtime }: Started) =>
+  process.stdout.write(`--- main.log\n${read(main).slice(-4000)}\n--- runtime.log\n${read(runtime).slice(-4000)}\n`)
+
+const digest = (path: string) => createHash('sha512').update(readFileSync(path)).digest('base64')
+
+/** A newer Althar for the feed: the same one said to be newer, which on a Mac its own bundle must say too. */
+const newer = () => {
+  if (mac) {
+    const folder = join(home, 'newer')
+    mkdirSync(folder)
+    const app = join(folder, 'Althar.app')
+    execFileSync('ditto', [join(home, 'Applications', 'Althar.app'), app])
+    execFileSync('plutil', ['-replace', 'CFBundleShortVersionString', '-string', NEWER, join(app, 'Contents', 'Info.plist')])
+    signApp(app, '-', process.arch)
+    const zip = join(home, `Althar-${NEWER}-${process.arch}-mac.zip`)
+    execFileSync('ditto', ['-c', '-k', '--sequesterRsrc', '--keepParent', app, zip])
+    return { file: zip, feed: 'latest-mac.yml' }
+  }
+  return windows ? { file: made('-setup.exe'), feed: 'latest.yml' } : { file: made('.AppImage'), feed: 'latest-linux.yml' }
+}
+
+/** Serves the newer version as a release's feed does, on this computer. */
+const serve = async () => {
+  const { file, feed } = newer()
+  const name = `Althar-${NEWER}-${process.arch}${basename(file).slice(basename(file).lastIndexOf(windows ? '-setup' : mac ? '-mac' : '.'))}`
+  const said = `version: ${NEWER}\nfiles:\n  - url: ${name}\n    sha512: ${digest(file)}\n    size: ${statSync(file).size}\n`
+  const server = createServer((asked, answer) => {
+    if (asked.url?.endsWith('.yml') === true) return void answer.writeHead(asked.url.endsWith(feed) ? 200 : 404).end(said)
+    if (asked.url?.endsWith(name) !== true) return void answer.writeHead(404).end()
+    answer.writeHead(200, { 'content-length': statSync(file).size })
+    createReadStream(file).pipe(answer)
+  })
+  await new Promise<void>((listening) => server.listen(0, '127.0.0.1', listening))
+  const address = server.address()
+  if (address === null || typeof address === 'string') throw new Error('The feed has no port.')
+  return { url: `http://127.0.0.1:${address.port}/feed/`, name, close: () => server.close() }
+}
+
+const installed = windows ? await installWindows() : mac ? installMac() : installLinux()
+const { resources } = installed
+const node = join(resources, 'node', 'bin', windows ? 'node.exe' : 'node')
+const modules = join(resources, 'node_modules')
+const runs = (...args: ReadonlyArray<string>) => execFileSync(node, args, { encoding: 'utf8', cwd: resources, timeout: 120_000 }).trim()
+tries('Node', () => runs('--version'))
+tries('the speech engine loads', () =>
+  runs('-e', "if (typeof require(process.argv[1]).OfflineRecognizer !== 'function') process.exit(1)", join(modules, 'sherpa-onnx-node')),
+)
+tries("the computer's driver loads", () =>
+  runs(
+    '--input-type=module',
+    '-e',
+    'import { pathToFileURL } from "node:url"; if (typeof (await import(pathToFileURL(process.argv[1]))).CuaDriver.create !== "function") process.exit(1)',
+    join(modules, '@trycua', 'cua-driver', 'dist', 'index.js'),
+  ),
+)
+tries("a terminal's shell starts", () =>
+  runs(
+    '-e',
+    `const pty = require(process.argv[1]).spawn(${windows ? `'cmd.exe', ['/c', 'echo here']` : `'/bin/sh', ['-c', 'echo here']`}, {});` +
+      "let said = ''; pty.onData((data) => (said += data)); pty.onExit(({ exitCode }) => { process.stdout.write(said.includes('here') ? 'here' : ''); process.exit(said.includes('here') ? exitCode : 1) })",
+    join(modules, 'node-pty'),
+  ),
+)
+check("no agent's own program ships", agentProgramsIn(resources).length === 0)
+
+const drawn = (started: Started) => until(() => read(started.main).includes('stage=first-screen-drawn'), 150)
+const first = start(installed.program, join(home, 'profile'))
+const opened = await drawn(first)
+check('Althar opens, its first screen drawn from its runtime', opened)
+check(`it is a packaged ${version}`, read(first.main).includes(`version=${version} `) && read(first.main).includes('packaged=true'))
+check('it quits when asked, its runtime stopped', await quit(first))
+if (failed > 0) logs(first)
+
+if (updating && opened) {
+  const feed = await serve()
+  // What the update replaces, told from what replaces it: by when the file took its place, and on a Mac by its version.
+  const before = statSync(installed.program).ctimeMs
+  const second = start(installed.program, join(home, 'profile-update'), feed.url)
+  await drawn(second)
+  const cache = windows
+    ? join(process.env.LOCALAPPDATA ?? '', 'althar-updater')
+    : mac
+      ? join(process.env.HOME ?? '', 'Library', 'Caches', 'althar-updater')
+      : join(home, 'cache', 'althar-updater')
+  const pending = join(cache, 'pending', 'update-info.json')
+  check('the newer version is found and downloaded', await until(() => read(pending).includes(feed.name), 120))
+  // On a Mac the app in the zip is unpacked and its signature checked before it is ready.
+  if (mac)
+    await until(() => existsSync(join(cache, 'pending', feed.name.replace('.zip', ''), 'Althar.app', 'Contents', 'MacOS', 'Althar')), 60)
+  await sleep(mac ? 10_000 : 1000)
+  check('Althar quits with it', await quit(second))
+  const replaced = () => {
+    if (!mac) return existsSync(installed.program) && statSync(installed.program).ctimeMs !== before
+    const plist = join(home, 'Applications', 'Althar.app', 'Contents', 'Info.plist')
+    return spawnSync('plutil', ['-extract', 'CFBundleShortVersionString', 'raw', plist], { encoding: 'utf8' }).stdout.trim() === NEWER
+  }
+  // Windows' installer goes on after Althar has gone, so it is waited for; and for the rest of what it installs, below.
+  check('the newer version is in its place', await until(replaced, 120))
+  if (windows) await until(() => spawnSync('tasklist', { encoding: 'utf8' }).stdout.toLowerCase().includes('-setup') === false, 120)
+  check('nothing went wrong putting it there', !read(second.main).includes('Update not installed'))
+  if (failed > 0) logs(second)
+  feed.close()
+  const third = start(installed.program, join(home, 'profile-after'))
+  check('the version it installed opens', await drawn(third))
+  check('and quits', await quit(third))
+}
+
+await installed.remove()
+if (failed === 0) rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 1000 })
+process.stdout.write(failed === 0 ? 'All of it holds.\n' : `${failed} failed; what it left is in ${home}\n`)
+process.exit(failed === 0 ? 0 : 1)

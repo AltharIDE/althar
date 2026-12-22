@@ -3,14 +3,25 @@
 //! - **Unix**: a signal (SIGTERM, SIGINT, or SIGHUP as the terminal it ran in closes). The handler only writes a byte
 //!   to a pipe, which is all a signal handler may safely do; a thread reads it and says so on a channel the app's own
 //!   thread hears.
-//! - **Windows** has no signals. Where the app has a console (run from a terminal, or by a test), Ctrl+C, Ctrl+Break
-//!   and the console closing come to a handler the system calls on a thread of its own, which says so on the same
-//!   channel. Windows ending the session (signing out, shutting down) comes to a window, as `WM_QUERYENDSESSION`, not
-//!   here: nothing hears it yet, so the app is ended as it stands, and its runtime stops itself as their pipe closes.
+//! - **Windows** has no signals. Where the app has a console (a test's), Ctrl+C, Ctrl+Break and the console closing
+//!   come to a handler the system calls on a thread of its own, which says so on the same channel. Windows ending the
+//!   session (signing out, shutting down, restarting) comes to every top-level window: one of the app's own, never
+//!   shown, on a thread of its own, hears it and says so too, and holds the system back while the app quits.
+
+/// Why the app is asked to stop.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Asked {
+    /// By a signal, or the console it runs in.
+    ToStop,
+    /// The session ends, and every process with it.
+    SessionEnds,
+}
 
 #[cfg(unix)]
 mod unix {
     use std::sync::atomic::{AtomicI32, Ordering};
+
+    use super::Asked;
 
     /// The pipe's writing end, for the handler.
     static WRITE: AtomicI32 = AtomicI32::new(-1);
@@ -25,7 +36,7 @@ mod unix {
     }
 
     /// The channel said on once a stop signal comes, after which the app does what it does to quit.
-    pub fn stopping() -> std::io::Result<async_channel::Receiver<()>> {
+    pub fn stopping() -> std::io::Result<async_channel::Receiver<Asked>> {
         let mut fds = [0; 2];
         // SAFETY: `fds` has room for both ends.
         if unsafe { libc::pipe(fds.as_mut_ptr()) } < 0 {
@@ -62,7 +73,7 @@ mod unix {
                     // SAFETY: reads one byte into `byte`.
                     let read = unsafe { libc::read(read, (&mut byte as *mut u8).cast(), 1) };
                     if read == 1 {
-                        let _ = said.try_send(());
+                        let _ = said.try_send(Asked::ToStop);
                     } else if read < 0
                         && std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted
                     {
@@ -84,13 +95,21 @@ mod windows {
     use std::sync::OnceLock;
     use std::time::Duration;
 
+    use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
     use windows_sys::Win32::System::Console::{
         CTRL_BREAK_EVENT, CTRL_C_EVENT, CTRL_CLOSE_EVENT, SetConsoleCtrlHandler,
     };
+    use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, MSG, RegisterClassW,
+        WM_CLOSE, WM_ENDSESSION, WM_QUERYENDSESSION, WNDCLASSW,
+    };
     use windows_sys::core::BOOL;
 
+    use super::Asked;
+
     /// Where the handler says the app was asked to stop.
-    static SAID: OnceLock<async_channel::Sender<()>> = OnceLock::new();
+    static SAID: OnceLock<async_channel::Sender<Asked>> = OnceLock::new();
 
     /// How long the console's closing waits for the app to quit: the system ends the process once the handler
     /// returns, and after five seconds whether it has or not.
@@ -101,7 +120,7 @@ mod windows {
         match event {
             CTRL_C_EVENT | CTRL_BREAK_EVENT | CTRL_CLOSE_EVENT => {
                 if let Some(said) = SAID.get() {
-                    let _ = said.try_send(());
+                    let _ = said.try_send(Asked::ToStop);
                 }
                 // The process ends as this returns from the console's closing: the app is given what time there is
                 // to stop its runtime and quit, which ends the process first.
@@ -111,22 +130,96 @@ mod windows {
                 // Handled: the system's own handler, which ends the process at once, isn't called.
                 1
             }
-            // Signing out and shutting down come here only to a service; anything else is the next handler's.
+            // Signing out and shutting down come here only to a service (`session` hears them for the app); anything
+            // else is the next handler's.
             _ => 0,
         }
     }
 
-    /// The channel said on once the console asks the app to stop, after which the app does what it does to quit.
-    pub fn stopping() -> std::io::Result<async_channel::Receiver<()>> {
+    /// The channel said on once the console or the session's end asks the app to stop, after which the app does what it
+    /// does to quit.
+    pub fn stopping() -> std::io::Result<async_channel::Receiver<Asked>> {
         let (said, hearing) = async_channel::bounded(1);
         if SAID.set(said).is_err() {
             return Err(std::io::Error::other("already hearing the console"));
         }
+        std::thread::Builder::new()
+            .name("althar-session".into())
+            .spawn(|| {
+                if let Err(error) = hear_session() {
+                    eprintln!("Althar can't hear the session end: {error}");
+                }
+            })?;
+        // The session is heard whether or not there is a console to hear.
         // SAFETY: `heard` is a handler as the system calls one, and lives as long as the process.
-        if unsafe { SetConsoleCtrlHandler(Some(heard), 1) } == 0 {
-            return Err(std::io::Error::last_os_error());
-        }
+        unsafe { SetConsoleCtrlHandler(Some(heard), 1) };
         Ok(hearing)
+    }
+
+    /// The class and name of the window that hears the session end.
+    const SESSION: windows_sys::core::PCWSTR = windows_sys::core::w!("AltharSession");
+
+    /// The session's end, as each top-level window is asked and then told of it. Asked, it may end: Althar holds nothing
+    /// a person would lose, as its tasks go on from where they were. Told, the app quits, and the system waits for this
+    /// to return before it ends the process, up to its own five seconds.
+    unsafe extern "system" fn session(window: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+        match message {
+            WM_QUERYENDSESSION => 1,
+            WM_ENDSESSION => {
+                if w != 0 {
+                    if let Some(said) = SAID.get() {
+                        let _ = said.try_send(Asked::SessionEnds);
+                    }
+                    std::thread::sleep(CLOSING);
+                }
+                0
+            }
+            // What asks every window of the app's to close isn't for this one, which hears the session until the end.
+            WM_CLOSE => 0,
+            // SAFETY: the arguments are the system's own.
+            _ => unsafe { DefWindowProcW(window, message, w, l) },
+        }
+    }
+
+    /// Makes the window that hears the session end, and runs its messages for as long as the process lives. A
+    /// message-only window wouldn't do: the system tells the session's end to top-level windows alone.
+    fn hear_session() -> std::io::Result<()> {
+        // SAFETY: the class's name and procedure live as long as the process, and the calls are made on the one thread
+        // that owns the window.
+        unsafe {
+            let instance = GetModuleHandleW(std::ptr::null());
+            let class = WNDCLASSW {
+                lpfnWndProc: Some(session),
+                hInstance: instance,
+                lpszClassName: SESSION,
+                ..std::mem::zeroed()
+            };
+            if RegisterClassW(&class) == 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            let window = CreateWindowExW(
+                0,
+                SESSION,
+                SESSION,
+                0,
+                0,
+                0,
+                0,
+                0,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                instance,
+                std::ptr::null(),
+            );
+            if window.is_null() {
+                return Err(std::io::Error::last_os_error());
+            }
+            let mut message: MSG = std::mem::zeroed();
+            while GetMessageW(&mut message, std::ptr::null_mut(), 0, 0) > 0 {
+                DispatchMessageW(&message);
+            }
+        }
+        Ok(())
     }
 }
 

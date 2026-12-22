@@ -151,7 +151,7 @@ pub fn install(updates: bool, dev: bool, does: std::rc::Rc<dyn MenuDoes>, cx: &m
     cx.on_action(|_: &HideApp, cx| cx.hide());
     cx.on_action(|_: &HideOthers, cx| cx.hide_other_apps());
     cx.on_action(|_: &ShowAll, cx| cx.unhide_other_apps());
-    cx.on_action(|_: &About, _| {});
+    cx.on_action(|_: &About, _| crate::dock::about());
     cx.on_action(|_: &BringAllToFront, cx| cx.activate(true));
     let on = does.clone();
     cx.on_action(move |_: &CloseWindow, cx| in_front(&*on, cx, |window| window.remove_window()));

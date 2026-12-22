@@ -5,6 +5,18 @@
 //! main watches it, quitting, updates, diagnostics and Report a problem; and [`services`], which starts them around the
 //! runtime as main does.
 
+/// Althar's version, as updates compare it and logs, reports and the runtime name it: the one a package is built as
+/// (`ALTHAR_APP_VERSION`, set by apps/native/scripts/package from apps/desktop's package.json), else this crate's,
+/// which is no release's.
+pub const VERSION: &str = match option_env!("ALTHAR_APP_VERSION") {
+    Some(version) if !version.is_empty() => version,
+    _ => env!("CARGO_PKG_VERSION"),
+};
+
+/// The app's id to macOS and Windows, as Electron's package names it (`appId`): a Mac's bundle, and the Start menu entry
+/// Windows names Althar's notifications and its place in the taskbar by.
+pub const APP_ID: &str = "dev.althar.app";
+
 pub mod attention;
 pub mod diagnostics;
 pub mod edge;
@@ -13,6 +25,7 @@ pub mod net;
 pub mod preferences;
 pub mod quit;
 pub mod report;
+pub mod resources;
 pub mod runtime;
 pub mod runtime_process;
 pub mod services;

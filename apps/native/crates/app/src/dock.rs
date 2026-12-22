@@ -107,6 +107,21 @@ pub fn badge(count: u64) {
 #[cfg(not(target_os = "macos"))]
 pub fn badge(_count: u64) {}
 
+/// Shows a Mac's own About panel, with what the bundle says of itself, as Electron's About does: the app's name, icon,
+/// version and copyright.
+#[cfg(target_os = "macos")]
+pub fn about() {
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::NSApplication;
+
+    if let Some(main) = MainThreadMarker::new() {
+        NSApplication::sharedApplication(main).orderFrontStandardAboutPanel(None);
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn about() {}
+
 #[cfg(test)]
 mod tests {
     use super::*;

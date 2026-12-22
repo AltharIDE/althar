@@ -57,13 +57,25 @@ objc2-app-kit = { version = "=0.3.2", default-features = false, features = [
 ] }
 objc2-foundation = { version = "=0.3.2", default-features = false, features = ["std", "NSData", "NSString"] }
 
-# The console's Ctrl+C and closing, heard as Unix's signals are (signals.rs).
+# The console's Ctrl+C and closing, and the session's end, heard as Unix's signals are (signals.rs).
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_System_Console"] }
+windows-sys = { version = "=0.61.2", features = [
+  "Win32_Foundation",
+  "Win32_Graphics_Gdi",
+  "Win32_System_Console",
+  "Win32_System_LibraryLoader",
+  "Win32_UI_WindowsAndMessaging",
+] }
 
 # The tray's mark on a Mac and Windows (tray.rs): tray-icon without its Linux default (libappindicator).
 [target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
 tray-icon = { version = "=0.28.0", default-features = false }
+
+# The program's icon and what its Properties say, on Windows alone (build.rs): in the lock as GPUI's manifest and pictures
+# have them.
+[target.'cfg(windows)'.build-dependencies]
+embed-resource = "=3.0.12"
+image = { version = "=0.25.10", default-features = false, features = ["ico", "png"] }
 
 [features]
 # What the specs and the memory budget drive the app through (docs/plans/native.md, "C4. Budgets"): a driver on a socket

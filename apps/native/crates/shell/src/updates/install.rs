@@ -1,0 +1,483 @@
+//! How an update goes in place on each system, as electron-updater puts it there: an AppImage in place of the one that
+//! runs; on a Mac the app in the release's zip, once its signature is found to be the running app's own maker's, in
+//! place of the bundle that runs (Squirrel.Mac's work); on Windows the installer, run silently, which waits for Althar to
+//! go and opens it again itself.
+//!
+//! All of it happens as Althar quits. Where the new version opens after, it waits for this process to be gone: Althar is
+//! one for each profile, and a launch that found this one still there would hand itself over to it and end.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+use super::feed::FeedFile;
+
+/// How this app takes an update.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Installs {
+    /// The AppImage that runs (`APPIMAGE`).
+    AppImage { running: PathBuf },
+    /// A Mac's app bundle, `Althar.app`, that runs.
+    App { running: PathBuf },
+    /// Windows' installer.
+    Setup,
+}
+
+impl Installs {
+    /// How the app that runs updates itself; none where it doesn't: a build from source, a deb or an rpm.
+    pub fn here(packaged: bool, appimage: Option<String>) -> Option<Installs> {
+        if !packaged {
+            return None;
+        }
+        if cfg!(windows) {
+            Some(Installs::Setup)
+        } else if cfg!(target_os = "macos") {
+            bundle_of(&std::env::current_exe().ok()?).map(|running| Installs::App { running })
+        } else {
+            appimage
+                .filter(|path| !path.is_empty())
+                .map(|path| Installs::AppImage {
+                    running: path.into(),
+                })
+        }
+    }
+
+    /// The platform, as the feed's file is named for it.
+    pub fn platform(&self) -> &'static str {
+        match self {
+            Installs::AppImage { .. } => "linux",
+            Installs::App { .. } => "darwin",
+            Installs::Setup => "win32",
+        }
+    }
+
+    /// The file of the release this takes, for the processor.
+    pub fn file_of<'a>(&self, files: &'a [FeedFile], arch: &str) -> Result<&'a FeedFile, String> {
+        let ending = |end: &'static str| files.iter().filter(move |file| file.url.ends_with(end));
+        match self {
+            Installs::AppImage { .. } => ending(".AppImage")
+                .next()
+                .ok_or_else(|| "The update has no AppImage".to_owned()),
+            // Each Mac's own by the processor in its name; one with none is for both.
+            Installs::App { .. } => {
+                let arm = |file: &&FeedFile| file.url.contains("arm64");
+                ending(".zip")
+                    .find(|file| arm(file) == (arch == "arm64"))
+                    .or_else(|| ending(".zip").find(|file| !arm(file)))
+                    .ok_or_else(|| "The update has no zip for this Mac".to_owned())
+            }
+            Installs::Setup => ending(".exe")
+                .next()
+                .ok_or_else(|| "The update has no installer".to_owned()),
+        }
+    }
+
+    /// Whether an update can go in where this app is; why not, where it can't: asked before one is fetched.
+    pub fn can(&self) -> Result<(), String> {
+        match self {
+            // macOS runs an app opened where it was downloaded from a read-only copy of it, as it does one on a disk
+            // image: nothing there can be replaced.
+            Installs::App { running } => {
+                let folder = running.parent().unwrap_or(Path::new("/"));
+                let probe = folder.join(format!(".althar-{}", std::process::id()));
+                let writable = !running
+                    .components()
+                    .any(|part| part.as_os_str() == "AppTranslocation")
+                    && fs::create_dir(&probe)
+                        .and_then(|()| fs::remove_dir(&probe))
+                        .is_ok();
+                if writable {
+                    Ok(())
+                } else {
+                    Err(format!(
+                        "Althar can’t update itself in {}. Move it to Applications and open it from there.",
+                        folder.display()
+                    ))
+                }
+            }
+            Installs::AppImage { .. } | Installs::Setup => Ok(()),
+        }
+    }
+
+    /// Makes what was downloaded ready to go in, and checks it: what goes in.
+    pub fn ready(&self, downloaded: &Path, version: &str) -> Result<PathBuf, String> {
+        match self {
+            Installs::AppImage { .. } | Installs::Setup => Ok(downloaded.to_owned()),
+            Installs::App { running } => unpack(downloaded, running, version),
+        }
+    }
+
+    /// Puts what is ready in place; opened after, where `opens`.
+    pub fn put_in_place(&self, ready: &Path, opens: bool) -> Result<(), String> {
+        match self {
+            Installs::AppImage { running } => install_appimage(running, ready, opens).map(drop),
+            Installs::App { running } => {
+                replace(running, ready)?;
+                if opens {
+                    after_this(Path::new("/usr/bin/open"), &[running], &[])?;
+                }
+                Ok(())
+            }
+            Installs::Setup => {
+                Command::new(ready)
+                    .args(setup_arguments(opens))
+                    .spawn()
+                    .map_err(said)?;
+                Ok(())
+            }
+        }
+    }
+}
+
+fn said(error: impl std::fmt::Display) -> String {
+    error.to_string()
+}
+
+/// What the installer is run with, as electron-updater runs it: as an update, silently, opening Althar once it is in
+/// where the person asked for that.
+fn setup_arguments(opens: bool) -> Vec<&'static str> {
+    let mut arguments = vec!["--updated", "/S"];
+    if opens {
+        arguments.push("--force-run");
+    }
+    arguments
+}
+
+/// Runs a program once this process has gone, on its own: the new version, which must not find this one still here.
+fn after_this(program: &Path, arguments: &[&Path], env: &[(&str, &str)]) -> Result<(), String> {
+    let mut waits = Command::new("/bin/sh");
+    waits
+        .arg("-c")
+        .arg("while kill -0 \"$1\" 2>/dev/null; do sleep 0.1; done; shift; exec \"$@\"")
+        .arg("sh")
+        .arg(std::process::id().to_string())
+        .arg(program)
+        .args(arguments)
+        .envs(env.iter().copied())
+        .stdin(Stdio::null());
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        // Its own group, so what ends this one's, a terminal's Ctrl+C among them, leaves it.
+        waits.process_group(0);
+    }
+    waits.spawn().map(drop).map_err(said)
+}
+
+// ---- a Mac's app ---------------------------------------------------------------------------------------------------
+
+/// The bundle a program is in: `Althar.app` of `Althar.app/Contents/MacOS/Althar`.
+fn bundle_of(program: &Path) -> Option<PathBuf> {
+    let contents = program.parent()?.parent()?;
+    let bundle = contents.parent()?;
+    (contents.file_name()? == "Contents" && bundle.extension()? == "app").then(|| bundle.to_owned())
+}
+
+/// What a command of the system's says, where it succeeds.
+fn asked(program: &str, arguments: &[&std::ffi::OsStr]) -> Result<String, String> {
+    let out = Command::new(program)
+        .args(arguments)
+        .stdin(Stdio::null())
+        .output()
+        .map_err(said)?;
+    if out.status.success() {
+        Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
+    } else {
+        Err(String::from_utf8_lossy(&out.stderr).trim().to_owned())
+    }
+}
+
+/// The requirement a signature names its app by, out of what `codesign -d -r-` says: `designated => …`, behind a `# `
+/// where the signature leaves it to be worked out.
+fn requirement_in(said: &str) -> Option<String> {
+    said.lines().find_map(|line| {
+        line.trim_start_matches("# ")
+            .strip_prefix("designated => ")
+            .map(str::to_owned)
+    })
+}
+
+/// The app in a release's zip, unpacked beside it, once it is found to be what it says: the version the feed named, and
+/// signed whole by whoever signed the app that runs, by that app's own requirement, as Squirrel.Mac asks.
+fn unpack(zip: &Path, running: &Path, version: &str) -> Result<PathBuf, String> {
+    let folder = zip.with_extension("");
+    let _ = fs::remove_dir_all(&folder);
+    fs::create_dir_all(&folder).map_err(said)?;
+    asked(
+        "/usr/bin/ditto",
+        &["-x".as_ref(), "-k".as_ref(), zip.as_ref(), folder.as_ref()],
+    )?;
+    let app = fs::read_dir(&folder)
+        .map_err(said)?
+        .flatten()
+        .map(|entry| entry.path())
+        .find(|path| path.extension().is_some_and(|end| end == "app"))
+        .ok_or_else(|| "The update holds no app".to_owned())?;
+    let checked = signed_as(&app, running).and_then(|()| {
+        let holds = asked(
+            "/usr/bin/plutil",
+            &[
+                "-extract".as_ref(),
+                "CFBundleShortVersionString".as_ref(),
+                "raw".as_ref(),
+                app.join("Contents/Info.plist").as_ref(),
+            ],
+        )?;
+        if holds == version {
+            Ok(())
+        } else {
+            Err(format!("The update is Althar {holds}, not {version}"))
+        }
+    });
+    if let Err(why) = checked {
+        let _ = fs::remove_dir_all(&folder);
+        return Err(why);
+    }
+    Ok(app)
+}
+
+fn signed_as(app: &Path, running: &Path) -> Result<(), String> {
+    let requirement = asked(
+        "/usr/bin/codesign",
+        &["-d".as_ref(), "-r-".as_ref(), running.as_ref()],
+    )
+    .ok()
+    .and_then(|said| requirement_in(&said))
+    .ok_or_else(|| "Could not get code signature for running application".to_owned())?;
+    asked(
+        "/usr/bin/codesign",
+        &[
+            "--verify".as_ref(),
+            "--deep".as_ref(),
+            "--strict".as_ref(),
+            format!("-R={requirement}").as_ref(),
+            app.as_ref(),
+        ],
+    )
+    .map(drop)
+    .map_err(|why| format!("Code signature did not pass validation: {why}"))
+}
+
+/// Puts `new` where `running` is: brought beside it first, so the two only change names, and the old one put back where
+/// the new one can't take its name.
+fn replace(running: &Path, new: &Path) -> Result<(), String> {
+    let name = running
+        .file_name()
+        .ok_or_else(|| "Althar's bundle has no name".to_owned())?
+        .to_string_lossy()
+        .into_owned();
+    let (coming, going) = (
+        running.with_file_name(format!(".{name}.new")),
+        running.with_file_name(format!(".{name}.old")),
+    );
+    for left in [&coming, &going] {
+        let _ = fs::remove_dir_all(left);
+    }
+    // Moved where it is on the same disk, else copied, links and all.
+    if fs::rename(new, &coming).is_err() {
+        asked("/usr/bin/ditto", &[new.as_ref(), coming.as_ref()])?;
+    }
+    fs::rename(running, &going).map_err(said)?;
+    if let Err(error) = fs::rename(&coming, running) {
+        let _ = fs::rename(&going, running);
+        return Err(said(error));
+    }
+    let _ = fs::remove_dir_all(&going);
+    Ok(())
+}
+
+// ---- an AppImage ---------------------------------------------------------------------------------------------------
+
+/// Where the update goes: in place of the AppImage that runs, unless its name has a version, where it keeps its own.
+pub fn destination_of(running: &Path, downloaded: &Path) -> PathBuf {
+    let existing = running
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let new = downloaded
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let versioned = has_version(&existing);
+    if new == existing || !versioned {
+        running.to_owned()
+    } else {
+        running.with_file_name(new)
+    }
+}
+
+/// Whether a file's name has a version in it, as electron-updater's `/\d+\.\d+\.\d+/` finds one.
+fn has_version(name: &str) -> bool {
+    let bytes = name.as_bytes();
+    (0..bytes.len()).any(|start| {
+        let mut at = start;
+        for part in 0..3 {
+            let from = at;
+            while at < bytes.len() && bytes[at].is_ascii_digit() {
+                at += 1;
+            }
+            if at == from {
+                return false;
+            }
+            if part < 2 {
+                if bytes.get(at) != Some(&b'.') {
+                    return false;
+                }
+                at += 1;
+            }
+        }
+        true
+    })
+}
+
+/// Puts the AppImage downloaded in place of the one that runs, as electron-updater's AppImageUpdater does: the old one
+/// removed, the new one moved where it goes, then run to integrate itself, `APPIMAGE_SILENT_INSTALL` set; opened as
+/// the new version where `run_after`, else run to install alone and waited for. Where it went.
+pub fn install_appimage(
+    running: &Path,
+    downloaded: &Path,
+    run_after: bool,
+) -> Result<PathBuf, String> {
+    if !running.is_absolute() {
+        return Err(format!(
+            "APPIMAGE env is not a valid absolute path: \"{}\"",
+            running.display()
+        ));
+    }
+    fs::remove_file(running).map_err(said)?;
+    let destination = destination_of(running, downloaded);
+    let moved = Command::new("mv")
+        .arg("-f")
+        .arg(downloaded)
+        .arg(&destination)
+        .status()
+        .map_err(said)?;
+    if !moved.success() {
+        return Err(format!("Could not move the update into place ({moved})"));
+    }
+    if run_after {
+        after_this(&destination, &[], &[("APPIMAGE_SILENT_INSTALL", "true")])?;
+    } else {
+        Command::new(&destination)
+            .env("APPIMAGE_SILENT_INSTALL", "true")
+            .env("APPIMAGE_EXIT_AFTER_INSTALL", "true")
+            .status()
+            .map_err(said)?;
+    }
+    Ok(destination)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn files(names: &[&str]) -> Vec<FeedFile> {
+        names
+            .iter()
+            .map(|name| FeedFile {
+                url: (*name).to_owned(),
+                ..FeedFile::default()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn keeps_the_appimage_s_name_unless_it_has_a_version() {
+        let running = Path::new("/home/sam/Apps/Althar.AppImage");
+        assert_eq!(
+            destination_of(running, Path::new("/c/Althar-0.4.0-x86_64.AppImage")),
+            running
+        );
+        let versioned = Path::new("/home/sam/Apps/Althar-0.3.0-x86_64.AppImage");
+        assert_eq!(
+            destination_of(versioned, Path::new("/c/Althar-0.4.0-x86_64.AppImage")),
+            Path::new("/home/sam/Apps/Althar-0.4.0-x86_64.AppImage")
+        );
+        assert!(
+            has_version("Althar-0.3.0-x86_64.AppImage")
+                && !has_version("Althar-0.3-x86_64.AppImage")
+        );
+    }
+
+    #[test]
+    fn takes_each_system_s_file_and_a_mac_its_own_processor_s() {
+        let app = Installs::App {
+            running: "/Applications/Althar.app".into(),
+        };
+        let mac = files(&[
+            "Althar-1.0.0-arm64.dmg",
+            "Althar-1.0.0-arm64-mac.zip",
+            "Althar-1.0.0-x64-mac.zip",
+        ]);
+        assert_eq!(app.file_of(&mac, "arm64").unwrap().url, mac[1].url);
+        assert_eq!(app.file_of(&mac, "x64").unwrap().url, mac[2].url);
+        // An arm64 app doesn't run on Intel; one with no processor in its name is for both.
+        assert!(app.file_of(&mac[..2], "x64").is_err());
+        let both = files(&["Althar-1.0.0-mac.zip"]);
+        assert_eq!(app.file_of(&both, "arm64").unwrap().url, both[0].url);
+        let windows = files(&["Althar-1.0.0-x64-setup.exe"]);
+        assert_eq!(
+            Installs::Setup.file_of(&windows, "x64").unwrap().url,
+            windows[0].url
+        );
+        assert!(Installs::Setup.file_of(&mac, "x64").is_err());
+    }
+
+    #[test]
+    fn runs_windows_installer_as_an_update_and_opens_althar_only_as_asked() {
+        assert_eq!(setup_arguments(false), ["--updated", "/S"]);
+        assert_eq!(setup_arguments(true), ["--updated", "/S", "--force-run"]);
+    }
+
+    #[test]
+    fn finds_the_bundle_a_program_is_in_and_the_requirement_it_is_signed_by() {
+        assert_eq!(
+            bundle_of(Path::new("/Applications/Althar.app/Contents/MacOS/Althar")),
+            Some("/Applications/Althar.app".into())
+        );
+        assert_eq!(bundle_of(Path::new("/opt/Althar/althar")), None);
+        let given = "designated => anchor apple generic and identifier \"dev.althar.app\"";
+        let wanted = Some("anchor apple generic and identifier \"dev.althar.app\"".to_owned());
+        assert_eq!(requirement_in(given), wanted);
+        assert_eq!(requirement_in(&format!("# {given}\n")), wanted);
+        assert_eq!(requirement_in("Executable=/a"), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn puts_the_new_bundle_in_the_old_one_s_place_leaving_nothing_beside_it() {
+        let home = tempfile::tempdir().unwrap();
+        let running = home.path().join("apps/Althar.app");
+        let new = home.path().join("cache/Althar.app");
+        for (app, version) in [(&running, "old"), (&new, "new")] {
+            fs::create_dir_all(app.join("Contents")).unwrap();
+            fs::write(app.join("Contents/version"), version).unwrap();
+        }
+        let installs = Installs::App {
+            running: running.clone(),
+        };
+        installs.can().unwrap();
+        installs.put_in_place(&new, false).unwrap();
+        assert_eq!(
+            fs::read_to_string(running.join("Contents/version")).unwrap(),
+            "new"
+        );
+        let beside: Vec<_> = fs::read_dir(home.path().join("apps")).unwrap().collect();
+        assert_eq!(beside.len(), 1);
+        // A copy macOS runs from elsewhere can't be replaced.
+        let translocated = Installs::App {
+            running: "/private/var/folders/x/AppTranslocation/y/d/Althar.app".into(),
+        };
+        assert!(translocated.can().is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn opens_the_new_version_only_once_this_one_has_gone() {
+        let home = tempfile::tempdir().unwrap();
+        let opened = home.path().join("opened");
+        after_this(Path::new("/usr/bin/touch"), &[&opened], &[]).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(400));
+        assert!(!opened.exists(), "opened while this process is here");
+    }
+}

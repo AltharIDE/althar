@@ -1,0 +1,142 @@
+import { execFileSync } from 'node:child_process'
+import { chmodSync, cpSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, relative } from 'node:path'
+
+import { machOFiles } from '../../../desktop/scripts/archs.ts'
+
+/*
+ * Althar.app: the program, the web helper in app bundles of its own among the frameworks, as Chromium wants the program that starts
+ * CEF (crates/web-helper/macos/bundles.sh says why), and the resources. Signed deepest first, each program under the hardened
+ * runtime with only what it needs, with Althar's Developer ID where there is one, or ad hoc.
+ */
+
+/** Apple's oldest system Althar opens on: the Node it carries is built for no older. */
+const OLDEST = '13.5'
+const APP_ID = 'dev.althar.app'
+const HELPER = 'Althar Web Helper'
+/** The helper's own bundle, and one for each kind of subprocess Chromium starts by another name. */
+const KINDS = ['', ' (Renderer)', ' (GPU)', ' (Plugin)', ' (Alerts)']
+
+type Plist = string | boolean | ReadonlyArray<Plist> | { readonly [key: string]: Plist }
+
+const escaped = (text: string) => text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
+const said = (value: Plist): string => {
+  if (typeof value === 'string') return `<string>${escaped(value)}</string>`
+  if (typeof value === 'boolean') return value ? '<true/>' : '<false/>'
+  if (Array.isArray(value)) return `<array>${value.map(said).join('')}</array>`
+  return `<dict>${Object.entries(value)
+    .map(([key, held]) => `<key>${escaped(key)}</key>${said(held as Plist)}`)
+    .join('')}</dict>`
+}
+const plist = (value: Plist) =>
+  `<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0">${said(value)}</plist>\n`
+
+const common = (name: string, id: string, version: string) => ({
+  CFBundleExecutable: name,
+  CFBundleIdentifier: id,
+  CFBundleName: name,
+  CFBundleDisplayName: name,
+  CFBundleInfoDictionaryVersion: '6.0',
+  CFBundlePackageType: 'APPL',
+  CFBundleVersion: version,
+  CFBundleShortVersionString: version,
+  LSMinimumSystemVersion: OLDEST,
+  NSSupportsAutomaticGraphicsSwitching: true,
+})
+
+/** Lays out the bundle's programs and its Info.plist, as electron-builder writes Electron's: the resources are staged by the caller. */
+export const layOut = (
+  app: string,
+  built: { readonly program: string; readonly helper: string; readonly icon: string },
+  version: string,
+) => {
+  const contents = join(app, 'Contents')
+  mkdirSync(join(contents, 'MacOS'), { recursive: true })
+  mkdirSync(join(contents, 'Resources'), { recursive: true })
+  cpSync(built.program, join(contents, 'MacOS', 'Althar'))
+  chmodSync(join(contents, 'MacOS', 'Althar'), 0o755)
+  cpSync(built.icon, join(contents, 'Resources', 'icon.icns'))
+  writeFileSync(
+    join(contents, 'Info.plist'),
+    plist({
+      ...common('Althar', APP_ID, version),
+      CFBundleIconFile: 'icon.icns',
+      CFBundleURLTypes: [{ CFBundleURLName: 'Althar', CFBundleURLSchemes: ['althar'], CFBundleTypeRole: 'Editor' }],
+      LSApplicationCategoryType: 'public.app-category.developer-tools',
+      NSHighResolutionCapable: true,
+      NSHumanReadableCopyright: 'Althar',
+      NSMicrophoneUsageDescription: 'Althar listens only while you dictate into a message, and turns what you say into text on this Mac.',
+      NSPrincipalClass: 'NSApplication',
+    }),
+  )
+  for (const kind of KINDS) {
+    const name = `${HELPER}${kind}`
+    const bundle = join(contents, 'Frameworks', `${name}.app`, 'Contents')
+    mkdirSync(join(bundle, 'MacOS'), { recursive: true })
+    cpSync(built.helper, join(bundle, 'MacOS', name))
+    chmodSync(join(bundle, 'MacOS', name), 0o755)
+    const suffix = kind.replace(/[ ()]/g, '').toLowerCase()
+    writeFileSync(
+      join(bundle, 'Info.plist'),
+      plist({ ...common(name, `${APP_ID}.web${suffix === '' ? '' : `.${suffix}`}`, version), LSUIElement: true }),
+    )
+  }
+}
+
+const JIT = 'com.apple.security.cs.allow-jit'
+const UNSIGNED_MEMORY = 'com.apple.security.cs.allow-unsigned-executable-memory'
+const ANY_LIBRARY = 'com.apple.security.cs.disable-library-validation'
+const MICROPHONE = 'com.apple.security.device.audio-input'
+
+/**
+ * What a program in the app may do under the hardened runtime, by its path in it ('' for the app). Althar's own has no code it
+ * writes: dictation's microphone alone. The Node runs V8, which on Intel needs unsigned memory too (apps/desktop's entitlements.ts).
+ * It loads the runtime's native addons, signed as Althar is: signed ad hoc nothing has a team to match, so there it may load any.
+ * The web helpers run V8 and load CEF, which Althar downloads and didn't sign.
+ */
+export const entitlementsFor = (inApp: string, adHoc: boolean, arch: string): ReadonlyArray<string> => {
+  if (inApp === '') return [MICROPHONE]
+  if (inApp === join('Contents', 'Resources', 'node', 'bin', 'node'))
+    return [JIT, ...(arch === 'x64' ? [UNSIGNED_MEMORY] : []), ...(adHoc ? [ANY_LIBRARY] : [])]
+  if (inApp.startsWith(join('Contents', 'Frameworks'))) return [JIT, ANY_LIBRARY]
+  return []
+}
+
+/** Signs the app as `identity` ('-' for ad hoc), from the keychain named in CSC_KEYCHAIN where one is, and checks the whole of it. */
+export const signApp = (app: string, identity: string, arch: string) => {
+  const adHoc = identity === '-'
+  const scratch = mkdtempSync(join(tmpdir(), 'althar-sign-'))
+  const keychain = process.env.CSC_KEYCHAIN
+  const sign = (path: string) => {
+    const given = entitlementsFor(relative(app, path), adHoc, arch)
+    const file = join(scratch, 'entitlements.plist')
+    writeFileSync(file, plist(Object.fromEntries(given.map((name) => [name, true]))))
+    execFileSync(
+      'codesign',
+      [
+        '--force',
+        '--sign',
+        identity,
+        '--options',
+        'runtime',
+        // Apple's clock countersigns a release; an ad hoc signature takes none.
+        adHoc ? '--timestamp=none' : '--timestamp',
+        ...(adHoc || keychain === undefined || keychain === '' ? [] : ['--keychain', keychain]),
+        // Ad hoc, a signature names its app by that one build's own hash, so no other could take its place as an update. A build
+        // nobody else opens is named by its id alone instead: a release's requirement names Althar's certificate.
+        ...(adHoc && path === app ? ['--requirements', `=designated => identifier "${APP_ID}"`] : []),
+        '--entitlements',
+        file,
+        path,
+      ],
+      { stdio: ['ignore', 'inherit', 'inherit'] },
+    )
+  }
+  const frameworks = join(app, 'Contents', 'Frameworks')
+  // Every program and library in the resources, then the helpers' bundles, then the app round them.
+  for (const file of machOFiles(join(app, 'Contents', 'Resources'))) sign(file)
+  for (const bundle of readdirSync(frameworks)) sign(join(frameworks, bundle))
+  sign(app)
+  execFileSync('codesign', ['--verify', '--deep', '--strict', '--verbose=2', app], { stdio: 'inherit' })
+}

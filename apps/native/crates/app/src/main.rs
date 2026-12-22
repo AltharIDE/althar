@@ -7,8 +7,12 @@
 //! read their selectors and draw. A press goes back the other way: it shows in the store at once, its command goes on
 //! the connection, and the store holds it until the change that names its command arrives.
 //!
-//! The same app on Linux, macOS and Windows. What Windows lacks yet is said where it is: being asked to stop as the
-//! session ends (`signals`), and the driver's socket (`hooks`, which speaks on stdin there).
+//! The same app on Linux, macOS and Windows. What Windows lacks is said where it is: the driver's socket (`hooks`, which
+//! speaks on stdin there).
+
+// On Windows Althar has no console, as Electron's app has none: started from the desktop, a console program would open
+// one beside its window. What it prints still goes to the pipes a test starts it with.
+#![cfg_attr(windows, windows_subsystem = "windows")]
 
 mod control;
 mod dock;
@@ -30,6 +34,7 @@ mod places;
 mod quitting;
 mod signals;
 mod tray;
+mod updating;
 mod zoom;
 
 use std::cell::{Cell, RefCell};
@@ -93,7 +98,7 @@ fn main() {
         hooks: Some(window_hooks.clone()),
         ..ServicesOptions::here(
             started,
-            env!("CARGO_PKG_VERSION"),
+            althar_shell::VERSION,
             Arc::new(|| Places::here().profile),
             places.logs.clone(),
             places.window.clone(),
@@ -103,7 +108,6 @@ fn main() {
     // Links to Althar (`althar://`), held until the window is open: the one it started on, a second launch's, and on a
     // Mac those the system hands over (as it may before the app is ready).
     let argv = std::env::args().collect::<Vec<_>>();
-    let background = packaged() && althar_shell::preferences::login::opened_at_login(&argv);
     let links = Rc::new(RefCell::new(HeldLinks::new(
         SystemLinks,
         &argv,
@@ -120,7 +124,7 @@ fn main() {
             chosen_worktrees: places.chosen_worktrees,
             logs: places.logs,
             compile_cache: places.compile_cache,
-            app_version: env!("CARGO_PKG_VERSION").to_owned(),
+            app_version: althar_shell::VERSION.to_owned(),
             // The runtime's words are in the window's language.
             locale: locale.to_owned(),
             // The person's Althar account comes with its feature flag (wave 4).
@@ -197,7 +201,11 @@ fn main() {
         let _ = reopened.try_send(());
     });
     application.run(move |cx: &mut App| {
+        // Asked before anything else, as a Mac says it in the event being heard now.
+        let background = packaged() && althar_shell::preferences::login::opened_at_login(&argv);
         gpui_kit::base::init(cx);
+        // By which Windows keeps Althar's windows and its Start menu entry one in the taskbar.
+        cx.set_app_identity(althar_shell::APP_ID, "Althar");
         althar_window::views::init(cx);
         let workspaces = Workspaces::new();
         let stores = executor::runtime(
@@ -307,7 +315,10 @@ fn main() {
         if let Some(stopping) = stopping {
             let shell = shell.clone();
             cx.spawn(async move |cx: &mut AsyncApp| {
-                while stopping.recv().await.is_ok() {
+                while let Ok(asked) = stopping.recv().await {
+                    if asked == signals::Asked::SessionEnds {
+                        shell.services.updates().session_ends();
+                    }
                     cx.update(|cx| shell.quit(cx));
                 }
             })
@@ -402,13 +413,8 @@ impl MenuDoes for Act {
     fn quit(&self, cx: &mut App) {
         self.0.ask_quit(cx);
     }
-    fn check_for_updates(&self, _cx: &mut App) {
-        let services = self.0.services.clone();
-        let _ = std::thread::Builder::new()
-            .name("althar-update-check".into())
-            .spawn(move || {
-                services.updates().check_now(env!("CARGO_PKG_VERSION"));
-            });
+    fn check_for_updates(&self, cx: &mut App) {
+        self.0.check_for_updates(cx);
     }
     fn bring_forward(&self, cx: &mut App) {
         self.0.forward(cx);

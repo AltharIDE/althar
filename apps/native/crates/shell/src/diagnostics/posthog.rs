@@ -70,7 +70,7 @@ pub fn event(
     at: SystemTime,
 ) -> Value {
     properties.insert("$lib".into(), "althar-native".into());
-    properties.insert("$lib_version".into(), env!("CARGO_PKG_VERSION").into());
+    properties.insert("$lib_version".into(), crate::VERSION.into());
     properties.insert("$is_server".into(), true.into());
     properties.insert("$geoip_disable".into(), true.into());
     json!({

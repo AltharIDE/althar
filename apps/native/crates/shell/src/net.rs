@@ -97,7 +97,7 @@ pub fn agent_for(url: &str, timeout: Option<Duration>) -> Agent {
         .proxy(proxy)
         .timeout_global(timeout)
         .timeout_connect(Some(Duration::from_secs(15)))
-        .user_agent(format!("Althar/{}", env!("CARGO_PKG_VERSION")))
+        .user_agent(format!("Althar/{}", crate::VERSION))
         .build()
         .new_agent()
 }
