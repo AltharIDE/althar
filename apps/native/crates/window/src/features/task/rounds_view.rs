@@ -3,6 +3,7 @@
 //! coordinator passed on; a reviewer in its own voice; what Althar says. What the person said, what came from outside,
 //! questions, runs and the rest are drawn as every thread draws them (`shared::thread::view`).
 
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
@@ -31,6 +32,8 @@ use althar_words::{Part as WordPart, words};
 use gpui_kit::{App, IntoElement, SharedString, Window};
 
 use super::helper_work::{HelperWork, LineKind, Shows};
+use super::review_outcomes::ReviewOutcomes;
+use crate::shared::cards::issue_view::change_card;
 use crate::shared::items::handed::{Handed, PartHanded, handed_by};
 use crate::shared::thread::blocks::Block;
 use crate::shared::thread::evidence::{EvidencePiece, Form, GalleryShot, pieces_of, shots_of};
@@ -54,6 +57,9 @@ pub struct Reviewing {
     pub took: String,
 }
 
+/// The review the person was taken to from elsewhere on the task's screen, by its block, and how many times: its line opens.
+pub type Revealed = Rc<RefCell<Option<(String, usize)>>>;
+
 /// A task's rounds, and what is read once through all of them, drawn or not.
 pub struct Rounds {
     pub blocks: Vec<RoundBlock>,
@@ -65,6 +71,9 @@ pub struct Rounds {
     pub over: bool,
     /// The helpers whose work is open under their rows.
     helpers: HelperWork,
+    /// What became of each review's findings.
+    outcomes: ReviewOutcomes,
+    revealed: Revealed,
     /// The names of its pictures an earlier round showed already, by round: a later report's retakes are shown small.
     retakes: HashMap<String, HashSet<String>>,
     /// The thread's last round, turn or wait.
@@ -113,6 +122,7 @@ impl Rounds {
         shipped: HashSet<String>,
         over: bool,
         helpers: HelperWork,
+        outcomes: ReviewOutcomes,
     ) -> Rounds {
         let last_at = blocks.iter().rposition(|block| {
             matches!(
@@ -176,9 +186,17 @@ impl Rounds {
             shipped,
             over,
             helpers,
+            outcomes,
+            revealed: Revealed::default(),
             retakes,
             on_failed,
         }
+    }
+
+    /// The review whose line opens, as the person is taken to it.
+    pub fn revealing(mut self, revealed: Revealed) -> Rounds {
+        self.revealed = revealed;
+        self
     }
 
     /// Each block to the rest of the window: its key, the navigator's stop where the person said it, and its items.
@@ -265,9 +283,9 @@ impl Rounds {
                 held.extend(work.map(|work| Held::El(helper_work(id, &work))));
                 held
             }
-            RoundBlock::Verdict(verdict) => vec![self.verdict(verdict)],
+            RoundBlock::Verdict(verdict) => vec![self.verdict(verdict, window, cx)],
             RoundBlock::Published { result, id, .. } => {
-                vec![Held::El(published(id, result, &self.draws.on, window, cx))]
+                vec![Held::El(published(id, result, window, cx))]
             }
         }
     }
@@ -668,13 +686,14 @@ impl Rounds {
 
     /// One line: who reviewed, what it found, what became of it; opened, its findings and words, and the lead settling
     /// them.
-    fn verdict(&self, block: &Verdict) -> Held {
+    fn verdict(&self, block: &Verdict, window: &mut Window, cx: &mut App) -> Held {
         let result = &block.result;
         let settled = result
             .after_merge
             .as_ref()
             .filter(|after| after.kept == Some(true))
             .map(|_| words().app.task.reports.kept.into());
+        let settled = self.outcomes.of(&block.id).map(Into::into).or(settled);
         let props = ReviewLineProps {
             model: kit::model(&self.draws.names.model(
                 result.agent_id.as_deref(),
@@ -696,6 +715,10 @@ impl Rounds {
         };
         // Its report is made as the line opens, like its settling.
         let (id, result, on) = (block.id.clone(), result.clone(), self.draws.on.clone());
+        let times = match &*self.revealed.borrow() {
+            Some((shown, times)) if *shown == block.id => *times,
+            _ => 0,
+        };
         let mut within = vec![
             lazy(move |window, cx| {
                 review_report(&id, &result, &on, window, cx)
@@ -712,6 +735,8 @@ impl Rounds {
                 shipped: HashSet::new(),
                 over: true,
                 helpers: self.helpers.clone(),
+                outcomes: self.outcomes.clone(),
+                revealed: self.revealed.clone(),
                 retakes: self
                     .retakes
                     .get(&settle.id)
@@ -730,7 +755,11 @@ impl Rounds {
                 .into_any_element(),
             );
         }
-        Held::any(ReviewLine::new(id_of("review", &block.id), props).children(within))
+        // As a part of the thread's flow, so the space round it is a line's.
+        let line = ReviewLine::new(id_of("review", &block.id), props)
+            .revealed(times)
+            .children(within);
+        Held::part(line, window, cx)
     }
 }
 
@@ -768,7 +797,6 @@ fn helper_work(id: &str, work: &Shows) -> El {
 pub(super) fn published(
     id: &str,
     result: &HomeEventStepResult,
-    on: &OnAct,
     window: &mut Window,
     cx: &mut App,
 ) -> El {
@@ -790,22 +818,10 @@ pub(super) fn published(
     let mut published = el(&STYLES, "published").child(
         AltharLine::new(id_of("published", id), move |all| all.text(line)).into_el(window, cx),
     );
-    // kit: coordinator/Issue once ported: until then, the pull request by its name and title, which open it.
-    if let Some(change) = &result.change {
-        let (on, url) = (on.clone(), change.url.clone());
-        published = published.element(
-            LinkButton::new(
-                id_of("published-change", id),
-                format!(
-                    "{} {}{} · {}",
-                    change.short,
-                    change.prefix,
-                    change.number.get(),
-                    change.title
-                ),
-            )
-            .on_click(move |_, window, cx| on(ThreadAct::OpenUrl(url.clone()), window, cx)),
-        );
+    let card = (result.change.as_ref())
+        .and_then(|change| change_card(id_of("published-change", id), change));
+    if let Some(card) = card {
+        published = published.element(card);
     }
     published
 }
@@ -885,7 +901,7 @@ fn is_line_alone(round: &Round) -> bool {
 }
 
 /// The items a block draws, so a search or a link brings the person to the one it found.
-fn items_in(block: &RoundBlock) -> Vec<String> {
+pub(super) fn items_in(block: &RoundBlock) -> Vec<String> {
     fn of_round(round: &Round, items: &mut Vec<String>) {
         items.extend(round.parts.iter().map(|part| part.id().to_owned()));
         for said in [&round.ack, &round.result, &round.writing]

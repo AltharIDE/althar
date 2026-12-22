@@ -11,8 +11,8 @@ use althar_kit::{
 };
 use althar_words::words;
 use gpui_kit::{
-    App, ElementId, IntoElement, ParentElement as _, RenderOnce, SharedString, StyleRefinement,
-    Styled, Window,
+    AnyElement, App, ElementId, IntoElement, ParentElement as _, RenderOnce, SharedString,
+    StyleRefinement, Styled, Window,
 };
 
 use crate::{
@@ -41,6 +41,7 @@ pub struct FilePanel {
     on_close: OnPlain,
     on_open: Option<OnPlain>,
     on_link: Option<OnLink>,
+    viewer: Option<AnyElement>,
     style: StyleRefinement,
 }
 
@@ -57,8 +58,15 @@ impl FilePanel {
             on_close: Rc::new(on_close),
             on_open: None,
             on_link: None,
+            viewer: None,
             style: StyleRefinement::default(),
         }
+    }
+
+    /// The file drawn by the host in the viewer's place, where it reads and shows files itself.
+    pub fn viewer(mut self, viewer: impl IntoElement) -> FilePanel {
+        self.viewer = Some(viewer.into_any_element());
+        self
     }
 
     pub fn readers(mut self, readers: Readers) -> FilePanel {
@@ -113,6 +121,9 @@ impl RenderOnce for FilePanel {
                 .icon(IconName::External)
                 .on_click(move |_, window, cx| open(window, cx))
                 .into_any_element()]);
+        }
+        if let Some(viewer) = self.viewer {
+            return panel.child(viewer);
         }
         let mut viewer =
             FileViewer::new((self.id.clone(), "viewer"), self.props.viewed).readers(self.readers);

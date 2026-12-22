@@ -3,10 +3,11 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 
-import { expect, type Page, test } from '@playwright/test'
+import { test } from '@playwright/test'
 
 import { repository } from '../tests/repository'
-import { backToWork, launch, openFirstProject, planTask, projectSettings, shown, showPanes } from './support'
+import { expect, launch, type Win } from './driver/driver'
+import { backToWork, openFirstProject, planTask, projectSettings, shown, showPanes } from './driver/flows'
 
 /*
  * An agent out of usage, as the person sees it. The fake agents are out as
@@ -30,18 +31,19 @@ const startWhileOut = async (out: string, { asks = false, waits = false }: { rea
   const repo = repository(home)
   const planning = await launch(home)
   try {
-    await openFirstProject(planning.electronApp, planning.page, repo)
-    await expect(planning.page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
-    await planTask(planning.page, 'Add a retry to the checkout call')
+    await openFirstProject(planning, repo)
+    await expect(planning.window.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
+    await planTask(planning.window, 'Add a retry to the checkout call')
     // This fixture needs the complete plan held across launch; holding the still-streaming draft is covered on its own.
-    await expect(planning.page.getByRole('button', { name: 'Start now', exact: true })).toBeVisible()
-    await planning.page.getByRole('button', { name: 'Hold' }).click()
-    await expect(planning.page.getByRole('region', { name: 'Conversation' }).getByText('Held', { exact: true })).toBeVisible()
+    await expect(planning.window.getByRole('button', { name: 'Start now', exact: true })).toBeVisible()
+    await planning.window.getByRole('button', { name: 'Hold' }).click()
+    await expect(planning.window.getByRole('region', { name: 'Conversation' }).getByText('Held', { exact: true })).toBeVisible()
   } finally {
-    await planning.electronApp.close()
+    await planning.close()
   }
   // Opened again on the home: its tab goes back to the project, where the plan waits.
-  const { electronApp, page } = await launch(home, { ALTHAR_FAKE_OUT: out })
+  const app = await launch(home, { ALTHAR_FAKE_OUT: out })
+  const page = app.window
   await page
     .getByRole('navigation', { name: 'Projects' })
     .getByRole('button', { name: /^kestrel/ })
@@ -67,17 +69,17 @@ const startWhileOut = async (out: string, { asks = false, waits = false }: { rea
     await backToWork(page)
   }
   await page.getByRole('button', { name: 'Start', exact: true }).click()
-  return { electronApp, page, home }
+  return { app, page, home }
 }
 
-const openTask = async (page: Page) => {
+const openTask = async (page: Win) => {
   // A task that needs the person is answered from its card.
   await page.getByRole('button', { name: /^(Open task|Answer)/ }).click()
   await expect(page.getByRole('heading', { name: 'Add a retry to the checkout call', level: 1 })).toBeVisible()
 }
 
 test('hands the task to the next free agent when its lead is out of usage', async () => {
-  const { electronApp, page, home } = await startWhileOut('claude-code:3600')
+  const { app, page, home } = await startWhileOut('claude-code:3600')
   try {
     // Codex took the step over and finished it.
     await expect(shown(page, 'Ready', { exact: true })).toBeVisible()
@@ -90,7 +92,7 @@ test('hands the task to the next free agent when its lead is out of usage', asyn
     await expect(shown(page, /Checkout retries once when the payment call fails/).first()).toBeVisible()
     await page.screenshot({ path: 'test-results/limit-moved.png', animations: 'disabled' })
   } finally {
-    await electronApp.close()
+    await app.close()
   }
   const store = new DatabaseSync(join(home, 'profile', 'althar.sqlite'), { readOnly: true })
   try {
@@ -106,7 +108,7 @@ test('hands the task to the next free agent when its lead is out of usage', asyn
 })
 
 test('waits for the reset where no other agent is free, and says so on its card, the board and the task', async () => {
-  const { electronApp, page } = await startWhileOut('claude-code:3600,codex:3600')
+  const { app, page } = await startWhileOut('claude-code:3600,codex:3600')
   try {
     // Althar learns an agent is out when it tries it: Claude Code first, then Codex, which it waits for.
     const held = /Codex is out of usage until /
@@ -132,12 +134,12 @@ test('waits for the reset where no other agent is free, and says so on its card,
     await expect(shown(page, 'No other model is free now.')).toBeVisible()
     await page.screenshot({ path: 'test-results/limit-waits.png', animations: 'disabled' })
   } finally {
-    await electronApp.close()
+    await app.close()
   }
 })
 
 test('asks the person when the reset isn’t known and no other agent is free', async () => {
-  const { electronApp, page } = await startWhileOut('claude-code,codex')
+  const { app, page } = await startWhileOut('claude-code,codex')
   try {
     await expect(shown(page, 'Needs you', { exact: true }).first()).toBeVisible()
     await openTask(page)
@@ -154,12 +156,12 @@ test('asks the person when the reset isn’t known and no other agent is free', 
     await expect(page.getByRole('button', { name: /^Wait until/ })).toHaveCount(0)
     await page.screenshot({ path: 'test-results/limit-call.png', animations: 'disabled' })
   } finally {
-    await electronApp.close()
+    await app.close()
   }
 })
 
 test('asks the person where the project says to, on the home too, and moves the step to the model they pick', async () => {
-  const { electronApp, page } = await startWhileOut('claude-code:3600', { asks: true })
+  const { app, page } = await startWhileOut('claude-code:3600', { asks: true })
   try {
     await expect(shown(page, 'Needs you', { exact: true }).first()).toBeVisible()
     // The workspace lists it, for a person who is elsewhere.
@@ -173,9 +175,8 @@ test('asks the person where the project says to, on the home too, and moves the 
     // In the task: the models free now, and waiting for the reset.
     await expect(page.getByRole('heading', { name: 'Add a retry to the checkout call', level: 1 })).toBeVisible()
     await expect(page.getByRole('button', { name: /^Wait until / })).toBeVisible()
-    await shown(page, /^Claude Code is out of usage until .+\.$/)
-      .locator('xpath=ancestor::div[1]')
-      .screenshot({ path: 'test-results/limit-ask-call.png', scale: 'css' })
+    await expect(shown(page, /^Claude Code is out of usage until .+\.$/)).toBeVisible()
+    await page.screenshot({ path: 'test-results/limit-ask-call.png' })
     await page.getByRole('button', { name: 'Choose another model' }).click()
     await expect(page.getByRole('menuitemradio', { name: /via Codex/ })).toBeVisible()
     await page.screenshot({ path: 'test-results/limit-ask.png', animations: 'disabled' })
@@ -184,12 +185,12 @@ test('asks the person where the project says to, on the home too, and moves the 
     await expect(shown(page, 'Switched from Claude Code to Codex.')).toBeVisible()
     await expect(shown(page, /Checkout retries once when the payment call fails/).first()).toBeVisible()
   } finally {
-    await electronApp.close()
+    await app.close()
   }
 })
 
 test('lets the person hand a step held for the reset to another model, from the task', async () => {
-  const { electronApp, page } = await startWhileOut('claude-code:3600', { waits: true })
+  const { app, page } = await startWhileOut('claude-code:3600', { waits: true })
   try {
     // The project waits for resets: the step is held, and its card says what ran out, on which step, and until when.
     const held = /Claude Code is out of usage until /
@@ -197,13 +198,11 @@ test('lets the person hand a step held for the reset to another model, from the 
     await page
       .getByRole('article', { name: /Add a retry to the checkout call/ })
       .first()
-      .screenshot({ path: 'test-results/limit-held-card.png', scale: 'css' })
+      .screenshot({ path: 'test-results/limit-held-card.png' })
     await page.getByRole('button', { name: /^Open task/ }).click()
     await expect(page.getByRole('heading', { name: 'Add a retry to the checkout call', level: 1 })).toBeVisible()
     await expect(shown(page, /^The work waits: Claude Code is out of usage until /)).toBeVisible()
-    await page
-      .locator('header[aria-label="Add a retry to the checkout call"]')
-      .screenshot({ path: 'test-results/limit-held-header.png', scale: 'css' })
+    await page.getByRole('banner', { name: 'Add a retry to the checkout call' }).screenshot({ path: 'test-results/limit-held-header.png' })
     // No passive quota notice: the actionable waiting state offers models that could carry it on now.
     await expect(shown(page, /^(.+ on )?Claude Code ran out of usage while working on the task\. The work waits until .+\.$/)).toHaveCount(
       0,
@@ -211,7 +210,7 @@ test('lets the person hand a step held for the reset to another model, from the 
     const offer = shown(page, /^Claude Code is out of usage until .+\.$/)
     await expect(offer).toBeVisible()
     await expect(page.getByRole('button', { name: /^Wait until / })).toBeVisible()
-    await offer.locator('xpath=ancestor::div[1]').screenshot({ path: 'test-results/limit-held-offer.png', scale: 'css' })
+    await page.screenshot({ path: 'test-results/limit-held-offer.png' })
     await page.getByRole('button', { name: 'Choose another model' }).click()
     await expect(page.getByRole('menuitemradio', { name: /via Codex/ })).toBeVisible()
     await page.keyboard.press('Escape')
@@ -219,13 +218,13 @@ test('lets the person hand a step held for the reset to another model, from the 
     await page.getByRole('button', { name: /^Wait until / }).click()
     const waiting = shown(page, /^Waiting until /)
     await expect(waiting).toBeVisible()
-    await waiting.locator('xpath=..').screenshot({ path: 'test-results/limit-held-waiting.png', scale: 'css' })
+    await page.screenshot({ path: 'test-results/limit-held-waiting.png' })
     await page.getByRole('button', { name: 'Pick another model' }).click()
     await page.getByRole('button', { name: /^Continue with/ }).click()
     // Handed to Codex, it carries on there now, and the reset brings nothing back.
     await expect(shown(page, /Checkout retries once when the payment call fails/).first()).toBeVisible()
     await expect(shown(page, held)).toHaveCount(0)
   } finally {
-    await electronApp.close()
+    await app.close()
   }
 })
