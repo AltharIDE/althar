@@ -596,6 +596,12 @@ export const launchNative = async (home: string, env: Record<string, string>, op
   return {
     kind: 'native',
     window,
+    features: async () => {
+      const { accounts, changes } = await hooks.ask('features')
+      return { accounts: accounts === true, changes: changes === true }
+    },
+    shownFiles: async () => (await hooks.ask('shown')).shown as ReadonlyArray<string>,
+    pressMenu: async (id) => void (await hooks.ask(`menu ${id}`)),
     crashRuntime,
     chooseFolder: async (path) => void (await hooks.ask(`choose folder ${JSON.stringify(typeof path === 'string' ? [path] : path)}`)),
     close: async () => {

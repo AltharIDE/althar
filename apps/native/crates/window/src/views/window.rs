@@ -498,6 +498,11 @@ impl WindowView {
         &self.saved
     }
 
+    /// What the app does for the window.
+    pub fn host(&self) -> &Hosted {
+        &self.host
+    }
+
     /// The screen of the place asked for, where it is made.
     pub fn asked_screen(&self) -> Option<&Screen> {
         key_of(self.navigator.asked()).and_then(|key| self.screens.get(&key))
@@ -550,7 +555,12 @@ impl WindowView {
     /// page. What a test waits for before it measures.
     pub fn still(&self, cx: &App) -> bool {
         let Some(live) = self.live() else {
-            return false;
+            // It didn't open: what stands in its place says why, and moves no more.
+            let standing = self.workspaces.standing(&self.navigator.asked().workspace);
+            return matches!(
+                standing,
+                Some(Standing::Failed { .. } | Standing::Stopped(_))
+            );
         };
         let busy = live.read(cx).workspace().synced().busy();
         !self.navigator.opening()

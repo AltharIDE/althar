@@ -28,6 +28,8 @@ export interface Element {
   readonly placeholder: string | null
   readonly bounds: Box
   readonly visible: boolean
+  /** Under a modal dialog: a browser hides it from what finds parts by their role. */
+  readonly under?: boolean
   /** The first line painted since it began: those before it are of what it is over, as a dialog is over a page. */
   readonly from?: number
   /** What it is seen through: the window, or the list that scrolls it. */
@@ -244,6 +246,7 @@ const byRole = (tree: Tree, role: Role, options: RoleOptions) => {
   return tree.elements.filter(
     (element) =>
       element.role !== null &&
+      element.under !== true &&
       roles.includes(element.role) &&
       (options.name === undefined || matches(nameOf(tree, element), options.name, options.exact)) &&
       // One that says no level is still a heading: a screen not on the kit's engine says none.
