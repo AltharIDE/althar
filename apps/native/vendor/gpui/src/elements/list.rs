@@ -1167,6 +1167,31 @@ impl StateInner {
 
         let mut cursor = old_items.cursor::<Count>(());
 
+        // Scrolled to above an item's top, as to one brought in with room over it: what stands in that room is the
+        // items before it, so the scroll top is in one of them.
+        if preserve_anchor && scroll_top.offset_in_item < px(0.) {
+            cursor.seek(&Count(scroll_top.item_ix), Bias::Right);
+            while scroll_top.offset_in_item < px(0.) {
+                cursor.prev();
+                let Some(item) = cursor.item() else {
+                    scroll_top.offset_in_item = px(0.);
+                    break;
+                };
+                let index = cursor.start().0;
+                let size = item.size().unwrap_or_else(|| {
+                    render_item(index, window, cx).layout_as_root(available_item_space, window, cx)
+                });
+                scroll_top.item_ix = index;
+                scroll_top.offset_in_item += size.height;
+            }
+            self.scroll_anchor = Some(ScrollAnchor {
+                position: scroll_top,
+                pending: None,
+                provisional: false,
+                pending_end: false,
+            });
+        }
+
         // Render items after the scroll top, including those in the trailing overdraw
         cursor.seek(&Count(scroll_top.item_ix), Bias::Right);
         for (ix, item) in cursor.by_ref().enumerate() {
@@ -2005,6 +2030,38 @@ mod test {
         );
         assert_eq!(scroll_top.item_ix, 0);
         assert_eq!(scroll_top.offset_in_item, px(10.));
+    }
+
+    #[gpui::test]
+    fn test_scroll_above_item_top_renders_items_above(cx: &mut TestAppContext) {
+        let cx = cx.add_empty_window();
+        let state = ListState::new(10, crate::ListAlignment::Top, px(10.));
+
+        struct TestView(ListState);
+        impl Render for TestView {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                list(self.0.clone(), |_, _, _| {
+                    div().h(px(20.)).w_full().into_any()
+                })
+                .w_full()
+                .h_full()
+            }
+        }
+
+        for (item_ix, room, at) in [(5, 30., (3, 10.)), (5, 40., (3, 0.)), (1, 30., (0, 0.))] {
+            state.scroll_to(gpui::ListOffset {
+                item_ix,
+                offset_in_item: px(-room),
+            });
+            cx.draw(point(px(0.), px(0.)), size(px(100.), px(60.)), |_, cx| {
+                cx.new(|_| TestView(state.clone())).into_any_element()
+            });
+            let scroll_top = state.logical_scroll_top();
+            assert_eq!(
+                (scroll_top.item_ix, scroll_top.offset_in_item),
+                (at.0, px(at.1))
+            );
+        }
     }
 
     #[gpui::test]

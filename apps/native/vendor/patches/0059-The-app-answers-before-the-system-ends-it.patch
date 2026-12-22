@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Tue, 22 Dec 2026 14:49:56 +0000
-Subject: [PATCH 59/73] The app answers before the system ends it
+Subject: [PATCH 59/75] The app answers before the system ends it
 
 A Mac's Dock, a logout and a shutdown ended the app at once, and Windows ending its session gave it no say: neither
 its question nor a clean stop of what it runs. Where the app takes `on_end_asked`, the system waits until it quits or
