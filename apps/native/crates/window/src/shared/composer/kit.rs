@@ -6,6 +6,7 @@ use std::rc::Rc;
 
 use althar_kit::foundations::IconName;
 use althar_kit_composer::commands as kit;
+use althar_kit_composer::comments as chips;
 use althar_kit_composer::composer::history::{ComposerStep, ComposerWords};
 use althar_kit_composer::composer::{
     AddedFile, ComposerFile as KitFile, ComposerImage as KitImage, QueuedMessage, SharedHistory,
@@ -13,6 +14,7 @@ use althar_kit_composer::composer::{
 use gpui_kit::{App, SharedString, Window};
 
 use super::attachments::{Added, AttachmentProps};
+use super::comments::{FactKind, GatheredComment, composer_comment};
 use super::composer_commands::ComposerCommand;
 use super::history::{History, Keeps, Step, Words};
 use crate::host::AddedFrom;
@@ -20,6 +22,40 @@ use crate::shared::conversation::composer::Queued;
 use crate::shared::conversation::picks::PickSource;
 use crate::shared::items::model::attached_text;
 use crate::shared::thread::kit::named;
+
+/// A comment gathered for the message, as its chip, by its place among them.
+pub fn comment(comment: &GatheredComment, n: usize) -> chips::CommentChip {
+    let shown = composer_comment(comment, n);
+    chips::CommentChip::new(
+        SharedString::from(format!("comment-{}", shown.id)),
+        chips::ComposerComment {
+            id: shown.id.into(),
+            n: shown.n as u32,
+            note: shown.note.into(),
+            place: shown.place.into(),
+            status: shown.status.map(Into::into),
+            crop: shown.crop.map(|crop| chips::CommentCrop {
+                src: crop.src.into(),
+                width: crop.width as f32,
+                height: crop.height as f32,
+            }),
+            facts: shown
+                .facts
+                .into_iter()
+                .map(|fact| chips::CommentFact {
+                    label: fact.label.into(),
+                    value: fact.value.into(),
+                    kind: match fact.kind {
+                        FactKind::Plain => Some(chips::FactKind::Words),
+                        FactKind::Code => Some(chips::FactKind::Code),
+                        FactKind::Quote => Some(chips::FactKind::Quote),
+                        FactKind::Colour => Some(chips::FactKind::Colour),
+                    },
+                })
+                .collect(),
+        },
+    )
+}
 
 /// A command by name, for the kit's panel: run as its presses do, whatever window they are made in.
 pub fn command(command: &ComposerCommand) -> kit::ComposerCommand {

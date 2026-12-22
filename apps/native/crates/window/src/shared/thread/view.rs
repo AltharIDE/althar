@@ -12,10 +12,10 @@ use std::rc::Rc;
 use althar_client::reads::{Read, Watch};
 use althar_client::{Workspace, reads::keys};
 use althar_contract::{
-    ArrivalItemContentKind, ArrivalItemContentVerdict, CanvasItemContentAction, CheckLogShown,
-    ClientIdentity, DocumentText, FieldAnswer, NoticeItemContentSeverity, OutputText,
-    QuestionItemContent, QuestionItemContentState, SessionSummary, TaskCard,
-    ToolCallItemContentWeb, Unfurl, UnfurlChangeState,
+    ArrivalItemContentKind, ArrivalItemContentVerdict, BoardTask, CanvasItemContentAction,
+    CanvasSummary, CheckLogShown, ClientIdentity, DocumentText, FieldAnswer,
+    NoticeItemContentSeverity, OutputText, QuestionItemContent, QuestionItemContentState,
+    SessionSummary, TaskCard, ToolCallItemContentWeb, Unfurl, UnfurlChangeState,
 };
 use althar_kit::css::{El, Module, el};
 use althar_kit::dom::Rhythm;
@@ -70,6 +70,7 @@ use super::lines::fold_lines::{Line, LineMore, LinesBlock, Link, summary_of, wor
 use super::model::{ToolKind, ToolState};
 use super::parts::{MessagePart, NoticePart, Part, SetupStanding, ToolPart, setup_standing};
 use super::turn_time::{Spent, duration, line_of, spent_words};
+use crate::data::boards::task_of;
 use crate::model::Scope;
 use crate::shared::calls::answered_elsewhere;
 use crate::shared::calls::rule_words_of;
@@ -126,6 +127,11 @@ pub enum ThreadAct {
     /// Opens a file of the task's in the person's editor.
     OpenFile(String),
     OpenUrl(String),
+    /// Opens an artifact in its project's room, by its canvas, or by its chat's task while it has none.
+    OpenArtifact {
+        project_id: String,
+        artifact: String,
+    },
 }
 
 /// Who hears what is pressed.
@@ -150,6 +156,7 @@ struct Reading {
     scope: Scope,
     outputs: std::cell::RefCell<IndexMap<String, Rc<Watch<OutputText>>>>,
     documents: std::cell::RefCell<IndexMap<String, Rc<Watch<DocumentText>>>>,
+    canvases: std::cell::RefCell<IndexMap<String, Rc<Watch<Vec<CanvasSummary>>>>>,
 }
 
 /// How many of each are kept read.
@@ -162,6 +169,7 @@ impl PartReads {
             scope: scope.clone(),
             outputs: Default::default(),
             documents: Default::default(),
+            canvases: Default::default(),
         }))
     }
 
@@ -190,6 +198,24 @@ impl PartReads {
         self.watch(&self.0.outputs, item_id.to_owned(), || {
             keys::output(thread_id, item_id)
         })
+    }
+
+    /// A project's canvases, as an artifact its thread started reads them.
+    pub(super) fn canvases(&self, project_id: &str) -> Rc<Watch<Vec<CanvasSummary>>> {
+        self.watch(&self.0.canvases, project_id.to_owned(), || {
+            keys::canvases(project_id)
+        })
+    }
+
+    /// A task as its project's board has it, where the store holds that.
+    pub(super) fn on_board(&self, task_id: &str) -> Option<BoardTask> {
+        let synced = self.0.workspace.synced();
+        let cards = synced
+            .store()
+            .screens()
+            .cards_by_id(&[task_id.to_owned()])
+            .read(&synced.snapshot());
+        cards.first()?.as_ref().and_then(task_of)
     }
 
     fn document(&self, thread_id: &str, path: &str, version: &str) -> Rc<Watch<DocumentText>> {
@@ -239,6 +265,8 @@ pub struct Draws {
     /// The person's own connection, where this window's workspace is on another computer.
     pub here: Option<ClientIdentity>,
     pub now: jiff::Timestamp,
+    /// Each artifact's newest item in the thread, which shows it; its earlier ones fold to a line.
+    pub newest_artifacts: super::artifact_view::Newest,
     /// What each document was last changed by, so it is read again after an edit.
     pub versions: Rc<dyn Fn(&str) -> String>,
     pub on: OnAct,
@@ -450,7 +478,7 @@ fn from_kit(answer: &KitAnswer) -> QuestionAnswer {
 }
 
 /// The kinds of canvas the kit draws a line for (`artifactKind`).
-fn canvas_kind(kind: &str, entry: Option<&str>) -> CanvasKind {
+pub(super) fn canvas_kind(kind: &str, entry: Option<&str>) -> CanvasKind {
     match kind {
         "markdown" => CanvasKind::Markdown,
         "mermaid" => CanvasKind::Mermaid,
@@ -887,8 +915,7 @@ impl Draws {
                     note: canvas.note.clone().map(Into::into),
                 },
             ))],
-            // kit: thread/ArtifactPicture, with the canvases' own reads.
-            Part::Artifact { .. } => Vec::new(),
+            Part::Artifact { id, artifact } => vec![Held::any(self.artifact(id, artifact))],
         }
     }
 
@@ -1755,7 +1782,8 @@ impl Draws {
             Block::Setting { id, change } => vec![cards_view::setting(id, change, &self.cards)],
             // A step's report is a task's, and its thread draws it in its rounds.
             // kit: coordinator/{AutomationCard,PresetOffer} once ported
-            Block::Step(_) | Block::Automation { .. } | Block::Artifact { .. } => Vec::new(),
+            Block::Step(_) | Block::Automation { .. } => Vec::new(),
+            Block::Artifact { id, artifact } => vec![Held::any(self.artifact(id, artifact))],
         }
     }
 

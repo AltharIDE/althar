@@ -46,6 +46,7 @@ use crate::features::start::screen::StartScreen;
 use crate::features::tabs::bar_end::BarEnd;
 use crate::host::Hosted;
 use crate::model::Scope;
+use crate::navigation::origins::Origins;
 use crate::navigation::tabs::{self, TabPlace, Tabs};
 use crate::navigation::{At, Navigator, Place, REST, Resting, Shows, key_of};
 use crate::shared::composer::open_coordinator::Coordinators;
@@ -157,6 +158,9 @@ pub struct WindowView {
     /// them.
     coordinators: HashMap<String, Coordinators>,
     /// The app's own preferences, one store for every screen.
+    /// Where each task was opened from, and whether a tab opens the place gone to next.
+    origins: Origins,
+    by_tab: bool,
     preferences: Rc<PreferenceStore>,
     /// What the settings hold from one section to another, in each workspace, while their tab is open.
     settings: HashMap<String, Entity<SettingsState>>,
@@ -232,6 +236,8 @@ impl WindowView {
             tabs: Tabs::new(saved.clone()),
             projects_read: RefCell::default(),
             saved,
+            origins: Origins::default(),
+            by_tab: false,
             preferences: PreferenceStore::new(host.clone()),
             settings: HashMap::new(),
             new_project: None,
@@ -345,8 +351,15 @@ impl WindowView {
             // A page and Althar's own tab are later screens.
             return;
         };
+        let by_tab = std::mem::take(&mut self.by_tab);
+        let from = self.navigator.asked().clone();
+        self.origins.went(Some(&from), &place, by_tab);
         let ready = match self.screen(&key, &place, cx) {
             Some(screen) => {
+                if let (Screen::Thread(thread), At::Thread { thread_id }) = (&screen, &place.at) {
+                    let origin = self.origins.of(&place.workspace, thread_id).cloned();
+                    thread.update(cx, |thread, cx| thread.set_origin(origin, cx));
+                }
                 screen.set_shown(true, cx);
                 self.shown.insert(key, true);
                 screen.ready(cx)
@@ -820,7 +833,10 @@ impl WindowView {
             }
             At::Thread { thread_id } => {
                 let (thread_id, saved) = (thread_id.clone(), self.saved.clone());
-                Screen::Thread(cx.new(|cx| TaskScreen::new(thread_id, live, goes, saved, cx)))
+                let preferences = self.preferences.clone();
+                Screen::Thread(
+                    cx.new(|cx| TaskScreen::new(thread_id, live, goes, saved, &preferences, cx)),
+                )
             }
             At::Settings { section } => {
                 let state = self.settings_state(&place.workspace, &live, cx);

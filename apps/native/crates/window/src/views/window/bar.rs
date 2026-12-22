@@ -85,7 +85,10 @@ impl WindowView {
                 self.tabs.change(tabs::home_opened);
                 self.go(self.home_place(), cx);
             }
-            Bar::Select(Some(id)) | Bar::Open(id) => self.go(self.place_of_tab(&id), cx),
+            Bar::Select(Some(id)) | Bar::Open(id) => {
+                self.by_tab = true;
+                self.go(self.place_of_tab(&id), cx);
+            }
             Bar::CloseHome => {
                 // Where another tab is left to have the window: the first project's, else the settings'.
                 let first = self.open_tabs().into_iter().next();
@@ -96,7 +99,10 @@ impl WindowView {
                 self.tabs.change(tabs::home_dismissed);
                 if matches!(self.navigator.asked().at, At::Home { .. }) {
                     match first {
-                        Some(first) => self.go(self.place_of_tab(&first), cx),
+                        Some(first) => {
+                            self.by_tab = true;
+                            self.go(self.place_of_tab(&first), cx);
+                        }
                         None => self.open_settings(None, cx),
                     }
                 }

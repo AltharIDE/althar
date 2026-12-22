@@ -10,7 +10,7 @@ use althar_kit_chrome::{
         WorktreeBodyProps, part_lines,
     },
 };
-use gpui_kit::{AnyElement, App, IntoElement, Window, div};
+use gpui_kit::{AnyElement, App, IntoElement, Task, Window, div};
 
 use crate::tree::{Props, Registry};
 
@@ -92,7 +92,9 @@ fn worktree_body(props: &Props, _: &mut Window, _: &mut App) -> AnyElement {
         // refuses any branch, `${branch} isn’t a branch of althar.`.
         body = body.on_toward(move |branch, _, _| {
             on.call([branch]);
-            (!on.is_mock()).then(|| format!("{branch} isn’t a branch of althar.").into())
+            Task::ready(
+                (!on.is_mock()).then(|| format!("{branch} isn’t a branch of althar.").into()),
+            )
         });
     }
     body.into_any_element()
