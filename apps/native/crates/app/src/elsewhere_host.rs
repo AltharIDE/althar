@@ -14,9 +14,9 @@ use althar_window::shared::computers::worker_host::WorkersHost;
 use althar_window::shared::items::images::ReadImage;
 use althar_window::shared::window::accent::Rgb;
 use althar_window::shared::window::preferences::Preferences;
-use futures_lite::future::BoxedLocal;
-use gpui_kit::App;
+use futures_lite::future::{BoxedLocal, FutureExt as _};
 use gpui_kit::http_client::HttpClient;
+use gpui_kit::{App, AsyncApp};
 use serde_json::Value;
 
 use crate::elsewhere::Elsewhere;
@@ -36,11 +36,23 @@ pub struct ElsewhereHost {
     pub previews: Rc<Previews>,
     /// What the app knows of every workspace: this computer's projects among it.
     pub elsewhere: Rc<Elsewhere>,
+    pub cx: AsyncApp,
 }
 
 impl Host for ElsewhereHost {
     fn draws(&self, cx: &mut App) {
         cx.set_http_client(self.pictures.clone());
+    }
+
+    /// That workspace's picture, read as this window draws it, saved where the person chooses on this computer.
+    fn save_picture(&self, address: &str, name: &str) -> BoxedLocal<PictureKept> {
+        crate::save_picture::save(
+            address.to_owned(),
+            name.to_owned(),
+            self.pictures.clone(),
+            self.cx.clone(),
+        )
+        .boxed_local()
     }
 
     fn platform(&self) -> Platform {
