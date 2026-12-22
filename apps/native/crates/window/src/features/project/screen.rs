@@ -18,10 +18,12 @@ use super::model::ProjectModel;
 use super::rooms::{HomeRoom, Pane, Room, home_of, shown_of, toggled};
 use super::talk_view::{Said, TalkScreen};
 use super::view::{On, ProjectIntent, ProjectShown, project};
+use crate::features::automations::view::AutomationsScreen;
 use crate::features::board::lanes::{lanes_of, yours_of};
 use crate::features::board::needs::{first_need_of, needs_of};
 use crate::features::board::screen::{BoardScreen, Talk};
-use crate::features::project_settings::page::ProjectSettingsScreen;
+use crate::features::project_settings::page::{AskCoordinator, ProjectSettingsScreen};
+use crate::features::runs::model::with_ask;
 use crate::navigation::Place;
 use crate::shared::code::bench::{BenchWidth, TALK_BENCH};
 use crate::shared::composer::open_coordinator::{Coordinators, Showing};
@@ -36,6 +38,12 @@ const SWAPPED: &str = "althar.swapped";
 pub type MakesSettings =
     Rc<dyn Fn(&str, Entity<BoardScreen>, &mut App) -> Entity<ProjectSettingsScreen>>;
 
+/// The project's rooms beside its home, as the window makes them.
+pub struct Rooms {
+    pub settings: MakesSettings,
+    pub automations: Entity<AutomationsScreen>,
+}
+
 pub struct ProjectScreen {
     workspace: String,
     live: Entity<Live>,
@@ -46,6 +54,8 @@ pub struct ProjectScreen {
     /// The project's settings, made the first time they are opened.
     settings: Option<Entity<ProjectSettingsScreen>>,
     makes_settings: MakesSettings,
+    /// Its automations: read while the project shows, as its header says one needs the person.
+    automations: Entity<AutomationsScreen>,
     /// Which project's coordinator the window asks for: words said to this one from elsewhere (Home's place to ask) are
     /// taken here, and said in its conversation.
     coordinators: Coordinators,
@@ -66,7 +76,8 @@ pub struct ProjectScreen {
     ready: bool,
     _saying: Option<[Subscription; 2]>,
     _telling: Task<()>,
-    _observing: [Subscription; 3],
+    _observing: [Subscription; 4],
+    _asked: Option<Subscription>,
 }
 
 impl ProjectScreen {
@@ -76,7 +87,7 @@ impl ProjectScreen {
         goes: Goes,
         saved: Saved,
         coordinators: Coordinators,
-        makes_settings: MakesSettings,
+        rooms: Rooms,
         cx: &mut Context<ProjectScreen>,
     ) -> ProjectScreen {
         let workspace = live.read(cx).workspace().clone();
@@ -104,6 +115,7 @@ impl ProjectScreen {
                     talk.update(cx, |talk, cx| talk.focus_composer(cx));
                 }
             }),
+            cx.observe(&rooms.automations, |_, _, cx| cx.notify()),
         ];
         ProjectScreen {
             workspace: workspace.id.clone(),
@@ -112,7 +124,8 @@ impl ProjectScreen {
             board,
             talk: None,
             settings: None,
-            makes_settings,
+            makes_settings: rooms.settings,
+            automations: rooms.automations,
             coordinators,
             showing: None,
             goes,
@@ -127,6 +140,7 @@ impl ProjectScreen {
             _saying: None,
             _telling: telling,
             _observing: observing,
+            _asked: None,
         }
     }
 
@@ -174,11 +188,23 @@ impl ProjectScreen {
             .update(cx, |board, cx| board.set_shown(shows, cx));
         if settles && self.settings.is_none() {
             let make = self.makes_settings.clone();
-            self.settings = Some(make(self.model.project_id(), self.board.clone(), cx));
+            let settings = make(self.model.project_id(), self.board.clone(), cx);
+            self._asked = Some(cx.subscribe(
+                &settings,
+                |this: &mut ProjectScreen, _, _: &AskCoordinator, cx| this.ask_what_runs(cx),
+            ));
+            self.settings = Some(settings);
         }
         if let Some(settings) = &self.settings {
             settings.read(cx).set_shown(self.shown && settles, cx);
         }
+        let (name, talk) = (self.model.name().unwrap_or_default(), self.talk.clone());
+        let (read, shows) = (self.shown, self.shown && self.room == Room::Automations);
+        self.automations.update(cx, |automations, cx| {
+            automations.follow(&name, talk.as_ref());
+            automations.set_read(read);
+            automations.set_shown(shows, cx);
+        });
         self.claim(cx);
     }
 
@@ -222,6 +248,17 @@ impl ProjectScreen {
         cx.notify();
     }
 
+    /// Asks the coordinator to work out what the project runs: its conversation, the ask in its composer unsent, after
+    /// what the person had written there, for them to change or send.
+    fn ask_what_runs(&mut self, cx: &mut Context<ProjectScreen>) {
+        self.asked(ProjectIntent::Room(Room::Talk), cx);
+        if let Some(talk) = self.talk.clone() {
+            let model = talk.read(cx).model().clone();
+            model.composing().drafts.set_text(model.draft(), with_ask);
+            talk.update(cx, |talk, cx| talk.focus_composer(cx));
+        }
+    }
+
     /// The window came back to the front.
     pub fn came_forward(&self, cx: &App) {
         if let Some(settings) = &self.settings {
@@ -243,6 +280,14 @@ impl ProjectScreen {
     ) -> bool {
         let modifiers = keystroke.modifiers;
         if modifiers.control || modifiers.alt || modifiers.platform || taken(window, cx) {
+            return false;
+        }
+        let covered = self.room == Room::Settings
+            && self
+                .settings
+                .as_ref()
+                .is_some_and(|settings| settings.read(cx).covered());
+        if covered {
             return false;
         }
         // The home's panes: away from it, the pane picked goes back to it, showing.
@@ -384,11 +429,12 @@ impl Render for ProjectScreen {
                 conversation,
                 docked,
                 board: self.board.clone().into_any_element(),
-                instead: self
-                    .settings
-                    .clone()
-                    .filter(|_| self.room == Room::Settings)
-                    .map(IntoElement::into_any_element),
+                instead: match self.room {
+                    Room::Settings => self.settings.clone().map(IntoElement::into_any_element),
+                    Room::Automations => Some(self.automations.clone().into_any_element()),
+                    _ => None,
+                },
+                automations_need_you: self.automations.read(cx).needs_you(),
             },
             on,
         )
