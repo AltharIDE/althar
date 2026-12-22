@@ -6,7 +6,7 @@ use std::{cell::Cell, rc::Rc};
 
 use althar_kit::{
     aria::{Aria, AriaExt as _},
-    control::{Pointer, focus_handle},
+    control::{Pointer, focus_as_drawn, focus_handle},
     css::{El, el},
     forced::{self, Kind},
     foundations::{BrandMark, Icon, IconName, brands::Brand},
@@ -552,8 +552,7 @@ impl RenderOnce for SetupWays {
         if self.focus_when.is_some_and(|asked| asked.replace(false))
             && let Some(at) = WAYS.iter().position(|one| *one == way)
         {
-            let chosen = focuses[at].clone();
-            window.on_next_frame(move |window, cx| chosen.focus(window, cx));
+            focus_as_drawn(&focuses[at], window, cx);
         }
 
         // A radio group's arrows move the choice, as a native one's do.

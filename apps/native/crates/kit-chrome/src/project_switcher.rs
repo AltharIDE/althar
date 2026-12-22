@@ -10,6 +10,7 @@ use std::rc::Rc;
 use althar_kit::{
     ActiveTheme as _,
     aria::{Aria, AriaCurrent, AriaExt as _, HasPopup},
+    control::focus_as_drawn,
     css::{El, Module, el},
     forced::{self, Forced, Kind},
     foundations::{Icon, IconName},
@@ -477,8 +478,7 @@ impl ProjectSwitcher {
             althar_kit::control::focus_handle(&(id.clone(), "pencil").into(), window, cx);
         // Back to Rename when renaming ends, so the focus stays in the panel.
         if kept.read(cx).was_renaming {
-            let focus = pencil_focus.clone();
-            window.on_next_frame(move |window, cx| focus.focus(window, cx));
+            focus_as_drawn(&pencil_focus, window, cx);
         }
         kept.update(cx, |kept, _| kept.was_renaming = false);
         let mut text = el(&STYLES, "currentText").tag("span").child(
