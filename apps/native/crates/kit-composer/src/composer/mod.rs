@@ -50,8 +50,8 @@ use gpui_kit::{
     RenderOnce, Role, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _,
     StyledImage as _, Subscription, Window,
     base::input::{
-        Escape, IndentInline, InputEditorStyle, InputEvent, MoveDown, MoveUp, Paste, Redo,
-        Textarea, TextareaState, Undo,
+        Escape, IndentInline, InputEditorStyle, InputEvent, MoveDown, MoveUp, OutdentInline, Paste,
+        Redo, Textarea, TextareaState, Undo,
     },
     canvas, div, point,
     prelude::FluentBuilder as _,
@@ -919,8 +919,14 @@ impl RenderOnce for Composer {
                             cx.stop_propagation();
                             return on(suggestion.clone(), window, cx);
                         }
-                        cx.propagate();
+                        // With neither, on to the next part, as from a web page's field: GPUI's own indents the line.
+                        cx.stop_propagation();
+                        window.focus_next(cx);
                     }
+                })
+                .capture_action(|_: &OutdentInline, window, cx| {
+                    cx.stop_propagation();
+                    window.focus_prev(cx);
                 })
                 .capture_key_down(move |event: &KeyDownEvent, window, cx| {
                     let key = &event.keystroke;

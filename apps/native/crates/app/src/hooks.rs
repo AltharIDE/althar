@@ -46,6 +46,7 @@
 //! - `window`: the window's inner size, its scale, the theme it shows and whether motion is reduced;
 //! - `appearance light|dark`: shows the kit's theme, as a page's `prefers-color-scheme` does Electron's;
 //! - `motion reduce|full`: reduces motion or lets it play, as a page's `prefers-reduced-motion` does;
+//! - `kept <key>`, `keep <key> <value>`: what the window keeps under a key between launches, as a page's `localStorage`;
 //! - `quit`: quits as the menu's Quit does, answered before the app goes;
 //! - `choose folder ["<path>", …]`: what the folder picker answers from now on, as the specs answer Electron's
 //!   (`dialog.showOpenDialog` replaced), taken by [`chosen_folders`].
@@ -399,6 +400,12 @@ async fn run(
             }
             _ => Err(format!("motion is reduce or full, not {motion}")),
         },
+        ["kept", key] => Ok(json!({ "kept": cx.update(|cx| view.read(cx).saved().get(key)) })),
+        ["keep", key, ..] => {
+            let value = line.splitn(3, ' ').nth(2).unwrap_or("");
+            cx.update(|cx| view.read(cx).saved().set(key, value));
+            Ok(json!({}))
+        }
         ["page", "open", url] => page_open(view, url, cx).await,
         ["page", "link", url] => page_link(view, url, cx).await,
         ["page", "state"] => Ok(cx.update(page_state)),
@@ -481,10 +488,14 @@ fn tree(window: AnyWindowHandle, cx: &mut AsyncApp) -> Result<Value, String> {
             window.render_frame(cx);
             let lines = observe::painted_text(window);
             let nodes = observe::nodes(window);
+            let viewport = window.viewport_size();
+            // Read before the frame is forgotten, and a line's runs with it.
+            let texts: Vec<Value> = (lines.iter())
+                .map(|line| text(line, Bounds::new(Default::default(), viewport)))
+                .collect();
             observe::begin_frame(window);
             observe::record(false);
             window.keep_painted_text(false);
-            let viewport = window.viewport_size();
             let mut facts = window_facts(window, cx);
             facts["elements"] = window
                 .elements()
@@ -494,10 +505,7 @@ fn tree(window: AnyWindowHandle, cx: &mut AsyncApp) -> Result<Value, String> {
                     element(part, node)
                 })
                 .collect();
-            facts["texts"] = lines
-                .iter()
-                .map(|line| text(line, Bounds::new(Default::default(), viewport)))
-                .collect();
+            facts["texts"] = texts.into();
             facts
         })
     })
@@ -578,7 +586,14 @@ fn role_name(role: gpui_kit::Role) -> String {
 /// A line of text as it was painted: its words, its box where it was drawn, and whether any of it shows.
 fn text(line: &PaintedText, viewport: Bounds<Pixels>) -> Value {
     let drawn = line.paint_scale.map_bounds(line.bounds);
+    let runs: Vec<Value> = (observe::runs_of(line).iter())
+        .map(|run| {
+            let drawn = run.paint_scale.map_bounds(run.bounds);
+            json!({ "text": run.text.as_ref(), "bounds": bounds(drawn) })
+        })
+        .collect();
     json!({
+        "runs": runs,
         "text": line.text.as_ref(),
         "bounds": bounds(drawn),
         "visible": line.opacity > 0. && shows(drawn, line.content_mask, viewport),
@@ -627,7 +642,7 @@ fn shows_itself(view: &WindowView, cx: &App) -> bool {
             Screen::Thread(thread) => thread.read(cx).ready(),
             Screen::Settings(settings) => settings.read(cx).ready(),
             Screen::New(new) => new.read(cx).ready(),
-            Screen::Page(_) => true,
+            Screen::Page(_) | Screen::News(_) => true,
         })
 }
 

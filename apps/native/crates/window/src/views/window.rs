@@ -48,6 +48,7 @@ use crate::features::browser::pages::Pages;
 use crate::features::browser::tab_view::PageTabScreen;
 use crate::features::finder::screen::FinderOverlay;
 use crate::features::home::kept_chats::KeptChats;
+use crate::features::news::{News, view::NewsScreen};
 use crate::features::phones::view::PhonesDialog;
 use crate::features::project::screen::{MakesSettings, Rooms};
 use crate::features::project_settings::page::ProjectSettingsScreen;
@@ -60,7 +61,9 @@ use crate::model::Scope;
 use crate::navigation::origins::Origins;
 use crate::navigation::tabs::{self, TabPlace, Tabs};
 use crate::navigation::{At, Navigator, Place, REST, Resting, Shows, key_of};
+use crate::shared::composer::comments::Comments;
 use crate::shared::composer::open_coordinator::Coordinators;
+use crate::shared::conversation::live_thread::Composing;
 use crate::shared::dictation::dictation;
 use crate::shared::dictation::view::DictationOver;
 use crate::shared::window::preferences::PreferenceStore;
@@ -105,6 +108,8 @@ pub enum Screen {
     New(Entity<NewProjectScreen>),
     /// A web page in a tab of its own.
     Page(Entity<PageTabScreen>),
+    /// Althar's own page: what's new, and what's coming next.
+    News(Entity<NewsScreen>),
 }
 
 impl Screen {
@@ -115,7 +120,7 @@ impl Screen {
             Screen::Thread(thread) => thread.read(cx).ready(),
             Screen::Settings(settings) => settings.read(cx).ready(),
             Screen::New(new) => new.read(cx).ready(),
-            Screen::Page(_) => true,
+            Screen::Page(_) | Screen::News(_) => true,
         }
     }
 
@@ -130,6 +135,7 @@ impl Screen {
             // What it holds is the person's, read on whether it shows or not.
             Screen::New(_) => {}
             Screen::Page(page) => page.update(cx, |page, cx| page.set_shown(shown, cx)),
+            Screen::News(news) => news.update(cx, |news, cx| news.set_shown(shown, cx)),
         }
     }
 
@@ -141,6 +147,7 @@ impl Screen {
             Screen::Settings(settings) => settings.clone().into(),
             Screen::New(new) => new.clone().into(),
             Screen::Page(page) => page.clone().into(),
+            Screen::News(news) => news.clone().into(),
         }
     }
 }
@@ -173,6 +180,8 @@ pub struct WindowView {
     projects_read: RefCell<HashMap<String, ProjectsRead>>,
     /// What the screens ask of the app itself.
     host: Hosted,
+    /// Althar's news on this computer, for its tab and its page.
+    news: Rc<News>,
     /// The first screen, while this computer has no project yet, and over the one made on its way until it opens it.
     start: Option<(Entity<StartScreen>, Subscription)>,
     /// Which project's coordinator is asked for, in each workspace: Home says words to one, its project's screen takes
@@ -243,6 +252,7 @@ impl WindowView {
         cx: &mut Context<WindowView>,
     ) -> WindowView {
         super::keep_host(host.clone(), cx);
+        let news = Rc::new(News::new(saved.clone(), host.app_version()));
         let me = cx.entity().downgrade();
         let goes = Goes::new(move |going, cx| {
             let _ = me.update(cx, |this, cx| this.going(going, cx));
@@ -280,6 +290,7 @@ impl WindowView {
             kept_chats: None,
             leaving_new: false,
             host,
+            news,
             start: None,
             coordinators: HashMap::new(),
             bar_ends: HashMap::new(),
@@ -421,7 +432,7 @@ impl WindowView {
     pub fn go(&mut self, place: Place, cx: &mut Context<WindowView>) {
         let place = self.not_home(place);
         let Some(key) = key_of(&place) else {
-            // A page and Althar's own tab are later screens.
+            // A page that is no place's.
             return;
         };
         let by_tab = std::mem::take(&mut self.by_tab);
@@ -458,6 +469,11 @@ impl WindowView {
         cx.notify();
     }
 
+    /// What the window keeps between launches.
+    pub fn saved(&self) -> &Saved {
+        &self.saved
+    }
+
     /// The screen of the place asked for, where it is made.
     pub fn asked_screen(&self) -> Option<&Screen> {
         key_of(self.navigator.asked()).and_then(|key| self.screens.get(&key))
@@ -479,6 +495,13 @@ impl WindowView {
     /// Where this window's web pages show.
     pub fn pages(&self) -> Pages {
         Pages::of(&self.saved)
+    }
+
+    /// The comments waiting in the window's composers, which a page's are among; none before a workspace is open.
+    pub fn comments(&self, cx: &App) -> Option<Comments> {
+        let runtime = self.live()?.read(cx).workspace().runtime().clone();
+        let scope = Scope::new(runtime, || {});
+        Some(Composing::of(&self.saved, &scope).comments)
     }
 
     /// A page moved, to a tab or from one: the bar's tabs are as they are now, and a tab left goes back where it came
@@ -1006,8 +1029,8 @@ impl WindowView {
                 let rooms = Rooms {
                     settings,
                     automations,
-                    tabs: self.tabs.clone(),
                     preferences: self.preferences.clone(),
+                    tabs: self.tabs.clone(),
                 };
                 Screen::Board(cx.new(|cx| {
                     ProjectScreen::new(project_id, live, goes, saved, coordinators, rooms, cx)
@@ -1034,6 +1057,10 @@ impl WindowView {
                 let page = PageTabScreen::new(owner, &place.workspace, self.pages(), goes);
                 Screen::Page(cx.new(|_| page))
             }
+            At::Althar => {
+                let (news, host) = (self.news.clone(), self.host.clone());
+                Screen::News(cx.new(|_| NewsScreen::new(news, host, goes)))
+            }
             _ => {
                 let (saved, coordinators) =
                     (self.saved.clone(), self.coordinators_of(place, &live, cx));
@@ -1056,6 +1083,7 @@ impl WindowView {
             // Its tab is named and coloured as it is.
             Screen::New(new) => cx.observe(new, |_: &mut WindowView, _, cx| cx.notify()),
             Screen::Page(page) => cx.observe(page, |_: &mut WindowView, _, cx| cx.notify()),
+            Screen::News(news) => cx.observe(news, |_: &mut WindowView, _, cx| cx.notify()),
         };
         self.screens.insert(key.to_owned(), screen.clone());
         self.shown.insert(key.to_owned(), false);

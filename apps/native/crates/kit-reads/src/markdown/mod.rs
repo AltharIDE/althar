@@ -200,6 +200,13 @@ impl Styled for Markdown {
 
 impl RenderOnce for Markdown {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        self.into_el(window, cx)
+    }
+}
+
+impl Markdown {
+    /// Its root as an element of what holds it, whose margins meet those of the blocks inside, as `.md`'s do.
+    pub fn into_el(self, window: &mut Window, cx: &mut App) -> El {
         // What isn't drawn yet as the web draws it (draw.rs): a file's HTML and the pictures its words carry.
         let mut props = self.props;
         // Still being written, it shows at an even pace, without what would change its mind as it grows.
