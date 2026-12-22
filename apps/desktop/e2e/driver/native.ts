@@ -636,6 +636,29 @@ export const launchNative = async (home: string, env: Record<string, string>, op
         .toBe(true)
     },
     windowOpen: async () => (await windows()).open === true,
+    openFromTray: async () => {
+      await hooks.ask('tray click')
+      let at: Box | undefined
+      await expect
+        .poll(async () => {
+          const shown = (await hooks.ask('tray tree').catch(() => undefined)) as unknown as Tree | undefined
+          const found = shown && resolve(shown, [{ by: 'role', role: 'button', options: { name: 'Open Althar' } }])
+          at = found?.length === 1 && found[0] !== undefined && visibleOf(found[0]) ? boundsOf(found[0]) : undefined
+          return at !== undefined
+        })
+        .toBe(true)
+      if (at !== undefined) await hooks.ask(`tray press ${at.x + at.width / 2} ${at.y + at.height / 2}`)
+    },
+    sheetMade: async () =>
+      hooks.ask('tray tree').then(
+        () => true,
+        () => false,
+      ),
+    saidInTray: async () => {
+      const { said } = (await hooks.ask('tray said')) as { readonly said?: ReadonlyArray<readonly [string, string]> }
+      return (said ?? []).map(([title, body]) => ({ title, body }))
+    },
+    usingComputer: async () => Number((await hooks.ask('computer states')).states),
     reopen: async () => void (await hooks.ask('reopen')),
     windowAgain: async () => {
       await expect.poll(async () => (await windows()).open).toBe(true)
@@ -676,7 +699,7 @@ export const launchNative = async (home: string, env: Record<string, string>, op
       return { accounts: accounts === true, changes: changes === true }
     },
     shownFiles: async () => (await hooks.ask('shown')).shown as ReadonlyArray<string>,
-    pressMenu: async (id) => void (await hooks.ask(`menu ${id}`)),
+    pressMenu: async (id) => void (await hooks.ask(id === 'quit' ? 'quit' : `menu ${id}`)),
     crashRuntime,
     chooseFolder: async (path) => void (await hooks.ask(`choose folder ${JSON.stringify(typeof path === 'string' ? [path] : path)}`)),
     close: async () => {
