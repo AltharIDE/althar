@@ -7,9 +7,10 @@ use althar_kit::foundations::ProjectInk;
 use althar_kit::foundations::keys::{command_down, primary_down};
 use althar_kit_chrome::project_tabs::{ProjectTab, ProjectTabs, ProjectTabsProps, SettingsTab};
 use gpui_kit::prelude::FluentBuilder;
-use gpui_kit::{App, Context, IntoElement, Keystroke, Window};
+use gpui_kit::{App, Context, Entity, IntoElement, Keystroke, Window};
 
 use super::WindowView;
+use crate::features::settings::quick_view::QuickSettings;
 use crate::navigation::tabs::{self, TabPlace, beside, by_number};
 use crate::navigation::{At, Place, key_of};
 use crate::shared::thread::kit as thread_kit;
@@ -255,7 +256,12 @@ impl WindowView {
         }
     }
 
-    pub(super) fn tabs(&self, window: &Window, cx: &App) -> impl IntoElement + use<> {
+    pub(super) fn tabs(
+        &self,
+        quick: Option<Entity<QuickSettings>>,
+        window: &Window,
+        cx: &App,
+    ) -> impl IntoElement + use<> {
         let asked = self.navigator.asked();
         let workspace = asked.workspace.clone();
         let projects = self.projects_of(&workspace, cx).unwrap_or_default();
@@ -363,5 +369,6 @@ impl WindowView {
                     ))
                 },
             )
+            .when_some(quick, |bar, quick| bar.end(quick))
     }
 }

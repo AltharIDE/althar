@@ -172,6 +172,54 @@ struct Own {
     untested: bool,
 }
 
+/// A card's name was pressed: the section it is in.
+pub type OnSection = Rc<dyn Fn(&'static str, &mut App)>;
+
+/// What is changed most often, as round switches (`QuickCards.tsx`): two to a row, or one under another down the side of the
+/// Settings tab.
+pub fn round_cards(
+    model: &PreferencesModel,
+    host: &Hosted,
+    side: bool,
+    on_section: OnSection,
+) -> ControlGrid {
+    let mut cards = ControlGrid::new()
+        .row(28.)
+        .columns(if side { 2 } else { 4 });
+    for (i, card) in (0u32..).zip(cards_of(&model.now())) {
+        let row = 1 + if side { i } else { i / 2 } * 2;
+        let (turning, host) = (model.clone(), host.clone());
+        let (opens, section) = (on_section.clone(), card.section);
+        let quick = card.quick;
+        let place = if side { "card" } else { "quick-card" };
+        cards = cards.child(
+            ControlToggle::new(
+                (ElementId::from(place), card.key),
+                card.title,
+                card.on,
+                Icon::new(match quick {
+                    Quick::Awake => IconName::Cup,
+                    Quick::Notify => IconName::Bell,
+                    Quick::Sound => IconName::Sound,
+                    Quick::Load => IconName::Load,
+                })
+                .size(16.),
+            )
+            .opens_name(format!("{} {}", card.title, card.line))
+            .line(SharedString::from(card.line))
+            .place(Some(ControlPlace {
+                column: if side || i % 2 == 0 { (1, 3) } else { (3, 5) },
+                row: Some((row, row + 2)),
+            }))
+            .on_change(move |on, _, _| {
+                turn(&turning, quick, on, &host.sounds(), host.platform());
+            })
+            .on_open(move |_, _, cx| opens(section, cx)),
+        );
+    }
+    cards
+}
+
 /// The settings, on a section.
 pub struct SettingsScreen {
     section: String,
@@ -270,39 +318,15 @@ impl SettingsScreen {
     fn side(&self, cx: &App) -> El {
         let state = self.state.read(cx);
         let model = &state.preferences;
-        let mut cards = ControlGrid::new().row(28.).columns(2);
-        for (i, card) in (0u32..).zip(cards_of(&model.now())) {
-            let row = 1 + i * 2;
-            let (turning, host) = (model.clone(), state.host.clone());
-            let (goes, section) = (self.goes.clone(), card.section);
-            let quick = card.quick;
-            cards = cards.child(
-                ControlToggle::new(
-                    (ElementId::from("card"), card.key),
-                    card.title,
-                    card.on,
-                    Icon::new(match quick {
-                        Quick::Awake => IconName::Cup,
-                        Quick::Notify => IconName::Bell,
-                        Quick::Sound => IconName::Sound,
-                        Quick::Load => IconName::Load,
-                    })
-                    .size(16.),
-                )
-                .opens_name(format!("{} {}", card.title, card.line))
-                .line(SharedString::from(card.line))
-                .place(Some(ControlPlace {
-                    column: (1, 3),
-                    row: Some((row, row + 2)),
-                }))
-                .on_change(move |on, _, _| {
-                    turn(&turning, quick, on, &host.sounds(), host.platform());
-                })
-                .on_open(move |_, _, cx| {
-                    goes.tell(Going::OpenSettings(Some(section.to_owned())), cx);
-                }),
-            );
-        }
+        let goes = self.goes.clone();
+        let cards = round_cards(
+            model,
+            &state.host,
+            true,
+            Rc::new(move |section, cx| {
+                goes.tell(Going::OpenSettings(Some(section.to_owned())), cx);
+            }),
+        );
         let item = |section: &&'static str| SettingsSection {
             id: (*section).into(),
             title: section_title(section).into(),
