@@ -283,7 +283,12 @@ pub trait Host {
         None
     }
 
-    /// Tells `told`, while it is held, as what [`Host::update`] says changes (`host.update.onChange`).
+    /// Whether the computer is online, as the runtime is told it (`shared/window/useOnline.ts`).
+    fn online(&self) -> bool {
+        true
+    }
+
+    /// Tells `told`, while it is held, as what [`Host::update`] or [`Host::online`] says changes (`host.update.onChange`).
     fn hear_update(&self, _told: Weak<dyn Fn()>) {}
 
     /// Restarts into the update in place, while no work runs (`host.update.restart`).
@@ -300,6 +305,16 @@ pub trait Host {
     /// Whether the person's Althar account is on, a feature not released yet (`useFeature('accounts')`).
     fn accounts(&self) -> bool {
         false
+    }
+
+    /// Whether this app changes its feature flags: a build from source (`host.features.set`).
+    fn changes_flags(&self) -> bool {
+        false
+    }
+
+    /// Changes a feature flag, kept for the next launch and acted on at once everywhere: whether it was kept.
+    fn set_flag(&self, _flag: &str, _on: bool) -> BoxedLocal<bool> {
+        async { false }.boxed_local()
     }
 }
 

@@ -67,6 +67,10 @@ pub enum Going {
     },
     /// The plans' peek, from the finder.
     Usage,
+    /// The load meter's peek, from what else says how this computer's agents stand.
+    Load,
+    /// The workspaces' menu opened or shut.
+    Workspaces(bool),
     /// Report a problem, about where the window is, or what is said.
     Report(ProblemAbout),
 }
