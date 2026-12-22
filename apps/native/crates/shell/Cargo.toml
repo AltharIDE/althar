@@ -10,7 +10,7 @@ license.workspace = true
 
 [features]
 # What the end-to-end tests stand in for: a computer that no driver drives (`computer::fake`). Never in a release.
-test-hooks = []
+test-hooks = ["althar-words/pseudo"]
 
 [dependencies]
 # The wire's own reading of a frame (`wire::decode_json`): what the runtime's control messages are read with, as every
