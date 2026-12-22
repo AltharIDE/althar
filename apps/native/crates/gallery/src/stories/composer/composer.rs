@@ -211,12 +211,13 @@ fn example(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
                     Waiting::Said(text) => QueuedMessage {
                         id: format!("q{at}").into(),
                         text,
-                        attached: None,
+                        ..QueuedMessage::default()
                     },
                     Waiting::With { text, attached } => QueuedMessage {
                         id: format!("q{at}").into(),
                         text,
                         attached: Some(attached),
+                        ..QueuedMessage::default()
                     },
                 })
                 .collect(),
@@ -308,6 +309,7 @@ fn example(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
                             text: text.clone(),
                             attached: (attached > 0)
                                 .then(|| format!("{attached} attachments").into()),
+                            ..QueuedMessage::default()
                         });
                     }
                     host.value = SharedString::default();

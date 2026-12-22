@@ -10,13 +10,14 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
 use crate::frames::{self, Frames};
+use crate::gate::{self, Kept, Upstream};
 use crate::install::{Installer, State};
 use crate::lifetime::{Act, Lifetime};
 use crate::process::{GRACE, Launch, Process};
@@ -95,6 +96,10 @@ struct Inner {
     ready: AtomicBool,
     /// A helper that ended before it was ready on the session's own platform: the next starts headless.
     headless: AtomicBool,
+    /// What a canvas's pages never reach, and the way out they have: its port, once one opened, or why none did.
+    kept: Kept,
+    upstream: OnceLock<Upstream>,
+    gate: OnceLock<Result<u16, String>>,
 }
 
 /// The app's web content, shared by every window.
@@ -124,8 +129,31 @@ impl Web {
                 started: AtomicU64::new(0),
                 ready: AtomicBool::new(false),
                 headless: AtomicBool::new(false),
+                kept: Kept::default(),
+                upstream: OnceLock::new(),
+                gate: OnceLock::new(),
             }),
         }
+    }
+
+    /// Keeps every canvas, those open already too, from these ports of Althar's own listeners.
+    pub fn keep_from_canvases(&self, ports: impl IntoIterator<Item = u16>) {
+        self.inner.kept.keep(ports);
+    }
+
+    /// The proxies a canvas's connections go on through, as the person's system says them; said before one opens.
+    pub fn through(&self, upstream: impl Fn(&str) -> Vec<String> + Send + Sync + 'static) {
+        let _ = self.inner.upstream.set(Arc::new(upstream));
+    }
+
+    /// The way out of a canvas's pages, opened with the first.
+    fn gate(&self) -> Result<u16, OpenError> {
+        let opened = self.inner.gate.get_or_init(|| {
+            let direct = || Arc::new(|_: &str| Vec::new()) as Upstream;
+            let upstream = self.inner.upstream.get_or_init(direct).clone();
+            gate::open(self.inner.kept.clone(), upstream).map_err(|why| why.to_string())
+        });
+        opened.clone().map_err(OpenError::NotStarted)
     }
 
     /// Where CEF is, once installed.
@@ -238,6 +266,14 @@ impl Web {
         if !self.has_cef() {
             return Err(OpenError::NoCef);
         }
+        // Never opened without the gate: a canvas would reach Althar's own listeners.
+        let gate = match opening.purpose {
+            Purpose::Canvas => {
+                self.keep_from_canvases(opening.listening.iter().copied());
+                Some(self.gate()?)
+            }
+            _ => None,
+        };
         let page = self.inner.next.fetch_add(1, Ordering::Relaxed);
         let capacity = frames::bytes_for(
             (opening.width as f32 * opening.scale).ceil() as u32,
@@ -283,6 +319,7 @@ impl Web {
             listening: opening.listening,
             allowed: opening.allowed,
             ways,
+            gate,
         });
         // A page beside a conversation asks the window for its file pickers: a file input pressed is said over
         // DevTools (`Page.fileChooserOpened`), where the window shows the system's picker and answers the input

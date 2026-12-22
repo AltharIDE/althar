@@ -1,139 +1,101 @@
-//! A picture of each version of a canvas as drawn, for its card (apps/desktop/src/main/canvases/views.ts's `keepStill`):
-//! taken once, a moment after its page has drawn, and kept in the profile by its manifest. The window is told which there
-//! are and draws them by their address ([`althar_window::shared::items::images::still_url`]), served with its pictures.
+//! A picture of each version of an artifact's page or boards as it was drawn (`keepStill` in
+//! apps/desktop/src/main/canvases/views.ts), kept once a version in the profile's `canvas-stills`, for its card.
 
-use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
-use althar_web::web::Web;
 use althar_web_view::CanvasPage;
-use althar_window::shared::items::images::keep_still;
-use base64::Engine as _;
-use gpui_kit::{App, WeakEntity};
-use serde_json::{Value, json};
+use althar_window::shared::items::drawn;
+use gpui_kit::{App, RenderImage, WeakEntity};
+use image::codecs::jpeg::JpegEncoder;
+use image::{ImageBuffer, Rgb, RgbImage, imageops};
 
-/// How long after a version's page has drawn its picture is taken, so its boards have fitted.
+/// How long after it is drawn its picture is taken: what plays as it opens has played.
 const AFTER: Duration = Duration::from_millis(1_800);
-/// How wide a card's picture is kept.
-const WIDTH: f64 = 640.;
-/// How long the page has to answer.
-const ASKED: Duration = Duration::from_secs(10);
+/// How wide a picture is kept.
+const WIDE: u32 = 640;
+const QUALITY: u8 = 80;
 
-struct Stills {
-    dir: PathBuf,
-    /// The manifests kept, or being taken.
-    taken: Mutex<HashSet<String>>,
+static FOLDER: OnceLock<PathBuf> = OnceLock::new();
+
+/// Finds those kept already, off the window's thread.
+pub fn set_up(profile: &Path, cx: &mut App) {
+    let folder = FOLDER.get_or_init(|| profile.join("canvas-stills"));
+    cx.background_executor()
+        .spawn(async move {
+            let files = std::fs::read_dir(folder).into_iter().flatten().flatten();
+            drawn::keeps(files.filter_map(|file| {
+                let name = file.file_name().into_string().ok()?;
+                Some(name.strip_suffix(".jpg")?.to_owned()).filter(|one| is_manifest(one))
+            }));
+        })
+        .detach();
 }
 
-static STILLS: OnceLock<Stills> = OnceLock::new();
-
-fn is_manifest(name: &str) -> bool {
-    name.len() == 64
-        && name
-            .bytes()
-            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+fn is_manifest(word: &str) -> bool {
+    word.len() == 64 && (word.bytes()).all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
-fn at(dir: &Path, manifest: &str) -> PathBuf {
-    dir.join(format!("{manifest}.jpg"))
+/// The picture at an address of one (`althar-picture://still/<manifest>`): none where the address is another's, and no
+/// bytes where none is kept.
+pub fn at(address: &str) -> Option<Option<Vec<u8>>> {
+    let (_, manifest) = address.split_once("://still/")?;
+    let read = |folder: &PathBuf| std::fs::read(folder.join(format!("{manifest}.jpg"))).ok();
+    Some(
+        FOLDER
+            .get()
+            .filter(|_| is_manifest(manifest))
+            .and_then(read),
+    )
 }
 
-/// Keeps them under the profile from now on, and tells the window of those kept before, read off this thread.
-pub fn serve(profile: &Path) {
-    let dir = profile.join("stills");
-    let stills = STILLS.get_or_init(|| Stills {
-        dir,
-        taken: Mutex::default(),
-    });
-    std::thread::spawn(move || {
-        for entry in std::fs::read_dir(&stills.dir)
-            .into_iter()
-            .flatten()
-            .flatten()
-        {
-            let name = entry.file_name();
-            let Some(manifest) = name.to_str().and_then(|name| name.strip_suffix(".jpg")) else {
-                continue;
-            };
-            if is_manifest(manifest) {
-                lock(stills).insert(manifest.to_owned());
-                keep_still(manifest);
-            }
-        }
-    });
-}
-
-fn lock(stills: &Stills) -> std::sync::MutexGuard<'_, HashSet<String>> {
-    stills.taken.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
-/// The kept picture of a version's bytes, by its manifest; none where none was kept.
-pub fn read(manifest: &str) -> Option<Vec<u8>> {
-    let stills = STILLS.get()?;
-    is_manifest(manifest).then(|| std::fs::read(at(&stills.dir, manifest)).ok())?
-}
-
-/// Takes a picture of a version as its page shows, a moment from now, once a version.
-pub fn take(page: WeakEntity<CanvasPage>, web: Web, manifest: String, cx: &mut App) {
-    let Some(stills) = STILLS.get() else { return };
-    if !is_manifest(&manifest) || !lock(stills).insert(manifest.clone()) {
+/// Keeps a picture of a version as `page` shows it, a moment after it is drawn, unless one is kept or it has gone.
+pub fn keep(page: WeakEntity<CanvasPage>, manifest: String, cx: &mut App) {
+    if drawn::is_kept(&manifest) || !is_manifest(&manifest) {
         return;
     }
     cx.spawn(async move |cx| {
         cx.background_executor().timer(AFTER).await;
-        let devtools = page
-            .read_with(cx, |page, _| page.id())
-            .ok()
-            .flatten()
-            .and_then(|id| web.devtools(id));
-        let kept = match devtools {
-            Some(devtools) => {
-                let into = at(&stills.dir, &manifest);
-                cx.background_executor()
-                    .spawn(async move {
-                        let size = devtools.call(
-                            "Runtime.evaluate",
-                            json!({ "expression": "[innerWidth, innerHeight, devicePixelRatio]", "returnByValue": true }),
-                            ASKED,
-                        )?;
-                        let clip = clip_of(&size["result"]["value"]).ok_or("the page has no size")?;
-                        let shot = devtools.call(
-                            "Page.captureScreenshot",
-                            json!({ "format": "jpeg", "quality": 80, "clip": clip }),
-                            ASKED,
-                        )?;
-                        let bytes = base64::engine::general_purpose::STANDARD
-                            .decode(shot["data"].as_str().unwrap_or_default())
-                            .ok()
-                            .filter(|bytes| !bytes.is_empty())
-                            .ok_or("nothing was drawn")?;
-                        std::fs::create_dir_all(into.parent().ok_or("nowhere to keep it")?)
-                            .and_then(|()| std::fs::write(&into, bytes))
-                            .map_err(|why| why.to_string())
-                    })
-                    .await
-                    .is_ok()
-            }
-            None => false,
+        let read = page.read_with(cx, |page, cx| page.page()?.read(cx).picture());
+        let (Ok(Some(picture)), Some(folder)) = (read, FOLDER.get()) else {
+            return;
         };
-        // One not taken is taken the next time the version is drawn.
-        if kept {
-            keep_still(&manifest);
-        } else {
-            lock(stills).remove(&manifest);
-        }
+        cx.background_executor()
+            .spawn(async move {
+                if write(folder, &manifest, &picture).is_some() {
+                    drawn::keeps([manifest]);
+                }
+            })
+            .await;
     })
     .detach();
 }
 
-/// The whole of a view of this size, as wide as a card's picture at most.
-fn clip_of(size: &Value) -> Option<Value> {
-    let side = |at: usize| size[at].as_f64().filter(|side| *side > 0.);
-    let (width, height, ratio) = (side(0)?, side(1)?, side(2)?);
-    let scale = (WIDTH / (width * ratio)).min(1.);
-    Some(json!({ "x": 0, "y": 0, "width": width, "height": height, "scale": scale }))
+/// Written whole beside where it goes, then put there: one half written is never shown.
+fn write(folder: &Path, manifest: &str, picture: &Arc<RenderImage>) -> Option<()> {
+    let small = small(picture)?;
+    std::fs::create_dir_all(folder).ok()?;
+    let part = folder.join(format!("{manifest}.part"));
+    let file = std::fs::File::create(&part).ok()?;
+    JpegEncoder::new_with_quality(std::io::BufWriter::new(file), QUALITY)
+        .encode_image(&small)
+        .ok()?;
+    std::fs::rename(part, folder.join(format!("{manifest}.jpg"))).ok()
+}
+
+/// The page's pixels, blue first, as a picture no wider than one is kept.
+fn small(picture: &RenderImage) -> Option<RgbImage> {
+    let (bytes, size) = (picture.as_bytes(0)?, picture.size(0));
+    let (width, height) = (size.width.0 as u32, size.height.0 as u32);
+    let pixels = (bytes.as_chunks::<4>().0.iter()).flat_map(|pixel| [pixel[2], pixel[1], pixel[0]]);
+    let whole: RgbImage = ImageBuffer::<Rgb<u8>, _>::from_raw(width, height, pixels.collect())?;
+    if width <= WIDE {
+        return Some(whole);
+    }
+    let tall = (u64::from(height) * u64::from(WIDE) / u64::from(width)).max(1) as u32;
+    let filter = imageops::FilterType::Triangle;
+    Some(imageops::resize(&whole, WIDE, tall, filter))
 }
 
 #[cfg(test)]
@@ -141,12 +103,26 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_picture_is_no_wider_than_a_cards_and_of_a_view_with_a_size_alone() {
-        let clip = clip_of(&json!([1280, 800, 2])).unwrap();
-        assert_eq!(clip["scale"], 0.25);
-        assert_eq!(clip_of(&json!([320, 200, 1])).unwrap()["scale"], 1.0);
-        assert_eq!(clip_of(&json!([0, 800, 1])), None);
-        assert!(is_manifest(&"a".repeat(64)));
-        assert!(!is_manifest("../secrets"));
+    fn a_picture_is_kept_small_in_its_own_colours_and_read_by_its_address_alone() {
+        let folder = std::env::temp_dir().join(format!("althar-stills-{}", std::process::id()));
+        let manifest = "0a".repeat(32);
+        // Orange, blue first as the page is painted.
+        let page = image::RgbaImage::from_pixel(1280, 800, image::Rgba([20, 120, 240, 255]));
+        let picture = Arc::new(RenderImage::new(vec![image::Frame::new(page)]));
+        write(&folder, &manifest, &picture).unwrap();
+        let kept = std::fs::read(folder.join(format!("{manifest}.jpg"))).unwrap();
+        let read = image::load_from_memory(&kept).unwrap().to_rgb8();
+        assert_eq!(read.dimensions(), (640, 400));
+        let [red, green, blue] = read.get_pixel(300, 200).0;
+        assert!(red.abs_diff(240) < 6 && green.abs_diff(120) < 6 && blue.abs_diff(20) < 6);
+
+        FOLDER.set(folder.clone()).unwrap();
+        assert_eq!(
+            at(&format!("althar-picture://still/{manifest}")),
+            Some(Some(kept))
+        );
+        assert_eq!(at("althar-picture://still/../../secret"), Some(None));
+        assert_eq!(at(&format!("althar-picture://shot/{manifest}")), None);
+        let _ = std::fs::remove_dir_all(folder);
     }
 }

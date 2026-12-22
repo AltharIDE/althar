@@ -525,6 +525,8 @@ export interface WorkerRepository {
 
 /** The workspace records authority before sending a start and clears it only on confirmed exit. */
 export interface AgentRunLedger {
+  /** A previous run in this task's folder on this worker ended, so reopening it resumes existing work. */
+  readonly ranHere?: (workerId: string, folderId: string) => boolean
   readonly bind: (workerId: string, journalId: string) => boolean
   readonly permits: (workerId: string, projectId: string) => boolean
   readonly permitsRun: (workerId: string, runId: string) => boolean
@@ -1145,7 +1147,7 @@ export const makeAgentWorkerPool = (
    * Updates asked for, by worker, outliving its streams (one a run, and the restart an update makes): what it ran when
    * asked, to tell its new release by, and when the update last moved.
    */
-  const updates = new Map<string, { update: WorkerUpdate; from: string | undefined; at: number; waits: number }>()
+  const updates = new Map<string, { update: WorkerUpdate; from: string | undefined; at: number; waits: number; released?: boolean }>()
   /** Moves a worker's update on, keeping what it ran when asked, and how many times it said it waits unless given. */
   const setUpdate = (workerId: string, update: WorkerUpdate, waits?: number): void => {
     const was = updates.get(workerId)
@@ -1163,7 +1165,7 @@ export const makeAgentWorkerPool = (
   const anyway = new Set<string>()
   /**
    * An update asked of a worker connected now, not yet told, or one it said it waits for: it updates before its next task,
-   * so nothing new starts there (no run, no task's folder) until it has updated, failed, or the person took it back.
+   * so no new task starts there until it has updated, failed, or the person took it back.
    */
   const awaitsUpdate = (workerId: string): boolean => {
     const state = updates.get(workerId)?.update.state
@@ -1175,7 +1177,9 @@ export const makeAgentWorkerPool = (
    */
   const dispatch = (workerId: string): void => {
     const state = updates.get(workerId)?.update.state
-    if (state !== 'asked' && state !== 'waiting') return
+    // The stream carrying an update may close just after its replacement said hello.
+    // Ask again on the free stream only once the old one no longer owns the update.
+    if (updating.has(workerId) || (state !== 'asked' && state !== 'waiting' && state !== 'started')) return
     // Anyway: on the stream of it that waits for work, whatever runs on its others. A run's stream serves only its run:
     // where none waits, the next that does is told (a worker side by side keeps one waiting).
     if (anyway.has(workerId)) {
@@ -1520,8 +1524,9 @@ export const makeAgentWorkerPool = (
       // Told to update, it runs nothing until it says how that went: the task waits for it, as for a busy worker.
       if (slot !== undefined && updating.has(slot.workerId))
         return Promise.reject(workerBusyError('The worker is updating. Its task starts once that’s done.'))
-      // Asked to update, it updates before its next task: nothing new opens there meanwhile, or its update would wait on it.
-      if (slot !== undefined && awaitsUpdate(slot.workerId))
+      // A returning task can need a fresh stream while another task keeps the update pending.
+      // Decide from the ledger before beginning this run, so a first start cannot admit itself.
+      if (slot !== undefined && awaitsUpdate(slot.workerId) && !(slot.sideBySide && ledger.ranHere?.(slot.workerId, placement.folderId)))
         return Promise.reject(workerBusyError('The worker updates before its next task. Its task starts once that’s done.'))
       if (signal?.aborted === true) return Promise.reject(new Error('The agent start was cancelled.'))
       const group = setup !== undefined && 'repositories' in setup ? setup.repositories : undefined
@@ -1922,7 +1927,10 @@ export const makeAgentWorkerPool = (
           ? {}
           : {
               release: () => {
-                if (run !== current || current.phase !== 'running' || closed) return
+                if (run !== current || current.phase !== 'running' || closed || slot === undefined) return
+                const workerId = slot.workerId
+                const pending = updates.get(workerId)
+                if (pending !== undefined && awaitsUpdate(workerId)) pending.released = true
                 lost()
                 call.end()
               },
@@ -2319,12 +2327,12 @@ export const makeAgentWorkerPool = (
               homeVersion: protocol,
             }),
           })
-          // What its worker may still be at, and no stream of it holds: taken up, or reconciled, on this stream.
-          offerOwed(workerId)
-          // A start waiting for a stream of this worker has one now.
-          if (slot.idle()) wake(workerId)
-          // An update asked for: back on a new release, it's done; otherwise asked again here, where it can be.
+          // A worker can replace its waiting stream as soon as it keeps the released folder. If we
+          // reattach first, that folder blocks the very update it was released for, even mid-update.
           const asked = updates.get(workerId)
+          const updateFirst = asked?.released === true || asked?.update.state === 'started'
+          if (!updateFirst) offerOwed(workerId)
+          // An update asked for: back on a new release, it's done; otherwise asked again here, where it can be.
           if (
             asked !== undefined &&
             (asked.update.state === 'asked' || asked.update.state === 'started' || asked.update.state === 'waiting')
@@ -2334,10 +2342,11 @@ export const makeAgentWorkerPool = (
             else if (!hello.updatesOnRequest) setUpdate(workerId, { state: 'failed', message: WORKER_UPDATE_UNSUPPORTED })
             else if (recovering === undefined && resuming === undefined) {
               // Told before and back on the same release: told again here, its updater going on where it was.
-              if (asked.update.state === 'started') slot.update()
-              else dispatch(workerId)
+              dispatch(workerId)
             }
           }
+          if (updateFirst) offerOwed(workerId)
+          if (slot.idle()) wake(workerId)
           // Its workspace's own release, named as it connects on another, or comes back from an update on another: it updates
           // to it before its next task. Each new connection names it again. A worker whose updater takes none of its
           // workspace's (0.3.4 and before) is asked all the same, and takes no new task meanwhile, so its updater finds no
@@ -2411,6 +2420,11 @@ export const makeAgentWorkerPool = (
             const said = message.trim().slice(0, MAX_UPDATE_MESSAGE)
             setUpdate(workerId, { state: 'failed', message: said === '' ? 'Its updater stopped without saying why.' : said })
           } else return fail(status.INVALID_ARGUMENT, 'The worker sent an invalid update outcome.')
+          // The update may have used the only available stream. A kept folder needs no further hello.
+          if (!updatingHere) {
+            offerOwed(workerId)
+            wake(workerId)
+          }
           return
         }
         // A project grant can end independently of the worker certificate. Let the same
@@ -2900,6 +2914,7 @@ export const makeAgentWorkerPool = (
   return {
     connect,
     connectPreview: previews.connect,
+    ...(ledger.ranHere === undefined ? {} : { ranHere: ledger.ranHere }),
     wantAgents: (ids: ReadonlyArray<string>): void => {
       wantedAgents = [...new Set(ids.filter((id) => PROVIDER_ID.test(id)))].slice(0, MAX_CAPABILITIES)
     },

@@ -23,7 +23,7 @@ use crate::features::workspaces::menu_view::{Placed, Then, workspaces_menu};
 use crate::navigation::tabs::{self, TabPlace, beside, by_number};
 use crate::navigation::{At, Place, key_of};
 use crate::shared::thread::kit as thread_kit;
-use crate::views::{Bar, Going};
+use crate::views::{Bar, Going, NewStart};
 
 /// The settings' tab, as a stop between the home's and the projects'.
 const SETTINGS_STOP: &str = "settings";
@@ -80,6 +80,11 @@ impl WindowView {
     /// New project, on the workspace the window is on, as the bar's own press opens it.
     pub fn new_project(&mut self, cx: &mut Context<WindowView>) {
         self.on_bar(Bar::NewProject(Vec::new()), cx);
+    }
+
+    /// New project with a folder of its workspace's computer in it, by its path.
+    pub fn new_project_with(&mut self, path: String, cx: &mut Context<WindowView>) {
+        self.on_bar(Bar::NewFrom(NewStart::Folder(path)), cx);
     }
 
     pub(super) fn on_bar(&mut self, bar: Bar, cx: &mut Context<WindowView>) {

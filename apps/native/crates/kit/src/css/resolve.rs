@@ -169,7 +169,8 @@ fn holds(
         })
 }
 
-/// The rules that apply to `node` (to its pseudo-element, where `pseudo` names one), the weakest first.
+/// The rules that apply to `node` (to its pseudo-element, where `pseudo` names one), the weakest first; then those of
+/// its classes that say what eases, and would apply in another state or place.
 /// `starting` is whether `@starting-style` holds: the element is being shown for the first time.
 pub fn cascade(
     tree: &Tree,
@@ -177,8 +178,9 @@ pub fn cascade(
     pseudo: Option<&str>,
     media: &Media,
     starting: bool,
-) -> Vec<Applied> {
+) -> (Vec<Applied>, Vec<Applied>) {
     let own = tree.node(node);
+    let mut awaited: Vec<Applied> = Vec::new();
     let mut found: Vec<(u32, (u32, u16), u32, Applied)> = Vec::new();
     let mut try_rules = |sheet: &'static Sheet, rules: &[u32]| {
         // Where the module stands: the order the bundle loads it in, the same wherever it is in the tree.
@@ -187,8 +189,16 @@ pub fn cascade(
             let rule = &sheet.rules[*index as usize];
             if rule.selector.pseudo != pseudo
                 || !holds(sheet, &rule.conditions, tree, node, media, starting)
-                || !rule.selector.matches(tree.at(node), Of(sheet.id))
             {
+                continue;
+            }
+            if !rule.selector.matches(tree.at(node), Of(sheet.id)) {
+                if rule.eases {
+                    awaited.push(Applied {
+                        sheet: sheet.id,
+                        rule: *index,
+                    });
+                }
                 continue;
             }
             found.push((
@@ -216,7 +226,8 @@ pub fn cascade(
     found.sort_by_key(|(specificity, rank, order, _)| (*specificity, *rank, *order));
     // A selector list two of whose selectors match is one rule.
     found.dedup_by_key(|(_, _, order, applied)| (applied.sheet, *order));
-    found.into_iter().map(|(.., applied)| applied).collect()
+    let found = found.into_iter().map(|(.., applied)| applied).collect();
+    (found, awaited)
 }
 
 type Key = Box<[u64]>;
@@ -273,7 +284,7 @@ pub fn resolve(
     media: &Media,
     starting: bool,
 ) -> (Rc<Css>, Vars) {
-    let applied = cascade(tree, node, pseudo, media, starting);
+    let (applied, awaited) = cascade(tree, node, pseudo, media, starting);
     let inline: &[_] = match pseudo {
         Some(_) => &[],
         None => &tree.node(node).inline,
@@ -301,6 +312,12 @@ pub fn resolve(
     key.push(hasher.finish());
     key.extend(
         applied
+            .iter()
+            .map(|applied| u64::from(applied.sheet) << 32 | u64::from(applied.rule)),
+    );
+    key.push(u64::MAX);
+    key.extend(
+        awaited
             .iter()
             .map(|applied| u64::from(applied.sheet) << 32 | u64::from(applied.rule)),
     );
@@ -333,7 +350,9 @@ pub fn resolve(
         let (across, down) = container();
         Rc::from(format!("{across} {down}"))
     };
-    let (css, vars) = compute(&applied, agent, inline, above, inherited, media, &said);
+    let (css, vars) = compute(
+        &applied, &awaited, agent, inline, above, inherited, media, &said,
+    );
     let found = (Rc::new(css), vars);
     STYLES.with_borrow_mut(|styles| {
         if styles.len() >= KEPT {
@@ -400,8 +419,10 @@ fn agent(tree: &Tree, node: u32) -> &'static [(&'static str, &'static str)] {
 }
 
 /// What `applied` and an inline style come to.
+#[allow(clippy::too_many_arguments)]
 fn compute(
     applied: &[Applied],
+    awaited: &[Applied],
     agent: &[(&'static str, &'static str)],
     inline: &[(gpui_kit::SharedString, gpui_kit::SharedString)],
     above: &Vars,
@@ -494,6 +515,17 @@ fn compute(
     for (name, value) in all.iter().filter(|(name, _)| !name.starts_with("--")) {
         css.declare(name, value, &reading);
     }
+    let eased = |applied: &Applied| {
+        let sheet = sheet::by_id(applied.sheet)?;
+        let mut css = Css::default();
+        for one in sheet.declarations_of(&sheet.rules[applied.rule as usize].declarations) {
+            if one.name == "transition" {
+                css.declare(one.name, one.value, &reading);
+            }
+        }
+        css.extra.transitions
+    };
+    css.extra.awaited = awaited.iter().filter_map(eased).flatten().collect();
     css.vars = settled;
     (css, vars)
 }
