@@ -9,8 +9,8 @@ use althar_kit::{
 };
 use althar_words::words;
 use gpui_kit::{
-    AnyElement, App, ElementId, Entity, Task, InteractiveElement as _, IntoElement, Role,
-    StatefulInteractiveElement as _, Styled as _, Window, canvas, div,
+    AnyElement, App, ElementId, Entity, InteractiveElement as _, IntoElement, Role,
+    StatefulInteractiveElement as _, Styled as _, Task, Window, canvas, div,
 };
 
 use crate::{
