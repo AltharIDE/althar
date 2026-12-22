@@ -284,7 +284,6 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
    shaders a record they lengthened and a border's new style, and Windows' weren't here to teach: every shadow of a batch
    after its first was read from the wrong place, a button's edge as a cyan box, and dashes were Zed's. Its shaders have
    both now, and the renderer doesn't build where a record is longer or shorter than they read it.
-
 54. **What a box holds is cut to its round corners** (`gpui`, `gpui_renderer_wgpu`, `gpui_platform_apple`). A content
     mask is a rectangle, so a picture, a header or a last row showed square past the corners of a card that hides its
     overflow. `Window::with_rounded_mask` is `with_content_mask` with radii, and a `div` whose overflow is hidden both
@@ -296,6 +295,17 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     turns is left to the window. The pointer is tested against the rectangle, and a native view isn't cut. Windows draws
     through `gpui_renderer_wgpu`, so it takes the same shader. Two tests of `gpui`'s own that didn't build, or didn't
     round, since 47 and 48 are put right.
+55. **What is painted and hit stacks by level** (`gpui`). Elements painted in the order of the tree, so a `z-index` did
+   nothing and a cover laid over a row took the press meant for a button on it. `Window::with_stacking` puts what an
+   element prepaints and paints at a level among what is around it. Hitboxes and paint operations stay in the order
+   they were made, which cached views, the reading order and an event's way up go by; the pointer's test and the scene
+   read them in the stacked order (`src/stacking.rs`), worked out only where something is out of it. A paint layer and
+   a loop are kept whole. What CSS places with no `z-index`, over what isn't placed, has no level of its own.
+56. **A flex item's base size isn't clamped** (`taffy`). A block measured for it was cut to its own `min-width` and
+   `max-width` first, so a long line with a `max-width` gave up too large a share of the room missing.
+57. **A line cut short is kept with all it says** (`gpui`, `test-support` only). `PaintedText::whole` is a line's words
+   from its start, where an ellipsis stands for the rest: a browser's `textContent`, which an end-to-end spec reads.
+
 
 ### What the patches don't do yet
 

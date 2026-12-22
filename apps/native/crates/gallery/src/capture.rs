@@ -57,6 +57,8 @@ pub fn run(options: Options) -> Result<()> {
     // project's arc, the light's drift) held at its start.
     althar_kit::foundations::device::pretend(althar_kit::foundations::device::Platform::Mac);
     althar_kit::foundations::loops::hold(true);
+    // A browser shows an element's `title` outside its page, which the web's captures don't have.
+    althar_kit::css::titled::leave_out(true);
 
     let text_system = gpui_kit::platform::current_platform(true).text_system();
     let mut pixels = HeadlessAppContext::with_platform(
