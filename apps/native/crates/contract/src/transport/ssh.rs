@@ -331,43 +331,182 @@ pub struct Bridged {
     pub child: async_process::Child,
 }
 
-/// OpenSSH (or wsl.exe) started with these arguments, its stdio piped and its stderr let go: its diagnostics name hosts
-/// and accounts, and are never shown or logged.
+/// The most of what a program says on its stderr that is kept: enough for its own failure, the last of it.
+const DIAGNOSTICS: usize = 64 * 1024;
+/// How long a program that failed has to end and say the last of why.
+const LAST_WORDS: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// What a program said on its stderr: read to tell its failures apart, and never shown or logged, as it names hosts and
+/// accounts.
+pub(crate) struct Diagnostics(async_channel::Receiver<Vec<u8>>);
+
+impl Diagnostics {
+    fn of(mut stderr: async_process::ChildStderr) -> std::io::Result<Diagnostics> {
+        use futures_lite::AsyncReadExt as _;
+        let (say, said) = async_channel::bounded(1);
+        std::thread::Builder::new()
+            .name("althar-ssh-diagnostics".into())
+            .spawn(move || {
+                let kept = async_io::block_on(async {
+                    let (mut kept, mut piece) = (Vec::new(), [0; 4096]);
+                    while let Ok(read @ 1..) = stderr.read(&mut piece).await {
+                        kept.extend_from_slice(&piece[..read]);
+                        let over = kept.len().saturating_sub(DIAGNOSTICS);
+                        kept.drain(..over);
+                    }
+                    kept
+                });
+                let _ = say.try_send(kept);
+            })?;
+        Ok(Diagnostics(said))
+    }
+
+    /// Why a connection didn't open: `error`, unless the program ended without the workspace answering, which what it
+    /// said tells apart. The program is stopped first, so a connection tried again leaves none of the first behind.
+    pub(crate) async fn explain(
+        &self,
+        mut child: async_process::Child,
+        error: Box<ApiError>,
+        read: impl Fn(&[u8]) -> Option<Box<ApiError>>,
+    ) -> Box<ApiError> {
+        use futures_lite::FutureExt as _;
+        let unanswered = error.reason == "HostUnavailable"
+            || error.code_name().as_deref() == Some("ConnectionClosed");
+        if !unanswered {
+            return error;
+        }
+        let _ = child.kill();
+        let said = async { self.0.recv().await.ok() }
+            .or(async {
+                async_io::Timer::after(LAST_WORDS).await;
+                None
+            })
+            .await;
+        said.and_then(|said| read(&said)).unwrap_or(error)
+    }
+}
+
+/// What OpenSSH's own failure says: the server's host key refused, or the account not signed in; none for anything else
+/// (`sshFailure`).
+pub fn ssh_failure(diagnostics: &[u8]) -> Option<Box<ApiError>> {
+    let said = String::from_utf8_lossy(diagnostics).to_ascii_lowercase();
+    let says = |words: &[&str]| words.iter().any(|words| said.contains(words));
+    let no_known_key = said
+        .lines()
+        .any(|line| line.contains("no ") && line.contains("host key is known"));
+    if no_known_key
+        || says(&[
+            "host identification has changed",
+            "host key verification failed",
+        ])
+    {
+        return Some(ApiError::new(
+            "SshHostKeyRejected",
+            "SSH refused this server’s host key. Verify it independently and update your known hosts before \
+             reconnecting.",
+        ));
+    }
+    says(&[
+        "permission denied",
+        "authentication failed",
+        "no supported authentication methods",
+    ])
+    .then(|| {
+        ApiError::new(
+            "SshAuthenticationFailed",
+            "SSH could not authenticate. Check your configured key or agent in a terminal, then reconnect.",
+        )
+    })
+}
+
+/// OpenSSH isn't there, or the host can't be reached with it.
+pub fn ssh_unavailable() -> Box<ApiError> {
+    ApiError::new(
+        "SshUnavailable",
+        "Althar could not run OpenSSH. Check that it is installed and the host can be reached with your SSH configuration.",
+    )
+}
+
+/// Why the owner's way in didn't open: as `ssh_failure`, and a workspace of a release from before owners, which refuses
+/// the device as an option it doesn't know: the window isn't its owner.
+fn owner_failure(diagnostics: &[u8]) -> Option<Box<ApiError>> {
+    if String::from_utf8_lossy(diagnostics).contains("--device-id requires revoke-device") {
+        return Some(super::handshake::owner_refused());
+    }
+    ssh_failure(diagnostics)
+}
+
+/// A program a workspace is reached through, its stdio piped, and what it says on its stderr.
+pub(crate) struct Spawned {
+    pub(crate) child: async_process::Child,
+    pub(crate) stdin: async_process::ChildStdin,
+    pub(crate) stdout: async_process::ChildStdout,
+    pub(crate) diagnostics: Diagnostics,
+}
+
+/// OpenSSH (or wsl.exe) started with these arguments, with no console of its own on Windows; `unavailable` is what is
+/// said where it can't be.
 pub(crate) fn spawn(
     program: &Path,
     environment: &HashMap<String, String>,
     arguments: &[String],
-) -> Result<
-    (
-        async_process::Child,
-        async_process::ChildStdin,
-        async_process::ChildStdout,
-    ),
-    Box<ApiError>,
-> {
-    let mut child = async_process::Command::new(program)
+    unavailable: impl Fn() -> Box<ApiError>,
+) -> Result<Spawned, Box<ApiError>> {
+    let mut command = async_process::Command::new(program);
+    command
         .args(arguments)
         .env_clear()
         .envs(environment)
         .stdin(async_process::Stdio::piped())
         .stdout(async_process::Stdio::piped())
-        .stderr(async_process::Stdio::null())
-        .kill_on_drop(true)
-        .spawn()
-        .map_err(|error| {
-            ApiError::new(
-                "HostUnavailable",
-                "OpenSSH couldn't be started on this computer.",
-            )
-            .with_detail(error.to_string())
-        })?;
-    let (Some(stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
-        return Err(ApiError::new(
-            "HostUnavailable",
-            "OpenSSH's stdio wasn't given.",
-        ));
+        .stderr(async_process::Stdio::piped())
+        .kill_on_drop(true);
+    #[cfg(windows)]
+    {
+        use async_process::windows::CommandExt as _;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    let failed = |error: std::io::Error| unavailable().with_detail(error.to_string());
+    let mut child = command.spawn().map_err(failed)?;
+    let (Some(stdin), Some(stdout), Some(stderr)) =
+        (child.stdin.take(), child.stdout.take(), child.stderr.take())
+    else {
+        return Err(unavailable());
     };
-    Ok((child, stdin, stdout))
+    Ok(Spawned {
+        child,
+        stdin,
+        stdout,
+        diagnostics: Diagnostics::of(stderr).map_err(failed)?,
+    })
+}
+
+/// The bridge on a program that runs `connect-stdio`, as the workspace's socket; `read` tells its failures apart.
+pub(crate) async fn bridged(
+    spawned: Spawned,
+    workspace_id: &str,
+    read: impl Fn(&[u8]) -> Option<Box<ApiError>>,
+) -> Result<Bridged, Box<ApiError>> {
+    let Spawned {
+        child,
+        stdin,
+        stdout,
+        diagnostics,
+    } = spawned;
+    let handshake = super::Handshake::Bridged {
+        workspace_id: workspace_id.to_owned(),
+    };
+    match super::Connection::open(stdout, stdin, handshake).await {
+        Ok((connection, driver, Some(identity))) => Ok(Bridged {
+            connection,
+            driver,
+            identity,
+            child,
+        }),
+        Ok(_) => Err(ApiError::authentication_failed()),
+        Err(error) => Err(diagnostics.explain(child, error, read).await),
+    }
 }
 
 /// Connects to a server's workspace over SSH (`@althar/transport-node`'s `ssh/ssh.ts`): OpenSSH runs the workspace's
@@ -379,18 +518,8 @@ pub async fn open(
     workspace_id: &str,
 ) -> Result<Bridged, Box<ApiError>> {
     let arguments = ssh_arguments(target, Some(workspace_id), None)?;
-    let (child, stdin, stdout) = spawn(program, environment, &arguments)?;
-    let handshake = super::Handshake::Bridged {
-        workspace_id: workspace_id.to_owned(),
-    };
-    let (connection, driver, identity) = super::Connection::open(stdout, stdin, handshake).await?;
-    let identity = identity.ok_or_else(ApiError::authentication_failed)?;
-    Ok(Bridged {
-        connection,
-        driver,
-        identity,
-        child,
-    })
+    let spawned = spawn(program, environment, &arguments, ssh_unavailable)?;
+    bridged(spawned, workspace_id, ssh_failure).await
 }
 
 /// Connects to a server's workspace over SSH as its owner, the person (`receiveOwnerIdentity`): the bridge opens the way
@@ -407,7 +536,12 @@ pub async fn open_as_owner(
 ) -> Result<Bridged, Box<ApiError>> {
     use futures_lite::FutureExt as _;
     let arguments = ssh_arguments(target, Some(workspace_id), Some(device_id))?;
-    let (child, mut stdin, mut stdout) = spawn(program, environment, &arguments)?;
+    let Spawned {
+        child,
+        mut stdin,
+        mut stdout,
+        diagnostics,
+    } = spawn(program, environment, &arguments, ssh_unavailable)?;
     let signing = async {
         let opened = read_value(&mut stdout).await?;
         match opened.get("type").and_then(serde_json::Value::as_str) {
@@ -442,7 +576,7 @@ pub async fn open_as_owner(
         )
         .await
     };
-    signing
+    let signed = signing
         .or(async {
             async_io::Timer::after(std::time::Duration::from_secs(30)).await;
             Err(ApiError::new(
@@ -450,7 +584,10 @@ pub async fn open_as_owner(
                 "The SSH host did not become ready. Check its service and SSH connection.",
             ))
         })
-        .await?;
+        .await;
+    if let Err(error) = signed {
+        return Err(diagnostics.explain(child, error, owner_failure).await);
+    }
     let handshake = super::Handshake::Signed {
         workspace_id: workspace_id.to_owned(),
         device_id: device_id.to_owned(),

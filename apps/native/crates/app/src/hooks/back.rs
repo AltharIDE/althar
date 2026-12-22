@@ -5,9 +5,11 @@ use std::time::Instant;
 
 use althar_kit_thread::virtual_blocks::OVERSCAN;
 use althar_window::views::WindowView;
-use gpui_kit::driver::Session;
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{AnyWindowHandle, AsyncApp, Entity, ListState, px};
+use gpui_kit::{
+    AnyWindowHandle, AsyncApp, Entity, ListState, PlatformInput, ScrollDelta, ScrollEvent, point,
+    px,
+};
 use serde_json::{Value, json};
 
 use super::{next_frame, tree};
@@ -37,7 +39,6 @@ pub(super) fn to(
     to: f32,
     view: &Entity<WindowView>,
     window: AnyWindowHandle,
-    session: &mut Session,
     cx: &mut AsyncApp,
 ) -> Result<Value, String> {
     if to >= OVERSCAN {
@@ -45,18 +46,23 @@ pub(super) fn to(
     }
     let list = list_of(view, cx)?;
     let at = list.viewport_bounds().center();
-    let (x, y) = (f32::from(at.x), f32::from(at.y));
     let scrolled = || f32::from(-list.scroll_px_offset_for_scrollbar().y);
     for _ in 0..TURNS {
         let up = scrolled() - to;
+        // The wheel's own event and the one frame after it: the driver's `scroll` draws the window four times around it.
         cx.update(|cx| {
-            session.add_window(window);
-            session.execute(&format!("target {}", window.window_id().as_u64()), cx);
-            session.execute(&format!("scroll {x} {y} 0 {up} pixels"), cx);
-        });
-        // Drawn, it knows the height of more of what is above.
-        cx.update(|cx| window.update(cx, |_, window, cx| window.render_frame(cx)))
-            .map_err(|_| "the window has closed".to_owned())?;
+            window.update(cx, |_, window, cx| {
+                let turned = ScrollEvent {
+                    position: at,
+                    delta: ScrollDelta::Pixels(point(px(0.), px(up))),
+                    ..Default::default()
+                };
+                window.dispatch_event(PlatformInput::Scroll(turned), cx);
+                // Drawn, it knows the height of more of what is above.
+                window.render_frame(cx);
+            })
+        })
+        .map_err(|_| "the window has closed".to_owned())?;
         if (scrolled() - to).abs() < 1. {
             return tree(window, cx);
         }

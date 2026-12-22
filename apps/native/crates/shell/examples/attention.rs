@@ -43,6 +43,9 @@ impl AttentionHooks for Printed {
     fn waiting(&self, count: u64) {
         println!("waiting {count}");
     }
+    fn badge(&self, count: u64) {
+        println!("badge {count}");
+    }
     fn notifications(&self, state: &NotificationsState) {
         println!("notifications {:?}", state.notifications);
     }

@@ -1,5 +1,5 @@
 //! Alignment of tracks and final positioning of items
-use super::types::GridTrack;
+use super::types::{GridTrack, wider_than_its_area};
 use crate::compute::common::alignment::{
     apply_alignment_fallback, child_first_baseline, compute_alignment_offset, resolve_self_alignment_safety,
 };
@@ -350,6 +350,18 @@ pub(super) fn align_and_position_item(
     });
     // Reapply aspect ratio after stretch and absolute position height adjustments
     let Size { width, height } = Size { width, height }.maybe_apply_aspect_ratio(aspect_ratio);
+
+    let Size { width, height } = if position.is_out_of_flow() {
+        Size { width, height }
+    } else {
+        wider_than_its_area(
+            node,
+            Size { width, height },
+            containing_block_size.map(Option::Some),
+            grid_area_minus_item_margins_size.map(AvailableSpace::Definite),
+            tree,
+        )
+    };
 
     // Clamp size by min and max width/height
     let Size { width, height } = Size { width, height }.maybe_clamp(min_size, max_size);

@@ -436,6 +436,8 @@ fn handle(message: ToHelper) {
                 fell: Mutex::new(None),
                 ways: Mutex::new(ways),
                 sent: Mutex::new(None),
+                setting_out: Mutex::default(),
+                stands_at: Mutex::default(),
             });
             context_for(
                 purpose,

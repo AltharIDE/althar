@@ -385,16 +385,7 @@ impl ParentElement for ControlGrid {
 
 impl RenderOnce for ControlGrid {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        // The module's own `grid-template-columns: repeat(var(--columns, 4), minmax(0, 1fr))` isn't read by the kit's
-        // CSS yet (a `var()` with a fallback inside `repeat()`), which leaves the grid one column: the same columns
-        // are said here, on the element. Being its own style, it also stands over a consumer's narrower columns in
-        // a container query (the tools' tiles under 560px), until the engine reads the module's.
-        let mut grid = el(&STYLES, "grid")
-            .style("--columns", self.columns.to_string())
-            .style(
-                "grid-template-columns",
-                format!("repeat({}, minmax(0, 1fr))", self.columns),
-            );
+        let mut grid = el(&STYLES, "grid").style("--columns", self.columns.to_string());
         for (module, class) in self.classes {
             grid = grid.class(module, class);
         }
@@ -982,7 +973,7 @@ impl RenderOnce for ControlPicture {
             .child(
                 el(&STYLES, "pictureImage")
                     .tag("span")
-                    .element(self.picture),
+                    .child(El::new().tag("img").styling(div().child(self.picture))),
             )
             .child(el(&STYLES, "pictureTitle").tag("span").text(self.title))
             .child(el(&STYLES, "pictureName").tag("span").text(self.name))
@@ -1027,7 +1018,12 @@ impl RenderOnce for DockPreview {
                 .child(app("dockApp ghost"))
                 .child(
                     app("dockApp")
-                        .child(el(&STYLES, "dockIcon").tag("span").element(self.picture))
+                        .child(
+                            // The picture stands as the web's `<img>`, which `.dockIcon > img` sizes.
+                            el(&STYLES, "dockIcon")
+                                .tag("span")
+                                .child(El::new().tag("img").styling(div().child(self.picture))),
+                        )
                         .child(el(&STYLES, "dockDot").tag("i")),
                 )
                 .child(app("dockApp ghost"))

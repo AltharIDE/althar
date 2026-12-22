@@ -4,8 +4,8 @@
 
 use std::cell::{Cell, RefCell};
 
-use althar_client::Workspace;
 use althar_client::reads::{Watch, keys};
+use althar_client::{HERE, Workspace};
 use althar_contract::{ConnectionList, HostReach, HostRepository, Lane};
 use jiff::Timestamp;
 use std::rc::Rc;
@@ -14,6 +14,7 @@ use super::folders::Folders;
 use super::host_repositories::{
     Found, HostRepositories, Listed, Reads, SetupLimited, host_repositories, ready_hosts,
 };
+use super::projects_here::{ProjectHere, projects_here};
 use crate::host::{FoundRepositories, Hosted};
 use crate::model::{Scope, State};
 
@@ -134,18 +135,24 @@ impl HostLists {
                 .collect(),
             _ => Vec::new(),
         };
+        let here = self.projects_here(list);
         host_repositories(
             &Reads {
                 list,
                 listed: &listed,
                 reach: &reach,
                 found: &found,
-                projects_here: &[],
+                projects_here: &here,
                 now: Timestamp::now(),
             },
             query,
             like,
         )
+    }
+
+    /// This computer's projects on code hosts, in a window on another computer's workspace, which can clone them there.
+    pub fn projects_here(&self, list: Option<&ConnectionList>) -> Vec<ProjectHere> {
+        projects_here(&self.host.projects_here(), list, self.workspace.id != HERE)
     }
 
     /// Reads the hosts' repositories again, those that couldn't be.
