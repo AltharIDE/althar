@@ -108,6 +108,7 @@ impl WorkerLog for Log {
 struct Able {
     source: Arc<Source>,
     asked: Mutex<Option<(Instant, WorkerRelease)>>,
+    services: Arc<Services>,
 }
 
 impl Able {
@@ -120,7 +121,28 @@ impl Able {
             return Ok(found.clone());
         }
         *asked = None;
-        let found = self.source.with(|source| worker_release(source, cancel))?;
+        let found = (self.source)
+            .with(|source| worker_release(source, cancel))
+            .inspect_err(|problem| {
+                let why = [("error", Field::from(problem.message().as_str()))];
+                let line = "Couldn’t find out whether a release can add a worker";
+                self.services.log().warn(line, &why);
+            })?;
+        let said = |text: Option<&str>| text.map_or(Field::Null, Field::from);
+        let what = match &found {
+            WorkerRelease::Ready { version, .. } => {
+                vec![
+                    ("kind", "ready".into()),
+                    ("version", version.as_str().into()),
+                ]
+            }
+            WorkerRelease::None { newest, why } => vec![
+                ("kind", "none".into()),
+                ("version", said(newest.as_deref())),
+                ("why", why.as_str().into()),
+            ],
+        };
+        (self.services.log()).info("Whether a release can add a worker", &what);
         *asked = Some((Instant::now(), found.clone()));
         Ok(found)
     }
@@ -178,6 +200,7 @@ impl AppWorkers {
         let able = Arc::new(Able {
             source: source.clone(),
             asked: Mutex::new(None),
+            services: services.clone(),
         });
         let tools = own("ALTHAR_SSH_TOOLS").map(std::path::PathBuf::from);
         let ssh = tools.as_ref().map(|tools| tools.join("ssh"));

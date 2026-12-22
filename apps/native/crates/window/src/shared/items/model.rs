@@ -518,26 +518,27 @@ pub fn of_the_head(item: &ThreadItem) -> bool {
     matches!(item, ThreadItem::SmallChangeItem(_))
 }
 
-/// The items held, with the head's own as a head read again has them: one it no longer has, gone.
-pub fn with_heads_own(
+/// The items held, with the head's own as a head read again has them: one it no longer has, gone. The very items held where
+/// neither has any: it is asked of every item of a thread, in each frame drawn, and a copy of a long one costs a frame.
+pub fn with_heads_own<'a>(
     sendings: &mut Sendings,
-    held: &[ThreadItem],
+    held: &'a [ThreadItem],
     head: &[ThreadItem],
-) -> Vec<ThreadItem> {
+) -> Cow<'a, [ThreadItem]> {
     let own: Vec<ThreadItem> = head
         .iter()
         .filter(|item| of_the_head(item))
         .cloned()
         .collect();
     if own.is_empty() && !held.iter().any(of_the_head) {
-        return held.to_vec();
+        return Cow::Borrowed(held);
     }
     let kept: Vec<ThreadItem> = held
         .iter()
         .filter(|item| !of_the_head(item))
         .cloned()
         .collect();
-    sendings.merge_items(&kept, &own)
+    Cow::Owned(sendings.merge_items(&kept, &own))
 }
 
 /// Streamed text the store now holds in full needs no streamed copy.

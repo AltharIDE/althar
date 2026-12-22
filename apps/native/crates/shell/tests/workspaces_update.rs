@@ -12,6 +12,7 @@ use std::time::Duration;
 use althar_client::elsewhere::model::{
     Reach, RemoteWorkspace, UpdateChange, WorkspaceUpdateCheck, WorkspaceUpdated,
 };
+use althar_contract::transport::https::HttpsTarget;
 use althar_contract::transport::ssh::SshTarget;
 use althar_contract::transport::wsl::WslTarget;
 use althar_shell::workspaces::release::{
@@ -635,4 +636,28 @@ fn asks_a_0_1_0_workspace_again_where_its_download_failed_and_logs_what_the_work
         Err("An update or recovery transaction owns this installation.".to_owned())
     );
     assert_eq!(other.load(Ordering::SeqCst), 1);
+}
+
+/// A workspace paired by its code has no way in to update it by: it says so, and runs nothing.
+#[test]
+fn a_paired_workspace_isnt_updated_from_its_window() {
+    let on = workspace_on(|| unreachable!("nothing is run"));
+    let latest = |_: &str, _: &Cancel, _: Duration| unreachable!("no release is looked for");
+    let paired = RemoteWorkspace {
+        reach: Reach::Https {
+            https: HttpsTarget {
+                origin: "https://studio.example.com:8443".to_owned(),
+                workspace_id: format!("home_{}", "1".repeat(32)),
+                device_id: format!("dev_{}", "3".repeat(32)),
+                tls_key_pin: "ab".repeat(32),
+                relays: None,
+                tls_certificate: None,
+            },
+        },
+        ..runner()
+    };
+    assert_eq!(
+        updates(&on, "ssh", &latest).check(&paired),
+        Err("Only a workspace reached over SSH updates from its window.".to_owned())
+    );
 }

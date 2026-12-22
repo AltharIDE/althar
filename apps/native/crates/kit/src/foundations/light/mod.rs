@@ -590,6 +590,7 @@ impl RenderOnce for Light {
             .child(div().absolute().inset_0().child(Grain {
                 strength,
                 stretch: self.stretch,
+                tall: 0.40,
             }))
             // `.light`, which the web's motion capture samples swaying: it moves of itself, though it is laid out where
             // it has swayed to.
@@ -696,18 +697,73 @@ fn hex(colour: Hsla) -> String {
     format!("#{:02x}{:02x}{:02x}", byte(r), byte(g), byte(b))
 }
 
+/// One frame of a light that something else moves, as the opening does (screens/Launch): how tall each column stands, as
+/// a share of its own box, and how far it leans, in px, and how strongly the light and its grain show.
+#[derive(IntoElement)]
+pub struct LightFrame {
+    pub columns: Vec<(f64, f64)>,
+    pub strength: f32,
+    pub grain: f32,
+}
+
+impl RenderOnce for LightFrame {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let theme = cx.theme();
+        let dark = theme.appearance == Appearance::Dark;
+        let live = hex(colour(theme.tokens.live));
+        // The grain is drawn once at its own strength, and shown at the frame's.
+        let grain = theme.tokens.grain_scale();
+        div()
+            .absolute()
+            .left(relative(-0.08))
+            .right(relative(-0.08))
+            .bottom(relative(-0.04))
+            .h_full()
+            .opacity(self.strength)
+            .children(
+                COLUMNS
+                    .iter()
+                    .zip(self.columns)
+                    .map(|(column, (height, lean))| {
+                        let width =
+                            column.width * f64::from(picture::WIDTH) / f64::from(picture::COLUMN);
+                        div()
+                            .absolute()
+                            .bottom_0()
+                            .left(relative(((column.left - width / 2.) / 100.) as f32))
+                            .w(relative((width / 100.) as f32))
+                            .h(relative(height as f32))
+                            .child(div().relative().size_full().left(px(lean as f32)).child(
+                                Picture::canvas(
+                                    column_svg(column, Some(&live), dark),
+                                    picture::WIDTH,
+                                    picture::HEIGHT,
+                                ),
+                            ))
+                    }),
+            )
+            .child(div().absolute().inset_0().opacity(self.grain).child(Grain {
+                strength: grain,
+                stretch: 1.,
+                tall: 0.62,
+            }))
+    }
+}
+
 /// The grain over the light: the tile repeated over the box, at `strength`, and only where the light is, fading out
 /// from its foot as `mask-image: radial-gradient(ellipse 52% 40% at 50% 100%, #000 25%, transparent 78%)` does.
 struct Grain {
     strength: f32,
     stretch: f32,
+    /// How far up it reaches, as a share of the box: the mask's height.
+    tall: f32,
 }
 
 /// The grain drawn so far, by its size in px and strength.
 #[derive(Default)]
 struct Grains {
     tile: Option<Vec<(u8, u8)>>,
-    drawn: HashMap<(u32, u32, u32), std::sync::Arc<RenderImage>>,
+    drawn: HashMap<(u32, u32, u32, u32), std::sync::Arc<RenderImage>>,
 }
 
 impl Global for Grains {}
@@ -716,9 +772,15 @@ impl Global for Grains {}
 const GRAINS: usize = 8;
 
 /// The grain over a box `width` by `height` px, as straight BGRA pixels, one per px.
-pub fn grain_pixels(tile: &[(u8, u8)], width: u32, height: u32, strength: f32) -> Vec<u8> {
+pub fn grain_pixels(
+    tile: &[(u8, u8)],
+    width: u32,
+    height: u32,
+    strength: f32,
+    tall: f32,
+) -> Vec<u8> {
     let (w, h) = (f64::from(width), f64::from(height));
-    let (rx, ry) = (0.52 * w, 0.40 * h);
+    let (rx, ry) = (0.52 * w, f64::from(tall) * h);
     let mut pixels = Vec::with_capacity((width * height * 4) as usize);
     for y in 0..height {
         for x in 0..width {
@@ -787,13 +849,13 @@ impl Element for Grain {
         if width == 0 || height == 0 || self.strength <= 0. {
             return;
         }
-        let key = (width, height, self.strength.to_bits());
+        let key = (width, height, self.strength.to_bits(), self.tall.to_bits());
         let grains = cx.default_global::<Grains>();
         let image = match grains.drawn.get(&key) {
             Some(image) => image.clone(),
             None => {
                 let tile = grains.tile.get_or_insert_with(grain);
-                let pixels = grain_pixels(tile, width, height, self.strength);
+                let pixels = grain_pixels(tile, width, height, self.strength, self.tall);
                 let Some(buffer) = image::RgbaImage::from_raw(width, height, pixels) else {
                     return;
                 };
@@ -863,7 +925,7 @@ mod tests {
 
     #[test]
     fn grain_is_only_where_the_light_is() {
-        let pixels = grain_pixels(&grain(), 200, 100, 0.9);
+        let pixels = grain_pixels(&grain(), 200, 100, 0.9, 0.40);
         let alpha = |x: usize, y: usize| pixels[(y * 200 + x) * 4 + 3];
         assert!((0..200).all(|x| alpha(x, 0) == 0));
         assert!((0..200).any(|x| alpha(x, 99) > 0));
