@@ -89,7 +89,7 @@ pub struct BenchWidth {
 }
 
 impl BenchWidth {
-    /// `window` is the window's width now.
+    /// `window` is the window's width as far as it is known: it starts by the first it is told ([`Self::resized`]).
     pub fn new(saved: Saved, bench: Bench, window: f64, scope: &Scope) -> BenchWidth {
         let kept = kept_of(&saved, bench);
         BenchWidth {
@@ -139,11 +139,13 @@ impl BenchWidth {
 
     /// While it is dragged.
     pub fn set(&self, next: f64) {
+        self.starts.set(false);
         self.width.set(next);
     }
 
     /// Once a move ends: the width is kept.
     pub fn keep(&self, next: f64) {
+        self.starts.set(false);
         self.width.set(next);
         self.saved.set(self.bench.key, next.to_string());
     }
