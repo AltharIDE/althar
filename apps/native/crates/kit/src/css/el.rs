@@ -790,6 +790,7 @@ impl Look {
     fn moves(&self) -> crate::observe::Moves {
         crate::observe::Moves {
             kept: false,
+            sure: false,
             opacity: self.opacity,
             scale: self.scale,
             shift: [self.dx, self.dy, self.sx, self.sy],
