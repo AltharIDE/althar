@@ -18,6 +18,8 @@ pub mod connect_view;
 pub mod edit;
 #[cfg(feature = "views")]
 pub mod edit_view;
+#[cfg(feature = "views")]
+pub mod experimental;
 pub mod holds;
 #[cfg(feature = "views")]
 pub mod holds_view;

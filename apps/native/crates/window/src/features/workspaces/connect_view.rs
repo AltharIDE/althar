@@ -3,8 +3,7 @@
 //! typed and found, over what the dialog asks: what a workspace is, how to set one up, or the form, with the steps of a
 //! setup as they go. Laid out by the renderer's own `Connect.module.css`, `SetUp.module.css` and `Workspaces.module.css`.
 //!
-//! Not as the web's: one page doesn't morph into another (a view transition), and that workspaces are experimental isn't
-//! said (`experimental.tsx`).
+//! Not as the web's: one page doesn't morph into another (a view transition).
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -31,6 +30,7 @@ use gpui_kit::{
 
 use super::connect::{Connect, Method, Stage, View};
 use super::edit::OptionField;
+use super::experimental::Experimental;
 use super::setup::{BY_HAND, Failure, Other, Piece, Secondary, SetupView, StepState, Trouble};
 use crate::shared::words::device;
 
@@ -60,6 +60,7 @@ pub struct ConnectWorkspace {
     drawn: Cell<bool>,
     close: Press,
     opens: OpensPage,
+    experimental: Experimental,
     _telling: Task<()>,
 }
 
@@ -79,8 +80,15 @@ impl ConnectWorkspace {
             drawn: Cell::new(false),
             close: Rc::new(close),
             opens,
+            experimental: Experimental::default(),
             _telling: telling,
         }
+    }
+
+    /// Whether it says that workspaces are experimental, as claimed.
+    pub fn saying(mut self, experimental: Experimental) -> ConnectWorkspace {
+        self.experimental = experimental;
+        self
     }
 }
 
@@ -1014,7 +1022,7 @@ impl Render for ConnectWorkspace {
             View::Setup => t.title.setup,
             View::Form => t.title.form,
         };
-        let body = el(&CONNECT, "body");
+        let body = el(&CONNECT, "body").when_some(self.experimental.notice(&CONNECT), El::child);
         let body = match view {
             View::Intro => body.child(
                 el(&CONNECT, "intro")

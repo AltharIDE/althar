@@ -73,6 +73,7 @@ use althar_window::features::report::words::About;
 use althar_window::features::workspaces::behind_view::set_update_hosts;
 use althar_window::features::workspaces::connect::Connect;
 use althar_window::features::workspaces::connect_view::ConnectWorkspace;
+use althar_window::features::workspaces::experimental::Experimental;
 use althar_window::features::workspaces::manage::Manage;
 use althar_window::features::workspaces::manage_view::ManageWorkspaces;
 use althar_window::features::workspaces::updating::UpdateHost;
@@ -84,6 +85,7 @@ use althar_window::shared::composer::drafts::Drafts;
 use althar_window::state::{self, Saved};
 use althar_window::views::{Ask, Frame, WindowView};
 use althar_words::words;
+use futures_lite::future::{BoxedLocal, FutureExt as _};
 use gpui_kit::{
     AnyWindowHandle, App, AppContext, AsyncApp, Bounds, Entity, WindowBounds, WindowOptions, px,
     size,
@@ -849,12 +851,36 @@ impl Shell {
         let model = Manage::new(host.clone(), now);
         let shell = self.clone();
         let connecting = self.clone();
-        let view = cx.new(|_| {
+        let making = self.clone();
+        let claiming = self.claims_experimental(cx);
+        let view = cx.new(|cx| {
             ManageWorkspaces::new(model, move |_, cx| shell.manage(false, cx))
+                .saying(Experimental::claim(claiming, cx))
                 .on_connect(move |_, cx| connecting.connect_dialog(cx))
                 .on_edit(host)
+                .on_new_project(move |_, cx| making.new_project_here(cx))
         });
         frame.update(cx, |frame, cx| frame.show_over(Some(view.into()), cx));
+    }
+
+    /// This computer's window, on New project.
+    fn new_project_here(self: &Rc<Shell>, cx: &mut App) {
+        self.manage(false, cx);
+        let Some(frame) = self.frame.borrow().clone() else {
+            return;
+        };
+        frame.update(cx, |frame, cx| frame.show(HERE, cx));
+        if let Some((_, view)) = self.shown(cx) {
+            view.update(cx, |view, cx| view.new_project(cx));
+        }
+    }
+
+    /// Claims saying that workspaces are experimental, once for the profile; kept off the window's thread.
+    fn claims_experimental(&self, cx: &App) -> BoxedLocal<bool> {
+        let services = self.services.clone();
+        (cx.background_executor())
+            .spawn(async move { services.preferences().claim_homes_experimental() })
+            .boxed_local()
     }
 
     /// What makes the workspaces' menu at the end of a window's bar, for the workspace it is on (`HERE`, or a saved
@@ -969,6 +995,7 @@ impl Shell {
         let (runtime, opens) = (self.stores.clone(), self.host.clone());
         let (frame_of, closing) = (frame.clone(), self.clone());
         self.connecting.set(true);
+        let claiming = self.claims_experimental(cx);
         let view = cx.new(|cx| {
             let (scope, telling) = althar_window::views::live::hears(runtime, cx);
             let model = Connect::new(host, first, &scope);
@@ -982,6 +1009,7 @@ impl Shell {
                 Rc::new(move |url, _| opens.open_page(url)),
                 telling,
             )
+            .saying(Experimental::claim(claiming, cx))
         });
         frame.update(cx, |frame, cx| frame.show_over(Some(view.into()), cx));
     }
