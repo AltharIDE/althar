@@ -4,8 +4,9 @@
 //! A key's name is the renderer's, so the feed's rules (which reads a change touches) read the same here.
 
 use althar_contract::{
-    AppSettings, CoordinatorSnapshot, GetCoordinatorPayload, GetInstructionsPayload,
-    GetThreadPayload, Instructions, ListRepositoryOwnersPayload, NoPayload, RepositoryOwner,
+    AgentTools, AppSettings, CoordinatorSnapshot, GetAgentToolsPayload, GetCoordinatorPayload,
+    GetInstructionsPayload, GetServerDetailPayload, GetThreadPayload, Instructions,
+    ListRepositoryOwnersPayload, NoPayload, RepositoryOwner, ServerDetail, SkillList,
     ThreadSnapshot, calls,
 };
 
@@ -58,6 +59,37 @@ pub fn home(since: &HomeSince) -> Read<althar_contract::HomeSnapshot> {
 /// Althar's settings, as Settings shows them.
 pub fn settings() -> Read<AppSettings> {
     Read::call::<calls::GetSettings>(ReadKey::new("settings"), NoPayload)
+}
+
+/// The person's MCP servers and skills, for every project: read again after each change from Settings.
+pub fn agent_tools() -> Read<AgentTools> {
+    Read::call::<calls::GetAgentTools>(
+        ReadKey::new("agentTools").of(None::<String>),
+        GetAgentToolsPayload::default(),
+    )
+}
+
+/// A server opened out: each agent's file as it keeps it, and its tools counted. Counting them starts the server: read as
+/// it opens, and again only once it is opened again.
+pub fn server_detail(name: &str, repository: Option<&str>) -> Read<ServerDetail> {
+    Read::call::<calls::GetServerDetail>(
+        ReadKey::new("agentTools")
+            .of(Some("server".to_owned()))
+            .of(Some(name.to_owned()))
+            .of(repository.map(str::to_owned)),
+        GetServerDetailPayload {
+            name: name.to_owned(),
+            repository: repository.map(str::to_owned),
+            ..Default::default()
+        },
+    )
+    .stale_after(Some(60_000))
+    .kept_for(Some(60_000))
+}
+
+/// The skills in Althar's own store, whether each is up to date looked for apart.
+pub fn skills() -> Read<SkillList> {
+    Read::call::<calls::ListSkills>(ReadKey::new("skills"), NoPayload)
 }
 
 /// The person's instructions: every project's, then the project's where one is named.
@@ -147,6 +179,63 @@ pub fn project_workers(project_id: &str) -> Read<Vec<althar_contract::ProjectWor
         },
     )
     .stale_after(Some(0))
+}
+
+/// Where issues can be filed on a tracker connected, its teams (`['containers', connectionId]`): asked of the tracker
+/// itself, so kept a while, as its teams change slowly.
+pub fn containers(connection_id: &str) -> Read<Vec<althar_contract::TrackerContainer>> {
+    Read::call::<calls::ListContainers>(
+        ReadKey::new("containers").of(connection_id.to_owned()),
+        althar_contract::ListContainersPayload {
+            connection_id: connection_id.to_owned(),
+            ..Default::default()
+        },
+    )
+    .stale_after(Some(60_000))
+}
+
+/// A project's rules (`['rules', projectId]`).
+pub fn rules(project_id: &str) -> Read<althar_contract::ProjectRulesView> {
+    Read::call::<calls::GetProjectRules>(
+        ReadKey::new("rules").of(project_id.to_owned()),
+        althar_contract::GetProjectRulesPayload {
+            project_id: project_id.to_owned(),
+            ..Default::default()
+        },
+    )
+}
+
+/// A project's notes, as its coordinator keeps them (`['notes', projectId]`).
+pub fn notes(project_id: &str) -> Read<Vec<althar_contract::ProjectNote>> {
+    Read::call::<calls::GetProjectNotes>(
+        ReadKey::new("notes").of(project_id.to_owned()),
+        althar_contract::GetProjectNotesPayload {
+            project_id: project_id.to_owned(),
+            ..Default::default()
+        },
+    )
+}
+
+/// A project's merged work by day, for the head of its settings (`['pulse', projectId]`).
+pub fn pulse(project_id: &str) -> Read<althar_contract::ProjectPulse> {
+    Read::call::<calls::GetProjectPulse>(
+        ReadKey::new("pulse").of(project_id.to_owned()),
+        althar_contract::GetProjectPulsePayload {
+            project_id: project_id.to_owned(),
+            ..Default::default()
+        },
+    )
+}
+
+/// The tracker a project is bound to (`['projectTracker', projectId]`).
+pub fn project_tracker(project_id: &str) -> Read<Option<althar_contract::ProjectTracker>> {
+    Read::call::<calls::GetProjectTracker>(
+        ReadKey::new("projectTracker").of(project_id.to_owned()),
+        althar_contract::GetProjectTrackerPayload {
+            project_id: project_id.to_owned(),
+            ..Default::default()
+        },
+    )
 }
 
 /// Every agent's models (`['models']`, read by `data/models.ts`'s own store in the renderer).

@@ -248,6 +248,10 @@ pub struct ComposerHandlers {
     pub on_choose_input: Option<On<Option<SharedString>>>,
 }
 
+/// An ask for the focus, taken as the composer is drawn: none where none was asked, else where the caret goes in its words
+/// (a byte), none for after them.
+pub type TakesFocus = Rc<dyn Fn() -> Option<Option<usize>>>;
+
 /// The one composer ([module docs](self)).
 #[derive(IntoElement)]
 pub struct Composer {
@@ -264,6 +268,7 @@ pub struct Composer {
     commands: Vec<ComposerCommand>,
     picks: Vec<PickSource>,
     history: Option<SharedHistory>,
+    takes_focus: Option<TakesFocus>,
     /// The input menu's trigger, forced as a `States` cell asks, taken as it is made.
     inputs_forced: Forced,
     /// The recording button's, likewise.
@@ -287,6 +292,7 @@ impl Composer {
             commands: Vec::new(),
             picks: Vec::new(),
             history: None,
+            takes_focus: None,
             inputs_forced: forced::take(Kind::new("button").attr("aria-label", &label)),
             rec_forced: forced::take(Kind::new("button")),
         }
@@ -338,6 +344,13 @@ impl Composer {
     /// picked opens into what it acts on, and Enter does it rather than sending the words.
     pub fn commands(mut self, commands: Vec<ComposerCommand>) -> Composer {
         self.commands = commands;
+        self
+    }
+
+    /// Where words are put in it for the person to go on with, it takes the focus as it is next drawn (the app's
+    /// `DraftComposer`): `take` says whether it is asked to, once.
+    pub fn takes_focus(mut self, take: impl Fn() -> Option<Option<usize>> + 'static) -> Composer {
+        self.takes_focus = Some(Rc::new(take));
         self
     }
 
@@ -550,6 +563,21 @@ impl RenderOnce for Composer {
             {
                 history.borrow_mut().wrote(now.clone(), now, None);
             }
+        }
+
+        // The caret first, then the focus: the words it goes among are the field's by now.
+        if let Some(at) = self.takes_focus.as_ref().and_then(|take| take()) {
+            state.update(cx, |input, cx| {
+                let words = input.value();
+                let mut caret = at.unwrap_or(words.len()).min(words.len());
+                while !words.is_char_boundary(caret) {
+                    caret -= 1;
+                }
+                input.set_selected_range(caret..caret, cx);
+            });
+            // Once it is drawn, so what the focus moves is drawn after.
+            let focus = state.read(cx).focus_handle(cx);
+            window.defer(cx, move |window, cx| focus.focus(window, cx));
         }
 
         let attached = self.comments.len() + p.images.len() + p.files.len();
@@ -1306,7 +1334,7 @@ impl RenderOnce for Composer {
                             .size(SpinnerSize::Small)
                             .label(t.reading_image(&image.name)),
                     )
-                } else if let Some(picture) = image.src.as_deref().and_then(svg_data) {
+                } else if let Some(picture) = image.src.as_deref().and_then(drawn) {
                     el(&STYLES, "imageThumb")
                         .tag("img")
                         .on(div()
@@ -1316,7 +1344,7 @@ impl RenderOnce for Composer {
                         .observed()
                         .element(
                             // Out of flow, so its own size takes no part in the box's: the box is `.imageThumb`'s.
-                            gpui_kit::img(picture)
+                            picture
                                 .absolute()
                                 .size_full()
                                 .object_fit(gpui_kit::ObjectFit::Cover),
@@ -1702,6 +1730,11 @@ impl RecButton {
             .on(root)
             .observed()
     }
+}
+
+/// A picture as the composer draws it: an address the app serves, or a story's.
+fn drawn(src: &str) -> Option<gpui_kit::Img> {
+    althar_kit::foundations::picture::addressed(src).or_else(|| svg_data(src).map(gpui_kit::img))
 }
 
 /// An image a `data:` URL holds in SVG, as the stories give one: its bytes, drawn as GPUI draws an SVG. Another kind of

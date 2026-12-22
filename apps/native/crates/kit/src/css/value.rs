@@ -14,11 +14,13 @@ use crate::{text::Case, theme::colour};
 
 mod calc;
 mod engine;
+mod fade;
 mod layout;
 
 pub use crate::text::inline::{TextWrap, VerticalAlign, WhiteSpace, WordBreak};
 use althar_tokens::{self as tokens, Gradient, Value as Token};
 pub use engine::{Animation, Extra, Placement, Transform, Transition, Vertical};
+pub use fade::Fade;
 pub use gpui_kit::OverflowWrap;
 use gpui_kit::{
     AbsoluteLength, BoxShadow, DefiniteLength, FontStyle, FontWeight, Hsla, Length, Overflow,
@@ -540,8 +542,13 @@ impl Css {
             "box-decoration-break" | "-webkit-box-decoration-break" => self.decoration_clone = None,
             "-webkit-line-clamp" | "line-clamp" => self.line_clamp = None,
             "vertical-align" => self.vertical_align = None,
-            "transition" => (extra.transitions, extra.transition_duration) = (None, None),
+            "transition" => {
+                extra.transitions = None;
+                extra.transition_duration = None;
+                extra.transition_delay = None;
+            }
             "transition-duration" => extra.transition_duration = None,
+            "transition-delay" => extra.transition_delay = None,
             "animation" => {
                 extra.animations = None;
                 extra.animation_duration = None;
@@ -556,6 +563,7 @@ impl Css {
             "transform" => extra.transform = None,
             "rotate" => extra.rotate = None,
             "clip-path" => extra.clip = None,
+            "mask-image" | "-webkit-mask-image" => extra.fade = None,
             "translate" => extra.translate = None,
             "transform-origin" => extra.origin = None,
             "outline" => extra.outline = None,
@@ -2633,8 +2641,60 @@ mod tests {
         assert!(!css.counts_zeros());
     }
 
-    /// `transform: rotate()` and `rotate` are read by quarter turns, and `clip-path` as a square `inset()`: any
-    /// other angle or shape is unread, so the element is drawn as it is laid out.
+    /// `transition-delay` alone is over every transition's, until a `transition` after it says them all again.
+    #[test]
+    fn a_transitions_delay_is_read_on_its_own() {
+        let none = |_: &str| None;
+        let reading = Reading {
+            theme: &tokens::Theme::LIGHT,
+            var: &none,
+            viewport: (800., 600.),
+        };
+        let mut css = Css::default();
+        css.declare("transition", "opacity 200ms linear", &reading);
+        css.declare("transition-delay", "120ms", &reading);
+        assert_eq!(
+            css.extra.transition_delay,
+            Some(std::time::Duration::from_millis(120))
+        );
+        css.declare("transition", "opacity 200ms linear", &reading);
+        assert_eq!(css.extra.transition_delay, None);
+    }
+
+    /// `mask-image: linear-gradient()` is read along the box, from its top or its left, and `content: attr()` as the
+    /// attribute it says; a radial mask, one at an angle and two at once are not.
+    #[test]
+    fn reads_a_linear_mask_and_an_attribute_said() {
+        let none = |_: &str| None;
+        let reading = Reading {
+            theme: &tokens::Theme::LIGHT,
+            var: &none,
+            viewport: (800., 600.),
+        };
+        let fade = |value: &str| {
+            let mut css = Css::default();
+            css.declare("mask-image", value, &reading);
+            let fade = css.extra.fade.flatten()?;
+            Some((fade.down, fade.along(100., 10.)))
+        };
+        assert_eq!(
+            fade("linear-gradient(90deg, transparent, #000 50%, transparent)"),
+            Some((false, vec![(0., 0.), (0.5, 1.), (1., 0.)]))
+        );
+        assert_eq!(
+            fade("linear-gradient(to left, transparent, #000 28px)"),
+            Some((false, vec![(0.72, 1.), (1., 0.)]))
+        );
+        assert_eq!(
+            fade("linear-gradient(#000 calc(100% - 20px), transparent)"),
+            Some((true, vec![(0.8, 1.), (1., 0.)]))
+        );
+        assert_eq!(fade("linear-gradient(45deg, transparent, #000)"), None);
+        assert_eq!(fade("radial-gradient(circle, #000, transparent)"), None);
+    }
+
+    /// `transform: rotate()` and `rotate` are read as quarter turns, at any angle, and `clip-path` as a square
+    /// `inset()`: any other shape is unread, so the element is drawn as it is laid out.
     #[test]
     fn reads_quarter_turns_and_square_insets() {
         let none = |_: &str| None;
@@ -2648,12 +2708,12 @@ mod tests {
             css.declare("transform", value, &reading);
             css.extra.transform.map(|transform| transform.turns)
         };
-        assert_eq!(turns("rotate(90deg)"), Some(1));
-        assert_eq!(turns("rotate(-90deg) scale(0.4)"), Some(-1));
-        assert_eq!(turns("rotate(180deg)"), Some(2));
-        assert_eq!(turns("translateY(-50%) rotate(0.75turn)"), Some(3));
-        assert_eq!(turns("rotate(-20deg)"), None);
-        assert_eq!(turns("rotate(360deg)"), None);
+        assert_eq!(turns("rotate(90deg)"), Some(1.));
+        assert_eq!(turns("rotate(-90deg) scale(0.4)"), Some(-1.));
+        assert_eq!(turns("rotate(180deg)"), Some(2.));
+        assert_eq!(turns("translateY(-50%) rotate(0.75turn)"), Some(3.));
+        assert_eq!(turns("rotate(-45deg)"), Some(-0.5));
+        assert_eq!(turns("rotate(360deg)"), Some(4.));
         // One axis alone, and never a mirror.
         let across = |value: &str| {
             let mut css = Css::default();
@@ -2666,7 +2726,7 @@ mod tests {
         let mut css = Css::default();
         css.declare("rotate", "180deg", &reading);
         css.declare("clip-path", "inset(50%)", &reading);
-        assert_eq!(css.extra.rotate, Some(2));
+        assert_eq!(css.extra.rotate, Some(2.));
         assert_eq!(css.extra.clip, Some(Some([Len::Percent(0.5); 4])));
         css.declare("clip-path", "inset(-10px -8px 0 -8px)", &reading);
         assert_eq!(
@@ -2681,9 +2741,12 @@ mod tests {
         assert_eq!(css.unread, [""; 0]);
         css.declare("clip-path", "inset(0 0 100% 0 round 12px)", &reading);
         css.declare("clip-path", "polygon(50% 0, 100% 100%, 0 100%)", &reading);
+        assert_eq!(css.unread.len(), 2);
         css.declare("rotate", "45deg", &reading);
+        assert_eq!(css.extra.rotate, Some(0.5));
+        css.declare("rotate", "x 45deg", &reading);
         assert_eq!(css.unread.len(), 3);
-        assert_eq!(css.extra.rotate, Some(2));
+        assert_eq!(css.extra.rotate, Some(0.5));
     }
 
     #[test]

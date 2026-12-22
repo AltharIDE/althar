@@ -7,6 +7,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::tunnels::Way;
+
 /// A page as both ends name it: the window picks the number, once per page, and never reuses it while the helper runs.
 pub type PageId = u32;
 
@@ -96,6 +98,9 @@ pub enum ToHelper {
         /// For a shot, the only origins a frame of it may be at; empty is any.
         #[serde(default)]
         allowed: Vec<String>,
+        /// The tunnels to runs on workers its requests may go to, as [`ToHelper::Ways`] says them after.
+        #[serde(default)]
+        ways: Vec<Way>,
     },
     /// A new size; where the frames outgrow their mapping, the window made a larger one at `frames`.
     Resize {
@@ -127,6 +132,18 @@ pub enum ToHelper {
         clicks: u32,
         #[serde(default)]
         modifiers: u32,
+    },
+    /// The tunnels to runs on workers the page opened, whose secrets its requests to them carry
+    /// ([`crate::tunnels::carries`]): said before the page goes to one.
+    Ways {
+        page: PageId,
+        ways: Vec<Way>,
+    },
+    /// Whether the page says what it holds for assistive technology ([`FromHelper::Accessible`]): it costs, so only while
+    /// something listens.
+    Accessible {
+        page: PageId,
+        on: bool,
     },
     /// Files dragged over the page from outside Althar, by their paths.
     Drag {
@@ -248,6 +265,13 @@ pub enum FromHelper {
     Title {
         page: PageId,
         title: String,
+    },
+    /// What the page holds for assistive technology, as Chromium says it (JSON, read by [`crate::accessible`]): changes
+    /// to its tree, or where its parts are now.
+    Accessible {
+        page: PageId,
+        places: bool,
+        said: String,
     },
     /// The cursor the page asks for, by CSS's name (`pointer`, `text`, `default`, …).
     Cursor {
@@ -372,6 +396,7 @@ mod tests {
             profile: None,
             listening: vec![4000],
             allowed: vec![],
+            ways: vec![],
         };
         let text = line(&open);
         assert!(text.ends_with('\n'));

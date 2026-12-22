@@ -29,6 +29,7 @@ use althar_kit::{
     theme::colour,
 };
 use althar_words::words;
+use gpui_kit::StyledImage as _;
 use gpui_kit::{
     AnyElement, App, ElementId, InteractiveElement as _, IntoElement, RenderOnce, Role,
     SharedString, StatefulInteractiveElement as _, Styled, Window, canvas, div,
@@ -384,7 +385,17 @@ impl RenderOnce for Thumbs {
                             .observed()
                             .when_some(picture_of(&picture.src), |img, svg| {
                                 img.element(althar_kit::foundations::picture::Picture::new(svg))
-                            }),
+                            })
+                            .when_some(
+                                althar_kit::foundations::picture::addressed(&picture.src),
+                                |img, shot| {
+                                    img.element(
+                                        shot.absolute()
+                                            .size_full()
+                                            .object_fit(gpui_kit::ObjectFit::Cover),
+                                    )
+                                },
+                            ),
                     )
             })
             .collect();

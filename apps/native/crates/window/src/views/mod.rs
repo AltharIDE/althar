@@ -1,7 +1,7 @@
 //! The window's views: the window, which keeps the screens and moves between them (`window`), and each screen, which
 //! reads its model from the store as it moves and draws it. Home and a project's board are their features' own, on
 //! the kit (`features::home::view`, `features::project::screen` with `features::board::screen` in it); the rest are on plain GPUI elements, the tokens'
-//! colours and the words' words, until the kit's components take their place (`thread`, `settings`).
+//! colours and the words' words, until the kit's components take their place.
 
 pub mod brands;
 pub mod chrome;
@@ -23,6 +23,7 @@ use crate::navigation::Place;
 
 pub use crate::features::board::screen::BoardScreen;
 pub use crate::features::home::view::HomeScreen;
+pub use crate::features::new_project::view::NewProjectScreen;
 pub use crate::features::project::screen::ProjectScreen;
 pub use crate::features::settings::page::{SettingsScreen, SettingsState};
 pub use crate::features::task::screen::TaskScreen;
@@ -75,6 +76,12 @@ pub enum Bar {
     Open(String),
     /// The settings' tab closes; where it had the window, the first project's has it, else the home's.
     CloseSettings,
+    /// A new project, in a tab of its own: the one being made, or one started now.
+    NewProject,
+    /// Its tab closes: nothing is made.
+    CloseNew,
+    /// It was made, by its id: its tab becomes the project's.
+    Made(String),
 }
 
 /// The window's way, as its screens have it: asked from inside a screen's own update, it moves once that is over.

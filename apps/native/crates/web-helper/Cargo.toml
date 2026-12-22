@@ -11,6 +11,11 @@ description = "The web content helper: CEF, windowless, in a process of its own 
 name = "althar-web-helper"
 path = "src/main.rs"
 
+# On Windows the package builds this as a DLL, for CEF's starter (`cargo rustc --lib --crate-type cdylib`).
+[lib]
+name = "althar_web_helper"
+path = "src/lib.rs"
+
 [dependencies]
 althar-web = { path = "../web" }
 cef = { version = "=158.1.1", default-features = false }
@@ -23,9 +28,23 @@ libc = "=0.2.192"
 
 # The application CEF asks on macOS (`src/application.rs`): the version CEF's crate already builds on.
 [target.'cfg(target_os = "macos")'.dependencies]
+# CEF's sandbox library, loaded before its framework is.
+libloading = "=0.8.9"
 objc2 = "=0.6.5"
 
 [dev-dependencies]
+althar-words = { path = "../words" }
+# A download read back, pixel by pixel; in the lock already.
+png = "=0.18.1"
 base64 = "=0.22.1"
 sha2 = "=0.11.3"
 tempfile = "=3.27.0"
+
+# What the live test reads of a page's processes on Windows: whether the system holds them in.
+[target.'cfg(windows)'.dev-dependencies]
+windows-sys = { version = "=0.61.2", features = [
+  "Win32_Foundation",
+  "Win32_Security",
+  "Win32_System_Diagnostics_ToolHelp",
+  "Win32_System_Threading",
+] }

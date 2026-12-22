@@ -117,6 +117,14 @@ impl Drop for Listening {
 }
 
 impl Drafts {
+    /// The window's drafts, over what it keeps: one for every screen, link and finder, so words put in a draft show in the
+    /// composer already open on it. On a scope of its own, as no one screen's.
+    pub fn of(saved: &Saved, scope: &Scope) -> Drafts {
+        let scope = Scope::new(scope.runtime().clone(), || {});
+        saved.once(|| Drafts::new(saved, &scope))
+    }
+
+    /// Drafts of their own over `saved`: another window's, for a test.
     pub fn new(saved: &Saved, scope: &Scope) -> Drafts {
         Drafts {
             inner: Rc::new(Inner {

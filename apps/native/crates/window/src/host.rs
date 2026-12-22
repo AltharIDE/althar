@@ -40,6 +40,13 @@ pub struct FoundRepositories {
     pub repositories: Vec<FoundRepository>,
 }
 
+/// Where a clone goes: a grant for the folder, and where it is, as the person knows the place.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ClonePlace {
+    pub grant: String,
+    pub place: String,
+}
+
 /// What a folder is chosen for: an account's is often hidden, as ~/.codex-work is, and those show too.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PickFor {
@@ -147,6 +154,31 @@ pub trait Host {
     fn pick_folder(&self, _purpose: PickFor) -> BoxedLocal<Option<String>> {
         async { None }.boxed_local()
     }
+
+    /// Asks for folders for a new project, several at once (`host.pickFolders`): a grant for each, in the order chosen;
+    /// none where the person cancels.
+    fn pick_folders(&self) -> BoxedLocal<Vec<String>> {
+        async { Vec::new() }.boxed_local()
+    }
+
+    /// Asks where a new repository named `name` goes (`host.pickPlace`): a grant for the folder it is made in; none where
+    /// the person cancels.
+    fn pick_place(&self, _name: &str) -> BoxedLocal<Option<String>> {
+        async { None }.boxed_local()
+    }
+
+    /// Where a clone goes unless the person chooses (`host.clonePlace`); none where there is nowhere usual.
+    fn clone_place(&self) -> BoxedLocal<Option<ClonePlace>> {
+        async { None }.boxed_local()
+    }
+
+    /// Asks for another place for a clone (`host.pickClonePlace`); none where the person cancels.
+    fn pick_clone_place(&self) -> BoxedLocal<Option<ClonePlace>> {
+        async { None }.boxed_local()
+    }
+
+    /// Opens where the person lets Althar into a folder a Mac keeps closed (`host.openFolderAccess`).
+    fn open_folder_access(&self) {}
 
     /// The grant of a folder dropped on the window (`host.grantDropped`); none for what isn't a folder.
     fn grant_dropped(&self, _path: PathBuf) -> BoxedLocal<Option<String>> {
@@ -257,6 +289,13 @@ pub struct FakeHost {
     pub app_version: Option<String>,
     /// The grant of the folder the person picks next.
     pub picks: Option<String>,
+    /// The grants of the folders picked next for a new project, one press after another: none is a cancel.
+    pub picks_several: Rc<RefCell<Vec<Vec<String>>>>,
+    /// The grant of the folder a new repository is put in.
+    pub place: Option<String>,
+    /// Where a clone goes unless the person chooses, and where they choose.
+    pub clone_place: Option<ClonePlace>,
+    pub other_place: Option<ClonePlace>,
     /// What is found where people keep code; none where the look fails.
     pub found: Option<FoundRepositories>,
     /// The token on the clipboard.
@@ -282,6 +321,31 @@ impl Host for FakeHost {
     fn pick_folder(&self, _purpose: PickFor) -> BoxedLocal<Option<String>> {
         let picks = self.picks.clone();
         async { picks }.boxed_local()
+    }
+
+    fn pick_folders(&self) -> BoxedLocal<Vec<String>> {
+        let mut presses = self.picks_several.borrow_mut();
+        let picks = if presses.is_empty() {
+            Vec::new()
+        } else {
+            presses.remove(0)
+        };
+        async { picks }.boxed_local()
+    }
+
+    fn pick_place(&self, _name: &str) -> BoxedLocal<Option<String>> {
+        let place = self.place.clone();
+        async { place }.boxed_local()
+    }
+
+    fn clone_place(&self) -> BoxedLocal<Option<ClonePlace>> {
+        let place = self.clone_place.clone();
+        async { place }.boxed_local()
+    }
+
+    fn pick_clone_place(&self) -> BoxedLocal<Option<ClonePlace>> {
+        let place = self.other_place.clone();
+        async { place }.boxed_local()
     }
 
     /// A folder is a path with no dot in its name, granted as `dropped:<its name>`.

@@ -15,7 +15,7 @@ use althar_kit::css::{El, Module, el};
 use althar_kit::foundations::RuntimeState;
 use althar_kit::primitives::{Button, ButtonSize, Problem};
 use althar_kit_screens::{Welcome, WelcomeBring, WelcomeError, WelcomeProps, WelcomeStep};
-use althar_kit_setup::repository_pick::RepositoryChoice;
+use althar_kit_setup::repository_pick::{RepositoryChoice, RepositoryPick, RepositoryPickProps};
 use althar_kit_setup::{CrashReportsLine, OtherTools, PinnedDownload, RuntimeEntry, Said};
 use althar_words::words;
 use gpui_kit::{
@@ -36,10 +36,14 @@ use crate::features::connections::ways::{ServiceKind, host_connected, trackers_o
 use crate::features::elsewhere::model::ElsewhereModel;
 use crate::features::elsewhere::tiles_view::tile_of;
 use crate::features::elsewhere::unsent::UnsentBringIns;
+use crate::features::new_project::draft::Way;
+use crate::features::new_project::model::NewProjectModel;
+use crate::features::new_project::side_view::Side;
 use crate::host::Hosted;
 use crate::model::{Scope, State};
 use crate::navigation::Place;
 use crate::shared::models::agents::{brand_of, pinned_of};
+use crate::shared::repositories::host_repositories::ready_hosts;
 use crate::shared::window::preferences::{PreferenceStore, PreferencesModel};
 use crate::shared::words::workspace_name;
 use crate::state::Saved;
@@ -60,6 +64,10 @@ pub struct StartScreen {
     model: Rc<StartModel>,
     accounts: Rc<AccountSignIn>,
     project: Rc<FirstProject>,
+    /// The welcome's own draft, for a clone or a new repository: it goes with the welcome, so no tab is left behind.
+    draft: Rc<NewProjectModel>,
+    /// The way the project was made from: with it, the steps after.
+    made_way: Option<Way>,
     connections: Rc<ConnectionsModel>,
     walking: Walking,
     elsewhere: Rc<ElsewhereModel>,
@@ -159,6 +167,8 @@ impl StartScreen {
             accounts: AccountSignIn::new(model.clone(), host.clone(), &scope),
             model,
             project: FirstProject::new(workspace.clone(), host.clone(), &scope),
+            draft: NewProjectModel::new(workspace.clone(), host.clone(), &scope),
+            made_way: None,
             connections: ConnectionsModel::new(workspace.clone(), &scope, true),
             walking: Rc::new(State::new(HashMap::new(), &scope)),
             workspace: workspace.clone(),
@@ -207,14 +217,74 @@ impl StartScreen {
         for walk in walks {
             walk.came_forward();
         }
+        self.draft.came_forward();
     }
 
     pub fn step(&self) -> WelcomeStep {
         self.step
     }
 
+    /// The way its code comes in: the one chosen; else a folder of this computer's, unless a code host is connected and
+    /// there's nothing here to offer.
+    fn way(&self) -> Way {
+        let connected = || {
+            self.connections
+                .list()
+                .is_some_and(|list| !ready_hosts(Some(&list)).is_empty())
+        };
+        self.made_way.or(self.draft.draft().way).unwrap_or_else(|| {
+            match self.project.candidates() {
+                Some(all) if all.is_empty() && connected() => Way::Clone,
+                _ => Way::Folder,
+            }
+        })
+    }
+
+    /// The three ways in, as a new project's page has them, over the list of what this computer has.
+    fn ways(&self, way: Way) -> El {
+        let (picking, adding) = (self.project.clone(), self.project.clone());
+        let pick = RepositoryPick::new("repositories")
+            .props(RepositoryPickProps {
+                repositories: self.repositories(),
+                picked: self.project.picked().into_iter().map(Into::into).collect(),
+                ..RepositoryPickProps::default()
+            })
+            .focus_when(self.find.clone())
+            .on_pick(move |id, _, _| picking.toggle(id))
+            .on_add(move |_, _| adding.add());
+        let mut shown = self.draft.shown();
+        shown.setup.way = way;
+        Side {
+            model: &self.draft,
+            shown: &shown,
+            over: false,
+            on_open: Rc::new(|_, _, _| {}),
+            first: Some(pick.into_any_element()),
+            height: 232.,
+        }
+        .draw()
+    }
+
+    /// The repositories found and added, as the list has them; none while they are looked for.
+    fn repositories(&self) -> Option<Vec<RepositoryChoice>> {
+        let all = self.project.candidates()?.into_iter();
+        Some(
+            all.map(|one| RepositoryChoice {
+                id: one.id.into(),
+                name: one.name.into(),
+                place: one.place.into(),
+                facts: Some(one.facts.into()),
+            })
+            .collect(),
+        )
+    }
+
     fn make(&mut self, cx: &mut Context<StartScreen>) {
-        let making = self.project.make();
+        let way = self.way();
+        let making = match way {
+            Way::Folder => self.project.make(),
+            _ => self.draft.create_alone(),
+        };
         let (elsewhere, scope) = (self.elsewhere.clone(), self.scope.clone());
         cx.spawn(async move |this, cx| {
             let Some(made) = making.await else { return };
@@ -229,6 +299,7 @@ impl StartScreen {
             .await;
             let _ = this.update(cx, |this, cx| {
                 this.made = Some(made);
+                this.made_way = Some(way);
                 cx.notify();
             });
         })
@@ -420,6 +491,7 @@ impl Drop for StartScreen {
     /// Closing the screen leaves a sign-in under way, as Cancel does, and any walk in to a service.
     fn drop(&mut self) {
         self.accounts.cancel();
+        self.draft.close();
         leave(&self.walking, ServiceKind::Hosts);
         leave(&self.walking, ServiceKind::Trackers);
     }
@@ -437,23 +509,33 @@ impl Render for StartScreen {
             (agents, _) => Some(self.runtimes(&agents.unwrap_or_default())),
         };
         let list = self.connections.list();
+        let (way, draft) = (self.way(), self.draft.draft());
+        let on_folders = way == Way::Folder;
         let props = WelcomeProps {
             toured: self.seen,
             runtimes,
-            repositories: self.project.candidates().map(|all| {
-                all.into_iter()
-                    .map(|one| RepositoryChoice {
-                        id: one.id.into(),
-                        name: one.name.into(),
-                        place: one.place.into(),
-                        facts: Some(one.facts.into()),
-                    })
-                    .collect()
-            }),
-            picked: self.project.picked().into_iter().map(Into::into).collect(),
-            naming: false,
-            name: self.project.name().into(),
-            creating: self.project.making(),
+            repositories: self.repositories(),
+            picked: match way {
+                Way::Folder => self.project.picked().into_iter().map(Into::into).collect(),
+                Way::Clone => draft
+                    .clones
+                    .iter()
+                    .map(|clone| clone.id.clone().into())
+                    .collect(),
+                Way::New if draft.fresh.is_some() || draft.brought(Way::New).next().is_some() => {
+                    vec!["fresh".into()]
+                }
+                Way::New => Vec::new(),
+            },
+            // A new repository is named after the project, so the name comes first.
+            naming: way == Way::New,
+            name: if on_folders {
+                self.project.name()
+            } else {
+                draft.name.clone()
+            }
+            .into(),
+            creating: self.project.making() || draft.creating,
             made: self.made.is_some(),
             host_connected: list.as_ref().is_some_and(host_connected),
             still: false,
@@ -473,6 +555,7 @@ impl Render for StartScreen {
             self.project.clone(),
             self.project.clone(),
         );
+        let (to_folders, renaming) = (self.draft.clone(), self.draft.clone());
         let mut welcome = Welcome::new("welcome", self.step, props)
             .find(self.find.clone())
             .on_step_change(move |step, _, cx| {
@@ -495,12 +578,25 @@ impl Render for StartScreen {
             })
             .on_pick(move |id, _, _| picking.toggle(id))
             .on_add(on_this(|this, _| this.project.add()))
-            .on_drop(move |paths, _, _| dropping.add_dropped(paths))
-            .on_name_change(move |name, _, _| naming.rename(name))
+            .on_drop(move |paths, _, _| {
+                to_folders.on_way(Way::Folder);
+                dropping.add_dropped(paths);
+            })
+            .on_name_change(move |name, _, _| {
+                if on_folders {
+                    naming.rename(name);
+                } else {
+                    renaming.rename(name);
+                }
+            })
             .on_create(on_this(|this, cx| this.make(cx)))
             .on_open(on_this(|this, cx| this.open(cx)))
-            .hosts(self.services(ServiceKind::Hosts))
+            .project(self.ways(way))
             .foot(self.foot());
+        // A clone's code lives where it came from: no step for it.
+        if way != Way::Clone {
+            welcome = welcome.hosts(self.services(ServiceKind::Hosts));
+        }
         // Issues are a step only where a tracker can be connected; until the list is read, as though one can.
         if trackers_offered(list.as_ref()) {
             welcome = welcome.trackers(self.services(ServiceKind::Trackers));
@@ -508,7 +604,11 @@ impl Render for StartScreen {
         if let Some(bring) = self.bring() {
             welcome = welcome.bring(bring);
         }
-        if let Some(said) = self.project.error() {
+        let stopped = match way {
+            Way::Folder => self.project.error(),
+            _ => draft.error.map(|error| error.said),
+        };
+        if let Some(said) = stopped {
             welcome = welcome.error(WelcomeError {
                 step: WelcomeStep::Project,
                 said: said.into(),

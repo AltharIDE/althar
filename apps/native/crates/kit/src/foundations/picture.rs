@@ -19,6 +19,14 @@ use gpui_kit::{
     point, px, relative, size,
 };
 
+/// A picture by its address of Althar's own (`althar-picture://shot/<digest>`), read, decoded and kept by GPUI off the
+/// thread that answers the person, from what the app serves there; none for any other source, which isn't loaded. Its box
+/// and how it fills it (`object_fit`) are the caller's.
+pub fn addressed(src: &str) -> Option<gpui_kit::Img> {
+    src.starts_with("althar-picture://")
+        .then(|| gpui_kit::img(gpui_kit::SharedUri::from(src.to_owned())))
+}
+
 /// An SVG document filling its box: `Picture::new(svg)`, where `svg` is a whole document whose root says its
 /// `width` and `height` in CSS px (its `viewBox` is laid into them as a browser lays it, `xMidYMid meet`).
 pub struct Picture {

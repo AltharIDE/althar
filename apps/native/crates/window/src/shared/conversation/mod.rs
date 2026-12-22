@@ -9,5 +9,5 @@ pub mod model;
 pub mod picks;
 
 pub use lead::{Lead, Saying};
-pub use live_thread::{Composing, LiveThread, session_of};
+pub use live_thread::{Composing, Hears, LiveThread, session_of};
 pub use model::{Conversation, ConversationOf, Head, start_of};
