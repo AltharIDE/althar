@@ -300,6 +300,11 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
    `max-width` first, so a long line with a `max-width` gave up too large a share of the room missing.
 57. **A line cut short is kept with all it says** (`gpui`, `test-support` only). `PaintedText::whole` is a line's words
    from its start, where an ellipsis stands for the rest: a browser's `textContent`, which an end-to-end spec reads.
+58. **The accessibility tree's dump says what of a text is selected** (`gpui`). `Window::debug_a11y_tree_json` had a field's
+   text and not its selection, which a story's play reads as `selectionStart` and `selectionEnd`.
+59. **An input's text for the element that stands for it** (`gpui-base`). The kit's fields are nodes of their own round an
+   input that has none, and only the input's own node was given its text runs, so a screen reader heard a field's value
+   and not where its caret was. `InputBaseState::accessible_text` gives them to that element.
 
 
 ### What the patches don't do yet
