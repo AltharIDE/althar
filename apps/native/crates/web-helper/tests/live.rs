@@ -200,6 +200,137 @@ fn a_page_runs_in_chromiums_sandbox() {
     web.close(page);
 }
 
+/// On Windows Chromium gives each renderer a token at the system's lowest level of trust, which nothing of the person's
+/// lets in: as the package has the helper, started by CEF's own program (`ALTHAR_WEB_SANDBOX=1`).
+#[cfg(windows)]
+#[test]
+fn a_page_runs_in_chromiums_sandbox_as_packaged() {
+    let Some(cef) = cef() else {
+        eprintln!("skipped: ALTHAR_CEF_DIR doesn't hold CEF");
+        return;
+    };
+    if std::env::var_os("ALTHAR_WEB_SANDBOX").is_none() {
+        eprintln!("skipped: ALTHAR_WEB_SANDBOX doesn't say the helper is the packaged one");
+        return;
+    }
+    let cache = tempfile::tempdir().unwrap();
+    let web = Web::new(
+        helper(),
+        cache.path().into(),
+        format!("live-sandbox-{}", std::process::id()),
+    );
+    web.set_cef(cef);
+    let (tell, events) = mpsc::channel();
+    let page = web
+        .open(
+            Opening {
+                url: "data:text/html,<p>Kept in".into(),
+                width: 200,
+                height: 100,
+                scale: 1.0,
+                purpose: Purpose::Beside,
+                profile: Some("task-sandbox".into()),
+                listening: vec![],
+                allowed: vec![],
+            },
+            move |event| {
+                let _ = tell.send(event);
+            },
+        )
+        .unwrap();
+    wait_for(&events, "frame", |event| {
+        matches!(event, PageEvent::Frame { .. })
+    });
+    let trust: Vec<(u32, Option<u32>)> = integrity::under(std::process::id())
+        .into_iter()
+        .map(|pid| (pid, integrity::of(pid)))
+        .collect();
+    assert!(
+        trust.iter().any(|(_, level)| *level == Some(0)),
+        "no process of the page's is untrusted: {trust:?}"
+    );
+    web.close(page);
+}
+
+/// How far Windows trusts a process: its token's integrity level, 0 where it is untrusted, 0x2000 as a person starts it.
+#[cfg(windows)]
+mod integrity {
+    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::Security::{
+        GetSidSubAuthority, GetSidSubAuthorityCount, GetTokenInformation, TOKEN_MANDATORY_LABEL,
+        TOKEN_QUERY, TokenIntegrityLevel,
+    };
+    use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
+        TH32CS_SNAPPROCESS,
+    };
+    use windows_sys::Win32::System::Threading::{
+        OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+
+    /// Every process under `root`.
+    pub fn under(root: u32) -> Vec<u32> {
+        let mut all: Vec<(u32, u32)> = Vec::new();
+        // SAFETY: the entry says its own size, and the snapshot is closed once read.
+        unsafe {
+            let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+            assert_ne!(snapshot, INVALID_HANDLE_VALUE);
+            let mut entry: PROCESSENTRY32W = std::mem::zeroed();
+            entry.dwSize = size_of::<PROCESSENTRY32W>() as u32;
+            let mut more = Process32FirstW(snapshot, &mut entry);
+            while more != 0 {
+                all.push((entry.th32ProcessID, entry.th32ParentProcessID));
+                more = Process32NextW(snapshot, &mut entry);
+            }
+            CloseHandle(snapshot);
+        }
+        let mut found = vec![root];
+        let mut at = 0;
+        while at < found.len() {
+            let parent = found[at];
+            for (pid, of) in &all {
+                if *of == parent && !found.contains(pid) {
+                    found.push(*pid);
+                }
+            }
+            at += 1;
+        }
+        found.split_off(1)
+    }
+
+    pub fn of(pid: u32) -> Option<u32> {
+        // SAFETY: every handle is closed, and the label is read from a buffer aligned and as long as Windows said it filled.
+        unsafe {
+            let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+            if process.is_null() {
+                return None;
+            }
+            let mut token: HANDLE = std::ptr::null_mut();
+            let opened = OpenProcessToken(process, TOKEN_QUERY, &mut token);
+            CloseHandle(process);
+            if opened == 0 {
+                return None;
+            }
+            let mut label = [0u64; 16];
+            let mut length = 0;
+            let read = GetTokenInformation(
+                token,
+                TokenIntegrityLevel,
+                label.as_mut_ptr().cast(),
+                size_of_val(&label) as u32,
+                &mut length,
+            );
+            CloseHandle(token);
+            if read == 0 {
+                return None;
+            }
+            let sid = (*label.as_ptr().cast::<TOKEN_MANDATORY_LABEL>()).Label.Sid;
+            let last = u32::from(*GetSidSubAuthorityCount(sid)).checked_sub(1)?;
+            Some(*GetSidSubAuthority(sid, last))
+        }
+    }
+}
+
 /// What a page runs is in Chromium's sandbox, as Electron's was: its renderer under a filter of the system calls it may
 /// make, in namespaces of its own, where it finds no other process. `ALTHAR_WEB_SANDBOX=1` says this system allows it,
 /// so a run where it should be there fails without it.
