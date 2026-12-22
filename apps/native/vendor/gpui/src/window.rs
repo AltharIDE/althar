@@ -1561,6 +1561,9 @@ pub struct Window {
     /// Each line of text painted, kept while a test asks for them ([`Window::keep_painted_text`]).
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) painted_text: Option<Vec<PaintedText>>,
+    /// What takes focus or scrolls in the frame, kept beside the lines ([`Window::kept_interactive`]).
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) kept_interactive: Vec<KeptInteractive>,
     /// While an element's paint is read for its opacity ([`Window::painted_opacity`]): the
     /// first opacity it set, once it has set one.
     #[cfg(any(test, feature = "test-support"))]
@@ -1809,6 +1812,21 @@ impl PaintScale {
     }
 }
 
+/// An element a frame laid out that takes focus or scrolls, as [`Window::kept_interactive`] keeps it for a test.
+#[cfg(any(test, feature = "test-support"))]
+#[derive(Clone, Debug)]
+pub struct KeptInteractive {
+    /// Its box as laid out, before any paint scale.
+    pub bounds: Bounds<Pixels>,
+    /// The handle focus is on when it is on this element.
+    pub focus: Option<FocusHandle>,
+    /// How far it has scrolled, negative as what it holds moves up or to the left; shared with the element, so a
+    /// test that sets it scrolls it from the next frame.
+    pub scroll: Option<Rc<RefCell<Point<Pixels>>>>,
+    /// How large what it holds is, its padding included.
+    pub content: Size<Pixels>,
+}
+
 /// A line of text as it was painted, for a test that reads what a frame drew: each row of a
 /// wrapped line is one ([`Window::keep_painted_text`]).
 #[cfg(any(test, feature = "test-support"))]
@@ -1847,6 +1865,9 @@ impl Window {
     /// before the frame to read.
     pub fn keep_painted_text(&mut self, keep: bool) {
         self.painted_text = keep.then(Vec::new);
+        if keep {
+            self.kept_interactive.clear();
+        }
     }
 
     /// The lines of text painted since this was last called, or since keeping them began, in
@@ -1871,6 +1892,14 @@ impl Window {
     /// Whether this window is keeping the lines it paints.
     pub fn keeps_painted_text(&self) -> bool {
         self.painted_text.is_some()
+    }
+
+    /// The elements that take focus or scroll laid out so far in the frame, each before what it holds, while lines of
+    /// text are kept ([`Self::keep_painted_text`]): how a test finds the focus of an element no accessibility node
+    /// stands for, and how far one has scrolled.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn kept_interactive(&self) -> &[KeptInteractive] {
+        &self.kept_interactive
     }
 
     /// The lines painted and not yet taken, while they're kept, for an element that paints one
@@ -2918,6 +2947,8 @@ impl Window {
             reported_first_baseline: None,
             #[cfg(any(test, feature = "test-support"))]
             painted_text: None,
+            #[cfg(any(test, feature = "test-support"))]
+            kept_interactive: Vec::new(),
             #[cfg(any(test, feature = "test-support"))]
             opacity_probe: None,
             requested_autoscroll: None,

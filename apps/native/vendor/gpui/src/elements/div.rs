@@ -2428,6 +2428,19 @@ impl Interactivity {
     ) -> R {
         self.content_size = content_size;
 
+        // Kept before what it holds is laid out, so an element comes before what is in it.
+        #[cfg(any(test, feature = "test-support"))]
+        if window.painted_text.is_some()
+            && (self.tracked_focus_handle.is_some() || self.scroll_offset.is_some())
+        {
+            window.kept_interactive.push(crate::KeptInteractive {
+                bounds,
+                focus: self.tracked_focus_handle.clone(),
+                scroll: self.scroll_offset.clone(),
+                content: content_size,
+            });
+        }
+
         #[cfg(any(feature = "inspector", debug_assertions))]
         window.with_inspector_state(
             _inspector_id,
@@ -4655,6 +4668,61 @@ mod tests {
                     ),
             )
         }
+    }
+
+    struct KeptView {
+        focus: FocusHandle,
+        scroll: ScrollHandle,
+    }
+
+    impl Render for KeptView {
+        fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .id("scroller")
+                .size(px(100.))
+                .overflow_y_scroll()
+                .track_scroll(&self.scroll)
+                .child(
+                    div()
+                        .track_focus(&self.focus)
+                        .w(px(100.))
+                        .h(px(250.))
+                        .flex_none(),
+                )
+        }
+    }
+
+    /// What takes focus and what scrolls is kept as a frame lays it out, the outer first, while lines are kept: the
+    /// focus of an element with no id is found there, and setting how far one has scrolled scrolls it.
+    #[gpui::test]
+    fn keeps_what_takes_focus_and_scrolls(cx: &mut TestAppContext) {
+        let window = cx.add_window(|_, cx| KeptView {
+            focus: cx.focus_handle(),
+            scroll: ScrollHandle::new(),
+        });
+        let any = AnyWindowHandle::from(window);
+        let draw = |cx: &mut TestAppContext| {
+            cx.update_window(any, |_, window, cx| {
+                window.keep_painted_text(true);
+                window.draw(cx).clear(cx);
+                window.kept_interactive().to_vec()
+            })
+            .unwrap()
+        };
+        let kept = draw(cx);
+        assert_eq!(kept.len(), 2);
+        assert_eq!(kept[0].content.height, px(250.));
+        assert!(kept[0].focus.is_none() && kept[1].scroll.is_none());
+        assert_eq!(kept[1].bounds.top(), px(0.));
+        let focus = kept[1].focus.clone().unwrap();
+        *kept[0].scroll.as_ref().unwrap().borrow_mut() = point(px(0.), px(-40.));
+        cx.update_window(any, |_, window, cx| window.focus(&focus, cx))
+            .unwrap();
+        let kept = draw(cx);
+        assert_eq!(kept.len(), 2);
+        assert_eq!(kept[1].bounds.top(), px(-40.));
+        cx.update_window(any, |_, window, _| assert!(focus.is_focused(window)))
+            .unwrap();
     }
 
     #[gpui::test]

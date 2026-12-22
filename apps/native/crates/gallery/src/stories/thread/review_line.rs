@@ -1,7 +1,11 @@
 //! `thread/ReviewLine`: `<ReviewLine model verdict? findings? settled? live? took? defaultOpen?>{said?}</ReviewLine>`.
 
-use althar_kit_thread::review_line::{ReviewLine, ReviewLineProps};
-use gpui_kit::{AnyElement, App, IntoElement, Window};
+use althar_kit::css::El;
+use althar_kit_thread::{
+    part::IntoEl as _,
+    review_line::{ReviewLine, ReviewLineProps},
+};
+use gpui_kit::{App, IntoElement as _, Window};
 
 use crate::tree::{Props, Registry};
 
@@ -9,11 +13,11 @@ pub fn register(registry: &mut Registry) {
     registry.component(
         "src/thread/ReviewLine/ReviewLine.tsx",
         "ReviewLine",
-        review_line,
+        |props, window, cx| part(props, window, cx).into_any_element(),
     );
 }
 
-fn review_line(props: &Props, _: &mut Window, _: &mut App) -> AnyElement {
+pub fn part(props: &Props, window: &mut Window, cx: &mut App) -> El {
     let line = ReviewLine::new(props.id(), props.de::<ReviewLineProps>());
-    line.children(props.children()).into_any_element()
+    line.children(props.children()).into_el(window, cx)
 }

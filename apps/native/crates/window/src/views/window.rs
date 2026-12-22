@@ -21,9 +21,10 @@ use althar_words::words;
 use futures_lite::future::{BoxedLocal, FutureExt};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
-    AnyView, App, AppContext, Context, Entity, FocusHandle, FontWeight, InteractiveElement,
-    IntoElement, KeyDownEvent, ParentElement, Render, Role, SharedString,
-    StatefulInteractiveElement, Styled, Subscription, Task, TestSupportExt, Window, div, px,
+    AnyView, App, AppContext, Context, Entity, FontWeight, InteractiveElement, IntoElement,
+    KeyDownEvent, Keystroke, KeystrokeEvent, ParentElement, Render, Role, SharedString,
+    StatefulInteractiveElement, Styled, Subscription, Task, TestSupportExt, Window, WindowId, div,
+    px,
 };
 
 use super::style::{self, EDGE, GAP, colour, theme};
@@ -169,11 +170,10 @@ pub struct WindowView {
     hearing: u64,
     /// Parked in its OS window behind another (`views::Frame`): kept alive, every screen hidden, until it shows again.
     parked: bool,
-    /// The window's own focus, which the keys have while nothing in it does: without one they would reach nothing.
-    keys: FocusHandle,
-    /// Hears the focus go with what had it, once the window is drawn.
-    losing: Option<Subscription>,
+    /// The OS window it was last drawn in: the keys heard there are its own.
+    drawn_in: Option<WindowId>,
     _hearing: Task<()>,
+    _keys: Subscription,
 }
 
 impl WindowView {
@@ -233,8 +233,8 @@ impl WindowView {
             looking: None,
             hearing,
             parked: false,
-            keys: cx.focus_handle(),
-            losing: None,
+            drawn_in: None,
+            _keys: cx.observe_keystrokes(Self::heard_key),
             _hearing,
         };
         window.tabs_kept();
@@ -347,6 +347,10 @@ impl WindowView {
     /// The screen of the place asked for, where it is made.
     pub fn asked_screen(&self) -> Option<&Screen> {
         key_of(self.navigator.asked()).and_then(|key| self.screens.get(&key))
+    }
+
+    fn shown_screen(&self) -> Option<Screen> {
+        self.screens.get(self.navigator.shown()?).cloned()
     }
 
     /// The task's conversation on show, where one is.
@@ -1264,20 +1268,63 @@ impl WindowView {
         cx.notify();
     }
 
-    /// Tab and Shift-Tab move the keys' focus between what the window's screens can focus.
+    /// A key nothing took, with nothing focused or where it is focused has no use for it: ⌘K opens the finder from
+    /// anywhere, and the screen on show does its own.
+    fn heard_key(
+        &mut self,
+        event: &KeystrokeEvent,
+        window: &mut Window,
+        cx: &mut Context<WindowView>,
+    ) {
+        if event.action.is_some() || self.drawn_in != Some(window.window_handle().window_id()) {
+            return;
+        }
+        let keystroke = &event.keystroke;
+        if self.own_key(keystroke, window, cx) {
+            return;
+        }
+        let over = self
+            .finders
+            .get(&self.navigator.asked().workspace)
+            .is_some_and(|finder| !finder.read(cx).closed());
+        if over {
+            return;
+        }
+        match self.shown_screen() {
+            Some(Screen::Thread(thread)) => {
+                thread.update(cx, |thread, cx| thread.pressed(keystroke, window, cx));
+            }
+            Some(Screen::Board(project)) => {
+                project.update(cx, |project, cx| project.pressed(keystroke, window, cx));
+            }
+            _ => {}
+        }
+    }
+
+    /// A key pressed where something in the window has the keys: the window's own are taken there.
     fn key_down(
         &mut self,
         event: &KeyDownEvent,
         window: &mut Window,
         cx: &mut Context<WindowView>,
     ) {
-        let keystroke = &event.keystroke;
+        if self.own_key(&event.keystroke, window, cx) {
+            cx.stop_propagation();
+        }
+    }
+
+    /// The window's own keys, on whatever is open: whether this is one.
+    fn own_key(
+        &mut self,
+        keystroke: &Keystroke,
+        window: &mut Window,
+        cx: &mut Context<WindowView>,
+    ) -> bool {
         let modifiers = keystroke.modifiers;
         // ⌘K, or Ctrl+K off a Mac: the finder, over the window where the person is.
-        if keystroke.key == "k" && (modifiers.platform || modifiers.control) && !modifiers.alt {
+        if opens_finder(keystroke) {
             self.toggle_finder(cx);
-            cx.stop_propagation();
-            return;
+            return true;
         }
         // ⇧⌘, or Ctrl+Shift+, off a Mac: Althar's settings, once the first screen is past. Not ported: ⌘, alone, the
         // quick settings (`QuickSettings.tsx`).
@@ -1288,19 +1335,25 @@ impl WindowView {
             && self.starting().is_none()
         {
             self.going(Going::OpenSettings(None), cx);
-            cx.stop_propagation();
-            return;
+            return true;
         }
         if keystroke.key != "tab" || modifiers.control || modifiers.alt || modifiers.platform {
-            return;
+            return false;
         }
+        // Tab and Shift-Tab move the keys between what the window's screens can focus.
         if modifiers.shift {
             window.focus_prev(cx);
         } else {
             window.focus_next(cx);
         }
-        cx.stop_propagation();
+        true
     }
+}
+
+/// ⌘K, or Ctrl+K off a Mac.
+fn opens_finder(keystroke: &Keystroke) -> bool {
+    let modifiers = keystroke.modifiers;
+    keystroke.key == "k" && (modifiers.platform || modifiers.control) && !modifiers.alt
 }
 
 impl Drop for WindowView {
@@ -1341,18 +1394,10 @@ fn centred(title: String, lines: Vec<String>, asks: Vec<gpui_kit::AnyElement>) -
 
 impl Render for WindowView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<WindowView>) -> impl IntoElement {
+        self.drawn_in = Some(window.window_handle().window_id());
         let theme = theme();
-        if self.losing.is_none() {
-            self.losing = Some(cx.on_focus_lost(window, |this, window, cx| {
-                this.keys.focus(window, cx);
-            }));
-        }
-        if window.focused(cx).is_none() {
-            self.keys.focus(window, cx);
-        }
         let root = div()
             .id("window")
-            .track_focus(&self.keys)
             .size_full()
             .flex()
             .flex_col()

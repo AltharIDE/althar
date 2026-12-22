@@ -1,8 +1,9 @@
 //! What a play's `querySelector` reads: a CSS selector, matched against the elements the kit's CSS engine drew
 //! (`althar_kit::observe::dom_element`), by their tags, their module classes (by name, as `[class*="floats"]` reads
-//! the web's hashed ones) and their attributes. A selector list, descendant (` `) and child (`>`) combinators, and
-//! compounds of a tag or `*`, `.class`, `[attr]`, `[attr=v]`, `[attr*=v]`, `[attr^=v]`, `[attr$=v]`, `[attr~=v]` and
-//! `:not(…)` of one. Anything else (`:scope`, a sibling combinator, another pseudo-class) is said, not guessed.
+//! the web's hashed ones) and their attributes, their inline style among them. A selector list, descendant (` `), child
+//! (`>`) and sibling (`+`, `~`) combinators, and compounds of a tag or `*`, `.class`, `[attr]`, `[attr=v]`,
+//! `[attr*=v]`, `[attr^=v]`, `[attr$=v]`, `[attr~=v]`, `:scope` and `:not(…)` of one. Anything else (another
+//! pseudo-class) is said, not guessed.
 
 use althar_kit::observe::Dom;
 
@@ -20,6 +21,9 @@ enum Join {
     Start,
     Descendant,
     Child,
+    /// The element right after it (`+`), or any after it (`~`), under the same parent.
+    Next,
+    After,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -36,6 +40,8 @@ enum Test {
         op: Option<(char, String)>,
     },
     Not(Box<Compound>),
+    /// The element the query was asked of.
+    Scope,
 }
 
 impl Selector {
@@ -49,52 +55,69 @@ impl Selector {
 
     /// Whether the element at `at` matches.
     pub fn matches(&self, dom: &[Dom], at: usize) -> bool {
-        self.0.iter().any(|complex| complex.matches(dom, at))
+        self.matches_in(dom, at, None)
+    }
+
+    /// As [`Selector::matches`], asked of the element `scope`: `:scope`.
+    pub fn matches_in(&self, dom: &[Dom], at: usize, scope: Option<usize>) -> bool {
+        self.0.iter().any(|complex| complex.matches(dom, at, scope))
     }
 }
 
 impl Complex {
-    fn matches(&self, dom: &[Dom], at: usize) -> bool {
-        fn from(parts: &[(Compound, Join)], dom: &[Dom], at: usize) -> bool {
+    fn matches(&self, dom: &[Dom], at: usize, scope: Option<usize>) -> bool {
+        fn from(parts: &[(Compound, Join)], dom: &[Dom], at: usize, scope: Option<usize>) -> bool {
             let Some(((compound, join), before)) = parts.split_last() else {
                 return true;
             };
-            if !compound.matches(&dom[at]) {
+            if !compound.matches(dom, at, scope) {
                 return false;
             }
             match join {
                 Join::Start => true,
                 Join::Child => dom[at]
                     .parent
-                    .is_some_and(|parent| from(before, dom, parent)),
+                    .is_some_and(|parent| from(before, dom, parent, scope)),
                 Join::Descendant => {
                     let mut above = dom[at].parent;
                     while let Some(parent) = above {
-                        if from(before, dom, parent) {
+                        if from(before, dom, parent, scope) {
                             return true;
                         }
                         above = dom[parent].parent;
                     }
                     false
                 }
+                Join::Next | Join::After => {
+                    let mut siblings = (0..at)
+                        .rev()
+                        .filter(|one| dom[*one].parent == dom[at].parent)
+                        .take(match join {
+                            Join::Next => 1,
+                            _ => usize::MAX,
+                        });
+                    siblings.any(|one| from(before, dom, one, scope))
+                }
             }
         }
         // Each compound carries its join to the one before it: read from the element up.
-        from(&self.0, dom, at)
+        from(&self.0, dom, at, scope)
     }
 }
 
 impl Compound {
-    fn matches(&self, element: &Dom) -> bool {
+    fn matches(&self, dom: &[Dom], at: usize, scope: Option<usize>) -> bool {
+        let element = &dom[at];
         self.tag
             .as_ref()
             .is_none_or(|tag| tag.eq_ignore_ascii_case(&element.tag))
-            && self.tests.iter().all(|test| test.holds(element))
+            && self.tests.iter().all(|test| test.holds(dom, at, scope))
     }
 }
 
 impl Test {
-    fn holds(&self, element: &Dom) -> bool {
+    fn holds(&self, dom: &[Dom], at: usize, scope: Option<usize>) -> bool {
+        let element = &dom[at];
         match self {
             Test::Class(class) => element.classes.iter().any(|one| one.as_ref() == class),
             Test::Attr { name, op } => {
@@ -107,6 +130,12 @@ impl Test {
                             .collect::<Vec<_>>()
                             .join(" "),
                     ),
+                    "style" => (!element.style.is_empty()).then(|| {
+                        (element.style.iter())
+                            .map(|(name, value)| format!("{name}: {value};"))
+                            .collect::<Vec<_>>()
+                            .join(" ")
+                    }),
                     _ => element
                         .attrs
                         .iter()
@@ -126,7 +155,8 @@ impl Test {
                     },
                 }
             }
-            Test::Not(compound) => !compound.matches(element),
+            Test::Not(compound) => !compound.matches(dom, at, scope),
+            Test::Scope => scope == Some(at),
         }
     }
 }
@@ -180,10 +210,12 @@ fn complex(text: &str) -> Result<Complex, String> {
                 rest = rest[1..].trim_start();
                 Join::Child
             }
-            Some('+' | '~') => {
-                return Err(format!(
-                    "a sibling combinator, which native doesn't read: {text}"
-                ));
+            Some(sibling @ ('+' | '~')) => {
+                rest = rest[1..].trim_start();
+                match sibling {
+                    '+' => Join::Next,
+                    _ => Join::After,
+                }
             }
             _ => Join::Descendant,
         };
@@ -226,6 +258,10 @@ fn compound(text: &str) -> Result<Compound, String> {
                     .tests
                     .push(Test::Not(Box::new(compound(&rest[5..end])?)));
                 rest = &rest[end + 1..];
+            }
+            ':' if rest.starts_with(":scope") => {
+                found.tests.push(Test::Scope);
+                rest = &rest[":scope".len()..];
             }
             _ => return Err(format!("a part of a selector native doesn't read: {rest}")),
         }
@@ -282,6 +318,11 @@ mod tests {
             lines: 0..0,
             visible: true,
             text: SharedString::default(),
+            says: Vec::new(),
+            place: (0, 0),
+            within: None,
+            node: None,
+            interactive: None,
             spans: Vec::new(),
             style: Vec::new(),
             computed: Vec::new(),
@@ -338,8 +379,21 @@ mod tests {
     }
 
     #[test]
+    fn follows_siblings_and_the_scope() {
+        assert_eq!(found("button + p"), [3]);
+        assert_eq!(found("button ~ p > span"), [4]);
+        assert_eq!(found("p + button"), Vec::<usize>::new());
+        let page = page();
+        let selector = Selector::read(":scope > *").unwrap();
+        let held: Vec<usize> = (0..page.len())
+            .filter(|&at| selector.matches_in(&page, at, Some(1)))
+            .collect();
+        assert_eq!(held, [2]);
+    }
+
+    #[test]
     fn says_what_it_does_not_read() {
-        assert!(Selector::read(":scope > *").is_err());
-        assert!(Selector::read("li + li").is_err());
+        assert!(Selector::read("li:hover").is_err());
+        assert!(Selector::read("li:nth-child(2)").is_err());
     }
 }

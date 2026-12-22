@@ -2,6 +2,7 @@
 //! here; the rest say below what stands for them, or why nothing need.
 //!
 //! - [`controlled`] (`controlled.ts`): state a parent may drive, kept here where it doesn't.
+//! - [`floats`] (`--composer-floats`): how tall what floats on a composer's edge is, told to the face around it.
 //! - [`focus_quietly`] (`focusQuietly.ts`): focus moved without scrolling every scroller around it; the part's own
 //!   scroller shows it if need be ([`focus_quietly::reveal_in_scroller`]). GPUI's focus scrolls nothing of itself, so
 //!   only the reveal is the helper's.
@@ -38,6 +39,7 @@
 
 pub mod controlled;
 pub mod drag_over;
+pub mod floats;
 pub mod focus_quietly;
 pub mod on_screen;
 pub mod refocus;

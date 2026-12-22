@@ -127,6 +127,24 @@ pub fn coordinator(project_id: &str) -> Read<CoordinatorSnapshot> {
     )
 }
 
+/// How many of a cut view's items are read at once, as a thread's pages are.
+const VIEW_PAGE: i64 = 100;
+
+/// The newest page of the coordinator's view as it was cleared (`version`), with what is still open carried in: the store
+/// holds the thread's items, and not which of those from before the clear still show.
+pub fn coordinator_view(project_id: &str, version: i64) -> Read<CoordinatorSnapshot> {
+    Read::call::<calls::GetCoordinator>(
+        ReadKey::new("coordinator-view")
+            .of(project_id.to_owned())
+            .of(version.to_string()),
+        GetCoordinatorPayload {
+            project_id: project_id.to_owned(),
+            limit: Some(VIEW_PAGE),
+            ..Default::default()
+        },
+    )
+}
+
 /// The owners a new repository on a code host may be put under (`['repository-owners', connectionId]`), kept five minutes.
 pub fn repository_owners(connection_id: &str) -> Read<Vec<RepositoryOwner>> {
     Read::call::<calls::ListRepositoryOwners>(

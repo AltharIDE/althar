@@ -1,0 +1,85 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 22 Dec 2026 00:29:48 +0000
+Subject: [PATCH 36/36] When what is drawn shows, for a motion a test steps
+
+---
+ gpui/src/executor.rs | 51 +++++++++++++++++++++++++++++++++++++++++++-
+ 1 file changed, 50 insertions(+), 1 deletion(-)
+
+diff --git a/gpui/src/executor.rs b/gpui/src/executor.rs
+index 7b45d27..aa88c3e 100644
+--- a/gpui/src/executor.rs
++++ b/gpui/src/executor.rs
+@@ -13,6 +13,16 @@ pub use gpui_scheduler::{
+     DedicatedExecutor, FallibleTask, LocalExecutor as SchedulerLocalExecutor, Priority, Task,
+ };
+ 
++/// When what is drawn at a time shows, for a test that steps a display's frames.
++#[cfg(any(test, feature = "test-support"))]
++pub type DrawnAt = Rc<dyn Fn(Instant) -> Instant>;
++
++#[cfg(any(test, feature = "test-support"))]
++thread_local! {
++    /// When a motion that reads the clock is drawn ([`BackgroundExecutor::draw_at`]).
++    static DRAWN_AT: std::cell::RefCell<Option<DrawnAt>> = const { std::cell::RefCell::new(None) };
++}
++
+ /// A pointer to the executor that is currently running,
+ /// for spawning background tasks.
+ #[derive(Clone)]
+@@ -190,7 +200,20 @@ impl BackgroundExecutor {
+     /// Calling this instead of `std::time::Instant::now` allows the use
+     /// of fake timers in tests.
+     pub fn now(&self) -> Instant {
+-        self.inner.scheduler().clock().now()
++        let now = self.inner.scheduler().clock().now();
++        #[cfg(any(test, feature = "test-support"))]
++        if let Some(drawn_at) = DRAWN_AT.with_borrow(Clone::clone) {
++            return drawn_at(now);
++        }
++        now
++    }
++
++    /// In tests, has [`Self::now`] read, on this thread, when what is drawn at a time shows, where the clock timers run
++    /// on is left as it is: a test draws what an event or a timer changes at once, and a person's window at the
++    /// display's next frame, which is where a motion it starts begins. `None` reads the clock itself again.
++    #[cfg(any(test, feature = "test-support"))]
++    pub fn draw_at(shows: Option<DrawnAt>) {
++        DRAWN_AT.set(shows);
+     }
+ 
+     /// Returns a task that will complete after the given duration.
+@@ -579,6 +602,32 @@ mod test {
+         (dispatcher, background_executor, app)
+     }
+ 
++    /// A motion reads when what is drawn shows, as a test says; a timer runs on the clock.
++    #[test]
++    fn a_motion_reads_when_it_shows_and_a_timer_does_not() {
++        let app = crate::TestAppContext::single();
++        let executor = app.executor();
++        let start = executor.now();
++        let ahead = Duration::from_millis(16);
++        BackgroundExecutor::draw_at(Some(Rc::new(move |now| now + ahead)));
++        assert_eq!(executor.now() - start, ahead);
++        let rung = Rc::new(std::cell::Cell::new(false));
++        let (timer, heard) = (executor.timer(Duration::from_millis(10)), rung.clone());
++        app.foreground_executor()
++            .spawn(async move {
++                timer.await;
++                heard.set(true);
++            })
++            .detach();
++        app.run_until_parked();
++        assert!(!rung.get());
++        executor.advance_clock(Duration::from_millis(10));
++        app.run_until_parked();
++        assert!(rung.get());
++        BackgroundExecutor::draw_at(None);
++        assert_eq!(executor.now() - start, Duration::from_millis(10));
++    }
++
+     #[test]
+     fn send_foreground_executor_submits_from_worker() {
+         let dispatcher = TestDispatcher::new(0);

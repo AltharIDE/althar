@@ -100,6 +100,22 @@ pub struct Tree {
     base: u32,
     /// The element of `outer` its first element stands in place of.
     slot: Option<u32>,
+    /// Which tree it is, as what is recorded of a frame names it.
+    pub id: TreeId,
+}
+
+/// A number no other tree of the thread has.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TreeId(pub usize);
+
+impl Default for TreeId {
+    fn default() -> TreeId {
+        thread_local! {
+            static MADE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+        }
+        MADE.set(MADE.get() + 1);
+        TreeId(MADE.get())
+    }
 }
 
 impl Tree {
@@ -111,6 +127,7 @@ impl Tree {
             base: outer.end(),
             outer: Some(outer),
             slot: Some(slot),
+            id: TreeId::default(),
         }
     }
 
@@ -122,6 +139,7 @@ impl Tree {
             base: outer.end(),
             outer: Some(outer),
             slot: None,
+            id: TreeId::default(),
         }
     }
 
