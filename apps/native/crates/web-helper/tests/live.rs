@@ -3778,6 +3778,22 @@ fn clearing_a_page_clears_the_sites_it_showed_in_an_earlier_launch() {
     call(&last, json!({ "op": "open", "url": other }));
     last.clear(owner).unwrap();
     call(&last, json!({ "op": "open", "url": one }));
+    assert_eq!(call(&last, note.clone())["text"], "null");
+    // Every page's at once: those open, and what owners with none open kept, but not what canvases did.
+    call(
+        &last,
+        json!({ "op": "evaluate", "script": "localStorage.setItem('note', 'eggs')" }),
+    );
+    let folder = |name: &str| cache.path().join(name);
+    let (closed, canvas) = (
+        folder("project-0123456789abcdef0123456789abcdef"),
+        folder("canvas-0123456789abcdef0123456789abcdef"),
+    );
+    std::fs::create_dir_all(&closed).unwrap();
+    std::fs::create_dir_all(&canvas).unwrap();
+    assert!(last.clear_all());
+    assert!(!closed.exists() && canvas.is_dir());
+    call(&last, json!({ "op": "open", "url": one }));
     assert_eq!(call(&last, note)["text"], "null");
     web.stop_now();
 }
