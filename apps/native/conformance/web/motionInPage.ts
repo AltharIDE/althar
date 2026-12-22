@@ -180,8 +180,13 @@ export const virtualClock = (plan: MotionPlan) => {
   const late = JSON.parse(localStorage.getItem('conformance-late') ?? '[]') as string[]
   const throttled = (handler: unknown, timeout: unknown) =>
     late.length > 0 && typeof handler === 'function' && handler.name.startsWith('bound ') && Number(timeout) > 10 && Number(timeout) <= 300
-  page.setTimeout = (handler: unknown, timeout?: unknown, ...args: unknown[]) =>
-    addTimer(handler, throttled(handler, timeout) ? 0 : timeout, args, false)
+  const held = new Set<number>()
+  page.setTimeout = (handler: unknown, timeout?: unknown, ...args: unknown[]) => {
+    const now = throttled(handler, timeout)
+    const id = addTimer(handler, now ? 0 : timeout, args, false)
+    if (now) held.add(id)
+    return id
+  }
   page.setInterval = (handler: unknown, timeout?: unknown, ...args: unknown[]) => addTimer(handler, timeout, args, true)
   page.clearTimeout = (id: unknown) => void timers.delete(Number(id))
   page.clearInterval = page.clearTimeout
@@ -237,30 +242,8 @@ export const virtualClock = (plan: MotionPlan) => {
     this.addEventListener('loadend', () => (fetching -= 1), { once: true })
     return send.call(this, body)
   }
-  /*
-   * What a worker was asked and hasn't answered (the syntax colours): by the id asked under, until an answer that isn't
-   * said to be one of several (`done: false`), or it is told to drop it.
-   */
-  const asked = new Set<string>()
-  let workers = 0
-  page.Worker = class extends Worker {
-    readonly #name = (workers += 1)
-    constructor(url: string | URL, given?: WorkerOptions) {
-      super(url, given)
-      this.addEventListener('message', ({ data }) => {
-        if (data?.done !== false) asked.delete(`${this.#name} ${data?.id}`)
-      })
-      this.addEventListener('error', () => {
-        for (const one of asked) if (one.startsWith(`${this.#name} `)) asked.delete(one)
-      })
-    }
-    override postMessage(message: any, ...rest: any[]) {
-      const id = `${this.#name} ${message?.id}`
-      if (message?.type === 'drop') asked.delete(id)
-      else asked.add(id)
-      super.postMessage(message, ...(rest as []))
-    }
-  }
+  // What a worker was asked and hasn't answered (watchPage in inPage.ts).
+  const asked: ReadonlySet<string> = page.__askedOfWorkers
   let warming = 0
   for (const url of late) {
     warming += 1
@@ -281,11 +264,6 @@ export const virtualClock = (plan: MotionPlan) => {
   const loads = new MutationObserver((records) => {
     for (const record of records) {
       for (const node of record.addedNodes) {
-        // A picture takes longer than a frame to load for a person, and none at all here, where it is part of the page:
-        // its style is read as it was put there, so what its load eases (`[data-state='loading']`) always eases.
-        if (node instanceof Element) {
-          for (const image of node.matches('img') ? [node] : node.querySelectorAll('img')) void getComputedStyle(image).opacity
-        }
         if (!(node instanceof HTMLLinkElement || node instanceof HTMLScriptElement)) continue
         if (node instanceof HTMLScriptElement && !node.src) continue
         if (node instanceof HTMLLinkElement && !['stylesheet', 'modulepreload', 'preload'].includes(node.rel)) continue
@@ -495,6 +473,8 @@ export const virtualClock = (plan: MotionPlan) => {
       if (element.matches(skip)) return
       const style = getComputedStyle(element)
       if (style.display === 'none') return
+      // What a long list leaves out until it nears the screen (`content-visibility: auto`) isn't drawn.
+      if (style.display !== 'contents' && !element.checkVisibility({ contentVisibilityAuto: true })) return
       const own = Number.parseFloat(style.opacity)
       const effective = opacity * (Number.isFinite(own) ? own : 1)
       if (style.display !== 'contents') {
@@ -640,11 +620,15 @@ export const virtualClock = (plan: MotionPlan) => {
         // The trigger: the first frame after the story is drawn, at the time it was drawn, its pictures loaded and its
         // code coloured, however long they take.
         for (const since = real.now(); (pictures() || asked.size > 0) && real.now() - since < plan.patience;) await realSleep(10)
-        // What stands in for a view gives way to it: its module is there, and React asks for it again.
+        // What stands in for a view gives way to it: its module is there, and React asks for it again. No other timer
+        // runs before the trigger: what the play waits on is after it.
         if (late.length > 0) {
           for (const since = real.now(); real.now() - since < 200;) {
-            const timer = nextTimer()
-            if (timer && timer.due <= now) fire(timer)
+            for (const id of held) {
+              held.delete(id)
+              const timer = timers.get(id)
+              if (timer) fire(timer)
+            }
             await task()
           }
         }

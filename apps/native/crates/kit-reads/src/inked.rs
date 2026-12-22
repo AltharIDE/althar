@@ -49,7 +49,18 @@ pub fn stretches_of(line: &str, runs: Option<&[Run]>) -> Vec<Stretch> {
 
 /// Adds `stretches` to `parent`, as the web's `inked(tokens)` renders them: plain ones as words, the rest each a span
 /// in its colour and face.
-pub fn inked(mut parent: El, stretches: &[Stretch]) -> El {
+pub fn inked(parent: El, stretches: &[Stretch]) -> El {
+    inked_as(parent, stretches, str::to_owned, None)
+}
+
+/// As [`inked`], each ink made what `ease` makes of it, and each span named for the motion capture where they fade in:
+/// `sampled` is their name, and the number the next is kept by.
+pub fn inked_as(
+    mut parent: El,
+    stretches: &[Stretch],
+    ease: impl Fn(&str) -> String,
+    mut sampled: Option<(&'static str, &mut u64)>,
+) -> El {
     for stretch in stretches {
         if stretch.style.is_plain() {
             parent = parent.text(stretch.text.clone());
@@ -57,13 +68,17 @@ pub fn inked(mut parent: El, stretches: &[Stretch]) -> El {
         }
         let mut span = El::new().tag("span");
         if let Some(ink) = stretch.style.ink {
-            span = span.style("color", ink_colour(ink));
+            span = span.style("color", ease(ink_colour(ink)));
         }
         if stretch.style.italic {
             span = span.style("font-style", "italic");
         }
         if stretch.style.bold {
             span = span.style("font-weight", "650");
+        }
+        if let Some((name, next)) = &mut sampled {
+            span = span.sampled(name, **next);
+            **next += 1;
         }
         parent = parent.child(span.text(stretch.text.clone()));
     }

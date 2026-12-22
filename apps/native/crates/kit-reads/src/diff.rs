@@ -31,7 +31,7 @@ use gpui_kit::{
 use regex::Regex;
 use serde::Deserialize;
 
-use crate::inked::{Stretch, inked, stretches_of};
+use crate::inked::{Stretch, inked_as, stretches_of};
 
 static STYLES: Module = Module::new("thread/Diff/Diff.module.css");
 
@@ -560,30 +560,29 @@ impl Drawing<'_> {
             }
             _ => row.children(numbers),
         };
+        // Each span with a style of its own (a coloured word, the sign's `<VisuallyHidden>`) fades its ink in from the
+        // line's over `--base` once it is there: `.line span[style]`. Worked out here, once for a line, so a word keeps
+        // nothing of its own.
+        let row_id = ElementId::NamedChild(
+            std::sync::Arc::new(self.id.clone()),
+            format!("inked-{at}").into(),
+        );
+        let now = althar_kit::motion::now(cx);
+        let since = *window.use_keyed_state(row_id, cx, |_, _| now).read(cx);
+        let elapsed = now.saturating_duration_since(since);
+        let progress = match elapsed >= tokens::BASE || althar_kit::motion::reduced_motion(cx) {
+            true => 1.,
+            false => {
+                window.request_animation_frame();
+                tokens::EASE.sample(elapsed.as_secs_f32() / tokens::BASE.as_secs_f32())
+            }
+        };
         let mut sign_cell = el(&STYLES, "sign").tag("span").text(sign);
         if let Some(said) = said {
-            // `<VisuallyHidden>` is a span with a style of its own, so `.line span[style]` fades its ink in from the
-            // line's over `--base`, as it does the code's: the web's motion capture samples it (`sign span`), the
-            // only thing of a diff that moves as it comes. Worked out here: the engine samples an element for a
-            // transition of its colours, not for an animation.
             let theme = althar_kit::ActiveTheme::theme(cx).tokens;
             let (from, to) = match line {
                 DiffLine::Removed { .. } => (theme.del_ink, theme.del_sign),
                 _ => (theme.add_ink, theme.add_sign),
-            };
-            let row = ElementId::NamedChild(
-                std::sync::Arc::new(self.id.clone()),
-                format!("inked-{at}").into(),
-            );
-            let now = althar_kit::motion::now(cx);
-            let since = *window.use_keyed_state(row, cx, |_, _| now).read(cx);
-            let elapsed = now.saturating_duration_since(since);
-            let progress = match elapsed >= tokens::BASE || althar_kit::motion::reduced_motion(cx) {
-                true => 1.,
-                false => {
-                    window.request_animation_frame();
-                    tokens::EASE.sample(elapsed.as_secs_f32() / tokens::BASE.as_secs_f32())
-                }
             };
             let mix = |from: f32, to: f32| from + (to - from) * progress;
             let ink = althar_kit::theme::colour(tokens::Rgba {
@@ -606,12 +605,33 @@ impl Drawing<'_> {
                 },
             ));
         }
+        // On a changed line the inks are the theme's mixes, which ease in Oklab, as Chromium eases them.
+        let space = match said.is_some() {
+            true => "oklab",
+            false => "srgb",
+        };
+        let faded = |ink: &str| match progress < 1. {
+            true => format!(
+                "color-mix(in {space}, {ink} {}%, var(--ink))",
+                progress * 100.
+            ),
+            false => ink.to_owned(),
+        };
         let mut words = El::new().tag("span");
+        // No line has as many words as this leaves it.
+        let mut next = (at as u64) << 32;
         for run in paint(line.text(), self.runs(at), line.changed()) {
-            words = if run.marked {
-                words.child(inked(El::new().tag("mark"), &run.stretches))
-            } else {
-                inked(words, &run.stretches)
+            let mut inked = |parent| {
+                inked_as(
+                    parent,
+                    &run.stretches,
+                    faded,
+                    Some(("line span", &mut next)),
+                )
+            };
+            words = match run.marked {
+                true => words.child(inked(El::new().tag("mark"))),
+                false => inked(words),
             };
         }
         row.child(sign_cell).child(words)
