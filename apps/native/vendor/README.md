@@ -406,6 +406,10 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     content is wider at its narrowest than its track, stood at its own width and as tall as at the track's.
 79. **A click in a Mac's scrollbar goes there where the person has set it so** (`gpui`, `gpui_platform_macos`). "Click in
     the scroll bar to" is read as the bar is pressed (`Platform::scrollbars_jump`); Option does the other, as in Chromium.
+80. **A window says how long each frame and each press took** (`gpui`). `Window::on_took` hears a frame's time, from when
+    it was asked for until it was handed to the system, and a press's until the frame it changed was, or until it was
+    handled where it changed nothing. The app logs its slow ones by it (`app/src/slow_frames.rs`); GPUI's own profiler,
+    which measures more, isn't built in.
 
 76. **What fades as one is drawn into the window's own texture** (`gpui_renderer_wgpu`), where the platform lets it be
     copied from. Patch 73 drew a frame that has a faded group into a texture as large as the window, and that to the

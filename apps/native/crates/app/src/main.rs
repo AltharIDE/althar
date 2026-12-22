@@ -50,6 +50,7 @@ mod quitting;
 mod save_picture;
 mod setups;
 mod signals;
+mod slow_frames;
 mod stills;
 mod task_folders;
 mod tools_here;
@@ -384,7 +385,7 @@ fn main() {
         cx.set_global(chrome.double_click());
         let shell = Rc::new(Shell {
             chrome,
-            here: Here::new(runtime, workspaces.clone()),
+            here: Here::new(runtime, workspaces.clone(), services.launch().clone()),
             previews: previews::Previews::new(workspaces.clone(), cx),
             workspaces,
             elsewhere,
