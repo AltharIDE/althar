@@ -42,7 +42,11 @@
 //! Not done: right-to-left text, and an `inline-block` of several lines sits on its first line's baseline rather
 //! than its last's.
 
-use std::{cell::RefCell, ops::Range, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    ops::Range,
+    rc::Rc,
+};
 
 use gpui_kit::{
     AlignItems, AnyElement, App, AvailableSpace, Bounds, Corners, CursorStyle, DispatchPhase,
@@ -219,7 +223,8 @@ impl Styled for Span {
 pub struct Atom {
     element: AnyElement,
     baseline: Baseline,
-    align: VerticalAlign,
+    /// Where the line is told to put it: where its own element says, if it isn't ([`say_align`]).
+    align: Option<VerticalAlign>,
     /// The element it is, where its words can be selected.
     pub(crate) standing: Option<Stand>,
 }
@@ -229,7 +234,7 @@ impl Atom {
         Atom {
             element: element.into_any_element(),
             baseline: Baseline::Auto,
-            align: VerticalAlign::Baseline,
+            align: None,
             standing: None,
         }
     }
@@ -240,9 +245,34 @@ impl Atom {
     }
 
     pub fn vertical_align(mut self, align: VerticalAlign) -> Self {
-        self.align = align;
+        self.align = Some(align);
         self
     }
+}
+
+thread_local! {
+    /// Whether a box in a line is being laid out whose own element hasn't been met yet.
+    static ASKED: Cell<bool> = const { Cell::new(false) };
+    /// Where that element says it sits in the line.
+    static SAID: Cell<Option<VerticalAlign>> = const { Cell::new(None) };
+}
+
+/// What an element's own CSS says of where it sits in a line (`vertical-align`), said as it is laid out: heard where it
+/// is the outermost of a box in one. So a component's root is placed by its own module's rule, as on the web, whoever
+/// puts it in the line.
+pub(crate) fn say_align(align: impl FnOnce() -> Option<VerticalAlign>) {
+    if ASKED.replace(false) {
+        SAID.set(align());
+    }
+}
+
+/// Lays out a box in a line, and gives back where its own element says it sits in it.
+fn asking<R>(lay_out: impl FnOnce() -> R) -> (R, Option<VerticalAlign>) {
+    let outer = (ASKED.replace(true), SAID.take());
+    let laid = lay_out();
+    let said = SAID.replace(outer.1);
+    ASKED.set(outer.0);
+    (laid, said)
 }
 
 enum Item {
@@ -1124,12 +1154,12 @@ impl Core {
                         inherits,
                         shown: false,
                     };
-                    let (measured, baseline) =
-                        drawn.measure(AvailableSpace::MaxContent, reader.window, cx);
+                    let ((measured, baseline), said) =
+                        asking(|| drawn.measure(AvailableSpace::MaxContent, reader.window, cx));
                     reader.core.atoms.push(AtomBox {
                         size: measured,
                         baseline,
-                        align: atom.align,
+                        align: atom.align.or(said).unwrap_or_default(),
                     });
                     inline.drawn.push(drawn);
                     let mut object = [0; 4];

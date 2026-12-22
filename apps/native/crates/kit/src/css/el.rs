@@ -1523,6 +1523,11 @@ impl Build {
             list: passed.and_then(|passed| passed.list),
             offset: passed.and_then(|passed| passed.offset),
         };
+        crate::text::inline::say_align(|| {
+            let css = &build.styles[root];
+            let font = css.font_px(inherited.font);
+            Some(css.vertical_align?.of(font, inherited.line.px(font)))
+        });
         // `display: none`: nothing, not even a gap in the row it is an item of.
         (build.emit(root, inherited, window, cx)).unwrap_or_else(|| build.nothing())
     }
@@ -5695,6 +5700,40 @@ mod tests {
             }),
             "the underline"
         );
+    }
+
+    /// A component in a line sits where its own root's CSS puts it, whoever makes the line: CommandToken's
+    /// `vertical-align: 1px` among a clause's words. What the line is told wins, and an element inside it says nothing.
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn a_box_in_a_line_sits_where_its_own_css_says() {
+        use crate::text::inline::{Atom, Inline, VerticalAlign};
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            let token =
+                |id: &'static str, role: Role| seen(id, role, "10px").style("width", "10px");
+            Inline::new()
+                .text("a")
+                .atom(token("still", Role::Heading))
+                .atom(token("raised", Role::Note).style("vertical-align", "3px"))
+                .atom_with(
+                    Atom::new(token("told", Role::Image).style("vertical-align", "3px"))
+                        .vertical_align(VerticalAlign::Baseline),
+                )
+                .atom(
+                    El::new().style("display", "inline-block").child(
+                        token("inside", Role::Article)
+                            .style("display", "block")
+                            .style("vertical-align", "3px"),
+                    ),
+                )
+                .into_any_element()
+        });
+        let top = |role: Role, cx: &mut _| f32::from(bounds_of(cx, role).origin.y);
+        let still = top(Role::Heading, cx);
+        assert_eq!(still - top(Role::Note, cx), 3.);
+        assert_eq!(top(Role::Image, cx), still);
+        assert_eq!(top(Role::Article, cx), still);
     }
 
     /// The same, of what LoadPeek's holds: a column of rows, each a grid whose first column is `1fr`, as wide as its name
