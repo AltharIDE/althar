@@ -11,7 +11,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use althar_client::{Failed, Workspace};
-use althar_contract::{ErrorCode, ReadFilePiecePayload, calls};
+use althar_contract::{ErrorCode, FilePiece, ReadCanvasPiecePayload, ReadFilePiecePayload, calls};
 use althar_kit::css::El;
 use althar_kit::primitives::{Problem, Segmented, SegmentedOption, Skeleton, SkeletonShape};
 use althar_kit_files::{ImageView, bar};
@@ -65,7 +65,7 @@ pub fn shows(path: &str, cx: &App) -> bool {
 }
 
 /// A file read to be looked at, in a folder of its own that only this person can read; gone as this is dropped.
-struct Kept {
+pub struct Kept {
     folder: PathBuf,
     path: PathBuf,
 }
@@ -126,7 +126,7 @@ fn plain(name: &str) -> String {
 }
 
 /// Why a file can't be shown, in words.
-type Trouble = &'static str;
+pub type Trouble = &'static str;
 
 fn trouble_of(failed: &Failed) -> Trouble {
     let said = &words().kit.files.file_viewer.trouble;
@@ -137,36 +137,83 @@ fn trouble_of(failed: &Failed) -> Trouble {
     }
 }
 
-enum Read {
+pub enum Read {
     Bytes(Vec<u8>),
     Kept(Kept),
 }
 
+/// What a workspace gives the bytes of a piece at a time: a thread's file, or a version of a canvas that is one.
+pub enum Source {
+    File(FileAsked),
+    Canvas {
+        canvas_id: String,
+        number: u32,
+        /// Its file, as its manifest names it.
+        entry: String,
+    },
+}
+
+impl Source {
+    fn name(&self) -> String {
+        match self {
+            Source::File(asked) => named(asked),
+            Source::Canvas { entry, .. } => name_of(entry).to_owned(),
+        }
+    }
+
+    async fn piece(
+        &self,
+        workspace: &Workspace,
+        offset: i64,
+        version: Option<String>,
+    ) -> Result<FilePiece, Failed> {
+        let calls = workspace.calls();
+        match self {
+            Source::File(asked) => {
+                calls
+                    .call::<calls::ReadFilePiece>(ReadFilePiecePayload {
+                        thread_id: asked.thread_id.clone(),
+                        path: asked.path.clone(),
+                        side: asked.side,
+                        offset,
+                        length: PIECE,
+                        version,
+                        ..Default::default()
+                    })
+                    .await
+            }
+            Source::Canvas {
+                canvas_id, number, ..
+            } => {
+                calls
+                    .call::<calls::ReadCanvasPiece>(ReadCanvasPiecePayload {
+                        canvas_id: canvas_id.clone(),
+                        number: i64::from(*number),
+                        offset,
+                        length: PIECE,
+                        version,
+                        ..Default::default()
+                    })
+                    .await
+            }
+        }
+    }
+}
+
 /// Reads a file from its workspace: held whole for a picture, else kept on this computer a piece at a time.
-async fn read(
+pub async fn read(
     workspace: Rc<Workspace>,
-    asked: FileAsked,
+    asked: Source,
     picture: bool,
     cx: &mut AsyncApp,
 ) -> Result<Read, Trouble> {
     let said = &words().kit.files.file_viewer.trouble;
-    let name = named(&asked);
+    let name = asked.name();
     let mut bytes = Vec::new();
     let mut kept: Option<(Kept, File)> = None;
     let (mut offset, mut version) = (0_i64, None::<String>);
     loop {
-        let piece = workspace
-            .calls()
-            .call::<calls::ReadFilePiece>(ReadFilePiecePayload {
-                thread_id: asked.thread_id.clone(),
-                path: asked.path.clone(),
-                side: asked.side,
-                offset,
-                length: PIECE,
-                version: version.clone(),
-                ..Default::default()
-            })
-            .await
+        let piece = (asked.piece(&workspace, offset, version.clone()).await)
             .map_err(|failed| trouble_of(&failed))?;
         if picture && piece.bytes > PICTURE_BYTES {
             return Err(said.too_large);
@@ -270,7 +317,8 @@ impl Viewer {
         let (workspace, reads) = (self.workspace.clone(), asked.clone());
         let reading = cx.spawn(async move |this, cx| {
             let format = picture_format(&named(&reads));
-            let read = read(workspace, reads.clone(), format.is_some(), cx).await;
+            let source = Source::File(reads.clone());
+            let read = read(workspace, source, format.is_some(), cx).await;
             let _ = this.update(cx, |this, cx| {
                 let stage = match (read, format) {
                     (Err(trouble), _) => Stage::Trouble(trouble),
@@ -302,12 +350,17 @@ impl Viewer {
     }
 }
 
-/// The app's page for a file kept here; why there is none, where this computer can draw no page.
-fn page(kept: Kept, name: &str, viewer: WeakEntity<Viewer>, cx: &mut App) -> Stage {
-    let at = FileAt::Path {
+/// Where the app's page for a file kept here has it.
+pub fn kept_at(kept: &Kept, name: &str) -> FileAt {
+    FileAt::Path {
         name: name.to_owned(),
         path: kept.path.clone(),
-    };
+    }
+}
+
+/// The app's page for a file kept here; why there is none, where this computer can draw no page.
+fn page(kept: Kept, name: &str, viewer: WeakEntity<Viewer>, cx: &mut App) -> Stage {
+    let at = kept_at(&kept, name);
     let drawn = Rc::new(move |cx: &mut App| {
         let _ = viewer.update(cx, |_, cx| cx.notify());
     });
