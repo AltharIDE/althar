@@ -343,6 +343,7 @@ export const dragDivider = async (
     ...dragged,
     go: () => page.evaluate(() => (window as unknown as { held?: Animation[] }).held?.forEach((one) => one.play())),
   }
+}
 
 /**
  * Nothing of the welcome's card is drawn outside it, or outside what holds it: no scene, row or mark hangs past an edge.
