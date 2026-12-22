@@ -22,7 +22,7 @@ export interface Inside {
   drawn(): Promise<Box | null>
   /** Whether its drawing covers `part`, which the window shows over it. */
   covers(part: Loc): Promise<boolean>
-  /** Whose page it is: `task_<id>` or `project_<id>`. */
+  /** Whose page it is: `task_<id>` or `proj_<id>`. */
   owner(): Promise<string>
   /** What a script comes to in its own world, run as its own scripts are. */
   run<T>(script: string): Promise<T>
@@ -261,7 +261,7 @@ const electronInside = async (app: App): Promise<Inside> => {
       electronApp.evaluate(() => {
         const { storagePath } = (globalThis as unknown as Kept).inside.contents().session
         const [, kind, id] = /(task|project)-([0-9a-f]{32})/.exec(storagePath ?? '') ?? []
-        return `${kind}_${id}`
+        return `${kind === 'project' ? 'proj' : kind}_${id}`
       }),
     run,
     press: async (selector) => {
@@ -290,7 +290,8 @@ const electronInside = async (app: App): Promise<Inside> => {
         }
         inside.keys = true
         const parts = chord.split('+')
-        const keyCode = parts.at(-1)!
+        // Electron names the arrows without Arrow.
+        const keyCode = parts.at(-1)!.replace(/^Arrow/, '')
         const mod = process.platform === 'darwin' ? 'meta' : 'control'
         const modifiers = parts.slice(0, -1).map((one) => (one === 'ControlOrMeta' ? mod : one.toLowerCase())) as Array<
           'meta' | 'control' | 'shift' | 'alt'
