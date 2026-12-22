@@ -379,15 +379,16 @@ pub trait ObservePart: gpui_kit::Element + Sized {
             // What was said of it stays for the part observed round it, if any: only whether it loops is taken.
             let said = recording::SAID.take();
             let looping = said.as_ref().and_then(|said| said.looped);
-            // What moves it, and no colours: a component names a part for what it moves.
+            // What moves it, and what it is painted in, which its own transition may ease.
             let own = said.as_ref().and_then(|said| said.moves);
+            let painted = said.as_ref().filter(|said| said.moves.is_some()).cloned();
             recording::SAID.set(said);
             recording::Observed {
                 inner: self,
                 part: Some(name),
                 looping,
                 kept: None,
-                said: None,
+                said: painted,
                 own,
                 styled: false,
                 dom: None,
