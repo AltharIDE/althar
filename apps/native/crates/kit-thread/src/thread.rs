@@ -93,7 +93,7 @@ impl IntoEl for Thread {
 #[derive(IntoElement)]
 pub struct ThreadMeasure {
     wide: bool,
-    children: Vec<AnyElement>,
+    children: Vec<Held>,
     style: StyleRefinement,
 }
 
@@ -116,11 +116,17 @@ impl ThreadMeasure {
         self.wide = wide;
         self
     }
+
+    /// What it holds, the parts of a thread's flow as elements of its own tree.
+    pub fn held(mut self, held: impl IntoIterator<Item = Held>) -> ThreadMeasure {
+        self.children.extend(held);
+        self
+    }
 }
 
 impl ParentElement for ThreadMeasure {
     fn extend(&mut self, elements: impl IntoIterator<Item = AnyElement>) {
-        self.children.extend(elements);
+        self.children.extend(elements.into_iter().map(Held::Any));
     }
 }
 
@@ -132,11 +138,8 @@ impl Styled for ThreadMeasure {
 
 impl RenderOnce for ThreadMeasure {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        let mut measure =
+        let measure =
             el(&STYLES, if self.wide { "measure wide" } else { "measure" }).refine(&self.style);
-        for child in self.children {
-            measure = measure.element(child);
-        }
-        measure
+        holding(measure, self.children)
     }
 }
