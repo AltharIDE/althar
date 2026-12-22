@@ -656,6 +656,15 @@ impl TalkScreen {
         cx.notify();
     }
 
+    /// The thread's list, as a spec reads and sets where it is scrolled: an aside's, where one is in its place.
+    #[cfg(feature = "test-hooks")]
+    pub fn list(&self, cx: &App) -> gpui_kit::ListState {
+        match &self.aside {
+            Some((_, aside)) => aside.read(cx).list().clone(),
+            None => self.blocks.list().clone(),
+        }
+    }
+
     /// The person scrolled: at the top, the next earlier page is read, where there is one.
     fn scrolled(&mut self, at_top: bool, cx: &mut Context<TalkScreen>) {
         let arrived = at_top && !self.at_top;

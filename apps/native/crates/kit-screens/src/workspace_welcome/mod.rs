@@ -11,7 +11,6 @@
 //! - The web morphs a page's title and line into the next's by still copies of the page (`morph.ts`), which the engine has
 //!   no way to take: here the next page's words come in as they do on the first, and the card's paper still grows into the
 //!   window.
-//! - `.light`'s `mask-image` isn't drawn by the engine: the ground is drawn over the light by what the mask lets go of.
 
 mod arrival;
 mod pages;
@@ -38,10 +37,10 @@ use althar_words::{types::WorkspaceWelcomeText, words};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     Animation, AnimationExt as _, AnyElement, App, ElementId, Entity, InteractiveElement as _,
-    IntoElement, KeyDownEvent, ParentElement as _, RenderOnce, Role, SharedString,
-    StatefulInteractiveElement as _, StyleRefinement, Styled, Window,
+    IntoElement, KeyDownEvent, RenderOnce, Role, SharedString, StatefulInteractiveElement as _,
+    StyleRefinement, Styled, Window,
     base::{Transition, transition},
-    div, linear_color_stop, linear_gradient, relative,
+    div, relative,
 };
 use serde::Deserialize;
 
@@ -430,33 +429,6 @@ fn fix(
     Some(made.into_any_element())
 }
 
-/// The ground over the light, by what `.light`'s mask lets go of: all of it over the top 18%, 45% at 58%, none at its foot.
-fn veil(cx: &App) -> AnyElement {
-    let ground = colour(cx.theme().tokens.n_2);
-    let part = |share: f32, from: f32, to: f32| {
-        div()
-            .w_full()
-            .h(relative(share))
-            .flex_none()
-            .bg(linear_gradient(
-                180.,
-                linear_color_stop(ground.opacity(from), 0.),
-                linear_color_stop(ground.opacity(to), 1.),
-            ))
-    };
-    div()
-        .absolute()
-        .top_0()
-        .left_0()
-        .size_full()
-        .flex()
-        .flex_col()
-        .child(part(0.18, 1., 1.))
-        .child(part(0.4, 1., 0.45))
-        .child(part(0.42, 0.45, 0.))
-        .into_any_element()
-}
-
 /// The page turned to `to`: the tour ends as it reaches the arrival, and focus follows the page.
 type Turn = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 
@@ -553,14 +525,13 @@ impl WorkspaceWelcome {
     }
 
     /// The light at the foot, `height` of the stage tall.
-    fn light(&self, height: f32, cx: &App) -> [El; 2] {
+    fn light(&self, height: f32) -> El {
         let light = Light::new(sub(&self.id, "light")).height(height);
-        let held = el(&STYLES, "light")
+        el(&STYLES, "light")
             .attr("aria-hidden", "true")
             // The engine draws what is under the page's words first, in the order it is given.
             .style("z-index", "0")
-            .element(light);
-        [held, El::new().element(veil(cx))]
+            .element(light)
     }
 
     /// How tall the light stands on the card, rising as tall as the arrival's as the card opens (`.lift`).
@@ -718,7 +689,7 @@ impl RenderOnce for WorkspaceWelcome {
 
         if !touring {
             let arrival = self.arrival(copied.as_ref(), &t, window, cx);
-            return stage.children(self.light(0.82, cx)).child(arrival);
+            return stage.child(self.light(0.82)).child(arrival);
         }
         let lift = self.lift(open, window, cx);
         let said = t.page((page + 1) as f64, (LAST + 1) as f64, &title);
@@ -745,7 +716,7 @@ impl RenderOnce for WorkspaceWelcome {
                 .child(self.foot(page, &turn, &t, window, cx))
         };
         stage
-            .children(self.light(lift, cx))
+            .child(self.light(lift))
             .child(
                 el(&STYLES, "said")
                     .tag("output")

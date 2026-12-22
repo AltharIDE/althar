@@ -17,7 +17,7 @@ use super::lines::{for_the_log, last_units, ssh_target_of, terminal_line, worker
 use super::over::Over;
 use super::system::{Child, Interactive};
 use crate::workspaces::run::Cancel;
-use crate::workspaces::setup::steps::{Event, events_in};
+use crate::workspaces::setup::steps::{Event, worker_events_in};
 
 /// What the person does to a sign-in that waits on them.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -102,7 +102,7 @@ impl SignIns {
                     heard.0 = lines.pop().unwrap_or_default();
                     lines.join("\n")
                 };
-                for one in events_in(&lines) {
+                for one in worker_events_in(&lines) {
                     this.hear(&ssh, &agent, &one);
                 }
             })

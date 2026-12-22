@@ -142,6 +142,7 @@ impl RenderOnce for LiveDot {
             // Sampled as the web samples `::after`: its scale against where its round starts, and its opacity.
             let looped = Looped {
                 scale: Some(scale / 0.6),
+                starts: Some(0.6),
                 opacity: Some(opacity),
                 pseudo: true,
                 ..Looped::default()

@@ -159,6 +159,8 @@ struct FakeTransports {
     /// The permissions' answers prepared, and done once the person confirms them in the browser.
     actions: RefCell<Vec<serde_json::Value>>,
     confirmed: RefCell<Cancel>,
+    /// The relay names the workspace says as it connects.
+    relays: RefCell<Option<Vec<String>>>,
 }
 
 impl FakeTransports {
@@ -197,6 +199,7 @@ impl Transports for FakeTransports {
             .borrow_mut()
             .pop_front()
             .unwrap_or(Answer::Open(identity()));
+        let relays = self.relays.borrow().clone();
         let pipe = Pipe::new();
         self.pipes.borrow_mut().push(pipe.clone());
         let runtime = self.runtime.borrow().clone().unwrap();
@@ -220,6 +223,7 @@ impl Transports for FakeTransports {
             Ok(Link {
                 client: Client::unchecked(connection),
                 identity,
+                relays,
                 ended: Box::pin(async move { ended.cancelled().await }),
             })
         })
@@ -563,6 +567,32 @@ fn signs_in_over_ssh_as_the_person_where_the_workspace_took_this_windows_key() {
         matches!(&at.transports.dials.borrow()[0], Dial::Ssh { owner: Some(owner), .. } if owner.device_id == device)
     );
     assert_eq!(at.controller.state(2).identity, Some(person));
+}
+
+#[test]
+fn keeps_the_relay_names_a_paired_workspace_says_as_it_connects_and_none_a_relay_would_not_read() {
+    let at = fixture();
+    let kept = || {
+        at.controller.list().unwrap()[0]
+            .https()
+            .unwrap()
+            .relays
+            .clone()
+    };
+    SavedWorkspaces::new(at._profile.path())
+        .save(&paired(None))
+        .unwrap();
+    let relays = vec![format!("h-{}.eu.althar-relay.net", "1".repeat(32))];
+    *at.transports.relays.borrow_mut() = Some(relays.clone());
+    at.connections
+        .follow(2, WindowWorkspace::of(paired(None)))
+        .unwrap();
+    at.runtime.run();
+    assert_eq!(kept(), Some(relays.clone()));
+    *at.transports.relays.borrow_mut() = Some(vec!["elsewhere.test".to_owned()]);
+    at.connections.reconnect(&paired(None).id);
+    at.runtime.run();
+    assert_eq!(kept(), Some(relays));
 }
 
 #[test]
