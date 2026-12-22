@@ -3,8 +3,6 @@
 //! rest of what Settings changes (the renderer's `useCoAuthor`, `useReviewSeal`, `usePlansAndReviews`,
 //! `useNewProjectDefaults`, `useSendMidTurn`, `usePostTeamReviews`, `useRunOutside`, `useAutomationsPaused` and
 //! `useAgentsAtOnce`). A change shows at once; one the runtime can't keep reads again what it kept, and says so.
-//!
-//! Of `useAgentsAtOnce`, the load popover's number doesn't move with it yet: the bar's load isn't ported.
 
 use std::rc::Rc;
 
@@ -19,6 +17,7 @@ use serde_json::{Value, json};
 
 use crate::data::setting::Setting;
 use crate::model::Scope;
+use crate::shared::computers::places::PlacesMoved;
 
 /// One kind of the contract's as another of the same words: the kit's for the contract's, and back.
 pub fn alike<A: Serialize, B: DeserializeOwned>(one: &A) -> Option<B> {
@@ -46,6 +45,8 @@ pub struct Choices {
     pub run_outside: Setting,
     pub paused: Setting,
     pub at_once: Setting,
+    /// The places the bar and the quick settings show, which move with the number.
+    places: PlacesMoved,
 }
 
 impl Choices {
@@ -61,6 +62,7 @@ impl Choices {
             run_outside: setting(),
             paused: setting(),
             at_once: setting(),
+            places: PlacesMoved::default(),
             workspace,
         }
     }
@@ -184,16 +186,38 @@ impl Choices {
 
     /// A number of the person's own; none goes back to the default.
     pub fn set_at_once(&self, count: Option<u32>) {
-        self.keep::<calls::SetAgentsAtOnce>(
-            &self.at_once,
-            move |now| {
-                let machine = now.agents_at_once.machine.count;
-                now.agents_at_once = with(
-                    &now.agents_at_once,
-                    &json!({ "own": count, "count": count.map_or(json!(machine), |count| json!(count)) }),
-                );
+        let Some(settings) = self.settings() else {
+            return;
+        };
+        let machine = settings.agents_at_once.machine.count;
+        let number = count.map_or(json!(machine), |count| json!(count));
+        let moves = number.as_i64().unwrap_or_default();
+        let Ok(payload) =
+            serde_json::from_value(json!({ "commandId": command_id(), "count": count }))
+        else {
+            return;
+        };
+        let sent = self
+            .workspace
+            .calls()
+            .call::<calls::SetAgentsAtOnce>(payload);
+        let at = self.places.moved(&self.workspace, moves);
+        let (places, workspace) = (self.places.clone(), self.workspace.clone());
+        self.at_once.change(
+            move |was| AppSettings {
+                agents_at_once: with(
+                    &was.agents_at_once,
+                    &json!({ "own": count, "count": number }),
+                ),
+                ..was.clone()
             },
-            json!({ "count": count }),
+            async move {
+                let answer = sent.await.map(|_| ());
+                places.answered(&workspace, at, moves, answer.is_ok());
+                answer
+            }
+            .boxed_local(),
+            None,
         );
     }
 }

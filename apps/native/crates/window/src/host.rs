@@ -11,7 +11,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 use std::sync::Arc;
 
 use futures_lite::future::{BoxedLocal, FutureExt};
@@ -276,10 +276,39 @@ pub trait Host {
         false
     }
 
+    /// Althar's own update, as a window shows it (`host.update.glance`); none where the app doesn't update itself.
+    fn update(&self) -> Option<UpdateGlance> {
+        None
+    }
+
+    /// Tells `told`, while it is held, as what [`Host::update`] says changes (`host.update.onChange`).
+    fn hear_update(&self, _told: Weak<dyn Fn()>) {}
+
+    /// Restarts into the update in place, while no work runs (`host.update.restart`).
+    fn restart_into_update(&self) {}
+
+    /// Looks for a newer Althar now, and says what it found, as the app menu does (`host.update.check`): done once it has.
+    fn check_for_update(&self) -> BoxedLocal<()> {
+        async {}.boxed_local()
+    }
+
     /// Whether the person's Althar account is on, a feature not released yet (`useFeature('accounts')`).
     fn accounts(&self) -> bool {
         false
     }
+}
+
+/// What a window shows of Althar's own update: only one that is ready.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct UpdateGlance {
+    /// The version ready to install.
+    pub ready: Option<String>,
+    /// Work runs, so Althar won't restart into it now; it installs as Althar quits.
+    pub working: bool,
+    /// A restart the person asked for is under way.
+    pub restarting: bool,
+    /// Why the restart they asked for didn't happen.
+    pub failed: Option<String>,
 }
 
 /// A host for a test: what it says, and the rest on their defaults.

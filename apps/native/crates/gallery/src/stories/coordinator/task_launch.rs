@@ -3,10 +3,13 @@
 
 use std::collections::HashMap;
 
-use althar_kit::{foundations::vocabulary::WorksIn, primitives::ModelInfo};
+use althar_kit::{foundations::vocabulary::WorksIn, observe::Observe as _, primitives::ModelInfo};
 use althar_kit_composer::model_pick::{ModelPick, ModelPickProps, ModelPickVariant, Opens};
 use althar_kit_coordinator::{BlockerActs, LaunchPick, LaunchStep, TaskLaunch, TaskLaunchProps};
-use gpui_kit::{AnyElement, App, IntoElement, SharedString, Window};
+use gpui_kit::{
+    AnyElement, App, InteractiveElement as _, IntoElement, Role, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Window, div,
+};
 
 use crate::{
     stories::composer::model_pick::{DEFAULT_PINS, effort_for, models},
@@ -66,7 +69,12 @@ fn task_launch(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
     let steps = data.steps.clone();
     let waits_for = data.waits_for.clone();
     let (picking, efforts) = (kept.clone(), now.efforts.clone());
+    // `PresetOffer`'s stories give each row a bare button for its picker.
+    let bare = props.story().starts_with("coordinator-presetoffer--");
     let picker = move |pick: LaunchPick, window: &mut Window, cx: &mut App| {
+        if bare {
+            return bare_button(pick.owner);
+        }
         seat(pick, &steps, &efforts, picking.clone(), window, cx)
     };
     let mut launch = TaskLaunch::new(props.id(), data, picker);
@@ -152,6 +160,17 @@ fn task_launch(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
         launch = launch.foot_note(note);
     }
     launch.into_any_element()
+}
+
+/// `<button type="button" aria-label={owner} />`, as Chromium sizes an empty one.
+fn bare_button(name: SharedString) -> AnyElement {
+    div()
+        .id(name.clone())
+        .role(Role::Button)
+        .aria_label(name)
+        .size_full()
+        .observe()
+        .into_any_element()
 }
 
 /// One seat's picker, as the stories' `usePicker` draws it.

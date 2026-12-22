@@ -338,7 +338,8 @@ impl RenderOnce for TaskFolderPlace {
                     }
                 });
                 for one in places {
-                    let mut item = MenuRadioItem::new(one.clone(), one.clone());
+                    let mut item = MenuRadioItem::new(one.clone(), one.clone())
+                        .content(el(&STYLES, "path").tag("span").text(one.clone()));
                     if one == props.default_path {
                         item = item.hint(t.default.clone());
                     }
