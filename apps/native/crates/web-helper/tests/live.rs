@@ -3258,7 +3258,63 @@ fn a_page_s_cookies_go_as_it_closes_where_the_person_keeps_them_only_until_then(
     call(json!({ "op": "open", "url": url }));
     let read = call(json!({ "op": "evaluate", "script": kept }));
     assert_eq!(read["text"], " null");
+    // Kept until Althar quits: there while it runs, and gone from the disk as it quits.
+    *keep.lock().unwrap() = CookieKeep::Quit;
+    let folder = cache.path().join("task-0123456789abcdef0123456789abcdef");
+    beside.close(owner);
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(folder.is_dir());
+    beside.quit();
+    assert!(!folder.exists(), "{folder:?}");
     web.stop();
+}
+
+#[test]
+fn clearing_a_page_clears_the_sites_it_showed_in_an_earlier_launch() {
+    use althar_web::beside::Beside;
+    let cache = tempfile::tempdir().unwrap();
+    let overlay_path =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../desktop/dist/overlay/overlay.js");
+    let Ok(overlay) = std::fs::read_to_string(&overlay_path) else {
+        eprintln!("skipped: no overlay at {}", overlay_path.display());
+        return;
+    };
+    let one = serve("<html><head><title>One</title></head><body>one</body></html>");
+    let other = serve("<html><head><title>Other</title></head><body>other</body></html>");
+    let owner = "task_0123456789abcdef0123456789abcdef";
+    let launch = |name: &str| {
+        let web = web_for(name, cache.path())?;
+        Some((Beside::new(web.clone(), overlay.clone()), web))
+    };
+    let Some((first, web)) = launch("clear-one") else {
+        eprintln!("skipped: ALTHAR_CEF_DIR doesn't hold CEF");
+        return;
+    };
+    let call =
+        |beside: &Beside, call: serde_json::Value| beside.call(&json!(owner), &call).unwrap();
+    let note = json!({ "op": "evaluate", "script": "localStorage.getItem('note')" });
+    call(&first, json!({ "op": "open", "url": one }));
+    call(
+        &first,
+        json!({ "op": "evaluate", "script": "localStorage.setItem('note', 'milk')" }),
+    );
+    // On the disk before it ends.
+    std::thread::sleep(Duration::from_secs(6));
+    web.stop_now();
+    let (next, web) = launch("clear-two").unwrap();
+    call(&next, json!({ "op": "open", "url": one }));
+    assert_eq!(
+        call(&next, note.clone())["text"],
+        "milk",
+        "kept across launches"
+    );
+    web.stop_now();
+    let (last, web) = launch("clear-three").unwrap();
+    call(&last, json!({ "op": "open", "url": other }));
+    last.clear(owner).unwrap();
+    call(&last, json!({ "op": "open", "url": one }));
+    assert_eq!(call(&last, note)["text"], "null");
+    web.stop_now();
 }
 
 #[test]
