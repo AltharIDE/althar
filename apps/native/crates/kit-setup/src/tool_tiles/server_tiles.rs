@@ -937,7 +937,7 @@ fn changes_view(
         .element(
             ControlDetail::new((id.clone(), "changes-detail"), t.changed)
                 .heading_level(level)
-                .back(words().kit.setup.tool_words.back.clone())
+                .back(words().kit.setup.tool_words.back)
                 .on_back(move |_, window, cx| back(window, cx))
                 .child(list),
         )
