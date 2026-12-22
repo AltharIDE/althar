@@ -49,6 +49,10 @@ type OnEscapeKey = Rc<dyn Fn(&mut EscapeKey, &mut Window, &mut App)>;
 /// Where focus goes as it closes, when what opened it is gone.
 type GivesFocusTo = Rc<dyn Fn(&mut Window, &mut App) -> Option<FocusHandle>>;
 
+/// How far up a tall dialog's buttons reach over what scrolls: their box (12 over a 30px button, 18 under it) less
+/// the 18 it reaches into the dialog's padding.
+const UNDER: f32 = 42.;
+
 /// What a story's JSON gives a dialog, beside its children, actions and handlers.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -406,12 +410,16 @@ impl RenderOnce for Dialog {
                 .text_color(colour(theme.t_2))
                 .children(self.children)
         });
+        // `.tall .actions { position: sticky }`: a tall dialog with buttons keeps them in sight, over its foot, as
+        // what is above them scrolls.
+        let stuck = props.tall && !self.actions.is_empty();
         let actions = (!self.actions.is_empty()).then(|| {
             div()
                 .flex()
+                .flex_none()
                 .justify_end()
                 .gap(px(8.))
-                .mt(px(20.))
+                .when(!stuck, |actions| actions.mt(px(20.)))
                 .when(props.tall, |actions| {
                     actions
                         .pt(px(12.))
@@ -450,8 +458,6 @@ impl RenderOnce for Dialog {
             .flex_col()
             .w(width)
             .max_h(max_height)
-            .overflow_y_scroll()
-            .pt(px(20.))
             .px(px(22.))
             .pb(px(18.))
             .bg(colour(theme.paper))
@@ -459,24 +465,44 @@ impl RenderOnce for Dialog {
             .border_color(colour(theme.line_2))
             .rounded(px(14.))
             .shadow(shadows(theme.lift_dialog))
-            .opacity(opacity)
-            .child(head)
-            .when_some(props.description.clone(), |dialog, description| {
-                let drawn = match self.described {
-                    Some(drawn) => drawn,
-                    None => description.into_any_element(),
-                };
-                dialog.child(
-                    div()
-                        .mt(px(8.))
-                        .text_size(px(13.))
-                        .line_height(Line::Times(1.55))
-                        .text_color(colour(theme.t_2))
-                        .child(drawn),
-                )
-            })
-            .children(body)
-            .children(actions);
+            .opacity(opacity);
+        let description = props.description.clone().map(|description| {
+            let drawn = match self.described {
+                Some(drawn) => drawn,
+                None => description.into_any_element(),
+            };
+            div()
+                .mt(px(8.))
+                .text_size(px(13.))
+                .line_height(Line::Times(1.55))
+                .text_color(colour(theme.t_2))
+                .child(drawn)
+        });
+        dialog = match stuck {
+            // The head and body scroll from the top to under the buttons, which are drawn over them (`UNDER`: the
+            // buttons' box less the padding it reaches into), and their margin above them scrolls too.
+            true => dialog.overflow_hidden().child(
+                div()
+                    .id((id.clone(), "scroll"))
+                    .flex()
+                    .flex_col()
+                    .min_h(px(0.))
+                    .overflow_y_scroll()
+                    .mb(px(-UNDER))
+                    .pt(px(20.))
+                    .child(head)
+                    .children(description)
+                    .children(body)
+                    .child(div().flex_none().h(px(20. + UNDER))),
+            ),
+            false => dialog
+                .overflow_y_scroll()
+                .pt(px(20.))
+                .child(head)
+                .children(description)
+                .children(body),
+        }
+        .children(actions);
         dialog.style().refine(&self.style);
         let dialog = match live {
             // Radix's dialog says nothing of being modal (no `aria-modal`): it hides the page instead, which GPUI can't.
