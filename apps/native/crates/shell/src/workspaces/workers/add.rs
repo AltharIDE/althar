@@ -9,8 +9,8 @@ use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use althar_client::elsewhere::model::{
-    HostKey, Progress, SandboxAllowed, WorkerAgent, WorkerCheck, WorkerPhase, WorkerProblem,
-    WorkerReachFound, WorkerSandbox, WorkerSetup, WorkerSetupAction,
+    HostKey, Progress, SandboxAllowed, SetupWorkspace, WorkerAgent, WorkerCheck, WorkerPhase,
+    WorkerProblem, WorkerReachFound, WorkerSandbox, WorkerSetup, WorkerSetupAction,
 };
 use althar_contract::transport::ssh::{SshTarget, ssh_arguments};
 use althar_words::words;
@@ -155,6 +155,7 @@ impl Run {
     fn setup(&self) -> WorkerSetup {
         self.shared.setup().unwrap_or_else(|| WorkerSetup {
             target: SshTarget::default(),
+            workspace: SetupWorkspace::default(),
             name: String::new(),
             phase: WorkerPhase::Failed,
             at: 0,
@@ -224,17 +225,23 @@ impl Workers {
         self.shared.setup()
     }
 
-    /// Starts adding a worker at this target, from the workspace that is here where `workspace` is true; it refuses a
-    /// target OpenSSH won't be given.
-    pub fn start(&self, target: SshTarget, workspace: bool) -> Result<(), String> {
+    /// Starts adding a worker at this target, from the workspace that is here where `here` is true; `workspace` is the
+    /// one it is added to. It refuses a target OpenSSH won't be given.
+    pub fn start(
+        &self,
+        target: SshTarget,
+        here: bool,
+        workspace: SetupWorkspace,
+    ) -> Result<(), String> {
         ssh_arguments(&target, None, None).map_err(|error| error.message)?;
         {
             let mut state = self.shared.state();
-            state.here = workspace;
+            state.here = here;
             state.found = None;
             let setup = WorkerSetup {
                 name: host_of(&target.target).to_owned(),
                 target,
+                workspace,
                 phase: WorkerPhase::Running,
                 at: REACH,
                 progress: None,

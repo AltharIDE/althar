@@ -605,11 +605,21 @@ pub struct WorkerProblem {
     pub said: Option<String>,
 }
 
+/// The workspace a worker is being added to: the one whose window started its setup, and the only one that signs its key.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SetupWorkspace {
+    /// Which it is, as the app keeps its workspaces (`Workspace::id`).
+    pub id: String,
+    /// As its window names it.
+    pub name: String,
+}
+
 /// A worker being added over SSH, one at a time for the whole app.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkerSetup {
     pub target: SshTarget,
+    pub workspace: SetupWorkspace,
     pub name: String,
     pub phase: WorkerPhase,
     pub at: usize,
