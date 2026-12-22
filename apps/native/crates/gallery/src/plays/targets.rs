@@ -819,6 +819,7 @@ fn texts(page: &Page, within: &Within, text: &Text) -> Vec<Element> {
             let element = &page.dom[at];
             let middle = element.bounds.center();
             element.layer == block.layer
+                && !element.bounds.is_empty()
                 && match page.is_span(at) {
                     true => block.bounds.contains(&middle),
                     false => {

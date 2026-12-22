@@ -612,6 +612,8 @@ impl Css {
             }
             "content" => (extra.content, extra.content_attr) = (None, None),
             "z-index" => extra.z_index = None,
+            "isolation" => extra.isolated = None,
+            "user-select" => extra.selects = None,
             "pointer-events" => extra.pointer_events = None,
             "grid-template-rows" => extra.template_rows = None,
             "grid-auto-rows" => extra.auto_row_sizes = None,
@@ -1302,10 +1304,7 @@ impl Css {
             | "container"
             | "cursor"
             | "-webkit-box-orient"
-            | "z-index"
-            | "user-select"
             | "pointer-events"
-            | "isolation"
             | "contain"
             | "will-change"
             | "font-feature-settings"

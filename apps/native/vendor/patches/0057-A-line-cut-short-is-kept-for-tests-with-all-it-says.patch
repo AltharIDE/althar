@@ -1,0 +1,125 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 22 Dec 2026 11:08:27 +0000
+Subject: [PATCH 57/57] A line cut short is kept for tests with all it says
+
+---
+ gpui/src/elements/text.rs    | 68 ++++++++++++++++++++++++++++++++++++
+ gpui/src/text_system/line.rs |  1 +
+ gpui/src/window.rs           |  2 ++
+ 3 files changed, 71 insertions(+)
+
+diff --git a/gpui/src/elements/text.rs b/gpui/src/elements/text.rs
+index a5b9176..c265348 100644
+--- a/gpui/src/elements/text.rs
++++ b/gpui/src/elements/text.rs
+@@ -969,9 +969,41 @@ impl TextLayout {
+     }
+ 
+     fn paint(&self, text: &str, window: &mut Window, cx: &mut App) {
++        #[cfg(any(test, feature = "test-support"))]
++        let kept = window.painted_text.as_ref().map(Vec::len);
+         self.paint_lines(TextPaintPass::All, window, cx)
+             .with_context(|| format!("failed to paint {text}"))
+             .unwrap();
++        #[cfg(any(test, feature = "test-support"))]
++        if let Some(kept) = kept {
++            self.note_what_was_cut(text, kept, window);
++        }
++    }
++
++    /// Gives the last of the lines kept from `kept` on all that `text` says from its start, where it was cut short.
++    #[cfg(any(test, feature = "test-support"))]
++    fn note_what_was_cut(&self, text: &str, kept: usize, window: &mut Window) {
++        let element_state = self.0.borrow();
++        let Some(lines) = element_state.as_ref().map(|state| &state.lines) else {
++            return;
++        };
++        let drawn = lines.iter().map(|line| line.text.as_ref());
++        if drawn.clone().eq(text.split('\n')) {
++            return;
++        }
++        let drawn = drawn.collect::<Vec<_>>().join("\n");
++        let lines = window.painted_text.as_mut().map(|all| &mut all[kept..]);
++        let whole = match lines.as_deref() {
++            Some([_]) => Some(text),
++            // Cut at its end, all before its last line is as it was.
++            Some([.., last]) => (drawn.rfind(last.text.as_ref()))
++                .filter(|at| text.get(..*at) == drawn.get(..*at))
++                .and_then(|at| text.get(at..)),
++            _ => None,
++        };
++        if let (Some(whole), Some([.., last])) = (whole, lines) {
++            last.whole = Some(whole.trim().to_owned().into());
++        }
+     }
+ 
+     /// Paints the backgrounds of the text runs without the glyphs, so that callers can paint
+@@ -1629,6 +1661,42 @@ mod tests {
+         });
+     }
+ 
++    #[crate::test]
++    fn a_line_cut_short_is_kept_with_all_it_says(cx: &mut crate::TestAppContext) {
++        use crate::{ParentElement as _, Styled as _, div, point, px, size};
++        let cx = cx.add_empty_window();
++        cx.update(|window, _| window.keep_painted_text(true));
++        cx.draw(
++            point(px(0.), px(0.)),
++            size(px(300.), px(300.)).map(crate::AvailableSpace::Definite),
++            |_, _| {
++                // Each letter of the test font is 0.6em wide: ten to a line.
++                div()
++                    .text_size(px(10.))
++                    .w(px(60.))
++                    .child(div().truncate().child("tastemakers-site"))
++                    .child(div().truncate().child("Whole"))
++                    .child(
++                        div()
++                            .line_clamp(2)
++                            .text_ellipsis()
++                            .child("one line, then much more of it"),
++                    )
++            },
++        );
++        let lines = cx.update(|window, _| window.take_painted_text());
++        let whole = |text: &str| {
++            let line = lines.iter().find(|line| line.text.starts_with(text));
++            line.unwrap_or_else(|| panic!("{text}: {lines:?}"))
++                .whole
++                .as_deref()
++        };
++        assert_eq!(whole("taste"), Some("tastemakers-site"));
++        assert_eq!(whole("Whole"), None);
++        assert_eq!(whole("one"), None);
++        assert_eq!(whole("then"), Some("then much more of it"));
++    }
++
+     #[crate::test]
+     fn painted_lines_are_kept_where_layout_puts_them(cx: &mut crate::TestAppContext) {
+         use crate::{OverflowWrap, ParentElement as _, Styled as _, div, point, px, size};
+diff --git a/gpui/src/text_system/line.rs b/gpui/src/text_system/line.rs
+index 044ab8d..32c076d 100644
+--- a/gpui/src/text_system/line.rs
++++ b/gpui/src/text_system/line.rs
+@@ -1142,6 +1142,7 @@ fn keep_painted_rows(
+             .map_or(black(), |run| run.color);
+         let line = crate::PaintedText {
+             text: printed.to_owned().into(),
++            whole: None,
+             bounds: Bounds::new(
+                 point(left, origin.y + line_height * row as f32),
+                 size(to - from, line_height),
+diff --git a/gpui/src/window.rs b/gpui/src/window.rs
+index f561e0e..3c735a5 100644
+--- a/gpui/src/window.rs
++++ b/gpui/src/window.rs
+@@ -1860,6 +1860,8 @@ pub struct KeptInteractive {
+ pub struct PaintedText {
+     /// Its text, without the spaces at its end, which hang past it, or at its start.
+     pub text: SharedString,
++    /// All it says from its start, where it was cut short with an ellipsis.
++    pub whole: Option<SharedString>,
+     /// Its line box, in the element space it was painted in: from its first printed glyph to the
+     /// end of its last character, letter-spacing included, and as tall as its line height.
+     pub bounds: Bounds<Pixels>,

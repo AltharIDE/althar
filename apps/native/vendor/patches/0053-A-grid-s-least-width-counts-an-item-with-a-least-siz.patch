@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Tue, 22 Dec 2026 11:22:51 +0000
-Subject: [PATCH 53/53] A grid's least width counts an item with a least size
+Subject: [PATCH 53/57] A grid's least width counts an item with a least size
  of its own by that
 
 Under a min-content constraint Taffy sized an auto track by its items'
