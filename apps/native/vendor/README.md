@@ -333,12 +333,6 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
 63. **Windows' Basic Render Driver is software** (`gpui_renderer_d3d11`). Where a computer has no graphics driver it is the
    display's own adapter, and doesn't say so: `gpu_specs` knows it by its vendor and device, and what moves for ever goes
    at the pace of a window the processor draws (`althar_kit::foundations::loops::pace`).
-64. **The accessibility tree's dump says what of a text is selected** (`gpui`). `Window::debug_a11y_tree_json` had a field's
-   text and not its selection, which a story's play reads as `selectionStart` and `selectionEnd`.
-65. **An input's text for the element that stands for it** (`gpui-base`). The kit's fields are nodes of their own round an
-   input that has none, and only the input's own node was given its text runs, so a screen reader heard a field's value
-   and not where its caret was. `InputBaseState::accessible_text` gives them to that element.
-
 64. **Direct3D blurs what is behind a box too** (`gpui`, `gpui_renderer_d3d11`, `gpui_renderer_wgpu`,
     `gpui_platform_apple`). Patch 60's blur in Windows' own renderer, which didn't build without it. What is under the box
     is copied out of the window's texture, so it costs the box's own pixels once and a third more. What each renderer's
@@ -346,6 +340,11 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     (61).
 65. **A file dragged over a window is the mouse's** (`gpui`). A hitbox isn't hovered while the last input was a key, and a
     file dragged in from another app comes with no mouse moves, so one dropped after typing was dropped on nothing.
+66. **The accessibility tree's dump says what of a text is selected** (`gpui`). `Window::debug_a11y_tree_json` had a field's
+   text and not its selection, which a story's play reads as `selectionStart` and `selectionEnd`.
+67. **An input's text for the element that stands for it** (`gpui-base`). The kit's fields are nodes of their own round an
+   input that has none, and only the input's own node was given its text runs, so a screen reader heard a field's value
+   and not where its caret was. `InputBaseState::accessible_text` gives them to that element.
 
 ### What the patches don't do yet
 
