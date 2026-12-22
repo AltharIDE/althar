@@ -1163,6 +1163,7 @@ impl Render for TalkScreen {
             .iter()
             .rposition(|block| matches!(block, Block::Turn(_) | Block::Waiting(_)));
         let (me, drawn) = (cx.entity().downgrade(), made.clone());
+        let roomed = placed.shown.is_empty();
         let list = VirtualBlocks::new(&self.blocks, move |at, window, cx| {
             if at == 0 {
                 let me = me.clone();
@@ -1200,6 +1201,7 @@ impl Render for TalkScreen {
                 made.blocks.get(at - 1).map(ending_of).unwrap_or_default()
             }
         })
+        .roomed(roomed)
         .label(words().app.projects.project_view.conversation);
         let face = TaskFace::new("coordinator-face")
             .under(true)

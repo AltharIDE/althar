@@ -1655,6 +1655,11 @@ impl TaskScreen {
             self.computer = ComputerHere::new(&head.task.id, cx);
         }
         let screen = cx.entity().downgrade();
+        // Nothing under what was said but the room at its end.
+        let roomed = reviewing.is_none()
+            && waiting <= 1
+            && calls(&closing_head, permitting, &refused, &by, now, &on_call).is_empty()
+            && (self.computer.as_ref()).is_none_or(|here| here.drawn(&screen).is_none());
         let render = move |at: usize, window: &mut Window, cx: &mut App| -> Vec<Held> {
             if at == 0 {
                 let me = me.clone();
@@ -1703,6 +1708,7 @@ impl TaskScreen {
         self.opened.code().set_task(Some(&head.task.id));
         let list = VirtualBlocks::new(&self.blocks, render)
             .ending(ending)
+            .roomed(roomed)
             .label(words().app.task.view.thread);
         let face = TaskFace::new("task-face")
             .under(self.within)
