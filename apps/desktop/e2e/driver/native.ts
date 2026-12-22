@@ -159,6 +159,9 @@ const xShot = (pid: number, path: string) => {
   execFileSync('import', ['-window', id.trim(), `png:${path}`])
 }
 
+/** What asks a native app's driver, for the little a spec reads past it (page.ts). */
+export const NATIVE = new WeakMap<App, (command: string) => Promise<Record<string, unknown>>>()
+
 /** The native app on `home`, launched with the environment the specs give Electron's. */
 export const launchNative = async (home: string, env: Record<string, string>, options: LaunchOptions): Promise<App> => {
   if (process.platform === 'linux' && process.env.DISPLAY === undefined && process.env.WAYLAND_DISPLAY === undefined)
@@ -629,7 +632,7 @@ export const launchNative = async (home: string, env: Record<string, string>, op
   /** How many times Althar had asked for its window to come forward when it was put away. */
   let askedBefore = 0
 
-  return {
+  const made: App = {
     kind: 'native',
     window,
     quit,
@@ -732,4 +735,6 @@ export const launchNative = async (home: string, env: Record<string, string>, op
       failRefused(refusedLog(home))
     },
   }
+  NATIVE.set(made, (command) => hooks.ask(command))
+  return made
 }
