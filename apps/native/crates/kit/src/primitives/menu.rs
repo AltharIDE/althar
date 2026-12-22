@@ -848,6 +848,7 @@ impl RenderOnce for MenuRadioGroup {
 pub struct MenuRadioItem {
     value: SharedString,
     label: SharedString,
+    content: Option<AnyElement>,
     props: ItemProps,
     lead: Option<AnyElement>,
 }
@@ -857,9 +858,16 @@ impl MenuRadioItem {
         MenuRadioItem {
             value: value.into(),
             label: label.into(),
+            content: None,
             props: ItemProps::default(),
             lead: None,
         }
+    }
+
+    /// What it shows in place of its label, which stays its name: a folder as code.
+    pub fn content(mut self, content: impl IntoElement) -> MenuRadioItem {
+        self.content = Some(content.into_any_element());
+        self
     }
 
     pub fn props(mut self, props: ItemProps) -> MenuRadioItem {
@@ -898,7 +906,9 @@ impl RenderOnce for MenuRadioItem {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         row(
             Row {
-                label: self.label.clone().into_any_element(),
+                label: self
+                    .content
+                    .unwrap_or_else(|| self.label.clone().into_any_element()),
                 label_text: self.label,
                 props: self.props,
                 lead: self.lead,
