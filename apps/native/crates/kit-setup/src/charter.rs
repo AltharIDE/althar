@@ -85,8 +85,9 @@ impl Styled for Charter {
     }
 }
 
-impl RenderOnce for Charter {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+impl Charter {
+    /// The sentences as an element, to be seen by the selectors of what holds them (`.finished li`).
+    pub fn into_el(self) -> El {
         let mut charter = el(&STYLES, "charter")
             .tag("ol")
             .on(div().id(self.id).role(Role::List))
@@ -99,6 +100,12 @@ impl RenderOnce for Charter {
             };
         }
         charter
+    }
+}
+
+impl RenderOnce for Charter {
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        self.into_el()
     }
 }
 

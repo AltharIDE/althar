@@ -16,6 +16,7 @@ pub mod new_project;
 pub mod project;
 pub mod project_settings;
 pub mod repositories;
+pub mod rules;
 pub mod settings;
 pub mod start;
 pub mod tabs;

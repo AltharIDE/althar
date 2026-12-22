@@ -59,6 +59,8 @@ pub struct ProjectShown<'a> {
     pub conversation: AnyElement,
     /// [`board`](crate::features::board::view::board), drawn by the screen; this places it.
     pub board: AnyElement,
+    /// A view that stands in place of the panes (settings), drawn by the screen; this places it.
+    pub instead: Option<AnyElement>,
 }
 
 /// What a press on the project screen asks of its screen.
@@ -173,7 +175,8 @@ fn header(shown: &ProjectShown<'_>, on: &On) -> ProjectHeader {
         .on_room(move |room, window, cx| tell(ProjectIntent::Room(room_from(room)), window, cx));
     // Home's layout, from ⋯: each pane a check, then which side the conversation is on.
     let (toggle, swap) = (on.clone(), on.clone());
-    let mut layout = PaneLayoutGroup::new(PaneLayoutProps {
+    // Away from it, a pane picked goes back to it, showing.
+    let layout = PaneLayoutGroup::new(PaneLayoutProps {
         shown: KitShown {
             talk: shown.panes.talk,
             board: shown.panes.board,
@@ -197,10 +200,6 @@ fn header(shown: &ProjectShown<'_>, on: &On) -> ProjectHeader {
         )
     })
     .on_swap(move |window, cx| swap(ProjectIntent::SwapPanes, window, cx));
-    if !(shown.panes.talk || shown.panes.board) {
-        // Away from the home, there is no layout to change.
-        layout = layout.on_toggle(|_, _, _| {});
-    }
     header.panes(layout)
 }
 
@@ -261,5 +260,8 @@ pub fn project(shown: ProjectShown<'_>, on: On) -> AnyElement {
     if let Some(error) = shown.error {
         window = window.element(failure(error, &on));
     }
-    window.child(rooms).into_any_element()
+    match shown.instead {
+        Some(instead) => window.element(instead).into_any_element(),
+        None => window.child(rooms).into_any_element(),
+    }
 }

@@ -51,7 +51,7 @@ pub fn kit_ink(ink: althar_contract::ProjectInk) -> ProjectInk {
 }
 
 /// The contract's ink for the kit's (`contractInk`).
-fn contract_ink(ink: ProjectInk) -> althar_contract::ProjectInk {
+pub fn contract_ink(ink: ProjectInk) -> althar_contract::ProjectInk {
     althar_contract::ProjectInk::ALL
         .iter()
         .copied()
