@@ -561,6 +561,7 @@ dependencies = [
  "crc32fast",
  "flate2",
  "futures-lite",
+ "image",
  "jiff 1.1.1",
  "libc",
  "objc2 0.6.5",

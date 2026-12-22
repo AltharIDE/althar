@@ -18,6 +18,7 @@ use gpui_kit::{
     StatefulInteractiveElement, Subscription, Window, div,
 };
 
+use crate::host::Hosted;
 use crate::navigation::Place;
 
 pub use crate::features::board::screen::BoardScreen;
@@ -170,6 +171,24 @@ pub fn opener(
         .on_mouse_down(MouseButton::Left, move |_, _, cx| {
             pressing.tell(Going::Pressed(pressed_on.clone()), cx)
         })
+}
+
+/// The app's host, for a part drawn deep in a screen that asks it something (a composer, of a file dropped on it).
+struct KeptHost(Hosted);
+
+impl gpui_kit::Global for KeptHost {}
+
+/// Keeps the app's host for the window's parts, as the window is made.
+pub(crate) fn keep_host(host: Hosted, cx: &mut gpui_kit::App) {
+    cx.set_global(KeptHost(host));
+}
+
+/// The app's host; one that can do nothing where no window was made.
+pub fn host(cx: &gpui_kit::App) -> Hosted {
+    cx.try_global::<KeptHost>().map_or_else(
+        || Rc::new(crate::host::FakeHost::default()) as Hosted,
+        |kept| kept.0.clone(),
+    )
 }
 
 /// Whether a key is another's: a field's being typed in, or what is open over the page's, which Escape closes first. A

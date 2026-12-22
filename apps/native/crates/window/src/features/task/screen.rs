@@ -5,7 +5,6 @@
 //! Its rounds are made again only as what they are made of moves: its items, its head, a word streamed, or the minute
 //! (the second, while its clock runs). Hidden, it reads nothing and makes nothing.
 
-use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -61,7 +60,6 @@ use super::standing::{
     waits_as_read,
 };
 use super::stuck_view::StuckBy;
-use crate::model::Task as Work;
 use crate::models::{Earlier, task_of_thread};
 use crate::navigation::Place;
 use crate::shared::calls::reply_of;
@@ -72,6 +70,7 @@ use crate::shared::models::catalog::ModelPrefs;
 use crate::shared::tasks::TaskStatus;
 use crate::shared::thread::kit;
 use crate::shared::thread::view::{Answering, Draws, PartReads, ThreadAct, earlier_turns};
+use crate::shared::ticks::Ticks;
 use crate::shared::words::{MINUTE, SECOND, clock, short_folder, workspace_name};
 use crate::state::Saved;
 use crate::styles;
@@ -145,8 +144,7 @@ pub struct TaskScreen {
     _observing: [Subscription; 2],
     _telling: Task<()>,
     /// Something of it moves by itself, as it was last drawn: its clock runs each second.
-    moving: Rc<Cell<bool>>,
-    _ticking: Work,
+    ticks: Ticks,
 }
 
 fn kit_status(status: TaskStatus) -> KitStatus {
@@ -173,23 +171,8 @@ impl TaskScreen {
         let parts = PartReads::new(workspace.clone(), &scope);
         let code = CodeBeside::new(workspace.clone(), &thread_id, &scope);
         let bench = BenchWidth::new(saved.clone(), BENCH, 1280., &scope);
-        let moving = Rc::new(Cell::new(false));
+        let ticks = Ticks::new(&scope);
         // The screen's own scope hears the task; what is written is told to the composer alone.
-        let ticking = {
-            let (ticks, moves) = (scope.clone(), moving.clone());
-            scope.spawn(async move {
-                // Each second while something of it moves by itself, else each minute, for how long ago each was said.
-                let mut still = 0;
-                loop {
-                    ticks.sleep(SECOND as u64).await;
-                    still += SECOND;
-                    if moves.get() || still >= MINUTE {
-                        still = 0;
-                        ticks.changed();
-                    }
-                }
-            })
-        };
         let composer = {
             let (at, id) = (workspace.clone(), thread_id.clone());
             let me = cx.entity().downgrade();
@@ -262,8 +245,7 @@ impl TaskScreen {
             thread_id,
             _observing: observing,
             _telling: telling,
-            moving,
-            _ticking: ticking,
+            ticks,
         };
         screen.refresh(cx);
         screen
@@ -294,6 +276,7 @@ impl TaskScreen {
     pub fn set_shown(&mut self, shown: bool, cx: &mut Context<TaskScreen>) {
         self.shown = shown;
         self.model.set_shown(shown);
+        self.ticks.shown(shown, false);
         self.holds
             .set(if shown { vec![self.key()] } else { Vec::new() });
         self.refresh(cx);
@@ -1421,7 +1404,8 @@ impl TaskScreen {
         match keystroke.key.as_str() {
             // What is open beside it closes first.
             "escape" if self.code.close() => {}
-            "escape" => self.back(cx),
+            // Back to the project with nothing focused: a button that has the keys keeps the person here.
+            "escape" if window.focused(cx).is_none() => self.back(cx),
             "c" => self.set_face(Face::Talk, cx),
             "o" => self.set_face(Face::Out, cx),
             "g" if graph => self.set_face(Face::Graph, cx),
@@ -1479,7 +1463,7 @@ impl Render for TaskScreen {
         };
         self.project = Some(head.project.id.clone());
         self.open(&head);
-        self.moving.set(self.shown && self.model.moves(&head));
+        self.ticks.shown(self.shown, self.model.moves(&head));
         let items = self.model.items();
         let bar = self.bar(&head, &items, now, cx);
         let face = match self.shown_face(&head) {
