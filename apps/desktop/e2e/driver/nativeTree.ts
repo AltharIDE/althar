@@ -36,6 +36,8 @@ export interface Element {
   readonly selected?: boolean
   readonly expanded?: boolean
   readonly disabled?: boolean
+  /** A field that can be read and not written in. */
+  readonly readOnly?: boolean
   readonly focused?: boolean
   /** A heading's level, where it says one. */
   readonly level?: number
