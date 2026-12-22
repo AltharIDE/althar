@@ -112,6 +112,25 @@ fn overlay() -> Option<String> {
     std::fs::read_to_string(given.unwrap_or_else(|| or_built("overlay/overlay.js"))).ok()
 }
 
+/// The proxies a canvas's connection to `address` goes on through, as the person's system says them. Blocking.
+#[cfg(target_os = "linux")]
+fn ways_for(web: &Web, address: &str) -> Vec<String> {
+    use althar_shell::system::proxies::linux::{Said, for_address};
+    use althar_shell::system::proxies::remembered;
+
+    let ways = remembered(address, |address| match for_address(address) {
+        Said::Ways(ways) => Some(ways),
+        // One that can't be run is no proxy, as Chromium goes on.
+        Said::Script(script) => althar_web::pac::run(web, &script, address),
+    });
+    ways.unwrap_or_default()
+}
+
+#[cfg(not(target_os = "linux"))]
+fn ways_for(_: &Web, address: &str) -> Vec<String> {
+    althar_shell::net::ways_for(address)
+}
+
 /// Sets up web content for the profile; nothing starts until a page opens.
 pub fn set_up(profile: &Path, cx: &mut App) {
     let core = CORE.get_or_init(|| {
@@ -119,7 +138,8 @@ pub fn set_up(profile: &Path, cx: &mut App) {
         let cache = data.join("web").join("cache");
         let program = Launch::beside_this(PathBuf::new(), PathBuf::new()).program;
         let web = Web::new(program, cache, std::process::id().to_string());
-        web.through(althar_shell::net::ways_for);
+        let by = web.clone();
+        web.through(move |address| ways_for(&by, address));
         if let Some(dir) = installer(&data).and_then(|installer| installer.installed()) {
             web.set_cef(dir);
         }
