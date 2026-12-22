@@ -49,6 +49,8 @@ global-hotkey = "=0.11.0"
 image = { version = "=0.25.10", default-features = false }
 # When a season's icon ends, as the shell's icons read it.
 jiff.workspace = true
+# The person's languages, as a Mac and Windows list them: the version the tree has already.
+sys-locale = "=0.3.2"
 
 [target.'cfg(unix)'.dependencies]
 libc = "=0.2.192"
