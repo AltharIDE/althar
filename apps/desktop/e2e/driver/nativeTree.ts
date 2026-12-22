@@ -49,6 +49,8 @@ export interface Element {
   readonly number?: number
   /** The attributes of the web element a kit part stands for (`aria-pressed`, `aria-current`). */
   readonly attrs?: Readonly<Record<string, string>>
+  /** A picture drawn: where it is read from, and how wide it is in itself. */
+  readonly picture?: { readonly address: string; readonly width: number }
 }
 
 export interface Line {
@@ -67,7 +69,21 @@ export interface Line {
   readonly pieces?: ReadonlyArray<{ readonly text: string; readonly bounds: Box }>
 }
 
+/** An element of the kit's own, as the page's: what it is marked by, or the picture it draws, where it has no role. */
+export interface Mark {
+  readonly tag: string
+  readonly attrs: Readonly<Record<string, string>>
+  readonly bounds: Box
+  readonly visible: boolean
+  readonly from: number
+}
+
+/** What a marked element says of itself besides: nothing. Its path is no element's, so what is in it is told by where it is. */
+const UNSAID = { path: [], role: null, label: null, value: null, description: null, placeholder: null }
+
 export interface Tree {
+  /** Its marked elements; none said where a tree is written by hand. */
+  readonly marks?: ReadonlyArray<Mark>
   readonly width: number
   readonly height: number
   readonly scale: number
@@ -85,6 +101,7 @@ export type Step =
   | { readonly by: 'text'; readonly text: string | RegExp; readonly options: TextOptions }
   | { readonly by: 'label'; readonly text: string | RegExp; readonly options: TextOptions }
   | { readonly by: 'placeholder'; readonly text: string | RegExp; readonly options: TextOptions }
+  | { readonly by: 'marked'; readonly name: string; readonly value: string | undefined }
   | { readonly by: 'inked' }
   | { readonly by: 'first' }
   | { readonly by: 'last' }
@@ -270,8 +287,11 @@ const inside = (tree: Tree, outer: Found | undefined, inner: Found): boolean => 
   return !line.visible && tree.elements.some((part) => !part.visible && under(element, part) && paintedIn(part, line))
 }
 
-/** Whether a part is under another in the window's elements. */
-const under = ({ path }: Element, part: Element) => part.path.length > path.length && path.every((id, index) => part.path[index] === id)
+/** Whether a part is under another in the window's elements; one of the two marked rather than an element, by where it is. */
+const under = (outer: Element, part: Element) =>
+  outer.path.length === 0 || part.path.length === 0
+    ? outer !== part && holds(outer.bounds, centre(part.bounds))
+    : part.path.length > outer.path.length && outer.path.every((id, index) => part.path[index] === id)
 
 /** In the window's order: top to bottom, then left to right, each once. */
 const ordered = (found: ReadonlyArray<Found>): Array<Found> => {
@@ -350,7 +370,10 @@ const joined = (lines: ReadonlyArray<Line>): Line => {
 }
 
 /** What a step that looks for parts finds in the whole window, wherever it looks from. */
-const candidatesOf = (tree: Tree, step: Extract<Step, { by: 'role' | 'text' | 'label' | 'placeholder' }>): ReadonlyArray<Found> => {
+const candidatesOf = (
+  tree: Tree,
+  step: Extract<Step, { by: 'role' | 'text' | 'label' | 'placeholder' | 'marked' }>,
+): ReadonlyArray<Found> => {
   if (step.by === 'role') return byRole(tree, step.role, step.options).map((element) => ({ element }))
   if (step.by === 'text') {
     // A line drawn cut short is found by all it says, as the page's text is whole however it is drawn.
@@ -377,6 +400,10 @@ const candidatesOf = (tree: Tree, step: Extract<Step, { by: 'role' | 'text' | 'l
       })
       .map((line) => ({ line }))
   }
+  if (step.by === 'marked')
+    return (tree.marks ?? [])
+      .filter(({ attrs }) => attrs[step.name] !== undefined && (step.value === undefined || attrs[step.name] === step.value))
+      .map((mark) => ({ element: { ...UNSAID, ...mark } }))
   // A field's label is its name; a placeholder is kept apart from it.
   return tree.elements
     .filter((element) => {
@@ -391,7 +418,7 @@ export const resolve = (tree: Tree, steps: ReadonlyArray<Step>, from?: Found): A
   let found: Array<Found | undefined> = [from]
   for (const step of steps) {
     const scopes = found
-    if (step.by === 'role' || step.by === 'text' || step.by === 'label' || step.by === 'placeholder') {
+    if (step.by === 'role' || step.by === 'text' || step.by === 'label' || step.by === 'placeholder' || step.by === 'marked') {
       const candidates = candidatesOf(tree, step)
       found = ordered(candidates.filter((candidate) => scopes.some((scope) => inside(tree, scope, candidate))))
     } else {

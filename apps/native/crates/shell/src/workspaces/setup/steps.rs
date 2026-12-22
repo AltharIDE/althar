@@ -54,6 +54,17 @@ pub fn events_in(text: &str) -> Vec<Event> {
     text.split('\n').filter_map(event_in).collect()
 }
 
+/// A worker's events in some text, a line each, as `workerSetup.ts` reads them: a sign-in's steps say no state, only
+/// their kind.
+pub fn worker_events_in(text: &str) -> Vec<Event> {
+    text.split('\n')
+        .filter_map(|line| match serde_json::from_str::<Value>(line) {
+            Ok(Value::Object(map)) if map.contains_key("step") => Some(Event(map)),
+            _ => None,
+        })
+        .collect()
+}
+
 fn event_in(line: &str) -> Option<Event> {
     match serde_json::from_str::<Value>(line) {
         Ok(Value::Object(map)) if map.contains_key("step") && map.contains_key("state") => {

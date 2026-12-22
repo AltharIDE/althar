@@ -13,7 +13,7 @@ use crate::{
     ActiveTheme,
     aria::{Aria, AriaExt, HasPopup},
     control::{LINEAR, eased_number_over, focus_handle},
-    css::{Module, el},
+    css::{El, Module, el},
     forced::{self, Forced, Kind},
     foundations::{Icon, IconName},
     observe::Observe,
@@ -149,6 +149,10 @@ pub struct IconButton {
     slot: Slotted,
     /// What the consumer sets on the root, as a `className` does.
     style: StyleRefinement,
+    /// The consumer's own classes and attributes on the root ([`IconButton::dressed`]).
+    dress: Option<Box<dyn FnOnce(El) -> El>>,
+    /// `aria-disabled` alone ([`IconButton::unavailable`]).
+    unavailable: bool,
     /// What is drawn for its icon, where its consumer's CSS moves the glyph itself (`.close svg`).
     glyph: Option<AnyElement>,
 }
@@ -175,8 +179,17 @@ impl IconButton {
             tooltip: None,
             slot: Slotted::default(),
             style: StyleRefinement::default(),
+            dress: None,
+            unavailable: false,
             glyph: None,
         }
+    }
+
+    /// The classes and attributes its consumer gives its root, as a `className` does: the consumer's own rules place it,
+    /// fade it and move it, on the button itself.
+    pub fn dressed(mut self, dress: impl FnOnce(El) -> El + 'static) -> IconButton {
+        self.dress = Some(Box::new(dress));
+        self
     }
 
     /// Its icon as its consumer draws it: the same glyph, where a rule of the consumer's turns or scales the
@@ -248,6 +261,13 @@ impl IconButton {
     }
 
     /// `aria-pressed`: a button that stays on or off, drawn pressed while on.
+    /// Said to be disabled (`aria-disabled`), and not so: it is reached, pointed at and drawn as any other, and its tooltip
+    /// says why it does nothing, which its consumer sees to.
+    pub fn unavailable(mut self, unavailable: bool) -> IconButton {
+        self.unavailable = unavailable;
+        self
+    }
+
     pub fn pressed(mut self, pressed: bool) -> IconButton {
         self.props.pressed = Some(pressed);
         self
@@ -326,6 +346,8 @@ impl RenderOnce for IconButton {
         let id = self.id.clone();
         let slot = std::mem::take(&mut self.slot);
         let has_popup = slot.popup.or(self.has_popup);
+        // What it opens says whether it is open, as the web's trigger does.
+        let state = (slot.expanded).map(|open| if open { "open" } else { "closed" });
         let props = self.props;
         // Its focus opens its tooltip too, so the two share it.
         let tip: ElementId = (id.clone(), "tip").into();
@@ -400,8 +422,11 @@ impl RenderOnce for IconButton {
                 .into_any_element()
         };
 
-        let button = el(&STYLES, "button")
-            .tag("button")
+        let dress = self
+            .dress
+            .take()
+            .unwrap_or_else(|| Box::new(|button| button));
+        let button = dress(el(&STYLES, "button").tag("button"))
             .class(&STYLES, if small { "small" } else { "medium" })
             .class(
                 &STYLES,
@@ -411,6 +436,10 @@ impl RenderOnce for IconButton {
                     IconButtonTone::Danger => "danger",
                 },
             )
+            .when(self.unavailable, |button| {
+                button.attr("aria-disabled", "true")
+            })
+            .when_some(state, |button, state| button.attr("data-state", state))
             .when(props.busy, |button| button.attr("aria-busy", "true"))
             .when_some(props.pressed, |button, on| {
                 button.attr("aria-pressed", if on { "true" } else { "false" })
@@ -425,7 +454,7 @@ impl RenderOnce for IconButton {
             .finish(move |button| {
                 button
                     .aria(Aria {
-                        disabled,
+                        disabled: disabled || self.unavailable,
                         has_popup,
                         ..Aria::default()
                     })
