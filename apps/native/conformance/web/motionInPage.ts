@@ -281,11 +281,6 @@ export const virtualClock = (plan: MotionPlan) => {
   const loads = new MutationObserver((records) => {
     for (const record of records) {
       for (const node of record.addedNodes) {
-        // A picture takes longer than a frame to load for a person, and none at all here, where it is part of the page:
-        // its style is read as it was put there, so what its load eases (`[data-state='loading']`) always eases.
-        if (node instanceof Element) {
-          for (const image of node.matches('img') ? [node] : node.querySelectorAll('img')) void getComputedStyle(image).opacity
-        }
         if (!(node instanceof HTMLLinkElement || node instanceof HTMLScriptElement)) continue
         if (node instanceof HTMLScriptElement && !node.src) continue
         if (node instanceof HTMLLinkElement && !['stylesheet', 'modulepreload', 'preload'].includes(node.rel)) continue
@@ -298,7 +293,12 @@ export const virtualClock = (plan: MotionPlan) => {
   })
   loads.observe(document, { childList: true, subtree: true })
   /** What the page is still waiting on, in real time; nothing when it can go on. */
-  const pictures = () => [...document.images].some((image) => !image.complete && image.loading !== 'lazy')
+  /* a lazy one in the window is on its way too */
+  const seen = (image: HTMLImageElement) => {
+    const box = image.getBoundingClientRect()
+    return box.bottom > 0 && box.right > 0 && box.top < innerHeight && box.left < innerWidth && box.width > 0
+  }
+  const pictures = () => [...document.images].some((image) => !image.complete && (image.loading !== 'lazy' || seen(image)))
   const waitingOn = () => {
     const why: string[] = []
     if (fetching > 0) why.push('a fetch')
