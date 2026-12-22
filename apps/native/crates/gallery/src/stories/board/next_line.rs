@@ -8,8 +8,8 @@ use althar_kit::{
 };
 use althar_kit_board::{BOARD, NextLine, NextLineProps, NextLineRow, NextRow, NextRowProps};
 use gpui_kit::{
-    AnyElement, App, ElementId, InteractiveElement as _, IntoElement as _, ParentElement as _,
-    ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, px,
+    AnyElement, App, ElementId, InteractiveElement as _, IntoElement as _, ScrollHandle,
+    SharedString, StatefulInteractiveElement as _, Window, div,
 };
 use serde::Deserialize;
 
