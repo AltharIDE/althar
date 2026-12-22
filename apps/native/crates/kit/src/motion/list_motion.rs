@@ -28,7 +28,7 @@
 //! drawing it, so an item that may fade is given its still copy ([`Item::copy`]), drawn above the page at the place
 //! it stood, answering nothing. One that travels is drawn itself above the page (`defer_draw`, no lane's clip),
 //! answering where it is drawn, rather than as a copy over its hidden self. A see-through item that passes others
-//! takes no backdrop of its own here (the web finds the first background behind it): its place gives it one. Lists
+//! is given what is behind it ([`Item::backdrop`]), where the web finds the first background behind it. Lists
 //! within lists (the web's inner `ListMotion` handing its updates to the outer) are one [`list_motion`] here, its
 //! version holding all of them: an item travels between lists of one `list_motion` only.
 
@@ -39,7 +39,7 @@ use std::{
 };
 
 use gpui_kit::{
-    AnyElement, App, AvailableSpace, Bounds, Element, ElementId, Entity, GlobalElementId,
+    AnyElement, App, AvailableSpace, Bounds, Element, ElementId, Entity, GlobalElementId, Hsla,
     InspectorElementId, IntoElement, LayoutId, ParentElement, Pixels, Point, SharedString, Size,
     Styled, Window, div, point, px,
 };
@@ -457,6 +457,7 @@ impl Lists {
             child,
             seen: false,
             copy: None,
+            backdrop: None,
         }
     }
 }
@@ -468,6 +469,7 @@ pub struct Item<E> {
     child: E,
     seen: bool,
     copy: Option<Copy>,
+    backdrop: Option<Hsla>,
 }
 
 impl<E: IntoElement + Styled> Item<E> {
@@ -475,6 +477,12 @@ impl<E: IntoElement + Styled> Item<E> {
     /// again.
     pub fn seen(mut self, seen: bool) -> Self {
         self.seen = seen;
+        self
+    }
+
+    /// What is behind it, painted under it as it slides past the others: for an item with no background of its own.
+    pub fn backdrop(mut self, backdrop: Hsla) -> Self {
+        self.backdrop = Some(backdrop);
         self
     }
 
@@ -509,6 +517,7 @@ impl<E: IntoElement + Styled> IntoElement for Item<E> {
             enter,
             seen: self.seen,
             copy: self.copy,
+            backdrop: self.backdrop,
         }
     }
 }
@@ -520,6 +529,7 @@ pub struct ItemElement {
     enter: Transform,
     seen: bool,
     copy: Option<Copy>,
+    backdrop: Option<Hsla>,
 }
 
 pub struct Drawn {
@@ -528,6 +538,8 @@ pub struct Drawn {
     rest: Point<Pixels>,
     origin: Point<Pixels>,
     above: bool,
+    /// What is painted under it, and where, as it slides.
+    behind: Option<(Bounds<Pixels>, Hsla)>,
 }
 
 impl Element for ItemElement {
@@ -585,11 +597,13 @@ impl Element for ItemElement {
                 rest,
                 origin,
                 above: false,
+                behind: None,
             };
         }
+        let behind = (self.backdrop).filter(|_| journey.is_some_and(|it| it.by_at(now).is_some()));
         window.with_element_offset(whole, |window| {
             Moved::painted(scale, rest, origin, window, |window| {
-                child.prepaint(window, cx)
+                crate::observe::gliding(offset, scale, behind, || child.prepaint(window, cx))
             })
         });
         self.child = Some(child);
@@ -598,6 +612,7 @@ impl Element for ItemElement {
             rest,
             origin,
             above: false,
+            behind: behind.map(|behind| (Bounds::new(bounds.origin + whole, bounds.size), behind)),
         }
     }
 
@@ -618,6 +633,9 @@ impl Element for ItemElement {
         drawn.above = self.state.read(cx).above(&self.key);
         let mut paint = |window: &mut Window, cx: &mut App| {
             Moved::painted(drawn.scale, drawn.rest, drawn.origin, window, |window| {
+                if let Some((bounds, behind)) = drawn.behind {
+                    window.paint_quad(gpui_kit::fill(bounds, behind));
+                }
                 child.paint(window, cx)
             })
         };
@@ -697,7 +715,7 @@ impl Element for Root {
             let still = div()
                 .w(at.size.width)
                 .h(at.size.height)
-                .child(copy(window, cx));
+                .child(crate::observe::leaving_item(copy(window, cx)));
             let mut copy = moved(still, transform).into_any_element();
             copy.layout_as_root(at.size.map(AvailableSpace::Definite), window, cx);
             // Where it stood, in the window's px, as items are told where they are laid out.

@@ -88,8 +88,8 @@ use super::started_view::{Opens, started_part};
 use super::stuck_view::StuckBy;
 use super::turn_undo::{Asked, RefusedFor};
 use crate::data::merges::merge_standing_of;
-use crate::features::browser::host::{opens, reopen};
-use crate::features::browser::opener::{ConversationRuns, PageRun, run_cards_of};
+use crate::features::browser::host::{hide, opens, reopen, toggle};
+use crate::features::browser::opener::{ConversationRuns, PageRun, is_local_address, run_cards_of};
 use crate::features::canvases::arrivals::Arrivals;
 use crate::features::canvases::model::OpenCanvas;
 use crate::features::canvases::opening::ask_to_open;
@@ -117,6 +117,7 @@ use crate::shared::cards::run_of::{RunOpen, fix_of, printed_by};
 use crate::shared::code::open_in::{
     At, Editor, EditorChoice, EditorKept, Editors, WorkspaceEditors, text_in, text_more,
 };
+use crate::shared::code::picture_view::pictures;
 use crate::shared::code::view::{CodeBeside, editors_elsewhere};
 use crate::shared::composer::comments::CommentOn;
 use crate::shared::composer::drafts::{Drafts, draft_key};
@@ -638,6 +639,9 @@ impl TaskScreen {
 
     /// Shows `view` beside the conversation, or nothing.
     pub fn set_beside(&mut self, view: Option<AnyView>, cx: &mut Context<TaskScreen>) {
+        if view.is_some() {
+            self.opened.close_all();
+        }
         self.beside = view;
         self.canvas = None;
         cx.notify();
@@ -1678,6 +1682,11 @@ impl TaskScreen {
         if self.canvas.is_some() && self.opened.is_open() {
             self.canvas = None;
             self.beside = None;
+        }
+        // And a page's, which the app still has: `p` shows it again.
+        if self.beside.is_some() && self.opened.is_open() {
+            self.beside = None;
+            hide(&head.task.id, cx);
         }
         let (beside, opened) = (self.beside.clone(), self.opened.clone());
         let page = beside.is_some() || opened.is_page();
@@ -2881,9 +2890,55 @@ impl TaskScreen {
             "c" => self.set_face(Face::Talk, cx),
             "o" => self.set_face(Face::Out, cx),
             "g" if graph => self.set_face(Face::Graph, cx),
+            "p" => return self.page_key(cx),
             _ => return false,
         }
         true
+    }
+
+    /// p puts the task's page beside the conversation, its run's where it has none yet, and takes it away again.
+    fn page_key(&mut self, cx: &mut Context<TaskScreen>) -> bool {
+        let Some(head) = self.model.head() else {
+            return false;
+        };
+        self.set_face(Face::Talk, cx);
+        let me = cx.weak_entity();
+        let first = move |cx: &mut App| {
+            let _ = me.update(cx, |this, cx| this.first_page(cx));
+        };
+        toggle(&head.task.id, first, cx);
+        true
+    }
+
+    /// Opens the page of the run that runs; with none, its last run's address on this computer brings that run back, as a
+    /// link to it does.
+    fn first_page(&mut self, cx: &mut Context<TaskScreen>) {
+        let Some(head) = self.model.head() else {
+            return;
+        };
+        let runs = (head.task.launches.iter())
+            .find(|launch| launch.ended.is_none() && launch.url.is_some());
+        if let Some(launch) = runs {
+            let run = RunOpen {
+                id: launch.id.clone(),
+                shown: launch.shown.clone(),
+                task_id: Some(head.task.id.clone()),
+                runnable_id: launch.runnable_id.clone(),
+            };
+            let url = launch.url.clone().unwrap_or_default();
+            self.opens_address(&url, Some(run), cx);
+            return;
+        }
+        let cards = run_cards_of(&self.model.items());
+        let last = cards.iter().rev().find_map(|card| {
+            let of_it = card.task_id.as_deref() == Some(head.task.id.as_str());
+            card.url
+                .as_deref()
+                .filter(|url| of_it && is_local_address(url))
+        });
+        if let Some(url) = last {
+            self.opens_address(url, None, cx);
+        }
     }
 
     /// What it changed is read from git as the task opens, and again as its outputs show: the person's own edits too.
@@ -3046,8 +3101,20 @@ impl Render for TaskScreen {
         over.extend(self.models_browser(cx).map(IntoElement::into_any_element));
         let refused = self.model.turn_undo().review_files();
         let open = self.open_in_change(&head, cx);
+        let image = self.model.changes().is_open().then(|| {
+            let model = &self.model;
+            let at = &head.thread_id;
+            pictures(
+                "change-pictures",
+                model.workspace(),
+                model.scope(),
+                at,
+                window,
+                cx,
+            )
+        });
         over.extend(
-            changes(&head, &self.model, &refused, now, open.0, open.1)
+            changes(&head, &self.model, &refused, now, open.0, open.1, image)
                 .map(IntoElement::into_any_element),
         );
         if let Some(asked) = self.model.turn_undo().asked()

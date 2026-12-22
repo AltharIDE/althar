@@ -6,7 +6,7 @@
 //! leading the bar, by its `Workspaces.module.css`: the workspace's glyph, name and how its connection stands, with a dot
 //! where another needs the person. A workspace opens in the window's place at once, so the chip has no spinner for one on
 //! its way. A setup going on with its dialog closed has a chip beside it.
-//! Not ported: opening one apart, in a window of its own.
+//! Picked with ⌘, Ctrl or Shift held, it opens apart, in a window of its own.
 
 use std::rc::Rc;
 
@@ -33,8 +33,9 @@ static SET_UP: Module = Module::new("renderer/features/workspaces/SetUp.module.c
 
 /// What a press in it does.
 pub type Then = Rc<dyn Fn(&mut Window, &mut App)>;
-/// Goes to a workspace by what the app opens it by; why it couldn't, where it can't be gone to.
-pub type Go = Rc<dyn Fn(&str, &mut Window, &mut App) -> Result<(), String>>;
+/// Goes to a workspace by what the app opens it by, in this window's place or (`true`) apart; why it couldn't, where it
+/// can't be gone to.
+pub type Go = Rc<dyn Fn(&str, bool, &mut Window, &mut App) -> Result<(), String>>;
 
 /// What the menu is given: where the window is, what the app knows of every workspace, and what its items do.
 pub struct WorkspacesMenu {
@@ -163,8 +164,8 @@ pub fn workspaces_menu(given: WorkspacesMenu, open: bool, opens: Opens) -> Place
         let (id, problem) = (workspace.id.clone(), given.on_problem.clone());
         let mut item = MenuItem::new(workspace.name.clone())
             .lead(Icon::new(lead))
-            .on_select(move |_, window, cx| {
-                if let (Err(why), Some(says)) = (go(&id, window, cx), &problem) {
+            .on_select(move |pick, window, cx| {
+                if let (Err(why), Some(says)) = (go(&id, pick.apart, window, cx), &problem) {
                     says(why, cx);
                 }
             });

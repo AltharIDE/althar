@@ -10,6 +10,7 @@ use std::collections::VecDeque;
 
 use althar_contract::Picture;
 use althar_words::words;
+use serde::{Deserialize, Serialize};
 
 use super::handed::bytes_text;
 
@@ -56,11 +57,15 @@ pub fn picture_url(digest: &str, smaller: bool) -> String {
 }
 
 /// The kind of picture the bytes are.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PictureType {
+    #[serde(rename = "image/png")]
     Png,
+    #[serde(rename = "image/jpeg")]
     Jpeg,
+    #[serde(rename = "image/gif")]
     Gif,
+    #[serde(rename = "image/webp")]
     Webp,
 }
 

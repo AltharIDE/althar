@@ -82,6 +82,9 @@ pub struct PagePanelProps {
     pub comment_key: Option<SharedString>,
     #[serde(default)]
     pub docked: Option<Docked>,
+    /// Whose session it is, as the session's facts are headed; a task's unless it says.
+    #[serde(default)]
+    pub session_title: Option<SharedString>,
 }
 
 type Act = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -493,49 +496,48 @@ impl RenderOnce for PagePanel {
             }
         };
 
-        let facts = {
-            let change = self.on_change_keep.clone().map(|change| {
-                LinkButton::new((id.clone(), "change"), t.change)
-                    .on_click(move |_, window, cx| change(window, cx))
-            });
-            let clear = {
-                let on = act(&self.on_clear);
-                LinkButton::new((id.clone(), "clear"), t.clear)
-                    .on_click(move |_, window, cx| on(window, cx))
-            };
-            let item = |name: &'static str| {
-                El::new()
-                    .tag("li")
-                    .on(div()
-                        .id((id.clone(), SharedString::from(format!("fact-{name}"))))
-                        .role(Role::ListItem))
-                    .observed()
-            };
-            el(&STYLES, "facts")
-                .child(
-                    el(&STYLES, "factsTitle")
-                        .tag("strong")
-                        .text(t.session_title),
-                )
-                .child(
+        let facts =
+            {
+                let change = self.on_change_keep.clone().map(|change| {
+                    LinkButton::new((id.clone(), "change"), t.change)
+                        .on_click(move |_, window, cx| change(window, cx))
+                });
+                let clear = {
+                    let on = act(&self.on_clear);
+                    LinkButton::new((id.clone(), "clear"), t.clear)
+                        .on_click(move |_, window, cx| on(window, cx))
+                };
+                let item = |name: &'static str| {
                     El::new()
-                        .tag("ul")
-                        .on(div().id((id.clone(), "facts")).role(Role::List))
+                        .tag("li")
+                        .on(div()
+                            .id((id.clone(), SharedString::from(format!("fact-{name}"))))
+                            .role(Role::ListItem))
                         .observed()
-                        .child(item("apart").text(t.session_apart))
-                        .child({
-                            let li =
-                                item("kept").text(SharedString::from(t.session_kept(&props.keep)));
-                            match change {
-                                Some(change) => li.text(" ").inline(change),
-                                None => li.text(" "),
-                            }
-                        })
-                        .child(item("never").text(t.session_never))
-                        .child(item("sign-ins").text(t.session_sign_ins)),
-                )
-                .child(el(&STYLES, "factsActions").inline(clear))
-        };
+                };
+                el(&STYLES, "facts")
+                    .child(el(&STYLES, "factsTitle").tag("strong").text(
+                        (props.session_title.clone()).unwrap_or_else(|| t.session_title.into()),
+                    ))
+                    .child(
+                        El::new()
+                            .tag("ul")
+                            .on(div().id((id.clone(), "facts")).role(Role::List))
+                            .observed()
+                            .child(item("apart").text(t.session_apart))
+                            .child({
+                                let li = item("kept")
+                                    .text(SharedString::from(t.session_kept(&props.keep)));
+                                match change {
+                                    Some(change) => li.text(" ").inline(change),
+                                    None => li.text(" "),
+                                }
+                            })
+                            .child(item("never").text(t.session_never))
+                            .child(item("sign-ins").text(t.session_sign_ins)),
+                    )
+                    .child(el(&STYLES, "factsActions").inline(clear))
+            };
         let session = Popover::new(
             (id.clone(), "session"),
             dressed_icon(
@@ -949,6 +951,7 @@ mod tests {
                 pointing: setting.pointing,
                 comment_key: None,
                 docked: setting.docked,
+                session_title: None,
             },
         )
         .asks_address(setting.asks.clone())
