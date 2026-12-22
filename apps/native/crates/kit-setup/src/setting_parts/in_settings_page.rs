@@ -4,19 +4,38 @@
 use std::rc::Rc;
 
 use althar_kit::primitives::{Provide, provided};
-use gpui_kit::IntoElement;
+use gpui_kit::{IntoElement, ScrollHandle, point, px};
 
 /// What `SettingsLayout` gives the parts on its page, as the web's `InSettingsPage` context does.
-pub struct InSettingsPage;
+#[derive(Default)]
+pub struct InSettingsPage {
+    /// What scrolls the page; none where a setting is drawn on one without its layout.
+    scroll: Option<ScrollHandle>,
+}
 
 impl InSettingsPage {
     /// `child`, on a settings page.
     pub fn provide(child: impl IntoElement) -> Provide {
-        Provide::new(Rc::new(InSettingsPage), child)
+        Provide::new(Rc::new(InSettingsPage::default()), child)
+    }
+
+    /// `child`, on the settings page that `scroll` scrolls.
+    pub fn scrolled(scroll: ScrollHandle, child: impl IntoElement) -> Provide {
+        let page = InSettingsPage {
+            scroll: Some(scroll),
+        };
+        Provide::new(Rc::new(page), child)
     }
 }
 
 /// True on a settings page: the settings system draws its parts. Read as a part renders.
 pub fn in_settings_page() -> bool {
     provided::<InSettingsPage>().is_some()
+}
+
+/// Back to the settings page's top, where what is drawn is on one.
+pub(super) fn to_the_top() {
+    if let Some(scroll) = provided::<InSettingsPage>().and_then(|page| page.scroll.clone()) {
+        scroll.set_offset(point(px(0.), px(0.)));
+    }
 }

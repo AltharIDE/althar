@@ -509,7 +509,7 @@ pub fn machine() -> Read<althar_contract::Machine> {
 
 /// How many agents work at once on this computer, and how many may for now (`['places']`).
 pub fn places() -> Read<althar_contract::Places> {
-    Read::call::<calls::GetPlaces>(ReadKey::new("places"), NoPayload).polled()
+    Read::call::<calls::GetPlaces>(ReadKey::new("places"), NoPayload)
 }
 
 /// What agents changed of Althar's settings, or of a project's (`['settingChanges', projectId]`), while it stands as
@@ -531,12 +531,12 @@ pub fn folders() -> Read<althar_contract::TaskFolders> {
 
 /// How hard the workspace's computer works (`['load']`), and its last two minutes.
 pub fn load() -> Read<althar_contract::Load> {
-    Read::call::<calls::GetLoad>(ReadKey::new("load"), NoPayload).polled()
+    Read::call::<calls::GetLoad>(ReadKey::new("load"), NoPayload)
 }
 
 /// The workspace's workers (`['workers']`), each as it stands now.
 pub fn workers() -> Read<althar_contract::WorkspaceWorkers> {
-    Read::call::<calls::GetWorkers>(ReadKey::new("workers"), NoPayload).polled()
+    Read::call::<calls::GetWorkers>(ReadKey::new("workers"), NoPayload)
 }
 
 /// Whether the workspace lets phones in, and where they reach it (`['phones', 'access']`): out of date as soon as it is

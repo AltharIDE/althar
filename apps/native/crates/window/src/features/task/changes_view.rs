@@ -4,7 +4,7 @@
 use std::rc::Rc;
 
 use althar_contract::{
-    ChangedFileStatus as WireStatus, DiffLine as WireLine, LineComment, LineCommentSide,
+    ChangedFileStatus as WireStatus, DiffLine as WireLine, FileSide, LineComment, LineCommentSide,
     QuotedLine, QuotedLineKind, ReviewSeverity, TaskFinding, TaskFindingState, TaskPhase,
     ThreadSnapshot,
 };
@@ -14,13 +14,15 @@ use althar_kit_outputs::{
 };
 use althar_kit_reads::diff::DiffLine;
 use althar_kit_reads::finding_note::{FindingWeight, NotedFinding, NotedFindingState};
-use gpui_kit::{AnyElement, App, Window};
+use gpui_kit::{AnyElement, App, SharedString, Window};
 use jiff::Timestamp;
 
-use super::changes::{Changes, Reading};
+use super::changes::{Changes, Reading, ran_last};
 use super::model::TaskModel;
 use crate::shared::composer::comments::CommentOn;
 use crate::shared::composer::kit::commented_lines;
+use crate::shared::files::address::FileAsked;
+use crate::shared::files::viewing::{Versions, file_viewer, shows};
 use crate::shared::tasks::is_generated;
 use crate::shared::words::ago;
 
@@ -293,6 +295,34 @@ pub fn changes(
         let adds = does();
         view = view.on_comment(move |comment, _, _| adds.add(written(comment)));
     }
+    // A picture, a PDF, a workbook: as it was before the task, and as it is now.
+    let (workspace, thread) = (model.workspace().clone(), head.thread_id.clone());
+    let version = ran_last(&model.items());
+    view = view.viewer(move |file, window, cx| {
+        if !shows(&file.path, cx) {
+            return None;
+        }
+        let asked = |path: &str| FileAsked {
+            thread_id: thread.clone(),
+            path: path.to_owned(),
+            ..FileAsked::default()
+        };
+        let versions = Versions {
+            file: (file.status != ChangedFileStatus::Deleted).then(|| FileAsked {
+                version: Some(format!("{}:{}:{version}", file.add, file.del)),
+                ..asked(&file.path)
+            }),
+            before: (file.status != ChangedFileStatus::Added && !file.untouched).then(|| {
+                FileAsked {
+                    side: Some(FileSide::Before),
+                    ..asked(file.from.as_ref().unwrap_or(&file.path))
+                }
+            }),
+            unopened: false,
+        };
+        let id = SharedString::from(format!("changed-file:{}", file.path));
+        Some(file_viewer(id, &workspace, versions, window, cx))
+    });
     if let Some(actions) = actions {
         view = view.actions(actions);
     }

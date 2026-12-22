@@ -51,6 +51,8 @@ pub struct ArtifactDrawingProps {
     pub scale: ArtifactDrawingScale,
     /// In the room: what it is.
     pub title: Option<SharedString>,
+    /// In the room: what is over its title, where the consumer says it its own way.
+    pub kicker: Option<SharedString>,
     /// Still whatever the system says, as a screenshot wants it.
     pub still: bool,
 }
@@ -479,6 +481,11 @@ impl ArtifactDrawing {
         self
     }
 
+    pub fn kicker(mut self, kicker: impl Into<SharedString>) -> ArtifactDrawing {
+        self.props.kicker = Some(kicker.into());
+        self
+    }
+
     pub fn still(mut self, still: bool) -> ArtifactDrawing {
         self.props.still = still;
         self
@@ -569,7 +576,11 @@ impl RenderOnce for ArtifactDrawing {
                     .when(plan.small, |words| words.attr("data-small", "true"))
                     .style("top", format!("{}px", plan.words_top))
                     .style("width", format!("{}px", words_width(plan.width)))
-                    .child(el(&STYLES, "kicker").tag("span").text(text.kicker))
+                    .child(
+                        el(&STYLES, "kicker")
+                            .tag("span")
+                            .text(props.kicker.clone().unwrap_or(text.kicker.into())),
+                    )
                     .when_some(props.title.clone(), |words: El, title| {
                         words.child(el(&STYLES, "title").tag("span").text(title))
                     }),

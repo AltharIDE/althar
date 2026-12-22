@@ -99,6 +99,8 @@ impl RenderOnce for SettingDrill {
         let opened = window.use_keyed_state((id.clone(), "opened"), cx, |_, _| false);
         if !*opened.read(cx) {
             opened.update(cx, |opened, _| *opened = true);
+            // Opened from low on a long page: back to its top, so what opened is where the eye is.
+            super::in_settings_page::to_the_top();
             if self.takes_focus || window.focused(cx).is_none() {
                 title_focus.focus(window, cx);
             }

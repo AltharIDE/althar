@@ -4,6 +4,7 @@
 //! a story").
 
 mod account_door;
+mod artifacts;
 mod automations;
 mod coming_next;
 mod not_open;
@@ -15,6 +16,7 @@ use crate::tree::Registry;
 
 pub fn register(registry: &mut Registry) {
     account_door::register(registry);
+    artifacts::register(registry);
     automations::register(registry);
     coming_next::register(registry);
     not_open::register(registry);
