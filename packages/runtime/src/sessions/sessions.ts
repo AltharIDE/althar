@@ -1957,7 +1957,7 @@ export class Sessions extends Context.Service<
                   summary: 'Stopped while it waited for its worker.',
                 })
               yield* notAbandoned(threadId)
-              const hold = holdOn(platform, row.projectId, workerId)
+              const hold = holdOn(platform, row.projectId, workerId, folder?.id)
               const waited = (yield* Clock.currentTimeMillis) - since
               if (hold === undefined) {
                 if (platform.reserve === undefined || folder === undefined) return undefined
