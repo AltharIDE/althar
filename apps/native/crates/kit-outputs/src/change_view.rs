@@ -1248,7 +1248,7 @@ impl ChangeView {
             // The page under it takes no pointer while it is open.
             .occlude()
             .child(el(&STYLES, "overlay").id(child("overlay")))
-            .child(selectable(&selection, dialog));
+            .child(selectable(&selection, dialog).focus(&content));
         let over = InLayer::new(layer, over);
         WithOverlay::new(
             div().size(px(0.)),
@@ -2389,7 +2389,7 @@ mod tests {
             copied.as_deref(),
             Some("const limit = 5\nrefund(charge)\nawait refund(charge, limit)")
         );
-        shown.keys("down");
-        assert_eq!(shown.heard.all().len(), 1);
+        shown.keys("up");
+        assert_eq!(shown.heard.last(), "select src/charges/limit.ts");
     }
 }

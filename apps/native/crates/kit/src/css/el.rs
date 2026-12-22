@@ -4369,7 +4369,10 @@ mod tests {
             "Run npm test before.\nThen push it."
         );
         // A button's words go with those around them, but a drag that starts on it selects nothing.
-        assert_eq!(drag(cx, at(0., 70.), at(300., 70.), 1), "In checkout.ts, once.");
+        assert_eq!(
+            drag(cx, at(0., 70.), at(300., 70.), 1),
+            "In checkout.ts, once."
+        );
         assert_eq!(drag(cx, at(40., 70.), at(300., 70.), 1), "");
         assert_eq!(drag(cx, at(2., 50.), at(2., 50.), 2), "Then");
         assert_eq!(drag(cx, at(2., 50.), at(2., 50.), 3), "Then push it.");

@@ -15,10 +15,10 @@
 use std::{cell::RefCell, collections::HashSet, ops::Range, rc::Rc};
 
 use gpui_kit::{
-    AnyElement, App, Bounds, ClipboardItem, Context, Element, ElementId, Entity, GlobalElementId,
-    Hitbox, HitboxBehavior, InspectorElementId, IntoElement, KeyDownEvent, LayoutId, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput, Point, ScrollDelta,
-    ScrollEvent, SharedString, Window, point, px,
+    AnyElement, App, Bounds, ClipboardItem, Context, Element, ElementId, Entity, FocusHandle,
+    GlobalElementId, Hitbox, HitboxBehavior, InspectorElementId, IntoElement, KeyDownEvent,
+    LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput,
+    Point, ScrollDelta, ScrollEvent, SharedString, Window, point, px,
 };
 
 use super::inline::InlineLayout;
@@ -662,6 +662,7 @@ pub fn selectable(selection: &Entity<Selection>, child: impl IntoElement) -> Sel
     Selectable {
         selection: selection.clone(),
         child: child.into_any_element(),
+        focus: None,
     }
 }
 
@@ -669,9 +670,17 @@ pub fn selectable(selection: &Entity<Selection>, child: impl IntoElement) -> Sel
 pub struct Selectable {
     selection: Entity<Selection>,
     child: AnyElement,
+    focus: Option<FocusHandle>,
 }
 
 impl Selectable {
+    /// The focus the child itself takes as it is pressed, as a dialog does. Taking it prevents the press's default, as
+    /// what is done with the words selected does, and the words are selected all the same.
+    pub fn focus(mut self, focus: &FocusHandle) -> Selectable {
+        self.focus = Some(focus.clone());
+        self
+    }
+
     fn within<R>(&mut self, draw: impl FnOnce(&mut AnyElement) -> R) -> R {
         WITHIN.with_borrow_mut(|within| within.push(self.selection.clone()));
         let drawn = draw(&mut self.child);
@@ -781,13 +790,14 @@ impl Element for Selectable {
         let view = window.current_view();
         let selection = self.selection.clone();
         window.on_mouse_event({
-            let hitbox = hitbox.clone();
+            let (hitbox, focus) = (hitbox.clone(), self.focus.clone());
             move |event: &MouseDownEvent, phase, window, cx| {
                 if !phase.bubble() || event.button != MouseButton::Left {
                     return;
                 }
                 // Pressed on what is done with the words selected, they stay (`preventDefault`).
-                if window.default_prevented() {
+                let focused = (focus.as_ref()).is_some_and(|focus| focus.is_focused(window));
+                if window.default_prevented() && !focused {
                     return;
                 }
                 let ours = hitbox.is_hovered(window);
