@@ -202,6 +202,9 @@ impl PartReads {
 /// Draws a task's card, by its item's id.
 pub type DrawCard = Rc<dyn Fn(&str, &TaskCard, &mut Window, &mut App) -> Option<Held>>;
 
+/// Draws a small change's card.
+pub type DrawSmall = Rc<dyn Fn(&althar_contract::SmallChangeItemContent) -> Held>;
+
 /// What every block of a thread is drawn with.
 pub struct Draws {
     pub thread_id: String,
@@ -215,6 +218,8 @@ pub struct Draws {
     pub signed: Option<SharedString>,
     /// Draws a task's card where the coordinator planned it: the coordinator's conversation alone has them.
     pub card: Option<DrawCard>,
+    /// Draws a small change's card, in its task's own thread.
+    pub small: Option<DrawSmall>,
     /// The cards its agent leaves for the person to press.
     pub cards: Cards,
     /// Its agent's last turn failed, and can be tried again now.
@@ -357,7 +362,7 @@ fn logs_of(logs: &[CheckLogShown]) -> Vec<FailedLog> {
 }
 
 /// What happened, in the words between who and where: commented on, Checks passed on (`heardVerb`).
-fn heard_verb(arrival: &althar_contract::ArrivalItemContent) -> String {
+pub fn heard_verb(arrival: &althar_contract::ArrivalItemContent) -> String {
     let heard = &words().app.conversation.thread_blocks.heard;
     match arrival.kind {
         ArrivalItemContentKind::Comment => heard.comment.to_owned(),
@@ -1738,16 +1743,19 @@ impl Draws {
                 .into_iter()
                 .chain([cards_view::review(id, review, &self.cards)])
                 .collect(),
+            Block::SmallChange { card, .. } => self
+                .small
+                .as_ref()
+                .map(|draw| draw(card))
+                .into_iter()
+                .collect(),
             Block::ModelMove { id, r#move } => {
                 vec![cards_view::model_move(id, r#move, &self.cards, &self.names)]
             }
             Block::Setting { id, change } => vec![cards_view::setting(id, change, &self.cards)],
             // A step's report is a task's, and its thread draws it in its rounds.
-            // kit: coordinator/{AutomationCard,PresetOffer} and thread/SmallChange once ported
-            Block::Step(_)
-            | Block::Automation { .. }
-            | Block::SmallChange { .. }
-            | Block::Artifact { .. } => Vec::new(),
+            // kit: coordinator/{AutomationCard,PresetOffer} once ported
+            Block::Step(_) | Block::Automation { .. } | Block::Artifact { .. } => Vec::new(),
         }
     }
 

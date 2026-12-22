@@ -48,7 +48,8 @@ struct Dialog {
 
 fn dialog(task: BoardTask) -> Dialog {
     let opened = opened();
-    let team = ChangeTeam::open(&opened.workspace, &task, &opened.scope).expect("it has a plan");
+    let team =
+        ChangeTeam::open(&opened.workspace, &task, false, &opened.scope).expect("it has a plan");
     Dialog { opened, team, task }
 }
 
@@ -130,6 +131,7 @@ fn saves_only_the_edited_step_of_a_task_at_work_with_no_start_and_no_ending_to_p
     assert_eq!(made[0]["steps"], json!([step("review", "codex", true)]));
     assert!(d.opened.calls.made_of("ChangePlan").is_empty());
     assert!(d.team.closed());
+    assert_eq!(d.team.saved().len(), 1);
 }
 
 #[test]

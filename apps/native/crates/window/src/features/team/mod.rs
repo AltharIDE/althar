@@ -98,6 +98,8 @@ struct Editing {
     waiting: Option<Going>,
     error: Option<String>,
     closed: bool,
+    /// The steps the person changed, once saved.
+    saved: Vec<PlanStep>,
 }
 
 impl Editing {
@@ -176,14 +178,20 @@ struct Inner {
 
 impl ChangeTeam {
     /// The team of `task`; none where it has no plan to change.
-    pub fn open(workspace: &Rc<Workspace>, task: &BoardTask, scope: &Scope) -> Option<ChangeTeam> {
+    /// The same with `lead_only`: only its lead changes, its review read when it does by another choice, and not shown.
+    pub fn open(
+        workspace: &Rc<Workspace>,
+        task: &BoardTask,
+        lead_only: bool,
+        scope: &Scope,
+    ) -> Option<ChangeTeam> {
         let plan = task.plan.clone()?;
         let holds = holds_for(task);
         let team = ChangeTeam {
             inner: Rc::new(Inner {
                 workspace: workspace.clone(),
                 first: task.clone(),
-                lead_only: false,
+                lead_only,
                 editing: State::new(
                     Editing {
                         implement: None,
@@ -194,6 +202,7 @@ impl ChangeTeam {
                         waiting: None,
                         error: None,
                         closed: false,
+                        saved: Vec::new(),
                     },
                     scope,
                 ),
@@ -251,6 +260,11 @@ impl ChangeTeam {
     /// Saved, or closed by the person: it is drawn no more.
     pub fn closed(&self) -> bool {
         self.inner.editing.read(|editing| editing.closed)
+    }
+
+    /// The steps the person changed, once saved: where the task is shown, its team reads them at once.
+    pub fn saved(&self) -> Vec<PlanStep> {
+        self.inner.editing.read(|editing| editing.saved.clone())
     }
 
     pub fn close(&self) {
@@ -475,6 +489,7 @@ impl ChangeTeam {
 
     fn go(&self, going: Going) {
         let hold = self.inner.editing.read(|editing| editing.hold);
+        let changed = going.changed.clone();
         let api = self.inner.workspace.calls().clone();
         let team = self.clone();
         // It goes whether or not the screen stays.
@@ -503,7 +518,10 @@ impl ChangeTeam {
             }
             .await;
             team.inner.editing.update(|editing| match went {
-                Ok(()) => editing.closed = true,
+                Ok(()) => {
+                    editing.closed = true;
+                    editing.saved = changed;
+                }
                 Err(failed) => {
                     editing.error = Some(failed.words());
                     editing.busy = None;
