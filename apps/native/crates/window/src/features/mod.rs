@@ -5,6 +5,7 @@
 
 pub mod accounts;
 pub mod board;
+pub mod browser;
 pub mod connections;
 pub mod edge;
 pub mod elsewhere;
@@ -12,6 +13,7 @@ pub mod finder;
 pub mod foot;
 pub mod home;
 pub mod project;
+pub mod settings;
 pub mod start;
 pub mod tabs;
 pub mod task;

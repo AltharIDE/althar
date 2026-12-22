@@ -1,0 +1,298 @@
+//! A thread's items as its screen reads them, with what is heard of it now (the renderer's `useThreadHeard`, and the
+//! items `useConversation` gives): each item the store holds read once for its object, the words its agent is saying and
+//! what its commands print, heard while it shows and held apart from its items.
+
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::rc::Rc;
+use std::sync::Arc;
+
+use althar_client::{Hearing, Workspace};
+use althar_contract::{
+    HeardEventStreamingKind, HeardLiveLaneEvent, ReadOutputPayload, SessionSummary, ThreadItem,
+    calls,
+};
+use althar_store::screens::Thread;
+use althar_store::store::Shown as Kept;
+
+use super::model::{Conversation, Head};
+use crate::model::Scope;
+use crate::shared::composer::comments::Comments;
+use crate::shared::composer::crops::MemoryCrops;
+use crate::shared::composer::drafts::Drafts;
+use crate::shared::items::handed::OutputSoFar;
+use crate::shared::items::images::Previews;
+use crate::shared::items::model::{
+    Sendings, Session, id_of, sequence_of, taken_back, with_heads_own,
+};
+use crate::shared::items::outputs::{Outputs, Read as OutputRead, printed};
+use crate::shared::items::streamed::{About, StreamedWords, streaming};
+use crate::shared::thread::blocks::{Streaming, streaming_in_order};
+use crate::shared::thread::model::StreamedKind;
+use crate::state::Saved;
+
+/// What the window keeps for a conversation's composer: its drafts, the comments gathered, and what it sent.
+#[derive(Clone)]
+pub struct Composing {
+    pub drafts: Drafts,
+    pub comments: Comments,
+    pub previews: Rc<RefCell<Previews>>,
+    pub sendings: Rc<RefCell<Sendings>>,
+}
+
+impl Composing {
+    pub fn new(saved: &Saved, scope: &Scope) -> Composing {
+        let drafts = Drafts::new(saved, scope);
+        Composing {
+            comments: Comments::new(saved, &drafts, MemoryCrops::new(), scope),
+            drafts,
+            previews: Rc::default(),
+            sendings: Rc::default(),
+        }
+    }
+}
+
+/// A session, as what reads a thread's turns takes it.
+pub fn session_of(session: Option<&SessionSummary>) -> Option<Session<'_>> {
+    session.map(|session| Session {
+        turn_running: session.turn_running,
+        held: session.held,
+        state: &session.state,
+    })
+}
+
+/// A thread's items as the contract has them, each read once for its object.
+#[derive(Default)]
+struct Items {
+    made: HashMap<String, (Kept, Option<ThreadItem>)>,
+    of: Option<Arc<Thread>>,
+    all: Rc<Vec<ThreadItem>>,
+}
+
+impl Items {
+    fn read(&mut self, thread: &Arc<Thread>) -> bool {
+        if self.of.as_ref().is_some_and(|was| Arc::ptr_eq(was, thread)) {
+            return false;
+        }
+        let mut made = HashMap::with_capacity(thread.items.len());
+        let mut all = Vec::with_capacity(thread.items.len());
+        for object in &thread.items {
+            let kept = match self.made.remove(object.id()) {
+                Some(kept) if Arc::ptr_eq(&kept.0, object) => kept,
+                _ => {
+                    let item = object
+                        .item()
+                        .and_then(|item| serde_json::from_value(item.clone()).ok());
+                    (object.clone(), item)
+                }
+            };
+            all.extend(kept.1.clone());
+            made.insert(object.id().to_owned(), kept);
+        }
+        self.made = made;
+        self.all = Rc::new(all);
+        self.of = Some(thread.clone());
+        true
+    }
+}
+
+/// What is heard now of the thread, apart from its items.
+struct Heard {
+    streamed: RefCell<StreamedWords>,
+    outputs: RefCell<Outputs>,
+    /// Its commands running, as last read.
+    running: Cell<bool>,
+}
+
+/// A thread's items, and what is heard of it now.
+pub struct LiveThread {
+    workspace: Rc<Workspace>,
+    thread_id: String,
+    scope: Scope,
+    items: RefCell<Items>,
+    heard: Rc<Heard>,
+    _live: Hearing,
+    rewatched: u64,
+}
+
+impl Drop for LiveThread {
+    fn drop(&mut self) {
+        self.workspace.feed().unrewatched(self.rewatched);
+    }
+}
+
+impl LiveThread {
+    pub fn new(workspace: Rc<Workspace>, thread_id: &str, scope: &Scope) -> LiveThread {
+        let heard = Rc::new(Heard {
+            streamed: RefCell::new(StreamedWords::new()),
+            outputs: RefCell::new(Outputs::new()),
+            running: Cell::new(false),
+        });
+        let live = {
+            let (heard, scope, thread) = (heard.clone(), scope.clone(), thread_id.to_owned());
+            workspace.live().listen(move |event| match event {
+                HeardLiveLaneEvent::Streaming(event) if event.thread_id == thread => {
+                    let kind = match event.kind {
+                        HeardEventStreamingKind::AgentMessage => StreamedKind::AgentMessage,
+                        HeardEventStreamingKind::AgentThought => StreamedKind::AgentThought,
+                        // It shows as its item, once that lands.
+                        _ => return,
+                    };
+                    heard.streamed.borrow().streaming(
+                        &thread,
+                        &event.item_id,
+                        &event.text,
+                        Some(About {
+                            kind,
+                            agent_id: event.agent_id.clone(),
+                            sequence: event.sequence as f64,
+                        }),
+                        None,
+                        &jiff::Timestamp::now().to_string(),
+                    );
+                    scope.changed();
+                }
+                HeardLiveLaneEvent::Output(event) if event.thread_id == thread => {
+                    heard.outputs.borrow_mut().heard(
+                        &thread,
+                        &event.item_id,
+                        &event.text,
+                        event.dropped.get(),
+                    );
+                    scope.changed();
+                }
+                _ => {}
+            })
+        };
+        // A watch that broke may have missed the rest of a message, and what a command printed.
+        let rewatched = {
+            let (heard, scope) = (heard.clone(), scope.clone());
+            workspace.feed().rewatched(move || {
+                heard.streamed.borrow().forget();
+                scope.changed();
+            })
+        };
+        LiveThread {
+            thread_id: thread_id.to_owned(),
+            scope: scope.clone(),
+            items: RefCell::default(),
+            heard,
+            _live: live,
+            rewatched,
+            workspace,
+        }
+    }
+
+    /// Lets go of what it heard: hidden, it may miss the rest.
+    pub fn forget(&self) {
+        self.heard.streamed.borrow().forget();
+    }
+
+    /// Reads the thread's items as the store has them now: whether they moved. What streams is caught up with them, and a
+    /// command that began to run is read for what it printed before it was listened to.
+    pub fn read(&self, thread: &Arc<Thread>, running: bool, version: Option<i64>) -> bool {
+        let moved = self.items.borrow_mut().read(thread);
+        if moved || running != self.heard.running.get() {
+            let items = self.items();
+            self.heard.running.set(running);
+            self.heard
+                .streamed
+                .borrow_mut()
+                .show(Some(&self.thread_id), &items, None, version);
+            let reads =
+                self.heard
+                    .outputs
+                    .borrow_mut()
+                    .show(Some(&self.thread_id), &items, running);
+            self.read_outputs(reads);
+        }
+        moved
+    }
+
+    fn read_outputs(&self, reads: Vec<OutputRead>) {
+        for read in reads {
+            let calls = self.workspace.calls().clone();
+            let (heard, scope) = (self.heard.clone(), self.scope.clone());
+            self.scope.detach(async move {
+                let answer = calls
+                    .call::<calls::ReadOutput>(ReadOutputPayload {
+                        thread_id: read.thread_id.clone(),
+                        item_id: read.item_id.clone(),
+                        ..ReadOutputPayload::default()
+                    })
+                    .await;
+                // Nothing to read yet, or the call ended meanwhile: what streams, or what was kept, shows it.
+                if let Ok(output) = answer {
+                    heard.outputs.borrow_mut().read_landed(
+                        &read,
+                        &output.text,
+                        output.dropped.get(),
+                    );
+                    scope.changed();
+                }
+            });
+        }
+    }
+
+    /// Its items, oldest first, as the store holds them.
+    pub fn items(&self) -> Rc<Vec<ThreadItem>> {
+        self.items.borrow().all.clone()
+    }
+
+    /// Its items with the head's own among them, those the person took back marked so.
+    pub fn shown<S: Head>(
+        &self,
+        conversation: &Conversation<S>,
+        own: Option<&[ThreadItem]>,
+        sendings: &mut Sendings,
+    ) -> Rc<Vec<ThreadItem>> {
+        let items = self.items();
+        let items = own
+            .map(|own| with_heads_own(sendings, &items, own))
+            .filter(|with| with.len() != items.len())
+            .map(Rc::new)
+            .unwrap_or(items);
+        if !items.iter().any(|item| conversation.withdrawn(id_of(item))) {
+            return items;
+        }
+        Rc::new(
+            items
+                .iter()
+                .flat_map(|item| {
+                    if conversation.withdrawn(id_of(item)) {
+                        taken_back(std::slice::from_ref(item), id_of(item))
+                    } else {
+                        vec![item.clone()]
+                    }
+                })
+                .collect(),
+        )
+    }
+
+    /// The words its agent is saying that aren't an item yet, in order.
+    pub fn streaming(&self, items: &[ThreadItem]) -> Streaming {
+        let heard = self.heard.streamed.borrow().hearing().read();
+        streaming_in_order(&streaming(&heard, items))
+    }
+
+    /// What its commands running have printed so far, by call.
+    pub fn printed(&self, items: &[ThreadItem]) -> HashMap<String, OutputSoFar> {
+        printed(&self.heard.outputs.borrow().hearing().read(), items)
+            .into_iter()
+            .collect()
+    }
+
+    /// The thread has earlier items the store doesn't hold.
+    pub fn earlier(&self) -> bool {
+        self.items
+            .borrow()
+            .of
+            .as_ref()
+            .is_some_and(|thread| !thread.held.whole)
+    }
+
+    /// The sequence of its last item, which what the person says is shown after.
+    pub fn last_sequence(&self) -> f64 {
+        self.items.borrow().all.last().map_or(0.0, sequence_of)
+    }
+}

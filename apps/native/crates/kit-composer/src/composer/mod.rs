@@ -1526,58 +1526,43 @@ impl RenderOnce for Composer {
                         (history.clone(), field.clone(), field.clone());
                     let (key_history, key_field, own) =
                         (history.clone(), field.clone(), focus.clone());
-                    // The form has no role, so no node says it has the focus: a play reads it here.
-                    let focused = focus.is_focused(window);
-                    form.when(focused, |form| form.attr("data-has-focus", ""))
-                        .on(div()
-                            .id((id.clone(), "form"))
-                            .track_focus(&focus)
-                            // The keys themselves, where the focus is the form's own: the field has its own bound.
-                            .on_key_down(move |event: &KeyDownEvent, window, cx| {
-                                if !own.is_focused(window) {
-                                    return;
+                    form.on(div()
+                        .id((id.clone(), "form"))
+                        .track_focus(&focus)
+                        // The keys themselves, where the focus is the form's own: the field has its own bound.
+                        .on_key_down(move |event: &KeyDownEvent, window, cx| {
+                            if !own.is_focused(window) {
+                                return;
+                            }
+                            if let Some(back) = history_key(event) {
+                                cx.stop_propagation();
+                                step_history(&key_history, &key_field, back, dictating, window, cx);
+                            }
+                        })
+                        // From the menu too, where the focus is the form's own: the field takes its own first.
+                        .on_action({
+                            let own = focus.clone();
+                            move |_: &Undo, window, cx| match own.is_focused(window) {
+                                true => {
+                                    step_history(&history, &undo_field, true, dictating, window, cx)
                                 }
-                                if let Some(back) = history_key(event) {
-                                    cx.stop_propagation();
-                                    step_history(
-                                        &key_history,
-                                        &key_field,
-                                        back,
-                                        dictating,
-                                        window,
-                                        cx,
-                                    );
-                                }
-                            })
-                            // From the menu too, where the focus is the form's own: the field takes its own first.
-                            .on_action({
-                                let own = focus.clone();
-                                move |_: &Undo, window, cx| match own.is_focused(window) {
-                                    true => step_history(
-                                        &history,
-                                        &undo_field,
-                                        true,
-                                        dictating,
-                                        window,
-                                        cx,
-                                    ),
-                                    false => cx.propagate(),
-                                }
-                            })
-                            .on_action({
-                                let own = focus.clone();
-                                move |_: &Redo, window, cx| match own.is_focused(window) {
-                                    true => step_history(
-                                        &redo_history,
-                                        &redo_field,
-                                        false,
-                                        dictating,
-                                        window,
-                                        cx,
-                                    ),
-                                    false => cx.propagate(),
-                                }
-                            }))
+                                false => cx.propagate(),
+                            }
+                        })
+                        .on_action({
+                            let own = focus.clone();
+                            move |_: &Redo, window, cx| match own.is_focused(window) {
+                                true => step_history(
+                                    &redo_history,
+                                    &redo_field,
+                                    false,
+                                    dictating,
+                                    window,
+                                    cx,
+                                ),
+                                false => cx.propagate(),
+                            }
+                        }))
                 },
             )
             .when_some(queue, |form, queue| form.child(queue))

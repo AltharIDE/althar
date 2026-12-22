@@ -50,7 +50,7 @@ pub enum Kind {
     Group(Vec<Step>),
     /// The play branched on what the page shows.
     If {
-        check: Check,
+        asked: Asked,
         then: Vec<Step>,
         otherwise: Vec<Step>,
     },
@@ -58,6 +58,19 @@ pub enum Kind {
     Each {
         target: Target,
         keep: String,
+        steps: Vec<Step>,
+    },
+    /// What an expression comes to, kept under a name.
+    Let {
+        name: String,
+        said: Value,
+    },
+    /// expect of what an expression comes to.
+    Expect(Value),
+    /// The steps for each of what an expression comes to, kept under `name` in turn.
+    Loop {
+        name: String,
+        of: Value,
         steps: Vec<Step>,
     },
     /// A number, or a whole box (`rect`), kept under a name.
@@ -77,6 +90,13 @@ pub enum Kind {
         source: String,
         why: String,
     },
+}
+
+/// What an `if` asks: a check of the page, or expect of an expression.
+#[derive(Clone, Debug)]
+pub enum Asked {
+    Check(Box<Check>),
+    Expect(Value),
 }
 
 /// What a `measure` step keeps.
@@ -123,12 +143,16 @@ pub enum Action {
     },
     Scroll {
         target: Target,
-        top: Option<f32>,
-        left: Option<f32>,
+        top: Option<Measure>,
+        left: Option<Measure>,
         into: bool,
-        /// Into the middle of what scrolls it, not its top (`block: 'center'`).
+        /// Into the middle of what scrolls it, not to its top (`block: 'center'`).
         centre: bool,
     },
+    /// The pointer moved, pressed and let go, a button held from one to the next (`user.pointer([…])`).
+    Pointer(Vec<Pointing>),
+    /// The words an element holds selected, as dragging over them selects them.
+    SelectWords(Target),
     Caret {
         target: Target,
         start: Caret,
@@ -140,6 +164,15 @@ pub enum Action {
         frames: Option<u32>,
     },
     ClearCalls(Spy),
+}
+
+/// One thing the pointer does: to an element, or to a place in the window (`coords`, an expression).
+#[derive(Clone, Debug)]
+pub struct Pointing {
+    pub target: Option<Target>,
+    pub coords: Option<Value>,
+    pub down: bool,
+    pub up: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -193,8 +226,6 @@ pub enum Assert {
         inline: bool,
     },
     Value(Value),
-    /// The same value as another field's.
-    ValueOf(Box<Target>),
     DisplayValue(Vec<Text>),
     Name(Option<Text>),
     Description(Option<Text>),
@@ -204,11 +235,6 @@ pub enum Assert {
         max: Option<usize>,
     },
     Texts(Value),
-    /// An attribute of each of a list, in order.
-    Attributes {
-        name: String,
-        values: Value,
-    },
     FocusWithin,
     Same(Target),
     Contains(Target),
@@ -233,7 +259,7 @@ pub struct Spy {
 }
 
 impl Spy {
-    fn read(value: &Value, key: &str) -> Result<Spy> {
+    pub fn read(value: &Value, key: &str) -> Result<Spy> {
         Ok(Spy {
             path: text_at(value, key)?,
             local: value.get("local").and_then(Value::as_bool) == Some(true),
@@ -273,6 +299,8 @@ pub enum Measure {
         op: String,
         of: Vec<Measure>,
     },
+    /// The number an expression comes to.
+    Js(Value),
 }
 
 #[derive(Clone, Debug)]
@@ -294,10 +322,8 @@ pub struct Target {
     pub wait: Option<Duration>,
     /// `getByText`'s `selector`: only an element matching it is found by its text.
     pub matching: Option<String>,
-    /// Only one with this attribute, as this.
-    pub having: Option<(String, String)>,
-    /// Only one that scrolls down and holds more than it shows.
-    pub scrolls: bool,
+    /// `getByText`'s `ignore`: an element matching it isn't found by its text.
+    pub ignore: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -332,6 +358,9 @@ pub enum By {
     },
     /// The elements a CSS selector matches (`querySelector`), among those the kit's CSS engine drew.
     Selector(String),
+    /// What an expression comes to, once worked out ([`By::Given`]).
+    Js(Value),
+    Given(super::targets::Found),
 }
 
 /// What `closest` looks for.
@@ -566,7 +595,10 @@ fn step(value: &Value) -> Result<Step> {
         )?)
     } else if let Some(asked) = value.get("if") {
         Kind::If {
-            check: check(asked)?,
+            asked: match asked.get("expect") {
+                Some(_) => Asked::Expect(asked.clone()),
+                None => Asked::Check(Box::new(check(asked)?)),
+            },
             then: steps(value.get("steps").unwrap_or(&Value::Array(Vec::new())))?,
             otherwise: steps(value.get("else").unwrap_or(&Value::Array(Vec::new())))?,
         }
@@ -575,6 +607,19 @@ fn step(value: &Value) -> Result<Step> {
             target: Target::read(target)?,
             keep: text_at(value, "as")?,
             steps: steps(value.get("steps").context("an each has its steps")?)?,
+        }
+    } else if value.get("let").is_some() {
+        Kind::Let {
+            name: text_at(value, "let")?,
+            said: value["js"].clone(),
+        }
+    } else if value.get("expect").is_some() {
+        Kind::Expect(value.clone())
+    } else if value.get("loop").is_some() {
+        Kind::Loop {
+            name: text_at(value, "loop")?,
+            of: value["of"].clone(),
+            steps: steps(value.get("steps").context("a loop has its steps")?)?,
         }
     } else if let Some(said) = value.get("measure") {
         Kind::Measure {
@@ -686,11 +731,27 @@ fn action(value: &Value) -> Result<Action> {
         },
         "scroll" => Action::Scroll {
             target: target()?,
-            top: number("top").map(|top| top as f32),
-            left: number("left").map(|left| left as f32),
+            top: value.get("top").map(measure).transpose()?,
+            left: value.get("left").map(measure).transpose()?,
             into: value.get("into").and_then(Value::as_bool) == Some(true),
             centre: value.get("centre").and_then(Value::as_bool) == Some(true),
         },
+        "pointer" => Action::Pointer(
+            (value["actions"].as_array())
+                .context("a pointer has its actions")?
+                .iter()
+                .map(|one| {
+                    let keys = one["keys"].as_str().unwrap_or_default();
+                    Ok(Pointing {
+                        target: one.get("target").map(Target::read).transpose()?,
+                        coords: one.get("coords").cloned(),
+                        down: matches!(keys, "[MouseLeft>]" | "[MouseLeft]"),
+                        up: matches!(keys, "[/MouseLeft]" | "[MouseLeft]"),
+                    })
+                })
+                .collect::<Result<_>>()?,
+        ),
+        "selectWords" => Action::SelectWords(target()?),
         "caret" => Action::Caret {
             target: target()?,
             start: caret("start")?,
@@ -757,7 +818,6 @@ fn check(value: &Value) -> Result<Check> {
             name: text_at(value, "name")?,
             value: optional_text(value, "value")?,
         },
-        "value" if value.get("of").is_some() => Assert::ValueOf(Box::new(target_at(value, "of")?)),
         "value" => Assert::Value(value.get("value").cloned().unwrap_or(Value::Null)),
         "displayValue" => Assert::DisplayValue(
             value
@@ -774,10 +834,6 @@ fn check(value: &Value) -> Result<Check> {
             count: count("count"),
             min: count("min"),
             max: count("max"),
-        },
-        "attributes" => Assert::Attributes {
-            name: value["name"].as_str().unwrap_or_default().to_owned(),
-            values: value.get("values").cloned().unwrap_or(Value::Null),
         },
         "texts" => Assert::Texts(value.get("texts").cloned().unwrap_or(Value::Null)),
         "focusWithin" => Assert::FocusWithin,
@@ -802,7 +858,10 @@ fn check(value: &Value) -> Result<Check> {
     })
 }
 
-fn measure(value: &Value) -> Result<Measure> {
+pub(super) fn measure(value: &Value) -> Result<Measure> {
+    if let Some(said) = value.get("js") {
+        return Ok(Measure::Js(said.clone()));
+    }
     if let Some(number) = value.as_f64() {
         return Ok(Measure::Number(number));
     }
@@ -893,6 +952,8 @@ impl Target {
             By::Body
         } else if let Some(selector) = value.get("selector").and_then(Value::as_str) {
             By::Selector(selector.to_owned())
+        } else if let Some(said) = value.get("js") {
+            By::Js(said.clone())
         } else if let Some(walk) = value.get("walk").and_then(Value::as_str) {
             By::Walk {
                 walk: match walk {
@@ -937,12 +998,57 @@ impl Target {
                 .get("matching")
                 .and_then(Value::as_str)
                 .map(str::to_owned),
-            having: value.get("having").and_then(|having| {
-                let text = |key: &str| having[key].as_str().map(str::to_owned);
-                Some((text("name")?, text("value")?))
-            }),
-            scrolls: flag("scrolls") == Some(true),
+            ignore: value
+                .get("ignore")
+                .and_then(Value::as_str)
+                .map(str::to_owned),
         })
+    }
+
+    /// A target that stands for none, while another is worked out in its place.
+    pub fn nothing() -> Target {
+        Target {
+            by: By::Given(super::targets::Found::One(None)),
+            scope: Scope::Root,
+            all: false,
+            index: None,
+            wait: None,
+            matching: None,
+            ignore: None,
+        }
+    }
+
+    /// The targets it is found by: what it is looked for in, and what a walk starts from.
+    pub fn inside(&mut self) -> Vec<&mut Target> {
+        let mut inside: Vec<&mut Target> = Vec::new();
+        if let Scope::Within(within) = &mut self.scope {
+            inside.push(within);
+        }
+        if let By::Closest { of, .. } | By::Walk { of, .. } = &mut self.by {
+            inside.push(of);
+        }
+        inside
+    }
+
+    /// The expression it is, where it is one.
+    pub fn expression(&self) -> Option<Value> {
+        match &self.by {
+            By::Js(said) => Some(said.clone()),
+            _ => None,
+        }
+    }
+
+    /// Whether it, or a target it is found by, is an expression to work out.
+    pub fn works(&self) -> bool {
+        let inside = |target: &Target| target.works();
+        matches!(self.by, By::Js(_))
+            || matches!(&self.scope, Scope::Within(within) if inside(within))
+            || matches!(&self.by, By::Closest { of, .. } | By::Walk { of, .. } if inside(of))
+    }
+
+    /// Makes it what its expression came to.
+    pub fn found(&mut self, found: super::targets::Found) {
+        self.by = By::Given(found);
     }
 }
 

@@ -206,17 +206,17 @@ interface Target {
   readonly selector?: string
   /** getByText's `selector`: only the elements matching it are found by their text. */
   readonly matching?: string
+  /** getByText's `ignore`: the elements matching it aren't found by their text. */
+  readonly ignore?: string
   /** Where it is looked for: the story's root when left out, the whole document (what floats over it), or in an element. */
   readonly in?: 'document' | Target
   /** Every match (getAll…); with `index`, the one at that place, from the end when negative. */
   readonly all?: true
   readonly index?: number
-  /** Only an element with this attribute (`rows.find((row) => row.getAttribute('aria-selected') === 'true')`). */
-  readonly having?: { readonly name: string; readonly value: string }
-  /** Only an element that scrolls down and holds more than it shows. */
-  readonly scrolls?: true
   /** It may not be there yet: looked for again until it is, up to 1000 ms or this many (findBy…). */
   readonly wait?: true | number
+  /** The element (or list) an expression of the play's comes to, worked out by the runner (README, "Expressions"). */
+  readonly js?: Json
 }
 
 type Step = { readonly [key: string]: Json | undefined }
@@ -258,8 +258,6 @@ type V =
   | { readonly k: 'prop'; readonly t: Target; readonly prop: 'attribute' | 'hasAttribute'; readonly attribute: string }
   /** The text of each of several elements: `items.map((item) => item.textContent)`. */
   | { readonly k: 'texts'; readonly t: Target }
-  /** An attribute of each of several elements: `items.map((item) => item.getAttribute('alt'))`. */
-  | { readonly k: 'attributes'; readonly t: Target; readonly attribute: string }
   /**
    * A mock handler (`fn()`), by the arg it is (its path in the args), or by its own name where it isn't one (`local`),
    * and then by the prop the story hands it to a component as, where it hands it to one alone (`prop`).
@@ -285,6 +283,13 @@ type V =
   | { readonly k: 'context'; readonly story: StoryPlay }
   /** document.activeElement. */
   | { readonly k: 'active' }
+  /** What only the page can work out, as the expression the runner works out (README, "Expressions"). */
+  | { readonly k: 'js'; readonly e: Json }
+  /** A DOM event the play makes to dispatch: `new PointerEvent('pointerdown', { clientX })`. */
+  | { readonly k: 'event'; readonly type: string; readonly init?: Json }
+  /** The document's selection, and a range the play makes to select the words of an element. */
+  | { readonly k: 'selection' }
+  | { readonly k: 'range'; words?: Target }
   /** A name whose declaration couldn't be said: any later use of it can't either. */
   | { readonly k: 'unknown'; readonly why: string }
 
@@ -376,6 +381,8 @@ const SAFE_GLOBALS = new Set([
   'isNaN',
   'isFinite',
   'encodeURIComponent',
+  'btoa',
+  'atob',
   'decodeURIComponent',
   'File',
   'Blob',
@@ -682,6 +689,7 @@ const query = (
       const said = option === 'name' || option === 'description' ? textOf(setting) : (setting as boolean | number | string)
       target = { ...target, [option]: said }
     } else if (option === 'exact' && setting === false) target = { ...target, exact: false }
+    else if (by === 'Text' && option === 'ignore' && typeof setting === 'string') target = { ...target, ignore: setting }
     else if (option === 'exact' || (option === 'selector' && setting === '*') || option === 'timeout') continue
     else if (by === 'Text' && option === 'selector' && typeof setting === 'string' && /^h[1-6]$/.test(setting)) {
       // A heading's text (`{ selector: 'h2' }`) is its name: found as the heading it is.
@@ -730,6 +738,17 @@ const keep = (value: V, name: string, run: Run, out: Step[]): V => {
     out.push({ find: value.t as Json, as: ref })
     return { k: 'els', t: { ref, all: true } }
   }
+  // An object made of what the page shows (`{ clientX: box.left }`) is what it was then.
+  if (value.k === 'object' && !value.base) {
+    const made = [...value.props.values()].map((get) => get().k)
+    if (made.some((k) => k !== 'static') && made.every((k) => k === 'static' || k === 'js' || k === 'measure'))
+      return keep({ k: 'js', e: saidAs(value, run) }, name, run, out)
+  }
+  if (value.k === 'js') {
+    const as = refName(run, name)
+    out.push({ let: as, js: value.e })
+    return { k: 'js', e: { n: as } }
+  }
   if (value.k === 'scope' && typeof value.in === 'object' && value.in.ref === undefined) {
     const ref = refName(run, name)
     out.push({ find: value.in as Json, as: ref })
@@ -741,6 +760,7 @@ const keep = (value: V, name: string, run: Run, out: Step[]): V => {
 const elementOf = (value: V, what: string): Target => {
   if (value.k === 'el') return value.t
   if (value.k === 'root') return { root: true }
+  if (value.k === 'js') return { js: value.e }
   if (value.k === 'body') return unported(`${what} the document's body`)
   if (value.k === 'active') return unported(`${what} whatever has focus`)
   return unported(`${what} something that isn't an element it found`)
@@ -822,11 +842,13 @@ const BOX = new Set(['top', 'left', 'bottom', 'right', 'width', 'height', 'x', '
 const measureOf = (value: V): Json | undefined => {
   if (value.k === 'static' && typeof value.v === 'number') return value.v
   if (value.k === 'measure') return value.m
+  if (value.k === 'js') return { js: value.e }
   return undefined
 }
 
 /** One of several: `items[1]`, `items.at(-1)`. */
 const nth = (value: V, index: number): V => {
+  if (value.k === 'js') return { k: 'js', e: { do: [value.e, 'at', [{ v: index }]] } }
   if (value.k !== 'els') return unported("an item of something that isn't a list it found")
   if (value.t.index !== undefined) return unported('an item of an item')
   return { k: 'el', t: { ...value.t, index } }
@@ -875,6 +897,7 @@ const bind = (name: TS.BindingName, value: V, env: Env, run: Run, out: Step[], r
         const got = (value.v as Record<string, unknown> | null | undefined)?.[named]
         part = { k: 'static', v: got === undefined && element.initializer ? staticValue(element.initializer, env, run.story.file) : got }
       } else if (value.k === 'scope' || value.k === 'lib') part = { k: 'method', of: value, name: named }
+      else if (value.k === 'js') part = { k: 'js', e: { get: [value.e, named] } }
       else return unported('a pattern over something worked out from the page')
       bind(element.name, part, env, run, out, reassign)
     }
@@ -890,6 +913,9 @@ const bind = (name: TS.BindingName, value: V, env: Env, run: Run, out: Step[], r
       const found = keep(value, 'items', run, out)
       part = nth(found, index)
       value = found
+    } else if (value.k === 'js') {
+      value = keep(value, 'items', run, out)
+      part = nth(value, index)
     } else return unported('a pattern over something worked out from the page')
     bind(element.name, part, env, run, out, reassign)
   })
@@ -1041,9 +1067,35 @@ const userEvent = (method: string, args: readonly TS.Expression[], env: Env, run
     }
     case 'setup':
       return { k: 'lib', name: 'userEvent' }
+    case 'pointer': {
+      const given = args[0] && unwrap(args[0])
+      if (!given) return unported('a pointer that does nothing')
+      const each = ts.isArrayLiteralExpression(given) ? given.elements : [given]
+      out.push({ do: 'pointer', actions: each.map((one) => pointerAction(unwrap(one), env, run, out)) })
+      return { k: 'static', v: undefined }
+    }
     default:
       return unported(`user-event's ${method}`)
   }
+}
+
+/** One of what `user.pointer([…])` does: a button pressed or let go, on an element, at a place in the window. */
+const pointerAction = (node: TS.Expression, env: Env, run: Run, out: Step[]): Json => {
+  if (!ts.isObjectLiteralExpression(node)) return unported("a pointer's action that isn't said outright")
+  const action: Record<string, Json> = {}
+  for (const property of node.properties) {
+    if (!ts.isPropertyAssignment(property) || !ts.isIdentifier(property.name)) return unported("a pointer's action made of another")
+    const name = property.name.text
+    if (name === 'coords') action.coords = exprOf(property.initializer, env, run)
+    else if (name === 'target') action.target = elementOf(evaluate(property.initializer, env, run, out), 'pointing at') as Json
+    else if (name === 'keys') {
+      const keys = evaluate(property.initializer, env, run, out)
+      if (keys.k !== 'static' || !['[MouseLeft>]', '[/MouseLeft]', '[MouseLeft]'].includes(String(keys.v)))
+        return unported("a pointer's button other than the first")
+      action.keys = String(keys.v)
+    } else return unported(`a pointer's ${name}`)
+  }
+  return action
 }
 
 /** Testing Library's fireEvent: one DOM event, as the play fires it. */
@@ -1106,6 +1158,36 @@ const expected = (node: TS.Expression, env: Env, run: Run, out: Step[]): Json =>
 const libName = (name: string, run: Run, wanted: string) => {
   const imported = run.story.file.imports.get(name)
   return imported && TESTING.has(imported.from) && imported.name === wanted ? name : undefined
+}
+
+/** expect's matchers of any value, not of an element alone. */
+const ANY_VALUE =
+  /^(toBe|toEqual|toStrictEqual|toBeNull|toBeUndefined|toBeDefined|toBeTruthy|toBeFalsy|toContain|toMatch|toHaveLength|toBeCloseTo|toBe(Greater|Less)Than(OrEqual)?)$/
+
+/** A check of what only the page can work out: the subject and what it is held to as expressions, by expect's matcher. */
+const expectation = (
+  subjectNode: TS.Expression,
+  negated: boolean,
+  matcher: string,
+  args: readonly TS.Expression[],
+  env: Env,
+  run: Run,
+  out: Step[],
+  why: Unported,
+): void => {
+  try {
+    const not = negated ? { not: true } : {}
+    const subject = exprOf(subjectNode, env, run)
+    const given = args.map((arg) => exprOf(arg, env, run))
+    // `toHaveAttribute(name, value)`, its value worked out from the page.
+    if (matcher === 'toHaveAttribute' && given.length === 2)
+      out.push({ expect: { do: [subject, 'getAttribute', [given[0]!]] }, to: 'toBe', args: [given[1]!], ...not })
+    else if (ANY_VALUE.test(matcher)) out.push({ expect: subject, to: matcher, args: given, ...not })
+    else throw why
+  } catch (error) {
+    if (!(error instanceof Unported)) throw error
+    throw why
+  }
 }
 
 /** What `expect(subject).matcher(…)` checks, as a step. */
@@ -1191,14 +1273,6 @@ const assertion = (
   // What an element has.
   if (subject.k === 'prop') {
     const target = subject.t as Json
-    // `expect(field.value).toBe(other.value)`.
-    if (subject.prop === 'value' && matcher === 'toBe' && args[0] && !isStatic(unwrap(args[0]), env, run.story.file)) {
-      const other = evaluate(args[0], env, run, out)
-      if (other.k === 'prop' && other.prop === 'value') {
-        out.push({ assert: 'value', target, of: other.t as Json, ...not })
-        return
-      }
-    }
     const want = arg(0)
     if (matcher === 'toBe' || matcher === 'toEqual' || matcher === 'toStrictEqual') {
       if (subject.prop === 'text' && typeof want === 'string') out.push({ assert: 'text', target, equals: want, ...not })
@@ -1253,22 +1327,6 @@ const assertion = (
       return
     }
     return unported(`an element's ${subject.prop} ${matcher}`)
-  }
-  if (subject.k === 'attributes') {
-    if (matcher === 'toHaveLength') {
-      const count = arg(0)
-      if (typeof count !== 'number') return unported('a count worked out from the page')
-      out.push({ assert: 'count', target: subject.t as Json, count, ...not })
-      return
-    }
-    if ((matcher === 'toEqual' || matcher === 'toStrictEqual') && args[0]) {
-      const want = expected(args[0], env, run, out)
-      if (Array.isArray(want)) {
-        out.push({ assert: 'attributes', target: subject.t as Json, name: subject.attribute, values: want, ...not })
-        return
-      }
-    }
-    return unported(`a list's attributes ${matcher}`)
   }
   if (subject.k === 'texts') {
     if ((matcher === 'toEqual' || matcher === 'toStrictEqual') && args[0]) {
@@ -1338,8 +1396,10 @@ const assertion = (
     }
     return unported(`a list's ${matcher}`)
   }
-  if (subject.k === 'el') {
-    const target = subject.t as Json
+  // An element an expression comes to is checked as any other, but by a matcher any value has.
+  if (subject.k === 'js' && ANY_VALUE.test(matcher)) return unported(`what the page works out ${matcher}`)
+  if (subject.k === 'el' || subject.k === 'js') {
+    const target = (subject.k === 'js' ? { js: subject.e } : subject.t) as Json
     switch (matcher) {
       case 'toBeInTheDocument':
       case 'toBeTruthy':
@@ -1677,9 +1737,10 @@ const member = (value: V, name: string, run: Run): V => {
       return unported(`an element's ${name}`)
     case 'style':
       return { k: 'prop', t: value.t, prop: 'style', attribute: name.replace(/[A-Z]/g, (capital) => `-${capital.toLowerCase()}`) }
+    case 'js':
+      return { k: 'js', e: { get: [value.e, name] } }
     case 'els':
     case 'texts':
-    case 'attributes':
       if (name === 'length') return { k: 'count', t: value.t }
       return unported(`a list's ${name}`)
     case 'rect':
@@ -1750,8 +1811,372 @@ const bySelector = (
   return { k: 'el', t: target, maybe: true }
 }
 
-/** What an expression is, its steps (a press inside it, a helper it calls) appended to `out`. */
+/* ---- What only the page can work out ----------------------------------------------------------------------------- */
+
+const GLOBALS = new Set(['Math', 'Number', 'Array', 'Object', 'String', 'JSON', 'Boolean'])
+const GLOBAL_FUNCTIONS = new Set(['getComputedStyle', 'parseFloat', 'parseInt', 'String', 'Number', 'Boolean'])
+/** What an element does to the page, which an expression mustn't. */
+const DOES = new Set([
+  'focus',
+  'blur',
+  'click',
+  'dispatchEvent',
+  'scrollTo',
+  'scroll',
+  'scrollBy',
+  'scrollIntoView',
+  'setSelectionRange',
+  'select',
+  'setAttribute',
+  'removeAttribute',
+  'remove',
+  'append',
+  'addRange',
+  'removeAllRanges',
+  'defineProperty',
+  'play',
+  'mockClear',
+])
+const OPERATORS: Partial<Record<TS.SyntaxKind, string>> = {
+  [ts.SyntaxKind.PlusToken]: '+',
+  [ts.SyntaxKind.MinusToken]: '-',
+  [ts.SyntaxKind.AsteriskToken]: '*',
+  [ts.SyntaxKind.SlashToken]: '/',
+  [ts.SyntaxKind.PercentToken]: '%',
+  [ts.SyntaxKind.EqualsEqualsEqualsToken]: '===',
+  [ts.SyntaxKind.EqualsEqualsToken]: '==',
+  [ts.SyntaxKind.ExclamationEqualsEqualsToken]: '!==',
+  [ts.SyntaxKind.ExclamationEqualsToken]: '!=',
+  [ts.SyntaxKind.LessThanToken]: '<',
+  [ts.SyntaxKind.LessThanEqualsToken]: '<=',
+  [ts.SyntaxKind.GreaterThanToken]: '>',
+  [ts.SyntaxKind.GreaterThanEqualsToken]: '>=',
+  [ts.SyntaxKind.AmpersandAmpersandToken]: '&&',
+  [ts.SyntaxKind.BarBarToken]: '||',
+  [ts.SyntaxKind.QuestionQuestionToken]: '??',
+}
+
+/** A value of the play's as an expression that comes to it. */
+const saidAs = (value: V, run: Run): Json => {
+  switch (value.k) {
+    case 'js':
+      return value.e
+    case 'static':
+      if (typeof value.v === 'function') return unported('a function worked out from the page')
+      return { v: json(value.v, run.story) }
+    case 'root':
+      return { q: { root: true } }
+    case 'body':
+      return { q: { body: true } }
+    case 'active':
+      return { q: { focused: true } }
+    case 'el':
+      return { q: value.t as Json, ...(value.maybe ? { maybe: true } : {}) }
+    case 'els':
+      return { q: value.t as Json }
+    case 'texts':
+      return { do: [{ q: value.t as Json }, 'map', [{ fn: ['one'], is: { get: [{ n: 'one' }, 'textContent'] } }]] }
+    case 'count':
+      return { get: [{ q: value.t as Json }, 'length'] }
+    case 'measure':
+      return { m: value.m }
+    case 'rect':
+      return value.measured === undefined ? { do: [{ q: value.t as Json }, 'getBoundingClientRect', []] } : { rect: value.measured }
+    case 'style':
+      return { get: [{ q: value.t as Json }, 'style'] }
+    case 'prop': {
+      const of: Json = { q: value.t as Json }
+      if (value.prop === 'text') return { get: [of, 'textContent'] }
+      if (value.prop === 'attribute' && value.attribute === 'class') return { get: [of, 'className'] }
+      if (value.prop === 'attribute' || value.prop === 'hasAttribute')
+        return { do: [of, value.prop === 'attribute' ? 'getAttribute' : 'hasAttribute', [{ v: value.attribute }]] }
+      if (value.prop === 'style') return { do: [{ get: [of, 'style'] }, 'getPropertyValue', [{ v: value.attribute }]] }
+      if (value.prop === 'focused') return { op: ['===', of, { q: { focused: true } }] }
+      if (value.prop === 'focusWithin') return { do: [of, 'contains', [{ q: { focused: true } }]] }
+      return { get: [of, value.prop === 'tag' ? 'tagName' : value.prop] }
+    }
+    case 'fn':
+      return functionOf(value.node, value.env, run)
+    case 'object':
+      if (value.base) return unported("the play's context in what the page works out")
+      return { object: [...value.props].map(([key, get]) => [key, saidAs(get(), run)]) }
+    case 'spy':
+      return { spy: value.name, ...(value.local ? { local: true, ...(value.prop === undefined ? {} : { prop: value.prop }) } : {}) }
+    default:
+      return unported(`a ${value.k} in what the page works out`)
+  }
+}
+
+/** The names a pattern binds, as the runner binds them: a name, or a list's or an object's parts by their places. */
+const patternOf = (name: TS.BindingName, inner: Env): Json => {
+  if (ts.isIdentifier(name)) {
+    inner.set(name.text, { k: 'js', e: { n: name.text } })
+    return name.text
+  }
+  if (name.elements.some((element) => !ts.isOmittedExpression(element) && (element.dotDotDotToken || element.initializer)))
+    return unported('a pattern with a default or a rest')
+  if (ts.isArrayBindingPattern(name))
+    return { list: name.elements.map((element) => (ts.isOmittedExpression(element) ? null : patternOf(element.name, inner))) }
+  return {
+    parts: name.elements.map((element) => [
+      ts.isIdentifier(element.propertyName ?? element.name)
+        ? ((element.propertyName ?? element.name) as TS.Identifier).text
+        : unported('a computed name in a pattern'),
+      patternOf(element.name, inner),
+    ]),
+  }
+}
+
+/**
+ * A function of the play's, as the runner calls it: its parameters, and what it comes to or its statements. A parameter
+ * whose value is `known` has it written in, and isn't one the runner gives.
+ */
+const functionOf = (node: FunctionLike, env: Env, run: Run, known: readonly (V | undefined)[] = []): Json => {
+  if (node.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.AsyncKeyword)) return unported('a function that waits')
+  if (run.depth > 12) return unported('a helper that calls itself too deep')
+  run.depth += 1
+  try {
+    const inner = new Env(env)
+    const fn = node.parameters.flatMap((parameter, index) => {
+      const value = known[index]
+      if (value && ts.isIdentifier(parameter.name)) {
+        inner.set(parameter.name.text, value)
+        return []
+      }
+      return value || parameter.dotDotDotToken || parameter.initializer
+        ? unported('a parameter with a default or a rest')
+        : [patternOf(parameter.name, inner)]
+    })
+    const body = node.body
+    if (!body) return unported('a function with no body')
+    if (ts.isBlock(body)) return { fn, does: blockOf(body.statements, new Env(inner), run) }
+    return { fn, is: exprOf(body, inner, run) }
+  } finally {
+    run.depth -= 1
+  }
+}
+
+/** The statements of a function that only reads the page. */
+const blockOf = (list: readonly TS.Statement[], env: Env, run: Run): Json =>
+  list.flatMap((statement): Json[] => {
+    if (ts.isVariableStatement(statement))
+      return statement.declarationList.declarations.map((declaration) => {
+        const be: Json = declaration.initializer ? exprOf(declaration.initializer, env, run) : { v: { $undefined: true } }
+        return { let: patternOf(declaration.name, env), be }
+      })
+    if (ts.isReturnStatement(statement))
+      return [{ ret: statement.expression ? exprOf(statement.expression, env, run) : { v: { $undefined: true } } }]
+    if (ts.isIfStatement(statement))
+      return [
+        {
+          when: exprOf(statement.expression, env, run),
+          yes: blockOf([statement.thenStatement], new Env(env), run),
+          no: statement.elseStatement ? blockOf([statement.elseStatement], new Env(env), run) : [],
+        },
+      ]
+    if (ts.isBlock(statement)) return blockOf(statement.statements, new Env(env), run) as Json[]
+    if (ts.isForOfStatement(statement) && ts.isVariableDeclarationList(statement.initializer)) {
+      const inner = new Env(env)
+      const of = exprOf(statement.expression, env, run)
+      return [{ for: patternOf(statement.initializer.declarations[0]!.name, inner), of, do: blockOf([statement.statement], inner, run) }]
+    }
+    if (ts.isThrowStatement(statement)) return [{ throw: sourceOf(statement.expression) }]
+    if (ts.isExpressionStatement(statement)) {
+      // A name of the function's own set again: `line += word`.
+      const at = unwrap(statement.expression)
+      const operator = ts.isBinaryExpression(at) ? at.operatorToken.kind : undefined
+      if (ts.isBinaryExpression(at) && ts.isIdentifier(at.left) && env.get(at.left.text)?.k === 'js') {
+        const value = exprOf(at.right, env, run)
+        if (operator === ts.SyntaxKind.EqualsToken) return [{ set: at.left.text, be: value }]
+        if (operator === ts.SyntaxKind.PlusEqualsToken) return [{ set: at.left.text, be: { op: ['+', { n: at.left.text }, value] } }]
+      }
+    }
+    return unported(`a ${ts.SyntaxKind[statement.kind]} in what the page works out`)
+  })
+
+/**
+ * An expression as the runner works it out, on the page as it is then (README, "Expressions"): what the play says, with
+ * the names it knows without the page given as they are and its helpers written in. Only what reads the page: one that
+ * does something to it, or waits, can't be said so.
+ */
+const exprOf = (node: TS.Expression, env: Env, run: Run): Json => {
+  const at = unwrap(node)
+  const file = run.story.file
+  if (ts.isArrowFunction(at) || ts.isFunctionExpression(at)) return functionOf(at, env, run)
+  if (isStatic(at, env, file)) {
+    const value = staticValue(at, env, file)
+    if (isMock(value)) return saidAs(spyOf(value, run, ts.isIdentifier(at) ? at.text : undefined), run)
+    if (typeof value !== 'function') return { v: json(value, run.story) }
+  }
+  if (ts.isIdentifier(at)) {
+    if (!env.has(at.text) && at.text === 'document') return { q: { body: true } }
+    return saidAs(resolveName(at.text, env, run), run)
+  }
+  if (ts.isPropertyAccessExpression(at)) {
+    const owner = unwrap(at.expression)
+    if (ts.isIdentifier(owner) && owner.text === 'document' && !env.has('document'))
+      return saidAs(member({ k: 'document' }, at.name.text, run), run)
+    return { get: [exprOf(at.expression, env, run), at.name.text] }
+  }
+  if (ts.isElementAccessExpression(at)) return { get: [exprOf(at.expression, env, run), exprOf(at.argumentExpression, env, run)] }
+  if (ts.isConditionalExpression(at))
+    return { pick: [exprOf(at.condition, env, run), exprOf(at.whenTrue, env, run), exprOf(at.whenFalse, env, run)] }
+  if (ts.isPrefixUnaryExpression(at)) {
+    if (at.operator === ts.SyntaxKind.ExclamationToken) return { op: ['!', exprOf(at.operand, env, run)] }
+    if (at.operator === ts.SyntaxKind.MinusToken) return { op: ['-', { v: 0 }, exprOf(at.operand, env, run)] }
+    return unported('a value worked out from the page')
+  }
+  if (ts.isBinaryExpression(at)) {
+    const operator = OPERATORS[at.operatorToken.kind]
+    if (!operator) return unported(`${ts.SyntaxKind[at.operatorToken.kind]} in what the page works out`)
+    return { op: [operator, exprOf(at.left, env, run), exprOf(at.right, env, run)] }
+  }
+  if (ts.isTemplateExpression(at))
+    return at.templateSpans.reduce<Json>(
+      (said, span) => ({ op: ['+', { op: ['+', said, exprOf(span.expression, env, run)] }, { v: span.literal.text }] }),
+      { v: at.head.text },
+    )
+  if (ts.isArrayLiteralExpression(at))
+    return {
+      list: at.elements.map((one) => (ts.isSpreadElement(one) ? { spread: exprOf(one.expression, env, run) } : exprOf(one, env, run))),
+    }
+  if (ts.isObjectLiteralExpression(at))
+    return {
+      object: at.properties.map((one): Json => {
+        if (ts.isSpreadAssignment(one)) return { spread: exprOf(one.expression, env, run) }
+        if (ts.isPropertyAssignment(one) && (ts.isIdentifier(one.name) || ts.isStringLiteral(one.name)))
+          return [one.name.text, exprOf(one.initializer, env, run)]
+        if (ts.isShorthandPropertyAssignment(one)) return [one.name.text, exprOf(one.name, env, run)]
+        return unported('an object with members of its own making')
+      }),
+    }
+  if (ts.isCallExpression(at)) return callOf(at, env, run)
+  return unported(`${ts.SyntaxKind[at.kind]} in what the page works out`)
+}
+
+/** A call that only reads the page: a query, a method of what it finds, a helper of the file's written in. */
+const callOf = (at: TS.CallExpression, env: Env, run: Run): Json => {
+  const callee = unwrap(at.expression)
+  const args = () => at.arguments.map((arg) => (ts.isSpreadElement(arg) ? unported('spread arguments') : exprOf(arg, env, run)))
+  if (ts.isIdentifier(callee)) {
+    if (GLOBAL_FUNCTIONS.has(callee.text) && !env.has(callee.text)) return { call: [{ global: callee.text }, args()] }
+    const fn = resolveName(callee.text, env, run)
+    if (fn.k === 'fn') {
+      // A helper given what the play knows, or where to look (`order(nav)`, nav a `within(…)`), has it written in; what
+      // only the page works out it is given as it runs.
+      const known = at.arguments.map((arg): V | undefined => {
+        const bare = unwrap(arg)
+        if (isStatic(bare, env, run.story.file)) return { k: 'static', v: staticValue(bare, env, run.story.file) }
+        const value = ts.isIdentifier(bare) ? env.get(bare.text) : undefined
+        return value?.k === 'scope' ? value : undefined
+      })
+      const worked = at.arguments.filter((_, index) => known[index] === undefined).map((arg) => exprOf(arg, env, run))
+      return { call: [functionOf(fn.node, fn.env, run, known), worked] }
+    }
+    if (fn.k === 'js') return { call: [fn.e, args()] }
+    if (fn.k !== 'static' || typeof fn.v !== 'function') return unported(`calling ${callee.text} in what the page works out`)
+    // The kit's own helper, from its module: by its source, where it is a plain function of what it's given.
+    return { call: [importedOf(callee.text, run), args()] }
+  }
+  if (!ts.isPropertyAccessExpression(callee)) return unported('calling what the page works out')
+  const method = callee.name.text
+  const owner = unwrap(callee.expression)
+  if (ts.isIdentifier(owner) && !env.has(owner.text)) {
+    if (libName(owner.text, run, 'expect') !== undefined) return { v: expected(at, env, run, []) }
+    if (GLOBALS.has(owner.text) && !DOES.has(method)) return { do: [{ global: owner.text }, method, args()] }
+  }
+  // Testing Library's queries, of a scope: `within(card).getAllByRole('button')`.
+  if (QUERY.test(method)) {
+    const scope = scopeOf(callee.expression, env, run)
+    const matcher = at.arguments[0] && unwrap(at.arguments[0])
+    if (method.endsWith('ByText') && matcher && ts.isArrowFunction(matcher)) return byFunction(method, matcher, scope, env, run)
+    const steps: Step[] = []
+    const found = query(method, scope, at.arguments, env, run, steps)
+    return steps.length === 0 ? saidAs(found, run) : unported('a query that acts on the page')
+  }
+  if (DOES.has(method)) return unported(`${method} in what the page works out`)
+  const of = exprOf(callee.expression, env, run)
+  if (method === 'querySelectorAll' || method === 'querySelector') {
+    const selector = at.arguments[0] ? exprOf(at.arguments[0], env, run) : null
+    return { do: [of, method, [selector]] }
+  }
+  return { do: [of, method, args()] }
+}
+
+/** Where a query looks: `within(…)`, `screen`, a scope kept under a name. */
+const scopeOf = (node: TS.Expression, env: Env, run: Run): 'story' | 'document' | Target => {
+  const at = unwrap(node)
+  if (
+    ts.isCallExpression(at) &&
+    ts.isIdentifier(at.expression) &&
+    libName(at.expression.text, run, 'within') !== undefined &&
+    at.arguments[0]
+  ) {
+    const of = exprOf(at.arguments[0], env, run) as { q?: { root?: true; body?: true } }
+    return of.q?.root ? 'story' : of.q?.body ? 'document' : ({ js: of as Json } as Target)
+  }
+  const steps: Step[] = []
+  const scope = evaluateKnown(at, env, run, steps)
+  if (steps.length > 0) return unported('a query within something that acts on the page')
+  if (scope.k === 'lib' && scope.name === 'screen') return 'document'
+  return scope.k === 'scope' ? scope.in : unported('a query of something that has none')
+}
+
+/** `getByText((_, element) => …)`: every element the function holds of, and the one there is for `getBy…`. */
+const byFunction = (method: string, matcher: TS.ArrowFunction, scope: 'story' | 'document' | Target, env: Env, run: Run): Json => {
+  const inner = new Env(env)
+  const [words, element] = matcher.parameters
+  if (!element || !ts.isIdentifier(element.name) || ts.isBlock(matcher.body)) return unported('a function matches the text')
+  if (words && freeNames(matcher.body).has(words.name.getText())) return unported('a function matches the text')
+  const fn = [patternOf(element.name, inner)]
+  const of: Json = { q: scope === 'story' ? { root: true } : scope === 'document' ? { body: true } : (scope as Json) }
+  const all: Json = { do: [{ do: [of, 'querySelectorAll', [{ v: '*' }]] }, 'filter', [{ fn, is: exprOf(matcher.body, inner, run) }]] }
+  return method.includes('All') ? all : { one: all }
+}
+
+/** A function of a module the stories file imports, from its source: what it reads must be its own. */
+const importedOf = (name: string, run: Run): Json => {
+  const imported = run.story.file.imports.get(name)
+  if (!imported?.from.startsWith('.')) return unported(`calling ${name}`)
+  const path = [imported.from, `${imported.from}.tsx`, `${imported.from}.ts`, join(imported.from, 'index.ts')]
+    .map((one) => join(kit, dirname(run.story.file.file), one))
+    .find((one) => /\.tsx?$/.test(one) && existsSync(one))
+  if (!path) return unported(`calling ${name}`)
+  const source = ts.createSourceFile(path, readFileSync(path, 'utf8'), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX)
+  const declared = source.statements.find(
+    (one): one is TS.FunctionDeclaration => ts.isFunctionDeclaration(one) && one.name?.text === imported.name,
+  )
+  return declared ? functionOf(declared, new Env(null), run) : unported(`calling ${name}`)
+}
+
+/**
+ * What an expression is, its steps (a press inside it, a helper it calls) appended to `out`. One only the page can work
+ * out, and that does nothing to it, is said whole as the expression it is, for the runner to work out.
+ */
 const evaluate = (node: TS.Expression, env: Env, run: Run, out: Step[]): V => {
+  const before = out.length
+  let why: Unported | undefined
+  try {
+    const value = evaluateKnown(node, env, run, out)
+    if (!out.slice(before).some((step) => countUnported([step]) > 0)) return value
+  } catch (error) {
+    if (!(error instanceof Unported)) throw error
+    why = error
+  }
+  try {
+    const e = exprOf(node, env, run)
+    out.length = before
+    return { k: 'js', e }
+  } catch (error) {
+    if (!(error instanceof Unported)) throw error
+    if (why) throw why
+    // Its steps as far as they could be said, with those that couldn't among them.
+    out.length = before
+    return evaluateKnown(node, env, run, out)
+  }
+}
+
+const evaluateKnown = (node: TS.Expression, env: Env, run: Run, out: Step[]): V => {
   const at = unwrap(node)
   if (ts.isAwaitExpression(at) || ts.isVoidExpression(at)) return evaluate(at.expression, env, run, out)
   // A function is the play's to run, step by step, even where it could be worked out.
@@ -1782,17 +2207,17 @@ const evaluate = (node: TS.Expression, env: Env, run: Run, out: Step[]): V => {
     return member(owner, String(index.v), run)
   }
   if (ts.isArrowFunction(at) || ts.isFunctionExpression(at)) return { k: 'fn', node: at, env }
-  // `[...root.querySelectorAll('img')]`: the list a query finds.
-  if (ts.isArrayLiteralExpression(at) && at.elements.length === 1 && ts.isSpreadElement(at.elements[0]!)) {
-    const list = evaluate(at.elements[0].expression, env, run, out)
-    return list.k === 'els' ? list : unported('a list made from the page')
-  }
   if (ts.isCallExpression(at)) return call(at, env, run, out)
   if (ts.isNewExpression(at)) {
     const made = unwrap(at.expression)
     if (ts.isIdentifier(made) && made.text === 'Promise') {
       out.push(timerWait(at, env, run, out))
       return { k: 'static', v: undefined }
+    }
+    if (ts.isIdentifier(made) && made.text.endsWith('Event') && at.arguments?.[0]) {
+      const type = evaluate(at.arguments[0], env, run, out)
+      if (type.k !== 'static') return unported('an event of a type the page says')
+      return { k: 'event', type: String(type.v), ...(at.arguments[1] ? { init: exprOf(at.arguments[1], env, run) } : {}) }
     }
     return unported(`a new ${made.getText()} made from the page`)
   }
@@ -1811,7 +2236,11 @@ const evaluate = (node: TS.Expression, env: Env, run: Run, out: Step[]): V => {
       at.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken ? left.v !== null && left.v !== undefined : Boolean(left.v)
     return keepLeft ? left : evaluate(at.right, env, run, out)
   }
-  if (ts.isBinaryExpression(at) && at.operatorToken.kind === ts.SyntaxKind.EqualsToken) return assign(at, env, run, out)
+  if (
+    ts.isBinaryExpression(at) &&
+    (at.operatorToken.kind === ts.SyntaxKind.EqualsToken || at.operatorToken.kind === ts.SyntaxKind.PlusEqualsToken)
+  )
+    return assign(at, env, run, out)
   if (ts.isObjectLiteralExpression(at)) return objectOf(at, env, run, out)
   const arithmetic: Partial<Record<TS.SyntaxKind, string>> = {
     [ts.SyntaxKind.PlusToken]: '+',
@@ -1846,21 +2275,35 @@ const evaluate = (node: TS.Expression, env: Env, run: Run, out: Step[]): V => {
 /** `x = …` or `element.scrollTop = …`. */
 const assign = (node: TS.BinaryExpression, env: Env, run: Run, out: Step[]): V => {
   const left = unwrap(node.left)
-  const value = evaluate(node.right, env, run, out)
+  // `x += …` sets it to what it is and that more.
+  const more = node.operatorToken.kind === ts.SyntaxKind.PlusEqualsToken
+  const value: V = more
+    ? { k: 'js', e: { op: ['+', exprOf(left, env, run), exprOf(node.right, env, run)] } }
+    : evaluate(node.right, env, run, out)
   if (ts.isIdentifier(left)) {
     bind(left, value, env, run, out, true)
     return value
   }
   if (ts.isPropertyAccessExpression(left) && (left.name.text === 'scrollTop' || left.name.text === 'scrollLeft')) {
     const target = elementOf(evaluate(left.expression, env, run, out), 'scrolling')
-    if (value.k !== 'static' || typeof value.v !== 'number') return unported('scrolling as far as the page says')
-    out.push({ do: 'scroll', target: target as Json, [left.name.text === 'scrollTop' ? 'top' : 'left']: value.v })
-    return value
+    const to = measureOf(value)
+    if (to === undefined) return unported('scrolling as far as the page says')
+    out.push({ do: 'scroll', target: target as Json, [left.name.text === 'scrollTop' ? 'top' : 'left']: to })
+    return { k: 'static', v: undefined }
   }
   return unported('setting something on the page')
 }
 
 const ELEMENT_ACTIONS = new Set(['focus', 'blur', 'click'])
+/** The events a play dispatches itself, by fireEvent's names for them. */
+const DOM_EVENTS: Record<string, string> = {
+  load: 'load',
+  error: 'error',
+  scroll: 'scroll',
+  pointerdown: 'pointerDown',
+  pointermove: 'pointerMove',
+  pointerup: 'pointerUp',
+}
 
 /** A call: a query, a press, a check, a helper, a wait. */
 const call = (node: TS.CallExpression, env: Env, run: Run, out: Step[]): V => {
@@ -1886,7 +2329,14 @@ const call = (node: TS.CallExpression, env: Env, run: Run, out: Step[]): V => {
       if (ts.isIdentifier(expectCallee) && libName(expectCallee.text, run, 'expect') !== undefined && !env.has(expectCallee.text)) {
         const subject = owner.arguments[0]
         if (!subject) return unported('expect of nothing')
-        assertion(subject, negated, callee.name.text, args, env, run, out)
+        const before = out.length
+        try {
+          assertion(subject, negated, callee.name.text, args, env, run, out)
+        } catch (error) {
+          if (!(error instanceof Unported)) throw error
+          out.length = before
+          expectation(subject, negated, callee.name.text, args, env, run, out, error)
+        }
         return { k: 'static', v: undefined }
       }
     }
@@ -1917,6 +2367,8 @@ const call = (node: TS.CallExpression, env: Env, run: Run, out: Step[]): V => {
         if (element?.k === 'root') return { k: 'scope', in: 'story' }
         if (element?.k === 'body' || element?.k === 'document') return { k: 'scope', in: 'document' }
         if (element?.k === 'el') return { k: 'scope', in: element.t }
+        if (element?.k === 'js') return { k: 'scope', in: { js: element.e } }
+        if (element?.k === 'active') return { k: 'scope', in: { focused: true } }
         return unported("within something it didn't find")
       }
       case 'waitFor': {
@@ -1957,27 +2409,6 @@ const statementsOf = (fn: Extract<V, { k: 'fn' }>, run: Run, out: Step[]) => {
   callFunction(fn, [], run, out)
 }
 
-/** `new Event('scroll')`: the event it is; undefined for one made any other way. */
-const eventName = (arg: TS.Expression | undefined): string | undefined => {
-  const made = arg && unwrap(arg)
-  if (!made || !ts.isNewExpression(made) || made.expression.getText() !== 'Event') return undefined
-  const name = made.arguments?.[0]
-  return name && ts.isStringLiteral(name) && made.arguments?.length === 1 ? name.text : undefined
-}
-
-/**
- * What a list's `find` looks for, where a target can say it: the one that scrolls (`overflowY` is `auto`, and it holds
- * more than it shows), or the one with an attribute.
- */
-const onlyThose = (test: TS.Expression): Pick<Target, 'having' | 'scrolls'> | undefined => {
-  if (!ts.isArrowFunction(test) || test.parameters.length !== 1 || ts.isBlock(test.body)) return undefined
-  const one = test.parameters[0]!.name.getText()
-  const said = test.body.getText().replaceAll(/\s+/g, ' ')
-  if (said === `getComputedStyle(${one}).overflowY === 'auto' && ${one}.scrollHeight > ${one}.clientHeight`) return { scrolls: true }
-  const having = /^(\w+)\.getAttribute\('([\w-]+)'\) === '([^']*)'$/.exec(said)
-  return having?.[1] === one ? { having: { name: having[2]!, value: having[3]! } } : undefined
-}
-
 const callMethod = (owner: V, method: string, args: readonly TS.Expression[], env: Env, run: Run, out: Step[]): V => {
   if (owner.k === 'lib' && owner.name === 'userEvent') return userEvent(method, args, env, run, out)
   if (owner.k === 'lib' && owner.name === 'fireEvent') return fireEvent(method, args, env, run, out)
@@ -2014,40 +2445,64 @@ const callMethod = (owner: V, method: string, args: readonly TS.Expression[], en
     }
     return unported(`a prop's ${method}`)
   }
-  if (owner.k === 'el') {
-    if (ELEMENT_ACTIONS.has(method)) {
-      out.push({ do: method === 'click' ? 'fire' : method, ...(method === 'click' ? { event: 'click' } : {}), target: owner.t as Json })
+  // The words of an element selected: a range made of them, and given to the document's selection.
+  if (owner.k === 'document' && method === 'createRange') return { k: 'range' }
+  if (owner.k === 'document' && method === 'getSelection') return { k: 'selection' }
+  if (owner.k === 'range' && method === 'selectNodeContents') {
+    owner.words = elementOf(args[0] ? evaluate(args[0], env, run, out) : { k: 'static', v: undefined }, 'selecting')
+    return { k: 'static', v: undefined }
+  }
+  if (owner.k === 'selection') {
+    if (method === 'removeAllRanges') return { k: 'static', v: undefined }
+    const range = method === 'addRange' && args[0] ? evaluate(args[0], env, run, out) : undefined
+    if (range?.k !== 'range' || !range.words) return unported(`the selection's ${method}`)
+    out.push({ do: 'selectWords', target: range.words as Json })
+    return { k: 'static', v: undefined }
+  }
+  if (owner.k === 'active' && ELEMENT_ACTIONS.has(method)) return callMethod({ k: 'el', t: { focused: true } }, method, args, env, run, out)
+  if ((owner.k === 'el' || owner.k === 'js') && (ELEMENT_ACTIONS.has(method) || method === 'dispatchEvent')) {
+    const target = elementOf(owner, method) as Json
+    if (method === 'dispatchEvent') {
+      const event = args[0] ? evaluate(args[0], env, run, out) : undefined
+      if (event?.k !== 'event') return unported('an event of its own making')
+      const named = DOM_EVENTS[event.type]
+      if (!named) return unported(`an element's dispatchEvent of ${event.type}`)
+      out.push({ do: 'fire', event: named, target, ...(event.init === undefined ? {} : { init: { js: event.init } }) })
       return { k: 'static', v: undefined }
     }
+    out.push({ do: method === 'click' ? 'fire' : method, ...(method === 'click' ? { event: 'click' } : {}), target })
+    return { k: 'static', v: undefined }
+  }
+  if ((owner.k === 'el' || owner.k === 'js') && (method === 'scrollTo' || method === 'scroll')) {
+    const to = args[0] ? evaluate(args[0], env, run, out) : undefined
+    const way = (name: string) => {
+      const said = to?.k === 'static' || to?.k === 'object' || to?.k === 'js' ? member(to, name, run) : undefined
+      return said === undefined
+        ? unported('scrolling as far as the page says')
+        : said.k === 'static' && said.v === undefined
+          ? undefined
+          : measureOf(said)
+    }
+    const [top, left] = [way('top'), way('left')]
+    out.push({
+      do: 'scroll',
+      target: elementOf(owner, 'scrolling') as Json,
+      ...(top === undefined ? {} : { top }),
+      ...(left === undefined ? {} : { left }),
+    })
+    return { k: 'static', v: undefined }
+  }
+  if (owner.k === 'el') {
     if (method === 'getAttribute' || method === 'hasAttribute') {
       const name = args[0] ? evaluate(args[0], env, run, out) : undefined
       if (name?.k !== 'static' || typeof name.v !== 'string') return unported('an attribute worked out from the page')
       return { k: 'prop', t: owner.t, prop: method === 'getAttribute' ? 'attribute' : 'hasAttribute', attribute: name.v }
-    }
-    if (method === 'scrollTo' || method === 'scroll') {
-      const to = args[0] ? evaluate(args[0], env, run, out) : undefined
-      const where =
-        to?.k === 'static' ? (to.v as { top?: number; left?: number } | undefined) : unported('scrolling as far as the page says')
-      out.push({
-        do: 'scroll',
-        target: owner.t as Json,
-        ...(where?.top !== undefined ? { top: where.top } : {}),
-        ...(where?.left !== undefined ? { left: where.left } : {}),
-      })
-      return { k: 'static', v: undefined }
     }
     if (method === 'scrollIntoView') {
       const how = args[0] ? evaluate(args[0], env, run, out) : undefined
       const block = how?.k === 'static' ? (how.v as { block?: string } | undefined)?.block : undefined
       out.push({ do: 'scroll', target: owner.t as Json, into: true, ...(block === 'center' ? { centre: true } : {}) })
       return { k: 'static', v: undefined }
-    }
-    if (method === 'dispatchEvent') {
-      const event = eventName(args[0])
-      if (event !== undefined) {
-        out.push({ do: 'fire', event, target: owner.t as Json })
-        return { k: 'static', v: undefined }
-      }
     }
     if (method === 'setSelectionRange') {
       // field.setSelectionRange(field.value.length, field.value.length): the caret at the end.
@@ -2107,14 +2562,8 @@ const callMethod = (owner: V, method: string, args: readonly TS.Expression[], en
         // The item's own text, not that of something found in it (`within(card).getAllByRole('button')[0]`).
         const own = each.k === 'prop' && each.t.ref === '$item' && Object.keys(each.t).length === 1
         if (probe.length === 0 && own && each.prop === 'text') return { k: 'texts', t: owner.t }
-        if (probe.length === 0 && own && each.prop === 'attribute') return { k: 'attributes', t: owner.t, attribute: each.attribute }
       }
       return unported('a list mapped to something worked out from the page')
-    }
-    if (method === 'find') {
-      const only = args[0] && owner.t.index === undefined ? onlyThose(unwrap(args[0])) : undefined
-      // The first of them the test holds for, or none.
-      if (only) return { k: 'el', t: { ...owner.t, ...only, index: 0 }, maybe: true }
     }
     if (method === 'forEach') return unported('a step for each of a list the page has')
     return unported(`a list's ${method}`)
@@ -2145,10 +2594,6 @@ const callMethod = (owner: V, method: string, args: readonly TS.Expression[], en
       ),
     )
     return { k: 'static', v: undefined }
-  }
-  if (owner.k === 'static' && owner.v === Array && method === 'from' && args.length === 1) {
-    const list = evaluate(args[0]!, env, run, out)
-    if (list.k === 'els') return list
   }
   // A function of a value the play has (`Array.from`), given what only the page has.
   if (owner.k === 'static') return unported(`${method}() of what the page has`)
@@ -2313,7 +2758,8 @@ const freeNamesOfBinding = (name: TS.BindingName): string[] =>
 /** One statement's steps; what it returns, for a `return`. */
 const statementSteps = (statement: TS.Statement, env: Env, run: Run, out: Step[]): V | undefined => {
   if (ts.isExpressionStatement(statement)) {
-    evaluate(statement.expression, env, run, out)
+    // An expression alone does something to the page, or nothing worth a step: one that would only be read isn't one.
+    if (evaluate(statement.expression, env, run, out).k === 'js') return unported('something done to what the page works out')
     return undefined
   }
   if (ts.isVariableStatement(statement)) {
@@ -2339,6 +2785,14 @@ const statementSteps = (statement: TS.Statement, env: Env, run: Run, out: Step[]
       return undefined
     }
     const test = evaluate(statement.expression, env, run, out)
+    if (test.k === 'js') {
+      const [steps, otherwise]: [Step[], Step[]] = [[], []]
+      if (statements([statement.thenStatement], new Env(env), run, steps)) return unported('a return on what the page shows')
+      if (statement.elseStatement && statements([statement.elseStatement], new Env(env), run, otherwise))
+        return unported('a return on what the page shows')
+      out.push({ if: { expect: test.e, to: 'toBeTruthy', args: [] }, steps, ...(otherwise.length > 0 ? { else: otherwise } : {}) })
+      return undefined
+    }
     if (test.k !== 'static') return unported('a choice on what the page shows')
     const branch = test.v ? statement.thenStatement : statement.elseStatement
     return branch ? statements([branch], new Env(env), run, out) : undefined
@@ -2360,6 +2814,17 @@ const statementSteps = (statement: TS.Statement, env: Env, run: Run, out: Step[]
       const steps: Step[] = []
       if (statements([statement.statement], inner, run, steps)) return unported('a return from a step for each element')
       out.push({ each: items.t as Json, as, steps })
+      return undefined
+    }
+    if (items.k === 'js' && declaredName) {
+      // The steps for each of a list the page works out, whatever it holds.
+      const as = refName(run, ts.isIdentifier(declaredName) ? declaredName.text : 'each')
+      const inner = new Env(env)
+      const steps: Step[] = []
+      if (ts.isIdentifier(declaredName)) inner.set(declaredName.text, { k: 'js', e: { n: as } })
+      else bind(declaredName, { k: 'js', e: { n: as } }, inner, run, steps)
+      if (statements([statement.statement], inner, run, steps)) return unported('a return from a step for each of a list')
+      out.push({ loop: as, of: items.e, steps })
       return undefined
     }
     if (items.k !== 'static') return unported('a step for each of a list the page has')

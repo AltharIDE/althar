@@ -396,8 +396,6 @@ struct Kept {
     over: bool,
     /// Made, it went on from the project's step.
     went_on: bool,
-    /// The name last given, so one the consumer changes is put in the field.
-    name: Option<SharedString>,
 }
 
 fn sub(id: &ElementId, name: &'static str) -> ElementId {
@@ -728,15 +726,17 @@ impl RenderOnce for Welcome {
                         body.element(Problem::new(sub(&id, "nothing"), t.project.nothing.clone()));
                 }
                 if !p.picked.is_empty() || p.naming {
-                    body = body.child(name_field(
-                        &id,
-                        &t.project.name,
-                        p.name.clone(),
-                        self.on_name_change.clone(),
-                        &kept,
-                        window,
-                        cx,
-                    ));
+                    let label = SharedString::from(t.project.name.clone());
+                    body = body.child(
+                        el(&STYLES, "named")
+                            .child(el(&STYLES, "namedLabel").tag("label").text(label.clone()))
+                            .element(NameField {
+                                id: id.clone(),
+                                label,
+                                name: p.name.clone(),
+                                on_change: self.on_name_change.clone(),
+                            }),
+                    );
                 }
                 if let Some(said) = said {
                     body = body.element(problem(said, false));
@@ -888,35 +888,34 @@ fn rows(mut rows: Runtimes, on: [&Option<ById>; 5]) -> Runtimes {
     rows
 }
 
-/// The project's name, in a field that takes what the consumer changes it to.
-fn name_field(
-    id: &ElementId,
-    label: &str,
+/// The project's name, in a field that takes what the consumer changes it to. A part of its own with nothing between it
+/// and its field, so the line it sets is the one the field draws ([`Field::state`]).
+#[derive(IntoElement)]
+struct NameField {
+    id: ElementId,
+    label: SharedString,
     name: SharedString,
     on_change: Option<ById>,
-    kept: &gpui_kit::Entity<Kept>,
-    window: &mut Window,
-    cx: &mut App,
-) -> El {
-    let field_id = sub(id, "name");
-    let line = Field::state(field_id.clone(), window, cx);
-    if kept.read(cx).name.as_ref() != Some(&name) {
-        kept.update(cx, |kept, _| kept.name = Some(name.clone()));
-        if line.read(cx).value() != name {
-            line.update(cx, |line, cx| line.set_value(name, window, cx));
+}
+
+impl RenderOnce for NameField {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let field_id = sub(&self.id, "name");
+        let shown =
+            window.use_keyed_state(sub(&self.id, "name-shown"), cx, |_, _| None::<SharedString>);
+        if shown.read(cx).as_ref() != Some(&self.name) {
+            shown.update(cx, |shown, _| *shown = Some(self.name.clone()));
+            let line = Field::state(field_id.clone(), window, cx);
+            if line.read(cx).value() != self.name {
+                line.update(cx, |line, cx| line.set_value(self.name, window, cx));
+            }
         }
+        let mut field = Field::new(field_id).aria_label(self.label.to_string());
+        if let Some(on) = self.on_change {
+            field = field.on_change(move |name, window, cx| on(name, window, cx));
+        }
+        field
     }
-    let mut field = Field::new(field_id).aria_label(label.to_owned());
-    if let Some(on) = on_change {
-        field = field.on_change(move |name, window, cx| on(name, window, cx));
-    }
-    el(&STYLES, "named")
-        .child(
-            el(&STYLES, "namedLabel")
-                .tag("label")
-                .text(label.to_owned()),
-        )
-        .element(field)
 }
 
 /// Every agent Althar runs, a mark each, as the runtime lists them, its name on hover and read out. Its line is held while
