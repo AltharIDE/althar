@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Tue, 22 Dec 2026 15:54:44 +0000
-Subject: [PATCH 67/78] An input gives its text, caret and selection to the
+Subject: [PATCH 67/79] An input gives its text, caret and selection to the
  element that stands for it
 
 ---

@@ -22,7 +22,7 @@ mod turned;
 pub mod value;
 
 pub(crate) use el::at_the_root;
-pub use el::{El, Environment, el};
+pub use el::{El, Environment, colour_here, el};
 pub use resolve::{Media, Vars};
 pub use select::{State, States};
 pub use sheet::{Module, Sheet};

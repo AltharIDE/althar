@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Tue, 22 Dec 2026 16:04:04 +0000
-Subject: [PATCH 64/78] Direct3D blurs what is behind a box too
+Subject: [PATCH 64/79] Direct3D blurs what is behind a box too
 
 Windows' renderer had no draw for a backdrop, and didn't build with one in
 the scene's batches. What each renderer's passes are told is worked out once,

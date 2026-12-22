@@ -1,0 +1,182 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 22 Dec 2026 20:44:40 +0000
+Subject: [PATCH 76/79] Files copied in a file manager are pasted as files on
+ Linux
+
+The clipboard was read as a picture or as text alone, so files a file manager copied came as their paths' text. Their list
+(text/uri-list) is read first now, on X11 and on Wayland, as a Mac's and Windows' clipboards are, and one of links is
+read as text still. A long list dragged in on X11 is read whole too: it was cut at 4 KB.
+---
+ gpui_platform_linux/src/linux/platform.rs     | 41 +++++++++++++++++++
+ .../src/linux/wayland/clipboard.rs            | 16 ++++++--
+ gpui_platform_linux/src/linux/x11/client.rs   |  3 +-
+ .../src/linux/x11/clipboard.rs                | 17 ++++++--
+ 4 files changed, 70 insertions(+), 7 deletions(-)
+
+diff --git a/gpui_platform_linux/src/linux/platform.rs b/gpui_platform_linux/src/linux/platform.rs
+index f5d8bcc..d5e283f 100644
+--- a/gpui_platform_linux/src/linux/platform.rs
++++ b/gpui_platform_linux/src/linux/platform.rs
+@@ -1210,6 +1210,30 @@ async fn run_open_commands(
+     false
+ }
+ 
++/// The files a `text/uri-list` names, as a file manager copies or drags them: `None` where it names none, as a list of
++/// links does.
++#[cfg(any(feature = "wayland", feature = "x11"))]
++pub(super) fn copied_files(uri_list: &[u8]) -> Option<gpui::ClipboardItem> {
++    let paths: Vec<PathBuf> = std::str::from_utf8(uri_list)
++        .ok()?
++        .lines()
++        .filter(|line| !line.starts_with('#'))
++        .filter_map(|line| url::Url::parse(line).ok()?.to_file_path().ok())
++        .collect();
++    if paths.is_empty() {
++        return None;
++    }
++    // Their paths as words too, for a field that takes no files.
++    let words: Vec<_> = paths.iter().map(|path| path.to_string_lossy()).collect();
++    let words = gpui::ClipboardString::new(words.join("\n"));
++    Some(gpui::ClipboardItem {
++        entries: vec![
++            gpui::ClipboardEntry::ExternalPaths(gpui::ExternalPaths(paths.into())),
++            gpui::ClipboardEntry::String(words),
++        ],
++    })
++}
++
+ #[cfg(any(feature = "wayland", feature = "x11"))]
+ pub(super) fn open_uri_internal(
+     executor: BackgroundExecutor,
+@@ -2212,6 +2236,23 @@ mod display_mode_tests {
+         );
+     }
+ 
++    #[cfg(any(feature = "wayland", feature = "x11"))]
++    #[test]
++    fn copied_files_are_files_and_their_paths_as_words() {
++        let list = b"# from a file manager\r\nfile:///tmp/one%20file.txt\r\nfile:///tmp/two\r\n";
++        let item = super::copied_files(list).expect("files");
++        let gpui::ClipboardEntry::ExternalPaths(paths) = &item.entries()[0] else {
++            panic!("no files in {item:?}");
++        };
++        assert_eq!(
++            paths.paths(),
++            [Path::new("/tmp/one file.txt"), Path::new("/tmp/two")]
++        );
++        assert_eq!(item.text().as_deref(), Some("/tmp/one file.txt\n/tmp/two"));
++        assert!(super::copied_files(b"https://example.com/\r\n").is_none());
++        assert!(super::copied_files(b"").is_none());
++    }
++
+     fn assert_error_contains(result: anyhow::Result<()>, expected: &str) {
+         let error = result.expect_err("the transition fails");
+         assert!(
+diff --git a/gpui_platform_linux/src/linux/wayland/clipboard.rs b/gpui_platform_linux/src/linux/wayland/clipboard.rs
+index 86dc7da..d0af0d4 100644
+--- a/gpui_platform_linux/src/linux/wayland/clipboard.rs
++++ b/gpui_platform_linux/src/linux/wayland/clipboard.rs
+@@ -10,7 +10,7 @@ use strum::IntoEnumIterator;
+ use wayland_client::{Connection, protocol::wl_data_offer::WlDataOffer};
+ use wayland_protocols::wp::primary_selection::zv1::client::zwp_primary_selection_offer_v1::ZwpPrimarySelectionOfferV1;
+ 
+-use crate::linux::platform::{PIPE_READ_TIMEOUT, read_fd_with_timeout};
++use crate::linux::platform::{PIPE_READ_TIMEOUT, copied_files, read_fd_with_timeout};
+ use gpui::{ClipboardEntry, ClipboardItem, Image, ImageFormat, hash};
+ 
+ /// Text mime types that we'll offer to other programs.
+@@ -95,6 +95,14 @@ impl<T: ReceiveData> DataOffer<T> {
+         }
+     }
+ 
++    /// The files another app copied, where it copied files.
++    fn read_files(&self, connection: &Connection) -> Option<ClipboardItem> {
++        if !self.has_mime_type(FILE_LIST_MIME_TYPE) {
++            return None;
++        }
++        copied_files(&self.read_bytes(connection, FILE_LIST_MIME_TYPE)?)
++    }
++
+     fn read_text(&self, connection: &Connection) -> Option<ClipboardItem> {
+         let mime_type = self.mime_types.iter().find(|&mime_type| {
+             ALLOWED_TEXT_MIME_TYPES
+@@ -201,7 +209,8 @@ impl Clipboard {
+         }
+ 
+         let item = offer
+-            .read_text(&self.connection)
++            .read_files(&self.connection)
++            .or_else(|| offer.read_text(&self.connection))
+             .or_else(|| offer.read_image(&self.connection))?;
+ 
+         self.cached_read = Some(item.clone());
+@@ -219,7 +228,8 @@ impl Clipboard {
+         }
+ 
+         let item = offer
+-            .read_text(&self.connection)
++            .read_files(&self.connection)
++            .or_else(|| offer.read_text(&self.connection))
+             .or_else(|| offer.read_image(&self.connection))?;
+ 
+         self.cached_primary_read = Some(item.clone());
+diff --git a/gpui_platform_linux/src/linux/x11/client.rs b/gpui_platform_linux/src/linux/x11/client.rs
+index 044fee8..4be5201 100644
+--- a/gpui_platform_linux/src/linux/x11/client.rs
++++ b/gpui_platform_linux/src/linux/x11/client.rs
+@@ -1013,7 +1013,8 @@ impl X11Client {
+                         state.atoms.XDND_DATA,
+                         AtomEnum::ANY,
+                         0,
+-                        1024,
++                        // In fours of bytes: every file of a long list.
++                        u32::MAX / 4,
+                     ),
+                 )
+                 .log_err();
+diff --git a/gpui_platform_linux/src/linux/x11/clipboard.rs b/gpui_platform_linux/src/linux/x11/clipboard.rs
+index 5517a0c..a01f665 100644
+--- a/gpui_platform_linux/src/linux/x11/clipboard.rs
++++ b/gpui_platform_linux/src/linux/x11/clipboard.rs
+@@ -47,6 +47,7 @@ use x11rb::{
+     wrapper::ConnectionExt as _,
+ };
+ 
++use crate::linux::platform::copied_files;
+ use gpui::{ClipboardItem, Image, ImageFormat, hash};
+ use gpui_util::collections::FxHashMap;
+ use strum::IntoEnumIterator;
+@@ -79,7 +80,7 @@ x11rb::atom_manager! {
+         TEXT_MIME_UNKNOWN: b"text/plain",
+ 
+         // HTML: b"text/html",
+-        // URI_LIST: b"text/uri-list",
++        URI_LIST: b"text/uri-list",
+ 
+         PNG__MIME: ImageFormat::mime_type(ImageFormat::Png ).as_bytes(),
+         JPEG_MIME: ImageFormat::mime_type(ImageFormat::Jpeg).as_bytes(),
+@@ -1040,11 +1041,21 @@ impl Clipboard {
+ 
+         // image formats first, as they are more specific, and read will return the first
+         // format that the contents can be converted to
+-        let mut format_atoms = Vec::with_capacity(image_entries.len() + text_format_atoms.len());
++        let mut format_atoms =
++            Vec::with_capacity(1 + image_entries.len() + text_format_atoms.len());
++        // Files before all: a file manager offers their paths as text beside them, and a picture's own bytes too.
++        format_atoms.push(self.inner.atoms.URI_LIST);
+         format_atoms.extend(image_entries.iter().map(|(atom, _)| *atom));
+         format_atoms.extend_from_slice(text_format_atoms);
+ 
+-        let result = self.inner.read(&format_atoms, selection)?;
++        let mut result = self.inner.read(&format_atoms, selection)?;
++        if result.format == self.inner.atoms.URI_LIST {
++            if let Some(files) = copied_files(&result.bytes) {
++                return Ok(files);
++            }
++            // Links, which are offered as text too.
++            result = self.inner.read(&format_atoms[1..], selection)?;
++        }
+ 
+         log::trace!(
+             "read clipboard as format {:?}",
