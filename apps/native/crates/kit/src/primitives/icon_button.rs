@@ -12,13 +12,14 @@ use serde::Deserialize;
 use crate::{
     ActiveTheme,
     aria::{Aria, AriaExt, HasPopup},
-    control::{LINEAR, eased_number_over},
+    control::{LINEAR, eased_number_over, focus_handle},
     css::{Module, el},
     forced::{self, Forced, Kind},
     foundations::{Icon, IconName},
     observe::Observe,
     primitives::{
         Align, Placement, Spinner, SpinnerSize, SpinnerTone,
+        hover_card::named_by_tooltip,
         pressable::{ClickHandler, Pressable},
         ring,
     },
@@ -283,8 +284,7 @@ impl IconButton {
         self
     }
 
-    /// Draws its tooltip round it: what the kit's `Tooltip` makes of the button, its label and its shortcut. Without
-    /// it, the button is drawn as it is, as with `tooltip={false}`.
+    /// Draws a tooltip made by its consumer round it, in place of its own.
     pub fn with_tooltip(
         mut self,
         wrap: impl FnOnce(AnyElement, &IconButtonProps) -> AnyElement + 'static,
@@ -316,12 +316,17 @@ impl RenderOnce for IconButton {
         let slot = std::mem::take(&mut self.slot);
         let has_popup = slot.popup.or(self.has_popup);
         let props = self.props;
+        // Its focus opens its tooltip too, so the two share it.
+        let tip: ElementId = (id.clone(), "tip").into();
+        let focus = self
+            .focus
+            .unwrap_or_else(|| focus_handle(&(tip.clone(), "button").into(), window, cx));
         let small = props.size == IconButtonSize::Small;
         let disabled = props.disabled;
         let (root, pointer) = Pressable {
             disabled,
             on_click: self.on_click.clone(),
-            focus: self.focus.clone(),
+            focus: Some(focus.clone()),
             tab_index: self.tab_index,
             pressed: props.pressed,
             expanded: props.expanded,
@@ -422,7 +427,8 @@ impl RenderOnce for IconButton {
             .into_any_element();
         match (props.tooltip.placement(), self.tooltip) {
             (Some(_), Some(wrap)) => wrap(button, &props),
-            _ => button,
+            (Some(_), None) => named_by_tooltip(tip, button, &props, &focus),
+            (None, _) => button,
         }
     }
 }

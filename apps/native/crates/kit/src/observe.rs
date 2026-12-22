@@ -291,7 +291,8 @@ pub fn intern(name: String) -> &'static str {
 }
 
 /// A pseudo-element the kit's CSS engine draws (`::before`, `::after`), named for the motion capture as the web
-/// names it by its part's class, with the background it is painted in. Itself, unless the gallery is reading.
+/// names it by its part's class, with the background it is painted in; `loops` where an animation of its own runs for
+/// ever. Itself, unless the gallery is reading.
 pub fn pseudo_part(
     element: gpui_kit::AnyElement,
     name: &'static str,
@@ -396,6 +397,24 @@ pub trait ObservePart: gpui_kit::Element + Sized {
         {
             let _ = name;
             self
+        }
+    }
+
+    /// A part whose component sizes it itself as it moves (a fold's row): the web, where a script sets its style, lists
+    /// it wherever its size changed, though it changed at once.
+    fn sized_part(self, name: &'static str) -> NamedPart<Self> {
+        #[cfg(feature = "test-support")]
+        {
+            let mut part = self.part(name);
+            part.own = Some(Moves {
+                ran: true,
+                ..part.own.unwrap_or_default()
+            });
+            part
+        }
+        #[cfg(not(feature = "test-support"))]
+        {
+            self.part(name)
         }
     }
 
@@ -943,6 +962,36 @@ mod recording {
                     .prepaint(id, inspector, bounds, layout, window, cx);
                 return (prepainted, None);
             }
+            // The other way round, the element a component draws where the engine's stands for it (`<Icon
+            // className={s.chev} />`, turned by the component itself): one again, looping as the component says.
+            if !self.styled
+                && self.part.is_some()
+                && FRAMES.with(|frames| {
+                    let mut frames = frames.borrow_mut();
+                    let parts = &mut frames.entry(key(window)).or_default().parts;
+                    let Some(Above::Part(at)) = ABOVE.with(|stack| stack.borrow().last().copied())
+                    else {
+                        return false;
+                    };
+                    match parts.get_mut(at) {
+                        Some(part)
+                            if part.styled
+                                && Some(part.name) == self.part
+                                && part.laid == bounds =>
+                        {
+                            part.looped = self.looping.or(part.looped);
+                            part.styled = false;
+                            true
+                        }
+                        _ => false,
+                    }
+                })
+            {
+                let prepainted = self
+                    .inner
+                    .prepaint(id, inspector, bounds, layout, window, cx);
+                return (prepainted, None);
+            }
             let index = match (id, self.inner.a11y_role(), self.part) {
                 (_, _, Some(name)) => FRAMES.with(|frames| {
                     let mut frames = frames.borrow_mut();
@@ -1074,7 +1123,8 @@ mod recording {
                         }
                     });
                 }
-                None => paint(window).0,
+                // Nothing of its own: what it paints at is for what holds it to say.
+                None => inner.paint(id, inspector, bounds, layout, &mut prepaint.0, window, cx),
             }
         }
 
