@@ -107,7 +107,7 @@ fn a_window_sets_goals_on_its_own_runtime_and_through_a_socket_only_where_the_wo
     // One that took this window as its owner sets them as the person.
     let mut owned = old.clone();
     owned.identity = serde_json::from_value(json!({
-        "actorId": "person_1", "deviceId": format!("dev_{}", "3".repeat(32)), "role": "owner",
+        "actorId": "person_1", "deviceId": format!("dev_{}", "3".repeat(32)), "role": "paired_device",
         "workspaceId": format!("home_{}", "1".repeat(32)),
     }))
     .unwrap();
