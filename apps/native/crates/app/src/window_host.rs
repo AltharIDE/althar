@@ -112,6 +112,12 @@ pub fn show_scheme(scheme: Scheme, cx: &mut App) {
     Theme::set(shows, cx);
 }
 
+/// What the person's new language does to the app, set once its windows can be made again in it.
+pub struct ChangesLanguage(pub OnLanguage);
+type OnLanguage = Rc<dyn Fn(&str, &mut App)>;
+
+impl gpui_kit::Global for ChangesLanguage {}
+
 /// Who hears something move, while they stand.
 type Hearers = Rc<RefCell<Vec<Weak<dyn Fn()>>>>;
 /// What of the app the window's asks reach, beside its services.
@@ -646,7 +652,7 @@ impl Host for AppHost {
                 .detach();
         }
         let (services, key) = (self.services.clone(), key.to_owned());
-        let accent = key == "accent";
+        let (accent, language) = (key == "accent", key == "language");
         let keeping = self.behind(move || {
             let kept = services.preferences().set(&key, value);
             match kept {
@@ -669,6 +675,18 @@ impl Host for AppHost {
                 let was = as_the_window_reads(&services.preferences().now());
                 let was = if accent { was.accent } else { was.appearance };
                 cx.update(|cx| shows(&was, cx));
+            }
+            if language && let Some(kept) = &kept {
+                let setting = kept.language.clone();
+                // Once what asked has heard it is kept: its window is made again.
+                cx.update(|cx| {
+                    cx.defer(move |cx| {
+                        let changes = cx.try_global::<ChangesLanguage>();
+                        if let Some(changes) = changes.map(|changes| changes.0.clone()) {
+                            changes(&setting, cx);
+                        }
+                    })
+                });
             }
             kept
         }
