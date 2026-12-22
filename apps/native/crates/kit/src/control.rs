@@ -104,8 +104,8 @@ impl Pointer {
         Pointer::track_hearing(id, part, None, window, cx)
     }
 
-    /// [`Pointer::track`], with `also` told as the pointer comes onto `part` and leaves it: GPUI hears one hover per
-    /// element, so what a slot puts on it ([`crate::slot::Slotted::on_hover`]) is heard here, after its own.
+    /// [`Pointer::track`], with `also` told as the pointer comes onto `part` and leaves it, after its own: what a
+    /// slot puts on it ([`crate::slot::Slotted::on_hover`]).
     pub fn track_hearing<E: StatefulInteractiveElement>(
         id: &ElementId,
         part: E,

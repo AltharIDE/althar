@@ -1198,7 +1198,7 @@ fn row(row: Row, window: &mut Window, cx: &mut App) -> AnyElement {
     if !menu.closing {
         let (moving, leaving) = (menu.clone(), menu.clone());
         let focus_move = focus.clone();
-        // Heard with the pointer's own following: GPUI hears one hover per element.
+        // Heard with the pointer's own following.
         let left: SlotHandler<bool> = Rc::new({
             let focus = focus.clone();
             move |hovered: &bool, window: &mut Window, cx: &mut App| {
