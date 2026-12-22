@@ -6,6 +6,7 @@
 //! held over the head as read until a head read after its answer is in (`shows`), so a read from before never takes it
 //! back. What its lead is saying and what its commands print are heard while it shows, and held apart.
 
+use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::rc::Rc;
@@ -76,8 +77,6 @@ pub mod presses {
 pub mod doing {
     pub const SHIP: &str = "ship";
     pub const ACCEPT: &str = "accept";
-    pub const PUSH: &str = "push";
-    pub const MARK_READY: &str = "mark-ready";
     pub const OPEN_CHANGE: &str = "open-change";
     pub const MERGE_HERE: &str = "merge-here";
     pub const PUSH_HERE: &str = "push-here";
@@ -86,8 +85,27 @@ pub mod doing {
     pub const LEAVE_AFTER_MERGE: &str = "leave-after-merge";
     pub const MARK_DONE: &str = "mark-done";
     pub const KEEP: &str = "keep";
-    pub const BRING_IN: &str = "bring-in";
     pub const PUSH_FROM_WORKER: &str = "push-from-worker";
+    pub const MARK_ALL_READY: &str = "mark-all-ready";
+
+    /// Each of a task's pull requests is pushed, marked ready and brought up to on its own: a press on one leaves the
+    /// others' as they are.
+    pub fn push(url: &str) -> String {
+        format!("push:{url}")
+    }
+
+    pub fn mark_ready(url: &str) -> String {
+        format!("mark-ready:{url}")
+    }
+
+    pub fn bring_in(url: &str) -> String {
+        format!("bring-in:{url}")
+    }
+
+    /// The pull request a push under way is of, by its key.
+    pub fn pushed(which: &str) -> Option<&str> {
+        which.strip_prefix("push:")
+    }
 }
 
 type Change = Rc<dyn Fn(&mut ThreadSnapshotTask)>;
@@ -99,6 +117,21 @@ struct Showing {
     id: u64,
     setting: Option<&'static str>,
     show: Change,
+}
+
+/// What git said of a push that failed, or of its own failure (the renderer's `ErrorMore`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct GitSaid {
+    pub why: Option<String>,
+    /// All it said, line by line.
+    pub detail: Option<String>,
+}
+
+impl GitSaid {
+    /// Trying again may be all it takes: its host couldn't be reached, or didn't answer.
+    pub fn may_go_again(&self) -> bool {
+        matches!(self.why.as_deref(), Some("unreachable" | "unanswered"))
+    }
 }
 
 /// A task's view model.
@@ -279,6 +312,24 @@ impl TaskModel {
         self.scope.detach(async move {
             let _ = call.await;
         });
+    }
+
+    /// What went wrong, as its screen says it: not that it isn't in the workspace, which its card says already.
+    pub fn error(&self) -> Option<String> {
+        let said = self.conversation.failed().is_some_and(|failed| {
+            refusal_of(failed.error()).is_some_and(|refused| refused.is("NotInWorkspace", &[]))
+        });
+        self.conversation.error().filter(|_| !said)
+    }
+
+    /// What git said of what went wrong, where it was a push refused or git's own failure.
+    pub fn git_said(&self) -> Option<GitSaid> {
+        let failed = self.conversation.failed()?;
+        let refused = refusal_of(failed.error())?;
+        (refused.is("PushRefused", &[]) || refused.is("GitFailed", &[])).then(|| GitSaid {
+            why: refused.why,
+            detail: failed.error().detail.clone(),
+        })
     }
 
     /// Whether what went wrong is a code host or tracker that no longer takes Althar's sign-in: signing in to it again puts
@@ -678,7 +729,7 @@ impl TaskModel {
     /// is in, or it is refused: whether it went.
     fn press(
         &self,
-        which: &'static str,
+        which: impl Into<Cow<'static, str>>,
         show: Option<(Option<&'static str>, Change)>,
         send: impl Future<Output = Result<(), Failed>> + 'static,
     ) -> BoxedLocal<bool> {
@@ -842,7 +893,7 @@ impl TaskModel {
         let call = self.conversation.call::<calls::SetThreadGoal>(payload);
         let press = self.press(
             presses::ACT,
-            Self::goal_shown(change, Some(ThreadGoalSetBy::Person)),
+            Self::goal_shown(change, Some(self.workspace.calls().goal_set_by())),
             call,
         );
         self.scope.detach(async move {
@@ -1348,7 +1399,11 @@ impl TaskModel {
                     .call::<calls::MarkReady>(json!({ "taskId": head.task.id, "url": url }))
             })
             .collect();
-        self.go(self.press(doing::MARK_READY, None, async move {
+        let which = match urls {
+            [url] => doing::mark_ready(url),
+            _ => doing::MARK_ALL_READY.to_owned(),
+        };
+        self.go(self.press(which, None, async move {
             for one in marking {
                 one.await?;
             }

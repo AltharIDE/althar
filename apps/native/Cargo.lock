@@ -695,6 +695,7 @@ dependencies = [
  "httparse",
  "icu_normalizer",
  "memmap2",
+ "percent-encoding",
  "serde",
  "serde_json",
  "sha2",
