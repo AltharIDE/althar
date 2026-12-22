@@ -420,6 +420,14 @@ impl Host for Sampled<'_, '_> {
             self.recorder.advance(*by, self.tree)?;
             return Ok(plays::Done::default());
         }
+        // Focus a play puts somewhere before anything else is there in the story's first frame: a script runs on until it
+        // first waits, as each act of user-event's does.
+        if self.recorder.samples.is_empty() {
+            match op {
+                Op::Focus(_) | Op::Frame | Op::Park => return self.tree.apply(op),
+                _ => self.recorder.sample(self.tree)?,
+            }
+        }
         let now = self.recorder.now;
         let due = matches!(op, Op::Frame) && self.ticked && frame_from(now, false) == now;
         self.ticked &= matches!(op, Op::Frame);
@@ -502,9 +510,9 @@ pub fn capture(
         places: HashMap::new(),
         inks: HashMap::new(),
     };
-    // The trigger: the story's first frame.
+    // The trigger: the story's first frame, sampled once its play has done what it does before it waits.
     let mut tree = Tree::new(cx, window);
-    recorder.sample(&mut tree)?;
+    tree.apply(&Op::Frame)?;
     let played = plays::has_play(story)?;
     {
         // The tree stays the play's, with what it last published: a new one has published nothing, and a story
@@ -516,6 +524,9 @@ pub fn capture(
             over: false,
         };
         plays::play_in(story, &drawing, story_root, host, viewport)?;
+    }
+    if recorder.samples.is_empty() {
+        recorder.sample(&mut tree)?;
     }
     // Then a frame every 1/60 s, and the samples due, until nothing moves.
     let mut frames = recorder.now.as_nanos() as u64 / FRAME_NS;
@@ -863,7 +874,15 @@ fn moves_itself(recorder: &Recorder, key: &Key) -> bool {
     // and transform changed, or its size or its colours did where an animation or a transition of its own ran.
     if let Some(own) = moves_as_styled(&pairs) {
         let styled = pairs.iter().all(|(row, _)| row.styled);
-        if own || styled {
+        // One a component names, that the engine draws and eases nothing of, was laid out anew: a card that grew by
+        // what a choice in it opened. What a component sizes or moves itself says so (`sized_part`).
+        let still = pairs
+            .iter()
+            .all(|(row, _)| row.looped.is_none() && row.moves.is_some_and(|moves| !moves.ran))
+            && pairs
+                .windows(2)
+                .all(|two| two[0].0.opacity == two[1].0.opacity);
+        if own || styled || still {
             return own;
         }
     }

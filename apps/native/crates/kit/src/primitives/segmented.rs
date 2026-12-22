@@ -338,8 +338,6 @@ impl RenderOnce for Segmented {
                     .id((id.clone(), "indicator"))
                     .style("left", format!("{left}px"))
                     .style("width", format!("{width}px"))
-                    // The slide is worked out here: the module's own transition, under `.sliding`, would ease it again.
-                    .style("transition", "none")
                     .into_any_element()
                     .map(|indicator| match sliding {
                         true => indicator.sized_part("indicator"),
@@ -392,7 +390,8 @@ impl RenderOnce for Segmented {
             .fold(el(&STYLES, "group"), |group, (module, class)| {
                 group.class(module, class)
             })
-            .when(sliding, |group| group.class(&STYLES, "sliding"))
+            // No `.sliding`: the slide is worked out here, and on the web an option's colours have started to ease,
+            // over `--fast`, by the time the class is there.
             .id(id.clone())
             .on(div()
                 .id(id.clone())
