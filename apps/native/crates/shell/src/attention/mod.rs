@@ -124,6 +124,15 @@ impl Attention {
         flatpak: bool,
         log: MainLog,
     ) -> Attention {
+        #[cfg(feature = "test-hooks")]
+        return Attention::with(
+            preferences,
+            hooks,
+            log,
+            |heard| crate::caught::CaughtDesktop::over(heard, system_desktop),
+            Arc::new(crate::caught::CaughtPower(system_power(flatpak))),
+        );
+        #[cfg(not(feature = "test-hooks"))]
         Attention::with(
             preferences,
             hooks,

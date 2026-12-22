@@ -80,13 +80,15 @@ pub fn ssh_target_of(address: &str) -> SshTarget {
     let split = address.rfind(':').and_then(|at| {
         let digits = &address[at + 1..];
         ((1..=5).contains(&digits.len()) && digits.bytes().all(|byte| byte.is_ascii_digit()))
-            .then(|| (&address[..at], digits))
+            .then(|| digits.parse::<u16>().ok())
+            .flatten()
+            .map(|port| (&address[..at], port))
     });
     match split {
-        // As `Number(...)` makes a port of it; one outside a port's range is OpenSSH's to refuse, at the call.
-        Some((target, digits)) => SshTarget {
+        // Digits past a port's range stay in the target, a host SSH doesn't find: never another port's worker.
+        Some((target, port)) => SshTarget {
             target: target.to_owned(),
-            port: digits.parse().ok(),
+            port: Some(port),
             ..SshTarget::default()
         },
         None => SshTarget {
@@ -113,4 +115,16 @@ pub fn terminal_line(address: &str, command: &str) -> String {
 pub fn last_units(text: &str, units: usize) -> String {
     let all: Vec<u16> = text.encode_utf16().collect();
     String::from_utf16_lossy(&all[all.len().saturating_sub(units)..])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_port_past_its_range_stays_in_the_address_never_let_go_for_another() {
+        assert_eq!(ssh_target_of("build@box:2222").port, Some(2222));
+        let past = ssh_target_of("build@box:70000");
+        assert_eq!((past.target.as_str(), past.port), ("build@box:70000", None));
+    }
 }

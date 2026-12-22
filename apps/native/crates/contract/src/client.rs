@@ -94,14 +94,6 @@ impl Client {
         }
     }
 
-    /// The client with what its workspace has, as the workspace would have said it: for one a test makes.
-    pub fn with_info(self, info: ConnectionInfo) -> Client {
-        Client {
-            info: Some(Arc::new(info)),
-            ..self
-        }
-    }
-
     /// Connects to a profile's workspace through its private socket: `spawn` runs the connection's driver, on the
     /// app's executor or a thread ([`Driver::run_on_thread`]).
     pub async fn connect_local(

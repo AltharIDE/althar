@@ -2,10 +2,11 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { expect, type Page, test } from '@playwright/test'
+import { test } from '@playwright/test'
 
 import { repository } from '../tests/repository'
-import { chooseFolder, holdRuntime, launch, openFirstProject, say, startTask } from './support'
+import { expect, launch, type Win } from './driver/driver'
+import { openFirstProject, say, startTask } from './driver/flows'
 
 /*
  * Going back to a project's tab, once it has been open, is instant: the
@@ -20,117 +21,98 @@ import { chooseFolder, holdRuntime, launch, openFirstProject, say, startTask } f
 /** What the outline of a conversation being read is called, as `ThreadPending` and the project's own say. */
 const READING = 'Reading the conversation'
 
-/** From now on, whether the outline of a conversation being read has shown, at any moment, until it is asked. */
-const watchOutline = (page: Page) =>
-  page.evaluate((reading) => {
-    const seen = window as unknown as { outlined: boolean }
-    seen.outlined = document.querySelector(`[aria-label="${reading}"]`) !== null
-    new MutationObserver(() => {
-      if (document.querySelector(`[aria-label="${reading}"]`) !== null) seen.outlined = true
-    }).observe(document.body, { childList: true, subtree: true })
-  }, READING)
-const outlined = (page: Page) => page.evaluate(() => (window as unknown as { outlined: boolean }).outlined)
-
 /** The project's conversation that shows. */
-const conversation = (page: Page) => page.locator('section[aria-label="Conversation"]:visible')
-
-/** The scroller of the conversation that shows. */
-const scroller = (page: Page) => conversation(page).locator('xpath=ancestor::div[contains(@class, "scroll")][1]')
+const conversation = (window: Win) => window.getByRole('region', { name: 'Conversation', exact: true }).filter({ visible: true })
 
 test('going back to an open project shows the screen it kept, where the person left it, without reading it again', async () => {
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
   const kestrel = repository(home, 'kestrel')
   const halyard = repository(home, 'halyard')
-  const { electronApp, page } = await launch(home)
-  const tabs = page.getByRole('navigation', { name: 'Projects' })
-  const box = page.getByRole('textbox', { name: /^(Tell .* something|Add to the queue)/ })
+  const app = await launch(home)
+  const tabs = app.window.getByRole('navigation', { name: 'Projects' })
+  const box = app.window.getByRole('textbox', { name: /^(Tell .* something|Add to the queue)/ })
   try {
-    await openFirstProject(electronApp, page, kestrel)
-    await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
+    await openFirstProject(app, kestrel)
+    await expect(app.window.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
 
     // A busy board, and a long conversation with the coordinator.
-    for (const title of ['Add a retry to checkout', 'Name the limits better', 'Log the refunds']) await startTask(page, title)
+    for (const title of ['Add a retry to checkout', 'Name the limits better', 'Log the refunds']) await startTask(app.window, title)
     const said = 16
     for (let n = 1; n <= said; n += 1) {
-      await say(page, `Message ${n}: ${'what the person says about the checkout and its retries, at some length. '.repeat(6)}`)
+      await say(app.window, `Message ${n}: ${'what the person says about the checkout and its retries, at some length. '.repeat(6)}`)
       await expect(
-        conversation(page)
+        conversation(app.window)
           .getByRole('article', { name: 'Coordinator' })
           .filter({ hasText: `Message ${n}:` })
           .last(),
       ).toBeVisible()
-      await expect(conversation(page)).not.toHaveAttribute('aria-busy')
+      await expect(conversation(app.window)).not.toHaveAttribute('aria-busy', 'true')
     }
     // Every message answered: nothing queued, and no turn running. The composer's queue is the one that says so: a kept
     // screen's board, hidden or beside the conversation, says "Nothing queued" of its own whether a message waits or not.
-    await expect(page.getByRole('region', { name: /^(Queued|\d+ queued)$/ })).toHaveCount(0)
-    await expect(page.locator('section[aria-label="Conversation"][aria-busy]:visible')).toHaveCount(0)
-    await expect(conversation(page)).toContainText(`Message ${said}:`)
+    await expect(app.window.getByRole('region', { name: /^(Queued|\d+ queued)$/ })).toHaveCount(0)
+    await expect(conversation(app.window)).not.toHaveAttribute('aria-busy', 'true')
+    await expect(conversation(app.window)).toContainText(`Message ${said}:`)
 
     // Another project, in a tab of its own, with a conversation of its own.
-    await page.keyboard.press('ControlOrMeta+n')
-    await page.getByRole('textbox', { name: 'Name' }).fill('halyard')
-    await page
+    await app.window.keyboard.press('ControlOrMeta+n')
+    await app.window.getByRole('textbox', { name: 'Name' }).fill('halyard')
+    await app.window
       .getByRole('radiogroup', { name: 'Where its code comes from' })
       .getByRole('radio', { name: /^A folder/ })
       .click()
-    await chooseFolder(electronApp, halyard)
-    await page.getByRole('button', { name: 'Choose a folder…' }).click()
-    await expect(page.getByRole('region', { name: 'Its folders' }).getByText('halyard', { exact: true })).toBeVisible()
-    await page.getByRole('button', { name: /^Create halyard/ }).click()
-    await expect(page.getByRole('heading', { name: 'halyard', level: 1 })).toBeVisible()
-    await say(page, 'Halyard first words')
-    await expect(conversation(page).getByRole('article', { name: 'Coordinator' }).filter({ hasText: 'Halyard first words' })).toBeVisible()
-    await expect(page.locator('section[aria-label="Conversation"][aria-busy]:visible')).toHaveCount(0)
+    await app.chooseFolder(halyard)
+    await app.window.getByRole('button', { name: 'Choose a folder…' }).click()
+    await expect(app.window.getByRole('region', { name: 'Its folders' }).getByText('halyard', { exact: true })).toBeVisible()
+    await app.window.getByRole('button', { name: /^Create halyard/ }).click()
+    await expect(app.window.getByRole('heading', { name: 'halyard', level: 1 })).toBeVisible()
+    await say(app.window, 'Halyard first words')
+    await expect(
+      conversation(app.window).getByRole('article', { name: 'Coordinator' }).filter({ hasText: 'Halyard first words' }),
+    ).toBeVisible()
+    await expect(conversation(app.window)).not.toHaveAttribute('aria-busy', 'true')
 
     // Back on kestrel: said one more thing, then scrolled up, with something half written, as the person leaves it.
     await tabs.getByRole('button', { name: /^kestrel/ }).click()
-    await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
-    await say(page, `More: ${'and another thing. '.repeat(10)}`)
+    await expect(app.window.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
+    await say(app.window, `More: ${'and another thing. '.repeat(10)}`)
     await expect(
-      conversation(page).getByRole('article', { name: 'Coordinator' }).filter({ hasText: 'More: and another thing.' }),
+      conversation(app.window).getByRole('article', { name: 'Coordinator' }).filter({ hasText: 'More: and another thing.' }),
     ).toBeVisible()
-    await expect(conversation(page)).not.toHaveAttribute('aria-busy')
-    await scroller(page).evaluate((element) => (element.scrollTop = 400))
-    await expect.poll(() => scroller(page).evaluate((element) => element.scrollTop)).toBe(400)
+    await expect(conversation(app.window)).not.toHaveAttribute('aria-busy', 'true')
+    await app.window.scrollTo(400)
+    await expect.poll(() => app.window.scrolled()).toBe(400)
     await box.fill('Half a thought about')
-    const left = await conversation(page).elementHandle()
+    const left = await conversation(app.window).held()
     await tabs.getByRole('button', { name: /^halyard/ }).click()
-    await expect(page.getByRole('heading', { name: 'halyard', level: 1 })).toBeVisible()
-    await expect(conversation(page)).toContainText('Halyard first words')
+    await expect(app.window.getByRole('heading', { name: 'halyard', level: 1 })).toBeVisible()
+    await expect(conversation(app.window)).toContainText('Halyard first words')
 
     // Back to kestrel with the runtime held: what shows is what the window kept, the conversation the person left.
-    await watchOutline(page)
-    const release = await holdRuntime(page)
+    const outlined = await app.window.watch(READING)
+    const release = await app.window.holdRuntime()
     await tabs.getByRole('button', { name: /^kestrel/ }).click()
-    await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
+    await expect(app.window.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
     // The same conversation is visible at the same scroll position while the runtime cannot answer.
-    expect(await left.evaluate((element) => element.isConnected && element.checkVisibility())).toBe(true)
+    expect(await left()).toBe(true)
     await expect(box).toHaveValue('Half a thought about')
-    expect(await scroller(page).evaluate((element) => element.scrollTop)).toBe(400)
+    expect(await app.window.scrolled()).toBe(400)
     // The runtime answers again, and the kept screen catches up from there: still the one the person left, and never the outline.
     await release()
-    await expect(page.locator('section[aria-label="Conversation"][aria-busy]:visible')).toHaveCount(0)
-    expect(await left.evaluate((element) => element.isConnected && element.checkVisibility())).toBe(true)
-    expect(await outlined(page)).toBe(false)
+    await expect(conversation(app.window)).not.toHaveAttribute('aria-busy', 'true')
+    expect(await left()).toBe(true)
+    expect(await outlined()).toBe(false)
 
     // What a kept screen costs: the window's memory with kestrel's kept, hidden, while halyard shows, and once its tab is
     // closed. Said, to read; how much is the performance run's to judge, not this test's.
-    const devtools = await page.context().newCDPSession(page)
-    const memory = async () => {
-      await devtools.send('HeapProfiler.collectGarbage')
-      const { usedSize } = await devtools.send('Runtime.getHeapUsage')
-      const { nodes } = await devtools.send('Memory.getDOMCounters')
-      return { heapMB: Math.round(usedSize / 1e5) / 10, nodes }
-    }
     await tabs.getByRole('button', { name: /^halyard/ }).click()
-    await expect(page.getByRole('heading', { name: 'halyard', level: 1 })).toBeVisible()
-    const withKestrel = await memory()
+    await expect(app.window.getByRole('heading', { name: 'halyard', level: 1 })).toBeVisible()
+    const withKestrel = await app.window.memory()
     await tabs.getByRole('button', { name: 'Close kestrel' }).click()
-    await expect(page.locator('section[aria-label="Conversation"]')).toHaveCount(1)
-    const without = await memory()
+    await expect(app.window.getByRole('region', { name: 'Conversation', exact: true })).toHaveCount(1)
+    const without = await app.window.memory()
     process.stdout.write(`memory with kestrel kept: ${JSON.stringify(withKestrel)}; its tab closed: ${JSON.stringify(without)}\n`)
   } finally {
-    await electronApp.close()
+    await app.close()
   }
 })

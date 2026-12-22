@@ -410,6 +410,7 @@ impl Connections {
         let Link {
             client,
             identity,
+            relays,
             ended,
         } = link;
         let generations: Vec<(Owner, u64)> = self
@@ -435,9 +436,9 @@ impl Connections {
                 return;
             }
         }
-        // One paired before its relay was on is reached from anywhere next time. Not kept, it's as it was.
-        if let Some(names) = client.info().and_then(|info| info.relays.as_ref()) {
-            let _ = self.options.controller.relayed(id, names);
+        // Kept with it as it says them: one paired before its relay was on is reached from anywhere next time.
+        if let Some(relays) = relays {
+            let _ = self.options.controller.relayed(id, &relays);
         }
         let workspaces = self.options.workspaces.clone();
         let Some(number) = workspaces
