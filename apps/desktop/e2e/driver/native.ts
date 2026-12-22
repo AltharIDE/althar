@@ -287,8 +287,11 @@ export const launchNative = async (home: string, env: Record<string, string>, op
   /** Where the pointer is: gpui-kit's driver takes a place with each press, as a page's pointer keeps its own. */
   let pointer = { x: 0, y: 0 }
   const point = async (x: number, y: number) => {
-    pointer = { x, y }
-    await hooks.ask(`move ${x} ${y}`)
+    // Past the window's edge, as a page's pointer may be put too, it is at the edge: gpui-kit's driver takes no place outside.
+    const { width, height } = await hooks.ask('window')
+    const within = (at: number, size: unknown) => Math.min(Math.max(at, 0), Number(size) - 1)
+    pointer = { x: within(x, width), y: within(y, height) }
+    await hooks.ask(`move ${pointer.x} ${pointer.y}`)
   }
 
   const loc = (steps: ReadonlyArray<Step>): Loc => {

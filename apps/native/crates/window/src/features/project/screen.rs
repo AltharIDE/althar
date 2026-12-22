@@ -7,24 +7,29 @@ use std::collections::HashSet;
 use std::rc::Rc;
 
 use althar_kit::primitives::{Edge, ResizeHandle, ResizeHandleProps};
+use althar_kit_coordinator::TeamDialog;
 use althar_words::words;
 use gpui_kit::{
-    AnyElement, App, AppContext, Context, Entity, IntoElement, Keystroke, Render, Styled,
-    Subscription, Task, Window, div,
+    AnyElement, App, AppContext, Context, Entity, IntoElement, Keystroke, ParentElement as _,
+    Render, Styled, Subscription, Task, Window, div,
 };
 use jiff::Timestamp;
 
 use super::model::ProjectModel;
+use super::room::ProjectRoom;
 use super::rooms::{HomeRoom, Pane, Room, home_of, shown_of, toggled};
 use super::talk_view::{Said, TalkScreen};
 use super::view::{On, ProjectIntent, ProjectShown, project};
 use crate::features::automations::view::AutomationsScreen;
 use crate::features::board::lanes::{lanes_of, yours_of};
 use crate::features::board::needs::{first_need_of, needs_of};
-use crate::features::board::screen::{BoardScreen, Talk};
+use crate::features::board::screen::{BoardScreen, ChangesTeam, OpensArtifact, Talk};
 use crate::features::project_settings::page::{AskCoordinator, ProjectSettingsScreen};
 use crate::features::runs::model::with_ask;
-use crate::navigation::Place;
+use crate::features::team::{ChangeTeam, team_change_of, view::team_dialog};
+use crate::model::Scope;
+use crate::navigation::tabs::Tabs;
+use crate::navigation::{Place, place::ProjectSearch};
 use crate::shared::code::bench::{BenchWidth, TALK_BENCH};
 use crate::shared::composer::open_coordinator::{Coordinators, Showing};
 use crate::state::Saved;
@@ -42,6 +47,8 @@ pub type MakesSettings =
 pub struct Rooms {
     pub settings: MakesSettings,
     pub automations: Entity<AutomationsScreen>,
+    /// The window's tabs, which keep the view each project was last on.
+    pub tabs: Tabs,
 }
 
 pub struct ProjectScreen {
@@ -66,17 +73,23 @@ pub struct ProjectScreen {
     /// The view on show, and the home's layout to come back to from another view.
     room: Room,
     home: HomeRoom,
+    tabs: Tabs,
+    /// The visit whose address it took what it asks of, of the times its place was shown.
+    visit: u32,
     swapped: bool,
     /// The conversation's width beside the board.
     width: BenchWidth,
     /// The error the person dismissed, until another is said.
     dismissed: Option<String>,
     shown: bool,
+    /// A task's team, open from its row up next.
+    team: Option<ChangeTeam>,
+    scope: Scope,
     /// Its board is read, or said why it can't be.
     ready: bool,
     _saying: Option<[Subscription; 2]>,
     _telling: Task<()>,
-    _observing: [Subscription; 4],
+    _observing: [Subscription; 6],
     _asked: Option<Subscription>,
 }
 
@@ -95,7 +108,13 @@ impl ProjectScreen {
         let model = ProjectModel::new(workspace.clone(), &project_id, &scope);
         let board = {
             let (live, goes, saved) = (live.clone(), goes.clone(), saved.clone());
-            cx.new(|cx| BoardScreen::new(project_id, live, goes, saved, cx))
+            let room = ProjectRoom::new(
+                workspace.clone(),
+                &project_id,
+                model.conversation().clone(),
+                &scope,
+            );
+            cx.new(|cx| BoardScreen::new(project_id, live, goes, saved, room, cx))
         };
         let observing = [
             cx.observe(&live, |this: &mut ProjectScreen, _, cx| {
@@ -116,7 +135,26 @@ impl ProjectScreen {
                 }
             }),
             cx.observe(&rooms.automations, |_, _, cx| cx.notify()),
+            cx.subscribe(
+                &board,
+                |this: &mut ProjectScreen, _, asked: &ChangesTeam, cx| {
+                    this.change_team(&asked.0, cx)
+                },
+            ),
+            // Its room opens; which one of its artifacts shows is the room's to take, once there is one.
+            cx.subscribe(
+                &board,
+                |this: &mut ProjectScreen, _, _: &OpensArtifact, cx| {
+                    this.asked(ProjectIntent::Room(Room::Artifacts), cx)
+                },
+            ),
         ];
+        // The view it was last on, unless its address asks for one.
+        let room = rooms
+            .tabs
+            .kept()
+            .and_then(|kept| room_of(kept.rooms.get(model.project_id())?))
+            .unwrap_or(Room::Both);
         ProjectScreen {
             workspace: workspace.id.clone(),
             live,
@@ -129,12 +167,16 @@ impl ProjectScreen {
             coordinators,
             showing: None,
             goes,
-            room: Room::Both,
-            home: HomeRoom::Both,
+            room,
+            home: home_of(room).unwrap_or(HomeRoom::Both),
+            tabs: rooms.tabs,
+            visit: 0,
             swapped: saved.get(SWAPPED).as_deref() == Some("true"),
             width: BenchWidth::new(saved.clone(), TALK_BENCH, 1280., &scope),
             dismissed: None,
             shown: false,
+            team: None,
+            scope,
             ready: false,
             saved,
             _saying: None,
@@ -259,6 +301,52 @@ impl ProjectScreen {
         }
     }
 
+    /// What its address asks, taken anew at each visit: a room, of its settings a section, and of its automations the one
+    /// open.
+    pub fn visited(&mut self, search: &ProjectSearch, visit: u32, cx: &mut Context<ProjectScreen>) {
+        if std::mem::replace(&mut self.visit, visit) == visit {
+            return;
+        }
+        if let Some(room) = search.room.as_deref().and_then(room_of) {
+            self.asked(ProjectIntent::Room(room), cx);
+        }
+        if let (Some(section), Some(settings)) = (&search.section, &self.settings) {
+            settings.update(cx, |settings, cx| settings.open(section, cx));
+        }
+        if let Some(automation) = &search.automation {
+            self.automations
+                .update(cx, |all, cx| all.open(automation, cx));
+        }
+    }
+
+    /// Opens a task's team, while it can still change.
+    fn change_team(&mut self, task_id: &str, cx: &mut Context<ProjectScreen>) {
+        let board = self.board.read(cx).model().board();
+        let task = (board.iter().flat_map(|board| &board.tasks))
+            .find(|task| task.task_id == task_id && team_change_of(task).is_some());
+        let workspace = self.live.read(cx).workspace().clone();
+        self.team = task.and_then(|task| ChangeTeam::open(&workspace, task, &self.scope));
+        cx.notify();
+    }
+
+    /// The team's dialog, for its task as the board reads it now, until it is closed.
+    fn team_dialog(&mut self, cx: &App) -> Option<TeamDialog> {
+        self.team.take_if(|team| team.closed());
+        let team = self.team.as_ref()?;
+        let board = self.board.read(cx);
+        let snapshot = board.model().board();
+        let task = (snapshot.iter().flat_map(|board| &board.tasks))
+            .find(|task| task.task_id == team.task_id());
+        let models = board.models();
+        Some(team_dialog(
+            team,
+            task,
+            &board.agents(),
+            models.as_ref().map_or(&[][..], |models| models.as_slice()),
+            &self.saved,
+        ))
+    }
+
     /// The window came back to the front.
     pub fn came_forward(&self, cx: &App) {
         if let Some(settings) = &self.settings {
@@ -361,9 +449,17 @@ impl ProjectScreen {
             }
             ProjectIntent::DismissError => self.dismissed = self.model.error(),
         }
+        self.tabs.view(self.model.project_id(), self.room.as_str());
         self.follow(cx);
         cx.notify();
     }
+}
+
+/// The view an address or the tabs name, if they name one.
+fn room_of(name: impl AsRef<str>) -> Option<Room> {
+    Room::ALL
+        .into_iter()
+        .find(|room| room.as_str() == name.as_ref())
 }
 
 impl Render for ProjectScreen {
@@ -410,7 +506,8 @@ impl Render for ProjectScreen {
             .resized(f64::from(f32::from(window.viewport_size().width)));
         let width = self.width.width(None) as f32;
         let divider = self.divider(width, cx);
-        project(
+        let team = self.team_dialog(cx);
+        let drawn = project(
             ProjectShown {
                 name: &name,
                 seed: self.model.project_id(),
@@ -437,6 +534,7 @@ impl Render for ProjectScreen {
                 automations_need_you: self.automations.read(cx).needs_you(),
             },
             on,
-        )
+        );
+        div().size_full().child(drawn).children(team)
     }
 }

@@ -169,6 +169,7 @@ pub fn quick_settings(quick: &QuickSettings, version: Option<String>) -> Control
             .kbd(mod_key(","))
             .size(IconButtonSize::Small),
     )
+    .label(t.quick)
     .open(*quick.open.get())
     .on_open_change(move |open, _, _| opens.set(open))
     .child(sheet)
