@@ -23,6 +23,8 @@ libc = "=0.2.192"
 
 # The application CEF asks on macOS (`src/application.rs`): the version CEF's crate already builds on.
 [target.'cfg(target_os = "macos")'.dependencies]
+# CEF's sandbox library, loaded before its framework is.
+libloading = "=0.8.9"
 objc2 = "=0.6.5"
 
 [dev-dependencies]

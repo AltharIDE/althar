@@ -23,8 +23,8 @@
 //!   the setting for how long cookies are kept aren't there yet. A link or a run's address in a conversation opens
 //!   through the window's `features::browser`, which the app answers.
 //! - From the helper: the cursor's custom images, a drag out of the page into another app, and Chromium's sandbox on
-//!   macOS and Windows. On Linux pages run in it wherever the system gives a program its own namespaces (the helper's
-//!   `sandbox` says where not). What a page holds for assistive technology is said to the window ([`accessible`]),
+//!   Windows. On Linux pages run in it wherever the system gives a program its own namespaces (the helper's `sandbox`
+//!   says where not), and on macOS by the library CEF brings. What a page holds for assistive technology is said to the window ([`accessible`]),
 //!   which draws it as nodes of its own over the page; a frame of another site isn't joined to its page's there, and no
 //!   screen reader has been tried. A page has no context menu, as Electron's had none. File pickers are here, asked
 //!   over DevTools ([`web::Web::open`]): CEF 158 never calls the helper's own dialog handler for a windowless page, since Chromium's `FileSelectHelper` ends a request whose page has no

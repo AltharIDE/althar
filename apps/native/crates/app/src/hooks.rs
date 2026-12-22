@@ -15,6 +15,8 @@
 //! - `page open <url>`, `page link <url>`: opens a page beside the conversation on show, whatever the setting, or as a link
 //!   pressed in it goes; `page state`, `page eval <script>`, `page close`: what it shows, what a script says in it, gone;
 //! - `canvas open <id> [version]`: opens a canvas beside the conversation on show, answered once it is drawn;
+//! - `dictate [ms]`: hears the microphone for `ms` (500) and writes down what was said, as the window's dictation would:
+//!   how many moments it heard, how loud the loudest was, and the words;
 //! - `still [ms]`: answered once nothing moves (no place opening, no read under way), or fails after `ms`;
 //! - `workspaces`: the workspaces saved, how each window's stands, and the window on show;
 //! - `check <ssh target> [launcher] [profile]`: checks a host over SSH, as Add a workspace does, for the window on show: its check's id;
@@ -393,6 +395,11 @@ async fn run(
         ["page", "close"] => page_close(view, cx),
         ["canvas", "open", id] => canvas_open(view, id, None, cx).await,
         ["canvas", "open", id, version] => canvas_open(view, id, version.parse().ok(), cx).await,
+        ["dictate"] => dictate(500, cx).await,
+        ["dictate", ms] => match ms.parse() {
+            Ok(ms) => dictate(ms, cx).await,
+            Err(_) => Err(format!("a time in ms, not {ms}")),
+        },
         ["agent", owner, ..] => agent(owner, line.splitn(3, ' ').nth(2).unwrap_or(""), cx).await,
         _ => {
             return cx
@@ -859,6 +866,35 @@ async fn canvas_open(
             .timer(Duration::from_millis(50))
             .await;
     }
+}
+
+/// `dictate [ms]`: dictation from the microphone to its words, through the port the window has it by.
+async fn dictate(ms: u64, cx: &mut AsyncApp) -> Result<Value, String> {
+    let dictation = cx
+        .update(|cx| althar_window::shared::dictation::dictation(cx))
+        .ok_or("no dictation")?;
+    if !dictation.allow().await {
+        return Err("the system doesn't let Althar use the microphone".into());
+    }
+    let (tell, frames) = async_channel::unbounded();
+    let recording = (dictation.record(None, tell).await).map_err(|why| format!("{why:?}"))?;
+    cx.background_executor()
+        .timer(Duration::from_millis(ms))
+        .await;
+    let samples = recording.stop();
+    let mut heard = Vec::new();
+    while let Ok(frame) = frames.try_recv() {
+        heard.push(frame);
+    }
+    let loudest = heard.iter().fold(0f32, |most, frame| most.max(frame.rms));
+    let seconds = samples.len() as f64 / f64::from(althar_client::dictation::RATE);
+    let words = dictation.transcribe(samples).await?;
+    let microphones: Vec<String> = (dictation.microphones().await.into_iter())
+        .map(|one| one.label)
+        .collect();
+    Ok(json!({
+        "moments": heard.len(), "loudest": loudest, "seconds": seconds, "words": words, "microphones": microphones,
+    }))
 }
 
 /// `page accessible`: what the page says it holds for assistive technology, each part with its role and name, from now

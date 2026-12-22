@@ -7,10 +7,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use althar_client::dictation::{Microphone, Permission, RATE, Refused};
 use libloading::Library;
 
-use super::{Microphone, Permission, Stopping};
-use crate::dictation::recording::{FRAME, Hearing, RATE, Refused, Source};
+use super::Stopping;
+use crate::dictation::recording::{FRAME, Hearing, Source};
 
 /// Linux has no such setting.
 pub fn permission() -> Permission {
@@ -292,6 +293,8 @@ fn list() -> Result<Vec<Microphone>, Refused> {
 mod tests {
     use std::sync::mpsc;
 
+    use althar_client::dictation::Records;
+
     use super::*;
     use crate::dictation::recording::Recording;
 
@@ -314,6 +317,7 @@ mod tests {
             let recording = Recording::start(open, chosen, move |frame| {
                 let _ = tell.send(frame);
             })
+            .map(Box::new)
             .unwrap();
             let loud = (0..100).any(|_| {
                 (frames.recv_timeout(Duration::from_secs(10)).unwrap().rms - 0.35).abs() < 0.1

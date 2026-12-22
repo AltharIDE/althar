@@ -45,3 +45,11 @@ incremental = true
 # every feature set the gallery and the app build it with. It changes only when a patch does.
 [profile.release.package."*"]
 incremental = false
+
+# What ships, and what the memory budget holds (apps/native/scripts/package, conformance/budget): the whole program
+# optimized at once, which leaves out what nothing calls. Its build takes far longer, so nothing else is built so.
+[profile.dist]
+inherits = "release"
+incremental = false
+lto = "fat"
+codegen-units = 1

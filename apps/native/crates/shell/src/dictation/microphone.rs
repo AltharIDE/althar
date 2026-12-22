@@ -7,23 +7,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::Duration;
 
-use super::recording::{FRAME, Hearing, RATE, Refused, Source};
+use althar_client::dictation::{RATE, Refused};
 
-/// Whether the system lets Althar use the microphone.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Permission {
-    Granted,
-    /// It would ask (macOS, the first time).
-    Ask,
-    Denied,
-}
-
-/// A microphone, by its id and the name the system gives it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Microphone {
-    pub id: String,
-    pub label: String,
-}
+use super::recording::{FRAME, Hearing, Source};
 
 pub use system::{ask, microphones, open, permission};
 

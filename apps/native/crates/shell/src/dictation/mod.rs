@@ -7,22 +7,19 @@ pub mod microphone;
 pub mod recording;
 pub mod speech;
 
-use std::io;
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::thread;
 
-use microphone::{Microphone, Permission};
-use recording::{Frame, Recording, Refused};
-pub use speech::{Going, Presence, Stopped};
+use althar_client::dictation::{
+    Dictates, Frame, Going, Microphone, Permission, RATE, Records, Refused, SettingsPane, Standing,
+};
+use async_channel::{Receiver, Sender};
+use futures_lite::future::BoxedLocal;
+use recording::Recording;
 use speech::{Speech, SpeechOptions};
 
 use crate::system::open::open_external;
-
-/// Which of the system's settings to open: its microphone privacy, or its sound input.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SettingsPane {
-    Privacy,
-    Sound,
-}
 
 /// The system's own settings, where it has a way to open them.
 fn settings_url(platform: &str, pane: SettingsPane) -> Option<&'static str> {
@@ -39,17 +36,6 @@ fn settings_url(platform: &str, pane: SettingsPane) -> Option<&'static str> {
     })
 }
 
-/// How dictation stands: the window's `DictationState`.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Standing {
-    pub microphone: Permission,
-    pub model: Presence,
-    pub model_name: &'static str,
-    pub downloading: bool,
-    /// Whether the system has settings Althar can open.
-    pub settings: bool,
-}
-
 pub struct DictationOptions {
     pub node: PathBuf,
     /// `speech/speech.js`.
@@ -62,43 +48,58 @@ pub struct DictationOptions {
     pub fake_microphone: bool,
 }
 
-/// Dictation, for every window: clones are the same. All but `standing`'s callers may wait on the speech process or the
-/// system, so nothing here is called on a thread that answers the person.
+/// Dictation, for every window: clones are the same. What waits on the speech process or the system does so on a thread
+/// of its own.
 #[derive(Clone)]
 pub struct Dictation {
     speech: Speech,
     fake_microphone: bool,
+    listening: Arc<Mutex<Vec<Sender<Going>>>>,
+}
+
+fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|poison| poison.into_inner())
+}
+
+/// Does `work` on a thread of its own; `otherwise` where there is none to be had, or it panicked.
+fn off<T: Send + 'static>(
+    work: impl FnOnce() -> T + Send + 'static,
+    otherwise: impl FnOnce() -> T + 'static,
+) -> BoxedLocal<T> {
+    let (done, answer) = async_channel::bounded(1);
+    let started = thread::Builder::new()
+        .name("althar-dictation".into())
+        .spawn(move || {
+            let _ = done.send_blocking(work());
+        });
+    Box::pin(async move {
+        match started.map(|_| answer) {
+            Ok(answer) => answer.recv().await.unwrap_or_else(|_| otherwise()),
+            Err(_) => otherwise(),
+        }
+    })
+}
+
+fn stopped<T>() -> Result<T, String> {
+    Err(speech::stopped_words())
 }
 
 impl Dictation {
-    /// `told` hears how the model's download goes, for every window to say.
-    pub fn new(options: DictationOptions, told: impl Fn(Going) + Send + Sync + 'static) -> Self {
+    pub fn new(options: DictationOptions) -> Self {
+        let listening: Arc<Mutex<Vec<Sender<Going>>>> = Arc::default();
+        let telling = listening.clone();
+        let speech = SpeechOptions {
+            node: options.node,
+            script: options.script,
+            models: options.models,
+            fake: options.fake_model,
+        };
         Dictation {
-            speech: Speech::new(
-                SpeechOptions {
-                    node: options.node,
-                    script: options.script,
-                    models: options.models,
-                    fake: options.fake_model,
-                },
-                told,
-            ),
+            speech: Speech::new(speech, move |going| {
+                locked(&telling).retain(|to| to.try_send(going.clone()).is_ok());
+            }),
             fake_microphone: options.fake_microphone,
-        }
-    }
-
-    pub fn speech(&self) -> &Speech {
-        &self.speech
-    }
-
-    pub fn standing(&self) -> Standing {
-        let (model, downloading) = self.speech.standing();
-        Standing {
-            microphone: self.permission(),
-            model,
-            model_name: speech::MODEL.name,
-            downloading,
-            settings: settings_url(std::env::consts::OS, SettingsPane::Privacy).is_some(),
+            listening,
         }
     }
 
@@ -110,50 +111,163 @@ impl Dictation {
         }
     }
 
-    /// Asks the system for the microphone where it asks (macOS, once), and waits for the person; elsewhere, what it
-    /// allows.
-    pub fn allow(&self) -> bool {
-        match self.permission() {
-            Permission::Granted => true,
-            Permission::Denied => false,
-            Permission::Ask => microphone::ask(),
+    fn stands(&self) -> Standing {
+        let (model, downloading) = self.speech.standing();
+        Standing {
+            microphone: self.permission(),
+            model,
+            model_name: speech::MODEL.name,
+            downloading,
+            settings: settings_url(std::env::consts::OS, SettingsPane::Privacy).is_some(),
         }
-    }
-
-    /// The microphones there are, by the names the system gives them; none before Althar may use one.
-    pub fn microphones(&self) -> Vec<Microphone> {
-        if self.fake_microphone || self.permission() != Permission::Granted {
-            return Vec::new();
-        }
-        microphone::microphones()
-    }
-
-    /// Hears the microphone chosen, or the system's default where none is chosen or it is gone. `on_frame` hears each
-    /// moment, about fifteen times a second, on the audio's own thread: it hands it on, and does nothing else there.
-    pub fn record(
-        &self,
-        chosen: Option<&str>,
-        on_frame: impl Fn(Frame) + Send + Sync + 'static,
-    ) -> Result<Recording, Refused> {
-        let open = if self.fake_microphone {
-            microphone::tone
-        } else {
-            microphone::open
-        };
-        Recording::start(open, chosen, on_frame)
-    }
-
-    /// Opens the system's microphone privacy or sound settings; false where there are none to open.
-    pub fn open_settings(&self, pane: SettingsPane) -> io::Result<bool> {
-        let Some(url) = settings_url(std::env::consts::OS, pane) else {
-            return Ok(false);
-        };
-        open_external(url)?;
-        Ok(true)
     }
 
     /// Stops the speech process, as the app quits.
     pub fn stop(&self) {
         self.speech.stop();
+    }
+}
+
+impl Dictates for Dictation {
+    fn standing(&self) -> BoxedLocal<Standing> {
+        let dictation = self.clone();
+        let nothing = Standing {
+            microphone: Permission::Denied,
+            model: speech::presence(std::path::Path::new("")),
+            model_name: speech::MODEL.name,
+            downloading: false,
+            settings: false,
+        };
+        off(move || dictation.stands(), move || nothing)
+    }
+
+    /// Waits for the person where the system asks them (macOS, once ever); elsewhere, what it allows.
+    fn allow(&self) -> BoxedLocal<bool> {
+        let dictation = self.clone();
+        let allow = move || match dictation.permission() {
+            Permission::Granted => true,
+            Permission::Denied => false,
+            Permission::Ask => microphone::ask(),
+        };
+        off(allow, || false)
+    }
+
+    fn microphones(&self) -> BoxedLocal<Vec<Microphone>> {
+        let dictation = self.clone();
+        let list = move || {
+            if dictation.fake_microphone || dictation.permission() != Permission::Granted {
+                return Vec::new();
+            }
+            microphone::microphones()
+        };
+        off(list, Vec::new)
+    }
+
+    fn download(&self) -> BoxedLocal<Result<(), String>> {
+        let speech = self.speech.clone();
+        off(move || speech.download(), stopped)
+    }
+
+    fn cancel(&self) -> BoxedLocal<Result<(), String>> {
+        let speech = self.speech.clone();
+        off(move || speech.cancel(), stopped)
+    }
+
+    fn remove(&self) -> BoxedLocal<Result<(), String>> {
+        let speech = self.speech.clone();
+        off(move || speech.remove(), stopped)
+    }
+
+    fn prepare(&self) -> BoxedLocal<Result<(), String>> {
+        let speech = self.speech.clone();
+        off(move || speech.prepare(), stopped)
+    }
+
+    fn transcribe(&self, samples: Vec<f32>) -> BoxedLocal<Result<String, String>> {
+        let speech = self.speech.clone();
+        off(move || speech.transcribe(&samples, RATE), stopped)
+    }
+
+    fn record(
+        &self,
+        chosen: Option<String>,
+        frames: Sender<Frame>,
+    ) -> BoxedLocal<Result<Box<dyn Records>, Refused>> {
+        let open = if self.fake_microphone {
+            microphone::tone
+        } else {
+            microphone::open
+        };
+        let start = move || {
+            Recording::start(open, chosen.as_deref(), move |frame| {
+                let _ = frames.try_send(frame);
+            })
+            .map(|recording| Box::new(recording) as Box<dyn Records>)
+        };
+        off(start, || Err(Refused::Broken(String::new())))
+    }
+
+    fn open_settings(&self, pane: SettingsPane) -> BoxedLocal<bool> {
+        let Some(url) = settings_url(std::env::consts::OS, pane) else {
+            return Box::pin(async { false });
+        };
+        off(move || open_external(url).is_ok(), || false)
+    }
+
+    fn listen(&self) -> Receiver<Going> {
+        let (tell, told) = async_channel::unbounded();
+        locked(&self.listening).push(tell);
+        told
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use futures_lite::future::block_on;
+
+    use super::*;
+
+    #[test]
+    fn a_window_hears_the_tests_microphone_through_the_port() {
+        let folder = tempfile::tempdir().unwrap();
+        let dictation: Box<dyn Dictates> = Box::new(Dictation::new(DictationOptions {
+            node: "no-node".into(),
+            script: "speech.js".into(),
+            models: folder.path().to_owned(),
+            fake_model: false,
+            fake_microphone: true,
+        }));
+        block_on(async {
+            let standing = dictation.standing().await;
+            assert_eq!(standing.microphone, Permission::Granted);
+            assert!(!standing.model.ready && standing.model.got == 0);
+            assert!(dictation.allow().await);
+            let (tell, frames) = async_channel::unbounded();
+            let recording = dictation.record(None, tell).await.unwrap();
+            let frame = frames.recv().await.unwrap();
+            assert!((frame.rms - 0.3 / 2f32.sqrt()).abs() < 0.01, "{frame:?}");
+            assert!(recording.peek(0).len() >= frame.end);
+            assert!(recording.stop().len() >= frame.end);
+            // The recording gone, nothing more comes.
+            while frames.recv().await.is_ok() {}
+            let told = dictation.listen();
+            assert!(dictation.download().await.is_err(), "there is no such Node");
+            assert!(!dictation.standing().await.downloading);
+            dictation.remove().await.unwrap();
+            assert_eq!(told.recv().await, Ok(Going::Removed));
+        });
+    }
+
+    #[test]
+    fn each_system_opens_its_own_settings_and_linux_none() {
+        for pane in [SettingsPane::Privacy, SettingsPane::Sound] {
+            assert!(settings_url("macos", pane).unwrap().starts_with("x-apple."));
+            assert!(
+                settings_url("windows", pane)
+                    .unwrap()
+                    .starts_with("ms-settings:")
+            );
+            assert_eq!(settings_url("linux", pane), None);
+        }
     }
 }
