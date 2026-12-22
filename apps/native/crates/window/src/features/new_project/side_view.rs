@@ -17,10 +17,10 @@ use althar_kit::primitives::{
 };
 use althar_kit_setup::ConnectCardAlign;
 use althar_kit_setup::project_setup::{
-    HostedRepository, NewRepositoryFields, RepositoryOwner, RepositoryVisibility, SetupConnectRow,
-    SetupDrop, SetupFixed, SetupHost, SetupLimited, SetupLineTone, SetupPick, SetupPicks,
-    SetupRepositories, SetupSection, SetupSource, SetupStatus, SetupWay, SetupWays, SetupZone,
-    project_setup_text,
+    HostedRepository, LimitedBy, NewRepositoryFields, RepositoryOwner, RepositoryVisibility,
+    SetupConnectRow, SetupDrop, SetupFixed, SetupHost, SetupLimited, SetupLineTone, SetupPick,
+    SetupPicks, SetupRepositories, SetupSection, SetupSource, SetupStatus, SetupWay, SetupWays,
+    SetupZone, project_setup_text,
 };
 use althar_words::words;
 use gpui_kit::{AnyElement, App, ElementId, IntoElement, ParentElement as _, SharedString, Window};
@@ -29,6 +29,7 @@ use super::draft::{DraftFolder, DraftIssues, FolderGit, Named, StepState, Way, c
 use super::model::{NewProjectModel, Shown};
 use super::setup::{Away, Home, HomePicks, at_owner};
 use crate::features::connections::flow_view::connect_flow;
+use crate::features::connections::walk::Connect;
 use crate::features::connections::ways::{hosts_code, service_id, service_named};
 use crate::shared::repositories::host_repositories as hosted;
 use crate::shared::words::{Brand, workspace_name};
@@ -76,7 +77,8 @@ fn status(state: StepState) -> SetupStatus {
     }
 }
 
-fn host_shown(host: &hosted::SetupHost) -> SetupHost {
+/// A host as the kit has it.
+pub fn host_shown(host: &hosted::SetupHost) -> SetupHost {
     SetupHost {
         id: host.id.clone().into(),
         name: host.name.clone().into(),
@@ -87,7 +89,8 @@ fn host_shown(host: &hosted::SetupHost) -> SetupHost {
     }
 }
 
-fn row(one: &hosted::HostedRepository) -> HostedRepository {
+/// A repository on a host as the kit has it.
+pub fn row(one: &hosted::HostedRepository) -> HostedRepository {
     HostedRepository {
         id: one.id.clone().into(),
         host: one.host.clone().into(),
@@ -104,6 +107,28 @@ fn row(one: &hosted::HostedRepository) -> HostedRepository {
     }
 }
 
+/// A service's walk in, in place, with a way back to what was there before it (`ConnectInPlace`).
+pub fn walk_in_place(walk: &Rc<Connect>, on_done: impl Fn() + 'static) -> El {
+    let stepping = walk.clone();
+    el(&STYLES, "inPlace")
+        .element(connect_flow(
+            "connect-here",
+            walk,
+            &workspace_name(false, None).name,
+            true,
+            ConnectCardAlign::Start,
+        ))
+        .element(
+            LinkButton::new("connect-back", words().app.projects.setup_side.back)
+                .class(&STYLES, "inPlaceBack")
+                .on_click(move |_, _, _| {
+                    if !stepping.back() {
+                        on_done();
+                    }
+                }),
+        )
+}
+
 impl Side<'_> {
     /// What a press does to the model.
     fn press(
@@ -116,30 +141,9 @@ impl Side<'_> {
 
     /// The walk in to a service, where one of `services` was asked for here.
     fn walking(&self, wanted: impl Fn(Service) -> bool) -> Option<El> {
-        let connecting = self
-            .model
-            .connecting()
-            .filter(|one| !one.over && wanted(one.walk.service))?;
-        let (walk, model) = (connecting.walk.clone(), self.model.clone());
-        Some(
-            el(&STYLES, "inPlace")
-                .element(connect_flow(
-                    "connect-here",
-                    &connecting.walk,
-                    &workspace_name(false, None).name,
-                    true,
-                    ConnectCardAlign::Start,
-                ))
-                .element(
-                    LinkButton::new("connect-back", words().app.projects.setup_side.back)
-                        .class(&STYLES, "inPlaceBack")
-                        .on_click(move |_, _, _| {
-                            if !walk.back() {
-                                model.end_connect();
-                            }
-                        }),
-                ),
-        )
+        let walk = self.model.connecting().filter(|one| wanted(one.service))?;
+        let model = self.model.clone();
+        Some(walk_in_place(&walk, move || model.end_connect()))
     }
 
     /// The setup, whole.
@@ -267,7 +271,11 @@ impl Side<'_> {
                 .iter()
                 .map(|one| SetupLimited {
                     host: one.host.clone().into(),
-                    by: one.by.clone().into(),
+                    by: if one.by == "token" {
+                        LimitedBy::Token
+                    } else {
+                        LimitedBy::App
+                    },
                     url: one.url.clone().map(Into::into),
                     owner: one.owner.clone().map(Into::into),
                 })
@@ -275,7 +283,7 @@ impl Side<'_> {
         )
         .on_widen(move |asked, _, _| {
             if let Some(one) = limits.iter().find(|one| one.host == asked.host.as_ref()) {
-                widening.widen(one);
+                widening.lists().widen(one);
             }
         })
         .query(draft.query.clone())
@@ -288,12 +296,12 @@ impl Side<'_> {
                 .collect(),
         )
         .connecting(self.walking(hosts_code).map(IntoElement::into_any_element))
-        .on_retry(move |_, _| retrying.retry())
+        .on_retry(move |_, _| retrying.lists().retry())
         .on_query(move |typed, _, _| query.on_query(typed))
         .on_choose(move |id, _, _| choosing.choose_clone(id))
         .on_connect(move |host, _, _| {
             if let Some(service) = service_named(host) {
-                connecting.connect(service, false);
+                connecting.connect(service);
             }
         });
         let drawn = El::new().element(list);
@@ -515,7 +523,7 @@ impl Side<'_> {
                     host.name.clone(),
                     t.then_new(&host.thing),
                 )
-                .on_connect(self.press(move |model| model.connect(service, false))),
+                .on_connect(self.press(move |model| model.connect(service))),
             );
         }
         picks.child(
@@ -675,7 +683,7 @@ impl Side<'_> {
             menu = menu.child(
                 MenuItem::new(one.name.clone())
                     .lead(mark(one.brand, 14.))
-                    .on_select(move |_, _, _| model.connect(service, false)),
+                    .on_select(move |_, _, _| model.connect(service)),
             );
         }
         SetupConnectRow::new(
