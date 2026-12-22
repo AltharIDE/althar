@@ -2179,11 +2179,15 @@ impl Build {
     /// browser's own sheet sets anew on it.
     fn passed_to(&self, at: usize, inherited: Type) -> Type {
         match &*self.tree.node(self.parts[at].node).tag {
-            "button" | "input" | "select" | "textarea" => Type {
+            tag @ ("button" | "input" | "select" | "textarea") => Type {
                 case: None,
                 run: Run {
                     indent: 0.,
-                    selects: Some(false),
+                    // A button's words are selected with those around them, though a press on it selects none.
+                    selects: match tag {
+                        "button" => inherited.run.selects,
+                        _ => Some(false),
+                    },
                     ..inherited.run
                 },
                 ..inherited
@@ -4350,7 +4354,13 @@ mod tests {
                         .text(" before."),
                 )
                 .child(block("div").style("user-select", "none").text("Copy"))
-                .child(block("p").attr("data-turn", "").text("Then push it."));
+                .child(block("p").attr("data-turn", "").text("Then push it."))
+                .child(
+                    block("p")
+                        .text("In ")
+                        .child(El::new().tag("button").text("checkout.ts"))
+                        .text(", once."),
+                );
             selectable(&held, page).into_any_element()
         });
         let at = |x: f32, y: f32| point(px(x), px(y));
@@ -4380,6 +4390,12 @@ mod tests {
             drag(cx, at(300., 50.), at(0., 8.), 1),
             "Run npm test before.\nThen push it."
         );
+        // A button's words go with those around them, but a drag that starts on it selects nothing.
+        assert_eq!(
+            drag(cx, at(0., 70.), at(300., 70.), 1),
+            "In checkout.ts, once."
+        );
+        assert_eq!(drag(cx, at(40., 70.), at(300., 70.), 1), "");
         assert_eq!(drag(cx, at(2., 50.), at(2., 50.), 2), "Then");
         assert_eq!(drag(cx, at(2., 50.), at(2., 50.), 3), "Then push it.");
         // Words painted in parts, those selected in their own ink, are one line's still.
@@ -4413,6 +4429,9 @@ mod tests {
                     "/div/div/p/code: npm test",
                     "/div/div/p:  before.",
                     "/div/div/p: Then push it. *",
+                    "/div/div/p: In ",
+                    "/div/div/p/button: checkout.ts",
+                    "/div/div/p: , once.",
                 ]
             );
         });
