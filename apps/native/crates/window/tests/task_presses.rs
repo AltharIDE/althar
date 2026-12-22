@@ -6,7 +6,9 @@ mod support;
 use std::rc::Rc;
 
 use althar_client::reads::keys;
-use althar_contract::{ErrorCode, ErrorCodeDraftChanged, ThreadSnapshot};
+use althar_contract::{
+    ErrorCode, ErrorCodeDraftChanged, ErrorCodeDraftChangedWhat, ThreadSnapshot,
+};
 use althar_window::features::task::model::TaskModel;
 use althar_window::shared::conversation::Composing;
 use althar_window::state::Saved;
@@ -114,7 +116,11 @@ fn a_branch_that_cant_be_worked_toward_says_why_where_it_was_asked() {
     let view = view(json!({}));
     view.opened.calls.refuse(
         "WorkToward",
-        ErrorCode::DraftChanged(ErrorCodeDraftChanged::default()),
+        ErrorCode::DraftChanged(ErrorCodeDraftChanged {
+            tag: Default::default(),
+            what: ErrorCodeDraftChangedWhat::Issue,
+            extra: Default::default(),
+        }),
     );
     let refused: Rc<std::cell::RefCell<Option<String>>> = Rc::default();
     let hears = refused.clone();

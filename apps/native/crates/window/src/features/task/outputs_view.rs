@@ -11,6 +11,7 @@ use althar_contract::{
 use althar_kit::css::{El, el};
 use althar_kit::foundations::code_host::CodeHost;
 use althar_kit::foundations::vocabulary::{ChangeState, CheckState as KitCheck};
+use althar_kit::foundations::{BrandMark, IconName};
 use althar_kit::primitives::{
     Align, Button, ButtonSize, ButtonVariant, ChangeCheck as KitChangeCheck,
     ChangedFile as KitFile, LinkButton, Menu, MenuItem, MergeButton, MergeStanding as KitStanding,
@@ -41,6 +42,8 @@ use super::outputs::{
 };
 use super::screen::STYLES;
 use crate::data::merges::{MergeStanding, shown_queued};
+use crate::shared::cards::put_on_host::{HostChoice, PutOnHost};
+use crate::shared::cards::put_on_host_view::put_on_host;
 use crate::shared::merges::merge_here::merge_here_label;
 use crate::shared::models::model_names::ModelNames;
 use crate::shared::models::usage::{set_usage_open, usage_lines, usage_open};
@@ -52,6 +55,7 @@ use crate::shared::thread::kit;
 use crate::shared::thread::view::id_of;
 use crate::shared::words::{product_brand, product_name};
 use crate::state::Saved;
+use crate::views::brands::service_mark;
 
 /// Opens what it changed, on a file or the first.
 pub type OnFile = Rc<dyn Fn(Option<&str>, &mut Window, &mut App)>;
@@ -59,6 +63,16 @@ type Act = Rc<dyn Fn(&mut Window, &mut App)>;
 
 /// Says words to the task's lead, as its composer does.
 pub type Tell = Rc<dyn Fn(String, &mut Window, &mut App)>;
+
+/// Putting a repository only on this computer on a host, from its card.
+pub struct PutOn {
+    pub hosts: Vec<HostChoice>,
+    pub putting: Option<Rc<PutOnHost>>,
+    /// Puts it on a host, by its id: connected first where it isn't.
+    pub on_put: OnPut,
+}
+
+pub type OnPut = Rc<dyn Fn(&str, &mut Window, &mut App)>;
 
 /// What its outputs are drawn from.
 pub struct Shown<'a> {
@@ -75,6 +89,8 @@ pub struct Shown<'a> {
     pub tell: Tell,
     /// Connects its code host.
     pub on_connect: Act,
+    /// The hosts its one repository, only on this computer, can be put on, and the form that puts it on the one chosen.
+    pub put_on: Option<PutOn>,
 }
 
 /// A value of the wire's as the kit has it, by the names both give its fields.
@@ -1092,6 +1108,29 @@ impl<'a> Face<'a> {
         self.dressed(card, actions).into_any_element()
     }
 
+    /// The hosts its repository can be put on.
+    fn put_on_button(&self, put: &PutOn) -> AnyElement {
+        let t = &words().app.task.outputs;
+        let trigger = Button::new("put-on", t.put_on)
+            .trailing_icon(IconName::ChevronD)
+            .disabled(self.doing == Some(doing::MERGE_HERE));
+        let mut menu = Menu::new("put-on-hosts", trigger, t.put_on_label);
+        for one in &put.hosts {
+            let label = if one.connected {
+                t.new_on(one.thing, &one.name)
+            } else {
+                t.connect_for(&one.name)
+            };
+            let (on_put, id) = (put.on_put.clone(), one.id.clone());
+            menu = menu.child(
+                MenuItem::new(label)
+                    .lead(BrandMark::new(service_mark(one.brand)).size(14.))
+                    .on_select(move |_, window, cx| on_put(&id, window, cx)),
+            );
+        }
+        menu.into_any_element()
+    }
+
     /// Work on its branch: the repositories without a pull request, which merge here once it is ready.
     fn here(&self, closed: bool) -> Option<AnyElement> {
         let t = &words().app.task.outputs;
@@ -1120,9 +1159,23 @@ impl<'a> Face<'a> {
         let hostless = opening && host.is_none();
         let merges = self.ready && !task.here.is_empty() && to_ship(task) == 0.;
         let ship = self.ship_action().filter(|_| no_change);
+        // Its one repository only on this computer: merged here, unless it's put on a host first, which the card offers
+        // quietly.
+        let only_here = match task.here.as_slice() {
+            [one] if hostless && one.remote.is_none() => self.shown.put_on.as_ref(),
+            _ => None,
+        };
+        if let Some(putting) = only_here.and_then(|put| put.putting.as_ref()) {
+            return Some(put_on_host("put-on-host", putting).into_any_element());
+        }
         // Ship, opening its pull request or connecting its host leads the card: merging here is then the quieter choice.
         let led = ship.is_some() || opens || connects.is_some();
         let mut actions: Vec<AnyElement> = Vec::new();
+        actions.extend(
+            only_here
+                .filter(|put| !put.hosts.is_empty())
+                .map(|put| self.put_on_button(put)),
+        );
         if let Some(ship) = ship {
             actions.push(ship);
         } else if opens {
@@ -1160,7 +1213,7 @@ impl<'a> Face<'a> {
             })
         } else {
             // Where Althar can tell no host for it, the card says so, rather than leave a merge here as all there is.
-            hostless.then(|| {
+            (hostless && only_here.is_none()).then(|| {
                 t.no_host(
                     task.here
                         .iter()

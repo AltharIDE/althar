@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use althar_client::reads::{Watch, keys};
 use althar_contract::{
-    AppSettings, AttachmentKind, AttentionRequestKind, HeardAttentionRequest,
+    AppSettings, AttachmentKind, AttentionRequestKind, ConnectionList, HeardAttentionRequest,
     NoticeItemContentStepKind, ProjectList, TaskAction, TaskKind, TaskPhase, ThreadItem,
     ThreadSnapshot,
 };
@@ -30,12 +30,14 @@ use althar_kit_chrome::attach_pull_request::{
 };
 use althar_kit_chrome::back_crumb::{BackCrumb, BackCrumbProps};
 use althar_kit_chrome::task_header::{HeaderWaits, TaskHeader, TaskHeaderProps, TaskHeaderStep};
+use althar_kit_chrome::task_menu::move_task::MoveTaskDialog;
 use althar_kit_chrome::task_menu::{
-    AllowEverythingProps, ConflictsProps, ShelfProps, ShelfTo, TaskConflicts, TaskMenu,
-    TaskMenuHandlers, TaskMenuProps,
+    AllowEverythingProps, ConflictsProps, RunsOnProps, ShelfProps, ShelfTo, TaskConflicts,
+    TaskMenu, TaskMenuHandlers, TaskMenuProps, TaskPlaceOption,
 };
 use althar_kit_chrome::task_waits::{TaskWaitedBy, WaitedByTask, WaitsForTask};
 use althar_kit_chrome::title_bar::{Lights, TitleBar, TitleBarProps};
+use althar_kit_composer::model_browser::ModelBrowser;
 use althar_kit_outputs::{NoOutputs, NoOutputsProps};
 use althar_kit_reads::shell::{CanvasRef, ThreadShellProvider};
 use althar_kit_thread::part::Held;
@@ -56,18 +58,20 @@ use gpui_kit::{
 };
 use jiff::Timestamp;
 
-use super::calls_view::{CallAct, OnCall, calls};
+use super::calls_view::{CallAct, OnCall, Take, calls};
 use super::changes_view::{OpenPath, changes, editor_line};
+use super::chosen_faces::{choose_face, chosen_face};
 use super::composer_view::{ComposerPane, Ways, lead_name};
 use super::graph::task_graph_of;
 use super::graph_view;
 use super::issues::waiting_issues;
 use super::model::{TaskModel, ToClose, doing, presses};
+use super::moving;
 use super::no_outputs::{looked_of, nothing_of};
 use super::opening_view::{file_all, issues, reach};
 use super::outcome::outcome_of;
 use super::outputs::has_outputs;
-use super::outputs_view::{Shown, outputs};
+use super::outputs_view::{PutOn, Shown, outputs};
 use super::parts_view::{Act, PartsActions, task_parts};
 use super::rounds_view::{Reviewing, Rounds, reviewing_line};
 use super::small_change::{self, Findings};
@@ -82,11 +86,15 @@ use super::turn_undo::{Asked, RefusedFor};
 use crate::data::merges::merge_standing_of;
 use crate::features::canvases::model::OpenCanvas;
 use crate::features::canvases::view::{CanvasDraft, CanvasScreen};
+use crate::features::project::worker_placement::{worker_name, worker_name_of};
 use crate::features::team::{ChangeTeam, can_hold, team_change_of, view::team_dialog};
-use crate::model::Scope;
+use crate::model::{Scope, State};
 use crate::models::{Earlier, task_of_thread};
 use crate::navigation::{At as Where, Place};
 use crate::shared::calls::reply_of;
+use crate::shared::cards::put_on_host::{
+    HostConnection, PutOnHost, host_choices, service_of_product, thing_on,
+};
 use crate::shared::code::bench::{BENCH, BenchWidth};
 use crate::shared::code::open_in::{
     At, Editor, EditorChoice, EditorKept, Editors, text_in, text_more,
@@ -94,7 +102,9 @@ use crate::shared::code::open_in::{
 use crate::shared::code::view::CodeBeside;
 use crate::shared::composer::comments::CommentOn;
 use crate::shared::conversation::Conversation;
-use crate::shared::models::catalog::ModelPrefs;
+use crate::shared::models::browser::{Browse, ModelsBrowser};
+use crate::shared::models::catalog::{Keeping, ModelPrefs, catalog_of};
+use crate::shared::models::view::worker_choice;
 use crate::shared::tasks::TaskStatus;
 use crate::shared::tasks::{Waiting, open_blockers};
 use crate::shared::thread::artifact_view::newest_in_rounds;
@@ -115,6 +125,12 @@ pub(super) static STYLES: Module = styles::module("renderer/features/task/Task.m
 
 /// How long a title may be, as the runtime keeps it.
 const TITLE_LENGTH: usize = 60;
+
+/// Every model a stuck step can be handed to: but the one that failed it, by its key.
+struct Browsing {
+    without: Option<String>,
+    take: Take,
+}
 
 /// Whether what it changed was being looked at as it was last drawn.
 #[derive(Clone, Copy, Debug, Default)]
@@ -193,6 +209,14 @@ pub struct TaskScreen {
     /// Its team, while its dialog is open.
     team: Option<ChangeTeam>,
     attaching: Option<Attaching>,
+    /// Its one repository, only on this computer, being put on a host.
+    putting: State<Option<Rc<PutOnHost>>>,
+    connections: Watch<ConnectionList>,
+    /// Every model a stuck step can be handed to, over the window.
+    browsing: Option<Browsing>,
+    browser: ModelsBrowser,
+    /// A move whose lead needs another model there, asked first.
+    moving: Option<moving::Asking>,
     /// The editors here that open the task's folder, by the task they are of.
     editors: Option<(String, Editors)>,
     choice: Rc<dyn EditorChoice>,
@@ -269,6 +293,14 @@ impl TaskScreen {
             )
         };
         {
+            let me = cx.entity().downgrade();
+            composer.update(cx, |composer, _| {
+                composer.on_team(move |cx| {
+                    let _ = me.update(cx, TaskScreen::change_team);
+                })
+            });
+        }
+        {
             // A canvas opens beside the conversation, on the version the comment is about.
             let me = cx.entity().downgrade();
             composer.update(cx, |composer, _| {
@@ -318,6 +350,13 @@ impl TaskScreen {
                 }
             }),
         ];
+        let connections = {
+            let told = own_scope.clone();
+            workspace
+                .reads()
+                .watch(&keys::connections(), false, move || told.changed())
+        };
+        let browser = ModelsBrowser::new(&workspace, &saved, &own_scope);
         let mut screen = TaskScreen {
             workspace: workspace.id.clone(),
             holds: Holds::new(workspace),
@@ -350,6 +389,11 @@ impl TaskScreen {
             graph_open: None,
             team: None,
             attaching: None,
+            putting: State::new(None, &own_scope),
+            connections,
+            browsing: None,
+            browser,
+            moving: None,
             editors: None,
             choice,
             scope: own_scope,
@@ -396,6 +440,11 @@ impl TaskScreen {
     pub fn set_shown(&mut self, shown: bool, cx: &mut Context<TaskScreen>) {
         self.shown = shown;
         self.model.set_shown(shown);
+        self.connections.set_shown(shown);
+        if !shown {
+            // Shown again, what it changed is read again: a commit made meanwhile with nothing to say so shows.
+            self.reads_files = ReadsFiles::default();
+        }
         self.ticks.shown(shown, false);
         self.hold();
         self.refresh(cx);
@@ -582,6 +631,9 @@ impl TaskScreen {
     }
 
     fn set_face(&mut self, face: Face, cx: &mut Context<TaskScreen>) {
+        if let Some(head) = self.model.head() {
+            choose_face(&head.task.id, face);
+        }
         self.face = Some(face);
         cx.notify();
     }
@@ -849,6 +901,12 @@ impl TaskScreen {
             CallAct::SkipReview => self.model.skip_review(),
             CallAct::Settings(section) => self.settings(section, cx),
             CallAct::SignIn(agent) => self.sign_in(agent, cx),
+            CallAct::Install(agent) => self.goes.tell(Going::OpenAgent(agent), cx),
+            // host: Settings opens on this worker once its page goes to one.
+            CallAct::Computer(_) => self.settings("computers", cx),
+            CallAct::Browse { without, take } => {
+                self.browsing = Some(Browsing { without, take });
+            }
         }
         cx.notify();
     }
@@ -1006,6 +1064,16 @@ impl TaskScreen {
             pins: ModelPrefs::read(&self.saved).pins,
             place: crate::shared::words::device().this.to_string(),
             asked: self.fixing.clone(),
+            worker: self.model.head().and_then(|head| {
+                let id = head.task.worker_id.clone()?;
+                let listed = self.model.workers(&head.project.id).list();
+                let worker = listed
+                    .iter()
+                    .flat_map(|workers| workers.iter())
+                    .find(|one| one.worker_id == id);
+                let name = worker.map_or_else(|| worker_name_of(&id, None), worker_name);
+                Some((id, name))
+            }),
         }
     }
 
@@ -1455,6 +1523,164 @@ impl TaskScreen {
     }
 
     /// What else it can do, each in its menu only when it applies.
+    /// Opens everyone on the task's team, to change.
+    fn change_team(&mut self, cx: &mut Context<TaskScreen>) {
+        let task = self.model.head().map(|head| head.task.id.clone());
+        self.team = task.and_then(|task| self.model.change_team(&task, false));
+        cx.notify();
+    }
+
+    /// Where the task runs and where else it can, as its menu offers it.
+    fn spots(&self, head: &ThreadSnapshot, items: &[ThreadItem]) -> Option<moving::Spots> {
+        let workers = self.model.workers(&head.project.id);
+        let (list, agents) = (workers.list(), self.model.agents().unwrap_or_default());
+        moving::spots_of(
+            &head.task,
+            self.model.choice(head, items).as_ref(),
+            &moving::Listed {
+                workers: list.as_deref().map_or(&[], Vec::as_slice),
+                confirmed: list.is_some() && !workers.failed(),
+                failed: workers.failed(),
+            },
+            &workspace_name(self.workspace != althar_client::HERE, None).title,
+            &|id| {
+                let agent = agents.iter().find(|agent| agent.id == id);
+                agent.map_or_else(|| id.to_owned(), |agent| agent.name.clone())
+            },
+        )
+    }
+
+    /// Moves the task to a place, or asks first which model its lead takes there where its own isn't offered.
+    fn move_or_ask(&mut self, place: &str, cx: &mut Context<TaskScreen>) {
+        let Some(head) = self.model.head() else {
+            return;
+        };
+        let items = self.model.items();
+        let Some(lead) = self.model.choice(&head, &items) else {
+            return;
+        };
+        let (models, workers) = (
+            self.model.models(),
+            self.model.workers(&head.project.id).list(),
+        );
+        let workers = workers.as_deref().map_or(&[][..], Vec::as_slice);
+        if moving::offered(place, &lead, models.as_deref().map(Vec::as_slice), workers) {
+            self.model.move_to(place, None);
+            return;
+        }
+        let name = self
+            .spots(&head, &items)
+            .and_then(|spots| spots.places.into_iter().find(|spot| spot.value == place))
+            .map_or_else(|| place.to_owned(), |spot| spot.label);
+        self.moving = Some(moving::Asking {
+            place: place.to_owned(),
+            name,
+            model: self
+                .model
+                .names()
+                .model(Some(&lead.agent_id), lead.model.as_deref(), None)
+                .name,
+            pick: moving::first_there(place, &lead.agent_id, workers),
+        });
+        cx.notify();
+    }
+
+    /// Every model a stuck step can be handed to, but the one that failed it.
+    fn models_browser(&self, cx: &mut Context<TaskScreen>) -> Option<ModelBrowser> {
+        let browsing = self.browsing.as_ref()?;
+        let agents = self.model.agents().unwrap_or_default();
+        let known = self.model.models().unwrap_or_default();
+        let (me, closes) = (cx.entity().downgrade(), cx.entity().downgrade());
+        let browse = Browse {
+            agents: &agents,
+            without: browsing.without.as_deref(),
+            value: "",
+        };
+        let catalog = catalog_of(&known, &agents, Keeping::default());
+        let close = |this: &mut TaskScreen, cx: &mut Context<TaskScreen>| {
+            cx.notify();
+            this.browsing.take()
+        };
+        Some(self.browser.view(
+            "hand-on-models",
+            &browse,
+            move |key, window, cx| {
+                let info = catalog.models.iter().find(|info| info.id == key);
+                let take = me.update(cx, close).ok().flatten();
+                if let (Some(info), Some(browsing)) = (info, take) {
+                    (browsing.take.0)(kit::model(info), window, cx);
+                }
+            },
+            move |_, cx| {
+                let _ = closes.update(cx, close);
+            },
+        ))
+    }
+
+    /// Asks which model its lead takes where its own isn't offered (`MovePick`).
+    fn move_dialog(&self, cx: &mut Context<TaskScreen>) -> Option<MoveTaskDialog> {
+        let asking = self.moving.as_ref()?;
+        let head = self.model.head()?;
+        let workers = self.model.workers(&head.project.id).list();
+        let worker = workers
+            .iter()
+            .flat_map(|workers| workers.iter())
+            .find(|worker| worker.worker_id == asking.place);
+        let agents: Vec<_> = self
+            .model
+            .agents()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|agent| agent.id == asking.pick.agent_id)
+            .collect();
+        let models = self.model.models();
+        let me = cx.entity().downgrade();
+        let (picks, moves) = (me.clone(), me.clone());
+        let picker = worker_choice(
+            "move-pick",
+            words().app.task.move_pick.owner,
+            models.as_deref().map_or(&[], Vec::as_slice),
+            &agents,
+            worker,
+            &asking.pick,
+            &self.saved,
+            Rc::new(move |choice, _, cx| {
+                let _ = picks.update(cx, |this, cx| {
+                    if let Some(asking) = &mut this.moving {
+                        asking.pick = choice;
+                    }
+                    cx.notify();
+                });
+            }),
+        )
+        .in_a_row(None);
+        Some(
+            MoveTaskDialog::new(
+                "move-task",
+                asking.name.clone(),
+                asking.model.clone(),
+                picker,
+                move |_, cx| {
+                    let _ = me.update(cx, |this, cx| {
+                        this.moving = None;
+                        cx.notify();
+                    });
+                },
+            )
+            .can_move(asking.pick.model.is_some())
+            .on_move(move |_, cx| {
+                let _ = moves.update(cx, |this, cx| {
+                    if let Some(asked) = this.moving.take() {
+                        let pick = &asked.pick;
+                        let lead = (pick.model.as_deref(), pick.effort.as_deref());
+                        this.model.move_to(&asked.place, Some(lead));
+                    }
+                    cx.notify();
+                });
+            }),
+        )
+    }
+
     fn menu(&self, head: &ThreadSnapshot, cx: &mut Context<TaskScreen>) -> TaskMenu {
         let task = &head.task;
         let can = |action: TaskAction| task.actions.contains(&action);
@@ -1498,6 +1724,21 @@ impl TaskScreen {
                 on: task.allow_everything.task,
                 project: task.allow_everything.project,
             }),
+            runs_on: self
+                .spots(head, &self.model.items())
+                .map(|spots| RunsOnProps {
+                    value: spots.value.into(),
+                    places: spots
+                        .places
+                        .into_iter()
+                        .map(|spot| TaskPlaceOption {
+                            value: spot.value.into(),
+                            label: spot.label.into(),
+                            hint: spot.hint.map(Into::into),
+                            disabled: spot.disabled,
+                        })
+                        .collect(),
+                }),
             shelf: shelves.then_some(ShelfProps {
                 to: if scratch {
                     ShelfTo::Board
@@ -1557,13 +1798,7 @@ impl TaskScreen {
             on_change_team: on_board
                 .as_ref()
                 .is_some_and(|task| team_change_of(task).is_some())
-                .then(|| {
-                    here(|this, cx| {
-                        let task = this.model.head().map(|head| head.task.id.clone());
-                        this.team = task.and_then(|task| this.model.change_team(&task, false));
-                        cx.notify();
-                    })
-                })
+                .then(|| here(TaskScreen::change_team))
                 .flatten(),
             on_save_preset: Some(Rc::new(move |_: &mut Window, _: &mut App| {
                 saves.save_preset(&title)
@@ -1603,6 +1838,12 @@ impl TaskScreen {
                         TaskConflicts::On => Some(true),
                         TaskConflicts::Off => Some(false),
                     })
+                }) as _
+            }),
+            on_runs_on_move: Some({
+                let me = me.clone();
+                Rc::new(move |place: SharedString, _: &mut Window, cx: &mut App| {
+                    let _ = me.update(cx, |this, cx| this.move_or_ask(&place, cx));
                 }) as _
             }),
             on_allow_everything_change: (!settled).then(|| {
@@ -1828,6 +2069,68 @@ impl TaskScreen {
     }
 
     /// What it made: its change and what it can do with it, or, before it made anything, what is true of it.
+    /// The hosts its one repository, only on this computer, can be put on from its card.
+    fn put_on(&self, head: &ThreadSnapshot, cx: &mut Context<TaskScreen>) -> Option<PutOn> {
+        let [only] = head.task.here.as_slice() else {
+            return None;
+        };
+        if only.remote.is_some() {
+            return None;
+        }
+        let list = self.connections.data();
+        let choices = host_choices(list.as_deref());
+        let me = cx.entity().downgrade();
+        Some(PutOn {
+            hosts: choices.hosts,
+            putting: self.putting.read(Clone::clone),
+            on_put: Rc::new(move |id, _, cx| {
+                let _ = me.update(cx, |this, cx| this.put_on_host(id, cx));
+            }),
+        })
+    }
+
+    /// Opens the form that puts its repository on a host connected; else connects it, in Settings.
+    // kit: the connect panel beside its outputs once ported: until then, the code hosts in Settings.
+    fn put_on_host(&mut self, id: &str, cx: &mut Context<TaskScreen>) {
+        let list = self.connections.data();
+        let choices = host_choices(list.as_deref());
+        let Some(connection) = choices.ready.iter().find(|one| one.id == id) else {
+            return self.settings("code-hosts", cx);
+        };
+        let Some(head) = self.model.head() else {
+            return;
+        };
+        let [only] = head.task.here.as_slice() else {
+            return;
+        };
+        let ends = || {
+            let putting = self.putting.downgrade();
+            move || {
+                if let Some(putting) = putting.upgrade() {
+                    putting.update(|putting| *putting = None);
+                }
+            }
+        };
+        let form = PutOnHost::new(
+            self.model.workspace().clone(),
+            &self.scope,
+            &head.project.id,
+            &only.repository,
+            &only.name,
+            &only.branch,
+            HostConnection {
+                id: connection.id.clone(),
+                name: connection.name.clone(),
+                product: connection.product,
+                thing: thing_on(service_of_product(connection.product)).to_owned(),
+            },
+            ends(),
+            ends(),
+        );
+        self.putting
+            .update(|putting| *putting = Some(Rc::new(form)));
+    }
+
     fn outputs_face(
         &self,
         head: &ThreadSnapshot,
@@ -1875,7 +2178,9 @@ impl TaskScreen {
         });
         let goes = self.goes.clone();
         let place = workspace_name(self.workspace != althar_client::HERE, None).name;
+        let put_on = self.put_on(head, cx);
         face.element(outputs(&Shown {
+            put_on,
             head,
             items,
             model: &self.model,
@@ -2096,6 +2401,8 @@ impl TaskScreen {
             || self.team.is_some()
             || self.model.turn_undo().asked().is_some()
             || self.attaching.is_some()
+            || self.moving.is_some()
+            || self.browsing.is_some()
             || self.model.changes().is_open()
             || self.renaming
             || taken(window, cx)
@@ -2162,7 +2469,12 @@ impl TaskScreen {
             .map(|call| call.id.clone());
         self.permitting = self.asking.is_none()
             && calls_of(head).any(|call| call.kind == AttentionRequestKind::Permission);
-        self.face = Some(opening_face(head));
+        // A call waiting is answered in the conversation, ahead of a view picked earlier.
+        self.face = Some(if head.attention.is_empty() {
+            chosen_face(&head.task.id).unwrap_or_else(|| opening_face(head))
+        } else {
+            Face::Talk
+        });
     }
 }
 
@@ -2214,6 +2526,8 @@ impl Render for TaskScreen {
                 .map(IntoElement::into_any_element),
         );
         over.extend(self.attach_dialog(cx).map(IntoElement::into_any_element));
+        over.extend(self.move_dialog(cx).map(IntoElement::into_any_element));
+        over.extend(self.models_browser(cx).map(IntoElement::into_any_element));
         let refused = self.model.turn_undo().review_files();
         let open = self.open_in_change(&head, cx);
         over.extend(

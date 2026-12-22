@@ -40,6 +40,7 @@ use crate::shared::calls::unmoved_why;
 use crate::shared::composer::attachments::{Attachments, Outgoing, Said};
 use crate::shared::composer::comments::GatheredComment;
 use crate::shared::composer::drafts::draft_key;
+use crate::shared::computers::project_workers::ProjectWorkers;
 pub use crate::shared::conversation::Composing;
 use crate::shared::conversation::composer::{Composer, Queued as QueuedMessage};
 use crate::shared::conversation::lead::{Choose, Lead};
@@ -121,6 +122,8 @@ pub struct TaskModel {
     turn_undo: TurnUndo,
     outputs: Outputs,
     changes: Changes,
+    /// The workers of its project, once its head says which.
+    workers: RefCell<Option<ProjectWorkers>>,
     shows: State<Vec<Showing>>,
     pressed: Cell<u64>,
     ship_pressed: State<Option<ShipUnderWay>>,
@@ -171,6 +174,7 @@ impl TaskModel {
         let models = Models::of(&workspace);
         TaskModel {
             small: SmallChanges::new(workspace.clone(), scope),
+            workers: RefCell::default(),
             changes: Changes::new(workspace.clone(), composing.comments.clone(), &draft, scope),
             turn_undo: TurnUndo::new(
                 workspace.clone(),
@@ -210,6 +214,9 @@ impl TaskModel {
         self.conversation.set_shown(shown);
         self.status.set_shown(shown);
         self.live.set_shown(shown);
+        if let Some(workers) = &*self.workers.borrow() {
+            workers.set_shown(shown);
+        }
         *self.watching.borrow_mut() = shown.then(|| {
             let scope = self.scope.clone();
             self.models.watch(move || scope.changed())
@@ -330,6 +337,17 @@ impl TaskModel {
             .cards_by_id(&[task_id.to_owned()])
             .read(&synced.snapshot());
         cards.first()?.as_ref().and_then(task_of)
+    }
+
+    /// Its project's workers, read while it shows.
+    pub fn workers(&self, project_id: &str) -> ProjectWorkers {
+        let mut kept = self.workers.borrow_mut();
+        let known = kept.take().filter(|kept| kept.project_id() == project_id);
+        let workers = known.unwrap_or_else(|| {
+            ProjectWorkers::new(self.workspace.clone(), project_id, &self.scope)
+        });
+        workers.set_shown(self.shown.get());
+        kept.insert(workers).clone()
     }
 
     /// What it changed, over the window.

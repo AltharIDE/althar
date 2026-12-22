@@ -9,6 +9,7 @@ use althar_contract::{
 };
 use althar_kit::foundations as kit;
 use althar_kit::primitives::LinkButton;
+use althar_kit::primitives::ModelInfo;
 use althar_kit_thread::checkout_ask::{
     CheckoutAsk, CheckoutAskProps, CheckoutHoldup, CheckoutUntracked,
 };
@@ -29,6 +30,24 @@ use crate::shared::calls::{
 };
 use crate::shared::thread::kit as thread_kit;
 use crate::shared::thread::view::id_of;
+
+pub type HandTo = Rc<dyn Fn(ModelInfo, &mut Window, &mut App)>;
+
+/// Hands a step on to a model picked.
+#[derive(Clone)]
+pub struct Take(pub HandTo);
+
+impl std::fmt::Debug for Take {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Take")
+    }
+}
+
+impl PartialEq for Take {
+    fn eq(&self, other: &Take) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
+}
 
 /// What the person answers.
 #[derive(Clone, Debug, PartialEq)]
@@ -55,6 +74,15 @@ pub enum CallAct {
     Settings(&'static str),
     /// An agent's sign-in, started, in Settings.
     SignIn(String),
+    /// An agent's page in Settings, where it is installed.
+    Install(String),
+    /// The computers in Settings: the worker a step ran on is put right there.
+    Computer(String),
+    /// Every model a step can be handed to, over the window: `take` hands it to the one picked.
+    Browse {
+        without: Option<String>,
+        take: Take,
+    },
     AllowEverything,
     Rules,
 }
