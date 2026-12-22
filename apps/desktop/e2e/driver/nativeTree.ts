@@ -111,6 +111,17 @@ export const textOf = (tree: Tree, found: Found): string =>
         .map((line) => line.text)
         .join(' ')
 
+/**
+ * What a part holds, as Playwright reads the web's text content: what is drawn in it, and a menu item's description where the
+ * menu says it at its foot, which the web keeps in the item, unseen (`Menu`'s `descriptions="foot"`).
+ */
+export const contentOf = (tree: Tree, found: Found): string => {
+  const drawn = textOf(tree, found)
+  if (!('element' in found) || !/menu.?item/i.test(found.element.role ?? '')) return drawn
+  const { description } = found.element
+  return description === null || normal(drawn).includes(normal(description)) ? drawn : `${drawn} ${description}`
+}
+
 /** Roles ARIA never names by what is inside them: without a label they have no name, as Playwright reads the web's. */
 const UNNAMED: ReadonlySet<string> = new Set([
   'alertdialog',
