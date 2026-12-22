@@ -900,6 +900,20 @@ mod tests {
         assert_eq!(cx.update(|_, cx| thread.top_of("b0", cx)), Some(0.));
     }
 
+    /// Brought in with room over it, what stands there is drawn at once, as where the person scrolls to it.
+    #[test]
+    fn it_draws_what_stands_over_a_block_brought_in_with_room_above() {
+        let mut app = app();
+        let column = Column::new(0, 300);
+        let cx = column.show(&mut app);
+        cx.update(|_, cx| column.thread.bring("b30", 150., cx));
+        frame(cx);
+        assert_eq!(column.top("b30", cx), 150.);
+        // Each is 100 px: the one before it whole, and the lower half of the one before that.
+        assert_eq!(column.top("b29", cx), 50.);
+        assert_eq!(column.top("b28", cx), -50.);
+    }
+
     /// A trackpad's scroll is a few px at a time: each stands, though the bottom is still near, and though the last
     /// block grows in the same frame.
     #[test]

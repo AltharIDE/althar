@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Tue, 22 Dec 2026 14:55:50 +0000
-Subject: [PATCH 60/73] A box can blur what is behind it
+Subject: [PATCH 60/75] A box can blur what is behind it
 
 The renderers drew a frame in one pass, which can't read what it draws. A
 frame with a backdrop ends its pass there, halves what is under the box until
