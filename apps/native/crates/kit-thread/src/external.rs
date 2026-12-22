@@ -219,7 +219,7 @@ fn new_tab(
                     .id(id)
                     .role(Role::Link)
                     .aria_label(format!("{label} {}", t.new_tab))
-                    .on_click(move |_, _, cx| cx.open_url(&href)))
+                    .on_click(move |_, _, cx| althar_kit::links::open(&href, cx)))
                 .observed(),
         ),
     }

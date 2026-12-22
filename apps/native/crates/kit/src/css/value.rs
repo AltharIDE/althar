@@ -19,14 +19,14 @@ pub(super) mod layers;
 mod layout;
 
 pub use crate::text::inline::{TextWrap, VerticalAlign, WhiteSpace, WordBreak};
-use althar_tokens::{self as tokens, Gradient, Value as Token};
+use althar_tokens::{self as tokens, Filter, Gradient, Value as Token};
 pub use engine::{Animation, Extra, Placement, Transform, Transition, Vertical};
 pub use fade::{Fade, Place};
 pub use gpui_kit::OverflowWrap;
 use gpui_kit::{
-    AbsoluteLength, BorderStyle, BoxShadow, DefiniteLength, FontStyle, FontWeight, Hsla, Length,
-    Overflow, Position, SharedString, Styled, TextAlign, TextOverflow, line_height_normal,
-    linear_color_stop, linear_gradient, point, px, relative,
+    AbsoluteLength, BackdropFilter, BorderStyle, BoxShadow, DefiniteLength, FontStyle, FontWeight,
+    Hsla, Length, Overflow, Position, SharedString, Styled, TextAlign, TextOverflow,
+    line_height_normal, linear_color_stop, linear_gradient, point, px, relative,
 };
 
 /// `list-style-type`: what a list item's `::marker` says.
@@ -225,6 +225,8 @@ pub struct Css {
     pub radius: [Option<Len>; 4],
     pub background: Option<Paint>,
     pub shadows: Option<Vec<BoxShadow>>,
+    /// `backdrop-filter`: `None` too where it says `none`.
+    pub backdrop: Option<BackdropFilter>,
     pub opacity: Option<f32>,
     pub overflow: Option<(Overflow, Overflow)>,
     pub flex_direction: Option<gpui_kit::FlexDirection>,
@@ -519,6 +521,7 @@ impl Css {
             }
             "background-image" => extra.layers = None,
             "box-shadow" => self.shadows = None,
+            "backdrop-filter" => self.backdrop = None,
             "opacity" => self.opacity = None,
             "overflow" => self.overflow = None,
             "overflow-x" => {
@@ -612,6 +615,8 @@ impl Css {
             }
             "content" => (extra.content, extra.content_attr) = (None, None),
             "z-index" => extra.z_index = None,
+            "isolation" => extra.isolated = None,
+            "user-select" => extra.selects = None,
             "pointer-events" => extra.pointer_events = None,
             "grid-template-rows" => extra.template_rows = None,
             "grid-auto-rows" => extra.auto_row_sizes = None,
@@ -919,6 +924,12 @@ impl Css {
                 };
                 self.shadows = Some(shadows);
             }
+            "backdrop-filter" => {
+                let Some(backdrop) = backdrop(terms, reading) else {
+                    return false;
+                };
+                self.backdrop = backdrop;
+            }
             "opacity" => {
                 let Some(opacity) = one().and_then(|term| number_in(term, reading)) else {
                     return false;
@@ -1109,9 +1120,12 @@ impl Css {
             }
             "zoom" | "scale" => {
                 let factor = match one() {
-                    Some(Term::Number(factor)) => *factor,
                     Some(Term::Percent(share)) => share / 100.,
-                    _ => return false,
+                    Some(Term::Ident(none)) if none == "none" && name == "scale" => 1.,
+                    term => match term.and_then(|term| number_in(term, reading)) {
+                        Some(factor) => factor,
+                        None => return false,
+                    },
                 };
                 if name == "zoom" {
                     self.zoom = Some(factor);
@@ -1302,10 +1316,7 @@ impl Css {
             | "container"
             | "cursor"
             | "-webkit-box-orient"
-            | "z-index"
-            | "user-select"
             | "pointer-events"
-            | "isolation"
             | "contain"
             | "will-change"
             | "font-feature-settings"
@@ -1391,6 +1402,7 @@ impl Css {
                 .any(|width| width.is_some_and(|width| width > 0.))
             || self.background.is_some()
             || self.shadows.is_some()
+            || self.backdrop.is_some()
             || self.width.is_some()
             || self.height.is_some()
             || self.radius.iter().any(Option::is_some)
@@ -1657,6 +1669,9 @@ impl Css {
         }
         if let Some(shadows) = &self.shadows {
             style.box_shadow = Some(shadows.clone());
+        }
+        if let Some(backdrop) = self.backdrop {
+            style.backdrop = Some(backdrop);
         }
         if let Some(opacity) = self.opacity {
             style.opacity = Some(opacity);
@@ -2511,6 +2526,44 @@ fn border(terms: &[Term], reading: &Reading) -> Option<(f32, Option<Hsla>)> {
     Some((if styled { width } else { 0. }, colour))
 }
 
+/// A `backdrop-filter`: a blur, and how saturated what is blurred is. `None` where it asks for a filter nothing draws.
+#[expect(clippy::option_option, reason = "what isn't read, and `none`")]
+fn backdrop(terms: &[Term], reading: &Reading) -> Option<Option<BackdropFilter>> {
+    if matches!(terms, [Term::Ident(none)] if none == "none") {
+        return Some(None);
+    }
+    let mut found = BackdropFilter {
+        blur: px(0.),
+        saturation: 1.,
+    };
+    for term in terms {
+        match term {
+            Term::Token(Token::Filters(filters)) => {
+                for filter in *filters {
+                    match filter {
+                        Filter::Blur(blur) => found.blur = px(*blur),
+                        Filter::Saturate(saturation) => found.saturation = *saturation,
+                        Filter::Opacity(_) | Filter::DropShadow(_) => return None,
+                    }
+                }
+            }
+            Term::Function(name, inner) if name == "blur" => {
+                let [blur]: [Term; 1] = self::terms(inner).try_into().ok()?;
+                found.blur = px(length(&blur, reading)?.px(13.)?);
+            }
+            Term::Function(name, inner) if name == "saturate" => {
+                let [saturation]: [Term; 1] = self::terms(inner).try_into().ok()?;
+                found.saturation = match saturation {
+                    Term::Percent(percent) => percent / 100.,
+                    saturation => number_in(&saturation, reading)?,
+                };
+            }
+            _ => return None,
+        }
+    }
+    Some(Some(found))
+}
+
 /// A `box-shadow` list: tokens of shadows, or shadows written out.
 fn shadows(terms: &[Term], reading: &Reading) -> Option<Vec<BoxShadow>> {
     if let [Term::Ident(none)] = terms
@@ -2977,5 +3030,14 @@ mod tests {
         assert_eq!(own.extra.content_attr.as_deref(), Some("data-words"));
         let after = read(&[("content", "attr(data-words)"), ("content", "'+'")]);
         assert_eq!(after.extra.content_attr, None);
+    }
+
+    /// `scale: var(--scale-pop)`, a sheet's `grow`: what it grows from, by the theme's own share.
+    #[test]
+    fn a_scale_of_its_own_reads_a_token() {
+        let css = read(&[("scale", "var(--scale-pop)")]);
+        assert_eq!((css.scale, css.unread), (Some(0.96), Vec::new()));
+        assert_eq!(read(&[("scale", "0.4")]).scale, Some(0.4));
+        assert_eq!(read(&[("scale", "0.4"), ("scale", "none")]).scale, Some(1.));
     }
 }
