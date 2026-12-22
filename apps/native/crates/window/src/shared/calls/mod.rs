@@ -18,7 +18,7 @@ pub use model::{
     takes_keep, unmoved_text, unmoved_why, where_of,
 };
 pub use permissions::{
-    Decision, IrreversibleCard, IrreversibleThrough, PermissionAnswer, PermissionRequest,
+    Asks, Decision, IrreversibleCard, IrreversibleThrough, PermissionAnswer, PermissionRequest,
     PermissionScope, Reply, Scopes, permission_of, reply_of, rule_kind_words, rule_words_of,
     tool_phrase, waited_for, waited_words,
 };

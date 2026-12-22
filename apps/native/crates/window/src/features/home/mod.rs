@@ -2,10 +2,14 @@
 //! the loop did since they last left.
 pub mod ask;
 pub mod asked;
+#[cfg(feature = "views")]
+pub mod chat_view;
 pub mod chats;
 pub mod glance;
 pub mod hand_off;
 pub mod ideas;
+#[cfg(feature = "views")]
+pub mod kept_chats;
 pub mod model;
 pub mod needs;
 pub mod screen;

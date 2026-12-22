@@ -44,6 +44,7 @@ use crate::features::browser::pages::Pages;
 use crate::features::browser::tab_view::PageTabScreen;
 use crate::features::finder::screen::FinderOverlay;
 use crate::features::phones::view::PhonesDialog;
+use crate::features::home::kept_chats::KeptChats;
 use crate::features::project::screen::{MakesSettings, Rooms};
 use crate::features::project_settings::page::ProjectSettingsScreen;
 use crate::features::quit::{QuitAsked, QuitSaid};
@@ -181,6 +182,8 @@ pub struct WindowView {
     settings: HashMap<String, Entity<SettingsState>>,
     /// The project being made, one a window, while its tab is open: the same whichever tab the person went to meanwhile.
     new_project: Option<Entity<NewProjectScreen>>,
+    /// Whether the person has chats on no project, asked while they have no project.
+    kept_chats: Option<(Entity<KeptChats>, Subscription)>,
     /// It was made, or its tab closed: its page stays until the next one shows, then goes.
     leaving_new: bool,
     /// What stands at the bar's end, for each workspace whose store is open, heard as it changes.
@@ -261,6 +264,7 @@ impl WindowView {
             preferences: PreferenceStore::new(host.clone()),
             settings: HashMap::new(),
             new_project: None,
+            kept_chats: None,
             leaving_new: false,
             host,
             start: None,
@@ -792,7 +796,6 @@ impl WindowView {
             }
             return;
         }
-        // Not ported: a person with no project but chats with none has the home (`useChatsKept`).
         if self.navigator.asked().workspace != HERE
             || self
                 .projects_of(HERE, cx)
@@ -803,6 +806,15 @@ impl WindowView {
         let Some(live) = self.live_of(HERE).cloned() else {
             return;
         };
+        // With no project, the person's chats on no project still have the home: the last project removed takes none.
+        let (chats, _) = self.kept_chats.get_or_insert_with(|| {
+            let chats = KeptChats::new(live.clone(), cx);
+            let observing = cx.observe(&chats, |this: &mut WindowView, _, cx| this.moved(cx));
+            (chats, observing)
+        });
+        if chats.update(cx, |chats, cx| chats.kept(cx)) != Some(false) {
+            return;
+        }
         let (host, goes, saved) = (self.host.clone(), self.goes.clone(), self.saved.clone());
         let preferences = self.preferences.clone();
         let start = cx.new(|cx| StartScreen::new(live, host, goes, saved, &preferences, cx));
@@ -940,6 +952,7 @@ impl WindowView {
                 let rooms = Rooms {
                     settings,
                     automations,
+                    tabs: self.tabs.clone(),
                 };
                 Screen::Board(cx.new(|cx| {
                     ProjectScreen::new(project_id, live, goes, saved, coordinators, rooms, cx)
@@ -1014,6 +1027,13 @@ impl WindowView {
         }
         for (key, place) in &wanted {
             self.screen(key, place, cx);
+            // The home's chat is its address's: the same screen, whichever is open in it.
+            if let (At::Home { chat }, Some(Screen::Home(home))) =
+                (&place.at, self.screens.get(key))
+            {
+                let (home, chat) = (home.clone(), chat.clone());
+                home.update(cx, |home, cx| home.set_chat(chat, cx));
+            }
         }
         self.screens
             .retain(|key, _| wanted.iter().any(|(one, _)| one == key));
@@ -1021,6 +1041,14 @@ impl WindowView {
             .retain(|key, _| wanted.iter().any(|(one, _)| one == key));
         self.observing
             .retain(|key, _| wanted.iter().any(|(one, _)| one == key));
+        // What a project's address asks, its screen takes anew at each visit.
+        for kept in self.navigator.kept().screens() {
+            if let (At::Project { search, .. }, Some(Screen::Board(board))) =
+                (&kept.place.at, self.screens.get(&kept.key))
+            {
+                board.update(cx, |board, cx| board.visited(search, kept.visit, cx));
+            }
+        }
         let shown = self.navigator.shown().map(str::to_owned);
         let opening = self.navigator.opening();
         let screens: Vec<(String, Screen)> = self

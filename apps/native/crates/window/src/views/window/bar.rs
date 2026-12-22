@@ -76,9 +76,12 @@ impl WindowView {
             Bar::Select(Some(id)) if self.made_as(&id, cx) => {
                 self.go(Place::on(HERE, At::New), cx);
             }
-            Bar::NewProject => {
+            Bar::NewProject(folders) => {
                 self.let_new_go();
                 self.go(Place::on(HERE, At::New), cx);
+                if let Some(new) = self.new_project.as_ref().filter(|_| !folders.is_empty()) {
+                    new.read(cx).drop_in(&folders);
+                }
             }
             Bar::CloseNew => self.close_new(cx),
             Bar::Made(project_id) => {
@@ -236,7 +239,7 @@ impl WindowView {
             && self.navigator.asked().workspace == HERE
             && self.starting().is_none()
         {
-            self.on_bar(Bar::NewProject, cx);
+            self.on_bar(Bar::NewProject(Vec::new()), cx);
             return true;
         }
         if modifiers.control && !modifiers.platform && !modifiers.alt && keystroke.key == "tab" {
@@ -365,7 +368,7 @@ impl WindowView {
             })
             // Projects are made on this computer's workspace; one elsewhere's come with its new project page.
             .when(workspace == HERE, |bar| {
-                bar.on_new_project(says(Going::Bar(Bar::NewProject)))
+                bar.on_new_project(says(Going::Bar(Bar::NewProject(Vec::new()))))
             })
             .on_select_page({
                 let (goes, on) = (self.goes.clone(), workspace.clone());
