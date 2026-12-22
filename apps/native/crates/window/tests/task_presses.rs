@@ -198,3 +198,26 @@ fn what_its_agent_says_it_has_again_is_read_again() {
     says("th1");
     assert_eq!(read(), 2);
 }
+
+#[test]
+fn what_moves_while_its_head_is_being_read_is_read_too() {
+    let view = view(json!({}));
+    let read = || view.opened.calls.made_of("GetThread").len();
+    view.opened.runtime.run();
+    let before = read();
+    view.opened.calls.hold("GetThread");
+    let asks = || {
+        let reading = view.model.conversation().read_head();
+        view.opened.scope.detach(reading);
+        view.opened.runtime.run();
+    };
+    asks();
+    assert_eq!(read(), before + 1);
+    // Moved twice since that read began: one more read, once it has landed, says both.
+    asks();
+    asks();
+    assert_eq!(read(), before + 1);
+    assert!(view.opened.calls.let_go("GetThread"));
+    view.opened.runtime.run();
+    assert_eq!(read(), before + 2);
+}

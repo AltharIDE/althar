@@ -9,6 +9,7 @@ use alacritty_terminal::index::{Point as Cell, Side};
 use alacritty_terminal::selection::SelectionType;
 use alacritty_terminal::term::TermMode;
 use althar_kit::ActiveTheme as _;
+use althar_kit::observe::Observe as _;
 use althar_kit_chrome::terminal_view::{
     FindHand, FindOptions, TerminalAction, TerminalBackend, TerminalSession, action_of, mac_key_of,
     quoted_path,
@@ -1039,5 +1040,6 @@ impl Render for Pane {
                 window.focus(&this.focus, cx);
             }))
             .child(surface)
+            .observe()
     }
 }

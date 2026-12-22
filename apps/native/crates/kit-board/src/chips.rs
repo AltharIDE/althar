@@ -386,7 +386,8 @@ impl RenderOnce for Thumbs {
                             .when_some(picture_of(&picture.src), |img, svg| {
                                 img.element(
                                     althar_kit::foundations::picture::Picture::new(svg)
-                                        .covering(althar_kit::foundations::picture::Kept::TopLeft),
+                                        .covering(althar_kit::foundations::picture::Kept::TopLeft)
+                                        .intrinsic(),
                                 )
                             })
                             .when_some(

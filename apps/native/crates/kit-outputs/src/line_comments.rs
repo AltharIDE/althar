@@ -628,6 +628,7 @@ impl RenderOnce for CommentExcerpt {
         let lines = lines_of(&comment.lines);
         let place = |place: El| {
             place
+                .attr("title", comment.path.clone())
                 .child(
                     el(&STYLES, "file")
                         .tag("span")
@@ -639,6 +640,8 @@ impl RenderOnce for CommentExcerpt {
             None => place(el(&STYLES, "place").tag("span")),
             Some(open) => {
                 let (root, pointer) = Pressable {
+                    // What its `title` says beside its name, as the web's is described.
+                    description: Some(comment.path.clone()),
                     on_click: Some(Rc::new(move |_, window, cx| open(window, cx))),
                     ..Pressable::new(
                         (self.id.clone(), "place").into(),

@@ -414,6 +414,7 @@ dependencies = [
  "althar-kit",
  "althar-tokens",
  "althar-words",
+ "base64 0.22.1",
  "gpui-kit",
  "jiff 1.1.1",
  "serde",
