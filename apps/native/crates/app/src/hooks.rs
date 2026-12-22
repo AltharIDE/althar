@@ -963,11 +963,7 @@ fn tree(window: AnyWindowHandle, cx: &mut AsyncApp) -> Result<Value, String> {
                     let holds_live = |held: &observe::Node| {
                         (nodes.iter()).any(|one| {
                             one.node.live().is_some() && one.path.starts_with(&held.path)
-                        }) || observe::holds_live(
-                            &held.path,
-                            &live,
-                            nodes.iter().map(|one| one.path.as_slice()),
-                        )
+                        })
                     };
                     if node
                         .zip(modal)
