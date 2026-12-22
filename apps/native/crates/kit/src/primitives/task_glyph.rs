@@ -10,10 +10,10 @@ use gpui_kit::{
 
 use crate::{
     ActiveTheme,
-    foundations::{Icon, IconName, TaskStatus},
+    foundations::{Icon, IconName, Moving, TaskStatus},
     motion::scaled,
     observe::{Looped, ObservePart},
-    primitives::looping::{keyframes, looping},
+    primitives::looping::{keyframes, looping, posed},
     theme::colour,
 };
 
@@ -55,16 +55,23 @@ impl RenderOnce for TaskGlyph {
             TaskStatus::Running => {
                 // `.live::after`: a wash 4px out from the dot at a quarter, growing from 0.4 of itself to 1.4 as it
                 // fades from 0.35, round after round; with less motion, at a quarter and its size.
-                let looping_at = looping(&self.id, PING, window, cx);
-                let (scale, opacity) = match looping_at {
-                    Some(at) => {
-                        let ease = |progress: f32| tokens::EASE.sample(progress);
-                        (
-                            keyframes(at, &[(0., 0.4), (1., 1.4)], ease),
-                            keyframes(at, &[(0., 0.35), (1., 0.)], ease),
-                        )
-                    }
-                    None => (1., 0.25),
+                let ping = |at: f32| {
+                    let ease = |progress: f32| tokens::EASE.sample(progress);
+                    (
+                        keyframes(at, &[(0., 0.4), (1., 1.4)], ease),
+                        keyframes(at, &[(0., 0.35), (1., 0.)], ease),
+                    )
+                };
+                // The scene moves it, but while the gallery captures.
+                let moving = Moving::of(self.id.clone(), PING, posed(ping), window, cx);
+                let looping_at = match &moving {
+                    Some(_) => None,
+                    None => looping(&self.id, PING, window, cx),
+                };
+                let (scale, opacity) = match (&moving, looping_at) {
+                    (Some(_), _) => (1., 1.),
+                    (None, Some(at)) => ping(at),
+                    (None, None) => (1., 0.25),
                 };
                 let live = colour(theme.live);
                 let wash = DOT + 8.;
@@ -75,7 +82,7 @@ impl RenderOnce for TaskGlyph {
                     pseudo: true,
                     ..Looped::default()
                 };
-                let looping = looping_at.is_some();
+                let looping = looping_at.is_some() || moving.is_some();
                 div()
                     .relative()
                     .flex_none()
@@ -83,14 +90,19 @@ impl RenderOnce for TaskGlyph {
                     .rounded(px(DOT / 2.))
                     .bg(live)
                     .child({
-                        let wash = div().absolute().top(px(-4.)).left(px(-4.)).child(scaled(
+                        let wash = scaled(
                             div()
                                 .size(px(wash))
                                 .rounded(px(wash / 2.))
                                 .bg(live)
                                 .opacity(opacity),
                             scale,
-                        ));
+                        );
+                        let wash = match moving {
+                            Some(moving) => moving.draw(wash).into_any_element(),
+                            None => wash.into_any_element(),
+                        };
+                        let wash = div().absolute().top(px(-4.)).left(px(-4.)).child(wash);
                         match looping {
                             true => wash.looping_part("live::after", looped).into_any_element(),
                             false => wash.into_any_element(),
