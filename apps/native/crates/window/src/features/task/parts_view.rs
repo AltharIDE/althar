@@ -39,7 +39,7 @@ use crate::shared::tasks::standing::{
     CheckFailures, MergeNow, check_failures_of, offers_merge_when_green,
 };
 use crate::shared::thread::kit;
-use crate::shared::words::product_brand;
+use crate::shared::words::{device, product_brand};
 use crate::styles;
 
 static STYLES: Module = styles::module("renderer/features/task/parts.module.css");
@@ -56,6 +56,8 @@ pub struct PartsActions {
     pub see_changes: Option<Act>,
     /// The editor files open in, by name, and opening its folder there.
     pub open_in_editor: Option<(String, Act)>,
+    /// Copies its files here from its worker, and whether it is copying them.
+    pub copy_worker: Option<(bool, Act)>,
     /// Opens where a run answers: beside the conversation.
     pub open_run: Told,
     pub to_outputs: Act,
@@ -327,6 +329,8 @@ impl Reading<'_> {
                 ..quiet(t.open_in(editor), Some(open.clone()))
             });
         }
+        part.actions
+            .extend(copy_action(task.worker_id.as_deref(), &on.copy_worker));
         if settled {
             let uncommitted = task.files.iter().filter(|file| file.uncommitted).count();
             part.actions.push(PartAction {
@@ -1109,6 +1113,21 @@ pub fn kinds_of(head: &ThreadSnapshot, model: &Rc<TaskModel>, on: &PartsActions)
     ]
 }
 
+/// Copies its worker's files here, where it runs on one and the app can: said as copying while it does.
+fn copy_action(worker: Option<&str>, copy: &Option<(bool, Act)>) -> Option<PartAction> {
+    let t = &words().app.task.parts;
+    let (copying, copy) = copy.as_ref().filter(|_| worker.is_some())?;
+    let label = match copying {
+        true => t.copying_worker.to_owned(),
+        false => t.copy_worker(device().this),
+    };
+    Some(PartAction {
+        icon: Some(IconName::Download),
+        disabled: *copying,
+        ..quiet(label, Some(copy.clone()))
+    })
+}
+
 /// Its parts, in the bar just before the faces.
 pub fn task_parts(
     head: &ThreadSnapshot,
@@ -1118,4 +1137,25 @@ pub fn task_parts(
 ) -> TaskParts {
     let kinds = kinds_of(head, model, &on);
     TaskParts::new("task-parts", parts_of(head, items, model, on), kinds)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn offers_a_copy_of_a_worker_s_files_alone_and_shows_while_it_is_being_copied() {
+        let copy =
+            |copying: bool| Some((copying, Rc::new(|_: &mut Window, _: &mut App| {}) as Act));
+        let said = |worker, copy: &Option<(bool, Act)>| {
+            copy_action(worker, copy).map(|action| (action.label.to_string(), action.disabled))
+        };
+        let offered = format!("Copy to {}…", device().this);
+        assert_eq!(said(Some("wrk_1"), &copy(false)), Some((offered, false)));
+        let copying = Some(("Copying…".to_owned(), true));
+        assert_eq!(said(Some("wrk_1"), &copy(true)), copying);
+        // Its folder is here already; or the app copies none.
+        assert_eq!(said(None, &copy(false)), None);
+        assert_eq!(said(Some("wrk_1"), &None), None);
+    }
 }
