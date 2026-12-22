@@ -48,6 +48,11 @@ pub fn opened() -> Opened {
 }
 
 pub fn opened_on(fake: FakeWorkspace) -> Opened {
+    opened_as(HERE, fake)
+}
+
+/// The workspace `id`, as one of several an app has open.
+pub fn opened_as(id: &str, fake: FakeWorkspace) -> Opened {
     let calls = FakeCalls::new();
     let runtime = TestRuntime::new();
     let driver = runtime.at_once(Driver::open(
@@ -56,7 +61,7 @@ pub fn opened_on(fake: FakeWorkspace) -> Opened {
         Options::default(),
     ));
     let workspace = Rc::new(Workspace::new(
-        HERE,
+        id,
         driver,
         ThroughCalls(calls.clone()),
         calls.calls(),

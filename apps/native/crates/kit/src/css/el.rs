@@ -1818,9 +1818,11 @@ impl Build {
                 Colour(look.background, look.background_mixed) =
                     ease(&mut ran, id, background, policy, window, cx);
             }
-            if look.colour.is_some()
-                && let Some((id, policy)) = eased("css-color", &["color"])
-            {
+            if let Some((id, policy)) = eased("css-color", &["color"]) {
+                // One that says none of its own has what it inherits, which its next eases from.
+                look.colour = look
+                    .colour
+                    .or_else(|| Some(self.inherited_ink(node, window)));
                 look.colour = ease(
                     &mut ran,
                     id,
@@ -2328,6 +2330,20 @@ impl Build {
             pseudo_span(&css, own, pieces);
         }
         pieces.push(Piece::Close);
+    }
+
+    /// The colour the words of `node`'s element inherit: the nearest element's above it that says one, or the window's
+    /// where none does.
+    fn inherited_ink(&self, node: u32, window: &Window) -> Hsla {
+        let mut above = Some(node);
+        while let Some(own) = above {
+            let part = self.parts.iter().position(|part| part.node == own);
+            if let Some(colour) = part.and_then(|part| self.styles[part].colour) {
+                return colour;
+            }
+            above = self.tree.node(own).parent;
+        }
+        window.text_style().color
     }
 
     /// `1ch` of the part `at`, whose font size is `size`: the advance of "0" in its font, the first of the families
@@ -3929,6 +3945,44 @@ mod tests {
         assert!((between - 21.).abs() < 1.5, "{between}");
         after(Duration::from_millis(200), cx);
         assert_eq!(width(cx), 26.);
+    }
+
+    /// WindowButtons' `.close:hover { color }`, over a button whose words are its holder's: they ease from the ink they
+    /// inherit, not at once.
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn a_colour_eases_from_the_one_inherited() {
+        let over = Rc::new(std::cell::Cell::new(false));
+        let mut app = app();
+        let cx = open(&mut app, {
+            let over = over.clone();
+            move |_, _| {
+                let close = El::new()
+                    .id("close")
+                    .style("transition", "color 1s linear")
+                    .text("close");
+                let close = match over.get() {
+                    true => close.style("color", "#ffffff"),
+                    false => close,
+                };
+                El::new()
+                    .id("holder")
+                    .style("color", "#000000")
+                    .child(close)
+                    .into_any_element()
+            }
+        });
+        let ink = |cx: &mut gpui_kit::VisualTestContext| {
+            cx.update(|window, _| window.keep_painted_text(true));
+            frame(cx);
+            cx.update(|window, _| crate::observe::painted_text(window)[0].color.l)
+        };
+        assert_eq!(ink(cx), 0.);
+        over.set(true);
+        frame(cx);
+        after(Duration::from_millis(500), cx);
+        let half = ink(cx);
+        assert!((half - 0.5).abs() < 0.03, "{half}");
     }
 
     /// TaskLaunch's `.bar` (`width: calc(var(--left) * 100%)`, `transition: width 1s linear`) and Segmented's
