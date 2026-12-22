@@ -26,6 +26,7 @@ test('a lead draws the project’s canvases, the person comments, the lead draws
   const projects = join(home, 'Projects')
   mkdirSync(projects)
   const app = await launch(home)
+  await app.catchOutside()
   const { window: page, canvas } = app
   try {
     await page.setSize(1440, 900)
@@ -70,7 +71,7 @@ test('a lead draws the project’s canvases, the person comments, the lead draws
     )
     // A link out of it goes to the person's browser, never in its view.
     await canvas.run('location.href = "https://example.com/terms"')
-    await expect.poll(() => app.outside()).toContain('https://example.com/terms')
+    await expect.poll(() => app.outside()).toEqual(['https://example.com/terms'])
     expect((await canvas.shown())?.address).toMatch(/\/v1\/$/)
     await canvas.screenshot({ path: 'test-results/canvas-page-beside.png' })
     await canvas.screenshot({ path: 'test-results/canvas-page-panel.png' }, panel)

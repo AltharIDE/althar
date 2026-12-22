@@ -12,7 +12,8 @@ use althar_kit::primitives::{Button, ButtonSize, provided};
 use althar_kit_reads::code as kit;
 use althar_kit_reads::diff::DiffLine;
 use althar_kit_reads::shell::{CodeShell, FoundNames, ThreadShell};
-use gpui_kit::{AnyElement, App, IntoElement, SharedString, Window, div};
+use althar_words::words;
+use gpui_kit::{AnyElement, App, IntoElement, KeyDownEvent, SharedString, Window, div};
 use indexmap::IndexMap;
 use jiff::Timestamp;
 use serde::de::DeserializeOwned;
@@ -21,6 +22,7 @@ use super::code_host::{
     CodeHost, CodeMode, CodeOpen, CodePanel, CodeReading, CodeWhere, PanelAction, first_mode,
 };
 use super::open_in::{EditorChoice, WorkspaceEditors, text_in};
+use super::picture_view::pictures;
 use crate::model::Scope;
 use crate::shared::files::viewing::{Versions, file_viewer, shows};
 
@@ -97,6 +99,35 @@ type Found = (Rc<HashMap<String, CodeFound>>, Rc<FoundNames>);
 struct Asked {
     watch: Watch<HashMap<String, CodeFound>>,
     given: Option<Found>,
+}
+
+/// The panel's keys: M goes through a markdown file's ways, as a page, with what the task changed marked, and as its source,
+/// and through a drawing's, a table's or a notebook's; Enter with the platform's key opens the file in the editor.
+fn panel_keys(
+    panel: &Rc<CodePanel>,
+    shown: &kit::FoundCode,
+) -> impl Fn(&KeyDownEvent, &mut Window, &mut App) + 'static {
+    let ways: Vec<kit::CodeMode> = if kit::is_markdown(shown) || kit::is_written(shown) {
+        let words = words().kit.thread.code_view;
+        let ways = kit::modes_of(shown, &words).into_iter();
+        ways.map(|way| way.mode).collect()
+    } else {
+        Vec::new()
+    };
+    let file = !matches!(shown, kit::FoundCode::Several { .. });
+    let panel = panel.clone();
+    move |event, window, _| {
+        let (key, held) = (&event.keystroke.key, &event.keystroke.modifiers);
+        if key == "m" && !held.platform && !held.control && !held.alt && !ways.is_empty() {
+            let now = kit_mode(panel.mode());
+            let at = ways.iter().position(|way| *way == now);
+            panel.choose_mode(own_mode(ways[at.map_or(0, |at| (at + 1) % ways.len())]));
+            window.prevent_default();
+        } else if key == "enter" && (held.platform || held.control) && file {
+            panel.open_in_editor();
+            window.prevent_default();
+        }
+    }
 }
 
 /// The editors here that open a workspace elsewhere's files, by the workspace's id here; none for one they can't.
@@ -365,6 +396,7 @@ impl CodeBeside {
         let panel = self.0.open.borrow().clone()?;
         let shown: kit::FoundCode = as_kit(panel.found())?;
         let (modes, goes, closes) = (panel.clone(), self.clone(), self.clone());
+        let on_key = panel_keys(&panel, &shown);
         let mut drawn = kit::CodePanel::new(
             SharedString::from(format!("code:{}", kit::code_key(&shown))),
             shown,
@@ -376,16 +408,27 @@ impl CodeBeside {
             },
         )
         .compact(width < 540.)
-        .place(panel.where_from(now).map(place_of));
+        .place(panel.where_from(now).map(place_of))
+        .on_key_down(on_key);
+        drawn = drawn.image(pictures(
+            "code-pictures",
+            &self.0.workspace,
+            &self.0.scope,
+            self.0.host.thread_id(),
+            window,
+            cx,
+        ));
         drawn = match panel.read() {
             CodeReading::Reading => drawn,
             CodeReading::Failed => drawn.read(None),
             CodeReading::Text(text) => drawn.read(Some(read_of(&text))),
         };
         if let Some(change) = panel.change() {
-            drawn = drawn.change(Some(
-                change.lines.iter().filter_map(as_kit::<DiffLine>).collect(),
-            ));
+            drawn = drawn
+                .change(Some(
+                    change.lines.iter().filter_map(as_kit::<DiffLine>).collect(),
+                ))
+                .change_whole(change.whole);
         }
         // A picture, a PDF, a workbook: as what it is, for one this computer shows.
         if let Some((file, before, unopened)) = panel

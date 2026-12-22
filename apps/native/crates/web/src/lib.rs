@@ -90,6 +90,8 @@ pub mod driving;
 pub mod element_words;
 pub mod frames;
 pub mod guards;
+#[cfg(feature = "test-hooks")]
+pub mod held;
 pub mod install;
 pub mod lifetime;
 pub mod mac_keys;

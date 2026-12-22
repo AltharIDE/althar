@@ -666,6 +666,15 @@ impl TalkScreen {
         cx.notify();
     }
 
+    /// The thread's list, as a spec reads and sets where it is scrolled: an aside's, where one is in its place.
+    #[cfg(feature = "test-hooks")]
+    pub fn list(&self, cx: &App) -> gpui_kit::ListState {
+        match &self.aside {
+            Some((_, aside)) => aside.read(cx).list().clone(),
+            None => self.blocks.list().clone(),
+        }
+    }
+
     /// The person scrolled: at the top, the next earlier page is read, where there is one.
     fn scrolled(&mut self, at_top: bool, cx: &mut Context<TalkScreen>) {
         let arrived = at_top && !self.at_top;
@@ -1190,7 +1199,9 @@ impl Render for TalkScreen {
             self.canvas = None;
             self.beside = None;
         }
-        let (beside, opened) = (self.beside.clone(), self.opened.clone());
+        // Over a page of the project's, which shows again once that is closed.
+        let opened = self.opened.clone();
+        let beside = self.beside.clone().filter(|_| !opened.is_open());
         let page = beside.is_some() || opened.is_page();
         let face = (self.benches).lay(face, page, window, cx, |width, window, cx| match beside {
             Some(beside) => Some(div().size_full().child(beside).into_any_element()),

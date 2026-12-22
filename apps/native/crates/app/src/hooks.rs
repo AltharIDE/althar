@@ -30,7 +30,8 @@
 //! - `check <ssh target> [launcher] [profile]`: checks a host over SSH, as Add a workspace does, for the window on show: its check's id;
 //! - `connect <check> <name>`: saves the workspace checked and opens it in the window's place;
 //! - `pair <code> <name>`: pairs a workspace by its code, as Add a workspace does, and opens it in the window's place;
-//! - `switch <local|saved id>`: opens a workspace in the window's place, as the chip's menu does;
+//! - `switch <local|saved id> …`: opens a workspace in the window's place, as the chip's menu does, or several, each
+//!   asked for before the one before it shows;
 //! - `forget <saved id>`, `restore <saved id>`: forgets a saved workspace, a paired one's key with it, and puts both
 //!   back (Undo), as Manage workspaces does;
 //! - `manage`, `manage connect`, `manage close`: shows Manage workspaces, or Connect a workspace, over the window on
@@ -52,15 +53,34 @@
 //! - `appearance light|dark`: shows the kit's theme, as a page's `prefers-color-scheme` does Electron's;
 //! - `motion reduce|full`: reduces motion or lets it play, as a page's `prefers-reduced-motion` does;
 //! - `kept <key>`, `keep <key> <value>`: what the window keeps under a key between launches, as a page's `localStorage`;
+//! - `conversation [px]`: how far down the conversation on show is scrolled, a task's or a project's, or scrolls it there;
+//! - `put away`: has the windows count as put away until the app brings itself forward (GPUI hides none);
+//! - `windows`: Althar's windows, parked ones among them, each by the name a line starts with to act on it
+//!   (`@<name> tree`); `@tray` is the tray's sheet, or the island. A line that names none acts on the one on show, and
+//!   one whose window is closed, or parked behind another, is answered with which (`gone`);
+//! - `close`: closes the window, as its close button does; `close closing`, `close destroyed`: with a click on Althar's
+//!   icon on the Dock arriving as it starts to close, or once it is gone;
+//! - `remake`: makes a workspace elsewhere's window again from what it kept, as a page's reload: its name now;
+//! - `state workspace`: how the window's workspace is connected, and as what (`ClientIdentity`'s role);
+//! - `folder`: picks a folder as the window's parts do: what it was granted, or none where it isn't this computer's;
+//! - `apart <saved id>`: opens a workspace in a window of its own, beside this one;
+//! - `reopen`: a click on Althar's icon on the Dock, which opens a window where none is;
 //! - `menu report`: presses a Mac's Help › Report a problem;
 //! - `features`: the features the window is told are on, and whether it may change them;
 //! - `shown`: the files the app showed in the file manager, which opens nothing for a spec;
 //! - `quit`: quits as the menu's Quit does, answered before the app goes;
-//! - `windows`: whether Althar's window is open, the id it was opened with, whether it has the keys, and how many times
-//!   Althar has asked the system to bring it forward;
-//! - `close`: closes the window as its own button does, answered before it goes; `close reopening closing|destroyed`: with
-//!   the Dock's icon pressed as it goes, or once it is gone;
-//! - `reopen`: presses the Dock's icon, which brings the window forward, or opens it again where none is;
+//! - `menu`, `menu workspaces`: the app's menus, by their labels, and whether a bar shows them; or picks Workspaces;
+//! - `go <address>`: goes to an address as the window writes them (`state`'s `asked`);
+//! - `watch <label>`, `watched <label>`: whether a part by that label shows in any frame drawn from then on;
+//! - `memory`: what the app holds, in MB;
+//! - `computers`: the tasks that use the computer, or ask to;
+//! - `runtime`: its process; `runtime hold`, `runtime release`: holds what the window sends it, or sends it on (hold.rs);
+//! - `attention catch`, `attention away|back`, `attention`, `attention click`: catches notifications, the count and what
+//!   keeps this computer awake; has the person be in another app, or back; what was caught; clicks the last notification;
+//! - `power battery|mains`: what powers this computer, once attention is caught;
+//! - `outside catch`, `outside`: catches the pages opened outside; those opened since last asked;
+//! - `buttons catch`, `buttons`: catches what the bar's window buttons ask for; what they asked for;
+//! - `tray said`: the notifications that said Althar is in the tray;
 //! - `choose folder ["<path>", …]`: what the folder picker answers from now on, as the specs answer Electron's
 //!   (`dialog.showOpenDialog` replaced), taken by [`chosen_folders`];
 //! - `pick files ["<path>", …]`: what the picker of files answers from now on, as a page's file input is given them;
@@ -73,13 +93,16 @@
 //! - `save picture <address> <name>`: saves a picture of Althar's, by its address, as Download on it does;
 //! - `saves`: where each save was offered to go, in order.
 
+mod app;
+mod hold;
+
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::io::{BufRead, Write};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use althar_client::Standing;
@@ -106,6 +129,9 @@ use serde_json::{Value, json};
 
 use crate::Shell;
 use crate::edge::Edge;
+
+pub use app::came_forward;
+pub use hold::Holds;
 
 /// How long a command that waits waits, unless it says.
 const WAIT: Duration = Duration::from_secs(30);
@@ -160,12 +186,12 @@ pub fn said_in_tray(title: &str, body: &str) {
     }
 }
 
-/// How many times Althar has brought its window forward.
-static FORWARDS: AtomicUsize = AtomicUsize::new(0);
-
-/// Althar brought its window forward, or opened it again.
-pub fn came_forward() {
-    FORWARDS.fetch_add(1, Ordering::SeqCst);
+/// What Althar said so.
+fn said_so_far() -> Vec<(String, String)> {
+    SAID_IN_TRAY
+        .lock()
+        .map(|said| said.clone())
+        .unwrap_or_default()
 }
 
 /// Whether the driver has started: it outlives the window it started with.
@@ -173,7 +199,7 @@ static STARTED: AtomicBool = AtomicBool::new(false);
 
 /// Starts the driver where `ALTHAR_DRIVER` asks for one.
 ///
-/// Called for each window opened: the first starts it, and it goes on with the window open now.
+/// Called for each window opened: the first starts it, and it goes on with those open now.
 pub fn start(shell: Rc<Shell>, cx: &mut App) {
     if STARTED.swap(true, Ordering::SeqCst) {
         return;
@@ -203,35 +229,160 @@ pub fn start(shell: Rc<Shell>, cx: &mut App) {
         return;
     }
     let mut session = Session::new();
-    let mut driven = None;
     cx.spawn(async move |cx: &mut AsyncApp| {
         while let Ok((line, answer)) = heard.recv().await {
-            if let Some(said) = app_command(&line, &shell, cx) {
-                let _ = answer.send(said).await;
-                continue;
-            }
-            // Each command acts on the window on show: the workspace's window shown last.
-            let window = shell.window.borrow().as_ref().map(|(window, _)| *window);
-            let shown = cx.update(|cx| shell.shown(cx));
-            let (Some(window), Some((_, view))) = (window, shown) else {
-                let none = said(Err("no window is open".to_owned()));
-                let _ = answer.send(none).await;
-                continue;
-            };
-            if driven != Some(window) {
-                session = Session::new();
-                session.add_window(window);
-                driven = Some(window);
-            }
-            let edge = shell.edge.borrow().clone();
-            let said = match workspace_command(&line, &shell, cx).await {
-                Some(said) => said,
-                None => run(&line, &view, window, edge.as_ref(), &mut session, cx).await,
-            };
+            let said = heard_line(&line, &shell, &mut session, cx).await;
             let _ = answer.send(said).await;
         }
     })
     .detach();
+}
+
+/// Which of Althar's windows a line acts on.
+#[derive(Debug, PartialEq, Eq)]
+enum Named<'a> {
+    /// The window on show, in the OS window in front.
+    Shown,
+    /// The tray's sheet, or the island round the notch.
+    Tray,
+    /// One by its name, as `windows` lists them.
+    One(&'a str),
+}
+
+/// A window's name for the driver: its own, whatever OS window it shows in, and never that of one opened after it closed.
+fn name_of(view: &Entity<WindowView>) -> String {
+    view.entity_id().as_u64().to_string()
+}
+
+/// A line's window (`@<name> …`), and its command.
+fn named(line: &str) -> (Named<'_>, &str) {
+    let line = line.trim();
+    let Some(rest) = line.strip_prefix('@') else {
+        return (Named::Shown, line);
+    };
+    let (name, command) = rest.split_once(' ').unwrap_or((rest, ""));
+    match name {
+        "tray" => (Named::Tray, command),
+        name => (Named::One(name), command),
+    }
+}
+
+/// Why a line named a window that doesn't show, as the driver tells one from another: `closed`, or `parked` behind
+/// another window.
+fn not_there(why: &str) -> String {
+    json!({ "ok": false, "error": format!("the window is {why}"), "gone": why }).to_string()
+}
+
+async fn heard_line(
+    line: &str,
+    shell: &Rc<Shell>,
+    session: &mut Session,
+    cx: &mut AsyncApp,
+) -> String {
+    let (name, line) = named(line);
+    if let Some(answer) = app::answer(line, shell, cx) {
+        return said(answer);
+    }
+    let edge = shell.edge.borrow().clone();
+    if name == Named::Tray {
+        let Some(window) = edge.and_then(|edge| edge.shown_window()) else {
+            return not_there("closed");
+        };
+        return on_window(line, window, session, cx);
+    }
+    // The first screen is waited for from before its window has opened.
+    if line == "ready" {
+        let _ = wait(LONG_WAIT, cx, |_| !shell.os_windows().is_empty()).await;
+    }
+    let windows = shell.os_windows();
+    let on = match &name {
+        Named::One(name) => cx.update(|cx| {
+            windows.iter().find_map(|window| {
+                let (workspace, view) =
+                    (window.views(cx).into_iter()).find(|(_, view)| name_of(view) == *name)?;
+                Some((window.handle, view, workspace))
+            })
+        }),
+        _ => cx.update(|cx| {
+            let window = shell.front(cx)?;
+            let frame = window.frame.read(cx);
+            Some((
+                window.handle,
+                frame.shown().clone(),
+                frame.shown_id().to_owned(),
+            ))
+        }),
+    };
+    if let Some(asked) = line.trim().strip_prefix("save picture ") {
+        let (address, name) = asked.split_once(' ').unwrap_or((asked, "picture"));
+        let kept = crate::save_picture::save(address.into(), name.into(), cx.clone()).await;
+        return said(match kept {
+            PictureKept::Failed(why) => Err(why),
+            kept => Ok(json!({ "kept": kept == PictureKept::Kept })),
+        });
+    }
+    // What acts on the app's picker or its tray needs no window.
+    if let Some(answer) = on_app(line, edge.as_ref(), cx) {
+        return said(answer);
+    }
+    let Some((window, view, workspace)) = on else {
+        return not_there("closed");
+    };
+    if let Some(said) = workspace_command(line, &workspace, shell, cx).await {
+        return said;
+    }
+    // Parked behind another, a window can't be pressed, but keeps what it kept and stands as it does.
+    let behind = cx.update(|cx| {
+        (windows.iter())
+            .find(|one| one.handle == window && one.frame.read(cx).shown_id() != workspace)
+            .map(|one| one.frame.clone())
+    });
+    // What it would draw is read all the same, as a page hidden with its window has it.
+    if let Some(frame) = &behind
+        && line == "tree"
+    {
+        let before = frame.update(cx, |frame, cx| frame.draw_instead(&workspace, cx));
+        let read = tree(window, cx);
+        if let Some(before) = before {
+            frame.update(cx, |frame, cx| frame.draw_instead(&before, cx));
+        }
+        return said(read);
+    }
+    let reads = line == "state" || line.starts_with("kept ") || line.starts_with("keep ");
+    if behind.is_some() && !reads {
+        return not_there("parked");
+    }
+    run(line, &view, window, shell, session, cx).await
+}
+
+/// What a spec does in any of Althar's windows: reads what it draws, and presses in it.
+fn on_window(
+    line: &str,
+    window: AnyWindowHandle,
+    session: &mut Session,
+    cx: &mut AsyncApp,
+) -> String {
+    match line {
+        "tree" => said(tree(window, cx)),
+        "window" => said(facts(window, cx)),
+        "close" => said(
+            cx.update(|cx| window.update(cx, |_, window, _| window.remove_window()))
+                .map(|()| json!({}))
+                .map_err(|_| "the window has closed".to_owned()),
+        ),
+        _ => cx.update(|cx| {
+            session.add_window(window);
+            session.execute(&format!("target {}", window.window_id().as_u64()), cx);
+            session
+                .execute(line, cx)
+                .unwrap_or_else(|| json!({ "ok": true }).to_string())
+        }),
+    }
+}
+
+fn facts(window: AnyWindowHandle, cx: &mut AsyncApp) -> Result<Value, String> {
+    cx.update(|cx| window.update(cx, |_, window, cx| window_facts(window, cx)))
+        .map_err(|_| "the window has closed".to_owned())
 }
 
 #[cfg(unix)]
@@ -282,109 +433,21 @@ fn serve(reader: impl BufRead, mut writer: impl Write, lines: &async_channel::Se
     }
 }
 
-/// The app's own commands, answered whether or not a window is open; none where the line isn't one.
-fn app_command(line: &str, shell: &Rc<Shell>, cx: &mut AsyncApp) -> Option<String> {
+/// The workspaces' own commands, for the window on `shown`, answered as the others are; none where the line isn't one.
+async fn workspace_command(
+    line: &str,
+    shown: &str,
+    shell: &Rc<Shell>,
+    cx: &mut AsyncApp,
+) -> Option<String> {
     let words: Vec<&str> = line.split_whitespace().collect();
-    let window = shell.window.borrow().as_ref().map(|(window, _)| *window);
-    let sheet = || {
-        let edge = shell.edge.borrow().clone();
-        edge.and_then(|edge| edge.shown_window())
-    };
-    // Done once this line is answered: the app may be gone before another is read.
-    let after = |cx: &mut AsyncApp, does: Box<dyn FnOnce(&mut App)>| {
-        cx.spawn(async move |cx: &mut AsyncApp| cx.update(does))
-            .detach();
-        Ok(json!({}))
-    };
-    let answer = match words.as_slice() {
-        ["windows"] => {
-            let active = window.and_then(|window| {
-                cx.update(|cx| window.update(cx, |_, window, _| window.is_window_active()))
-                    .ok()
-            });
-            Ok(json!({
-                "open": active.is_some(),
-                "id": window.map(|window| window.window_id().as_u64().to_string()),
-                "active": active == Some(true),
-                "forwards": FORWARDS.load(Ordering::SeqCst),
-            }))
-        }
-        ["quit"] => after(cx, Box::new(|cx| cx.dispatch_action(&crate::menus::Quit))),
-        ["tray", "click"] => match shell.edge.borrow().clone() {
-            Some(edge) => {
-                cx.update(|cx| edge.clicked(cx));
-                Ok(json!({}))
-            }
-            None => Err("the app has no edge".to_owned()),
-        },
-        // What the edge shows: the sheet, or the island round the notch.
-        ["tray", "tree"] => match sheet() {
-            Some(window) => tree(window, cx),
-            None => Err("the edge shows nothing".to_owned()),
-        },
-        ["tray", "press", x, y] => match sheet() {
-            Some(window) => {
-                let mut session = Session::new();
-                session.add_window(window);
-                return cx.update(|cx| session.execute(&format!("click {x} {y}"), cx));
-            }
-            None => Err("the edge shows nothing".to_owned()),
-        },
-        ["tray", "said"] => {
-            Ok(json!({ "said": SAID_IN_TRAY.lock().map(|said| said.clone()).unwrap_or_default() }))
-        }
-        ["computer", "states"] => Ok(json!({ "states": crate::computer::under_way() })),
-        ["reopen"] => {
-            let shell = shell.clone();
-            after(cx, Box::new(move |cx| shell.forward(cx)))
-        }
-        ["close", rest @ ..] => match (window, rest) {
-            (None, _) => Err("no window is open".to_owned()),
-            (Some(window), []) => after(
-                cx,
-                Box::new(move |cx| {
-                    let _ = window.update(cx, |_, window, _| window.remove_window());
-                }),
-            ),
-            (Some(window), ["reopening", "closing"]) => {
-                let shell = shell.clone();
-                after(
-                    cx,
-                    Box::new(move |cx| {
-                        let _ = window.update(cx, |_, window, cx| {
-                            window.remove_window();
-                            shell.forward(cx);
-                        });
-                    }),
-                )
-            }
-            (Some(window), ["reopening", "destroyed"]) => {
-                let shell = shell.clone();
-                after(
-                    cx,
-                    Box::new(move |cx| {
-                        let _ = window.update(cx, |_, window, _| window.remove_window());
-                        shell.forward(cx);
-                    }),
-                )
-            }
-            _ => Err("close reopening is closing or destroyed".to_owned()),
-        },
-        _ => return None,
-    };
-    Some(said(answer))
-}
-
-/// The workspaces' own commands, answered as the others are; none where the line isn't one.
-async fn workspace_command(line: &str, shell: &Rc<Shell>, cx: &mut AsyncApp) -> Option<String> {
-    let words: Vec<&str> = line.split_whitespace().collect();
-    let shown = cx.update(|cx| shell.shown(cx)).map(|(id, _)| id)?;
-    let owner = shell.elsewhere.owner_of(&shown)?;
+    let owner = shell.elsewhere.owner_of(shown)?;
     let controller = shell.elsewhere.controller().clone();
     let answer: Result<Value, String> = match words.as_slice() {
         ["workspaces"] => cx.update(|cx| {
-            let frame = shell.frame.borrow().clone();
-            let held = frame.map(|frame| frame.read(cx).ids()).unwrap_or_default();
+            let held = (shell.holding(shown, cx))
+                .map(|window| window.frame.read(cx).ids())
+                .unwrap_or_default();
             controller.overview().map(|overview| {
                 let saved: Vec<Value> = overview
                     .workspaces
@@ -426,8 +489,9 @@ async fn workspace_command(line: &str, shell: &Rc<Shell>, cx: &mut AsyncApp) -> 
             .pair(owner, &json!(code), &json!(name))
             .await
             .map(|()| json!({})),
-        ["switch", id] => controller
-            .open(owner, &json!(id), None, None, None, None)
+        // Each at once, as picks made before a window has drawn.
+        ["switch", ids @ ..] => (ids.iter())
+            .try_for_each(|id| controller.open(owner, &json!(id), None, None, None, None))
             .map(|()| json!({})),
         ["forget", id] => shell
             .elsewhere
@@ -442,19 +506,32 @@ async fn workspace_command(line: &str, shell: &Rc<Shell>, cx: &mut AsyncApp) -> 
             .await
             .map(|()| json!({})),
         ["manage"] => {
-            cx.update(|cx| shell.manage(true, cx));
+            cx.update(|cx| shell.manage(shown, true, cx));
             Ok(json!({}))
         }
         ["manage", "connect"] => {
-            cx.update(|cx| shell.connect_dialog(cx));
+            cx.update(|cx| shell.connect_dialog(shown, cx));
             Ok(json!({}))
         }
         ["manage", "close"] => {
-            cx.update(|cx| shell.manage(false, cx));
+            cx.update(|cx| shell.manage(shown, false, cx));
             Ok(json!({}))
         }
+        ["remake"] => cx
+            .update(|cx| shell.remake(shown, cx))
+            .map(|view| json!({ "id": name_of(&view) })),
+        ["state", "workspace"] => {
+            let state = controller.state(owner);
+            Ok(json!({
+                "connection": state.connection,
+                "role": state.identity.map(|identity| identity.role),
+            }))
+        }
+        ["apart", id] => controller
+            .open(owner, &json!(id), None, None, Some(&json!(true)), None)
+            .map(|()| json!({})),
         ["reconnect"] => {
-            shell.elsewhere.reconnect(&shown);
+            shell.elsewhere.reconnect(shown);
             Ok(json!({}))
         }
         _ => return None,
@@ -469,47 +546,76 @@ async fn workspace_command(line: &str, shell: &Rc<Shell>, cx: &mut AsyncApp) -> 
     })
 }
 
-async fn run(
-    line: &str,
-    view: &Entity<WindowView>,
-    window: AnyWindowHandle,
-    edge: Option<&Rc<Edge>>,
-    session: &mut Session,
-    cx: &mut AsyncApp,
-) -> String {
+/// The commands on the app's folder picker and its tray, which need no window; none where it isn't one.
+fn on_app(line: &str, edge: Option<&Rc<Edge>>, cx: &mut AsyncApp) -> Option<Result<Value, String>> {
     let words: Vec<&str> = line.split_whitespace().collect();
     // Paths can hold spaces: the rest of the line is a JSON list of them, or one path.
     if let Some(into) = line.trim().strip_prefix("save into ") {
         if let Ok(mut saves) = SAVES.lock() {
             *saves = Some((into.into(), Vec::new()));
         }
-        return said(Ok(json!({ "into": into })));
-    }
-    if let Some(asked) = line.trim().strip_prefix("save picture ") {
-        let (address, name) = asked.split_once(' ').unwrap_or((asked, "picture"));
-        let kept = crate::save_picture::save(address.into(), name.into(), cx.clone()).await;
-        return said(match kept {
-            PictureKept::Failed(why) => Err(why),
-            kept => Ok(json!({ "kept": kept == PictureKept::Kept })),
-        });
+        return Some(Ok(json!({ "into": into })));
     }
     if line.trim() == "saves" {
         let offered = SAVES
             .lock()
             .ok()
             .and_then(|saves| Some(saves.as_ref()?.1.clone()));
-        return said(Ok(json!({ "offered": offered.unwrap_or_default() })));
+        return Some(Ok(json!({ "offered": offered.unwrap_or_default() })));
     }
     if let Some(rest) = line.trim().strip_prefix("choose folder") {
-        let answer = chosen(rest).map(|folders| {
+        return Some(chosen(rest).map(|folders| {
             let said = json!({ "folders": folders });
             if let Ok(mut held) = CHOSEN.lock() {
                 *held = Some(folders);
             }
             said
-        });
-        return said(answer);
+        }));
     }
+    Some(match words.as_slice() {
+        ["tray", "click"] => match edge {
+            Some(edge) => {
+                cx.update(|cx| edge.clicked(cx));
+                Ok(json!({}))
+            }
+            None => Err("the app has no edge".into()),
+        },
+        // What the edge shows: the sheet, or the island round the notch.
+        ["tray", "tree"] => match edge.and_then(|edge| edge.shown_window()) {
+            Some(window) => tree(window, cx),
+            None => Err("the edge shows nothing".into()),
+        },
+        // The pointer onto the island, or off it, as the watch on it says where there is one to move.
+        ["tray", "point", on] => match edge {
+            Some(edge) => {
+                cx.update(|cx| edge.point(*on == "on", cx));
+                Ok(json!({}))
+            }
+            None => Err("the app has no edge".into()),
+        },
+        ["tray", "state"] => Ok(json!({
+            "inTray": edge.is_some_and(|edge| edge.in_tray()),
+            "notch": edge.is_some_and(|edge| edge.room().0),
+            "sheetOpen": edge.is_some_and(|edge| edge.sheet_open()),
+            "island": edge.and_then(|edge| edge.island()).map(|stands| json!({
+                "visible": stands.visible,
+                "pointed": stands.pointed,
+            })),
+        })),
+        _ => return None,
+    })
+}
+
+async fn run(
+    line: &str,
+    view: &Entity<WindowView>,
+    window: AnyWindowHandle,
+    shell: &Rc<Shell>,
+    session: &mut Session,
+    cx: &mut AsyncApp,
+) -> String {
+    // Paths can hold spaces: the rest of the line is a JSON list of them.
+    let words: Vec<&str> = line.split_whitespace().collect();
     if let ["pick" | "drag" | "drop" | "copy", "files", ..] = words.as_slice() {
         return said(files(line.trim(), window, cx));
     }
@@ -522,9 +628,47 @@ async fn run(
         ["open", "project", id] => open(Place::project(*id), view, cx).await,
         ["open", "thread", id] => open(Place::thread(*id), view, cx).await,
         ["open", "settings", section] => open(Place::settings(*section), view, cx).await,
+        ["go", address] => {
+            let workspace = cx.update(|cx| view.read(cx).navigator().asked().workspace.clone());
+            match Place::parse_on(&workspace, address) {
+                Some(place) => {
+                    view.update(cx, |view, cx| view.go(place, cx));
+                    Ok(json!({}))
+                }
+                None => Err(format!("{address} is no address of the window's")),
+            }
+        }
+        ["watch", ..] => {
+            let label = line.trim().trim_start_matches("watch ").to_owned();
+            if let Ok(mut watched) = WATCHED.lock() {
+                watched.insert(label.clone(), false);
+            }
+            let _ = window.update(cx, |_, window, _| watch(label, window));
+            Ok(json!({}))
+        }
+        ["watched", ..] => {
+            let label = line.trim().trim_start_matches("watched ");
+            let seen = WATCHED.lock().ok();
+            let seen = seen.and_then(|watched| watched.get(label).copied());
+            Ok(json!({ "seen": seen }))
+        }
+        ["memory"] => {
+            let said = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
+            let kb = (said.lines().find_map(|line| line.strip_prefix("VmRSS:")))
+                .and_then(|held| held.trim().trim_end_matches(" kB").parse::<f64>().ok());
+            Ok(json!({ "mb": kb.map(|kb| (kb / 102.4).round() / 10.0) }))
+        }
         ["finder"] => {
             view.update(cx, |window, cx| window.toggle_finder(cx));
             Ok(cx.update(|cx| state(view, cx)))
+        }
+        ["folder"] => {
+            let host = cx.update(|cx| {
+                view.update(cx, |view, cx| view.keep_host(cx));
+                althar_window::views::host(cx)
+            });
+            let picked = host.pick_folder(althar_window::host::PickFor::Project);
+            Ok(json!({ "granted": picked.await }))
         }
         ["thread", "first"] => first(view, cx).await,
         ["thread", "through"] => through(view, window, 40.0, cx).await,
@@ -535,28 +679,25 @@ async fn run(
             )),
         },
         ["thread", "end"] => end(view, cx),
+        ["conversation"] => conversation(view, cx),
+        ["conversation", at] => match at.parse::<f32>() {
+            Ok(at) => cx.update(|cx| match view.read(cx).shown_list(cx) {
+                Some(list) => {
+                    list.scroll_by(px(at) + list.scroll_px_offset_for_scrollbar().y);
+                    view.update(cx, |_, cx| cx.notify());
+                    cx.refresh_windows();
+                    Ok(json!({}))
+                }
+                None => Err("no conversation on show".to_owned()),
+            }),
+            Err(_) => Err(format!("a place in px, not {at}")),
+        },
         ["still"] => still(view, WAIT, cx).await,
         ["still", ms] => match ms.parse() {
             Ok(ms) => still(view, Duration::from_millis(ms), cx).await,
             Err(_) => Err(format!("still waits a number of ms, not {ms}")),
         },
         ["state"] => Ok(cx.update(|cx| state(view, cx))),
-        // The pointer onto the island, or off it, as the watch on it says where there is one to move.
-        ["tray", "point", on] => match edge {
-            Some(edge) => {
-                cx.update(|cx| edge.point(*on == "on", cx));
-                Ok(json!({}))
-            }
-            None => Err("the app has no edge".into()),
-        },
-        ["tray", "state"] => Ok(json!({
-            "inTray": edge.is_some_and(|edge| edge.in_tray()),
-            "sheetOpen": edge.is_some_and(|edge| edge.sheet_open()),
-            "island": edge.and_then(|edge| edge.island()).map(|stands| json!({
-                "visible": stands.visible,
-                "pointed": stands.pointed,
-            })),
-        })),
         ["menu", "report"] => {
             cx.update(|cx| cx.dispatch_action(&crate::menus::Report));
             Ok(json!({}))
@@ -568,13 +709,14 @@ async fn run(
         ["shown"] => {
             Ok(json!({ "shown": SHOWN.lock().map(|shown| shown.clone()).unwrap_or_default() }))
         }
-        ["tree"] => tree(window, cx),
+        ["close", phase @ ("closing" | "destroyed")] => {
+            let destroyed = *phase == "destroyed";
+            cx.update(|cx| close_reopened(window, shell.clone(), destroyed, cx));
+            Ok(json!({}))
+        }
         ["blur"] => cx
             .update(|cx| window.update(cx, |_, window, cx| window.blur(cx)))
             .map(|()| json!({}))
-            .map_err(|_| "the window has closed".to_owned()),
-        ["window"] => cx
-            .update(|cx| window.update(cx, |_, window, cx| window_facts(window, cx)))
             .map_err(|_| "the window has closed".to_owned()),
         ["appearance", scheme] => match *scheme {
             "light" | "dark" => {
@@ -608,6 +750,10 @@ async fn run(
         ["page", "link", url] => page_link(view, url, cx).await,
         ["page", "state"] => Ok(cx.update(page_state)),
         ["page", "eval", ..] => page_eval(line.splitn(3, ' ').nth(2).unwrap_or(""), cx).await,
+        ["inside", what, ..] => {
+            let rest = line.splitn(3, ' ').nth(2).unwrap_or("");
+            crate::page_hooks::answer(what, rest, view, window, cx).await
+        }
         ["page", "accessible"] => page_accessible(cx).await,
         ["page", "close"] => page_close(view, cx),
         ["web", "canvas"] => web_canvas(cx).await,
@@ -647,13 +793,31 @@ async fn run(
             computer_call(task, thread, call, cx).await
         }
         ["agent", owner, ..] => agent(owner, line.splitn(3, ' ').nth(2).unwrap_or(""), cx).await,
-        _ => {
-            return cx
-                .update(|cx| session.execute(line, cx))
-                .unwrap_or_else(|| json!({ "ok": true }).to_string());
-        }
+        _ => return on_window(line.trim(), window, session, cx),
     };
     said(answer)
+}
+
+/// Closes the window with a click on Althar's icon on the Dock arriving meanwhile, heard as the system's is, a turn after
+/// it is said: before the window goes, or once it has gone and the shell hasn't heard so.
+fn close_reopened(window: AnyWindowHandle, shell: Rc<Shell>, destroyed: bool, cx: &mut App) {
+    let reopen = move |cx: &mut App| {
+        let shell = shell.clone();
+        cx.spawn(async move |cx: &mut AsyncApp| cx.update(|cx| shell.reopened(cx)))
+            .detach();
+    };
+    if destroyed {
+        let closing = std::cell::RefCell::new(Some(reopen));
+        cx.on_window_closed(move |cx, _| {
+            if let Some(reopen) = closing.borrow_mut().take() {
+                reopen(cx);
+            }
+        })
+        .detach();
+    } else {
+        reopen(cx);
+    }
+    let _ = window.update(cx, |_, window, _| window.remove_window());
 }
 
 /// The window's picture as a report goes with it (picture.rs): its size, the colours in it, and none where the system gives
@@ -696,6 +860,23 @@ fn chosen(rest: &str) -> Result<Vec<PathBuf>, String> {
         return Ok(folders);
     }
     Ok(vec![PathBuf::from(rest)])
+}
+
+/// The parts a spec watches for, by their labels, and whether each has shown since (`watch`).
+static WATCHED: Mutex<BTreeMap<String, bool>> = Mutex::new(BTreeMap::new());
+
+/// Looks for a part by its label in every frame the window draws from now on, however short it shows.
+fn watch(label: String, window: &mut Window) {
+    window.on_next_frame(move |window, _| {
+        let shows = (window.elements().iter())
+            .any(|part| part.visible() && part.label().is_some_and(|said| *said == *label));
+        if shows && let Ok(mut watched) = WATCHED.lock() {
+            watched.insert(label.clone(), true);
+        }
+        if !shows {
+            watch(label, window);
+        }
+    });
 }
 
 /// Files on disk as the person hands them to the window: picked, held over it and let go, or copied.
@@ -753,6 +934,7 @@ fn tree(window: AnyWindowHandle, cx: &mut AsyncApp) -> Result<Value, String> {
             window.render_frame(cx);
             let lines = observe::painted_text(window);
             let nodes = observe::nodes(window);
+            let marks = marks(&observe::dom(window));
             // What is under a modal dialog is hidden from assistive technology, as a page's is.
             let modal = observe::modal_layer(&nodes);
             let viewport = window.viewport_size();
@@ -774,9 +956,15 @@ fn tree(window: AnyWindowHandle, cx: &mut AsyncApp) -> Result<Value, String> {
                 .map(|part| {
                     let node = nodes.iter().find(|node| node.path == part.path());
                     let mut said = element(part, node);
+                    // What holds a live region stays, as Radix leaves it (its `hideOthers`).
+                    let holds_live = |held: &observe::Node| {
+                        (nodes.iter()).any(|one| {
+                            one.node.live().is_some() && one.path.starts_with(&held.path)
+                        })
+                    };
                     if node
                         .zip(modal)
-                        .is_some_and(|(node, modal)| node.layer < modal)
+                        .is_some_and(|(node, modal)| node.layer < modal && !holds_live(node))
                     {
                         said["under"] = true.into();
                     }
@@ -784,10 +972,33 @@ fn tree(window: AnyWindowHandle, cx: &mut AsyncApp) -> Result<Value, String> {
                 })
                 .collect();
             facts["texts"] = texts.into();
+            facts["marks"] = marks.into();
             facts
         })
     })
     .map_err(|_| "the window has closed".to_owned())
+}
+
+/// The elements the kit marks (`data-review`) and its pictures, as the page's of the same name: those with no role are
+/// found by nothing else.
+fn marks(dom: &[observe::Dom]) -> Vec<Value> {
+    dom.iter()
+        .filter_map(|one| {
+            let attrs: serde_json::Map<String, Value> = (one.attrs.iter())
+                .filter(|(name, _)| name.starts_with("data-") || name.as_ref() == "src")
+                .map(|(name, value)| (name.to_string(), Value::from(value.to_string())))
+                .collect();
+            (!attrs.is_empty()).then(|| {
+                json!({
+                    "tag": one.tag.to_string(),
+                    "attrs": attrs,
+                    "bounds": bounds(one.bounds),
+                    "visible": one.visible,
+                    "from": one.lines.start,
+                })
+            })
+        })
+        .collect()
 }
 
 /// The window's inner size in logical pixels, its scale, its theme and whether motion is reduced.
@@ -833,7 +1044,9 @@ fn element(element: &ElementSnapshot, node: Option<&observe::Node>) -> Value {
         said["number"] = number.into();
     }
     if let Some(node) = node {
-        // What it is seen through.
+        // The lines painted before it are of what is under it; and what it is seen through.
+        said["from"] = node.lines.start.into();
+        said["to"] = node.lines.end.into();
         said["clip"] = bounds(node.clip);
         if let Some(level) = node.node.level() {
             said["level"] = level.into();
@@ -1076,7 +1289,15 @@ async fn through(
     Ok(said)
 }
 
-/// How far down the conversation is scrolled, in px.
+/// How far down the conversation on show is scrolled, a task's or a project's, in px.
+fn conversation(view: &Entity<WindowView>, cx: &mut AsyncApp) -> Result<Value, String> {
+    let list = cx
+        .update(|cx| view.read(cx).shown_list(cx))
+        .ok_or("no conversation on show")?;
+    Ok(json!({ "scrolled": f32::from(-list.scroll_px_offset_for_scrollbar().y) }))
+}
+
+/// How far down a task's conversation is scrolled, in px.
 fn scrolled(thread: &Entity<TaskScreen>, cx: &App) -> f32 {
     f32::from(-thread.read(cx).list().scroll_px_offset_for_scrollbar().y)
 }
@@ -1638,9 +1859,11 @@ fn state(view: &Entity<WindowView>, cx: &App) -> Value {
         "workspace": workspace,
         "standing": view.workspaces().standing(workspace).map(|standing| format!("{standing:?}")),
         "asked": navigator.asked().address(),
+        "screen": view.asked_screen().map(|screen| screen.view().entity_id().as_u64()),
         "shown": navigator.shown(),
         "opening": navigator.opening(),
         "thread": thread,
+        "buttons": view.buttons_look().map(|look| format!("{look:?}").to_lowercase()),
     })
 }
 
@@ -1662,6 +1885,16 @@ mod tests {
         assert!(chosen("").is_err());
         assert!(chosen(" []").is_err());
         assert!(chosen(" [\"/a").is_err());
+    }
+
+    #[test]
+    fn a_line_names_its_window_before_its_command() {
+        assert_eq!(named("tree"), (Named::Shown, "tree"));
+        assert_eq!(named("@tray tree"), (Named::Tray, "tree"));
+        assert_eq!(
+            named("@4294967297 type \"@you hi\""),
+            (Named::One("4294967297"), "type \"@you hi\"")
+        );
     }
 
     #[test]

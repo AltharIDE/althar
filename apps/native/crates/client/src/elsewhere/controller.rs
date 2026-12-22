@@ -31,7 +31,7 @@ use super::model::{
     CheckedWorkspace, ConnectionState, HostStatus, Reach, RemoteWorkspace, SetupTarget,
     WindowWorkspace, WorkspaceKind, WorkspaceProjects, WorkspaceState, WorkspacesOverview,
 };
-use super::store::{SavedWorkspaces, setup_target, workspace_name};
+use super::store::{SavedWorkspaces, are_relay_names, setup_target, workspace_name};
 
 /// How long a check is kept for its window.
 pub const CHECK_KEPT: i64 = 5 * 60_000;
@@ -401,6 +401,14 @@ impl Controller {
 
     pub fn list(&self) -> Result<Vec<RemoteWorkspace>, String> {
         self.options.store.list()
+    }
+
+    /// A paired workspace's relay names, as its connection said them: only names a relay would read.
+    pub fn relayed(&self, id: &str, relays: &[String]) -> Result<(), String> {
+        if !are_relay_names(relays) {
+            return Ok(());
+        }
+        self.options.store.relayed(id, relays)
     }
 
     /// What the chip's menu and Manage workspaces show: the saved workspaces, how each window's stands (the best of the
@@ -817,9 +825,11 @@ impl Controller {
             None => return Ok(()),
         };
         match &self.options.glances {
-            Some(glances) => glances.report(owner, &key, projects),
-            None => Ok(()),
+            Some(glances) => glances.report(owner, &key, projects)?,
+            None => return Ok(()),
         }
+        (self.options.overview_changed)();
+        Ok(())
     }
 
     /// A window's connection begins again: its next attempt.

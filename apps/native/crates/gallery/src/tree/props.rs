@@ -340,6 +340,9 @@ impl<'a> Props<'a> {
             width: css.width,
             min_width: css.min_width,
             max_width: css.max_width,
+            height: css.height,
+            min_height: css.min_height,
+            max_height: css.max_height,
             ..althar_kit::css::Css::default()
         };
         item.apply_box(component, 13.)
