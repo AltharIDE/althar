@@ -60,6 +60,8 @@ pub enum Going {
     Bar(Bar),
     /// Althar's settings, on a section or the one their tab was last on.
     OpenSettings(Option<String>),
+    /// Pair a phone with the window's workspace.
+    PairPhone,
     /// Report a problem, about what asks for it.
     Report(crate::features::report::words::About),
 }

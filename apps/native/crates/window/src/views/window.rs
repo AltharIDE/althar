@@ -40,6 +40,7 @@ use super::{
 };
 use crate::features::automations::view::AutomationsScreen;
 use crate::features::finder::screen::FinderOverlay;
+use crate::features::phones::view::PhonesDialog;
 use crate::features::project::screen::{MakesSettings, Rooms};
 use crate::features::project_settings::page::ProjectSettingsScreen;
 use crate::features::quit::{QuitAsked, QuitSaid};
@@ -51,6 +52,7 @@ use crate::navigation::tabs::{self, TabPlace, Tabs};
 use crate::navigation::{At, Navigator, Place, REST, Resting, Shows, key_of};
 use crate::shared::composer::open_coordinator::Coordinators;
 use crate::shared::window::preferences::PreferenceStore;
+use crate::shared::words::workspace_name;
 use crate::state::Saved;
 use crate::views::around::Around;
 
@@ -160,6 +162,8 @@ pub struct WindowView {
     coordinators: HashMap<String, Coordinators>,
     /// What is drawn round the whole window: Quit's question, Report a problem, the Feature flags menu.
     around: Entity<Around>,
+    /// Pair a phone, while it is open.
+    phones: Option<Entity<PhonesDialog>>,
     /// The app's own preferences, one store for every screen.
     preferences: Rc<PreferenceStore>,
     /// What the settings hold from one section to another, in each workspace, while their tab is open.
@@ -235,6 +239,7 @@ impl WindowView {
             tabs: Tabs::new(saved.clone()),
             projects_read: RefCell::default(),
             saved,
+            phones: None,
             around: cx.new(|cx| Around::new(runtime, host.clone(), cx)),
             preferences: PreferenceStore::new(host.clone()),
             settings: HashMap::new(),
@@ -419,12 +424,47 @@ impl WindowView {
             Going::Bar(bar) => self.on_bar(bar, cx),
             Going::OpenSettings(section) => self.open_settings(section, cx),
             Going::Report(about) => self.report(about, cx),
+            Going::PairPhone => self.pair_phone(cx),
         }
     }
 
     /// Asks Quit's question, over whatever the window shows; a window gone before it is answered is a cancel.
     pub fn ask_quit(&self, asked: QuitAsked, answered: impl FnOnce(QuitSaid) + 'static, cx: &App) {
         self.around.read(cx).quit.ask(asked, answered);
+    }
+
+    /// Whether the window may pair a phone with the workspace it is on.
+    pub(crate) fn pairs_phones(&self, cx: &App) -> bool {
+        self.live().is_some_and(|live| {
+            live.read(cx)
+                .workspace()
+                .calls()
+                .can_call("CreatePairingCode")
+        })
+    }
+
+    /// Pair a phone, with the workspace the window is on.
+    fn pair_phone(&mut self, cx: &mut Context<WindowView>) {
+        let Some(workspace) = self.live().map(|live| live.read(cx).workspace().clone()) else {
+            return;
+        };
+        let elsewhere = self.name_of(&workspace.id);
+        let name = workspace_name(workspace.id != HERE, elsewhere.as_deref()).title;
+        let me = cx.entity().downgrade();
+        self.phones = Some(cx.new(|cx| {
+            PhonesDialog::new(
+                workspace,
+                name,
+                move |_, cx| {
+                    let _ = me.update(cx, |this, cx| {
+                        this.phones = None;
+                        cx.notify();
+                    });
+                },
+                cx,
+            )
+        }));
+        cx.notify();
     }
 
     /// Reports a problem, from where the window is.
@@ -1321,6 +1361,7 @@ impl Render for WindowView {
                 self.finder_over(&workspace)
                     .map(|finder| div().absolute().top_0().left_0().size_full().child(finder)),
             )
+            .children(self.phones.clone())
             .child(around)
     }
 }

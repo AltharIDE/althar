@@ -354,7 +354,10 @@ impl WindowView {
                 self.workspaces_menu
                     .as_ref()
                     .and_then(|menu| menu(&workspace, cx)),
-                |bar, menu| {
+                |bar, mut menu| {
+                    if self.pairs_phones(cx) {
+                        menu.pair = Some(std::rc::Rc::new(says(Going::PairPhone)));
+                    }
                     bar.end(crate::features::workspaces::menu_view::workspaces_menu(
                         menu,
                     ))

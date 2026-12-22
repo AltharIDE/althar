@@ -48,6 +48,8 @@ pub struct WorkspacesMenu {
     pub reconnect: Then,
     pub connect: Then,
     pub manage: Then,
+    /// Pairs a phone with the window's workspace, where the window may.
+    pub pair: Option<Then>,
 }
 
 fn glyph_of(workspace: &RemoteWorkspace) -> IconName {
@@ -182,6 +184,13 @@ pub fn workspaces_menu(given: WorkspacesMenu) -> El {
             MenuItem::new(text.manage_workspaces)
                 .icon(IconName::Gear)
                 .on_select(move |_, window, cx| manage(window, cx)),
+        );
+    }
+    if let Some(pair) = given.pair.clone() {
+        menu = menu.child(MenuSeparator::new()).child(
+            MenuItem::new(text.pair_phone)
+                .icon(IconName::Phone)
+                .on_select(move |_, window, cx| pair(window, cx)),
         );
     }
     // Where the window's connection dropped, Reconnect beside the chip.
