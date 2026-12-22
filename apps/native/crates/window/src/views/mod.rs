@@ -96,6 +96,10 @@ pub enum Bar {
     Open(String),
     /// The settings' tab closes; where it had the window, the first project's has it, else the home's.
     CloseSettings,
+    /// Althar's own page: what's new, and what's coming next.
+    Althar,
+    /// Its tab closes; where it had the window, the first project's has it, else the home's.
+    CloseAlthar,
     /// A new project, in a tab of its own: the one being made, or one started now.
     NewProject,
     /// Its tab closes: nothing is made.
