@@ -18,7 +18,7 @@ use althar_store::store::Shown as Kept;
 use super::model::{Conversation, Head};
 use crate::model::Scope;
 use crate::shared::composer::comments::{Comments, Hearing as HearsComments};
-use crate::shared::composer::crops::MemoryCrops;
+use crate::shared::composer::crops;
 use crate::shared::composer::drafts::{Drafts, Listening};
 use crate::shared::items::handed::OutputSoFar;
 use crate::shared::items::images::Previews;
@@ -48,7 +48,7 @@ impl Composing {
         saved.once(|| {
             let drafts = Drafts::of(saved, &scope);
             Composing {
-                comments: Comments::new(saved, &drafts, MemoryCrops::new(), &scope),
+                comments: Comments::new(saved, &drafts, crops::kept(saved), &scope),
                 drafts,
                 previews: Rc::default(),
                 sendings: Rc::default(),

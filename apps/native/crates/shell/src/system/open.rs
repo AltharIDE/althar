@@ -16,6 +16,10 @@ fn opened(mut command: Command) -> io::Result<()> {
 
 /// Opens a link with the app the system gives it.
 pub fn open_external(url: &str) -> io::Result<()> {
+    #[cfg(feature = "test-hooks")]
+    if crate::caught::keep_opened(url) {
+        return Ok(());
+    }
     if cfg!(target_os = "macos") {
         let mut open = Command::new("open");
         open.arg(url);
