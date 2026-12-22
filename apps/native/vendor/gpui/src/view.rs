@@ -1,18 +1,18 @@
 use crate::{
-    AnyElement, AnyEntity, AnyWeakEntity, App, AvailableSpace, Bounds, ContentMask, Context,
-    Corners, Element, ElementId, Entity, EntityId, GlobalElementId, InspectorElementId,
-    IntoElement, LayoutId, PaintIndex, Pixels, PrepaintStateIndex, Render, RenderOnce, Size, Style,
-    StyleRefinement, TextStyle, WeakEntity,
+    AnyElement, AnyEntity, AnyWeakEntity, App, AvailableSpace, Bounds, Context, Element, ElementId,
+    Entity, EntityId, GlobalElementId, InspectorElementId, IntoElement, LayoutId, Pixels, Render,
+    RenderOnce, Size, Style, StyleRefinement, WeakEntity,
 };
-use crate::{Empty, Window};
+use crate::{
+    Empty, Window,
+    kept::{Drawn, Over, Painted, Place},
+};
 use anyhow::Result;
 use gpui_util::collections::FxHashSet;
 use refineable::Refineable;
-use std::mem;
 use std::{
     any::{TypeId, type_name},
     fmt,
-    ops::Range,
 };
 
 /// A dynamically-typed view handle that can be downcast to a specific `Entity<V>`.
@@ -313,22 +313,12 @@ impl<V: View> ViewElement<V> {
 }
 
 struct ViewElementState {
-    prepaint_range: Range<PrepaintStateIndex>,
-    paint_range: Range<PaintIndex>,
-    cache_key: ViewElementCacheKey,
+    record: crate::kept::RecordId,
+    drawn: crate::kept::Drawn,
+    over: Over,
     /// The entities the view accessed while it was last drawn, in any phase,
     /// restored when its prepaint is reused so the window stays subscribed.
     accessed_entities: FxHashSet<EntityId>,
-}
-
-struct ViewElementCacheKey {
-    bounds: Bounds<Pixels>,
-    content_mask: ContentMask<Pixels>,
-    rounded_mask: Option<(Bounds<Pixels>, Corners<Pixels>)>,
-    text_style: TextStyle,
-    opacity: f32,
-    /// What was drawn under a paint scale is drawn again when the scale changes.
-    paint_scale: crate::PaintScale,
 }
 
 #[cfg(not(gpui_hot_reload))]
@@ -538,58 +528,56 @@ fn prepaint_view(
         window.with_element_state::<ViewElementState, _>(
             global_id.unwrap(),
             |element_state, window| {
-                let content_mask = window.content_mask();
-                let text_style = window.text_style();
-                let opacity = window.element_opacity();
-
-                // Opacity is compared by bits so that a NaN opacity still matches itself
-                // and the view keeps using its cache.
-                if let Some(mut element_state) = element_state
-                    && element_state.cache_key.bounds == bounds
-                    && element_state.cache_key.content_mask == content_mask
-                    && element_state.cache_key.rounded_mask == window.rounded_mask
-                    && element_state.cache_key.text_style == text_style
-                    && element_state.cache_key.opacity.to_bits() == opacity.to_bits()
-                    && element_state.cache_key.paint_scale == window.paint_scale()
-                    && !window.dirty_views.contains(&entity_id)
-                    && !window.refreshing
+                let place = Place::of(bounds, window);
+                if let Some(element_state) = element_state
+                    && element_state.drawn.place == place
+                    && !window.has_changed(entity_id, &element_state.accessed_entities)
+                    && window.still(&element_state.drawn.reads)
+                    && !window.has_changed_over(&element_state.over)
+                    && window.has_record(element_state.record)
+                    && !window.draws_whole()
                 {
-                    let prepaint_start = window.prepaint_index();
-                    window.reuse_prepaint(element_state.prepaint_range.clone());
+                    window.keeping.counts.1 += 1;
+                    window.prepaint_from_record(element_state.record);
+                    window.keep_layout(&element_state.drawn.nodes);
+                    window.has_read(&element_state.drawn.reads);
                     cx.entities
                         .extend_accessed(element_state.accessed_entities.iter().copied());
-                    let prepaint_end = window.prepaint_index();
-                    element_state.prepaint_range = prepaint_start..prepaint_end;
-
                     return (None, element_state);
                 }
 
-                let refreshing = mem::replace(&mut window.refreshing, true);
-                let prepaint_start = window.prepaint_index();
-                let (element, accessed_entities) = cx.detect_accessed_entities(|cx| {
-                    let mut element = render(window, cx);
-                    element.layout_as_root(Size::<AvailableSpace>::from(bounds.size), window, cx);
-                    element.prepaint_at(bounds.origin, window, cx);
-                    element
+                window.keeping.counts.0 += 1;
+                let (record, nodes) = (window.new_record(), window.layout_claims());
+                let over = Over::default();
+                let ((element, accessed_entities), reads) = window.reading(|window| {
+                    cx.detect_accessed_entities(|cx| {
+                        window.putting_over(&over, |window| {
+                            window.prepaint_recorded(record, |window| {
+                                let mut element = render(window, cx);
+                                element.layout_as_root(
+                                    Size::<AvailableSpace>::from(bounds.size),
+                                    window,
+                                    cx,
+                                );
+                                element.prepaint_at(bounds.origin, window, cx);
+                                element
+                            })
+                        })
+                    })
                 });
-
-                let prepaint_end = window.prepaint_index();
-                window.refreshing = refreshing;
 
                 (
                     Some(element),
                     ViewElementState {
-                        accessed_entities,
-                        prepaint_range: prepaint_start..prepaint_end,
-                        paint_range: PaintIndex::default()..PaintIndex::default(),
-                        cache_key: ViewElementCacheKey {
-                            bounds,
-                            content_mask,
-                            rounded_mask: window.rounded_mask,
-                            text_style,
-                            opacity,
-                            paint_scale: window.paint_scale(),
+                        record,
+                        over,
+                        drawn: Drawn {
+                            place,
+                            painted: Painted::default(),
+                            reads,
+                            nodes: window.layout_claims_from(nodes),
                         },
+                        accessed_entities,
                     },
                 )
             },
@@ -627,30 +615,30 @@ fn paint_view(
                 |element_state, window| {
                     let mut element_state = element_state.unwrap();
 
-                    let paint_start = window.paint_index();
-                    let opacity = window.element_opacity();
-
                     // Prepaint can only predict the opacity paint applies: an ancestor's
                     // hover or drag-over style depends on this frame's hit test, which
-                    // isn't known until prepaint finishes. The key records what was
-                    // actually painted, and output replayed under a different opacity is
-                    // redrawn on the next frame.
+                    // isn't known until prepaint finishes, and neither is what the pointer
+                    // is over. Output replayed under another is redrawn before it shows.
+                    let painted = window.painted_by();
                     if let Some(element) = element {
-                        let refreshing = mem::replace(&mut window.refreshing, true);
-                        let ((), accessed_entities) =
-                            cx.detect_accessed_entities(|cx| element.paint(window, cx));
+                        let (((), accessed_entities), reads) = window.reading(|window| {
+                            cx.detect_accessed_entities(|cx| {
+                                window.paint_recorded(element_state.record, |window| {
+                                    element.paint(window, cx);
+                                });
+                            })
+                        });
                         element_state.accessed_entities.extend(accessed_entities);
-                        window.refreshing = refreshing;
-                        element_state.cache_key.opacity = opacity;
+                        element_state.drawn.painted = painted;
+                        element_state.drawn.reads.add(&reads);
                     } else {
-                        window.reuse_paint(element_state.paint_range.clone());
-                        if element_state.cache_key.opacity.to_bits() != opacity.to_bits() {
-                            window.request_animation_frame();
+                        window.paint_from_record(element_state.record);
+                        if element_state.drawn.painted != painted
+                            || !window.hovers_as(&element_state.drawn.reads, &element_state.over)
+                        {
+                            window.draw_again(entity_id);
                         }
                     }
-
-                    let paint_end = window.paint_index();
-                    element_state.paint_range = paint_start..paint_end;
 
                     ((), element_state)
                 },
