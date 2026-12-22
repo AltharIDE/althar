@@ -33,6 +33,9 @@ const LIMITS: [LimitPolicy; 3] = [LimitPolicy::Move, LimitPolicy::Wait, LimitPol
 
 type Example = Rc<dyn Fn(&str) -> String>;
 type Given = Rc<dyn Fn(Option<SharedString>, &mut Window, &mut App)>;
+type Limited = Rc<dyn Fn(LimitPolicy, &mut Window, &mut App)>;
+type Rotated = Rc<dyn Fn(bool, &mut Window, &mut App)>;
+type Allowed = Rc<dyn Fn(SharedString, Vec<SharedString>, &mut Window, &mut App)>;
 type Ended = Rc<dyn Fn(TaskEnd, &mut Window, &mut App)>;
 
 /// How branches or titles are named: the person's pattern over each repository's.
@@ -80,15 +83,15 @@ pub struct AgentAccount {
 #[derive(Clone)]
 pub struct Limits {
     pub limit: LimitPolicy,
-    pub on_limit: Rc<dyn Fn(LimitPolicy, &mut Window, &mut App)>,
+    pub on_limit: Limited,
     /// The agents with more than one account. Without any, the accounts aren't said.
     pub agents: Vec<AgentAccounts>,
     /// Whether work goes on with an agent's next account when one runs out.
     pub rotate: bool,
-    pub on_rotate: Rc<dyn Fn(bool, &mut Window, &mut App)>,
+    pub on_rotate: Rotated,
     /// The accounts the project may use, by agent; an agent not named may use every one.
     pub allowed: HashMap<SharedString, Vec<SharedString>>,
-    pub on_allowed: Rc<dyn Fn(SharedString, Vec<SharedString>, &mut Window, &mut App)>,
+    pub on_allowed: Allowed,
 }
 
 /// What a project's task does when it is finished.
