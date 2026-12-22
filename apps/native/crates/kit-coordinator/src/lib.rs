@@ -5,11 +5,15 @@
 //! says how one is ported and shown to match.
 
 mod aside_card;
+mod issue;
+mod issue_changes;
 mod setting_change;
 mod task_ask;
 mod task_card;
 
 pub use aside_card::*;
+pub use issue::*;
+pub use issue_changes::*;
 pub use setting_change::*;
 pub use task_ask::*;
 pub use task_card::*;
