@@ -3019,7 +3019,7 @@ impl TaskScreen {
             // What is open beside it closes first.
             "escape" if self.opened.close() => {}
             // Back to the project with nothing focused: a button that has the keys keeps the person here.
-            "escape" if window.focused(cx).is_none() => self.back(cx),
+            "escape" if self.unfocused(window, cx) => self.back(cx),
             "c" => self.set_face(Face::Talk, cx),
             "o" => self.set_face(Face::Out, cx),
             "g" if graph => self.set_face(Face::Graph, cx),
@@ -3027,6 +3027,16 @@ impl TaskScreen {
             _ => return false,
         }
         true
+    }
+
+    /// Whether nothing in it has the focus, as the web's page has it (`document.body`): what was focused may be gone, and
+    /// a press on the page itself or on its words focuses only the page.
+    fn unfocused(&self, window: &Window, cx: &App) -> bool {
+        window.focused(cx).is_none_or(|focus| {
+            !focus.is_rendered(window)
+                || focus == self.focus
+                || self.selection.read(cx).has_keys(window)
+        })
     }
 
     /// p puts the task's page beside the conversation, its run's where it has none yet, and takes it away again.
