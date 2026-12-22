@@ -2685,6 +2685,10 @@ fn record(core: &Core, line: &LineBox, kept: usize, window: &mut Window) {
     joined.text = words.into();
     painted.push(joined.clone());
     #[cfg(feature = "test-support")]
+    if pieces.len() > 1 {
+        crate::observe::set_pieces(&joined, pieces);
+    }
+    #[cfg(feature = "test-support")]
     if line.ellipsis.is_some() {
         let start = (line.frags.iter()).find_map(|frag| match &frag.part {
             Part::Text { range, .. } => Some(range.start),

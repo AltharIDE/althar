@@ -483,6 +483,15 @@ export const launchNative = async (home: string, env: Record<string, string>, op
       },
       waitFor: async (options) => void (await one(steps, true, options?.timeout)),
       scrollIntoViewIfNeeded: () => toView(steps),
+      pickFiles: async (paths) => {
+        await hooks.ask(`pick files ${JSON.stringify(paths)}`)
+        await click()
+      },
+      dragFiles: async (paths) => {
+        const at = await middle()
+        await hooks.ask(`drag files ${at.x} ${at.y} ${JSON.stringify(paths)}`)
+        return async () => void (await hooks.ask(`drop files ${at.x} ${at.y}`))
+      },
       boundingBox: async () => boundsOf((await one(steps, false)).found),
       all: async () => resolve(await tree(), steps).map((_, index) => loc([...steps, { by: 'nth', index }])),
       count: async () => resolve(await tree(), steps).length,
@@ -575,6 +584,11 @@ export const launchNative = async (home: string, env: Record<string, string>, op
     kind: 'native',
     window,
     crashRuntime,
+    pasteFile: async (field, path) => {
+      await hooks.ask(`copy files ${JSON.stringify([path])}`)
+      await field.press('ControlOrMeta+v')
+    },
+    clipboardText: async () => String((await hooks.ask('clipboard')).text ?? ''),
     chooseFolder: async (path) => void (await hooks.ask(`choose folder ${JSON.stringify(typeof path === 'string' ? [path] : path)}`)),
     close: async () => {
       await stop()

@@ -87,6 +87,10 @@ export interface Loc extends Scope {
   /** Until it shows. */
   waitFor(options?: Wait): Promise<void>
   scrollIntoViewIfNeeded(): Promise<void>
+  /** Presses it, and picks `paths`, files on disk, in the file picker it opens. */
+  pickFiles(paths: ReadonlyArray<string>): Promise<void>
+  /** Holds `paths`, files on disk, over it as from the file manager, until what it gives back is called: then they are let go there. */
+  dragFiles(paths: ReadonlyArray<string>): Promise<() => Promise<void>>
   boundingBox(): Promise<Box | null>
   /** Each part it finds now. */
   all(): Promise<ReadonlyArray<Loc>>
@@ -176,5 +180,9 @@ export interface App {
   chooseFolder(path: string | ReadonlyArray<string>): Promise<void>
   /** Kills Althar's runtime as a crash would, and waits until another runs and the window has come back on it. */
   crashRuntime(): Promise<void>
+  /** Pastes a file or a folder on disk into `field`, as copied in the file manager. */
+  pasteFile(field: Loc, path: string): Promise<void>
+  /** The words on the system's clipboard. */
+  clipboardText(): Promise<string>
   close(): Promise<void>
 }

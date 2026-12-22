@@ -86,7 +86,6 @@ test('turns the offered review down, and the lead cannot offer it again', async 
   try {
     await toTask(page)
     await tell(page, 'Harden it. [lead:offer-review]')
-    const line = offerLine(page)
     await page.getByRole('button', { name: 'No thanks' }).click()
     await expect(shown(page, /No review\./).first()).toBeVisible()
     await expect(page.getByRole('button', { name: 'No thanks' })).toHaveCount(0)
