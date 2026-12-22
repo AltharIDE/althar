@@ -5697,6 +5697,62 @@ mod tests {
         );
     }
 
+    /// The same, of what LoadPeek's holds: a column of rows, each a grid whose first column is `1fr`, as wide as its name
+    /// at least, and whose bar lies across both.
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn a_content_s_width_counts_a_grid_s_fraction_by_its_words() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            div()
+                .w(px(400.))
+                .child(
+                    El::new()
+                        .id("along")
+                        .style("display", "grid")
+                        .style("grid-template-columns", "repeat(3, minmax(0, 1fr))")
+                        .style("width", "300px")
+                        .child(
+                            seen("memory", Role::Article, "auto")
+                                .style("display", "flex")
+                                .style("flex-direction", "column")
+                                .style("justify-self", "start")
+                                .style("width", "max-content")
+                                .style("min-width", "100%")
+                                .child(
+                                    seen("row", Role::Note, "auto")
+                                        .style("display", "grid")
+                                        .style("grid-template-columns", "1fr auto")
+                                        .style("column-gap", "10px")
+                                        .style("min-width", "0")
+                                        .child(El::new().tag("span").text("Memory"))
+                                        .child(
+                                            seen("figure", Role::Heading, "auto")
+                                                .tag("span")
+                                                .text("1.7 GB of 15.7 GB"),
+                                        )
+                                        .child(
+                                            El::new()
+                                                .style("grid-column", "1 / -1")
+                                                .style("height", "4px"),
+                                        ),
+                                ),
+                        ),
+                )
+                .into_any_element()
+        });
+        let (memory, row, figure) = (
+            bounds_of(cx, Role::Article),
+            bounds_of(cx, Role::Note),
+            bounds_of(cx, Role::Heading),
+        );
+        assert_eq!(memory.size.width, row.size.width);
+        assert_eq!(figure.right(), row.right());
+        // The name is as wide as its words, and the figure clear of it.
+        let name = f32::from(figure.left() - row.left()) - 10.;
+        assert!(name > 40., "{name}: {memory:?} {figure:?}");
+    }
+
     /// LoadPeek's `.along .memory`: `width: max-content` with `min-width: 100%` is as wide as what it holds where its
     /// column is narrower, past the column, and as wide as the column where that is wider. A `calc()` is so much of
     /// what holds it and so many px, in a row's item and a grid's as in a block, and its margins and insets too.
