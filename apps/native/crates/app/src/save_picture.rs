@@ -39,7 +39,7 @@ fn file_name(name: &str, kind: Kind) -> String {
 }
 
 /// The original's bytes; none where it can't be had.
-async fn original(address: &str, cx: &AsyncApp) -> Option<Vec<u8>> {
+pub(crate) async fn original(address: &str, cx: &AsyncApp) -> Option<Vec<u8>> {
     let client = cx.update(|cx| cx.http_client());
     let answered = client.get(address, Default::default(), false).await.ok()?;
     if !answered.status().is_success() {
