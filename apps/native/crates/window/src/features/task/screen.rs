@@ -43,8 +43,8 @@ use althar_words::words;
 use futures_lite::future::BoxedLocal;
 use gpui_kit::{
     AnyElement, AnyView, App, Context, Entity, FocusHandle, InteractiveElement, IntoElement,
-    KeyDownEvent, ListOffset, ListScrollEvent, ListState, ParentElement, Render, SharedString,
-    Styled, Subscription, Task, WeakEntity, Window, div, px,
+    KeyDownEvent, Keystroke, ListOffset, ListScrollEvent, ListState, ParentElement, Render,
+    SharedString, Styled, Subscription, Task, WeakEntity, Window, div, px,
 };
 use jiff::Timestamp;
 
@@ -1321,15 +1321,26 @@ impl TaskScreen {
         window: &mut Window,
         cx: &mut Context<TaskScreen>,
     ) {
-        let keystroke = &event.keystroke;
+        if self.pressed(&event.keystroke, window, cx) {
+            cx.stop_propagation();
+        }
+    }
+
+    /// Does what a key of the screen's does, wherever the focus is but where something is typed: whether it was one.
+    pub fn pressed(
+        &mut self,
+        keystroke: &Keystroke,
+        window: &mut Window,
+        cx: &mut Context<TaskScreen>,
+    ) -> bool {
         let modifiers = keystroke.modifiers;
         if modifiers.control || modifiers.alt || modifiers.platform {
-            return;
+            return false;
         }
         // Never while something is typed, or with something else open.
         if self.abandoning.is_some() || self.attaching.is_some() || self.renaming || typing(window)
         {
-            return;
+            return false;
         }
         let graph = self.model.head().is_some_and(|head| {
             head.task
@@ -1344,9 +1355,9 @@ impl TaskScreen {
             "c" => self.set_face(Face::Talk, cx),
             "o" => self.set_face(Face::Out, cx),
             "g" if graph => self.set_face(Face::Graph, cx),
-            _ => return,
+            _ => return false,
         }
-        cx.stop_propagation();
+        true
     }
 
     /// Opens on the face its state says, once its head is first read: read once, so it never moves under the person.
