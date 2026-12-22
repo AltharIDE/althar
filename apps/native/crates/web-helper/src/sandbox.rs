@@ -7,11 +7,16 @@
 //! an AppArmor profile names them, which Althar's deb brings for the helper beside the app
 //! (apps/native/scripts/package). There a page runs without it, as an AppImage of Electron's Althar did, and the helper
 //! says so, for main.log.
+//!
+//! On macOS each subprocess shuts itself in as it starts, before CEF's framework is loaded, by the library CEF brings for
+//! it ([`enter`]), under rules the browser's process hands it.
+
+use std::path::Path;
 
 /// Whether Chromium can sandbox its processes here: tried as it does it, a user namespace with another namespace made in
 /// it, in a child that does nothing else. Asked before any thread starts, as a fork carries only its own.
 #[cfg(target_os = "linux")]
-pub fn usable() -> bool {
+pub fn usable(_: &Path) -> bool {
     // SAFETY: a fork of a process with one thread; the child calls only what is async-signal-safe and leaves at once.
     unsafe {
         if libc::geteuid() == 0 {
@@ -40,8 +45,51 @@ pub fn usable() -> bool {
     }
 }
 
-/// macOS and Windows: not yet (`althar_web`'s documentation says what each needs).
-#[cfg(not(target_os = "linux"))]
-pub fn usable() -> bool {
+/// Whether CEF's download brought the library its subprocesses shut themselves in with.
+#[cfg(target_os = "macos")]
+pub fn usable(cef_dir: &Path) -> bool {
+    cef_dir.join(LIBRARY).is_file()
+}
+
+#[cfg(target_os = "macos")]
+const LIBRARY: &str = "Chromium Embedded Framework.framework/Libraries/libcef_sandbox.dylib";
+
+/// Shuts this process in, where it is a subprocess Chromium gave rules for: nothing else runs in one before. One that
+/// can't be goes no further, as Chromium's own don't, rather than show a page outside it. It holds for as long as the
+/// process lasts.
+#[cfg(target_os = "macos")]
+pub fn enter(cef_dir: &Path, args: &cef::MainArgs) -> Result<(), String> {
+    use std::ffi::{c_char, c_int, c_void};
+
+    let ruled =
+        std::env::args_os().any(|arg| arg.to_string_lossy().starts_with("--seatbelt-client="));
+    if !ruled {
+        return Ok(());
+    }
+    type Initialize = unsafe extern "C" fn(c_int, *mut *mut c_char) -> *mut c_void;
+    // SAFETY: CEF's own library, whose one function takes the program's arguments as `main` has them (cef_sandbox_mac.h),
+    // called on the process's one thread.
+    let context = unsafe {
+        let library =
+            libloading::Library::new(cef_dir.join(LIBRARY)).map_err(|why| why.to_string())?;
+        let context = {
+            let initialize = library
+                .get::<Initialize>(b"cef_sandbox_initialize\0")
+                .map_err(|why| why.to_string())?;
+            initialize(args.argc, args.argv)
+        };
+        // Loaded for as long as the process lasts, as its context is.
+        std::mem::forget(library);
+        context
+    };
+    if context.is_null() {
+        return Err("the system took none of its rules".into());
+    }
+    Ok(())
+}
+
+/// Windows: not yet (`althar_web`'s documentation says what it needs).
+#[cfg(windows)]
+pub fn usable(_: &Path) -> bool {
     false
 }

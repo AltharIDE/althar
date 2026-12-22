@@ -129,7 +129,13 @@ const every = number('every', 0)
 const wait = number('wait', 0)
 const command =
   dashes === -1
-    ? [join(process.env.CARGO_TARGET_DIR ?? join(native, 'target'), 'release', 'althar-native')]
+    ? [
+        join(
+          process.env.CARGO_TARGET_DIR ?? join(native, 'target'),
+          'release',
+          process.platform === 'win32' ? 'althar-native.exe' : 'althar-native',
+        ),
+      ]
     : process.argv.slice(dashes + 1)
 const scenarios = named(positionals)
 

@@ -10,6 +10,8 @@ pub mod cards;
 pub mod code;
 pub mod composer;
 pub mod conversation;
+#[cfg(feature = "views")]
+pub mod dictation;
 pub mod files;
 pub mod instructions;
 pub mod items;

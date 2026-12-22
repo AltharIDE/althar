@@ -10,16 +10,19 @@
 //! Each frame is a new image in GPUI's atlas, the previous one dropped as the next is drawn: GPUI has no image it
 //! updates in place (the gate's note, docs/research/native-gates.md), the one patch to GPUI worth making early.
 
+mod accessible;
 mod canvas;
 mod keys;
 mod pane;
 
-pub use canvas::{CanvasPane, OpenCanvas, version_words};
+pub use canvas::CanvasPage;
 pub use pane::{PagePane, bar_address, device_box, keep_words, line_words, viewport_options};
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use althar_tokens::{Rgba as TokenRgba, Theme};
+use althar_web::accessible::{Part, Tree};
 use althar_web::install::{Installer, State};
 use althar_web::protocol::{
     Button, DragKind, FromHelper, KeyKind, MouseKind, PageId, Purpose, ToHelper,
@@ -63,6 +66,13 @@ pub struct PageView {
     caret: Option<Bounds<Pixels>>,
     /// The pointer the page asks for over itself.
     cursor: CursorStyle,
+    /// What the page holds for assistive technology, while something listens (`saying`).
+    said: Tree,
+    saying: bool,
+    /// Said whether or not something listens, as a spec asks.
+    asked_to_say: bool,
+    /// The wait before the tree is asked for again, once the page has stopped scrolling.
+    again: Option<Task<()>>,
     /// Files are dragged over the page.
     files_over: bool,
     /// The left button went down on the page and hasn't come up.
@@ -96,6 +106,9 @@ fn colour(token: TokenRgba) -> Hsla {
     }
     .into()
 }
+
+/// How long after the last scroll a page's parts are asked for again.
+const SETTLED: Duration = Duration::from_millis(300);
 
 impl PageView {
     /// A page at `url`, for `profile`'s owner (a task's or a project's id), drawn as soon as it is laid out.
@@ -132,6 +145,10 @@ impl PageView {
             caret: None,
             cursor: CursorStyle::Arrow,
             files_over: false,
+            said: Tree::default(),
+            saying: false,
+            asked_to_say: false,
+            again: None,
             pressed: false,
             dialog: None,
             standing,
@@ -175,6 +192,10 @@ impl PageView {
             caret: None,
             cursor: CursorStyle::Arrow,
             files_over: false,
+            said: Tree::default(),
+            saying: false,
+            asked_to_say: false,
+            again: None,
             pressed: false,
             dialog: None,
             standing: Standing::Open,
@@ -373,6 +394,17 @@ impl PageView {
                         .detach();
                         return;
                     }
+                    FromHelper::Accessible { places, said, .. } => {
+                        if !self.saying {
+                            return;
+                        }
+                        if !places {
+                            self.said.changed(&said);
+                        } else if self.said.moved(&said) {
+                            self.say_again(cx);
+                            return;
+                        }
+                    }
                     FromHelper::Cursor { cursor, .. } => {
                         self.cursor = match cursor.as_str() {
                             "pointer" => CursorStyle::PointingHand,
@@ -510,6 +542,41 @@ impl PageView {
             clicks: clicks as u32,
             modifiers,
         });
+    }
+
+    /// Has the page say what it holds for assistive technology, or stop, as something begins or ceases to listen.
+    fn say_accessible(&mut self, on: bool) {
+        let Some(page) = self.page.filter(|_| self.saying != on) else {
+            return;
+        };
+        self.saying = on;
+        self.again = None;
+        if !on {
+            self.said = Tree::default();
+        }
+        self.web.send(ToHelper::Accessible { page, on });
+    }
+
+    /// Something in the page scrolled, whose parts' new places Chromium doesn't say: once it has stopped, the tree is
+    /// asked for afresh.
+    fn say_again(&mut self, cx: &mut Context<Self>) {
+        self.again = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(SETTLED).await;
+            let _ = this.update(cx, |this, _| {
+                if let (Some(page), true) = (this.page, this.saying) {
+                    for on in [false, true] {
+                        this.web.send(ToHelper::Accessible { page, on });
+                    }
+                }
+            });
+        }));
+    }
+
+    /// Has the page say what it holds whether or not something listens, as a spec reads it; and what it has said.
+    pub fn accessible(&mut self, cx: &mut Context<Self>) -> Option<Part> {
+        self.asked_to_say = true;
+        cx.notify();
+        self.said.parts()
     }
 
     /// Files dragged over the page from outside Althar, as the window hears them.
@@ -690,6 +757,10 @@ impl Drop for PageView {
 impl Render for PageView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::light();
+        let listened = window.is_a11y_active() || self.asked_to_say;
+        self.say_accessible(listened);
+        let nodes = (self.said.parts().filter(|_| self.saying))
+            .map(|page| accessible::node(&page, (0., 0.)));
         // The files went out of the window, which the window says only by drawing again without them.
         if self.files_over && !cx.has_active_drag() {
             self.dragged(DragKind::Leave, window.mouse_position(), &[], 0);
@@ -934,6 +1005,7 @@ impl Render for PageView {
                         );
                     }))
                     .child(surface)
+                    .children(nodes)
                     .children(dialog),
             )
     }

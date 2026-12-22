@@ -4,6 +4,7 @@ import { availableParallelism, tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { DownloadStopped, download, markReady, PARAKEET, remove, sizeOf } from './model'
+import { pipePort, type SpeechPort } from './pipe'
 
 /*
  * Dictation's speech process (ADR-017): a utility process of its own, which
@@ -12,6 +13,8 @@ import { DownloadStopped, download, markReady, PARAKEET, remove, sizeOf } from '
  * with it, on this machine, through sherpa-onnx's native addon. It is apart
  * from the runtime, so native code going wrong never takes agents' sessions
  * with it, and the model's memory goes when the process does.
+ *
+ * The native app runs it on Node, where it speaks over pipes instead (pipe.ts).
  *
  * It answers the main process's requests by id, and says how a download goes
  * as it goes. ALTHAR_SPEECH is the folder models are kept in. Whether the
@@ -36,7 +39,8 @@ interface Sherpa {
   readonly OfflineRecognizer: { createAsync(config: unknown): Promise<Recognizer> }
 }
 
-const port = process.parentPort
+const port: SpeechPort =
+  (process.parentPort as typeof process.parentPort | undefined) ?? pipePort(process.stdin, process.stdout, () => process.exit(0))
 const dir = join(process.env.ALTHAR_SPEECH ?? '.', PARAKEET.id)
 /* The end-to-end tests' stand-in: a model that comes down at once and hears the same words every time. */
 const fake = __ALTHAR_TEST_HOOKS__ && process.env.ALTHAR_FAKE_SPEECH === '1'
@@ -158,8 +162,8 @@ const answer = async (request: Request): Promise<unknown> => {
   }
 }
 
-port.on('message', (event: { readonly data: Request }) => {
-  const request = event.data
+port.on('message', (event) => {
+  const request = event.data as Request
   if (request.id === undefined) return
   const { id } = request
   answer(request).then(

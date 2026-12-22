@@ -16,6 +16,7 @@
 
 mod chrome;
 mod control;
+mod dictation;
 mod dock;
 mod edge;
 mod elsewhere;
@@ -35,6 +36,7 @@ mod places;
 mod quitting;
 mod signals;
 mod tray;
+mod tunnels;
 mod updating;
 mod window_host;
 mod zoom;
@@ -543,8 +545,10 @@ impl Shell {
             icon: window_icon(),
             ..Default::default()
         };
+        dictation::set_up(&Places::here().profile, cx);
         if !cx.has_global::<pages::Pages>() {
             pages::set_up(&Places::here().profile, cx);
+            pages::reach_through(self.here.runtime().clone());
         }
         let shell = self.clone();
         let opening = gpui_kit::open_window(options, cx, move |window, cx| {
@@ -1139,6 +1143,7 @@ impl Shell {
             .store(true, std::sync::atomic::Ordering::SeqCst);
         self.here.close();
         self.elsewhere.close();
+        dictation::stop(cx);
         let runtime = self.here.runtime().clone();
         let (stopped, waited) = async_channel::bounded(1);
         let services = self.services.clone();
