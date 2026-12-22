@@ -148,6 +148,19 @@ impl<'a> Props<'a> {
         ))
     }
 
+    /// A mock of the stories file's own (`const onInstall = fn()`), which no prop carries: its calls are recorded
+    /// under its name, as a play asks after them.
+    pub fn module_mock(&self, name: &str) -> Handler {
+        Handler::new(
+            Rc::new(FnRef {
+                name: name.into(),
+                mock: true,
+                module: None,
+            }),
+            self.at.drawing().calls.clone(),
+        )
+    }
+
     /// How many times the story's function `name` has been called: what a story's own state follows, where its
     /// builder holds that state (`Heard`'s Arrive, which sets what Behind heard).
     #[cfg(feature = "composer")]
