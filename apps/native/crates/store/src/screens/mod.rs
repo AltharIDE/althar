@@ -4,5 +4,5 @@ mod selectors;
 
 pub use selectors::{
     Board, HeldPart, HomeCall, HomeScreen, Part, Screens, Selector, Thread, board, cards_by_id,
-    home, presses_held, thread,
+    home, locale_compare, presses_held, thread,
 };

@@ -13,6 +13,7 @@
 use std::cmp::Ordering;
 use std::sync::LazyLock;
 
+use althar_store::screens::locale_compare;
 use althar_words::words;
 use indexmap::{IndexMap, IndexSet};
 use regex::Regex;
@@ -50,13 +51,6 @@ pub fn group_name(name: &str) -> String {
         own => own,
     }
     .to_owned()
-}
-
-/// As JavaScript's `localeCompare` has plain words: by their letters whatever their case, lower case first between two
-/// that are the same but for it.
-fn compare(a: &str, b: &str) -> Ordering {
-    let folded = |of: &str| of.to_lowercase();
-    folded(a).cmp(&folded(b)).then_with(|| b.cmp(a))
 }
 
 /* ---- commands ---- */
@@ -284,7 +278,9 @@ pub fn command_groups(commands: &[String]) -> Vec<Group> {
                 .filter(|one| command_group_of(one) == group)
                 .map(|one| (program_of(one).program, (*one).clone()))
                 .collect();
-            items.sort_by(|a, b| compare(&a.0, &b.0).then_with(|| compare(&a.1, &b.1)));
+            items.sort_by(|a, b| {
+                locale_compare(&a.0, &b.0).then_with(|| locale_compare(&a.1, &b.1))
+            });
             (!items.is_empty()).then(|| Group {
                 name: group.as_str().to_owned(),
                 items: items.into_iter().map(|(_, one)| one).collect(),
@@ -391,9 +387,9 @@ pub fn owner_of(host: &str) -> Option<&'static str> {
 }
 
 fn by_site(a: &str, b: &str) -> Ordering {
-    compare(&domain_of(a), &domain_of(b))
+    locale_compare(&domain_of(a), &domain_of(b))
         .then_with(|| a.len().cmp(&b.len()))
-        .then_with(|| compare(a, b))
+        .then_with(|| locale_compare(a, b))
 }
 
 pub fn site_groups(hosts: &[String]) -> Vec<Group> {
@@ -414,7 +410,7 @@ pub fn site_groups(hosts: &[String]) -> Vec<Group> {
     groups.sort_by(|(a, _), (b, _)| {
         (a == THIS_MAC)
             .cmp(&(b == THIS_MAC))
-            .then_with(|| compare(a, b))
+            .then_with(|| locale_compare(a, b))
     });
     let other: Vec<String> = single.into_iter().flat_map(|(_, items)| items).collect();
     if !other.is_empty() {
