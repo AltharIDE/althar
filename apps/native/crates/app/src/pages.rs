@@ -119,6 +119,7 @@ pub fn set_up(profile: &Path, cx: &mut App) {
         let cache = data.join("web").join("cache");
         let program = Launch::beside_this(PathBuf::new(), PathBuf::new()).program;
         let web = Web::new(program, cache, std::process::id().to_string());
+        web.through(althar_shell::net::system_proxy_for);
         if let Some(dir) = installer(&data).and_then(|installer| installer.installed()) {
             web.set_cef(dir);
         }
@@ -262,6 +263,7 @@ pub fn hear(ask: PagesAsk, runtime: Arc<Runtime>) {
     let Some(core) = CORE.get() else { return };
     match ask {
         PagesAsk::Listening(ports) => {
+            core.web.keep_from_canvases(ports.iter().copied());
             *core
                 .listening
                 .lock()
