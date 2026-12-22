@@ -2440,6 +2440,11 @@ fn colour_of(term: &Term, reading: &Reading) -> Option<Hsla> {
                     match term {
                         Term::Percent(percent) => share = Some(percent / 100.),
                         Term::Token(Token::Percent(percent)) => share = Some(*percent),
+                        // A share worked out, `calc(13% * var(--glow-strength, 1))`.
+                        Term::Function(name, _) if name == "calc" => match length(term, reading)? {
+                            Len::Percent(of) => share = Some(of),
+                            _ => return None,
+                        },
                         term => found = Some(gpui_kit::Rgba::from(colour_of(term, reading)?)),
                     }
                 }
@@ -2792,6 +2797,27 @@ mod tests {
 
     /// `text-wrap` sets the mode beside the style: `wrap` unless it says `nowrap`, whatever it says of the style.
     /// A side's own width is that side's alone, over what its shorthand said.
+    /// A share of a mix worked out, as a project's wash says it: `calc(13% * var(--glow-strength, 1))`.
+    #[test]
+    fn a_mix_takes_a_share_worked_out() {
+        let none = |_: &str| None;
+        let reading = Reading {
+            theme: &tokens::Theme::LIGHT,
+            var: &none,
+            viewport: (800., 600.),
+        };
+        let mixed = |share: &str| {
+            colour_of(
+                &terms(&format!("color-mix(in srgb, #ff0000 {share}, transparent)"))[0],
+                &reading,
+            )
+        };
+        let worked = mixed("calc(13% * var(--glow-strength, 1))");
+        assert!(worked.is_some());
+        assert_eq!(worked, mixed("13%"));
+        assert_eq!(mixed("calc(13% * var(--unsaid, 0.5))"), mixed("6.5%"));
+    }
+
     #[test]
     fn a_border_side_takes_its_own_width() {
         let css = read(&[

@@ -21,6 +21,7 @@ use crate::{
         pressable::{ClickHandler, Pressable},
     },
     slot::{Slottable, Slotted},
+    theme::{ActiveTheme as _, colour, wash},
 };
 
 static STYLES: Module = Module::new("primitives/Button/Button.module.css");
@@ -354,6 +355,10 @@ impl RenderOnce for Button {
         }
         .build(window, cx);
         let on_fill = variant.filled();
+        // `.button:disabled` fades the button to 0.45 as one picture: its words over its fill, both over the page.
+        // GPUI fades each thing drawn by itself, which puts faded words over a faded fill, fainter than the web's. So a
+        // filled one fades its fill, and says its words in what the picture would come to on the page.
+        let faded_fill = disabled && on_fill;
 
         let button = el(&STYLES, "button")
             .tag("button")
@@ -383,6 +388,22 @@ impl RenderOnce for Button {
             .id(id.clone())
             .pointer(pointer)
             .disabled(disabled)
+            .when(faded_fill, |button| {
+                let (fill, ink) = match variant {
+                    ButtonVariant::Ink => ("--ink-fill", "--on-ink"),
+                    _ => ("--signal-fill", "--on-signal"),
+                };
+                button
+                    .style("opacity", "1")
+                    .style(
+                        "background",
+                        format!("color-mix(in srgb, var({fill}) 45%, transparent)"),
+                    )
+                    .style(
+                        "color",
+                        format!("color-mix(in srgb, var({ink}) 45%, var(--n-1))"),
+                    )
+            })
             .on(root)
             .finish(move |button| {
                 let button = match self.key_shortcuts {
@@ -437,7 +458,19 @@ impl RenderOnce for Button {
                 })))
             })
             .when_some(kbd.clone(), |button, kbd| {
-                button.element(Kbd::new(kbd).on_fill(on_fill))
+                let key = Kbd::new(kbd).on_fill(on_fill);
+                // Its wash is faded with the rest, which the unfaded button above doesn't do for it.
+                button.element(if faded_fill {
+                    let theme = cx.theme().tokens;
+                    let ink = colour(match variant {
+                        ButtonVariant::Ink => theme.on_ink,
+                        _ => theme.on_signal,
+                    });
+                    key.bg(wash(ink, theme.kbd_fill_wash() * 0.45))
+                        .border_color(wash(ink, theme.kbd_fill_ring() * 0.45))
+                } else {
+                    key
+                })
             })
     }
 }
@@ -471,7 +504,7 @@ mod tests {
     use super::{Button, ButtonVariant};
     use crate::{
         forced::{self, Forced},
-        primitives::harness::{Count, app, click, inside, keys, open},
+        primitives::harness::{Count, app, click, frame, inside, keys, open},
     };
 
     #[test]
@@ -575,6 +608,24 @@ mod tests {
         });
         click(inside(10., 10.), cx);
         assert_eq!(presses.get(), 1);
+    }
+
+    /// A disabled filled button's words are painted whole, in what the web's faded picture comes to: not faded over a
+    /// faded fill, which would leave them fainter than the web's.
+    #[test]
+    fn disabled_and_filled_its_words_are_painted_whole() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            Button::new("allow", "Allow")
+                .variant(ButtonVariant::Signal)
+                .disabled(true)
+                .into_any_element()
+        });
+        cx.update(|window, _| window.keep_painted_text(true));
+        frame(cx);
+        let line = cx.update(|window, _| crate::observe::painted_text(window).remove(0));
+        assert_eq!((line.color.a, line.opacity), (1., 1.));
+        assert!(line.color.l > 0.9, "{:?}", line.color);
     }
 
     #[test]
