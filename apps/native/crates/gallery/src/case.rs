@@ -310,6 +310,8 @@ pub fn painted(lines: Vec<PaintedText>, viewport: Bounds<Pixels>) -> Vec<Line> {
                     size(tall, long.height),
                 ),
             };
+            // Its glyphs, not its line's room above and below them, as the web reads a line's own box.
+            let shows = shows.intersect(&line.paint_scale.map_bounds(glyphs));
             Line {
                 text: line.text.to_string(),
                 bounds: line.paint_scale.map_bounds(glyphs),

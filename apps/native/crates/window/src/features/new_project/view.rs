@@ -5,6 +5,7 @@
 //! On this computer's workspace. Not ported: a workspace elsewhere, its folders those it found, and one from before
 //! windows made projects there, asked to update; and a folder in a WSL distro, offered there.
 
+use std::path::PathBuf;
 use std::rc::Rc;
 
 use althar_client::{HERE, Workspace};
@@ -194,6 +195,11 @@ impl NewProjectScreen {
     }
 
     /// Its tab closes: nothing is made, and what still runs opens nothing.
+    /// Folders dropped for it elsewhere in the window, as if on its page.
+    pub fn drop_in(&self, folders: &[PathBuf]) {
+        self.model.drop_in(folders);
+    }
+
     pub fn close(&self) {
         self.model.close();
     }

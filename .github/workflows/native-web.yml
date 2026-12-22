@@ -18,6 +18,7 @@ on:
       - 'apps/native/crates/web-helper/**'
       - 'apps/native/crates/web-view/**'
       - 'apps/native/scripts/diagrams/**'
+      - 'apps/native/scripts/viewer/**'
       - 'apps/native/Cargo.lock'
       - '.github/workflows/native-web.yml'
 
@@ -145,6 +146,9 @@ jobs:
       # What draws the app's mermaid diagrams in the helper.
       - if: ${{ !cancelled() }}
         run: bun run diagrams:script
+      # The page that shows a file: the desktop's viewer.
+      - if: ${{ !cancelled() }}
+        run: bun run viewer
 
       # Linux: on X11, the session's own platform, under Xvfb, with Chromium's sandbox, which Ubuntu keeps from programs no
       # AppArmor profile names, as Althar's deb names its helper: allowed here for every program instead.

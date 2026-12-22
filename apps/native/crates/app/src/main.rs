@@ -113,10 +113,14 @@ fn main() {
     let window_hooks = Arc::new(WindowHooks::new(told));
     // An update that changes how it stands is drawn as it does.
     let (update_changed, update_changes) = async_channel::unbounded();
+    let online_changed = update_changed.clone();
     let services = Services::start(ServicesOptions {
         hooks: Some(window_hooks.clone()),
         update_changed: Some(Arc::new(move |_| {
             let _ = update_changed.try_send(());
+        })),
+        online_changed: Some(Arc::new(move || {
+            let _ = online_changed.try_send(());
         })),
         ..ServicesOptions::here(
             started,
@@ -295,7 +299,7 @@ fn main() {
             app_quit,
             quit_testing,
             waiting_ask: RefCell::new(None),
-            zoom: Rc::new(Cell::new(1.0)),
+            zoom: Rc::new(Cell::new(zoom::kept(&opened.saved))),
             stores,
             saved: opened.saved,
             written: opened.written,
@@ -510,12 +514,13 @@ impl MenuDoes for Act {
             view.read(cx).report(About::Asked, cx);
         }
     }
-    fn bring_forward(&self, cx: &mut App) {
-        self.0.forward(cx);
+    fn workspaces(&self, cx: &mut App) {
+        self.0.show_workspaces(cx);
     }
     fn zoom(&self, change: zoom::Zoom, cx: &mut App) {
         let shell = &self.0;
         shell.zoom.set(zoom::zoomed(shell.zoom.get(), change));
+        zoom::keep(&shell.saved, shell.zoom.get());
         let window = shell.window.borrow().as_ref().map(|(window, _)| *window);
         if let Some(window) = window {
             let _ = window.update(cx, |_, window, _| window.refresh());
@@ -862,6 +867,24 @@ impl Shell {
                     pair: None,
                 },
             )
+        }
+    }
+
+    /// Opens the workspaces' menu on the window on show; where it has no bar yet, Manage workspaces where there are
+    /// some, else Connect a workspace.
+    fn show_workspaces(self: &Rc<Shell>, cx: &mut App) {
+        self.forward(cx);
+        let Some(frame) = self.frame.borrow().clone() else {
+            return;
+        };
+        let view = frame.read(cx).shown().clone();
+        if view.update(cx, |view, cx| view.show_workspaces(cx)) {
+            return frame.update(cx, |frame, cx| frame.show_over(None, cx));
+        }
+        let saved = self.elsewhere.controller().list();
+        match saved.is_ok_and(|saved| !saved.is_empty()) {
+            true => self.manage(true, cx),
+            false => self.connect_dialog(cx),
         }
     }
 
