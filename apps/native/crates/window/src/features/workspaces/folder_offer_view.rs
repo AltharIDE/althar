@@ -88,7 +88,7 @@ pub fn folder_offer(offer: &Rc<FolderOffer>, opens: OpensPage, another: Press, k
     }
     if !shown.busy && !going {
         body = body.child(
-            el(&STYLES, "offerHere").tag("p").element(
+            el(&STYLES, "offerHere").tag("p").inline(
                 LinkButton::new("offer-here", t.folder.here(device().this))
                     .on_click(move |_, window, cx| keep(window, cx)),
             ),
