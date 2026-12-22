@@ -101,7 +101,7 @@ const options = (() => {
     const value = inline ?? argv[index] ?? fail(`--${name} needs a value`)
     given.set(name, [...(given.get(name) ?? []), value])
   }
-  const known = new Set(['stories', 'themes', 'scales', 'variants', 'viewport', 'pages', 'timeout', 'static', 'out', 'plays'])
+  const known = new Set(['stories', 'themes', 'scales', 'variants', 'viewport', 'pages', 'timeout', 'static', 'out', 'plays', 'scrollbars'])
   for (const name of given.keys()) if (!known.has(name)) fail(`there is no --${name}`)
   const list = (name: string, fallback: string) =>
     (given.get(name) ?? [fallback])
@@ -140,6 +140,8 @@ const options = (() => {
     staticDir: resolve(one('static', join(conformance, 'out/storybook'))),
     out: resolve(one('out', join(conformance, 'out/web'))),
     build: flags.has('build'),
+    // Every story with its scrollbars, not only those about them, as the native side's `--scrollbars shown` has them.
+    scrollbars: one('scrollbars', 'hidden') === 'shown',
     plays: given.has('plays') ? (inputs.find((input) => input === one('plays', '')) ?? fail('--plays is real or testing-library')) : null,
   }
 })()
@@ -762,7 +764,7 @@ const SCROLLBARS_SHOWN = 'foundations-scrollbars--'
 
 const chromium = findChromium()
 const started = performance.now()
-const isShown = (story: string) => story.startsWith(SCROLLBARS_SHOWN)
+const isShown = (story: string) => options.scrollbars || story.startsWith(SCROLLBARS_SHOWN)
 const parts = [
   { stories: stories.filter((story) => !isShown(story)), launch: {} },
   { stories: stories.filter(isShown), launch: { ignoreDefaultArgs: ['--hide-scrollbars'] } },

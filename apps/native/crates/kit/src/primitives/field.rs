@@ -109,6 +109,8 @@ pub struct Field {
     attrs: Vec<(SharedString, SharedString)>,
     given_on: Option<SharedString>,
     selects: bool,
+    /// Whether the person pulls an area taller by its corner (`resize: vertical`).
+    pulls: bool,
     /// What the consumer sets on the root, as a `className` or a `style` does.
     style: StyleRefinement,
 }
@@ -124,6 +126,12 @@ impl Field {
     /// As tall as its rows until the person pulls it by its corner (`resize: vertical`).
     pub fn area(id: impl Into<ElementId>) -> Field {
         Field::made(id.into(), true)
+    }
+
+    /// Keeps an area as tall as it is given (`resize: none`), with no corner to pull.
+    pub fn fixed(mut self) -> Field {
+        self.pulls = false;
+        self
     }
 
     fn made(id: ElementId, area: bool) -> Field {
@@ -144,6 +152,7 @@ impl Field {
             given_on: None,
             selects: false,
             forced: forced::take(Kind::new(if area { "textarea" } else { "input" })),
+            pulls: area,
             style: StyleRefinement::default(),
         }
     }
@@ -718,7 +727,7 @@ impl RenderOnce for Field {
             .when(!disabled, |field| field.cursor_text());
         field.style().refine(&self.style);
         // How tall the person pulled an area holds over its rows, and over what its consumer gives it.
-        let grip = self.area.then(|| {
+        let grip = self.pulls.then(|| {
             let id = (self.id.clone(), "pulled");
             let pulled = window.use_keyed_state(id, cx, |_, _| Pulled::default());
             let tall = rows as f32 * SIZE * AREA_LINE + AREA_PAD_Y * 2.;

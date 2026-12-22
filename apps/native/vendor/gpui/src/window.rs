@@ -7041,6 +7041,14 @@ impl Window {
         )
     }
 
+    /// How far what a box holds scrolls each way, once it is laid out.
+    pub(crate) fn scroll_range(&self, id: LayoutId) -> Size<Pixels> {
+        let scale_factor = self.scale_factor();
+        (self.layout_engine.as_ref()).map_or(Size::default(), |engine| {
+            engine.scroll_range(id, scale_factor)
+        })
+    }
+
     /// The room a box's scrollbars took beside its content, once it is laid out.
     pub(crate) fn scrollbar_room(&self, id: LayoutId) -> Size<Pixels> {
         let scale_factor = self.scale_factor();
