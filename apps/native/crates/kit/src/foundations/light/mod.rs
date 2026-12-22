@@ -30,7 +30,7 @@ pub use columns::{
 };
 
 use super::{looped::Moving, loops, picture::Picture};
-use crate::observe::ObservePart as _;
+use crate::observe::{Looped, ObservePart as _};
 use crate::theme::{ActiveTheme, Appearance, colour};
 
 /// How the light moves once it stands. With motion reduced it is still whatever this says.
@@ -578,8 +578,15 @@ impl RenderOnce for Light {
             }))
             // Grain only where the light is.
             .child(div().absolute().inset_0().child(Grain { strength }))
-            // `.light`, which the web's motion capture samples swaying.
-            .part("light");
+            // `.light`, which the web's motion capture samples swaying: it moves of itself, though it is laid out where
+            // it has swayed to.
+            .looping_part(
+                "light",
+                Looped {
+                    shift: (swayed != 0.).then_some(((swayed / 100.) as f32, 0.)),
+                    ..Looped::default()
+                },
+            );
         light.child(match sways {
             Some(sways) => sways.draw(whole).into_any_element(),
             None => whole.into_any_element(),

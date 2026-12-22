@@ -43,7 +43,7 @@ pub enum CommentSide {
 }
 
 impl CommentSide {
-    fn as_str(self) -> &'static str {
+    pub fn as_str(self) -> &'static str {
         match self {
             CommentSide::New => "new",
             CommentSide::Old => "old",
