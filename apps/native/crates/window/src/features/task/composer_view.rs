@@ -384,11 +384,19 @@ impl ComposerPane {
         let items = self.model.items();
         let composing = self.model.composing().clone();
         let draft = self.model.draft().to_owned();
+        let shows = matches!(goal, GoalCommand::Show) && head.task.goal.is_some();
         let keep = |composing: &Composing| {
             composing.drafts.set_text(&draft, |current| {
                 if current.is_empty() { body } else { current }.to_owned()
             });
         };
+        // Where this window can't set one, it says where they're set, the words kept; a goal there is only shown.
+        if !shows && !self.model.workspace().calls().sets_goals() {
+            self.goal_note = Some(words().errors.general.codes.forbidden.goals.to_owned());
+            keep(&composing);
+            cx.notify();
+            return true;
+        }
         let attached = self.model.images().props(&self.receiver(&head, &items));
         if !attached.images.is_empty()
             || !attached.files.is_empty()
@@ -521,7 +529,8 @@ impl ComposerPane {
         let renames = model.clone();
         let runs = model.clone();
         commands_of(vec![
-            Some(goal_command_of(task.goal.as_ref(), goal)),
+            (model.workspace().calls().sets_goals())
+                .then(|| goal_command_of(task.goal.as_ref(), goal)),
             model_command_of(
                 &model.models().unwrap_or_default(),
                 words().app.task.view.lead_noun,
@@ -629,7 +638,7 @@ impl ComposerPane {
             let model = model.clone();
             Rc::new(move || act(&model))
         };
-        if let Some(error) = model.conversation().error() {
+        if let Some(error) = model.error() {
             let dismiss = link(
                 "dismiss",
                 text.dismiss.to_owned(),
@@ -872,46 +881,51 @@ impl ComposerPane {
             }
         };
         let edits = self.model.clone();
-        Some(
-            Goal::new(
-                "task-goal",
-                GoalProps {
-                    goal: GoalView {
-                        objective: goal.objective.clone().into(),
-                        status: match goal.status {
-                            althar_contract::ThreadGoalStatus::Active => GoalStatus::Active,
-                            althar_contract::ThreadGoalStatus::Paused => GoalStatus::Paused,
-                            althar_contract::ThreadGoalStatus::Blocked => GoalStatus::Blocked,
-                            althar_contract::ThreadGoalStatus::Complete => GoalStatus::Complete,
-                            althar_contract::ThreadGoalStatus::Limited => GoalStatus::Limited,
-                        },
-                        rounds: goal.rounds as f64,
-                        round_limit: goal.round_limit as f64,
-                        progress: goal.progress.clone().map(Into::into),
-                        detail: goal.detail.clone().map(Into::into),
-                        waiting: goal.waiting,
-                        set_by: goal.set_by.as_ref().map(|by| match by.as_str() {
-                            "person" => SetBy::Person,
-                            "anotherConnection" => SetBy::AnotherConnection,
-                            _ => SetBy::Unknown,
-                        }),
+        let shown = Goal::new(
+            "task-goal",
+            GoalProps {
+                goal: GoalView {
+                    objective: goal.objective.clone().into(),
+                    status: match goal.status {
+                        althar_contract::ThreadGoalStatus::Active => GoalStatus::Active,
+                        althar_contract::ThreadGoalStatus::Paused => GoalStatus::Paused,
+                        althar_contract::ThreadGoalStatus::Blocked => GoalStatus::Blocked,
+                        althar_contract::ThreadGoalStatus::Complete => GoalStatus::Complete,
+                        althar_contract::ThreadGoalStatus::Limited => GoalStatus::Limited,
                     },
-                    objective_limit: GOAL_LENGTH,
-                    expanded: self.pinned.edge().as_deref() == Some(GOAL),
+                    rounds: goal.rounds as f64,
+                    round_limit: goal.round_limit as f64,
+                    progress: goal.progress.clone().map(Into::into),
+                    detail: goal.detail.clone().map(Into::into),
+                    waiting: goal.waiting,
+                    set_by: goal.set_by.as_ref().map(|by| match by.as_str() {
+                        "person" => SetBy::Person,
+                        "anotherConnection" => SetBy::AnotherConnection,
+                        _ => SetBy::Unknown,
+                    }),
                 },
-            )
-            .on_expand(move |open, _, cx| {
-                let _ = expand.update(cx, |this, cx| {
-                    this.pinned.opens(GOAL, open);
-                    cx.notify();
-                });
-            })
-            .on_pause(press(GoalChange::Pause))
-            .on_resume(press(GoalChange::Resume))
-            .on_clear(press(GoalChange::Clear))
-            .on_edit(move |objective, _, _| {
-                edits.set_goal(GoalChange::Edit(objective.to_owned()), None, || {})
-            }),
+                objective_limit: GOAL_LENGTH,
+                expanded: self.pinned.edge().as_deref() == Some(GOAL),
+            },
+        )
+        .on_expand(move |open, _, cx| {
+            let _ = expand.update(cx, |this, cx| {
+                this.pinned.opens(GOAL, open);
+                cx.notify();
+            });
+        });
+        // One this window can't change is only shown.
+        if !self.model.workspace().calls().sets_goals() {
+            return Some(shown);
+        }
+        Some(
+            shown
+                .on_pause(press(GoalChange::Pause))
+                .on_resume(press(GoalChange::Resume))
+                .on_clear(press(GoalChange::Clear))
+                .on_edit(move |objective, _, _| {
+                    edits.set_goal(GoalChange::Edit(objective.to_owned()), None, || {})
+                }),
         )
     }
 }

@@ -5,9 +5,10 @@ mod support;
 
 use std::rc::Rc;
 
+use althar_client::Failed;
 use althar_client::reads::keys;
 use althar_contract::{
-    ErrorCode, ErrorCodeDraftChanged, ErrorCodeDraftChangedWhat, ThreadSnapshot,
+    ApiError, ErrorCode, ErrorCodeDraftChanged, ErrorCodeDraftChangedWhat, ThreadSnapshot,
 };
 use althar_window::features::task::model::TaskModel;
 use althar_window::shared::conversation::Composing;
@@ -220,4 +221,54 @@ fn what_moves_while_its_head_is_being_read_is_read_too() {
     assert!(view.opened.calls.let_go("GetThread"));
     view.opened.runtime.run();
     assert_eq!(read(), before + 2);
+}
+
+fn refused(code: Value, detail: Option<&str>) -> Failed {
+    let mut error = ApiError::coded(serde_json::from_value(code).unwrap(), "Refused.");
+    error.detail = detail.map(str::to_owned);
+    Failed::of(error)
+}
+
+/// `task.test.tsx`'s pushes that failed: git's words are kept apart from the sentence, and trying again is offered only
+/// where the host couldn't be reached or didn't answer.
+#[test]
+fn a_push_refused_keeps_what_git_said_and_goes_again_only_where_its_host_didnt_answer() {
+    for (why, again) in [
+        ("denied", false),
+        ("unreachable", true),
+        ("unanswered", true),
+    ] {
+        let view = view(json!({}));
+        view.opened.calls.answer("PushBranch", move |_| {
+            Err(refused(
+                json!({ "_tag": "PushRefused", "remote": "origin", "why": why }),
+                Some("fatal: no\nExit code 128."),
+            ))
+        });
+        view.model.outputs().push_branch();
+        view.opened.runtime.run();
+        let said = view.model.git_said().expect("what git said");
+        assert_eq!(said.detail.as_deref(), Some("fatal: no\nExit code 128."));
+        assert_eq!(said.may_go_again(), again, "{why}");
+        let error = view.model.error().expect("its sentence");
+        assert!(!error.contains("Exit code"));
+        view.model.conversation().dismiss_error();
+        assert_eq!(view.model.git_said(), None);
+    }
+}
+
+/// Its card says it isn't in the workspace already, so the line over the composer doesn't say it again.
+#[test]
+fn a_refusal_for_work_not_in_the_workspace_is_left_to_its_card() {
+    let view = view(json!({}));
+    view.opened.calls.answer("PushBranch", |_| {
+        Err(refused(
+            json!({ "_tag": "NotInWorkspace", "name": "kestrel", "why": "unsent" }),
+            None,
+        ))
+    });
+    view.model.outputs().push_branch();
+    view.opened.runtime.run();
+    assert!(view.model.conversation().error().is_some());
+    assert_eq!(view.model.error(), None);
 }
