@@ -86,6 +86,8 @@ pub fn show_icon(icon: &str) -> bool {
     };
     // SAFETY: on the main thread, with an image AppKit made.
     unsafe { NSApplication::sharedApplication(main).setApplicationIconImage(Some(&image)) };
+    #[cfg(feature = "test-hooks")]
+    crate::hooks::put_on_dock(bytes);
     true
 }
 

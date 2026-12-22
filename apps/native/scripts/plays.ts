@@ -1183,7 +1183,7 @@ const expectation = (
     const given = args.map((arg) => exprOf(arg, env, run))
     // `toHaveAttribute(name, value)`, its value worked out from the page.
     if (matcher === 'toHaveAttribute' && given.length === 2)
-      out.push({ expect: { do: [subject, 'getAttribute', [given[0]!]] }, to: 'toBe', args: [given[1]!], ...not })
+      out.push({ expect: { do: [subject, 'getAttribute', [given[0]!]] }, to: 'toEqual', args: [given[1]!], ...not })
     else if (ANY_VALUE.test(matcher)) out.push({ expect: subject, to: matcher, args: given, ...not })
     else throw why
   } catch (error) {
