@@ -22,6 +22,7 @@ use ring::signature::{ED25519, UnparsedPublicKey};
 use serde_json::{Map, Value};
 
 use super::run::Cancel;
+use crate::net;
 
 /// The public halves of the keys host releases are signed with (Ed25519, SPKI PEM). The first is the key host-v0.1.0 was
 /// signed with (keyId 22735d0dc71860e22ab718b88997dcb829d6a46dd5d1a7b219b0f36b99464700, the SHA-256 of its DER).
@@ -320,6 +321,32 @@ pub struct Response {
 /// The network, given in: GET this address, asking for JSON as `Althar desktop`, stopping when the cancel is called. It
 /// blocks, so it is called on the caller's thread. An error is in words.
 pub type Fetch<'a> = &'a dyn Fn(&str, &Cancel) -> Result<Response, String>;
+
+/// How long finding a release out may take, each answer.
+const LOOK: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// The network as it is, for a [`ReleaseSource`].
+pub fn fetch(url: &str, _: &Cancel) -> Result<Response, String> {
+    let answer = net::agent_for(url, Some(LOOK))
+        .get(url)
+        .header("accept", "application/json")
+        .call();
+    match answer {
+        Ok(mut response) => Ok(Response {
+            status: response.status().as_u16(),
+            body: (response.body_mut().with_config())
+                // One byte past the most any answer may be, so a longer one is refused for its length.
+                .limit(MAX_LISTING_BYTES as u64 + 1)
+                .read_to_vec()
+                .map_err(|error| net::why(&error))?,
+        }),
+        Err(ureq::Error::StatusCode(status)) => Ok(Response {
+            status,
+            body: Vec::new(),
+        }),
+        Err(error) => Err(net::why(&error)),
+    }
+}
 
 /// Where a release is found.
 pub struct ReleaseSource<'a> {

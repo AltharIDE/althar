@@ -404,8 +404,7 @@ impl IntoEl for StepGraph {
                     .role(Role::ListItem);
                 if self.detail.is_some() {
                     // A press on a card is no drag of the canvas: stopped around the card, once its popover has heard it.
-                    own = own
-                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
+                    own = own.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
                 }
                 let mut item = el(&STYLES, "place")
                     .tag("li")

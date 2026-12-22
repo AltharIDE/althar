@@ -30,7 +30,7 @@ test('changes the team of a small change from its card', async () => {
     await expect(shown(page, 'Implementing', { exact: true }).first()).toBeVisible()
     const change = page.getByRole('button', { name: 'Change the team…' })
     await expect(change).toBeVisible()
-    const coordinatorCard = page.getByRole('article').filter({ has: change }).last()
+    const coordinatorCard = page.getByRole('article').filter({ has: change })
     await page.mouse.move(1180, 780)
     await page.still()
     await coordinatorCard.screenshot({ path: 'test-results/small-team-coordinator-card.png', animations: 'disabled' })
@@ -55,8 +55,8 @@ test('changes the team of a small change from its card', async () => {
 
     // In its own thread: its card names the team it has now.
     await page.getByRole('button', { name: /Open task/ }).click()
-    await expect(shown(page, 'Small change').last()).toBeVisible()
-    await expect(shown(page, /High/).last()).toBeVisible()
+    await expect(shown(page, 'Small change', { exact: true }).first()).toBeVisible()
+    await expect(shown(page, /High/).first()).toBeVisible()
     await page.mouse.move(1180, 780)
     await page.still()
     await page.screenshot({ path: 'test-results/small-team-card.png', animations: 'disabled' })

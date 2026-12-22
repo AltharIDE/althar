@@ -261,6 +261,7 @@ impl RenderOnce for NextRow {
                 el(&STYLES, "menu")
                     .tag("span")
                     .id((id.clone(), "menu"))
+                    // The menu's press is its own, not the row's, which would open the task under it.
                     .on(div()
                         .id((id.clone(), "menu"))
                         .on_click(|_, _, cx| crate::own_press(cx)))
@@ -271,5 +272,53 @@ impl RenderOnce for NextRow {
         row.child(line).when_some(self.foot, |row, foot| {
             row.child(el(&crate::BOARD, "foot").element(foot))
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{cell::Cell, rc::Rc};
+
+    use althar_kit::primitives::Button;
+    use gpui_kit::{IntoElement, Role};
+
+    use super::{NextRow, NextRowProps, Wait};
+    use crate::harness::{app, click, nodes, open};
+
+    /// A press on what stands in its menu's place, as one that opens a menu, isn't the row's.
+    #[test]
+    fn its_menu_is_pressed_apart_from_the_rows_own_press() {
+        let opened = Rc::new(Cell::new(0));
+        let mut app = app();
+        let o = opened.clone();
+        let cx = open(&mut app, move |_, _| {
+            let o = o.clone();
+            let props = NextRowProps {
+                place: 1,
+                task: "419".into(),
+                kind: None,
+                continues: None,
+                title: "Fix a typo".into(),
+                wait: Wait::After,
+                reason: "Starts when 418 merges".into(),
+                current: false,
+            };
+            NextRow::new("row", props)
+                .on_open(move |_, _| o.set(o.get() + 1))
+                .menu(Button::new("team", "The team"))
+                .into_any_element()
+        });
+        let mut press = |name: &str| {
+            let at = (nodes(cx).iter())
+                .find(|node| node.node.role() == Role::Button && node.node.label() == Some(name))
+                .unwrap_or_else(|| panic!("a button named {name}"))
+                .bounds
+                .center();
+            click(at, cx);
+        };
+        press("The team");
+        assert_eq!(opened.get(), 0);
+        press("Fix a typo");
+        assert_eq!(opened.get(), 1);
     }
 }

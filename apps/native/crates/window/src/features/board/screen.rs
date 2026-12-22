@@ -35,6 +35,7 @@ use crate::features::team::ChangesTeam;
 use crate::model::{Scope, State};
 use crate::navigation::Place;
 use crate::shared::ticks::Ticks;
+use crate::shared::window::preferences::{PreferenceStore, PreferencesModel};
 use crate::shared::words::workspace_name;
 use crate::state::Saved;
 use crate::views::live::{Live, scope};
@@ -60,6 +61,8 @@ impl EventEmitter<ChangesTeam> for BoardScreen {}
 
 pub struct BoardScreen {
     team: Option<TeamWays>,
+    /// Whether the window's bar shows this computer's load, which the line over what is held back opens.
+    preferences: PreferencesModel,
     /// Plans starting or being held from their rows.
     starting: State<HashSet<String>>,
     /// The row whose Abandon is being asked about, and the last one the runtime wouldn't abandon.
@@ -75,8 +78,6 @@ pub struct BoardScreen {
     place: BoardPlace,
     /// Which of Settled's shelves shows: what settled, or what was kept for later.
     shelf: Shelf,
-    /// The bar shows this computer's load, which what is held back opens (`onPlaces`).
-    sees_places: bool,
     /// The project's own presses, which start and hold its plans.
     room: ProjectRoom,
     models: Models,
@@ -98,6 +99,7 @@ impl BoardScreen {
         goes: Goes,
         saved: Saved,
         room: ProjectRoom,
+        preferences: &Rc<PreferenceStore>,
         cx: &mut Context<BoardScreen>,
     ) -> BoardScreen {
         let workspace = live.read(cx).workspace().clone();
@@ -117,6 +119,7 @@ impl BoardScreen {
                 (workspace.reads())
                     .watch(&keys::canvases(&project_id), false, move || scope.changed())
             },
+            preferences: PreferencesModel::new(preferences, &scope),
             team: None,
             starting: State::new(HashSet::new(), &scope),
             asking: None,
@@ -127,7 +130,6 @@ impl BoardScreen {
             goes,
             saved,
             shelf: Shelf::default(),
-            sees_places: false,
             place: BoardPlace::Alone,
             room,
             models: Models::of(&workspace),
@@ -196,13 +198,6 @@ impl BoardScreen {
         }
         self.pace();
         cx.notify();
-    }
-
-    /// Whether the bar shows this computer's load, as the person's preferences say.
-    pub fn set_sees_places(&mut self, sees: bool, cx: &mut Context<BoardScreen>) {
-        if std::mem::replace(&mut self.sees_places, sees) != sees {
-            cx.notify();
-        }
     }
 
     /// The workspace's workers, read again every few seconds while something shows them (`useWorkers`).
@@ -494,7 +489,7 @@ impl Render for BoardScreen {
                             .map(|(task, why)| (task.as_str(), why.as_str())),
                     }),
                     can_talk: true,
-                    can_see_places: self.sees_places,
+                    can_see_places: self.preferences.now().show_load,
                     agents_off: &self.models.agents_off(),
                     worker: &worker,
                     place: &workspace_name(self.workspace != althar_client::HERE, None).title,

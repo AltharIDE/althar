@@ -48,6 +48,7 @@ use crate::features::browser::pages::Pages;
 use crate::features::browser::tab_view::PageTabScreen;
 use crate::features::finder::screen::FinderOverlay;
 use crate::features::home::kept_chats::KeptChats;
+use crate::features::news::{News, view::NewsScreen};
 use crate::features::phones::view::PhonesDialog;
 use crate::features::project::screen::{MakesSettings, Rooms};
 use crate::features::project_settings::page::ProjectSettingsScreen;
@@ -55,12 +56,15 @@ use crate::features::quit::{QuitAsked, QuitSaid};
 use crate::features::report::words::About;
 use crate::features::start::screen::StartScreen;
 use crate::features::tabs::bar_end::BarEnd;
-use crate::host::Hosted;
+use crate::features::workspaces::window_workspace::Away;
+use crate::host::{Hosted, ToolsHere};
 use crate::model::Scope;
 use crate::navigation::origins::Origins;
 use crate::navigation::tabs::{self, TabPlace, Tabs};
 use crate::navigation::{At, Navigator, Place, REST, Resting, Shows, key_of};
+use crate::shared::composer::comments::Comments;
 use crate::shared::composer::open_coordinator::Coordinators;
+use crate::shared::conversation::live_thread::Composing;
 use crate::shared::dictation::dictation;
 use crate::shared::dictation::view::DictationOver;
 use crate::shared::window::preferences::PreferenceStore;
@@ -82,6 +86,9 @@ pub enum Ask {
 
 /// A saved workspace elsewhere, by the id the app keeps it by: what its window shows while it opens.
 pub type Elsewhere = Rc<dyn Fn(&str) -> Option<althar_client::elsewhere::model::RemoteWorkspace>>;
+
+/// This computer's own MCP servers and skills, for the window's workspace elsewhere.
+pub type OwnToolsOf = Rc<dyn Fn(&str) -> Option<Rc<dyn ToolsHere>>>;
 
 /// A workspace's projects, and the store's objects they were read from.
 struct ProjectsRead {
@@ -105,6 +112,8 @@ pub enum Screen {
     New(Entity<NewProjectScreen>),
     /// A web page in a tab of its own.
     Page(Entity<PageTabScreen>),
+    /// Althar's own page: what's new, and what's coming next.
+    News(Entity<NewsScreen>),
 }
 
 impl Screen {
@@ -115,7 +124,7 @@ impl Screen {
             Screen::Thread(thread) => thread.read(cx).ready(),
             Screen::Settings(settings) => settings.read(cx).ready(),
             Screen::New(new) => new.read(cx).ready(),
-            Screen::Page(_) => true,
+            Screen::Page(_) | Screen::News(_) => true,
         }
     }
 
@@ -130,6 +139,7 @@ impl Screen {
             // What it holds is the person's, read on whether it shows or not.
             Screen::New(_) => {}
             Screen::Page(page) => page.update(cx, |page, cx| page.set_shown(shown, cx)),
+            Screen::News(news) => news.update(cx, |news, cx| news.set_shown(shown, cx)),
         }
     }
 
@@ -141,6 +151,7 @@ impl Screen {
             Screen::Settings(settings) => settings.clone().into(),
             Screen::New(new) => new.clone().into(),
             Screen::Page(page) => page.clone().into(),
+            Screen::News(news) => news.clone().into(),
         }
     }
 }
@@ -173,6 +184,8 @@ pub struct WindowView {
     projects_read: RefCell<HashMap<String, ProjectsRead>>,
     /// What the screens ask of the app itself.
     host: Hosted,
+    /// Althar's news on this computer, for its tab and its page.
+    news: Rc<News>,
     /// The first screen, while this computer has no project yet, and over the one made on its way until it opens it.
     start: Option<(Entity<StartScreen>, Subscription)>,
     /// Which project's coordinator is asked for, in each workspace: Home says words to one, its project's screen takes
@@ -216,9 +229,13 @@ pub struct WindowView {
     asks: Option<Asks>,
     /// The saved workspaces elsewhere, which a place on one shows as it opens.
     elsewhere: Option<Elsewhere>,
+    /// What reads this computer's own tools for a workspace elsewhere.
+    tools_here: Option<OwnToolsOf>,
     workspaces_menu: Option<MenuOf>,
     /// That menu is open: from the bar, or by File › Computers… and its keys.
     workspaces_open: bool,
+    /// Why the window couldn't go to a workspace from it.
+    workspaces_problem: Option<String>,
     started: Instant,
     /// Once the first screen shows as itself: what the window says then, once.
     first_screen: Option<Then>,
@@ -243,6 +260,7 @@ impl WindowView {
         cx: &mut Context<WindowView>,
     ) -> WindowView {
         super::keep_host(host.clone(), cx);
+        let news = Rc::new(News::new(saved.clone(), host.app_version()));
         let me = cx.entity().downgrade();
         let goes = Goes::new(move |going, cx| {
             let _ = me.update(cx, |this, cx| this.going(going, cx));
@@ -280,6 +298,7 @@ impl WindowView {
             kept_chats: None,
             leaving_new: false,
             host,
+            news,
             start: None,
             coordinators: HashMap::new(),
             bar_ends: HashMap::new(),
@@ -295,8 +314,10 @@ impl WindowView {
             goes,
             asks: None,
             elsewhere: None,
+            tools_here: None,
             workspaces_menu: None,
             workspaces_open: false,
+            workspaces_problem: None,
             started: cx.background_executor().now(),
             first_screen: None,
             looking: None,
@@ -343,6 +364,14 @@ impl WindowView {
         self.elsewhere = Some(Rc::new(elsewhere));
     }
 
+    /// What reads this computer's own MCP servers and skills for a workspace elsewhere, and adds them there.
+    pub fn on_tools_here(
+        &mut self,
+        tools_here: impl Fn(&str) -> Option<Rc<dyn ToolsHere>> + 'static,
+    ) {
+        self.tools_here = Some(Rc::new(tools_here));
+    }
+
     /// Opens the workspaces' menu, as File › Computers… does; whether the window has the bar it is on.
     pub fn show_workspaces(&mut self, cx: &mut Context<WindowView>) -> bool {
         let workspace = &self.navigator.asked().workspace;
@@ -353,8 +382,7 @@ impl WindowView {
         if !up || self.starting().is_some() {
             return false;
         }
-        self.workspaces_open = true;
-        cx.notify();
+        self.set_workspaces(true, None, cx);
         true
     }
 
@@ -421,9 +449,10 @@ impl WindowView {
     pub fn go(&mut self, place: Place, cx: &mut Context<WindowView>) {
         let place = self.not_home(place);
         let Some(key) = key_of(&place) else {
-            // A page and Althar's own tab are later screens.
+            // A page that is no place's.
             return;
         };
+        let screen_key = key.clone();
         let by_tab = std::mem::take(&mut self.by_tab);
         let from = self.navigator.asked().clone();
         self.origins.went(Some(&from), &place, by_tab);
@@ -445,6 +474,12 @@ impl WindowView {
         {
             start.clone().update(cx, |start, cx| start.left(cx));
         }
+        if let At::Settings { worker, .. } = &place.at
+            && let Some(Screen::Settings(settings)) = self.screens.get(&screen_key)
+        {
+            let worker = worker.clone();
+            settings.update(cx, |settings, cx| settings.set_computer(worker, cx));
+        }
         let now = self.now(cx);
         self.keep_tab(&place, cx);
         self.navigator.go(place, now, ready);
@@ -456,6 +491,11 @@ impl WindowView {
         }
         self.sync(cx);
         cx.notify();
+    }
+
+    /// What the window keeps between launches.
+    pub fn saved(&self) -> &Saved {
+        &self.saved
     }
 
     /// The screen of the place asked for, where it is made.
@@ -479,6 +519,13 @@ impl WindowView {
     /// Where this window's web pages show.
     pub fn pages(&self) -> Pages {
         Pages::of(&self.saved)
+    }
+
+    /// The comments waiting in the window's composers, which a page's are among; none before a workspace is open.
+    pub fn comments(&self, cx: &App) -> Option<Comments> {
+        let runtime = self.live()?.read(cx).workspace().runtime().clone();
+        let scope = Scope::new(runtime, || {});
+        Some(Composing::of(&self.saved, &scope).comments)
     }
 
     /// A page moved, to a tab or from one: the bar's tabs are as they are now, and a tab left goes back where it came
@@ -514,6 +561,21 @@ impl WindowView {
                 .is_none_or(|thread| !thread.read(cx).reading_earlier())
     }
 
+    /// The workspaces' menu opened or shut, with what it says went wrong; its workers are read while it is open.
+    fn set_workspaces(
+        &mut self,
+        open: bool,
+        problem: Option<String>,
+        cx: &mut Context<WindowView>,
+    ) {
+        self.workspaces_open = open;
+        self.workspaces_problem = problem;
+        if let Some(end) = self.bar_end() {
+            end.read(cx).menu_opened(open);
+        }
+        cx.notify();
+    }
+
     fn going(&mut self, going: Going, cx: &mut Context<WindowView>) {
         match going {
             Going::To(place) => self.go(place, cx),
@@ -534,6 +596,10 @@ impl WindowView {
             Going::CloseTab(tab) => self.close_tab(tab, cx),
             Going::Bar(bar) => self.on_bar(bar, cx),
             Going::OpenSettings(section) => self.open_settings(section, cx),
+            Going::OpenComputer(worker) => {
+                self.open_settings_on(Some("computers".to_owned()), worker, cx);
+            }
+            Going::AddWorker => self.add_worker(cx),
             Going::SignIn { agent, account } => self.sign_in(agent, account, cx),
             Going::OpenAgent(agent) => self.open_agent(agent, cx),
             Going::Dictate => {
@@ -542,9 +608,9 @@ impl WindowView {
                 }
             }
             Going::Workspaces(open) => {
-                self.workspaces_open = open;
-                cx.notify();
+                self.set_workspaces(open, None, cx);
             }
+            Going::WorkspacesProblem(why) => self.set_workspaces(true, Some(why), cx),
             Going::Load => {
                 if let Some(end) = self.bar_end() {
                     end.read(cx).open_load();
@@ -568,12 +634,8 @@ impl WindowView {
 
     /// Whether the window may pair a phone with the workspace it is on.
     pub(crate) fn pairs_phones(&self, cx: &App) -> bool {
-        self.live().is_some_and(|live| {
-            live.read(cx)
-                .workspace()
-                .calls()
-                .can_call("CreatePairingCode")
-        })
+        self.live()
+            .is_some_and(|live| live.read(cx).workspace().calls().can_call("GetPhoneAccess"))
     }
 
     /// Pair a phone, with the workspace the window is on.
@@ -823,7 +885,9 @@ impl WindowView {
                     });
                 }
             }
-            At::Settings { section } => self.tabs.change(|kept| tabs::settings_on(kept, section)),
+            At::Settings { section, .. } => {
+                self.tabs.change(|kept| tabs::settings_on(kept, section))
+            }
             _ => {}
         }
     }
@@ -968,10 +1032,15 @@ impl WindowView {
         if let Some(state) = self.settings.get(workspace) {
             return state.clone();
         }
-        let elsewhere = self.name_of(workspace);
+        let elsewhere = (self.elsewhere.as_ref())
+            .and_then(|elsewhere| elsewhere(workspace))
+            .map(|one| Away::of(&one));
+        let tools_here = (self.tools_here.as_ref()).and_then(|here| here(workspace));
         let (host, preferences) = (self.host.clone(), self.preferences.clone());
         let saved = self.saved.clone();
-        let state = cx.new(|cx| SettingsState::new(live, host, &preferences, saved, elsewhere, cx));
+        let state = cx.new(|cx| {
+            SettingsState::new(live, host, &preferences, saved, elsewhere, tools_here, cx)
+        });
         self.settings.insert(workspace.to_owned(), state.clone());
         state
     }
@@ -1006,8 +1075,8 @@ impl WindowView {
                 let rooms = Rooms {
                     settings,
                     automations,
-                    tabs: self.tabs.clone(),
                     preferences: self.preferences.clone(),
+                    tabs: self.tabs.clone(),
                 };
                 Screen::Board(cx.new(|cx| {
                     ProjectScreen::new(project_id, live, goes, saved, coordinators, rooms, cx)
@@ -1020,7 +1089,7 @@ impl WindowView {
                     TaskScreen::new(thread_id, live, goes, saved, &preferences, host, cx)
                 }))
             }
-            At::Settings { section } => {
+            At::Settings { section, .. } => {
                 let state = self.settings_state(&place.workspace, &live, cx);
                 Screen::Settings(cx.new(|cx| SettingsScreen::new(section, state, goes, cx)))
             }
@@ -1033,6 +1102,10 @@ impl WindowView {
             At::Page { owner } => {
                 let page = PageTabScreen::new(owner, &place.workspace, self.pages(), goes);
                 Screen::Page(cx.new(|_| page))
+            }
+            At::Althar => {
+                let (news, host) = (self.news.clone(), self.host.clone());
+                Screen::News(cx.new(|_| NewsScreen::new(news, host, goes)))
             }
             _ => {
                 let (saved, coordinators) =
@@ -1056,6 +1129,7 @@ impl WindowView {
             // Its tab is named and coloured as it is.
             Screen::New(new) => cx.observe(new, |_: &mut WindowView, _, cx| cx.notify()),
             Screen::Page(page) => cx.observe(page, |_: &mut WindowView, _, cx| cx.notify()),
+            Screen::News(news) => cx.observe(news, |_: &mut WindowView, _, cx| cx.notify()),
         };
         self.screens.insert(key.to_owned(), screen.clone());
         self.shown.insert(key.to_owned(), false);
@@ -1151,6 +1225,17 @@ impl WindowView {
         let settings = self.settings_state(&workspace, &live, cx);
         settings.read(cx).sign_in(agent, account);
         self.open_settings(Some("agents".to_owned()), cx);
+    }
+
+    /// Settings › Computers with Add a worker open.
+    fn add_worker(&mut self, cx: &mut Context<WindowView>) {
+        let workspace = self.navigator.asked().workspace.clone();
+        let Some(live) = self.live_of(&workspace).cloned() else {
+            return;
+        };
+        let settings = self.settings_state(&workspace, &live, cx);
+        settings.update(cx, |settings, cx| settings.add_worker(cx));
+        self.open_settings(Some("computers".to_owned()), cx);
     }
 
     /// Settings, on an agent's page.
@@ -1573,8 +1658,14 @@ fn centred(title: String, lines: Vec<String>, asks: Vec<gpui_kit::AnyElement>) -
         })
 }
 
+/// How many times a window has drawn itself: with nothing else, each frame drawn draws it.
+#[cfg(feature = "test-hooks")]
+pub static DRAWN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 impl Render for WindowView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<WindowView>) -> impl IntoElement {
+        #[cfg(feature = "test-hooks")]
+        DRAWN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         self.drawn_in = Some(window.window_handle().window_id());
         let theme = theme();
         let root = div()

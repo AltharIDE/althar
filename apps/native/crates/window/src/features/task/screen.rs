@@ -68,6 +68,7 @@ use super::graph::task_graph_of;
 use super::graph_view;
 use super::helper_work::HelperWork;
 use super::issues::waiting_issues;
+use super::limits::FreshLimits;
 use super::model::{TaskModel, ToClose, doing, presses};
 use super::moving;
 use super::no_outputs::{looked_of, nothing_of};
@@ -76,7 +77,6 @@ use super::outcome::outcome_of;
 use super::outputs::has_outputs;
 use super::outputs_view::{PutOn, Shown, outputs};
 use super::parts_view::{Act, PartsActions, task_parts};
-use super::limits::FreshLimits;
 use super::review_outcomes::ReviewOutcomes;
 use super::rounds_view::{Reviewing, Rounds, reviewing_line};
 use super::small_change::{self, Findings};
@@ -89,7 +89,7 @@ use super::started_view::{Opens, started_part};
 use super::stuck_view::StuckBy;
 use super::turn_undo::{Asked, RefusedFor};
 use crate::data::merges::merge_standing_of;
-use crate::features::browser::host::opens;
+use crate::features::browser::host::{opens, reopen};
 use crate::features::browser::opener::{ConversationRuns, PageRun, run_cards_of};
 use crate::features::canvases::model::OpenCanvas;
 use crate::features::canvases::view::{CanvasDraft, CanvasScreen};
@@ -115,9 +115,9 @@ use crate::shared::cards::put_on_host::{
 use crate::shared::cards::run_of::RunOpen;
 use crate::shared::code::bench::{BENCH, BenchWidth};
 use crate::shared::code::open_in::{
-    At, Editor, EditorChoice, EditorKept, Editors, text_in, text_more,
+    At, Editor, EditorChoice, EditorKept, Editors, WorkspaceEditors, text_in, text_more,
 };
-use crate::shared::code::view::CodeBeside;
+use crate::shared::code::view::{CodeBeside, editors_elsewhere};
 use crate::shared::composer::comments::CommentOn;
 use crate::shared::composer::drafts::{Drafts, draft_key};
 use crate::shared::conversation::Conversation;
@@ -265,6 +265,8 @@ pub struct TaskScreen {
     /// The editors here that open the task's folder, by the task they are of.
     editors: Option<(String, Editors)>,
     choice: Rc<dyn EditorChoice>,
+    /// The editors here that open its files, where the workspace is elsewhere.
+    elsewhere: Option<Rc<dyn WorkspaceEditors>>,
     scope: Scope,
     app_settings: Watch<AppSettings>,
     projects: Watch<ProjectList>,
@@ -316,7 +318,14 @@ impl TaskScreen {
         let parts = PartReads::new(workspace.clone(), &scope);
         let choice: Rc<dyn EditorChoice> =
             Rc::new(EditorKept(PreferencesModel::new(preferences, &scope)));
-        let code = CodeBeside::new(workspace.clone(), &thread_id, choice.clone(), &scope);
+        let elsewhere = editors_elsewhere(&workspace.id, cx);
+        let code = CodeBeside::new(
+            workspace.clone(),
+            elsewhere.clone(),
+            &thread_id,
+            choice.clone(),
+            &scope,
+        );
         let told = scope.clone();
         let app_settings = workspace
             .reads()
@@ -369,7 +378,17 @@ impl TaskScreen {
                             });
                             return;
                         }
-                        _ => return,
+                        // On the page beside the conversation, where it was pointed at.
+                        CommentOn::Page(_) => {
+                            let task = (me.upgrade()).and_then(|this| {
+                                let head = this.read(cx).model.head()?;
+                                Some(head.task.id.clone())
+                            });
+                            if let Some(task) = task {
+                                reopen(&task, &comment.id, cx);
+                            }
+                            return;
+                        }
                     };
                     let open = OpenCanvas {
                         canvas_id: spot.canvas_id.clone(),
@@ -460,6 +479,7 @@ impl TaskScreen {
             moving: None,
             editors: None,
             choice,
+            elsewhere,
             scope: own_scope,
             app_settings,
             projects,
@@ -1132,6 +1152,7 @@ impl TaskScreen {
             || self.conversation().busy().contains(presses::UNDO);
         let draws = Rc::new(Draws {
             thread_id: self.thread_id.clone(),
+            task_id: Some(head.task.id.clone()),
             project: head.project.name.clone(),
             worktree: head.task.worktree.clone(),
             session: head.session.clone(),
@@ -1139,6 +1160,7 @@ impl TaskScreen {
             signed: self.signed.clone(),
             card: None,
             small: Some(self.small_change(&me)),
+            automation: None,
             cards: self.model.cards().clone(),
             retryable: head.retryable == Some(true),
             ways_out: !busy && !stuck,
@@ -1394,10 +1416,8 @@ impl TaskScreen {
     }
 
     fn settings(&self, section: &str, cx: &mut App) {
-        let at = Where::Settings {
-            section: section.to_owned(),
-        };
-        self.goes.go(Place::on(self.workspace.clone(), at), cx);
+        let place = Place::settings(section).in_workspace(self.workspace.clone());
+        self.goes.go(place, cx);
     }
 
     /// What is open beside the thread, on its workbench: as wide as the person drew it.
@@ -2743,7 +2763,7 @@ impl TaskScreen {
         if self.editors.as_ref().is_none_or(|(of, _)| of != task) {
             let editors = Editors::new(
                 self.model.workspace().clone(),
-                None,
+                self.elsewhere.clone(),
                 self.choice.clone(),
                 task,
                 &self.scope,

@@ -165,6 +165,9 @@ impl<'a, H: Host> Driver<'a, H> {
             // What it goes to may start more of its own (a button's tooltip), which nothing waits for either.
             let held = self.page()?.focus;
             let given_back = loop {
+                // Drawn once for where everything is now, and again for what still asks to go on from there: what has
+                // just ended is done with at its last frame, and what follows shows at the next.
+                self.frame()?;
                 let asked = self.frame()?;
                 let now = self.page()?.focus;
                 if now.is_some() && now != held {
@@ -173,9 +176,6 @@ impl<'a, H: Host> Driver<'a, H> {
                 if asked == 0 || self.elapsed >= until {
                     break false;
                 }
-                // What follows an animation's end is done in the frame that hears it; what follows the wait alone, a
-                // timer, after that time's frame, as a step of the play is.
-                self.window.host.over();
                 self.op(Op::Tick(self.window.next_frame()))?;
             };
             if !given_back {

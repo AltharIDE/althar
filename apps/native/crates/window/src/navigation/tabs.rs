@@ -121,7 +121,7 @@ pub fn where_of(at: &At) -> Where {
         At::Thread { thread_id } => Where::Thread {
             thread_id: thread_id.clone(),
         },
-        At::Settings { section } => Where::Settings {
+        At::Settings { section, .. } => Where::Settings {
             section: settings_section_of(section)
                 .unwrap_or(FIRST_SECTION)
                 .to_owned(),

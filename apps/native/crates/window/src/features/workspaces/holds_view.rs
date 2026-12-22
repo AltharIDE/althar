@@ -1,84 +1,134 @@
 //! A part of a screen as the window's workspace lets this window have it, drawn (the renderer's `WorkspaceHolds.tsx`)
 //! from how it holds (`holds::holding`), by the renderer's `Workspaces.module.css`.
-//!
-//! Stood in for until the kit has them: the setup's `EmptyState` where the workspace doesn't show the part (its icon,
-//! title and line, plainly), and the screens' `UpdateWorkspace` where an older workspace's update would be offered (its
-//! title alone, without the update's own controls). A held part takes no press (a sheet over it catches each), but its
-//! keys aren't kept from it yet, as the renderer's `Held` keeps all but Tab and Escape.
 
 use std::rc::Rc;
 
+use althar_client::{HERE, Workspace};
+use althar_contract::{Client, ConnectionInfo};
 use althar_kit::css::{El, Module, el};
 use althar_kit::foundations::{Icon, IconName};
+use althar_kit_setup::{EmptyState, EmptyStateVariant};
 use althar_words::words;
-use gpui_kit::prelude::FluentBuilder as _;
-use gpui_kit::{AnyElement, InteractiveElement as _, IntoElement, ParentElement, Styled, div};
+use gpui_kit::{
+    AnyElement, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement, Styled, div,
+};
 
-use super::holds::Holding;
+use super::behind_view::{Behind, WorkspaceBehind};
+use super::holds::{Holding, can_call, holding};
+use crate::behind;
 
 static STYLES: Module = Module::new("renderer/features/workspaces/Workspaces.module.css");
 
 /// What a part is, said where the workspace doesn't show it: what isn't shown, and what still holds there.
-#[derive(Clone)]
 pub struct Unshown {
     pub icon: IconName,
-    pub title: Rc<dyn Fn(&str) -> String>,
+    pub title: String,
     pub line: String,
 }
 
-/// The part `child`, as the workspace named `workspace` holds it.
-pub fn workspace_holds(
-    holding: Holding,
-    workspace: &str,
-    unshown: &Unshown,
-    // What an older workspace's update brings, by what the part can't do there (`Behind`).
-    behind: &dyn Fn(&str) -> String,
-    child: AnyElement,
-) -> AnyElement {
-    let said = &words().app.connections;
-    match holding {
-        Holding::Itself => child,
-        Holding::Behind => line(None, behind(workspace)).into_any_element(),
-        Holding::Unshown => div()
-            .flex()
-            .flex_col()
-            .gap_1()
-            .child(Icon::new(unshown.icon).size(18.))
-            .child(div().child((unshown.title)(workspace)))
-            .child(div().child(unshown.line.clone()))
-            .into_any_element(),
-        Holding::Held { behind } => {
-            let above = match behind {
-                true => line(None, said.workspace_behind.settings.update(workspace)),
-                false => line(
-                    Some(IconName::Lock),
-                    said.workspace_holds.cant_change(workspace),
-                ),
-            };
-            el(&STYLES, "holds")
-                .child(above)
-                .element(
-                    div()
-                        .relative()
-                        .child(el(&STYLES, "held").element(child))
-                        .child(div().id("held").absolute().inset_0().occlude())
-                        .into_any_element(),
-                )
-                .into_any_element()
+/// A part of a screen on another computer's workspace: the calls it reads what it shows with, without any of which it
+/// isn't shown; those its changes make, without any of which it is shown as it stands; and what is said for it.
+pub struct Part {
+    pub id: &'static str,
+    pub reads: &'static [&'static str],
+    pub changes: &'static [&'static str],
+    pub unshown: Unshown,
+    /// What its update brings, where an older workspace doesn't show it.
+    pub behind: Behind,
+}
+
+/// How the window's workspace holds the parts of its screens; every part is itself in this computer's own.
+pub struct Holds {
+    workspace: Rc<Workspace>,
+    client: Option<Client>,
+    /// The workspace, by name.
+    name: String,
+}
+
+impl Holds {
+    pub fn of(workspace: &Rc<Workspace>, name: String) -> Holds {
+        let client = (workspace.id != HERE).then(|| workspace.calls().client());
+        Holds {
+            workspace: workspace.clone(),
+            client: client.flatten(),
+            name,
         }
+    }
+
+    /// The workspace, by name.
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// Whether this window may make `tag` there.
+    pub fn can(&self, tag: &str) -> bool {
+        can_call(self.info(), tag)
+    }
+
+    fn info(&self) -> Option<&ConnectionInfo> {
+        self.client.as_ref()?.info()
+    }
+
+    /// What the workspace's update brings, in place of what it can't do for this window yet.
+    pub fn update(&self, line: Behind) -> AnyElement {
+        WorkspaceBehind {
+            workspace: self.workspace.clone(),
+            name: self.name.clone(),
+            line,
+        }
+        .into_any_element()
+    }
+
+    /// The part `drawn`, as the workspace holds it.
+    pub fn part(&self, part: Part, drawn: impl FnOnce() -> Vec<AnyElement>) -> Vec<AnyElement> {
+        let said = &words().app.connections;
+        let held_behind = match holding(self.info(), part.reads, part.changes) {
+            Holding::Itself => return drawn(),
+            Holding::Behind => return vec![self.update(part.behind)],
+            Holding::Unshown => {
+                return vec![
+                    EmptyState::new(part.id, part.unshown.title, part.unshown.line)
+                        .icon(part.unshown.icon)
+                        .variant(EmptyStateVariant::Flush)
+                        .into_any_element(),
+                ];
+            }
+            Holding::Held { behind } => behind,
+        };
+        let holds = el(&STYLES, "holds");
+        let holds = if held_behind {
+            holds.element(self.update(behind!(settings, &self.name, part.behind.since)))
+        } else {
+            holds.child(cant_change(said.workspace_holds.cant_change(&self.name)))
+        };
+        vec![holds.element(held(part.id, drawn())).into_any_element()]
     }
 }
 
-/// One quiet line over the part, with its icon where it has one.
-fn line(icon: Option<IconName>, text: String) -> El {
+/// Parts shown as they stand, with nothing in them to change: a sheet over them catches every press, and each key that
+/// would reach a control of theirs is kept from it, but those that move between controls.
+pub fn held(id: &'static str, parts: Vec<AnyElement>) -> AnyElement {
+    let body = parts.into_iter().fold(el(&STYLES, "held"), El::element);
+    div()
+        .relative()
+        .capture_key_down(|event: &KeyDownEvent, _, cx| {
+            if !matches!(event.keystroke.key.as_str(), "tab" | "escape") {
+                cx.stop_propagation();
+            }
+        })
+        .child(body)
+        .child(div().id(id).absolute().inset_0().occlude())
+        .into_any_element()
+}
+
+/// One quiet line over the part: only the workspace's own computer changes it.
+fn cant_change(line: String) -> El {
     el(&STYLES, "holdsLine")
         .tag("p")
-        .when_some(icon, |line, icon| {
-            line.child(
-                el(&STYLES, "holdsIcon")
-                    .tag("svg")
-                    .styling(Icon::new(icon).size(13.)),
-            )
-        })
-        .text(text)
+        .child(
+            el(&STYLES, "holdsIcon")
+                .tag("svg")
+                .styling(Icon::new(IconName::Lock).size(13.)),
+        )
+        .text(line)
 }

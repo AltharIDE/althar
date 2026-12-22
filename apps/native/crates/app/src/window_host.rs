@@ -10,11 +10,13 @@ use std::time::Duration;
 
 use althar_kit::theme::{Appearance, Theme};
 use althar_shell::attention::notify::Allowed;
+use althar_shell::edge;
 use althar_shell::places::attachments::{Refused, measure};
 use althar_shell::places::pictures;
 use althar_shell::places::repositories::{
     FoundIds, clone_place_for, code_home, find_repositories, places_for, shown_at, still_found,
 };
+use althar_shell::places::task_folders::{Root, Starts};
 use althar_shell::preferences::AppPreferences;
 use althar_shell::preferences::consent::do_not_track;
 use althar_shell::preferences::flags::HeldFlags;
@@ -24,13 +26,15 @@ use althar_shell::report::{Sent, Via, WIDEST_SENT};
 use althar_shell::runtime::{Runtime, ToRuntime};
 use althar_shell::services::{Services, packaged};
 use althar_shell::system::clipboard::token_in;
+use althar_shell::system::icons;
 use althar_shell::system::open::open_external;
 use althar_shell::system::sounds::{SOUNDS, alert_sounds, play_sound};
 use althar_window::host::{
-    AddedFrom, ClonePlace, Feature, FoundRepositories, FoundRepository, Host, ImageRefused,
-    NotificationsShown, OpenedReport, PickFor, ReportChoices, SentReport, StoragePlace,
-    UpdateGlance,
+    AddedFrom, AppIconChoice, ClonePlace, EdgePlace, EdgeRoom, Feature, FoundRepositories,
+    FoundRepository, Host, ImageRefused, NotificationsShown, OpenedReport, PickFor, ReportChoices,
+    SentReport, StoragePlace, TaskFoldersHost, UpdateGlance,
 };
+use althar_window::shared::computers::worker_host::WorkersHost;
 use althar_window::shared::items::files::{Attached, Why};
 use althar_window::shared::items::images::{PictureType, ReadImage, picture_url};
 use althar_window::shared::window::preferences::Preferences;
@@ -41,7 +45,9 @@ use gpui_kit::{App, AsyncApp, PathPromptOptions, SharedString, Task};
 use serde_json::Value;
 
 use crate::pictures::Sent as SentPictures;
+use crate::task_folders::AppTaskFolders;
 use crate::updating::{Done, UpdateAsk};
+use crate::workers::AppWorkers;
 
 /// How long the runtime may take to grant a folder: it only keeps it, unless it is still starting.
 const GRANT_WAIT: Duration = Duration::from_secs(30);
@@ -50,7 +56,6 @@ const GRANT_WAIT: Duration = Duration::from_secs(30);
 pub struct DataPlaces {
     pub profile: PathBuf,
     pub logs: PathBuf,
-    pub worktrees: PathBuf,
 }
 
 /// The preferences as the window has them: those of the shell's it reads.
@@ -87,16 +92,25 @@ const REPORTS_FROM: u64 = 0;
 pub struct AppHost {
     services: Arc<Services>,
     reaches: Reaches,
+    /// Where new tasks' folders go, chosen in Settings.
+    task_root: Arc<Root>,
+    /// The workers added and asked over SSH, for every window.
+    workers: Rc<AppWorkers>,
     places: DataPlaces,
     /// The repositories offered, by the id the window has for each: only these are granted by id.
     found: Arc<FoundIds>,
     /// What the window reads to send, which it draws from its own bytes until the store has them.
     sent: SentPictures,
+    /// The edge, once the app has started it.
+    edge: ToldEdge,
     /// Who hears the update move, while they stand.
     update_heard: Hearers,
     _update: Task<()>,
     cx: AsyncApp,
 }
+
+/// The edge as the window's settings ask it, told once the app has started it, after the window's host is made.
+pub type ToldEdge = Rc<std::cell::OnceCell<Weak<crate::edge::Edge>>>;
 
 impl AppHost {
     pub fn new(
@@ -104,6 +118,8 @@ impl AppHost {
         places: DataPlaces,
         sent: SentPictures,
         reaches: Reaches,
+        task_root: Starts,
+        edge: ToldEdge,
         cx: &App,
     ) -> AppHost {
         let update_heard = Hearers::default();
@@ -123,6 +139,9 @@ impl AppHost {
             }
         });
         AppHost {
+            task_root: Arc::new(Root::new(task_root)),
+            workers: AppWorkers::new(&places.profile, services.clone(), cx),
+            edge,
             update_heard,
             _update,
             services,
@@ -156,7 +175,7 @@ impl AppHost {
 
 /// The folders the person picks: those a spec said, in a test build, else the system's picker's; none where they cancel.
 /// GPUI's picker has no title or folder to open at of its own, which Electron's has.
-fn picking(
+pub fn picking(
     prompt: impl Into<SharedString>,
     several: bool,
     cx: &AsyncApp,
@@ -243,7 +262,7 @@ fn picture_of(image: image::RgbaImage) -> Option<Picture> {
 
 impl Host for AppHost {
     fn app_version(&self) -> Option<String> {
-        Some(env!("CARGO_PKG_VERSION").to_owned())
+        Some(env!("ALTHAR_VERSION").to_owned())
     }
 
     fn pick_folder(&self, purpose: PickFor) -> BoxedLocal<Option<String>> {
@@ -450,8 +469,12 @@ impl Host for AppHost {
     fn set_preference(&self, key: &str, value: Value) -> BoxedLocal<Option<Preferences>> {
         // Light or dark shows at once, as every change does; where it isn't kept, what was is put back below.
         if key == "appearance" {
-            self.cx
-                .update(|cx| show_appearance(value.as_str().unwrap_or_default(), cx));
+            // A press holds the app while it is heard: shown as soon as it lets go, before the next frame.
+            let wanted = value.as_str().unwrap_or_default().to_owned();
+            let cx = self.cx.clone();
+            (self.cx.foreground_executor())
+                .spawn(async move { cx.update(|cx| show_appearance(&wanted, cx)) })
+                .detach();
         }
         let (services, key) = (self.services.clone(), key.to_owned());
         let appearance = key == "appearance";
@@ -486,6 +509,66 @@ impl Host for AppHost {
 
     fn sounds(&self) -> Vec<String> {
         alert_sounds(Path::new(SOUNDS), cfg!(target_os = "macos"))
+    }
+
+    fn edge(&self) -> Option<(EdgeRoom, EdgePlace)> {
+        let (notch, tray) = self.edge.get()?.upgrade()?.room();
+        let place = match edge::read_edge(&self.places.profile) {
+            edge::EdgePlace::Island => EdgePlace::Island,
+            edge::EdgePlace::Menu => EdgePlace::Menu,
+        };
+        Some((EdgeRoom { notch, tray }, place))
+    }
+
+    fn set_edge(&self, place: EdgePlace) -> BoxedLocal<bool> {
+        let profile = self.places.profile.clone();
+        let place = match place {
+            EdgePlace::Island => edge::EdgePlace::Island,
+            EdgePlace::Menu => edge::EdgePlace::Menu,
+        };
+        let keeping = self.behind(move || edge::write_edge(&profile, place).is_ok());
+        let (told, cx) = (self.edge.clone(), self.cx.clone());
+        async move {
+            let kept = keeping.await;
+            if kept && let Some(edge) = told.get().and_then(Weak::upgrade) {
+                cx.update(|cx| edge.apply(cx));
+            }
+            kept
+        }
+        .boxed_local()
+    }
+
+    fn app_icon(&self) -> Option<String> {
+        icons::has_dock()
+            .then(|| icons::read_app_icon(&self.places.profile, jiff::Timestamp::now()).to_owned())
+    }
+
+    fn app_icons(&self) -> Vec<AppIconChoice> {
+        let now = jiff::Timestamp::now();
+        (icons::APP_ICONS.into_iter())
+            .filter(|icon| icons::is_offered(icon, now))
+            .filter_map(|id| {
+                Some(AppIconChoice {
+                    id,
+                    picture: crate::dock::picture(id)?,
+                })
+            })
+            .collect()
+    }
+
+    fn set_app_icon(&self, icon: &str) -> BoxedLocal<bool> {
+        let (profile, icon) = (self.places.profile.clone(), icon.to_owned());
+        let shown = icon.clone();
+        let keeping = self
+            .behind(move || icons::set_app_icon(&profile, &icon, jiff::Timestamp::now()).is_ok());
+        async move {
+            let kept = keeping.await;
+            if kept {
+                crate::dock::show_icon(&shown);
+            }
+            kept
+        }
+        .boxed_local()
     }
 
     fn play_sound(&self, sound: &str) {
@@ -543,15 +626,15 @@ impl Host for AppHost {
         vec![
             (StoragePlace::Profile, said(&self.places.profile)),
             (StoragePlace::Logs, said(&self.places.logs)),
-            (StoragePlace::Worktrees, said(&self.places.worktrees)),
+            (StoragePlace::Worktrees, said(&self.task_root.now())),
         ]
     }
 
     fn show_storage(&self, place: StoragePlace) -> Result<(), String> {
         let path = match place {
-            StoragePlace::Profile => &self.places.profile,
-            StoragePlace::Logs => &self.places.logs,
-            StoragePlace::Worktrees => &self.places.worktrees,
+            StoragePlace::Profile => self.places.profile.clone(),
+            StoragePlace::Logs => self.places.logs.clone(),
+            StoragePlace::Worktrees => self.task_root.now(),
         };
         open_external(&path.to_string_lossy()).map_err(|error| error.to_string())
     }
@@ -640,6 +723,19 @@ impl Host for AppHost {
 
     fn restart_into_update(&self) -> BoxedLocal<()> {
         self.of_update(UpdateAsk::Restart)
+    }
+
+    fn task_folders(&self) -> Option<Rc<dyn TaskFoldersHost>> {
+        Some(Rc::new(AppTaskFolders {
+            root: self.task_root.clone(),
+            services: self.services.clone(),
+            runtime: self.reaches.runtime.clone(),
+            cx: self.cx.clone(),
+        }))
+    }
+
+    fn workers(&self) -> Option<Rc<dyn WorkersHost>> {
+        Some(self.workers.clone())
     }
 
     fn do_not_track(&self) -> bool {

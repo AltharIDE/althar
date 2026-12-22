@@ -1,0 +1,193 @@
+/*
+ * What the native app's window draws while nothing is asked of it, held to a budget (budget/README.md): its views drawn
+ * anew, the frames it shows and the processor's time over a few idle seconds, on each main screen, with work running in
+ * view, and with the window put away. A screen where nothing moves draws nothing. What moves for as long as work runs is
+ * moved by the scene alone, its views drawn once (crates/kit/src/foundations/looped.rs), 30 frames a second at most. A
+ * window no one can see shows none.
+ *
+ *   bun conformance/budget/frames.ts [--window 1100x800] [--for 10] [--node <path>] [--out <dir>] [-- <command…>]
+ *
+ * On `ten-tasks`' seeded profile (seed.ts), with the app's build of its driver's hooks (crates/app/src/hooks.rs). Written to
+ * out/budget/frames.json and printed as a table; it exits non-zero where something is past its budget.
+ */
+
+import { execFileSync } from 'node:child_process'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { parseArgs } from 'node:util'
+
+import { chooseDisplay, displayEnv, onPath, startXvfb, type Xvfb } from '../../../desktop/scripts/display'
+import type { NativeDriver } from './native'
+import type { Facts } from './seed'
+import { scenarioNamed } from './scenarios'
+
+/** What it may cost a second: its views drawn anew, the frames it shows, and the processor's time, in ms. */
+interface Allowed {
+  readonly drawn: number
+  readonly shown: number
+  readonly cpu: number
+}
+
+/** Nothing moves: a frame now and then, as what is on show is told of a change. */
+const STILL: Allowed = { drawn: 1, shown: 1, cpu: 30 }
+/**
+ * Work runs: its views aren't drawn for it. A frame costs a little of the processor where a graphics card draws it; Linux's
+ * and Windows' runners have none, and there it draws every pixel itself, 20 frames a second.
+ */
+const RUNNING: Allowed = { drawn: 1, shown: 32, cpu: process.platform === 'darwin' ? 250 : 1000 }
+/** No one can see it. */
+const HIDDEN: Allowed = { drawn: 1, shown: 0.2, cpu: 30 }
+
+interface Row {
+  readonly screen: string
+  readonly drawn: number
+  readonly shown: number
+  readonly cpu: number
+  readonly allowed: Allowed
+}
+
+const native = resolve(import.meta.dir, '../..')
+const dashes = process.argv.indexOf('--', 2)
+const { values } = parseArgs({
+  args: process.argv.slice(2, dashes === -1 ? undefined : dashes),
+  options: {
+    window: { type: 'string', default: '1100x800' },
+    for: { type: 'string', default: '10' },
+    node: { type: 'string' },
+    out: { type: 'string' },
+  },
+})
+const out = resolve(values.out ?? join(native, 'conformance/out/budget'))
+const seconds = Number(values.for)
+const [width = 0, height = 0] = values.window.split('x').map(Number)
+const program = process.platform === 'win32' ? 'althar-native.exe' : 'althar-native'
+const command =
+  dashes === -1 ? [join(process.env.CARGO_TARGET_DIR ?? join(native, 'target'), 'dist', program)] : process.argv.slice(dashes + 1)
+
+const say = (what: string) => process.stdout.write(`${what}\n`)
+
+let screen: Xvfb | undefined
+let driver: NativeDriver | undefined
+const stop = async () => {
+  const going = driver
+  driver = undefined
+  await going?.close()
+  screen?.stop()
+  screen = undefined
+}
+process.on('exit', () => screen?.stop())
+
+const display = chooseDisplay(process.platform, process.env, (name) => onPath(name))
+if (display.kind === 'fail') throw new Error(display.message)
+if (display.kind === 'xvfb') {
+  screen = startXvfb(display.program)
+  const x = { display: await screen.ready, authority: screen.authority }
+  for (const [name, value] of Object.entries(displayEnv(display, process.env, x)))
+    if (value === undefined) delete process.env[name]
+    else process.env[name] = value
+}
+
+const { seeded } = await import('./seed')
+const { NATIVE_RUNTIME, nativeDriver } = await import('./native')
+
+const rows: Row[] = []
+
+/** Launches the app on `facts`' profile, a profile no one has set up yet where `first`, and counts on each screen `take` brings it to. */
+const on = async (facts: Facts, log: string, first: boolean, take: (on: NativeDriver) => Promise<void>) => {
+  driver = nativeDriver(
+    facts,
+    { width, height },
+    { command, runtime: NATIVE_RUNTIME, log: join(out, log), ...(values.node === undefined ? {} : { node: values.node }) },
+  )
+  await driver.launch()
+  // What the runtime reads as it starts, and the window hears of, is over: half a minute of it.
+  if (!first) await Bun.sleep(30_000)
+  await take(driver)
+  const done = driver
+  driver = undefined
+  await done.close()
+}
+
+/** What the window does over the idle seconds, a second. */
+const count = async (app: NativeDriver, name: string, allowed: Allowed) => {
+  // What an entrance or a read left is over.
+  await Bun.sleep(3000)
+  const said = await app.ask(`idle ${seconds * 1000}`)
+  const each = (field: string) => Number(said[field]) / seconds
+  const row = { screen: name, drawn: each('drawn'), shown: each('shown'), cpu: each('cpuMs'), allowed }
+  rows.push(row)
+  const over = (['drawn', 'shown', 'cpu'] as const).filter((what) => !(row[what] <= allowed[what]))
+  const figures = (['drawn', 'shown', 'cpu'] as const).map((what) => `${row[what].toFixed(1).padStart(7)} of ${allowed[what]}`)
+  say(
+    `${over.length === 0 ? 'ok  ' : 'FAIL'} ${name.slice(0, 44).padEnd(44)} ${figures.join('  ')}${over.length === 0 ? '' : `  over: ${over.join(', ')}`}`,
+  )
+}
+
+/** Puts the window away, as a person minimises it: with no window manager on the run's own display, X takes it off itself. */
+const away = async (app: NativeDriver) => {
+  if (process.platform !== 'linux') return void (await app.ask('minimise'))
+  const found = execFileSync('xdotool', ['search', '--onlyvisible', '--pid', String(app.root())], { encoding: 'utf8' })
+  for (const id of found.split('\n').filter((line) => line.trim() !== '')) execFileSync('xdotool', ['windowunmap', id.trim()])
+}
+
+try {
+  mkdirSync(out, { recursive: true })
+  if (!existsSync(command[0] ?? '')) throw new Error(`No native app at ${command[0]}`)
+  const scenario = scenarioNamed('ten-tasks')
+  if (scenario === undefined) throw new Error('No scenario ten-tasks')
+  const facts = await seeded(scenario, out, false)
+  const [project] = facts.projects
+  const [task] = facts.tasks
+  if (project === undefined || task === undefined) throw new Error('Nothing in the seeded profile')
+  say(`     ${'a second of'.padEnd(44)} ${['drawn', 'shown', 'cpu ms'].map((name) => name.padStart(10)).join('  ')}`)
+  await on(facts, 'frames.log', false, async (app) => {
+    for (const [name, open] of [
+      ['Home', 'open home'],
+      ['A project', `open project ${project.id}`],
+      ['Settings', 'open settings general'],
+      ['A task', `open thread ${task.threadId}`],
+    ] as const) {
+      await app.ask(open)
+      await count(app, name, STILL)
+    }
+    await app.ask('running')
+    await count(app, 'A task, work running', RUNNING)
+    await app.ask('motion reduce')
+    await count(app, 'The same, with less motion', STILL)
+    await app.ask('motion full')
+    await away(app)
+    await count(app, 'The same, put away', HIDDEN)
+  })
+  // A profile no one has set up yet: what the first run opens on.
+  const home = mkdtempSync(join(tmpdir(), 'althar-first-'))
+  try {
+    await on({ ...facts, home }, 'frames-first.log', true, async (app) => {
+      // Each of its steps, as far as its main button goes: its picture arrives, then stands, over Althar's light, which drifts.
+      const step = async () => {
+        const { texts } = (await app.ask('tree')) as { texts?: ReadonlyArray<{ readonly text: string }> }
+        return texts?.map((one) => one.text).find((text) => /^Step \d of \d/.test(text))
+      }
+      for (let last: string | undefined, now = await step(); now !== undefined && now !== last; last = now, now = await step()) {
+        await Bun.sleep(7000)
+        await count(app, now, RUNNING)
+        for (const label of ['Next', 'Set up Althar', 'Continue', 'Continue without one'])
+          if (
+            await app.ask(`click label:${label}`).then(
+              () => true,
+              () => false,
+            )
+          )
+            break
+        await app.ask('still 2000').catch(() => undefined)
+      }
+    })
+  } finally {
+    rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 })
+  }
+} finally {
+  await stop()
+  writeFileSync(join(out, 'frames.json'), `${JSON.stringify({ platform: process.platform, seconds, rows }, undefined, 2)}\n`)
+}
+const failed = rows.some((row) => (['drawn', 'shown', 'cpu'] as const).some((what) => !(row[what] <= row.allowed[what])))
+process.exit(failed ? 1 : 0)

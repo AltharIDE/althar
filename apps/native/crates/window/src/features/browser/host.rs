@@ -9,6 +9,7 @@ use super::opener::{ConversationRuns, Goes, Links, PageRun, link_goes, run_goes}
 use crate::features::canvases::actions::DownloadFormat;
 use crate::features::canvases::model::{BoardPart, Pin};
 use crate::shared::cards::run_of::RunOpen;
+use crate::shared::composer::chips_view::Reopens;
 use crate::shared::composer::picked::{Picked, Rect};
 use crate::shared::items::images::ReadImage;
 
@@ -24,6 +25,8 @@ pub trait PageHost {
     fn again(&self, _: &str, _: &PageRun, _: &str, _: &mut App) -> bool {
         false
     }
+    /// Opens a comment made on the owner's page again, on its element.
+    fn reopen(&self, _: &str, _: &str, _: &mut App) {}
     /// The owner's page as its own tab draws it; none where the app has none.
     fn tab(&self, _: &str, _: &mut App) -> Option<AnyView> {
         None
@@ -212,6 +215,18 @@ pub fn opens(
             None
         }
         None => open_link(owner, address, runs, cx),
+    }
+}
+
+/// What opens a comment on `owner`'s page again, from its chip in the composer.
+pub fn reopens(owner: String) -> Reopens {
+    Rc::new(move |id, _, cx| reopen(&owner, id, cx))
+}
+
+/// Opens a comment on `owner`'s page again.
+pub fn reopen(owner: &str, id: &str, cx: &mut App) {
+    if let Some(host) = host(cx) {
+        host.reopen(owner, id, cx);
     }
 }
 

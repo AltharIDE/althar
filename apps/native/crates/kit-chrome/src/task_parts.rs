@@ -17,7 +17,10 @@ use althar_kit::{
     aria::{Aria, AriaExt as _},
     control::focus_handle,
     css::{El, Module, el},
-    foundations::{Brand, BrandMark, Icon, IconName},
+    foundations::{
+        Brand, BrandMark, Icon, IconName,
+        picture::{Kept, Picture, addressed, data_svg},
+    },
     observe::Observe as _,
     primitives::{
         Align, Button, ButtonSize, ButtonVariant, ClickHandler, CopyButton, CopyText, Field,
@@ -28,9 +31,9 @@ use althar_kit::{
 };
 use althar_words::words;
 use gpui_kit::{
-    AnyElement, App, ElementId, InteractiveElement, IntoElement, ParentElement as _, RenderOnce,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Task, Window, div,
-    prelude::FluentBuilder as _, px,
+    AnyElement, App, ElementId, InteractiveElement, IntoElement, ObjectFit, ParentElement as _,
+    RenderOnce, Role, SharedString, StatefulInteractiveElement as _, Styled as _, StyledImage as _,
+    Task, Window, div, prelude::FluentBuilder as _, px,
 };
 use serde::Deserialize;
 
@@ -242,8 +245,7 @@ pub struct PartKind {
     pub form: Option<PartForm>,
 }
 
-/// Pictures as a part shows them: thumbnails, four a row, at most eight. The native kit draws no pictures from a
-/// source: each is its frame, named by its label.
+/// Pictures as a part shows them: thumbnails, four a row, at most eight, each named by its label.
 pub struct PartShots {
     id: ElementId,
     shots: Vec<(SharedString, SharedString, SharedString)>,
@@ -262,9 +264,23 @@ impl PartShots {
     }
 
     pub fn into_el(self) -> El {
+        let shots_id = self.id.clone();
         let mut shots = el(&STYLES, "shots").id(self.id);
-        for (_, _, label) in self.shots.into_iter().take(8) {
-            shots = shots.child(El::new().tag("img").attr("alt", label));
+        for (id, src, label) in self.shots.into_iter().take(8) {
+            let id: ElementId = (shots_id.clone(), id).into();
+            shots = shots.child(
+                El::new()
+                    .tag("img")
+                    .attr("alt", label.clone())
+                    .on(div().id(id).role(Role::Image).aria_label(label))
+                    .observed()
+                    .when_some(data_svg(&src), |img, svg| {
+                        img.element(Picture::new(svg).covering(Kept::Center))
+                    })
+                    .when_some(addressed(&src), |img, shot| {
+                        img.element(shot.size_full().object_fit(ObjectFit::Cover))
+                    }),
+            );
         }
         shots
     }

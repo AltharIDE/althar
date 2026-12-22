@@ -20,7 +20,7 @@ use serde::de::DeserializeOwned;
 use super::code_host::{
     CodeHost, CodeMode, CodeOpen, CodePanel, CodeReading, CodeWhere, PanelAction, first_mode,
 };
-use super::open_in::{EditorChoice, text_in};
+use super::open_in::{EditorChoice, WorkspaceEditors, text_in};
 use crate::model::Scope;
 use crate::shared::files::viewing::{Versions, file_viewer, shows};
 
@@ -99,9 +99,31 @@ struct Asked {
     given: Option<Found>,
 }
 
+/// The editors here that open a workspace elsewhere's files, by the workspace's id here; none for one they can't.
+type EditorsOf = Rc<dyn Fn(&str) -> Option<Rc<dyn WorkspaceEditors>>>;
+
+struct EditorsElsewhere(EditorsOf);
+
+impl gpui_kit::Global for EditorsElsewhere {}
+
+/// Gives the window the editors here for workspaces elsewhere, once as the app starts.
+pub fn set_editors_elsewhere(
+    of: impl Fn(&str) -> Option<Rc<dyn WorkspaceEditors>> + 'static,
+    cx: &mut App,
+) {
+    cx.set_global(EditorsElsewhere(Rc::new(of)));
+}
+
+/// The editors here that open this workspace's files; none for this computer's own, whose runtime opens them.
+pub fn editors_elsewhere(workspace: &str, cx: &App) -> Option<Rc<dyn WorkspaceEditors>> {
+    cx.try_global::<EditorsElsewhere>()
+        .and_then(|elsewhere| (elsewhere.0)(workspace))
+}
+
 struct Beside {
     workspace: Rc<Workspace>,
     host: CodeHost,
+    editors: Option<Rc<dyn WorkspaceEditors>>,
     choice: Rc<dyn EditorChoice>,
     asked: RefCell<IndexMap<Names, Asked>>,
     /// The names as the wire has them, by the kit's key for each: what a press on a chip opens.
@@ -118,9 +140,10 @@ struct Beside {
 pub struct CodeBeside(Rc<Beside>);
 
 impl CodeBeside {
-    /// `choice`: the editor files open in.
+    /// `host`: the editors here for a workspace elsewhere; `choice`: the editor files open in.
     pub fn new(
         workspace: Rc<Workspace>,
+        host: Option<Rc<dyn WorkspaceEditors>>,
         thread_id: &str,
         choice: Rc<dyn EditorChoice>,
         scope: &Scope,
@@ -128,7 +151,15 @@ impl CodeBeside {
         let away = workspace.id != HERE;
         CodeBeside(Rc::new(Beside {
             workspace: workspace.clone(),
-            host: CodeHost::new(workspace, None, choice.clone(), thread_id, away, scope),
+            host: CodeHost::new(
+                workspace,
+                host.clone(),
+                choice.clone(),
+                thread_id,
+                away,
+                scope,
+            ),
+            editors: host,
             choice,
             asked: RefCell::default(),
             wire: RefCell::default(),
@@ -174,7 +205,7 @@ impl CodeBeside {
             },
             self.0.task_id.borrow().as_deref(),
             self.0.choice.clone(),
-            None,
+            self.0.editors.clone(),
         )
     }
 
