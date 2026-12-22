@@ -15,7 +15,10 @@ use std::{rc::Rc, sync::Arc};
 use althar_kit::{
     aria::{Aria, AriaExt as _, Live},
     css::{El, Module, el},
-    foundations::{IconName, picture::Picture},
+    foundations::{
+        IconName,
+        picture::{Picture, addressed},
+    },
     observe::{Observe as _, ObservePart as _},
     primitives::{
         ActionButton, ActionTone, InLayer, Layer, OnEscape, WithOverlay, after_frame,
@@ -29,9 +32,9 @@ use althar_words::{
 };
 use gpui_kit::{
     AnyElement, App, ElementId, Entity, InteractiveElement as _, IntoElement, KeyDownEvent,
-    MouseButton, ParentElement as _, RenderOnce, Role, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window, canvas, div, prelude::FluentBuilder as _,
-    px,
+    MouseButton, ObjectFit, ParentElement as _, RenderOnce, Role, SharedString,
+    StatefulInteractiveElement as _, Styled as _, StyledImage as _, Window, canvas, div,
+    prelude::FluentBuilder as _, px,
 };
 
 use crate::shell::{ImageRef, ImageStatus, PictureSaved, SavePicture};
@@ -74,6 +77,12 @@ pub fn natural_size(svg: &str) -> Option<(f32, f32)> {
             .ok()
     };
     Some((attr("width")?, attr("height")?))
+}
+
+/// What a picture is drawn from: a document its address carries, or one the app serves by its address.
+enum Drawn {
+    Document(String),
+    Shot(Box<gpui_kit::Img>),
 }
 
 /// How a picture sits in its box.
@@ -172,12 +181,15 @@ impl ImageView {
                     true => image.poster.clone().unwrap_or(src.clone()),
                     false => src.clone(),
                 };
-                Some(svg_of(&src))
+                match addressed(&src) {
+                    Some(shot) => Some(Some(Drawn::Shot(Box::new(shot)))),
+                    None => Some(svg_of(&src).map(Drawn::Document)),
+                }
             }
             _ => None,
         };
         match shown {
-            Some(Some(svg)) => {
+            Some(Some(drawn)) => {
                 let alt = image.alt.clone().unwrap_or(image.name.clone());
                 let id = SharedString::from(format!("img-{}", image.name));
                 classed(
@@ -193,7 +205,16 @@ impl ImageView {
                         .id(id.clone())
                         .on(div().id(id).role(Role::Image).aria_label(alt))
                         .observed()
-                        .element(Picture::new(svg)),
+                        .map(|img| match drawn {
+                            Drawn::Document(svg) => img.element(Picture::new(svg)),
+                            Drawn::Shot(shot) => {
+                                img.element(shot.size_full().object_fit(if fit == Fit::Cover {
+                                    ObjectFit::Cover
+                                } else {
+                                    ObjectFit::Contain
+                                }))
+                            }
+                        }),
                 )
             }
             _ if image.view.is_some() && !failed => {

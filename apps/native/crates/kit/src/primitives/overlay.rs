@@ -23,7 +23,7 @@ use gpui_kit::{
 use crate::primitives::handlers::{On, Then};
 use crate::{
     aria::HasPopup,
-    primitives::{ActionButton, Button, IconButton},
+    primitives::{ActionButton, Button, IconButton, LinkButton},
 };
 use serde::Deserialize;
 
@@ -607,6 +607,8 @@ pub struct Trigger {
     /// Named, it keeps whether the pointer is over it and holds it down across frames itself, unless told where.
     id: Option<ElementId>,
     kept: bool,
+    /// Followed from round its child: whether focus is anywhere in it.
+    around: Option<FocusHandle>,
     child: AnyElement,
     anchor: Rc<Cell<Option<Bounds<Pixels>>>>,
     hovered: Rc<Cell<bool>>,
@@ -624,6 +626,7 @@ impl Trigger {
         Trigger {
             id: None,
             kept: false,
+            around: None,
             child: child.into_any_element(),
             anchor,
             hovered: Rc::new(Cell::new(false)),
@@ -641,6 +644,12 @@ impl Trigger {
         self.hovered = hovered;
         self.pressed = pressed;
         self.kept = true;
+        self
+    }
+
+    /// The handle that says whether focus is anywhere in its child (`contains_focused`), whatever takes it there.
+    pub fn around(mut self, focus: &FocusHandle) -> Trigger {
+        self.around = Some(focus.clone());
         self
     }
 
@@ -739,6 +748,9 @@ impl Element for Trigger {
         self.anchor
             .set(Some(window.paint_scale().map_bounds(bounds)));
         let hitbox = window.insert_hitbox(bounds, HitboxBehavior::Normal);
+        if let Some(around) = &self.around {
+            window.set_focus_handle(around, cx);
+        }
         self.child.prepaint(window, cx);
         hitbox
     }
@@ -944,10 +956,15 @@ impl Opener for ActionButton {
     }
 }
 
-/// An icon button has no description of its own: its tooltip is its label, which is already its name.
+/// An icon button has no description of its own: its tooltip is its label, which is already its name. What an overlay
+/// says of it otherwise (a hover card's words) describes it.
 impl Opener for IconButton {
     fn opening(self, opening: Opening) -> (AnyElement, bool) {
+        let name = self.name();
         let mut button = self.track_focus(&opening.focus);
+        if let Some(description) = opening.description.filter(|said| *said != name) {
+            button = button.description(description);
+        }
         if let Some(popup) = opening.popup {
             button = button.has_popup(popup);
         }
@@ -955,6 +972,22 @@ impl Opener for IconButton {
             button = button.expanded(expanded);
         }
         (button.into_any_element(), true)
+    }
+}
+
+impl Opener for LinkButton {
+    fn opening(self, opening: Opening) -> (AnyElement, bool) {
+        let mut link = self.track_focus(&opening.focus);
+        if let Some(popup) = opening.popup {
+            link = link.has_popup(popup);
+        }
+        if let Some(expanded) = opening.expanded {
+            link = link.expanded(expanded);
+        }
+        if let Some(description) = opening.description {
+            link = link.description(description);
+        }
+        (link.into_any_element(), true)
     }
 }
 
