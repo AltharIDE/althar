@@ -277,7 +277,13 @@ pub fn find(page: &Page, refs: &Refs, target: &Target, optional: bool) -> Result
             }
         }
         _ => {
-            let all = query(page, refs, target)?;
+            let mut all = query(page, refs, target)?;
+            if let Some((name, value)) = &target.having {
+                all.retain(|one| attribute(page, one, name).as_ref() == Some(value));
+            }
+            if target.scrolls {
+                all.retain(|one| scrolls(page, one));
+            }
             if target.all {
                 return match target.index {
                     None => Ok(Found::Many(all)),
@@ -298,6 +304,57 @@ pub fn find(page: &Page, refs: &Refs, target: &Target, optional: bool) -> Result
             }
         }
     }
+}
+
+/// An attribute of an element: of the web element the CSS engine drew, or what a node publishes of it.
+pub fn attribute(page: &Page, element: &Element, name: &str) -> Option<String> {
+    match element {
+        Element::Node(id) => {
+            let node = page.node(*id)?;
+            match name {
+                // An image is named by its `alt`.
+                "alt" if node.role == Some("img") => Some(node.name.clone()),
+                _ => node.attribute(name),
+            }
+        }
+        Element::Dom(at) => (page.dom[dom_index(page, at)?].attrs.iter())
+            .find(|(attr, _)| attr.as_ref() == name)
+            .map(|(_, value)| value.to_string()),
+        _ => None,
+    }
+}
+
+/// Whether an element the CSS engine drew scrolls down (`overflow-y: auto`) and holds more than it shows.
+pub fn scrolls(page: &Page, element: &Element) -> bool {
+    let Some(at) = dom_of(page, element) else {
+        return false;
+    };
+    let dom = &page.dom[at];
+    let auto = (dom.computed.iter())
+        .any(|(name, value)| name.as_ref() == "overflow-y" && value.as_ref() == "auto");
+    auto && extent(page, &Element::Dom(dom_at(page, at)))
+        .is_some_and(|held| held.size.height > dom.bounds.size.height)
+}
+
+/// The room the nearest element holding this one that scrolls down shows things in: its box, less its
+/// `scroll-padding-top`.
+pub fn scroll_view(page: &Page, element: &Element) -> Option<Bounds<Pixels>> {
+    let mut at = page.dom[dom_of(page, element)?].parent;
+    while let Some(index) = at {
+        let one = Element::Dom(dom_at(page, index));
+        if scrolls(page, &one) {
+            let mut view = page.dom[index].bounds;
+            let kept = (page.dom[index].computed.iter())
+                .find(|(name, _)| name.as_ref() == "scroll-padding-top")
+                .and_then(|(_, top)| top.trim_end_matches("px").parse::<f32>().ok());
+            let kept = gpui_kit::px(kept.unwrap_or_default());
+            view.origin.y += kept;
+            view.size.height -= kept;
+            return Some(view);
+        }
+        at = page.dom[index].parent;
+    }
+    None
 }
 
 /// The one element `target` finds.
@@ -941,6 +998,47 @@ mod tests {
                 nth: 0
             })))
         );
+    }
+
+    /// `[…].find((el) => getComputedStyle(el).overflowY === 'auto' && …)` and `find((row) => row.getAttribute(…) === …)`:
+    /// the first that scrolls and holds more than it shows, and the first with the attribute.
+    #[test]
+    fn a_list_is_narrowed_to_what_scrolls_or_has_an_attribute() {
+        let tall = |height: f32| {
+            Bounds::new(
+                gpui_kit::point(gpui_kit::px(0.), gpui_kit::px(0.)),
+                gpui_kit::size(gpui_kit::px(10.), gpui_kit::px(height)),
+            )
+        };
+        let mut page = Page::default();
+        let mut scroller = element("div", tall(50.), Some(0));
+        scroller.computed = vec![("overflow-y".into(), "auto".into())];
+        let mut fits = element("section", tall(200.), Some(1));
+        fits.computed = scroller.computed.clone();
+        fits.attrs = vec![("aria-selected".into(), "true".into())];
+        page.dom = vec![element("main", tall(200.), None), scroller, fits];
+        let first = |target: serde_json::Value| {
+            let target = crate::plays::script::Target::read(&target).unwrap();
+            super::find(&page, &super::Refs::default(), &target, true).unwrap()
+        };
+        let found = |tag: &str| {
+            super::Found::One(Some(Element::Dom(DomAt {
+                key: format!("{tag}."),
+                nth: 0,
+            })))
+        };
+        let scrolls =
+            serde_json::json!({ "selector": "*", "all": true, "index": 0, "scrolls": true });
+        assert_eq!(first(scrolls), found("div"));
+        let having = serde_json::json!({ "selector": "*", "all": true, "index": 0,
+            "having": { "name": "aria-selected", "value": "true" } });
+        assert_eq!(first(having), found("section"));
+        // What stands in a scroller is scrolled in what it shows.
+        let inside = Element::Dom(DomAt {
+            key: "section.".into(),
+            nth: 0,
+        });
+        assert_eq!(super::scroll_view(&page, &inside), Some(tall(50.)));
     }
 
     /// An element whose words are cut with "…" is found once, by its own words: the cut line painted is its own, not

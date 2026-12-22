@@ -256,7 +256,7 @@ pub struct Composer {
     on: ComposerHandlers,
     picker: Option<AnyElement>,
     meter: Option<AnyElement>,
-    above: Option<AnyElement>,
+    above: Vec<AnyElement>,
     notice: Option<AnyElement>,
     carried: Option<AnyElement>,
     tray: Option<AnyElement>,
@@ -279,7 +279,7 @@ impl Composer {
             on: ComposerHandlers::default(),
             picker: None,
             meter: None,
-            above: None,
+            above: Vec::new(),
             notice: None,
             carried: None,
             tray: None,
@@ -309,9 +309,9 @@ impl Composer {
         self
     }
 
-    /// What floats on the composer's top edge.
+    /// What floats on the composer's top edge: each thing given stands beside the last.
     pub fn above(mut self, above: impl IntoElement) -> Composer {
-        self.above = Some(above.into_any_element());
+        self.above.push(above.into_any_element());
         self
     }
 
@@ -751,6 +751,8 @@ impl RenderOnce for Composer {
                             cx.propagate();
                             return;
                         }
+                        // An action heard on its way down goes on to the field unless it is stopped.
+                        cx.stop_propagation();
                         if !pictures.is_empty() {
                             add(pictures, AddedBy::Paste, window, cx);
                         }
@@ -760,11 +762,14 @@ impl RenderOnce for Composer {
                 .when_some(self.history.clone(), |host, history| {
                     let (redo_history, undo_field, redo_field) =
                         (history.clone(), field.clone(), field.clone());
+                    // The history's alone: the field's own Undo never runs beside it.
                     host.capture_action(move |_: &Undo, window, cx| {
-                        step_history(&history, &undo_field, true, window, cx)
+                        cx.stop_propagation();
+                        step_history(&history, &undo_field, true, dictating, window, cx)
                     })
                     .capture_action(move |_: &Redo, window, cx| {
-                        step_history(&redo_history, &redo_field, false, window, cx)
+                        cx.stop_propagation();
+                        step_history(&redo_history, &redo_field, false, dictating, window, cx)
                     })
                 })
                 .capture_action({
@@ -772,7 +777,10 @@ impl RenderOnce for Composer {
                     move |_: &MoveDown, window, cx| match machine.panel_open
                         && !machine.rows.is_empty()
                     {
-                        true => machine.step(true, window, cx),
+                        true => {
+                            cx.stop_propagation();
+                            machine.step(true, window, cx)
+                        }
                         false => cx.propagate(),
                     }
                 })
@@ -781,14 +789,20 @@ impl RenderOnce for Composer {
                     move |_: &MoveUp, window, cx| match machine.panel_open
                         && !machine.rows.is_empty()
                     {
-                        true => machine.step(false, window, cx),
+                        true => {
+                            cx.stop_propagation();
+                            machine.step(false, window, cx)
+                        }
                         false => cx.propagate(),
                     }
                 })
                 .capture_action({
                     let machine = machine.clone();
                     move |_: &Escape, window, cx| match machine.panel_open {
-                        true => machine.dismiss(window, cx),
+                        true => {
+                            cx.stop_propagation();
+                            machine.dismiss(window, cx)
+                        }
                         false => cx.propagate(),
                     }
                 })
@@ -800,9 +814,11 @@ impl RenderOnce for Composer {
                         if machine.panel_open
                             && let Some(row) = machine.rows.get(machine.on_row).cloned()
                         {
+                            cx.stop_propagation();
                             return machine.complete(&row, window, cx);
                         }
                         if let (Some(suggestion), Some(on)) = (&take, &on_change) {
+                            cx.stop_propagation();
                             return on(suggestion.clone(), window, cx);
                         }
                         cx.propagate();
@@ -1309,6 +1325,7 @@ impl RenderOnce for Composer {
                 } else if let Some(picture) = image.src.as_deref().and_then(svg_data) {
                     el(&STYLES, "imageThumb")
                         .tag("img")
+                        .attr("src", image.src.clone().unwrap_or_default())
                         .on(div()
                             .id((item.clone(), "thumb"))
                             .role(Role::Image)
@@ -1484,34 +1501,58 @@ impl RenderOnce for Composer {
                         (history.clone(), field.clone(), field.clone());
                     let (key_history, key_field, own) =
                         (history.clone(), field.clone(), focus.clone());
-                    form.on(div()
-                        .id((id.clone(), "form"))
-                        .track_focus(&focus)
-                        // The keys themselves, where the focus is the form's own: the field has its own bound.
-                        .on_key_down(move |event: &KeyDownEvent, window, cx| {
-                            if !own.is_focused(window) {
-                                return;
-                            }
-                            if let Some(back) = history_key(event, cx) {
-                                cx.stop_propagation();
-                                step_history(&key_history, &key_field, back, window, cx);
-                            }
-                        })
-                        // From the menu too, where the focus is the form's own: the field takes its own first.
-                        .on_action({
-                            let own = focus.clone();
-                            move |_: &Undo, window, cx| match own.is_focused(window) {
-                                true => step_history(&history, &undo_field, true, window, cx),
-                                false => cx.propagate(),
-                            }
-                        })
-                        .on_action({
-                            let own = focus.clone();
-                            move |_: &Redo, window, cx| match own.is_focused(window) {
-                                true => step_history(&redo_history, &redo_field, false, window, cx),
-                                false => cx.propagate(),
-                            }
-                        }))
+                    // The form has no role, so no node says it has the focus: a play reads it here.
+                    let focused = focus.is_focused(window);
+                    form.when(focused, |form| form.attr("data-has-focus", ""))
+                        .on(div()
+                            .id((id.clone(), "form"))
+                            .track_focus(&focus)
+                            // The keys themselves, where the focus is the form's own: the field has its own bound.
+                            .on_key_down(move |event: &KeyDownEvent, window, cx| {
+                                if !own.is_focused(window) {
+                                    return;
+                                }
+                                if let Some(back) = history_key(event) {
+                                    cx.stop_propagation();
+                                    step_history(
+                                        &key_history,
+                                        &key_field,
+                                        back,
+                                        dictating,
+                                        window,
+                                        cx,
+                                    );
+                                }
+                            })
+                            // From the menu too, where the focus is the form's own: the field takes its own first.
+                            .on_action({
+                                let own = focus.clone();
+                                move |_: &Undo, window, cx| match own.is_focused(window) {
+                                    true => step_history(
+                                        &history,
+                                        &undo_field,
+                                        true,
+                                        dictating,
+                                        window,
+                                        cx,
+                                    ),
+                                    false => cx.propagate(),
+                                }
+                            })
+                            .on_action({
+                                let own = focus.clone();
+                                move |_: &Redo, window, cx| match own.is_focused(window) {
+                                    true => step_history(
+                                        &redo_history,
+                                        &redo_field,
+                                        false,
+                                        dictating,
+                                        window,
+                                        cx,
+                                    ),
+                                    false => cx.propagate(),
+                                }
+                            }))
                 },
             )
             .when_some(queue, |form, queue| form.child(queue))
@@ -1542,15 +1583,16 @@ impl RenderOnce for Composer {
             .child(field_el)
             .child(bar);
 
-        let floats = (self.carried.is_some() || self.above.is_some() || self.notice.is_some())
+        let floats = (self.carried.is_some() || !self.above.is_empty() || self.notice.is_some())
             .then(|| {
                 el(&STYLES, "floats")
                     .attr("data-composer-floats", "")
                     .when_some(self.carried, |floats, carried| {
                         floats.child(el(&STYLES, "carried").element(carried))
                     })
-                    .when_some(self.above, |floats, above| {
-                        floats.child(el(&STYLES, "above").element(above))
+                    .when(!self.above.is_empty(), |floats| {
+                        let above = self.above.into_iter();
+                        floats.child(above.fold(el(&STYLES, "above"), El::element))
                     })
                     .when_some(self.notice, |floats, notice| {
                         floats.child(el(&STYLES, "notice").element(notice))
@@ -1792,14 +1834,14 @@ fn file_still(
 
 /// Whether a key is Undo (`Some(true)`) or Redo (`Some(false)`), as the web's `historyKey` reads one: ⌘Z and ⇧⌘Z,
 /// or Ctrl+Z, Ctrl+Shift+Z and Ctrl+Y.
-fn history_key(event: &KeyDownEvent, cx: &App) -> Option<bool> {
-    let keys = &event.keystroke;
-    if !keys.modifiers.secondary(cx) || keys.modifiers.alt {
+fn history_key(event: &KeyDownEvent) -> Option<bool> {
+    let pressed = &event.keystroke;
+    if !keys::command_down(&event.keystroke.modifiers) || pressed.modifiers.alt {
         return None;
     }
-    match keys.key.as_str() {
-        "z" => Some(!keys.modifiers.shift),
-        "y" if !cfg!(target_os = "macos") && !keys.modifiers.shift => Some(false),
+    match pressed.key.as_str() {
+        "z" => Some(!pressed.modifiers.shift),
+        "y" if !cfg!(target_os = "macos") && !pressed.modifiers.shift => Some(false),
         _ => None,
     }
 }
@@ -1810,6 +1852,7 @@ fn step_history(
     history: &SharedHistory,
     field: &Entity<Field>,
     back: bool,
+    dictating: bool,
     window: &mut Window,
     cx: &mut App,
 ) {
@@ -1817,10 +1860,14 @@ fn step_history(
     {
         let mut history = history.borrow_mut();
         let mut take = |words: &history::ComposerWords| put = Some(words.clone());
+        // While dictation writes into the field its words stay as they are, for what is said to land where it was
+        // meant to: an attachment alone is put back.
+        let put: Option<&mut dyn FnMut(&history::ComposerWords)> =
+            if dictating { None } else { Some(&mut take) };
         if back {
-            history.undo(Some(&mut take), cx);
+            history.undo(put, cx);
         } else {
-            history.redo(Some(&mut take), cx);
+            history.redo(put, cx);
         }
     }
     if let Some(words) = put {

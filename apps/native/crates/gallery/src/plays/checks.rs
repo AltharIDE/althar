@@ -92,10 +92,14 @@ impl<H: Host> Driver<'_, H> {
             Assert::Focused => {
                 let element = self.one(&target()?)?;
                 let page = self.page()?;
-                let focused = match element {
+                let focused = match &element {
                     // A focused container's active descendant is what a screen reader says has focus.
-                    Element::Node(id) => page.focus == Some(id) || page.active == Some(id),
+                    Element::Node(id) => page.focus == Some(*id) || page.active == Some(*id),
                     Element::Body => page.focus.is_none(),
+                    // One with no role has no node to say so: the component says it has it.
+                    Element::Dom(_) => {
+                        targets::attribute(page, &element, "data-has-focus").is_some()
+                    }
                     _ => false,
                 };
                 holds(focused, &format!("focus is on {}", focus_said(page)))
@@ -240,6 +244,14 @@ impl<H: Host> Driver<'_, H> {
                     ),
                 }
             }
+            Assert::ValueOf(other) => {
+                let want = self.node_of(other)?.value.clone().unwrap_or_default();
+                let value = self.node_of(&target()?)?.value.clone().unwrap_or_default();
+                holds(
+                    value == want,
+                    &format!("its value is “{value}”, not “{want}”"),
+                )
+            }
             Assert::Value(want) => {
                 let node = self.node_of(&target()?)?;
                 let value = node.value.clone().unwrap_or_default();
@@ -276,11 +288,31 @@ impl<H: Host> Driver<'_, H> {
                 }
             }
             Assert::Count { count, min, max } => {
-                let found = self.many(&target()?)?.len();
+                // The children of an element that may not be there: none (`floats?.childElementCount ?? 0`).
+                let found = match self.find(&target()?, true)? {
+                    Found::Many(list) => list.len(),
+                    Found::One(None) => 0,
+                    Found::One(Some(_)) => return fails("one element, not a list"),
+                };
                 let is = count.is_none_or(|count| found == count)
                     && min.is_none_or(|min| found >= min)
                     && max.is_none_or(|max| found <= max);
                 holds(is, &format!("{found} found"))
+            }
+            Assert::Attributes { name, values } => {
+                let found = self.many(&target()?)?;
+                let page = self.page()?;
+                let has: Vec<Value> = found
+                    .iter()
+                    .map(|one| {
+                        targets::attribute(page, one, name).map_or(Value::Null, Value::String)
+                    })
+                    .collect();
+                let has = Value::Array(has);
+                holds(
+                    values::equals(values, &has),
+                    &format!("their {name} are {has}"),
+                )
             }
             Assert::Texts(want) => {
                 let found = self.many(&target()?)?;
@@ -515,11 +547,8 @@ impl<H: Host> Driver<'_, H> {
                     }
                     // How far the play scrolled it; a part it didn't scroll is at its start.
                     ("scroll", "top" | "left") => {
-                        let scrolled = match &element {
-                            Element::Node(id) => self.scrolled.get(id).copied(),
-                            _ => None,
-                        }
-                        .unwrap_or_default();
+                        let scrolled = (self.scrolled.get(&format!("{element:?}")).copied())
+                            .unwrap_or_default();
                         Ok(f64::from(if side == "top" {
                             scrolled.0
                         } else {

@@ -126,6 +126,8 @@ pub enum Action {
         top: Option<f32>,
         left: Option<f32>,
         into: bool,
+        /// Into the middle of what scrolls it, not its top (`block: 'center'`).
+        centre: bool,
     },
     Caret {
         target: Target,
@@ -191,6 +193,8 @@ pub enum Assert {
         inline: bool,
     },
     Value(Value),
+    /// The same value as another field's.
+    ValueOf(Box<Target>),
     DisplayValue(Vec<Text>),
     Name(Option<Text>),
     Description(Option<Text>),
@@ -200,6 +204,11 @@ pub enum Assert {
         max: Option<usize>,
     },
     Texts(Value),
+    /// An attribute of each of a list, in order.
+    Attributes {
+        name: String,
+        values: Value,
+    },
     FocusWithin,
     Same(Target),
     Contains(Target),
@@ -285,6 +294,10 @@ pub struct Target {
     pub wait: Option<Duration>,
     /// `getByText`'s `selector`: only an element matching it is found by its text.
     pub matching: Option<String>,
+    /// Only one with this attribute, as this.
+    pub having: Option<(String, String)>,
+    /// Only one that scrolls down and holds more than it shows.
+    pub scrolls: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -676,6 +689,7 @@ fn action(value: &Value) -> Result<Action> {
             top: number("top").map(|top| top as f32),
             left: number("left").map(|left| left as f32),
             into: value.get("into").and_then(Value::as_bool) == Some(true),
+            centre: value.get("centre").and_then(Value::as_bool) == Some(true),
         },
         "caret" => Action::Caret {
             target: target()?,
@@ -743,6 +757,7 @@ fn check(value: &Value) -> Result<Check> {
             name: text_at(value, "name")?,
             value: optional_text(value, "value")?,
         },
+        "value" if value.get("of").is_some() => Assert::ValueOf(Box::new(target_at(value, "of")?)),
         "value" => Assert::Value(value.get("value").cloned().unwrap_or(Value::Null)),
         "displayValue" => Assert::DisplayValue(
             value
@@ -759,6 +774,10 @@ fn check(value: &Value) -> Result<Check> {
             count: count("count"),
             min: count("min"),
             max: count("max"),
+        },
+        "attributes" => Assert::Attributes {
+            name: value["name"].as_str().unwrap_or_default().to_owned(),
+            values: value.get("values").cloned().unwrap_or(Value::Null),
         },
         "texts" => Assert::Texts(value.get("texts").cloned().unwrap_or(Value::Null)),
         "focusWithin" => Assert::FocusWithin,
@@ -918,6 +937,11 @@ impl Target {
                 .get("matching")
                 .and_then(Value::as_str)
                 .map(str::to_owned),
+            having: value.get("having").and_then(|having| {
+                let text = |key: &str| having[key].as_str().map(str::to_owned);
+                Some((text("name")?, text("value")?))
+            }),
+            scrolls: flag("scrolls") == Some(true),
         })
     }
 }

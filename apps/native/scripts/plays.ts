@@ -211,6 +211,10 @@ interface Target {
   /** Every match (getAll…); with `index`, the one at that place, from the end when negative. */
   readonly all?: true
   readonly index?: number
+  /** Only an element with this attribute (`rows.find((row) => row.getAttribute('aria-selected') === 'true')`). */
+  readonly having?: { readonly name: string; readonly value: string }
+  /** Only an element that scrolls down and holds more than it shows. */
+  readonly scrolls?: true
   /** It may not be there yet: looked for again until it is, up to 1000 ms or this many (findBy…). */
   readonly wait?: true | number
 }
@@ -254,6 +258,8 @@ type V =
   | { readonly k: 'prop'; readonly t: Target; readonly prop: 'attribute' | 'hasAttribute'; readonly attribute: string }
   /** The text of each of several elements: `items.map((item) => item.textContent)`. */
   | { readonly k: 'texts'; readonly t: Target }
+  /** An attribute of each of several elements: `items.map((item) => item.getAttribute('alt'))`. */
+  | { readonly k: 'attributes'; readonly t: Target; readonly attribute: string }
   /**
    * A mock handler (`fn()`), by the arg it is (its path in the args), or by its own name where it isn't one (`local`),
    * and then by the prop the story hands it to a component as, where it hands it to one alone (`prop`).
@@ -1185,6 +1191,14 @@ const assertion = (
   // What an element has.
   if (subject.k === 'prop') {
     const target = subject.t as Json
+    // `expect(field.value).toBe(other.value)`.
+    if (subject.prop === 'value' && matcher === 'toBe' && args[0] && !isStatic(unwrap(args[0]), env, run.story.file)) {
+      const other = evaluate(args[0], env, run, out)
+      if (other.k === 'prop' && other.prop === 'value') {
+        out.push({ assert: 'value', target, of: other.t as Json, ...not })
+        return
+      }
+    }
     const want = arg(0)
     if (matcher === 'toBe' || matcher === 'toEqual' || matcher === 'toStrictEqual') {
       if (subject.prop === 'text' && typeof want === 'string') out.push({ assert: 'text', target, equals: want, ...not })
@@ -1239,6 +1253,22 @@ const assertion = (
       return
     }
     return unported(`an element's ${subject.prop} ${matcher}`)
+  }
+  if (subject.k === 'attributes') {
+    if (matcher === 'toHaveLength') {
+      const count = arg(0)
+      if (typeof count !== 'number') return unported('a count worked out from the page')
+      out.push({ assert: 'count', target: subject.t as Json, count, ...not })
+      return
+    }
+    if ((matcher === 'toEqual' || matcher === 'toStrictEqual') && args[0]) {
+      const want = expected(args[0], env, run, out)
+      if (Array.isArray(want)) {
+        out.push({ assert: 'attributes', target: subject.t as Json, name: subject.attribute, values: want, ...not })
+        return
+      }
+    }
+    return unported(`a list's attributes ${matcher}`)
   }
   if (subject.k === 'texts') {
     if ((matcher === 'toEqual' || matcher === 'toStrictEqual') && args[0]) {
@@ -1649,6 +1679,7 @@ const member = (value: V, name: string, run: Run): V => {
       return { k: 'prop', t: value.t, prop: 'style', attribute: name.replace(/[A-Z]/g, (capital) => `-${capital.toLowerCase()}`) }
     case 'els':
     case 'texts':
+    case 'attributes':
       if (name === 'length') return { k: 'count', t: value.t }
       return unported(`a list's ${name}`)
     case 'rect':
@@ -1751,6 +1782,11 @@ const evaluate = (node: TS.Expression, env: Env, run: Run, out: Step[]): V => {
     return member(owner, String(index.v), run)
   }
   if (ts.isArrowFunction(at) || ts.isFunctionExpression(at)) return { k: 'fn', node: at, env }
+  // `[...root.querySelectorAll('img')]`: the list a query finds.
+  if (ts.isArrayLiteralExpression(at) && at.elements.length === 1 && ts.isSpreadElement(at.elements[0]!)) {
+    const list = evaluate(at.elements[0].expression, env, run, out)
+    return list.k === 'els' ? list : unported('a list made from the page')
+  }
   if (ts.isCallExpression(at)) return call(at, env, run, out)
   if (ts.isNewExpression(at)) {
     const made = unwrap(at.expression)
@@ -1921,6 +1957,27 @@ const statementsOf = (fn: Extract<V, { k: 'fn' }>, run: Run, out: Step[]) => {
   callFunction(fn, [], run, out)
 }
 
+/** `new Event('scroll')`: the event it is; undefined for one made any other way. */
+const eventName = (arg: TS.Expression | undefined): string | undefined => {
+  const made = arg && unwrap(arg)
+  if (!made || !ts.isNewExpression(made) || made.expression.getText() !== 'Event') return undefined
+  const name = made.arguments?.[0]
+  return name && ts.isStringLiteral(name) && made.arguments?.length === 1 ? name.text : undefined
+}
+
+/**
+ * What a list's `find` looks for, where a target can say it: the one that scrolls (`overflowY` is `auto`, and it holds
+ * more than it shows), or the one with an attribute.
+ */
+const onlyThose = (test: TS.Expression): Pick<Target, 'having' | 'scrolls'> | undefined => {
+  if (!ts.isArrowFunction(test) || test.parameters.length !== 1 || ts.isBlock(test.body)) return undefined
+  const one = test.parameters[0]!.name.getText()
+  const said = test.body.getText().replaceAll(/\s+/g, ' ')
+  if (said === `getComputedStyle(${one}).overflowY === 'auto' && ${one}.scrollHeight > ${one}.clientHeight`) return { scrolls: true }
+  const having = /^(\w+)\.getAttribute\('([\w-]+)'\) === '([^']*)'$/.exec(said)
+  return having?.[1] === one ? { having: { name: having[2]!, value: having[3]! } } : undefined
+}
+
 const callMethod = (owner: V, method: string, args: readonly TS.Expression[], env: Env, run: Run, out: Step[]): V => {
   if (owner.k === 'lib' && owner.name === 'userEvent') return userEvent(method, args, env, run, out)
   if (owner.k === 'lib' && owner.name === 'fireEvent') return fireEvent(method, args, env, run, out)
@@ -1980,8 +2037,17 @@ const callMethod = (owner: V, method: string, args: readonly TS.Expression[], en
       return { k: 'static', v: undefined }
     }
     if (method === 'scrollIntoView') {
-      out.push({ do: 'scroll', target: owner.t as Json, into: true })
+      const how = args[0] ? evaluate(args[0], env, run, out) : undefined
+      const block = how?.k === 'static' ? (how.v as { block?: string } | undefined)?.block : undefined
+      out.push({ do: 'scroll', target: owner.t as Json, into: true, ...(block === 'center' ? { centre: true } : {}) })
       return { k: 'static', v: undefined }
+    }
+    if (method === 'dispatchEvent') {
+      const event = eventName(args[0])
+      if (event !== undefined) {
+        out.push({ do: 'fire', event, target: owner.t as Json })
+        return { k: 'static', v: undefined }
+      }
     }
     if (method === 'setSelectionRange') {
       // field.setSelectionRange(field.value.length, field.value.length): the caret at the end.
@@ -2041,8 +2107,14 @@ const callMethod = (owner: V, method: string, args: readonly TS.Expression[], en
         // The item's own text, not that of something found in it (`within(card).getAllByRole('button')[0]`).
         const own = each.k === 'prop' && each.t.ref === '$item' && Object.keys(each.t).length === 1
         if (probe.length === 0 && own && each.prop === 'text') return { k: 'texts', t: owner.t }
+        if (probe.length === 0 && own && each.prop === 'attribute') return { k: 'attributes', t: owner.t, attribute: each.attribute }
       }
       return unported('a list mapped to something worked out from the page')
+    }
+    if (method === 'find') {
+      const only = args[0] && owner.t.index === undefined ? onlyThose(unwrap(args[0])) : undefined
+      // The first of them the test holds for, or none.
+      if (only) return { k: 'el', t: { ...owner.t, ...only, index: 0 }, maybe: true }
     }
     if (method === 'forEach') return unported('a step for each of a list the page has')
     return unported(`a list's ${method}`)
@@ -2073,6 +2145,10 @@ const callMethod = (owner: V, method: string, args: readonly TS.Expression[], en
       ),
     )
     return { k: 'static', v: undefined }
+  }
+  if (owner.k === 'static' && owner.v === Array && method === 'from' && args.length === 1) {
+    const list = evaluate(args[0]!, env, run, out)
+    if (list.k === 'els') return list
   }
   // A function of a value the play has (`Array.from`), given what only the page has.
   if (owner.k === 'static') return unported(`${method}() of what the page has`)

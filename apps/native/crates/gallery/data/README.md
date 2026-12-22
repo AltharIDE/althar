@@ -257,6 +257,9 @@ whitespace collapsed; any part and any case with `exact: false`), or a pattern,
   `within(document.body)`), or a target to look within.
 - **`all: true`** finds every match (`getAllBy…`), and with **`index`** the one
   at that place, from the end when negative (`getAllBy…()[1]`, `.at(-1)`).
+- **`having`**, `{ "name": "aria-selected", "value": "true" }`, and **`scrolls`**
+  (`overflow-y: auto`, holding more than it shows) keep only those it is so of
+  (`rows.find((row) => …)`, with `index` 0).
 - **`wait`** says it may not be there yet (`findBy…`): `true` for 1000 ms, or
   that many.
 
@@ -306,7 +309,7 @@ from the clock, an arg) is written as the value.
 | `upload` | `target`, `files` | Files given to a file input: `{ "$file": "notes.md", "type": "text/markdown", "size": 12 }`. |
 | `focus`, `blur` | `target` | The element's `focus()`, `blur()`. |
 | `fire` | `event`, `target`, `init` | `fireEvent[event](target, init)`: a DOM event, as the play fired it. |
-| `scroll` | `target`; `top`, `left`, `into` | The element's `scrollTop`, `scrollLeft` set, or `scrollIntoView()`. |
+| `scroll` | `target`; `top`, `left`, `into`, `centre` | The element's `scrollTop`, `scrollLeft` set, or `scrollIntoView()`, into the middle with `centre`. |
 | `caret` | `target`, `start`, `end` | `setSelectionRange`; `"end"` is the end of its value. |
 | `wait` | `ms` and `clock: "real"`, or `frames` | The play waited that long on the real clock (`setTimeout`), or that many animation frames. No play uses fake timers. |
 | `clearCalls` | `spy`; `local`, `prop` | A mock's calls forgotten (`mockClear()`), by its arg, or as a `called` step says a mock that isn't one. |
@@ -325,9 +328,10 @@ ends.
 | `text` | `text` (Text), or `equals`; `times` | `toHaveTextContent(text)`; its `textContent` exactly; with `times`, how many times its text has the pattern (`text.match(/done/g)` has that length) |
 | `attribute` | `name`, `value` (Text) | `toHaveAttribute(name, value)`; without `value`, that it has it |
 | `style` | `property`, `value`; `inline` | `toHaveStyle({ property: value })`, its computed style; with `inline`, its own (`el.style.width`), where a property not set is `""` |
-| `value`, `displayValue` | `value` | `toHaveValue(value)`, `toHaveDisplayValue([Text…])` |
+| `value`, `displayValue` | `value` | `toHaveValue(value)`, `toHaveDisplayValue([Text…])`; `value` with `of`, another target, is the same value as that field's |
 | `name`, `description` | `text` (Text) | `toHaveAccessibleName`, `toHaveAccessibleDescription` |
 | `count` | `count`, or `min` and `max` | how many an `all` target finds |
+| `attributes` | `name`, `values` | the attribute of each an `all` target finds, `toEqual` |
 | `texts` | `texts` | the `textContent` of each an `all` target finds, `toEqual` |
 | `focusWithin` | | focus is in it (`contains(document.activeElement)`) |
 | `same`, `contains` | `other` (a target) | `toBe(other)`, `toContainElement(other)` |
