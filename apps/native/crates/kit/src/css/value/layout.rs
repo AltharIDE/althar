@@ -7,7 +7,7 @@ use gpui_kit::{
     TrackMin, TrackSize, px, relative,
 };
 
-use super::{Align, Css, Display, Len, Placement, Reading, Term, expand, length, terms};
+use super::{Align, Css, Display, Len, Placement, Reading, Term, expand, length, repeats, terms};
 
 fn align_of(align: Align) -> AlignItems {
     match align {
@@ -133,7 +133,7 @@ pub(super) fn grid_tracks(list: &[Term], reading: &Reading) -> Option<Vec<GridTr
                 let count = match count.trim() {
                     "auto-fill" => GridRepetition::AutoFill,
                     "auto-fit" => GridRepetition::AutoFit,
-                    count => GridRepetition::Count(count.parse().ok()?),
+                    count => GridRepetition::Count(repeats(count, reading)?.try_into().ok()?),
                 };
                 let sizes = track_sizes(&expand(terms(tracks), reading, 0)?, reading)?;
                 found.push(GridTrack::Repeat(count, sizes));

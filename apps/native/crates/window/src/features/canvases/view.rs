@@ -25,6 +25,7 @@ use gpui_kit::{
 };
 
 use super::actions::{self, DownloadFormat, Downloading};
+use super::artifacts::Then;
 use super::model::{CanvasModel, Drawn, OpenCanvas, number_of, on_board, pins_of};
 use super::save::SaveModel;
 use crate::features::browser::host::{
@@ -104,13 +105,6 @@ pub struct CanvasScreen {
     _hearing: Option<Hearing>,
     _telling: Task<()>,
     _observing: Subscription,
-}
-
-/// What an artifact was opened from its card's ⋯ to do.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Then {
-    Save,
-    Download,
 }
 
 /// What an artifact's own room has of it beside what is on it.
@@ -204,6 +198,15 @@ impl CanvasScreen {
             _download: Task::ready(()),
         });
         self
+    }
+
+    /// Shows `version`, or follows the latest: its room was asked for it.
+    pub fn go_to(&mut self, version: Option<u32>, cx: &mut Context<CanvasScreen>) {
+        match version {
+            Some(version) => self.model.show(version),
+            None => self.model.follow(),
+        }
+        cx.notify();
     }
 
     /// Downloads the version shown, or puts away why the last download failed.

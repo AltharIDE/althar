@@ -896,8 +896,8 @@ fn download_board(
 /// Where the person saves a file named `name`, from the system's dialog, or as a spec said; none where they called it off.
 async fn save_as(folder: &std::path::Path, name: &str, cx: &mut AsyncApp) -> Option<PathBuf> {
     #[cfg(feature = "test-hooks")]
-    if let Some(at) = crate::hooks::chosen_save(name) {
-        return Some(at);
+    if let Some(into) = crate::hooks::saved_into(&folder.join(name)) {
+        return Some(into.join(name));
     }
     let asked = cx.update(|cx| cx.prompt_for_new_path(folder, Some(name)));
     asked.await.ok().and_then(Result::ok).flatten()

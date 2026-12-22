@@ -340,3 +340,29 @@ fn what_runs_is_put_in_order_and_dropped_at_once() {
     opened.runtime.run();
     assert_eq!(ids(), ["dev", "docs"], "and back");
 }
+
+#[test]
+fn what_runs_is_read_again_once_scripts_are_kept() {
+    let opened = opened();
+    let scripts: Vec<althar_contract::RepositoryScript> = serde_json::from_value(json!([
+        { "name": "dev", "body": "vite", "command": "npm run dev", "package": "kiln", "repository": "kiln" },
+    ]))
+    .expect("scripts");
+    opened
+        .calls
+        .answer("KeepRunnable", |_| Ok(json!({ "id": "dev" })));
+    let model = RunsModel::new(opened.workspace.clone(), "p1", &opened.scope);
+    opened.runtime.run();
+    let before = opened.calls.made_of("GetCoordinator").len();
+    let kept = std::rc::Rc::new(std::cell::Cell::new(false));
+    let told = kept.clone();
+    model.keep_scripts(&scripts, move || told.set(true));
+    assert!(model.busy(), "at once");
+    opened.runtime.run();
+    assert!(kept.get());
+    assert!(!model.busy());
+    assert!(
+        opened.calls.made_of("GetCoordinator").len() > before,
+        "a project's settings show no conversation to read it for them"
+    );
+}

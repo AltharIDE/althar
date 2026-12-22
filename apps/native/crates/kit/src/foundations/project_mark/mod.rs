@@ -132,6 +132,40 @@ pub fn corner_of(size: f32) -> f32 {
     }
 }
 
+/// How wide the picture of a mark tilted is, for a mark `size` px square: room for its corners at any angle.
+pub fn tilted_width(size: f32) -> f32 {
+    ((size + 2. * CARD) * 1.5).ceil()
+}
+
+/// The ring round a mark on a card of its own, as wide as it is all round.
+const CARD: f32 = 3.;
+
+/// A mark on a card, `size` px square, ringed in what it lies on (`ground`) and turned by `degrees` about its middle: one
+/// picture, [`tilted_width`] square, as nothing drawn is turned but by quarters.
+pub fn tilted(seed: &str, ink: ProjectInk, size: f32, degrees: f32, cx: &App) -> Picture {
+    let theme = cx.theme().tokens;
+    let tile = tile_svg(seed, ink, size, corner_of(size), false, colour(theme.line));
+    let (whole, ground) = (tilted_width(size), css(colour(theme.n_1)));
+    let (at, middle) = ((whole - size) / 2., whole / 2.);
+    let tile = tile.replacen("<svg ", &format!(r#"<svg x="{at}" y="{at}" "#), 1);
+    let (card, wide) = (at - CARD, size + 2. * CARD);
+    let svg = format!(
+        concat!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {whole} {whole}" width="{whole}" height="{whole}">"#,
+            r#"<g transform="rotate({degrees} {middle} {middle})">"#,
+            r#"<rect x="{card}" y="{card}" width="{wide}" height="{wide}" rx="15" fill="{ground}"/>{tile}</g></svg>"#,
+        ),
+        whole = whole,
+        degrees = degrees,
+        middle = middle,
+        card = card,
+        wide = wide,
+        ground = ground,
+        tile = tile,
+    );
+    Picture::new(svg)
+}
+
 /// How long the arc takes to go round once.
 const ROUND: Duration = Duration::from_millis(2800);
 

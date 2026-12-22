@@ -56,6 +56,7 @@ pub struct SkillSheet {
     removing: bool,
     remove_error: Option<SharedString>,
     heading_level: HeadingLevel,
+    back: Option<SharedString>,
 }
 
 impl SkillSheet {
@@ -80,6 +81,7 @@ impl SkillSheet {
             removing: false,
             remove_error: None,
             heading_level: HeadingLevel::H3,
+            back: None,
         }
     }
 
@@ -123,6 +125,12 @@ impl SkillSheet {
 
     pub fn remove_error(mut self, error: Option<SharedString>) -> SkillSheet {
         self.remove_error = error;
+        self
+    }
+
+    /// What its way back says: the page it goes back to, where the consumer names it.
+    pub fn back(mut self, back: impl Into<SharedString>) -> SkillSheet {
+        self.back = Some(back.into());
         self
     }
 
@@ -350,9 +358,14 @@ impl RenderOnce for SkillSheet {
             );
         }
         let on_back = self.on_back.clone();
-        let mut drill = SettingDrill::new((id.clone(), "drill"), skill.name.clone(), tw.back, body)
-            .takes_focus()
-            .heading_level(self.heading_level);
+        let mut drill = SettingDrill::new(
+            (id.clone(), "drill"),
+            skill.name.clone(),
+            self.back.unwrap_or_else(|| tw.back.into()),
+            body,
+        )
+        .takes_focus()
+        .heading_level(self.heading_level);
         {
             let on_back = on_back.clone();
             drill = drill.on_back(move |window, cx| on_back(window, cx));
@@ -389,9 +402,11 @@ impl RenderOnce for SkillSheet {
             .description(t.remove_what)
             .holding(self.removing)
             .actions([cancel.into_any_element(), confirm.into_any_element()]);
-            if let Some(error) = self.remove_error.clone() {
-                dialog = dialog.child(Problem::new((id.clone(), "remove-error"), error));
-            }
+            // The dialog keeps its body's place where there is nothing to say in it, as the web's does.
+            dialog = match self.remove_error.clone() {
+                Some(error) => dialog.child(Problem::new((id.clone(), "remove-error"), error)),
+                None => dialog.child(div()),
+            };
             opened = opened.element(dialog);
         }
         opened

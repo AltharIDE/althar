@@ -69,13 +69,18 @@
 //! - `power battery|mains`: what powers this computer, once attention is caught;
 //! - `outside catch`, `outside`: catches the pages opened outside; those opened since last asked;
 //! - `buttons catch`, `buttons`: catches what the bar's window buttons ask for; what they asked for;
-//! - `choose save <path>`: where the save dialog saves from now on: in a folder, under the name offered, or at a file;
 //! - `choose folder ["<path>", …]`: what the folder picker answers from now on, as the specs answer Electron's
-//!   (`dialog.showOpenDialog` replaced), taken by [`chosen_folders`].
+//!   (`dialog.showOpenDialog` replaced), taken by [`chosen_folders`];
+//! - `drop <x> <y> ["<path>", …]`: files dragged over the window and dropped there, as from the desktop;
+//! - `save into <path>`: the folder what is saved goes in from now on, under the name its dialog offers
+//!   (`dialog.showSaveDialog` replaced);
+//! - `saves`: where each save was offered to go, in order.
 
 mod app;
 mod hold;
 
+use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::io::{BufRead, Write};
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -83,6 +88,7 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use althar_client::Standing;
+use althar_client::reads::ReadEvent;
 use althar_kit::foundations::{ProjectInk, ProjectMark, TaskStatus};
 use althar_kit::observe;
 use althar_kit::primitives::{LiveDot, Skeleton, Spinner, StepTrack, TaskGlyph, track_of};
@@ -95,15 +101,16 @@ use althar_window::views::{Screen, TaskScreen, WindowView};
 use gpui_kit::driver::Session;
 use gpui_kit::test::{ElementSnapshot, TestQueryExt, TestWindowExt};
 use gpui_kit::{
-    AnyWindowHandle, App, AppContext as _, AsyncApp, Bounds, Context, Entity, IntoElement,
-    PaintedText, ParentElement as _, Pixels, Render, Styled as _, Window, div, px,
+    AnyWindowHandle, App, AppContext as _, AsyncApp, Bounds, Context, Entity, ExternalPaths,
+    FileDropEvent, IntoElement, PaintedText, ParentElement as _, Pixels, PlatformInput, Render,
+    Styled as _, Window, div, px,
 };
 use serde_json::{Value, json};
 
 use crate::Shell;
 use crate::edge::Edge;
 
-pub use app::{came_forward, chosen_save};
+pub use app::came_forward;
 pub use hold::Holds;
 
 /// How long a command that waits waits, unless it says.
@@ -119,6 +126,17 @@ type Line = (String, async_channel::Sender<String>);
 
 /// The folders the folder picker answers with, once a spec has said (`choose folder`).
 static CHOSEN: Mutex<Option<Vec<PathBuf>>> = Mutex::new(None);
+
+/// The folder saves go in, once a spec has said (`save into`), and where each was offered to go.
+static SAVES: Mutex<Option<(PathBuf, Vec<PathBuf>)>> = Mutex::new(None);
+
+/// Where a save goes in a test build, where a spec has said: its dialog, which would open on `offered`, isn't.
+pub fn saved_into(offered: &std::path::Path) -> Option<PathBuf> {
+    let mut saves = SAVES.lock().ok()?;
+    let (into, all) = saves.as_mut()?;
+    all.push(offered.to_owned());
+    Some(into.clone())
+}
 
 /// What the folder picker answers in a test build, where a spec has said (`choose folder`): the shell's picker asks it
 /// before the system's, as Electron's main has its dialog replaced.
@@ -466,6 +484,19 @@ async fn workspace_command(
 fn on_app(line: &str, edge: Option<&Rc<Edge>>, cx: &mut AsyncApp) -> Option<Result<Value, String>> {
     let words: Vec<&str> = line.split_whitespace().collect();
     // Paths can hold spaces: the rest of the line is a JSON list of them, or one path.
+    if let Some(into) = line.trim().strip_prefix("save into ") {
+        if let Ok(mut saves) = SAVES.lock() {
+            *saves = Some((into.into(), Vec::new()));
+        }
+        return Some(Ok(json!({ "into": into })));
+    }
+    if line.trim() == "saves" {
+        let offered = SAVES
+            .lock()
+            .ok()
+            .and_then(|saves| Some(saves.as_ref()?.1.clone()));
+        return Some(Ok(json!({ "offered": offered.unwrap_or_default() })));
+    }
     if let Some(rest) = line.trim().strip_prefix("choose folder") {
         return Some(chosen(rest).map(|folders| {
             let said = json!({ "folders": folders });
@@ -516,6 +547,10 @@ async fn run(
     session: &mut Session,
     cx: &mut AsyncApp,
 ) -> String {
+    // Paths can hold spaces: the rest of the line is a JSON list of them.
+    if let Some(rest) = line.trim().strip_prefix("drop ") {
+        return said(dropped(rest, window, cx));
+    }
     let words: Vec<&str> = line.split_whitespace().collect();
     let answer = match words.as_slice() {
         ["ready"] => ready(view, window, cx).await,
@@ -609,12 +644,14 @@ async fn run(
         ["canvas", "open", id] => canvas_open(view, id, None, cx).await,
         ["canvas", "open", id, version] => canvas_open(view, id, version.parse().ok(), cx).await,
         ["canvas", "room", id] => canvas_room(view, id, cx).await,
-        ["idle"] => idle(window, 5000, cx).await,
+        ["idle"] => idle(view, window, 5000, cx).await,
         ["idle", ms] => match ms.parse() {
-            Ok(ms) => idle(window, ms, cx).await,
+            Ok(ms) => idle(view, window, ms, cx).await,
             Err(_) => Err(format!("a time in ms, not {ms}")),
         },
         ["running"] => running(view, cx),
+        ["picture"] => Ok(picture(window, None, cx).await),
+        ["picture", path] => Ok(picture(window, Some(path), cx).await),
         ["minimise"] => cx
             .update(|cx| window.update(cx, |_, window, _| window.minimize_window()))
             .map(|()| json!({}))
@@ -660,6 +697,19 @@ fn close_reopened(window: AnyWindowHandle, shell: Rc<Shell>, destroyed: bool, cx
     let _ = window.update(cx, |_, window, _| window.remove_window());
 }
 
+/// The window's picture as a report goes with it (picture.rs): its size, the colours in it, and none where the system gives
+/// none; written to `path` as the pixels' bytes, red first.
+async fn picture(window: AnyWindowHandle, path: Option<&str>, cx: &mut AsyncApp) -> Value {
+    let Some(taken) = crate::picture::of(window, cx).await else {
+        return json!({ "picture": null });
+    };
+    if let Some(path) = path {
+        let _ = std::fs::write(path, taken.as_raw());
+    }
+    let colours: std::collections::HashSet<[u8; 4]> = taken.pixels().map(|pixel| pixel.0).collect();
+    json!({ "picture": { "width": taken.width(), "height": taken.height(), "colours": colours.len() } })
+}
+
 /// A command's answer as its line: its fields, and whether it could.
 fn said(answer: Result<Value, String>) -> String {
     match answer {
@@ -670,6 +720,36 @@ fn said(answer: Result<Value, String>) -> String {
         Ok(_) => json!({ "ok": true }).to_string(),
         Err(error) => json!({ "ok": false, "error": error }).to_string(),
     }
+}
+
+/// Files dragged over the window and dropped at a place of it: `<x> <y> ["<path>", …]`.
+fn dropped(rest: &str, window: AnyWindowHandle, cx: &mut AsyncApp) -> Result<Value, String> {
+    let mut parts = rest.splitn(3, ' ');
+    let mut at = || parts.next()?.parse::<f32>().ok();
+    let (Some(x), Some(y)) = (at(), at()) else {
+        return Err("drop names where, x then y".into());
+    };
+    let paths: Vec<PathBuf> = serde_json::from_str(parts.next().unwrap_or_default())
+        .map_err(|error| format!("drop's paths aren't a JSON list: {error}"))?;
+    let position = gpui_kit::point(px(x), px(y));
+    let events = [
+        FileDropEvent::Entered {
+            position,
+            paths: ExternalPaths(paths.into_iter().collect()),
+        },
+        FileDropEvent::Pending { position },
+        FileDropEvent::Submit { position },
+    ];
+    for event in events {
+        cx.update(|cx| {
+            window.update(cx, |_, window, cx| {
+                window.dispatch_event(PlatformInput::FileDrop(event), cx);
+                window.refresh();
+            })
+        })
+        .map_err(|_| "the window has closed".to_owned())?;
+    }
+    Ok(json!({}))
 }
 
 /// The folders `choose folder` names: a JSON list of paths, or one path, the rest of the line.
@@ -775,6 +855,9 @@ fn element(element: &ElementSnapshot, node: Option<&observe::Node>) -> Value {
         said["clip"] = bounds(node.clip);
         if let Some(level) = node.node.level() {
             said["level"] = level.into();
+        }
+        if node.node.is_read_only() {
+            said["readOnly"] = true.into();
         }
         // A part whose focus is another's says where that is, there or not.
         if node.focused || node.said.as_ref().is_some_and(|said| said.focus.is_some()) {
@@ -1186,8 +1269,28 @@ async fn canvas_room(
 }
 
 /// `idle [ms]`: what the window does while nothing is asked of it: how many frames it drew in `ms`, how many it showed
-/// (more, where the scene alone moves something), and the CPU this process took for them, in ms.
-async fn idle(window: AnyWindowHandle, ms: u64, cx: &mut AsyncApp) -> Result<Value, String> {
+/// (more, where the scene alone moves something), and the CPU this process took for them, in ms; and what was read
+/// meanwhile, each read by its name and how often, as what draws a still window is what it hears.
+async fn idle(
+    view: &Entity<WindowView>,
+    window: AnyWindowHandle,
+    ms: u64,
+    cx: &mut AsyncApp,
+) -> Result<Value, String> {
+    let landed: Rc<RefCell<BTreeMap<String, u32>>> = Rc::default();
+    let reads = cx.update(|cx| {
+        let live = view.read(cx).live().cloned()?;
+        Some(live.read(cx).workspace().reads().clone())
+    });
+    let hearing = reads.as_ref().map(|reads| {
+        let landed = landed.clone();
+        reads.listen(move |event| {
+            if let ReadEvent::Landed(key) = event {
+                let mut landed = landed.borrow_mut();
+                *landed.entry(key.name.to_string()).or_default() += 1;
+            }
+        })
+    });
     let drawn = || althar_window::views::DRAWN.load(std::sync::atomic::Ordering::Relaxed);
     let shown = |cx: &mut AsyncApp| {
         cx.update(|cx| {
@@ -1201,7 +1304,11 @@ async fn idle(window: AnyWindowHandle, ms: u64, cx: &mut AsyncApp) -> Result<Val
         .timer(Duration::from_millis(ms))
         .await;
     let took = crate::cpu::spent().saturating_sub(spent);
+    if let Some((reads, id)) = reads.zip(hearing) {
+        reads.unlisten(id);
+    }
     Ok(json!({
+        "reads": *landed.borrow(),
         "drawn": drawn() - before,
         "shown": shown(cx)? - presented,
         "cpuMs": took.as_secs_f64() * 1000.,

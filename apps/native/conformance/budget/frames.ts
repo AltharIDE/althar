@@ -118,9 +118,22 @@ const count = async (app: NativeDriver, name: string, allowed: Allowed) => {
   const row = { screen: name, drawn: each('drawn'), shown: each('shown'), cpu: each('cpuMs'), allowed }
   rows.push(row)
   const over = (['drawn', 'shown', 'cpu'] as const).filter((what) => !(row[what] <= allowed[what]))
+  const reads = Object.entries((said.reads ?? {}) as Record<string, number>).map(([read, times]) => `${read} ${times}`)
   const figures = (['drawn', 'shown', 'cpu'] as const).map((what) => `${row[what].toFixed(1).padStart(7)} of ${allowed[what]}`)
   say(
     `${over.length === 0 ? 'ok  ' : 'FAIL'} ${name.slice(0, 44).padEnd(44)} ${figures.join('  ')}${over.length === 0 ? '' : `  over: ${over.join(', ')}`}`,
+  )
+  // What a window past its budget was told meanwhile.
+  if (over.length > 0) say(`       read in ${seconds} s: ${reads.length === 0 ? 'nothing' : reads.join(', ')}`)
+}
+
+/** Whether a report can go with a picture of the window: Linux has none here, with nothing compositing the run's display. */
+let pictured = process.platform === 'linux'
+const picture = async (app: NativeDriver) => {
+  const { picture: taken } = (await app.ask('picture')) as { picture: { width: number; height: number; colours: number } | null }
+  pictured ||= taken !== null && taken.width > 100 && taken.height > 100 && taken.colours >= 16
+  say(
+    `${pictured ? 'ok  ' : 'FAIL'} its picture, as a report has it: ${taken === null ? 'none' : `${taken.width}x${taken.height}, ${taken.colours} colours`}`,
   )
 }
 
@@ -151,6 +164,7 @@ try {
       await app.ask(open)
       await count(app, name, STILL)
     }
+    await picture(app)
     await app.ask('running')
     await count(app, 'A task, work running', RUNNING)
     await app.ask('motion reduce')
@@ -189,5 +203,5 @@ try {
   await stop()
   writeFileSync(join(out, 'frames.json'), `${JSON.stringify({ platform: process.platform, seconds, rows }, undefined, 2)}\n`)
 }
-const failed = rows.some((row) => (['drawn', 'shown', 'cpu'] as const).some((what) => !(row[what] <= row.allowed[what])))
+const failed = !pictured || rows.some((row) => (['drawn', 'shown', 'cpu'] as const).some((what) => !(row[what] <= row.allowed[what])))
 process.exit(failed ? 1 : 0)

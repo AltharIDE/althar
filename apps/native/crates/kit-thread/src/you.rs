@@ -53,6 +53,8 @@ pub struct MessageAttachment {
     pub alt: Option<SharedString>,
     #[serde(default)]
     pub src: Option<SharedString>,
+    /// Where its full-size original is, to save it, where `src` is a copy of the window's own.
+    pub original: Option<SharedString>,
     #[serde(default)]
     pub thumb: Option<SharedString>,
     #[serde(default)]
@@ -69,6 +71,7 @@ impl MessageAttachment {
             meta: self.meta.clone(),
             alt: self.alt.clone(),
             src: self.src.clone(),
+            original: self.original.clone(),
             thumb: self.thumb.clone(),
             width: self.width,
             height: self.height,
