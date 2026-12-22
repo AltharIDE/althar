@@ -1710,7 +1710,15 @@ impl Draws {
                     .held([Held::El(self.waiting(waiting))]);
                 vec![Held::part(turn, window, cx)]
             }
-            // A review offered, or what other tools have: until its card stands, its question in Althar's words.
+            Block::Offer(super::blocks::OfferBlock {
+                id,
+                text,
+                offer: althar_contract::NoticeItemContentOffer::Review(offer),
+                ..
+            }) => cards_view::review_offer(id, text, offer, &self.cards, &self.names)
+                .into_iter()
+                .collect(),
+            // What other tools have: until its card stands, its question in Althar's words.
             Block::Offer(offer) => vec![self.notice_line(
                 &offer.id,
                 &offer.text,

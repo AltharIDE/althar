@@ -14,6 +14,7 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
+use crate::features::team::offer::ReviewOffers;
 use crate::model::{Scope, State};
 use crate::shared::cards::changes_card::{ChangesActions, ChangesCard};
 use crate::shared::cards::draft_card::{DraftActions, DraftCard, DraftEdit};
@@ -116,6 +117,7 @@ struct Inner {
     moves: State<HashMap<String, Moving>>,
     pressed: State<HashMap<String, Pressed>>,
     drafts: RefCell<HashMap<String, (IssueDraftCard, Rc<DraftCard>)>>,
+    offers: ReviewOffers,
     scope: Scope,
 }
 
@@ -126,6 +128,7 @@ impl Cards {
         scope: &Scope,
     ) -> Cards {
         Cards(Rc::new(Inner {
+            offers: ReviewOffers::new(workspace.clone(), scope),
             workspace,
             drafting: Rc::new(conversation.clone()),
             changing: Rc::new(conversation.clone()),
@@ -136,6 +139,11 @@ impl Cards {
             drafts: RefCell::default(),
             scope: scope.clone(),
         }))
+    }
+
+    /// The reviews its lines offer.
+    pub fn offers(&self) -> &ReviewOffers {
+        &self.0.offers
     }
 
     /// An issue drafted, saving until the runtime has what the person changed.
