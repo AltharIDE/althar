@@ -403,8 +403,6 @@ impl RenderOnce for Table {
             if phase == 2 {
                 el = el.style("max-width", "none");
             }
-            // A data cell is a `cell` to a screen reader, which the suite passes over; the native tree has no such
-            // role but a grid's, so it has none.
             let mut host = div().id(ElementId::NamedChild(
                 std::sync::Arc::new(id.clone()),
                 SharedString::from(format!("cell-{j}")),
@@ -413,10 +411,10 @@ impl RenderOnce for Table {
                 host = host.role(Role::ColumnHeader);
             } else if first {
                 host = host.role(Role::RowHeader);
+            } else {
+                host = host.role(Role::Cell);
             }
-            if head || first {
-                host = host.aria_label(cell.words.clone());
-            }
+            host = host.aria_label(cell.words.clone());
             // `title={whole(widths, c, j)}`: a value longer than its column's width in characters is cut short, and
             // says itself whole.
             if let Some(widths) = &props.widths
@@ -543,6 +541,7 @@ impl RenderOnce for Table {
             .when(props.flat, |wrap| wrap.class(&STYLES, "flat"))
             .when(props.fill, |wrap| wrap.class(&STYLES, "fill"))
             .id(id.clone())
+            .attr("tabindex", tab_index.to_string())
             .on(div()
                 .id(id.clone())
                 .role(Role::Region)
