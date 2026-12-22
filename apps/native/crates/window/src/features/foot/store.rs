@@ -471,6 +471,17 @@ impl FootStore {
         })
     }
 
+    /// What the shell printed since it was last taken, for the session's own screen, which keeps it from there.
+    pub fn take_printed(&self, id: &str) -> String {
+        // Not a change of what the line shows: nothing is told of it.
+        self.core.held.quietly(|held| {
+            held.attached
+                .get_mut(id)
+                .map(|one| std::mem::take(&mut one.printed))
+                .unwrap_or_default()
+        })
+    }
+
     /// What is typed in the terminal: kept for its shell, sent in order, one write at a time, once it has started.
     pub fn typed(&self, id: &str, data: &str) {
         let known = self

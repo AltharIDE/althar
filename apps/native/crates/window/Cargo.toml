@@ -30,6 +30,8 @@ althar-kit-thread = { path = "../kit-thread", optional = true }
 althar-store = { path = "../store" }
 althar-tokens = { path = "../tokens", optional = true }
 althar-words = { path = "../words" }
+# The terminal a shell draws in (`features::foot::emulator`): its grid, its escapes, its scrollback and what is selected.
+alacritty_terminal = { version = "=0.26.0", default-features = false }
 # How a store's moves, and the workspaces' changes, reach the window: said from where they change, heard on the
 # window's thread after.
 async-channel = { version = "=2.5.0", optional = true }
