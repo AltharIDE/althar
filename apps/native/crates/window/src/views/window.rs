@@ -33,6 +33,8 @@ use super::{
     TaskScreen,
 };
 use crate::features::finder::screen::FinderOverlay;
+use crate::features::project::screen::MakesSettings;
+use crate::features::project_settings::page::ProjectSettingsScreen;
 use crate::features::start::screen::StartScreen;
 use crate::host::Hosted;
 use crate::model::Scope;
@@ -763,6 +765,9 @@ impl WindowView {
         if let Some(Screen::Settings(settings)) = self.asked_screen() {
             settings.read(cx).came_forward(cx);
         }
+        if let Some(Screen::Board(board)) = self.asked_screen() {
+            board.read(cx).came_forward(cx);
+        }
         if let Some(new) = &self.new_project {
             new.read(cx).came_forward();
         }
@@ -816,6 +821,14 @@ impl WindowView {
             .clone()
     }
 
+    /// Another computer's workspace, by name.
+    fn name_of(&self, workspace: &str) -> Option<String> {
+        self.elsewhere
+            .as_ref()
+            .and_then(|elsewhere| elsewhere(workspace))
+            .map(|one| one.name)
+    }
+
     /// What a workspace's settings hold, made the first time they are opened, and let go as their tab closes.
     fn settings_state(
         &mut self,
@@ -826,11 +839,7 @@ impl WindowView {
         if let Some(state) = self.settings.get(workspace) {
             return state.clone();
         }
-        let elsewhere = self
-            .elsewhere
-            .as_ref()
-            .and_then(|elsewhere| elsewhere(workspace))
-            .map(|one| one.name);
+        let elsewhere = self.name_of(workspace);
         let (host, preferences) = (self.host.clone(), self.preferences.clone());
         let state = cx.new(|cx| SettingsState::new(live, host, &preferences, elsewhere, cx));
         self.settings.insert(workspace.to_owned(), state.clone());
@@ -844,36 +853,46 @@ impl WindowView {
         }
         let live = self.live_of(&place.workspace)?.clone();
         let goes = self.goes.clone();
-        let screen =
-            match &place.at {
-                At::Project { project_id, .. } => {
-                    let project_id = project_id.clone();
-                    let (saved, coordinators) =
-                        (self.saved.clone(), self.coordinators_of(place, &live, cx));
-                    Screen::Board(cx.new(|cx| {
-                        ProjectScreen::new(project_id, live, goes, saved, coordinators, cx)
-                    }))
-                }
-                At::Thread { thread_id } => {
-                    let (thread_id, saved) = (thread_id.clone(), self.saved.clone());
-                    Screen::Thread(cx.new(|cx| TaskScreen::new(thread_id, live, goes, saved, cx)))
-                }
-                At::Settings { section } => {
-                    let state = self.settings_state(&place.workspace, &live, cx);
-                    Screen::Settings(cx.new(|cx| SettingsScreen::new(section, state, goes, cx)))
-                }
-                At::New => {
-                    let (host, saved) = (self.host.clone(), self.saved.clone());
-                    let new = cx.new(|cx| NewProjectScreen::new(live, host, goes, saved, cx));
-                    self.new_project = Some(new.clone());
-                    Screen::New(new)
-                }
-                _ => {
-                    let (saved, coordinators) =
-                        (self.saved.clone(), self.coordinators_of(place, &live, cx));
-                    Screen::Home(cx.new(|cx| HomeScreen::new(live, goes, saved, coordinators, cx)))
-                }
-            };
+        let screen = match &place.at {
+            At::Project { project_id, .. } => {
+                let project_id = project_id.clone();
+                let (saved, coordinators) =
+                    (self.saved.clone(), self.coordinators_of(place, &live, cx));
+                let elsewhere = self.name_of(&place.workspace);
+                let (host, of, went) = (self.host.clone(), live.clone(), goes.clone());
+                let settings: MakesSettings = Rc::new(move |project_id, board, cx| {
+                    let (host, went) = (host.clone(), went.clone());
+                    cx.new(|cx| {
+                        let elsewhere = elsewhere.as_deref();
+                        ProjectSettingsScreen::new(
+                            project_id, &of, board, host, elsewhere, went, cx,
+                        )
+                    })
+                });
+                Screen::Board(cx.new(|cx| {
+                    ProjectScreen::new(project_id, live, goes, saved, coordinators, settings, cx)
+                }))
+            }
+            At::Thread { thread_id } => {
+                let (thread_id, saved) = (thread_id.clone(), self.saved.clone());
+                Screen::Thread(cx.new(|cx| TaskScreen::new(thread_id, live, goes, saved, cx)))
+            }
+            At::Settings { section } => {
+                let state = self.settings_state(&place.workspace, &live, cx);
+                Screen::Settings(cx.new(|cx| SettingsScreen::new(section, state, goes, cx)))
+            }
+            At::New => {
+                let (host, saved) = (self.host.clone(), self.saved.clone());
+                let new = cx.new(|cx| NewProjectScreen::new(live, host, goes, saved, cx));
+                self.new_project = Some(new.clone());
+                Screen::New(new)
+            }
+            _ => {
+                let (saved, coordinators) =
+                    (self.saved.clone(), self.coordinators_of(place, &live, cx));
+                Screen::Home(cx.new(|cx| HomeScreen::new(live, goes, saved, coordinators, cx)))
+            }
+        };
         let observing = match &screen {
             Screen::Home(home) => cx.observe(home, |this: &mut WindowView, _, cx| this.moved(cx)),
             Screen::Board(board) => {
@@ -978,8 +997,10 @@ impl WindowView {
             let project = projects
                 .as_ref()
                 .and_then(|projects| projects.get(project_id));
-            let ink = project
-                .and_then(|project| project.field("ink").cloned())
+            // What is listed of it, as the store keeps it.
+            let listed = project.and_then(|project| project.field("project"));
+            let ink = listed
+                .and_then(|listed| listed.get("ink").cloned())
                 .and_then(|ink| serde_json::from_value(ink).ok())
                 .unwrap_or(althar_kit::foundations::ProjectInk::Clay);
             tabs.push(ProjectTab {
@@ -990,8 +1011,8 @@ impl WindowView {
                     .into(),
                 seed: project_id.to_owned().into(),
                 ink,
-                running: project
-                    .and_then(|project| project.field("working"))
+                running: listed
+                    .and_then(|listed| listed.get("working"))
                     .and_then(serde_json::Value::as_f64)
                     .is_some_and(|working| working > 0.0),
                 yours: 0,

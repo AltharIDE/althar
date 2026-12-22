@@ -306,9 +306,12 @@ export const launchNative = async (home: string, env: Record<string, string>, op
     // As the keyboard gives it: a click would press it, and put a field's caret where it landed.
     const focus = async () => {
       if (await unsaid()) return click()
+      const { found } = await one(steps, true)
+      // A menu's items take the arrows, not Tab, which leaves the menu.
+      const step = 'element' in found && /^menuitem/i.test(found.element.role ?? '') ? 'down' : 'tab'
       for (let stop = 0; stop < STOPS; stop++) {
         if (await has()) return
-        await hooks.ask('key tab')
+        await hooks.ask(`key ${step}`)
       }
       throw new Error(`Tab doesn’t reach ${what()} in ${STOPS} stops; ${shows(await tree())}`)
     }

@@ -163,7 +163,10 @@ impl RenderOnce for ProjectRepositories {
             group = group.note(note);
         }
         if self.on_add.is_some() || self.on_clone.is_some() {
-            let mut action = El::new().style("display", "contents");
+            let mut action = El::new()
+                .style("display", "flex")
+                .style("align-items", "center")
+                .style("gap", "8px");
             if over {
                 action = action.child(
                     el(&STYLES, "drop")

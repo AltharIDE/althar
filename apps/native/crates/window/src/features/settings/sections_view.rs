@@ -562,12 +562,7 @@ pub fn pull_requests(choices: &Rc<Choices>, author: Option<String>) -> Vec<AnyEl
         title: t.pull_request.title.into(),
         number: "#212".into(),
         text: t.pull_request.text.into(),
-        facts: SealFacts {
-            model: SAMPLE_REVIEWER.into(),
-            sha: "4e1c07a".into(),
-            passes: 2,
-            date: "2026-10-31".into(),
-        },
+        facts: sample_seal(),
     };
     parts.push(
         SettingGroup::new("reviews", t.reviews)
@@ -602,6 +597,16 @@ pub fn pull_requests(choices: &Rc<Choices>, author: Option<String>) -> Vec<AnyEl
         || choices.seal.failed();
     parts.extend(failed("reviews-failed", unkept, t.failed));
     parts
+}
+
+/// The review a sample pull request's seal says.
+pub fn sample_seal() -> SealFacts {
+    SealFacts {
+        model: SAMPLE_REVIEWER.into(),
+        sha: "4e1c07a".into(),
+        passes: 2,
+        date: "2026-10-31".into(),
+    }
 }
 
 /// The reviewer named on the sample pull request, as the web's settings name it (`setting/text.ts`).
