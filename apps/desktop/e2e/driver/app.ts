@@ -185,6 +185,10 @@ export interface Win extends Scope {
   holdRuntime(): Promise<() => Promise<void>>
   /** What uses the computer, or asks to, now: an entry a task. */
   computerUses(): Promise<ReadonlyArray<string>>
+  /** The workspaces saved, as this window's Manage workspaces lists them. */
+  savedWorkspaces(): Promise<ReadonlyArray<{ readonly id: string; readonly name: string }>>
+  /** Opens workspaces (`local`, or a saved one's id) in this window's place, each asked for before the one before it has drawn. */
+  openWorkspaces(...ids: ReadonlyArray<string>): Promise<void>
   /** Opens a saved workspace in a window of its own, beside this one. */
   openApart(workspaceId: string): Promise<void>
 }
@@ -252,7 +256,9 @@ export interface App {
   putAway(): Promise<void>
   /** Althar started again by the person on the same profile while it runs: what that launch exits with. */
   launchAgain(): Promise<number | null>
-  /** The names of the windows that show, in order: a workspace's window parked behind another's isn't one. */
+  /** The names of Althar's windows, those parked behind another among them, sorted. */
+  windows(): Promise<ReadonlyArray<string>>
+  /** The names of the windows that show, sorted: a workspace's window parked behind another's isn't one. */
   showing(): Promise<ReadonlyArray<string>>
   /** Answers the folder picker with `path`, or several, as if the person chose them. */
   chooseFolder(path: string | ReadonlyArray<string>): Promise<void>

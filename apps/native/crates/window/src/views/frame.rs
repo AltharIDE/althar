@@ -80,6 +80,17 @@ impl Frame {
         true
     }
 
+    /// Draws a window it holds parked, for a spec to read what it would show, until it is given back the one it had: the
+    /// window stays parked, and so does what it does.
+    #[cfg(feature = "test-hooks")]
+    pub fn draw_instead(&mut self, id: &str, cx: &mut Context<Frame>) -> Option<String> {
+        let at = self.windows.iter().position(|(one, _)| one == id)?;
+        let before = self.shown_id().to_owned();
+        self.shown = at;
+        cx.notify();
+        Some(before)
+    }
+
     /// Shows `view` over the window shown, in place of what showed there; none takes it away.
     pub fn show_over(&mut self, view: Option<AnyView>, cx: &mut Context<Frame>) {
         self.over = view;

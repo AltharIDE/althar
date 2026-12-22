@@ -26,13 +26,19 @@ pub struct WindowHooks {
     /// The workspace the window in front is on; none while no window of Althar's is in front.
     focused: Mutex<Option<String>>,
     told: async_channel::Sender<Told>,
+    /// A workspace elsewhere's name, by the id it is saved under.
+    name_of: Box<dyn Fn(&str) -> Option<String> + Send + Sync>,
 }
 
 impl WindowHooks {
-    pub fn new(told: async_channel::Sender<Told>) -> WindowHooks {
+    pub fn new(
+        told: async_channel::Sender<Told>,
+        name_of: impl Fn(&str) -> Option<String> + Send + Sync + 'static,
+    ) -> WindowHooks {
         WindowHooks {
             focused: Mutex::new(None),
             told,
+            name_of: Box::new(name_of),
         }
     }
 
@@ -62,10 +68,8 @@ impl AttentionHooks for WindowHooks {
             thread_id: thread_id.to_owned(),
         });
     }
-    /// Only this computer's workspace has a window yet (workspaces elsewhere come with wave 6), and its notifications
-    /// carry no name.
-    fn workspace_name(&self, _workspace_id: &str) -> Option<String> {
-        None
+    fn workspace_name(&self, workspace_id: &str) -> Option<String> {
+        (self.name_of)(workspace_id)
     }
     /// Updates hear it from the services themselves; the window shows nothing of it yet.
     fn working(&self, _now: bool) {}
@@ -84,7 +88,14 @@ mod tests {
     #[test]
     fn tells_the_windows_thread_of_a_click_and_of_what_waits_and_reads_what_is_in_front() {
         let (told, hearing) = async_channel::unbounded();
-        let hooks = WindowHooks::new(told);
+        let hooks = WindowHooks::new(told, |id| {
+            (id == "remote_1").then(|| "hetzner-01".to_owned())
+        });
+        assert_eq!(
+            hooks.workspace_name("remote_1").as_deref(),
+            Some("hetzner-01")
+        );
+        assert_eq!(hooks.workspace_name("remote_2"), None);
         assert_eq!(hooks.focused_workspace(), None);
         hooks.focused(Some("local".into()));
         assert_eq!(hooks.focused_workspace().as_deref(), Some("local"));

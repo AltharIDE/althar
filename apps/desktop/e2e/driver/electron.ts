@@ -194,6 +194,11 @@ const windowOn = (electronApp: ElectronApplication, page: Page): Win => ({
   scrollTo: (px) => scroller(page).evaluate((element, px) => void (element.scrollTop = px), px),
   holdRuntime: () => holdRuntime(page),
   computerUses: () => page.evaluate(async () => (await window.althar.computer!.states()).map((one) => one.taskId)),
+  savedWorkspaces: () => page.evaluate(async () => (await window.althar.workspaces!.list()).map(({ id, name }) => ({ id, name }))),
+  openWorkspaces: (...ids) =>
+    page.evaluate((ids) => {
+      for (const id of ids) void window.althar.workspaces!.open(id)
+    }, ids),
   openApart: (id) => page.evaluate((id) => window.althar.workspaces!.openApart!(id), id).then(() => {}),
 })
 
@@ -313,7 +318,11 @@ export const launchElectron = async (home: string, env: Record<string, string>, 
           stdio: 'ignore',
         }),
       ),
-    showing: async () => (await shownWindows(electronApp)).map(String),
+    windows: async () => {
+      const pages = electronApp.windows().filter((one) => one.url().includes('/renderer/index.html'))
+      return (await Promise.all(pages.map((one) => windowIdOf(electronApp, one)))).map(String).toSorted()
+    },
+    showing: async () => (await shownWindows(electronApp)).map(String).toSorted(),
     chooseFolder: (path) => chooseFolder(electronApp, path),
     chooseSave: (path) =>
       electronApp.evaluate(({ dialog }, path) => {

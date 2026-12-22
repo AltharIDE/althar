@@ -60,13 +60,11 @@ pub fn answer(line: &str, shell: &Rc<Shell>, cx: &mut AsyncApp) -> Option<Result
             let windows: Vec<Value> = shell
                 .os_windows()
                 .iter()
-                .flat_map(|(window, frame)| {
-                    let frame = frame.read(cx);
-                    let shown = frame.shown_id().to_owned();
-                    let window = window.window_id().as_u64();
-                    frame.ids().into_iter().map(move |workspace| {
+                .flat_map(|window| {
+                    let shown = window.frame.read(cx).shown_id().to_owned();
+                    window.views(cx).into_iter().map(move |(workspace, view)| {
                         json!({
-                            "id": super::name_of(window, &workspace),
+                            "id": super::name_of(&view),
                             "shown": workspace == shown && !PUT_AWAY.load(Ordering::SeqCst),
                             "workspace": workspace,
                         })
