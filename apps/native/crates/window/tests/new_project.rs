@@ -854,3 +854,22 @@ fn on_another_computers_workspace_is_made_of_what_is_found_there_and_never_of_th
     settled(&opened, &model);
     assert_eq!(asked(&opened, "PlaceRepository")[0]["grant"], "there");
 }
+
+#[test]
+fn an_address_pasted_on_the_welcome_is_chosen_to_clone_and_names_the_project_once() {
+    let there = opened_as("home_studio", FakeWorkspace::new());
+    there.calls.answer("FindWorkspaceFolders", |_| {
+        Ok(json!({ "lookedIn": [], "place": { "grant": "there", "where": "/srv/code" }, "repositories": [] }))
+    });
+    let (opened, model) = tab_on(there, Some("studio"), FakeHost::default(), Vec::new());
+    model.clone_pasted("https://github.com/charrette/althar.git");
+    settled(&opened, &model);
+    let draft = model.draft();
+    assert_eq!(
+        (draft.way, draft.clones.len(), draft.name.as_str()),
+        (Some(Way::Clone), 1, "Althar")
+    );
+    // Pasted again on the same draft, it stays chosen.
+    model.clone_pasted("https://github.com/charrette/althar.git");
+    assert_eq!(model.draft().clones.len(), 1);
+}

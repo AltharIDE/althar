@@ -17,15 +17,31 @@ use super::flow::fill;
 
 use crate::tree::{Props, Registry};
 
+/// What takes the model picked.
+type HandTo = Rc<dyn Fn(ModelInfo, &mut Window, &mut App)>;
+/// Opens every model, given what hands the step to the one picked there.
+type OnBrowse = Rc<dyn Fn(HandTo, &mut Window, &mut App)>;
+
 const STUCK: &str = "src/thread/Stuck/Stuck.tsx";
 
 pub fn register(registry: &mut Registry) {
     registry.component(STUCK, "Stuck", |props, window, cx| {
         part(props, window, cx).into_any_element()
     });
+    #[cfg(feature = "composer")]
+    registry.local(
+        "src/thread/Stuck/Stuck.stories.tsx",
+        "HandingOn",
+        browsed::handing_on,
+    );
 }
 
 pub fn part(props: &Props, window: &mut Window, cx: &mut App) -> El {
+    stuck(props, None).into_el(window, cx)
+}
+
+/// The step, as its props say it: `browse` opens every model, in place of the story's own `onBrowse`.
+fn stuck(props: &Props, browse: Option<OnBrowse>) -> Stuck {
     // Words, and what sits among them in their line (a path in code).
     let what = fill(El::new(), props.nodes("what"));
     let mut stuck = Stuck::new(props.id(), props.text("step"), what)
@@ -62,9 +78,10 @@ pub fn part(props: &Props, window: &mut Window, cx: &mut App) -> El {
                     }
                 }
             }),
-            on_browse: on_browse.map(|on| {
-                Rc::new(move |_, _: &mut Window, _: &mut App| on.call(()))
-                    as Rc<dyn Fn(_, &mut Window, &mut App)>
+            on_browse: browse.or_else(|| {
+                on_browse.map(|on| {
+                    Rc::new(move |_, _: &mut Window, _: &mut App| on.call(())) as OnBrowse
+                })
             }),
             count: hand_on.get::<f64>("count"),
         });
@@ -105,5 +122,97 @@ pub fn part(props: &Props, window: &mut Window, cx: &mut App) -> El {
             _ => HeadingLevel::H4,
         });
     }
-    stuck.into_el(window, cx)
+    stuck
+}
+
+/// The stories' `HandingOn`: the consumer's wiring, with every model in the browser, where picking one hands it the step.
+#[cfg(feature = "composer")]
+mod browsed {
+    use std::collections::HashMap;
+
+    use althar_kit_composer::model_browser::{ModelBrowser, ModelBrowserProps};
+    use gpui_kit::{AnyElement, ParentElement as _, SharedString, Styled as _, div};
+
+    use super::*;
+    use crate::stories::composer::{
+        model_browser::runtimes,
+        model_pick::{effort_for, models},
+    };
+
+    /// What is open, and what is pinned: the stories' own pins.
+    struct Browsing {
+        hand_to: Option<HandTo>,
+        pins: Vec<SharedString>,
+    }
+
+    pub fn handing_on(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
+        let id = props.id();
+        let kept = window.use_keyed_state((id.clone(), "browsing"), cx, |_, _| Browsing {
+            hand_to: None,
+            pins: [
+                "claude-opus-5",
+                "gpt-5.2-codex",
+                "claude-sonnet-5",
+                "gemini-3-pro",
+                "kimi-k2",
+            ]
+            .map(SharedString::from)
+            .to_vec(),
+        });
+        let rendered = props
+            .rendered_props(STUCK)
+            .expect("the export's own render of it");
+        let open = kept.clone();
+        let step = stuck(
+            &rendered,
+            Some(Rc::new(
+                move |hand_to, window: &mut Window, cx: &mut App| {
+                    open.update(cx, |kept, _| kept.hand_to = Some(hand_to));
+                    window.refresh();
+                },
+            )),
+        );
+        let now = kept.read(cx);
+        let Some(hand_to) = now.hand_to.clone() else {
+            return div().w_full().child(step).into_any_element();
+        };
+        let away = props.str("away").map(str::to_owned);
+        let offered: Vec<ModelInfo> = models()
+            .into_iter()
+            .filter(|model| model.id != "claude-opus-5" && away.as_deref() != Some(&*model.runtime))
+            .collect();
+        let (listed, closed, pinned) = (offered.clone(), kept.clone(), kept.clone());
+        let browser = ModelBrowser::new(
+            (id, "browser"),
+            ModelBrowserProps {
+                models: offered,
+                runtimes: runtimes(),
+                pins: now.pins.clone(),
+                ..ModelBrowserProps::default()
+            },
+        )
+        .default_effort(|model| effort_for(model, &HashMap::new()))
+        .on_close(move |window, cx| {
+            closed.update(cx, |kept, _| kept.hand_to = None);
+            window.refresh();
+        })
+        .on_toggle_pin(move |id, window, cx| {
+            pinned.update(cx, |kept, _| {
+                match kept.pins.iter().position(|pin| *pin == id) {
+                    Some(at) => drop(kept.pins.remove(at)),
+                    None => kept.pins.push(id),
+                }
+            });
+            window.refresh();
+        })
+        .on_set_default_effort(|_, _, _, _| {})
+        .on_pick(move |id, window, cx| {
+            kept.update(cx, |kept, _| kept.hand_to = None);
+            if let Some(model) = listed.iter().find(|model| model.id == id) {
+                hand_to(model.clone(), window, cx);
+            }
+            window.refresh();
+        });
+        div().w_full().child(step).child(browser).into_any_element()
+    }
 }

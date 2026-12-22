@@ -14,7 +14,7 @@
 //! - `thread end`: or there at once;
 //! - `page open <url>`, `page link <url>`: opens a page beside the conversation on show, whatever the setting, or as a link
 //!   pressed in it goes; `page state`, `page eval <script>`, `page close`: what it shows, what a script says in it, gone;
-//! - `web canvas`, `web eval <script>`, `web reload <script>`: the canvas drawn in a page of its own: its address and
+//! - `web canvas`, `web where`, `web eval <script>`, `web reload <script>`: the canvas drawn in a page of its own: its address and
 //!   profile, what a script comes to in it, and it loaded again with a script run before its own;
 //! - `canvas open <id> [version]`: opens a canvas beside the conversation on show, answered once it is drawn;
 //! - `canvas room <id>`: a canvas drawn as in its artifact's own room, its head's actions over it, answered once drawn;
@@ -49,6 +49,7 @@
 //!   for it: each observed part (its role, label, value, description, states, box and whether it shows), each line of
 //!   text painted (its words, box and whether it shows), and the window as `window` says it;
 //! - `blur`: takes the keys from whatever has them, as a page's `blur()`;
+//! - `hand …`: the person's hand, one movement at a time: a key held, the pointer pulled past the window's edge (hand.rs);
 //! - `window`: the window's inner size, its scale, the theme it shows and whether motion is reduced;
 //! - `appearance light|dark`: shows the kit's theme, as a page's `prefers-color-scheme` does Electron's;
 //! - `motion reduce|full`: reduces motion or lets it play, as a page's `prefers-reduced-motion` does;
@@ -73,9 +74,12 @@
 //! - `menu`, `menu workspaces`: the app's menus, by their labels, and whether a bar shows them; or picks Workspaces;
 //! - `go <address>`: goes to an address as the window writes them (`state`'s `asked`);
 //! - `watch <label>`, `watched <label>`: whether a part by that label shows in any frame drawn from then on;
+//! - `timed <label>`, `took`: how long the last press took to show in the part by that label, in ms (timed.rs);
 //! - `memory`: what the app holds, in MB;
 //! - `computers`: the tasks that use the computer, or ask to;
-//! - `runtime`: its process; `runtime hold`, `runtime release`: holds what the window sends it, or sends it on (hold.rs);
+//! - `online true`, `online false`: the computer's connection, as if it were there or gone;
+//! - `runtime`: its process; `runtime hold`, `runtime release`: holds what the window sends it (`runtime hold TryAgain`,
+//!   that call alone), or sends it on (hold.rs);
 //! - `attention catch`, `attention away|back`, `attention`, `attention click`: catches notifications, the count and what
 //!   keeps this computer awake; has the person be in another app, or back; what was caught; clicks the last notification, or with a title after it, the last of that title;
 //! - `power battery|mains`: what powers this computer, once attention is caught;
@@ -104,7 +108,9 @@
 //! `ALTHAR_WINDOW_CLOCK` fixes the window's clock from its first screen (watch.rs).
 
 mod app;
+mod hand;
 mod hold;
+mod timed;
 mod watch;
 
 use std::cell::RefCell;
@@ -376,8 +382,12 @@ fn on_window(
     session: &mut Session,
     cx: &mut AsyncApp,
 ) -> String {
+    if line.starts_with("click ") {
+        timed::pressed();
+    }
     match line {
         "tree" => said(tree(window, cx)),
+        _ if line.starts_with("hand ") => said(hand::answer(line, window, cx)),
         "window" => said(facts(window, cx)),
         "close" => said(
             cx.update(|cx| window.update(cx, |_, window, _| window.remove_window()))
@@ -536,9 +546,11 @@ async fn workspace_command(
             .map(|view| json!({ "id": name_of(&view) })),
         ["state", "workspace"] => {
             let state = controller.state(owner);
+            let device = (state.identity.as_ref()).map(|identity| identity.device_id.clone());
             Ok(json!({
                 "connection": state.connection,
                 "role": state.identity.map(|identity| identity.role),
+                "device": device,
             }))
         }
         ["apart", id] => controller
@@ -687,6 +699,12 @@ async fn run(
             let _ = window.update(cx, |_, window, _| watch(label, window));
             Ok(json!({}))
         }
+        ["timed", ..] => {
+            let label = line.trim().trim_start_matches("timed ").to_owned();
+            let _ = window.update(cx, |_, window, _| timed::start(label, window));
+            Ok(json!({}))
+        }
+        ["took"] => Ok(timed::took()),
         ["watched", ..] => {
             let label = line.trim().trim_start_matches("watched ");
             let seen = WATCHED.lock().ok();
@@ -803,6 +821,7 @@ async fn run(
         ["page", "accessible"] => page_accessible(cx).await,
         ["page", "close"] => page_close(view, cx),
         ["web", "canvas"] => web_canvas(cx).await,
+        ["web", "where"] => Ok(json!({ "bounds": cx.update(|cx| canvas_laid_out(cx)) })),
         ["web", "eval", ..] => {
             let script = line.splitn(3, ' ').nth(2).unwrap_or("");
             web_eval(script, cx)
@@ -1774,6 +1793,12 @@ async fn web_canvas(cx: &mut AsyncApp) -> Result<Value, String> {
     };
     let address = web_eval("location.href", cx).await?;
     Ok(json!({ "canvas": { "address": address, "profile": profile } }))
+}
+
+/// `web where`: where the canvas is laid out in the window.
+fn canvas_laid_out(cx: &App) -> Option<Value> {
+    let page = crate::pages::canvas_page(cx)?;
+    Some(bounds(page.read(cx).page()?.read(cx).laid_out_in()?))
 }
 
 /// `web eval <script>`: runs a JSON string of a script in the canvas's page, as a person's press would run one: what it
