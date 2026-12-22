@@ -6,7 +6,7 @@ use std::rc::Rc;
 use althar_kit::primitives::ModelInfo;
 use althar_kit_composer::{
     composer::{Composer, ComposerHandlers, ComposerProps},
-    model_pick::{ModelPick, ModelPickProps},
+    model_pick::{ModelPick, ModelPickProps, Opens},
     place_pick::{Pickers, PlacePick, PlacePickProps},
 };
 use gpui_kit::{AnyElement, App, ElementId, IntoElement, ParentElement as _, SharedString, Window};
@@ -52,10 +52,10 @@ struct Kept {
 
 /// `ChatModel`: who answers, the person's pins.
 fn chat_model(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
-    chat_pick(props.id(), window, cx).into_any_element()
+    chat_pick(props.id(), Opens::default(), window, cx).into_any_element()
 }
 
-fn chat_pick(id: ElementId, window: &mut Window, cx: &mut App) -> ModelPick {
+pub fn chat_pick(id: ElementId, placement: Opens, window: &mut Window, cx: &mut App) -> ModelPick {
     let kept = window.use_keyed_state(id.clone(), cx, |_, _| Kept {
         id: "claude-opus-5".into(),
         effort: None,
@@ -81,6 +81,7 @@ fn chat_pick(id: ElementId, window: &mut Window, cx: &mut App) -> ModelPick {
             default_effort: default,
             owner: "Chat".into(),
             count: Some(list.len() as f64),
+            placement,
             ..ModelPickProps::default()
         },
     )
@@ -117,10 +118,12 @@ fn in_the_composer(props: &Props, window: &mut Window, cx: &mut App) -> AnyEleme
             window.refresh();
         }
     });
-    let picker =
-        Pickers::new()
-            .child(place)
-            .child(chat_pick((id.clone(), "chat").into(), window, cx));
+    let picker = Pickers::new().child(place).child(chat_pick(
+        (id.clone(), "chat").into(),
+        Opens::default(),
+        window,
+        cx,
+    ));
     let (change, submit) = (draft.clone(), draft.clone());
     Composer::new(
         (id, "composer"),
