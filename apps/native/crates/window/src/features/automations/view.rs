@@ -53,7 +53,8 @@ use crate::state::Saved;
 use crate::views::Goes;
 use crate::views::live::{Live, scope};
 
-static STYLES: Module = Module::new("renderer/features/automations/Automations.module.css");
+pub(super) static STYLES: Module =
+    Module::new("renderer/features/automations/Automations.module.css");
 static PENDING: Module = Module::new("renderer/shared/window/Pending.module.css");
 
 /// What the tab says of when each runs next moves on with the clock, a minute at a time.
@@ -215,7 +216,7 @@ impl AutomationsScreen {
     }
 
     /// Opens a new one, blank or from the starter named.
-    fn open_new(&mut self, starter: Option<&str>, cx: &mut Context<AutomationsScreen>) {
+    pub fn open_new(&mut self, starter: Option<&str>, cx: &mut Context<AutomationsScreen>) {
         let all = starters();
         let starter = all.iter().find(|one| Some(one.id) == starter);
         let definition = new_definition(self.lead(cx), starter, None);
@@ -353,6 +354,7 @@ impl AutomationsScreen {
                 saved: &self.saved,
             },
             stage: AutomationStage::Kept,
+            holds: false,
             writing: false,
             prompt_missing: false,
             busy: false,
@@ -477,6 +479,7 @@ impl AutomationsScreen {
                 saved: &self.saved,
             },
             stage: AutomationStage::Kept,
+            holds: false,
             writing: true,
             prompt_missing: missing.cloned(),
             busy: false,

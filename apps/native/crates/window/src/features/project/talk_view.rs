@@ -31,6 +31,7 @@ use super::card_view::{CardAct, Cards, card, drafting};
 use super::clear_chat::{ClearKind, cleared_line_shown, command};
 use super::drafting_card::Placed;
 use super::talk::TalkModel;
+use crate::features::automations::thread_view::{AutomationCards, CardsWith, automation};
 use crate::features::browser::host::{opens, reopens};
 use crate::features::browser::opener::{ConversationRuns, PageRun, run_cards_of};
 use crate::features::team::ChangesTeam;
@@ -49,11 +50,12 @@ use crate::shared::conversation::composer::Sending;
 use crate::shared::conversation::{Composing, Hears};
 use crate::shared::dictation::view::dictating;
 use crate::shared::dictation::{Destination, Voice, voice_of};
+use crate::shared::models::agents::can_pick;
 use crate::shared::models::view::model_choice;
 use crate::shared::thread::blocks::Block;
 use crate::shared::thread::kit as thread_kit;
 use crate::shared::thread::view::{
-    Answering, Draws, PartReads, ThreadAct, earlier_turns, ending_of,
+    Answering, DrawAutomation, Draws, PartReads, ThreadAct, earlier_turns, ending_of,
 };
 use crate::shared::ticks::Ticks;
 use crate::shared::words::{MINUTE, SECOND};
@@ -105,6 +107,7 @@ pub struct TalkScreen {
     made_of: Option<MadeOf>,
     heard: u64,
     parts: PartReads,
+    automations: Rc<AutomationCards>,
     code: CodeBeside,
     answers: BTreeMap<String, Answering>,
     /// The drafts whose plan the person asked for.
@@ -192,6 +195,7 @@ impl TalkScreen {
             project_id: project_id.to_owned(),
             holds: Holds::new(workspace.clone()),
             parts: PartReads::new(workspace.clone(), &scope),
+            automations: Rc::new(AutomationCards::new(workspace.clone(), project_id, &scope)),
             code: CodeBeside::new(workspace, thread_id, &scope),
             live,
             goes,
@@ -424,6 +428,48 @@ impl TalkScreen {
         cx.notify();
     }
 
+    /// How the automations' cards of the thread are drawn.
+    fn automation(
+        &self,
+        head: &CoordinatorSnapshot,
+        cx: &mut Context<TalkScreen>,
+    ) -> DrawAutomation {
+        let me = cx.entity().downgrade();
+        let with = CardsWith {
+            project: head.project.name.clone(),
+            known: self
+                .model
+                .models()
+                .map(|known| known.to_vec())
+                .unwrap_or_default(),
+            agents: (self.model.agents().unwrap_or_default().into_iter())
+                .filter(can_pick)
+                .collect(),
+            saved: self.saved.clone(),
+            on_open: Rc::new(move |automation, _, cx| {
+                let _ = me.update(cx, |this, cx| this.open_automation(automation, cx));
+            }),
+        };
+        let cards = self.automations.clone();
+        Rc::new(move |id, card| automation(id, &cards.card(id, card), &with))
+    }
+
+    /// Opens an automation's own page, in the project's Automations.
+    fn open_automation(&mut self, automation: &str, cx: &mut Context<TalkScreen>) {
+        let place = Place {
+            workspace: self.model.workspace().id.clone(),
+            at: At::Project {
+                project_id: self.project_id.clone(),
+                search: ProjectSearch {
+                    room: Some("automations".into()),
+                    section: None,
+                    automation: Some(automation.to_owned()),
+                },
+            },
+        };
+        self.goes.go(place, cx);
+    }
+
     /// What the cards of the coordinator's tasks are drawn from.
     fn cards(&self, placed: &Rc<Placed>, cx: &mut Context<TalkScreen>) -> Rc<Cards> {
         let me = cx.entity().downgrade();
@@ -523,6 +569,7 @@ impl TalkScreen {
         let made = Rc::new(Made {
             draws: Rc::new(Draws {
                 thread_id: self.model.thread_id().to_owned(),
+                task_id: None,
                 project: head.project.name.clone(),
                 worktree: None,
                 session: head.session.clone(),
@@ -533,6 +580,7 @@ impl TalkScreen {
                     Rc::new(move |id, task, _, _| Some(card(id, task, &cards)))
                 }),
                 small: None,
+                automation: Some(self.automation(head, cx)),
                 cards: self.model.cards().clone(),
                 retryable: head.retryable == Some(true),
                 ways_out: !busy,

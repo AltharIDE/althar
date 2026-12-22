@@ -2684,6 +2684,7 @@ fn record(core: &Core, line: &LineBox, kept: usize, window: &mut Window) {
         .fold(first.descent.round(), Pixels::max);
     joined.text = words.into();
     painted.push(joined.clone());
+    #[cfg(feature = "test-support")]
     if line.ellipsis.is_none() && (line.frags.iter()).any(|frag| matches!(frag.part, Part::Atom(_)))
     {
         crate::observe::set_among(&joined, runs(core, line, &joined));
@@ -2691,7 +2692,7 @@ fn record(core: &Core, line: &LineBox, kept: usize, window: &mut Window) {
 }
 
 /// A line's words between the boxes set among them, each run where it stands.
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(feature = "test-support")]
 fn runs(core: &Core, line: &LineBox, whole: &gpui_kit::PaintedText) -> Vec<gpui_kit::PaintedText> {
     let Some(start) = line.frags.iter().find_map(|frag| match frag.part {
         Part::Text { .. } => Some(whole.bounds.left() - frag.x),

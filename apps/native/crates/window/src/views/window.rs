@@ -395,6 +395,9 @@ impl WindowView {
         };
         let ready = match self.screen(&key, &place, cx) {
             Some(screen) => {
+                if let (Screen::Board(board), At::Project { search, .. }) = (&screen, &place.at) {
+                    board.update(cx, |board, cx| board.arrive(search, cx));
+                }
                 screen.set_shown(true, cx);
                 self.shown.insert(key, true);
                 screen.ready(cx)

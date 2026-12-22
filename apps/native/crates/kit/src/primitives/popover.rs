@@ -178,6 +178,12 @@ impl Popover {
         self
     }
 
+    /// What the panel is called, for a screen reader.
+    pub fn label(mut self, label: impl Into<SharedString>) -> Popover {
+        self.props.label = label.into();
+        self
+    }
+
     pub fn initial_focus(mut self, initial_focus: InitialFocus) -> Popover {
         self.props.initial_focus = initial_focus;
         self

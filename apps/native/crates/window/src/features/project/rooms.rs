@@ -34,6 +34,11 @@ impl Room {
         Room::Settings,
     ];
 
+    /// The room an address names.
+    pub fn named(name: &str) -> Option<Room> {
+        Room::ALL.into_iter().find(|room| room.as_str() == name)
+    }
+
     /// As data names it.
     pub fn as_str(self) -> &'static str {
         match self {

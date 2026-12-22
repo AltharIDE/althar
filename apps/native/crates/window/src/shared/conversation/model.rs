@@ -16,7 +16,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::{Rc, Weak};
 
-use althar_client::reads::{Heard, Read, Watch};
+use althar_client::reads::{Heard, Place, Read, Watch, touches};
 use althar_client::{Failed, Hearing, Press, Workspace, command_id};
 use althar_contract::{
     Call, ContextUse, CoordinatorSnapshot, CoordinatorSnapshotAccepting, FieldAnswer,
@@ -47,6 +47,11 @@ pub trait Head: 'static {
     /// The task it is of, whose own card moves its head too, as a task it waits for does.
     fn task_id(&self) -> Option<&str> {
         None
+    }
+    /// Whether a change to this place moves it, though it belongs to no thread, as its project's name or rules, or what
+    /// the project runs, which every thread of it says.
+    fn stands_at(&self, _place: &Place) -> bool {
+        false
     }
     /// The head with what happens now in it, where it says that and this moves it: what its agent and Althar leave
     /// running, how full its agent's context is.
@@ -94,6 +99,9 @@ impl Head for ThreadSnapshot {
     fn task_id(&self) -> Option<&str> {
         Some(&self.task.id)
     }
+    fn stands_at(&self, place: &Place) -> bool {
+        matches!(place, Place::Threads(project) if *project == self.project.id)
+    }
     fn heard(&self, event: &HeardLiveLaneEvent) -> Option<ThreadSnapshot> {
         // What Althar runs of the project, whole each time: this task's, which the pill over the composer shows.
         if let HeardLiveLaneEvent::Launches(event) = event {
@@ -127,7 +135,22 @@ impl Head for CoordinatorSnapshot {
     fn accepting(&self) -> Option<&CoordinatorSnapshotAccepting> {
         self.accepting.as_ref()
     }
+    /// What is connected moves every coordinator's, too.
+    fn stands_at(&self, place: &Place) -> bool {
+        match place {
+            Place::Coordinator(None) => true,
+            Place::Threads(project) => *project == self.project.id,
+            _ => false,
+        }
+    }
     fn heard(&self, event: &HeardLiveLaneEvent) -> Option<CoordinatorSnapshot> {
+        // What Althar runs of the project, whole each time: Run's list, its count and what the header says of it.
+        if let HeardLiveLaneEvent::Launches(event) = event {
+            return (event.project_id == self.project.id).then(|| CoordinatorSnapshot {
+                launches: event.launches.clone(),
+                ..self.clone()
+            });
+        }
         let session = session_heard(self.session.as_ref(), &self.thread_id, event)?;
         Some(CoordinatorSnapshot {
             session: Some(session),
@@ -236,7 +259,7 @@ impl<S: Head> Conversation<S> {
     }
 
     /// Hears what moves its head, while it shows: a change of its thread other than an item's, which the store has, or
-    /// of its task's card, read for once gathered; and what happens now in it, put in the head as it comes.
+    /// of its task's card, or of its project, read for once gathered; and what happens now in it, put in the head as it comes.
     fn hear(&self) {
         let heard_by = |inner: &Weak<Inner<S>>| {
             inner
@@ -260,7 +283,12 @@ impl<S: Head> Conversation<S> {
                 && conversation
                     .head()
                     .is_some_and(|head| head.task_id() == Some(touching.aggregate_id.as_str()));
-            if own || card {
+            let project = || {
+                let places = touches(touching);
+                (conversation.head())
+                    .is_some_and(|head| places.iter().any(|place| head.stands_at(place)))
+            };
+            if own || card || project() {
                 conversation.gather();
             }
         });

@@ -141,6 +141,12 @@ impl ControlCenter {
         }
     }
 
+    /// What the panel is called, in place of the kit's word.
+    pub fn label(mut self, label: impl Into<SharedString>) -> ControlCenter {
+        self.popover = self.popover.label(label);
+        self
+    }
+
     pub fn width(mut self, width: f32) -> ControlCenter {
         self.popover = self.popover.width(width);
         self
