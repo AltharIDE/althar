@@ -144,7 +144,8 @@ first press put it.
 
 One entry per laid-out line, whitespace collapsed, in reading order (top to
 bottom, then left to right). Text that is painted but hidden (opacity 0, or
-clipped away entirely, by an ancestor or by the frame) is left out.
+clipped away entirely, by an ancestor or by the frame) is left out; a line
+partly past what clips it is whole.
 
 A line is the inline text of one block on one line: a paragraph's bold word
 and link are on its line, while a chip, a field, a flex item or anything

@@ -2,7 +2,7 @@
 //! and kept only where it still has the same workspace, at once, put back where the app refuses it. A host with
 //! another workspace isn't this one any more: it can be saved beside it instead, without opening it.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use althar_client::elsewhere::model::{CheckedWorkspace, RemoteWorkspace};
@@ -88,6 +88,7 @@ pub struct Edit {
     host: Rc<dyn EditHost>,
     workspace: RemoteWorkspace,
     state: RefCell<State>,
+    drawn: Cell<bool>,
 }
 
 impl Edit {
@@ -108,7 +109,13 @@ impl Edit {
             host,
             workspace,
             state: RefCell::new(state),
+            drawn: Cell::new(false),
         }))
+    }
+
+    /// Whether it is drawn for the first time.
+    pub fn opens(&self) -> bool {
+        !self.drawn.replace(true)
     }
 
     pub fn workspace(&self) -> &RemoteWorkspace {

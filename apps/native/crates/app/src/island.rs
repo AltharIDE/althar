@@ -18,11 +18,6 @@
 //! - **Only a notch on the primary screen is gone round**, and it is looked for once, as Althar starts: GPUI places a
 //!   window from its screen's corner and its Mac displays don't say where they are among the others, and it can't
 //!   move a window, so screens that change (Electron looks again 400 ms after) aren't followed.
-//! - **Looking at the pointer redraws the island.** GPUI gives an app the pointer's place only as its last event
-//!   said it, and a window that lets the pointer through hears none; the one public call that asks the system afresh
-//!   is `Window::bounds_changed`, which also asks for a frame. So while the island shows it is drawn again every
-//!   80 ms, where Electron's look costs nothing. A `Window` method that only reads the platform's pointer
-//!   (`PlatformWindow::mouse_position`, there already) is the patch that ends it.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -332,12 +327,10 @@ impl Island {
         self.front.set(front);
         let was = self.stands.get();
         let measured = self.measured.get().map(island_drawn);
-        let looked = island.update(cx, |_, window, cx| {
-            // GPUI says the pointer from the window's own corner, so the window is at nothing here. It is asked
-            // afresh (see the module's doc on what that costs) only where the answer is read: while the island shows.
+        let looked = island.update(cx, |_, window, _| {
+            // GPUI says the pointer from the window's own corner, so the window is at nothing here.
             let pointer = if was.visible && !front_now {
-                window.bounds_changed(cx);
-                let at = window.mouse_position();
+                let at = window.pointer_now();
                 Point {
                     x: f64::from(f32::from(at.x)),
                     y: f64::from(f32::from(at.y)),
