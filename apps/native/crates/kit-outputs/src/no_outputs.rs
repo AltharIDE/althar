@@ -89,6 +89,7 @@ impl RenderOnce for NoOutputs {
                 El::new()
                     .class(&STYLES, "file")
                     .tag("li")
+                    .attr("title", path.clone())
                     // Its own id, for the arrival it animates.
                     .id(item.clone())
                     .style("opacity", opacity.to_string())

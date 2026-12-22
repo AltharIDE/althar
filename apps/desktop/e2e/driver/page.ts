@@ -92,19 +92,13 @@ const nativeInside = async (home: string, camera: boolean, options: LaunchOption
   mkdirSync(join(home, 'profile'), { recursive: true })
   if (!existsSync(kept)) writeFileSync(kept, JSON.stringify({ keepWorkingOnClose: true }))
   const folder = mkdtempSync(join(tmpdir(), 'althar-page-'))
-  const app = await launch(
-    home,
-    {
-      ALTHAR_QUIT_WITHOUT_ASKING: '0',
-      ...(camera ? { ALTHAR_WEB_FAKE_MEDIA: '1' } : {}),
-    },
-    options,
-  )
+  const app = await launch(home, { ALTHAR_QUIT_WITHOUT_ASKING: '0', ...(camera ? { ALTHAR_WEB_FAKE_MEDIA: '1' } : {}) }, options)
+  // Nothing goes to the person's real browser: what would is kept to look at.
+  await app.catchOutside()
+  const opened: Array<string> = []
   const asks = NATIVE.get(app)
   if (asks === undefined) throw new Error('Not a native app of the driver')
   const { window } = app
-  /** What went to the person's browser, which the driver catches. */
-  const opened: Array<string> = []
   type Shown = { readonly owner: string; readonly bounds: Box | null; readonly focused: boolean } | null
   const shown = async () => (await asks('inside shown')).page as Shown
   const run = async <T>(script: string) => (await asks(`inside eval ${JSON.stringify(script)}`)).value as T

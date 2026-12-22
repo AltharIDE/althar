@@ -11,6 +11,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use althar_kit::ActiveTheme as _;
@@ -271,11 +272,18 @@ pub fn hear(ask: PagesAsk, runtime: Arc<Runtime>) {
                 beside.settle(&owners);
             }
         }
+        PagesAsk::PageCancel(request_id) => {
+            if let Some(gave_up) = going().remove(&request_id) {
+                gave_up.store(true, Ordering::SeqCst);
+            }
+        }
         PagesAsk::Page {
             request_id,
             owner,
             call,
         } => {
+            let gave_up = Arc::new(AtomicBool::new(false));
+            going().insert(request_id.clone(), gave_up.clone());
             let _ = std::thread::Builder::new()
                 .name("page-call".into())
                 .spawn(move || {
@@ -284,8 +292,13 @@ pub fn hear(ask: PagesAsk, runtime: Arc<Runtime>) {
                         (None, _) => {
                             Err("Althar's in-page driver is missing from this build".into())
                         }
-                        (Some(beside), Ok(())) => beside.call(&owner, &call),
+                        (Some(beside), Ok(())) => beside.call_unless(&owner, &call, &gave_up),
                     };
+                    going().remove(&request_id);
+                    // Nobody waits for the answer.
+                    if gave_up.load(Ordering::SeqCst) {
+                        return;
+                    }
                     runtime.post(ToRuntime::PageDone {
                         request_id,
                         answer: answer_of(done),
@@ -326,6 +339,13 @@ pub fn confined(url: String, ways: Vec<Way>, cx: &mut App) -> Option<Entity<Page
     }
     let web = core.web.clone();
     Some(cx.new(|cx| PageView::new(web, url, None, installer, cx).confined(ways)))
+}
+
+/// The calls under way, by the runtime's request, each with whether the runtime gave up on it.
+fn going() -> std::sync::MutexGuard<'static, HashMap<String, Arc<AtomicBool>>> {
+    static GOING: OnceLock<Mutex<HashMap<String, Arc<AtomicBool>>>> = OnceLock::new();
+    let going = GOING.get_or_init(Mutex::default);
+    going.lock().unwrap_or_else(|poison| poison.into_inner())
 }
 
 /// CEF, fetched first where it isn't there yet (blocking, on the call's own thread).
@@ -455,6 +475,13 @@ pub fn show_beside(view: Entity<WindowView>, cx: &mut App) {
         }
     })
     .detach();
+}
+
+/// Althar quits, the runtime stopped: what pages keep only until then goes. Blocking.
+pub fn quit() {
+    if let Some(beside) = CORE.get().and_then(|core| core.beside.as_ref()) {
+        beside.quit();
+    }
 }
 
 /// Althar's window went: agents drive no page until one opens again.

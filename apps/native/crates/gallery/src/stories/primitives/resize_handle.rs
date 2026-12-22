@@ -4,6 +4,7 @@
 
 use althar_kit::{
     ActiveTheme,
+    css::El,
     observe::ObservePart as _,
     primitives::{ResizeHandle, ResizeHandleProps},
     theme::colour,
@@ -129,10 +130,12 @@ fn committing_once(props: &Props, window: &mut Window, cx: &mut App) -> AnyEleme
         .h(px(120.))
         .bg(colour(theme.n_1))
         .child(
-            div()
-                .m(px(16.))
-                .text_size(px(12.))
-                .child(SharedString::from(words)),
+            El::new()
+                .tag("p")
+                .attr("data-testid", "kept")
+                .style("margin", "16px")
+                .style("font-size", "12px")
+                .text(words),
         )
         .child(handle)
         .part("div")

@@ -609,6 +609,27 @@ mod dictation {
         (numbers[0], numbers[numbers.len() - 1])
     }
 
+    /// The field is the same one once its words stop arriving: what it keeps, its focus and its scroll among it, is
+    /// known by its id.
+    #[test]
+    fn is_the_same_field_after_dictation() {
+        let log = log();
+        set(&log, |log| {
+            log.dictation = Some(Dictation {
+                interim: Some("words arriving".into()),
+                ..listening()
+            });
+        });
+        let mut app = app();
+        let cx = open(&mut app, host(&log, |_, _| {}, |c, _| c));
+        (0..3).for_each(|_| frame(cx));
+        let during = with_role(Role::MultilineTextInput, cx).remove(0).id;
+        set(&log, |log| log.dictation = None);
+        (0..3).for_each(|_| frame(cx));
+        let after = with_role(Role::MultilineTextInput, cx).remove(0).id;
+        assert_eq!(during, after);
+    }
+
     /// The newest words arriving stay in sight; the wheel over the field scrolls them, further words then leave them
     /// where they are, and they are followed again from their end.
     #[test]
