@@ -124,6 +124,7 @@ use crate::shared::code::view::{CodeBeside, editors_elsewhere};
 use crate::shared::composer::comments::CommentOn;
 use crate::shared::composer::drafts::{Drafts, draft_key};
 use crate::shared::conversation::Conversation;
+use crate::shared::conversation::moving::{messages_of, moving};
 use crate::shared::conversation::quote_selected::quote_selected;
 use crate::shared::models::browser::{Browse, ModelsBrowser};
 use crate::shared::models::catalog::{Keeping, ModelPrefs, catalog_of};
@@ -1625,6 +1626,11 @@ impl TaskScreen {
         let rounds = self.made(head, items, now, cx);
         let rounds_drawn = rounds.draws.clone();
         let count = rounds.blocks.len();
+        let moves = messages_of(rounds.blocks.iter().filter_map(|block| match block {
+            RoundBlock::Block(block) => Some(block),
+            _ => None,
+        }));
+        let queued = self.model.queued(head, items);
         let me = cx.entity().downgrade();
         let me_too = me.clone();
         let on_call: OnCall = {
@@ -1771,7 +1777,10 @@ impl TaskScreen {
             let _ = me_too.update(cx, |this, cx| this.go_to_canvas(open, cx));
         }));
         el(&STYLES, "face")
-            .element(ThreadShellProvider::new(shell, face))
+            .element(ThreadShellProvider::new(
+                shell,
+                moving(&head.task.id, &queued, moves, face),
+            ))
             .into_any_element()
     }
 
