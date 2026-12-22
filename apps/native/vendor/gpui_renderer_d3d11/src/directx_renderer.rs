@@ -925,7 +925,11 @@ impl D3D11Renderer {
     pub fn gpu_specs(&self) -> Result<GpuSpecs> {
         let devices = self.devices.as_ref().context("devices missing")?;
         let desc = unsafe { devices.adapter.GetDesc1() }?;
-        let is_software_emulated = (desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32) != 0;
+        // The Basic Render Driver, which draws on the processor, doesn't say it is software where it is the display's own
+        // adapter, as on a computer or a virtual machine with no graphics driver.
+        let is_basic_render_driver = desc.VendorId == 0x1414 && desc.DeviceId == 0x8c;
+        let is_software_emulated =
+            is_basic_render_driver || (desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32) != 0;
         let device_name = String::from_utf16_lossy(&desc.Description)
             .trim_matches(char::from(0))
             .to_string();
