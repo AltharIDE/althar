@@ -3,10 +3,12 @@ import { mkdirSync, mkdtempSync, readdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { expect, type Page, test } from '@playwright/test'
+import { test } from '@playwright/test'
 
 import { author, repository } from '../tests/repository'
-import { launch, openFirstProject, say, showPanes, sizeWindow, still } from './support'
+import { expect, launch, type Win } from './driver/driver'
+import { openFirstProject, say, showPanes } from './driver/flows'
+import { litRow } from './driver/internals'
 
 /*
  * About Althar in the built app: its head under Early access with the ways out, storage as tiles, and the two
@@ -20,9 +22,9 @@ const THIS_COMPUTER = process.platform === 'darwin' ? 'this Mac' : process.platf
 const TITLE = 'Sketch a status page prototype'
 const ROW = 'Remove finished tasks’ folders'
 
-const shoot = async (page: Page, name: string, settle = true) => {
-  if (settle) await still(page)
-  await page.screenshot({ path: `test-results/about/${name}.png`, scale: 'css' })
+const shoot = async (page: Win, name: string, settle = true) => {
+  if (settle) await page.still()
+  await page.screenshot({ path: `test-results/about/${name}.png` })
 }
 
 test('draws About Althar, and Free up space lands on the task folders, lit and focused, and the tile drops after', async () => {
@@ -39,7 +41,8 @@ test('draws About Althar, and Free up space lands on the task folders, lit and f
     const task = project === undefined ? undefined : readdirSync(join(worktrees, project)).find((name) => !name.startsWith('.'))
     return project === undefined || task === undefined ? null : join(worktrees, project, task, 'kestrel')
   }
-  const { electronApp, page } = await launch(home)
+  const app = await launch(home)
+  const page = app.window
   const nav = () => page.getByRole('navigation', { name: 'Settings' })
   const section = async (name: RegExp) => {
     await page.keyboard.press('ControlOrMeta+Shift+Comma')
@@ -48,13 +51,15 @@ test('draws About Althar, and Free up space lands on the task folders, lit and f
   const main = page.getByRole('main')
   const tasksTile = main.getByRole('listitem').filter({ hasText: 'Task folders' })
   try {
-    await sizeWindow(electronApp, page, 1180, 760)
-    await openFirstProject(electronApp, page, repo)
+    await page.setSize(1180, 760)
+    await openFirstProject(app, repo)
     await showPanes(page, { conversation: true, board: true })
 
     // Only when the person cleans up, so nothing goes by itself while the test runs.
     await section(/^Work on/)
-    await main.getByRole('combobox', { name: ROW }).click()
+    const wait = main.getByRole('combobox', { name: ROW })
+    await wait.scrollIntoViewIfNeeded()
+    await wait.click()
     await page.getByRole('option', { name: 'Only when I clean up' }).click()
     await expect(main.getByRole('combobox', { name: ROW })).toHaveText(/Only when I clean up/)
     const tabs = page.getByRole('navigation', { name: 'Projects' })
@@ -75,7 +80,7 @@ test('draws About Althar, and Free up space lands on the task folders, lit and f
     writeFileSync(join(kept ?? '', 'node_modules', 'pkg', 'built.node'), Buffer.alloc(48 * 1024 ** 2, 3))
 
     for (const scheme of ['light', 'dark'] as const) {
-      await page.emulateMedia({ colorScheme: scheme })
+      await page.emulate({ colorScheme: scheme })
       await section(/^About Althar/)
       await expect(main.getByText('Early access')).toBeVisible()
       // What's new is Althar's own page, in the window: a press, not a link out.
@@ -88,18 +93,17 @@ test('draws About Althar, and Free up space lands on the task folders, lit and f
 
     // A short window, below its usual least height, kept from here: Work on this computer, read from its top, has
     // Clean up below the fold, with a row or so to spare (Linux has one row fewer: no opening at login).
-    await page.emulateMedia({ colorScheme: 'light' })
-    await (await electronApp.browserWindow(page)).evaluate((one) => one.setMinimumSize(600, 300))
-    await sizeWindow(electronApp, page, 1180, 360)
+    await page.emulate({ colorScheme: 'light' })
+    await page.setSize(1180, 360, { below: true })
     const clean = main.getByRole('button', { name: 'Clean up' })
     await nav()
       .getByRole('button', { name: /^Work on/ })
       .click()
     await expect(clean).toBeAttached()
-    await main.evaluate((at) => {
-      for (let one: Element | null = at; one !== null; one = one.parentElement) one.scrollTop = 0
-    })
-    await still(page)
+    const box = await main.boundingBox()
+    await page.mouse.move((box?.x ?? 0) + (box?.width ?? 0) / 2, (box?.y ?? 0) + (box?.height ?? 0) / 2)
+    await page.mouse.wheel(0, -5000)
+    await page.still()
     await expect(clean).not.toBeInViewport()
 
     // Free up space, from the keyboard, at the same size: the row comes into view, lit, with Clean up focused.
@@ -111,7 +115,7 @@ test('draws About Althar, and Free up space lands on the task folders, lit and f
     await expect(page.getByRole('heading', { name: `Work on ${THIS_COMPUTER}`, level: 1 })).toBeVisible()
     await expect(clean).toBeFocused()
     await expect(clean).toBeInViewport()
-    const lit = page.locator('[class*="glow"]')
+    const lit = litRow(app)
     await expect(lit).toHaveCount(1)
     await expect(lit).toContainText(ROW)
     await shoot(page, 'free-up-lit', false)
@@ -128,9 +132,9 @@ test('draws About Althar, and Free up space lands on the task folders, lit and f
     await expect(tasksTile).toContainText(/\d+(\.\d)? (B|KB|MB)/)
     await shoot(page, 'about-after-clean-up')
 
-    await sizeWindow(electronApp, page, 800, 800)
+    await page.setSize(800, 800, { below: true })
     await shoot(page, 'about-800')
   } finally {
-    await electronApp.close()
+    await app.close()
   }
 })

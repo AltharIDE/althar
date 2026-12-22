@@ -5,8 +5,8 @@
 //! which says what it waits for.
 //!
 //! Drawn on the kit's `Home`: its middle the place to ask, or the chat open there ([`chat_view`](super::chat_view)); its
-//! side the projects and the person's chats on no project. What waits in their other workspaces (`elsewhere`) isn't here
-//! yet.
+//! side the projects and the person's chats on no project. What waits in their other workspaces is over the middle, as the
+//! bar's menu knows them.
 
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -28,8 +28,8 @@ use althar_kit_composer::place_pick::{
 };
 use althar_kit_home::{
     ChatList, ChatListItem, ChatListProps, Ideas, IdeasProps, NeedAnswer, NeedLine, NeedLineProps,
-    ProjectList, ProjectListItem, ProjectListProps, ProjectListTask, ProjectRef as KitProject,
-    SinceRowProps,
+    OtherWorkspace, OtherWorkspaces, ProjectList, ProjectListItem, ProjectListProps,
+    ProjectListTask, ProjectRef as KitProject, SinceRowProps,
 };
 use althar_kit_screens::{ChatBarProject, Home, HomeEvent, HomeNeed, HomeOpenChat};
 use althar_kit_thread::permission::PermissionAnswer as KitAnswer;
@@ -56,6 +56,7 @@ use crate::data::models::{Models, Watching};
 use crate::features::board::work_actions::{Action, ActionFailure};
 use crate::features::task::calls_view::{answer_of, request_of};
 use crate::features::task::screen::TaskScreen;
+use crate::features::workspaces::menu::others_of;
 use crate::model::State;
 use crate::navigation::{At, Place, place::ProjectSearch};
 use crate::shared::calls::{Glance, Reply, reply_of};
@@ -63,8 +64,9 @@ use crate::shared::composer::drafts::{Drafts, Listening, draft_key};
 use crate::shared::composer::open_coordinator::Coordinators;
 use crate::shared::computers::chat_place::{chat_place, place_refs, watch_machine};
 use crate::shared::models::agents::can_pick;
+use crate::shared::models::browser::Browsing;
 use crate::shared::models::model_names::ModelNames;
-use crate::shared::models::view::model_choice;
+use crate::shared::models::view::{OnChoice, model_choice};
 use crate::shared::tasks::TITLE;
 use crate::shared::tasks::TaskStatus;
 use crate::shared::tasks::standing::{NextThing, doing_words, done_here, label_words, next_words};
@@ -74,6 +76,7 @@ use crate::shared::words::short_folder;
 use crate::state::Saved;
 use crate::styles;
 use crate::views::live::{Live, scope};
+use crate::views::window::MenuOf;
 use crate::views::{Bar, Goes, Going};
 
 static STYLES: Module = styles::module("renderer/features/home/Home.module.css");
@@ -148,6 +151,10 @@ pub struct HomeScreen {
     starting: Option<(String, Entity<StartingChat>)>,
     removing: State<Removing>,
     models: Models,
+    /// Every model there is, behind its picker.
+    browsing: Browsing,
+    /// The person's workspaces, as the bar's menu has them: what waits in the others is said over the middle.
+    elsewhere: Option<MenuOf>,
     watching: Option<Watching>,
     /// The place to ask: where what is written goes, and the ideas over it.
     ask: AskModel,
@@ -225,6 +232,8 @@ impl HomeScreen {
             starting: None,
             removing: State::new(Removing::default(), &scope),
             models: Models::of(&workspace),
+            browsing: Browsing::new(&workspace, &saved, &scope),
+            elsewhere: None,
             watching: None,
             status: workspace.reads().watch(&keys::status(), false, told),
             workspace: workspace.id.clone(),
@@ -701,6 +710,37 @@ impl HomeScreen {
         agents.filter(|agent| can_pick(agent)).cloned().collect()
     }
 
+    /// The person's workspaces, as the window's bar is given them.
+    pub fn set_elsewhere(&mut self, menu: MenuOf) {
+        self.elsewhere = Some(menu);
+    }
+
+    /// What waits on the person in their other workspaces, each a press away, in this window's place.
+    fn elsewhere(&self, cx: &App) -> Option<OtherWorkspaces> {
+        let given = self.elsewhere.as_ref()?(&self.workspace, cx)?;
+        let own = (given.remote.as_ref()).map_or("local", |remote| remote.workspace_id.as_str());
+        let others = others_of(own, given.overview.as_ref()).into_iter();
+        let others = others
+            .map(|other| OtherWorkspace {
+                id: other.id.into(),
+                name: other.name.into(),
+                icon: match other.local {
+                    true => IconName::Computer,
+                    false => IconName::Home,
+                },
+                yours: other.yours,
+            })
+            .collect();
+        let (go, goes) = (given.go, self.goes.clone());
+        Some(
+            OtherWorkspaces::new("home-elsewhere", others).on_open(move |id, window, cx| {
+                if let Err(why) = go(id, window, cx) {
+                    goes.tell(Going::WorkspacesProblem(why), cx);
+                }
+            }),
+        )
+    }
+
     /// The place to ask (`HomeAsk`): the ideas over the composer, which follow the place picked; what is written goes
     /// to the project picked, whose conversation the person is taken to, or starts a chat on no project, on who leads it.
     fn ask(&self, shown: &Shown, me: &WeakEntity<HomeScreen>) -> Vec<AnyElement> {
@@ -776,20 +816,24 @@ impl HomeScreen {
             && let Some(lead) = self.ask.lead(&asking)
         {
             let (known, chooses) = (self.models.known(), me.clone());
-            pickers = pickers.child(model_choice(
+            let known = known.as_ref().map_or(&[][..], |known| known.as_slice());
+            let on_change: OnChoice = Rc::new(move |choice, _, cx| {
+                let _ = chooses.update(cx, |this, cx| {
+                    this.ask.choose(Some(choice));
+                    cx.notify();
+                });
+            });
+            let picker = model_choice(
                 "home-lead",
                 text.lead,
-                known.as_ref().map_or(&[][..], |known| known.as_slice()),
+                known,
                 &agents,
                 &lead,
                 &self.saved,
-                Rc::new(move |choice, _, cx| {
-                    let _ = chooses.update(cx, |this, cx| {
-                        this.ask.choose(Some(choice));
-                        cx.notify();
-                    });
-                }),
-            ));
+                on_change.clone(),
+            );
+            pickers =
+                pickers.child((self.browsing).offer(picker, known, &agents, &lead, on_change));
         }
         let asks = self.drafts.clone();
         let mut composer = Composer::new(
@@ -1253,6 +1297,9 @@ impl Render for HomeScreen {
                 });
             }
             None => {
+                if let Some(elsewhere) = self.elsewhere(cx) {
+                    home = home.elsewhere(elsewhere);
+                }
                 let needs = shown.glance.needs.iter().filter_map(|need| {
                     Some(HomeNeed {
                         key: need.id.clone().into(),
@@ -1294,5 +1341,8 @@ impl Render for HomeScreen {
         }
         page.child(el(&STYLES, "body").element(home))
             .when_some(self.remove_dialog(&me), |page, dialog| page.element(dialog))
+            .when_some(self.browsing.over("home-models"), |page, all| {
+                page.element(all)
+            })
     }
 }

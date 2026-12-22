@@ -1084,7 +1084,7 @@ impl RenderOnce for ChangeSet {
             el(&SET, "facts")
                 .child(head)
                 .when_some(self.note, |facts, note| {
-                    facts.child(el(&SET, "note").tag("p").inline(note))
+                    facts.child(el(&SET, "note").tag("p").element(note))
                 })
                 .child(
                     el(&SET, "rows")

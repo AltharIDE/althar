@@ -177,7 +177,7 @@ impl StartScreen {
             accounts: AccountSignIn::new(model.clone(), host.clone(), &scope),
             model,
             project: FirstProject::new(workspace.clone(), host.clone(), &scope),
-            draft: NewProjectModel::new(workspace.clone(), host.clone(), &scope),
+            draft: NewProjectModel::new(workspace.clone(), host.clone(), None, &scope),
             made_way: None,
             connections: ConnectionsModel::new(workspace.clone(), &scope, true),
             walking: Rc::new(State::new(HashMap::new(), &scope)),

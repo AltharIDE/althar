@@ -2,8 +2,9 @@ import { execFile } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { basename, extname, join } from 'node:path'
+import { pathToFileURL } from 'node:url'
 
-import { expect, type ElectronApplication, type Locator, type Page } from '@playwright/test'
+import { type ElectronApplication, expect, type Locator, type Page } from '@playwright/test'
 
 import { appEnv, chooseFolder, closeWindow, displaySwitches, launch, mainWindow, quitAnyway, sizeWindow, still } from '../support'
 import type { App, AriaAttribute, Expectations, Expected, LaunchOptions, Loc, RoleOptions, Scope, TextOptions, Win } from './app'
@@ -52,21 +53,23 @@ const locatorOf = (other: Loc): Locator => {
   return theirs
 }
 
-/** Files held over a part, then dropped there, as Chromium hears them from the desktop. */
-const dropFiles = async (target: Locator, paths: ReadonlyArray<string>) => {
-  const files = paths.map((path) => ({
-    name: basename(path),
-    type: extname(path) === '.png' ? 'image/png' : '',
-    base64: readFileSync(path).toString('base64'),
-  }))
-  const dataTransfer = await target.page().evaluateHandle((given) => {
+/** Files on disk as a page holds them, by their paths: given to it through an input of its own. */
+const held = async (page: Page, paths: ReadonlyArray<string>) => {
+  const input = await page.evaluateHandle(() => {
+    const element = document.createElement('input')
+    element.type = 'file'
+    element.multiple = true
+    element.hidden = true
+    document.body.append(element)
+    return element
+  })
+  await input.setInputFiles([...paths])
+  return page.evaluateHandle((element) => {
     const transfer = new DataTransfer()
-    for (const { name, type, base64 } of given)
-      transfer.items.add(new File([Uint8Array.from(atob(base64), (char) => char.charCodeAt(0))], name, { type }))
+    for (const file of element.files ?? []) transfer.items.add(file)
+    element.remove()
     return transfer
-  }, files)
-  await target.dispatchEvent('dragenter', { dataTransfer })
-  await target.dispatchEvent('drop', { dataTransfer })
+  }, input)
 }
 
 const loc = (locator: Locator): Loc => {
@@ -84,9 +87,19 @@ const loc = (locator: Locator): Loc => {
     fill: (text) => locator.fill(text),
     press: (chord) => locator.press(chord),
     pressSequentially: (text) => locator.pressSequentially(text),
-    dropFiles: (paths) => dropFiles(locator, paths),
+    dropFiles: async (paths) => (await made.dragFiles(paths))(),
     waitFor: (options) => locator.waitFor(options),
     scrollIntoViewIfNeeded: () => locator.scrollIntoViewIfNeeded(),
+    pickFiles: async (paths) => {
+      const chooser = locator.page().waitForEvent('filechooser')
+      await locator.click()
+      await (await chooser).setFiles([...paths])
+    },
+    dragFiles: async (paths) => {
+      const dataTransfer = await held(locator.page(), paths)
+      await locator.dispatchEvent('dragenter', { dataTransfer })
+      return () => locator.dispatchEvent('drop', { dataTransfer })
+    },
     boundingBox: () => locator.boundingBox(),
     all: async () => (await locator.all()).map(loc),
     count: () => locator.count(),
@@ -128,6 +141,9 @@ const windowOn = (electronApp: ElectronApplication, page: Page): Win => ({
   keep: (key, value) => page.evaluate(([key, value]) => localStorage.setItem(key, value), [key, value] as const),
   reload: () => page.reload().then(() => {}),
 })
+
+/** What each app drives, for the little a spec reads past the driver (internals.ts). */
+export const ELECTRON = new WeakMap<App, { electronApp: ElectronApplication; page: Page; locate: (locator: Locator) => Loc }>()
 
 /** Electron's app on `home`, launched as the specs launch it (support.ts, `launch`). */
 export const launchElectron = async (home: string, env: Record<string, string>, options: LaunchOptions): Promise<App> => {
@@ -198,7 +214,7 @@ export const launchElectron = async (home: string, env: Record<string, string>, 
     }, phase)
     await closed
   }
-  return {
+  const made: App = {
     kind: 'electron',
     window: windowOn(electronApp, page),
     // Quitting may end the app before the call that asked is answered.
@@ -267,6 +283,20 @@ export const launchElectron = async (home: string, env: Record<string, string>, 
           item.click()
         }, id)
         .then(() => {}),
+    pasteFile: async (field, path) => {
+      await electronApp.evaluate(
+        async ({ clipboard, ClipboardItem }, [uri, name]) =>
+          clipboard.write([new ClipboardItem({ 'text/uri-list': uri, 'text/plain': name })]),
+        [pathToFileURL(path).href, basename(path)] as const,
+      )
+      await locatorOf(field).evaluate((element, name) => {
+        const transfer = new DataTransfer()
+        // As a file manager's copy may hand the page: a picture of the file, with nothing behind it.
+        transfer.items.add(new File(['icon'], `${name}.png`, { type: 'image/png' }))
+        element.dispatchEvent(new ClipboardEvent('paste', { clipboardData: transfer, bubbles: true, cancelable: true }))
+      }, basename(path))
+    },
+    clipboardText: () => electronApp.evaluate(({ clipboard }) => clipboard.readText()),
     chooseFolder: (path) => chooseFolder(electronApp, path),
     saveInto: (into) =>
       electronApp.evaluate(({ dialog }, folder) => {
@@ -284,4 +314,6 @@ export const launchElectron = async (home: string, env: Record<string, string>, 
     crashRuntime,
     close: () => electronApp.close(),
   }
+  ELECTRON.set(made, { electronApp, page, locate: loc })
+  return made
 }

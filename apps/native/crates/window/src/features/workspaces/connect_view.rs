@@ -10,22 +10,26 @@ use std::rc::Rc;
 
 use althar_client::elsewhere::model::{SETUP_STEPS, WslDistro};
 use althar_kit::css::{El, Module, el};
+use althar_kit::forced::{self, Kind};
 use althar_kit::foundations::keys::{chord, keys};
 use althar_kit::foundations::{Icon, IconName, ProjectInk, ProjectMark};
+use althar_kit::observe::Observe as _;
 use althar_kit::primitives::{
     AskCard, Button, ButtonVariant, Caret, Code, CopyButton, CopyTone, Dialog, Disclosure,
-    DisclosureTrigger, Field, Fold, LinkButton, LiveDot, OpenWith, Opening, Problem, ProblemSize,
-    SegmentedOption, Spinner, SpinnerSize,
+    DisclosureTrigger, Field, Fold, LinkButton, LiveDot, OpenWith, Opening, Pressable, Problem,
+    ProblemSize, SegmentedOption, Spinner, SpinnerSize,
 };
+use althar_kit::slot::Slotted;
 use althar_kit_setup::setup_walk::{
     SetupBoard, SetupBoardHere, SetupBoardThere, SetupCommand, SetupFailed, SetupField,
     SetupHostKey, SetupMethod, SetupProgress, SetupStage, SetupStep, SetupStepState, SetupSteps,
 };
+use althar_kit_thread::snippet::Snippet;
 use althar_words::{Part, words};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, Context, InteractiveElement as _, IntoElement, ParentElement, Render, Role,
-    StatefulInteractiveElement as _, Task, Window, div,
+    AnyElement, App, Context, InteractiveElement as _, IntoElement, ParentElement, Render,
+    RenderOnce, Role, StatefulInteractiveElement as _, Task, Window, div,
 };
 
 use super::connect::{Connect, Method, Stage, View};
@@ -438,7 +442,7 @@ impl ConnectWorkspace {
         let line = Field::new(("ssh-host", self.model.resets() as usize))
             .default_value(self.model.target())
             .placeholder(t.host_placeholder)
-            .disabled(held)
+            .read_only(held)
             .focus_when(Rc::new(Cell::new(focus)))
             .on_change(move |value, _, _| model.set_target(value));
         let field = SetupField::new("connect-host", t.ssh_host, line).mono(true);
@@ -927,19 +931,53 @@ fn left_to_do(command: &str) -> AskCard {
         .what(t.what)
         .quiet(true)
         .child(el(&SET_UP, "note").tag("span").text(t.note))
-        .child(SetupCommand::new("left-command", command.to_owned()))
+        .child(Snippet::new("left-command", command.to_owned()))
+}
+
+/// What opens more under it: a button of the module's own look, `<button className={s.more}>`, never a link's underline.
+#[derive(IntoElement)]
+struct MoreButton {
+    id: gpui_kit::ElementId,
+    module: &'static Module,
+    label: &'static str,
+    opening: Opening,
+}
+
+impl RenderOnce for MoreButton {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let (root, pointer) = Pressable {
+            slot: Slotted {
+                expanded: self.opening.expanded,
+                focus: Some(self.opening.focus),
+                ..Slotted::default()
+            },
+            ..Pressable::new(
+                self.id,
+                self.label.into(),
+                forced::take(Kind::new("button")),
+            )
+        }
+        .build(window, cx);
+        el(self.module, "more")
+            .tag("button")
+            .pointer(pointer)
+            .on(root)
+            .finish(|button| button.observe().into_any_element())
+            .text(self.label)
+            .element(Caret::new())
+    }
 }
 
 /// A line that opens more under it.
 pub(super) fn more(id: &'static str, module: &'static Module, label: &'static str) -> Disclosure {
     let trigger = OpenWith(Box::new(move |opening: Opening| {
-        let mut link = LinkButton::new((gpui_kit::ElementId::from(id), "trigger"), label)
-            .track_focus(&opening.focus)
-            .trailing(Caret::new());
-        if let Some(expanded) = opening.expanded {
-            link = link.expanded(expanded);
-        }
-        (el(module, "more").styling(link).into_any_element(), true)
+        let opens = MoreButton {
+            id: (gpui_kit::ElementId::from(id), "trigger").into(),
+            module,
+            label,
+            opening,
+        };
+        (opens.into_any_element(), true)
     }));
     Disclosure::new(id).child(DisclosureTrigger::new(trigger))
 }
