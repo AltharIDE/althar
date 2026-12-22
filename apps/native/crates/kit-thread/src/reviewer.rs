@@ -187,6 +187,7 @@ impl RenderOnce for Reviewer {
                         row = row.child(
                             el(&STYLES, "short")
                                 .tag("code")
+                                .attr("title", finding.at.clone().unwrap_or_default())
                                 .child(el(&STYLES, "name").tag("span").text(file.to_owned()))
                                 .text(line.to_owned()),
                         );

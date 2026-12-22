@@ -282,6 +282,25 @@ impl Page {
         let Some(node) = self.node(id) else {
             return String::new();
         };
+        // An inline element with a role, set as a span in a line of another's words (`<output>` in a headline): the
+        // line is that element's, and the span has its own words.
+        let role = |at: usize| match self.dom[at].tag.as_ref() {
+            "output" => Some("status"),
+            _ => (self.dom[at].attrs.iter())
+                .find(|(name, _)| name.as_ref() == "role")
+                .map(|(_, role)| role.as_ref()),
+        };
+        if node.lines.is_empty()
+            && let Some(span) = (0..self.dom.len()).find(|&at| {
+                self.is_span(at)
+                    && self.dom[at].layer == node.layer
+                    && self.dom[at].bounds.contains(&node.bounds.center())
+                    && role(at).is_some()
+                    && role(at) == node.role
+            })
+        {
+            return self.dom[span].text.to_string();
+        }
         self.painted_in(&node.lines, Some(node.layer))
     }
 
