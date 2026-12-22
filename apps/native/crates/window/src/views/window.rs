@@ -146,7 +146,7 @@ impl Screen {
         }
     }
 
-    fn view(&self) -> AnyView {
+    pub fn view(&self) -> AnyView {
         match self {
             Screen::Home(home) => home.clone().into(),
             Screen::Board(board) => board.clone().into(),
@@ -1317,7 +1317,16 @@ impl WindowView {
             At::Home { .. } => pending.home,
             _ => pending.page,
         };
-        centred(reading.to_owned(), Vec::new(), Vec::new())
+        // Named by what it reads, as the kit's pending screens are.
+        div()
+            .id("reading")
+            .role(Role::Status)
+            .aria_label(reading)
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(centred(reading.to_owned(), Vec::new(), Vec::new()))
+            .test_support()
     }
 
     /// A button that asks the app something of a workspace.
