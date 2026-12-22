@@ -311,6 +311,7 @@ impl ProjectScreen {
             self._saying = Some([saying, reading, showing]);
             let room = talk.read(cx).model().plans().room().clone();
             let me = cx.entity().downgrade();
+            let foot = self.foot.clone();
             self.runs = Some(runs_of(
                 room,
                 &self.live.read(cx).workspace().clone(),
@@ -319,6 +320,9 @@ impl ProjectScreen {
                 self.goes.clone(),
                 Rc::new(move |_, cx| {
                     let _ = me.update(cx, |this, cx| this.ask_what_runs(cx));
+                }),
+                Rc::new(move |window, cx| {
+                    foot.update(cx, |foot, cx| foot.new_terminal(window, cx));
                 }),
                 &self.scope,
             ));

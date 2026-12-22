@@ -11,7 +11,7 @@ use crate::features::runs::dialogs_view::{OnAsk, RunDialog, RunDialogs};
 use crate::features::runs::model::RunsModel;
 use crate::features::runs::places::BranchChoice;
 use crate::features::runs::running::{Have, Running, RunsFor};
-use crate::features::runs::running_view::RunsView;
+use crate::features::runs::running_view::{OnTerminal, RunsView};
 use crate::model::{Scope, State};
 use crate::state::Saved;
 use crate::views::{Goes, Going};
@@ -62,6 +62,7 @@ pub fn runs_of(
     saved: &Saved,
     goes: Goes,
     on_ask: OnAsk,
+    on_terminal: OnTerminal,
     scope: &Scope,
 ) -> RunsView {
     let does = Rc::new(ProjectRuns(room));
@@ -76,6 +77,7 @@ pub fn runs_of(
         on_connect: Some(Rc::new(move |_, cx| {
             goes.tell(Going::OpenSettings(Some("connections".into())), cx);
         })),
+        on_terminal,
     }
 }
 
