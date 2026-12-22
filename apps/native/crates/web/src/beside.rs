@@ -58,6 +58,8 @@ struct Standing {
     emulating: Option<String>,
     mobile: bool,
     line: Option<Line>,
+    /// The files that came from a run on a worker during this load.
+    preview_files: usize,
     /// What a download refused was of, where it has a web address the person's browser can fetch.
     download: Option<String>,
 }
@@ -76,6 +78,8 @@ pub enum Line {
     Download { name: String, offered: bool },
     /// The address didn't answer.
     Failed { host: String },
+    /// A script or a stylesheet the page of a run on a worker needs failed.
+    Preview,
     /// The page's process stopped.
     Gone,
 }
@@ -93,6 +97,8 @@ pub struct PageState {
     pub line: Option<Line>,
     /// The lead (or the coordinator, beside its conversation) is acting on it now.
     pub working: bool,
+    /// Of the page of a run on a worker, the files that came during its load, for progress before the app draws.
+    pub preview_files: Option<usize>,
 }
 
 /// Where the person sends a page from its bar (page.ts's `PageMove`).
@@ -686,6 +692,9 @@ impl Beside {
             viewport: standing.viewport,
             line: standing.line.clone(),
             working: held.acting > 0,
+            preview_files: (self.tunnels.get())
+                .and_then(|tunnels| tunnels.run_of(&standing.url))
+                .map(|_| standing.preview_files),
         })
     }
 
@@ -759,7 +768,10 @@ impl Beside {
         });
         let cleared = {
             let mut standing = locked(&standing);
-            let clears = matches!(standing.line, Some(Line::Failed { .. } | Line::Gone));
+            let clears = matches!(
+                standing.line,
+                Some(Line::Failed { .. } | Line::Preview | Line::Gone)
+            );
             if clears {
                 standing.line = None;
             }
@@ -902,6 +914,7 @@ impl Beside {
                             // A new page clears what was said of the last.
                             if *loading && !standing.loading {
                                 standing.line = None;
+                                standing.preview_files = 0;
                             }
                             standing.loading = *loading;
                             standing.back = *can_back;
@@ -953,6 +966,38 @@ impl Beside {
                                 "error",
                                 &format!("{url}: refused, {why}"),
                             );
+                        }
+                        PageEvent::Said(FromHelper::Fetched {
+                            method,
+                            url,
+                            failed,
+                            needed,
+                            run,
+                            ..
+                        }) => {
+                            if let Some(why) = failed {
+                                let said = format!("{method} {url} {why}");
+                                locked(logs).add(LogKind::Network, "error", &said);
+                            }
+                            let mut standing = locked(&keep);
+                            // Of the run the page shows, not another its page asks something of.
+                            let own = *run && host_of(url) == host_of(&standing.url);
+                            let tells = if failed.is_some() {
+                                let stops = own && *needed;
+                                if stops {
+                                    standing.line = Some(Line::Preview);
+                                }
+                                stops
+                            } else {
+                                if own && standing.loading {
+                                    standing.preview_files += 1;
+                                }
+                                // A burst of modules needs only a few updates in the window.
+                                own && standing.loading && standing.preview_files % 10 == 0
+                            };
+                            if !tells {
+                                return;
+                            }
                         }
                         PageEvent::Said(FromHelper::Outside { url, .. }) => {
                             if let Some(service) = sign_in_of(url) {

@@ -60,12 +60,16 @@ pub fn may_draw(address: &str, allowed: &[String]) -> bool {
             {
                 return true;
             }
-            let origin = url.origin().ascii_serialization();
-            allowed.iter().any(|one| {
-                Url::parse(one)
-                    .map(|one| one.origin().ascii_serialization() == origin)
-                    .unwrap_or(false)
-            })
+            // An origin of its own is no other's, though each is written "null".
+            let origin = url.origin();
+            let known = origin.is_tuple();
+            let origin = origin.ascii_serialization();
+            known
+                && allowed.iter().any(|one| {
+                    Url::parse(one)
+                        .map(|one| one.origin().ascii_serialization() == origin)
+                        .unwrap_or(false)
+                })
         }
     }
 }
@@ -158,6 +162,10 @@ mod tests {
         assert!(!may_draw("http://localhost:5174/", &allowed));
         assert!(!may_draw("https://example.com/", &allowed));
         assert!(may_draw("https://example.com/", &[]), "none named is any");
+        let none = vec!["about:".to_owned()];
+        assert!(may_draw("about:blank", &none));
+        assert!(!may_draw("file:///etc/passwd", &none));
+        assert!(!may_draw("https://example.com/", &none));
         let http = vec!["http:".to_owned(), "https:".to_owned()];
         assert!(may_draw("https://example.com/a", &http), "any HTTP page");
         assert!(!may_draw("file:///etc/passwd", &http));

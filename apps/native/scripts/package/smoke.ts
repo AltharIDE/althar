@@ -315,10 +315,8 @@ if (updating && opened) {
       : join(home, 'cache', 'althar-updater')
   const pending = join(cache, 'pending', 'update-info.json')
   check('the newer version is found and downloaded', await until(() => read(pending).includes(feed.name), 120))
-  // On a Mac the app in the zip is unpacked and its signature checked before it is ready.
-  if (mac)
-    await until(() => existsSync(join(cache, 'pending', feed.name.replace('.zip', ''), 'Althar.app', 'Contents', 'MacOS', 'Althar')), 60)
-  await sleep(mac ? 10_000 : 1000)
+  // On a Mac the app in the zip is unpacked and its signature checked before it is ready, which takes a slow disk a while.
+  check('and is ready to go in', await until(() => read(second.main).includes('message="Update ready"'), 180))
   check('Althar quits with it', await quit(second))
   const replaced = () => {
     if (!mac) return existsSync(installed.program) && statSync(installed.program).ctimeMs !== before
