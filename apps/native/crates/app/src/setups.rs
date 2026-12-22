@@ -140,12 +140,23 @@ impl AppSetups {
             .detach();
     }
 
-    /// WSL as it is on this PC; none where this isn't Windows.
-    pub fn wsl(&self) -> Option<BoxedLocal<Result<WslLook, String>>> {
+    /// WSL as it is on this PC, looked at a few seconds apart at most, or afresh; none where this isn't Windows.
+    pub fn wsl(&self, fresh: bool) -> Option<BoxedLocal<Result<WslLook, String>>> {
         cfg!(windows).then(|| {
+            let seen = self.seen.clone();
             let looking = self.cx.background_executor().spawn(async move {
+                // A look asked for meanwhile is this one.
+                let mut seen = seen.lock().unwrap_or_else(PoisonError::into_inner);
+                if let Some((at, look)) = seen.as_ref()
+                    && !fresh
+                    && at.elapsed() < LOOKED
+                {
+                    return Ok(look.clone());
+                }
                 let env = std::env::vars().collect();
-                Ok(look_at_wsl(&native_run, &Cancel::new(), &env, true))
+                let look = look_at_wsl(&native_run, &Cancel::new(), &env, true);
+                *seen = Some((Instant::now(), look.clone()));
+                Ok(look)
             });
             looking.boxed_local()
         })

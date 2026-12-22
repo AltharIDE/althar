@@ -282,8 +282,7 @@ impl Shell {
         let (elsewhere, workspaces) = (self.elsewhere.clone(), self.workspaces.clone());
         let async_cx = cx.to_async();
         let editors = move |id: &str| {
-            let saved = elsewhere.controller().list().ok()?;
-            let one = saved.into_iter().find(|one| one.id == id)?;
+            let one = elsewhere.saved_of(id)?;
             Some(Rc::new(editors_elsewhere::AppEditorsElsewhere {
                 reach: one.reach,
                 workspaces: workspaces.clone(),
