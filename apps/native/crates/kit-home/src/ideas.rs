@@ -385,6 +385,25 @@ mod tests {
         assert_ne!(said(cx), first);
     }
 
+    /// "waits while the window is behind others": the web's also waits while a field is in use, which GPUI can't say.
+    #[test]
+    fn waits_while_the_window_is_behind_others() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            Ideas::new("ideas", props(&POOL, Some(0), 1000, true))
+                .on_take(|_, _, _| {})
+                .into_any_element()
+        });
+        let first = said(cx);
+        cx.deactivate_window();
+        after(Duration::from_secs(3), cx);
+        assert_eq!(said(cx), first);
+        cx.update(|window, _| window.activate_window());
+        cx.run_until_parked();
+        after(Duration::from_millis(1000), cx);
+        assert_ne!(said(cx), first);
+    }
+
     #[test]
     fn stands_for_its_own_time_by_default() {
         let mut app = app();
