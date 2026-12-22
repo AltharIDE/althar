@@ -15,6 +15,7 @@ use althar_kit::{
         picture::{Picture, addressed},
         vocabulary::{AttachmentKind, Delivery},
     },
+    motion::message_motion::message,
     observe::ObservePart as _,
     primitives::{LinkButton, Pressable, Spinner, SpinnerSize},
 };
@@ -89,6 +90,7 @@ type Fill = Box<dyn FnOnce(El) -> El>;
 #[derive(IntoElement)]
 pub struct You {
     id: ElementId,
+    moves: Option<SharedString>,
     focus: Option<FocusHandle>,
     said: Option<Fill>,
     at: Option<SharedString>,
@@ -109,6 +111,13 @@ impl You {
         self
     }
 
+    /// What it moves by between the composer's queue and the thread (the web's `data-move`), in a
+    /// [`MessageMotion`](althar_kit::motion::message_motion::MessageMotion).
+    pub fn moves(mut self, key: impl Into<SharedString>) -> You {
+        self.moves = Some(key.into());
+        self
+    }
+
     pub fn new(id: impl Into<ElementId>) -> You {
         You {
             id: id.into(),
@@ -117,6 +126,7 @@ impl You {
             attach: Vec::new(),
             on_open_attachment: None,
             file_of: None,
+            moves: None,
             focus: None,
             delivery: Delivery::Delivered,
             unfurl: None,
@@ -207,7 +217,7 @@ impl IntoEl for You {
         let t = words().kit.thread.you;
         let id = self.id.clone();
         let queued = self.delivery == Delivery::Queued;
-        let mut you = el(&STYLES, if queued { "you queued" } else { "you" })
+        let you = el(&STYLES, if queued { "you queued" } else { "you" })
             .tag("article")
             .attr("data-rhythm", Rhythm::You.name())
             .when(!queued, |you| you.attr("data-thread-prompt", ""))
@@ -217,8 +227,12 @@ impl IntoEl for You {
                 .aria_label(if queued { t.you_queued } else { t.you })
                 .when_some(self.focus, |you, focus| {
                     you.track_focus(&focus.tab_stop(false))
-                }))
-            .observed();
+                }));
+        let mut you = match self.moves {
+            Some(key) => (you.attr("data-move", key.clone()))
+                .finish(move |you| message(&key, you, |item| item)),
+            None => you.observed(),
+        };
 
         if !self.attach.is_empty() {
             let set: Rc<[MessageAttachment]> = self.attach.into();

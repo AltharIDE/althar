@@ -1328,7 +1328,9 @@ impl RenderOnce for MenuSeparator {
             .h(px(1.))
             .my(px(4.))
             .mx(px(-5.))
-            .flex_none()
+            // Taller than its room, a menu has no more to take back than its lines, as on the web.
+            .flex_shrink_1()
+            .min_h_0()
             .bg(colour(cx.theme().tokens.line))
     }
 }

@@ -12,7 +12,8 @@ use althar_kit_coordinator::{
     AutomationTime,
 };
 use gpui_kit::{
-    AnyElement, App, ElementId, Entity, IntoElement, ParentElement as _, SharedString, Window, div,
+    AnyElement, App, AppContext as _, ElementId, Entity, IntoElement, ParentElement as _,
+    SharedString, Window, div,
 };
 
 use crate::{
@@ -26,6 +27,31 @@ pub fn register(registry: &mut Registry) {
     registry.component(MODULE, "AutomationCard", card);
     registry.component(MODULE, "AutomationNote", note);
     registry.component(MODULE, "AutomationAsk", ask);
+}
+
+/// What a new automation's page keeps of its form (`NewPage`): the prompt typed, and whether one was missing as it was
+/// saved.
+#[derive(Clone, Default)]
+pub struct Form {
+    pub prompt: Option<SharedString>,
+    pub missing: bool,
+}
+
+/// The form each window's page keeps: the page and its card are drawn apart, so by window.
+#[derive(Default)]
+struct Forms(HashMap<gpui_kit::WindowId, Entity<Form>>);
+
+impl gpui_kit::Global for Forms {}
+
+/// The form of the page being made, the same for the page and its card.
+pub fn form(window: &mut Window, cx: &mut App) -> Entity<Form> {
+    let id = window.window_handle().window_id();
+    if let Some(form) = cx.default_global::<Forms>().0.get(&id) {
+        return form.clone();
+    }
+    let form = cx.new(|_| Form::default());
+    cx.default_global::<Forms>().0.insert(id, form.clone());
+    form
 }
 
 /// What the stories' harnesses keep.
@@ -43,6 +69,10 @@ struct Kept {
 
 /// Whether the story draws the card through `Card` or `EventCard`, which wire it.
 fn harness(story: &str) -> bool {
+    // An automation's page gives its card itself.
+    if story.starts_with("screens-") {
+        return false;
+    }
     ![
         "changed",
         "changed-needs-turning-on",
@@ -51,6 +81,27 @@ fn harness(story: &str) -> bool {
     ]
     .iter()
     .any(|name| story == format!("coordinator-automationcard--{name}"))
+}
+
+/// The picker of the page that needs the person: Codex, at no effort of its own, for either seat.
+fn codex(id: ElementId, pick: AutomationPick) -> AnyElement {
+    let codex = (models().into_iter())
+        .find(|model| model.id.as_ref() == "gpt-5.2-codex")
+        .unwrap_or_default();
+    let seat = if pick.role == AutomationRole::Lead {
+        "lead"
+    } else {
+        "review"
+    };
+    let data = ModelPickProps {
+        model: codex.clone(),
+        pinned: vec![codex],
+        owner: pick.owner,
+        variant: ModelPickVariant::Field,
+        placement: Opens::Below,
+        ..ModelPickProps::default()
+    };
+    ModelPick::new((id, seat), data).into_any_element()
 }
 
 /// The consumer's picker: the composer's own, bordered, for the lead or the reviewer.
@@ -113,6 +164,17 @@ fn card(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
     let now = kept.read(cx).clone();
     let mut data = props.de::<AutomationCardProps>();
     let mut time = data.time.clone();
+    let paged = story.starts_with("screens-");
+    let form = (paged && props.bool("writing")).then(|| form(window, cx));
+    if let Some(form) = &form {
+        let first = data.prompt.clone();
+        let form = form.update(cx, |form, _| {
+            form.prompt.get_or_insert(first);
+            form.clone()
+        });
+        data.prompt = form.prompt.unwrap_or_default();
+        data.prompt_missing = form.missing;
+    }
     if wired {
         if let Some(when) = &now.when {
             data.when_value = when.clone();
@@ -159,9 +221,12 @@ fn card(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
     }
     let states = kept.clone();
     let pick_id = id.clone();
+    let needs = story == "screens-automationpage--needs-attention";
     let mut built = AutomationCard::new(id, data, move |pick, _, cx| {
         if wired {
             picker(pick_id.clone(), pick, &states, cx)
+        } else if needs {
+            codex(pick_id.clone(), pick)
         } else {
             div().child("Claude Opus 5").into_any_element()
         }
@@ -231,7 +296,27 @@ fn card(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
             }
         }
         if let Some(on) = props.handler("onPromptChange") {
-            built = built.on_prompt_change(move |value, _, _| on.call(value.to_string()));
+            built = built.on_prompt_change(move |value, _, cx| {
+                on.call(value.to_string());
+                if let Some(form) = &form {
+                    form.update(cx, |form, cx| {
+                        form.missing &= value.trim().is_empty();
+                        form.prompt = Some(value);
+                        cx.notify();
+                    });
+                }
+            });
+        }
+        if paged {
+            if let Some(on) = props.handler("onWhenChange") {
+                built = built.on_when_change(move |value, _, _| on.call(value.to_string()));
+            }
+            if let Some(on) = props.handler("onTimeChange") {
+                built = built.on_time_change(move |_, _, _| on.call(()));
+            }
+            if let Some(on) = props.handler("onLabelChange") {
+                built = built.on_label_change(move |_, _, _, _| on.call(()));
+            }
         }
     }
     if let Some(on) = props.handler("onTryOnce") {

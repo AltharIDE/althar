@@ -78,9 +78,14 @@ pub fn proxy_for(url: &str, found: &Found) -> Option<String> {
     }
 }
 
-/// The proxy the app's own request to `url` goes through; none for direct.
-pub fn system_proxy_for(url: &str) -> Option<String> {
-    proxy_for(url, found())
+/// The proxies a page's connection to `url` goes through, tried in turn, as Chromium took them: what the system says for
+/// it now (`system/proxies`), else the one found for the app. None is direct. Blocking, as a script may be run.
+pub fn ways_for(url: &str) -> Vec<String> {
+    #[cfg(any(target_os = "macos", windows))]
+    if let Some(ways) = crate::system::proxies::for_address(url) {
+        return ways;
+    }
+    proxy_for(url, found()).into_iter().collect()
 }
 
 /// rustls on ring, which has no post-quantum key exchange (aws-lc has, at the cost of a C build): the classical ones,
@@ -92,7 +97,7 @@ fn ring() -> Arc<rustls::crypto::CryptoProvider> {
 
 /// An agent for a request to `url`, waiting at most `timeout` for it whole; none for no limit.
 pub fn agent_for(url: &str, timeout: Option<Duration>) -> Agent {
-    let proxy = system_proxy_for(url).and_then(|proxy| Proxy::new(&proxy).ok());
+    let proxy = proxy_for(url, found()).and_then(|proxy| Proxy::new(&proxy).ok());
     let tls = TlsConfig::builder()
         .root_certs(roots())
         .unversioned_rustls_crypto_provider(ring())
