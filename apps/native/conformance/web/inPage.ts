@@ -46,8 +46,18 @@ export interface Line {
  */
 export const watchFrames = () => {
   const frame = window.requestAnimationFrame.bind(window)
-  const watch = { requested: 0, frame, animated: 0, looped: 0 }
+  const watch = { requested: 0, frame, animated: 0, looped: 0, threw: null as string | null }
   ;(window as any).__conformance = watch
+  // What a play threw: Storybook says so on its channel alone, and goes on as if it had played.
+  let channel: any
+  Object.defineProperty(window, '__STORYBOOK_ADDONS_CHANNEL__', {
+    configurable: true,
+    get: () => channel,
+    set: (made) => {
+      channel = made
+      made?.on?.('playFunctionThrewException', (error: any) => (watch.threw ??= String(error?.message ?? error)))
+    },
+  })
   /*
    * Whether the story moved, for the motion capture to know it has something to sample: an animation or a transition
    * of the story's own (in #storybook-root or what it put over the page, not Storybook's own), or, once it is drawn,
@@ -56,7 +66,9 @@ export const watchFrames = () => {
   let drawn = false
   const drawing = new MutationObserver(() => {
     drawn = (document.getElementById('storybook-root')?.childElementCount ?? 0) > 0
-    if (drawn) drawing.disconnect()
+    if (!drawn) return
+    performance.mark('conformance-drawn')
+    drawing.disconnect()
   })
   drawing.observe(document, { childList: true, subtree: true })
   const ours = (target: unknown) => {
@@ -87,6 +99,18 @@ export const watchFrames = () => {
       }
     })
   }
+}
+
+/**
+ * Keeps, for the motion capture's page, the modules and styles that came once the story was drawn (`warm` in
+ * motionInPage.ts): a view the app loads when it is first opened.
+ */
+export const keepLateModules = () => {
+  const drawn = performance.getEntriesByName('conformance-drawn')[0]?.startTime ?? Infinity
+  const late = (performance.getEntriesByType('resource') as PerformanceResourceTiming[])
+    .filter(({ name, startTime }) => startTime >= drawn && /\.(js|css)$/.test(new URL(name).pathname) && !name.includes('worker'))
+    .map(({ name }) => name)
+  localStorage.setItem('conformance-late', JSON.stringify(late))
 }
 
 /** How many signs of motion the story gave (watchFrames): none means there is nothing for the motion capture to sample. */
@@ -124,6 +148,9 @@ export const renderPhase = (storyId: string) => {
   const phase = String(render.phase ?? '')
   return ['finished', 'errored', 'aborted'].includes(phase) ? phase : null
 }
+
+/** What the story's play threw, where it did (watchFrames). */
+export const playThrew = () => (window as any).__conformance.threw as string | null
 
 /** Storybook's own words for a story that threw, as its error display shows them. */
 export const shownError = () => {

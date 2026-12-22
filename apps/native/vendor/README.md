@@ -229,7 +229,10 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
 41. **A translucent underline is painted as its colour says** (`gpui_renderer_wgpu`). The shader multiplied an underline's
    opacity by itself, so one at 18% was drawn at 3%: a link's line was hardly there on Linux and in the gallery. Metal
    has it right.
-42. **What moves for ever is moved by the scene** (`gpui`). A frame asked for by `request_animation_frame` notifies the
+42. **A text area's rows run to its edge, and its placeholder wraps** (`gpui-base`). Every input that wraps kept 10px
+   free at the end of its rows for the caret, so a text area broke lines a browser doesn't; now only a code editor
+   does. A placeholder was one line however long, cut at the field's edge.
+43. **What moves for ever is moved by the scene** (`gpui`). A frame asked for by `request_animation_frame` notifies the
    view that asked, and with it every view it is in: the window was laid out and painted again for each frame of a
    spinner, some 12 ms of a processor on a task's screen. `Window::paint_looped` paints it once as it rests, and before
    each frame shows, the scene writes what was painted where a `LoopMotion` has it by then: moved, scaled, turned and
@@ -239,7 +242,7 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
    frames a second, and a stretch it stands still for needs none. `frames_presented` counts a window's frames, and
    `advance_scene` (`test-support` only) moves the scene as the next frame would. Its own tests are in that file; the
    kit's `tests/looped.rs` and `tests/looped_same.rs` hold it to what drawing anew shows.
-43. **Where the pointer is now** (`gpui`). A window that lets the pointer through hears none, and the one call that asked
+44. **Where the pointer is now** (`gpui`). A window that lets the pointer through hears none, and the one call that asked
    the system afresh, `bounds_changed`, also asked for a frame. `Window::pointer_now` only asks.
 
 ### What the patches don't do yet

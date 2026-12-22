@@ -16,6 +16,8 @@ use althar_contract::{
 use althar_words::words;
 
 use super::model::{Act, Command, Context, Entry, Go, IconName, Kind, Scope, Stand, Tone};
+use crate::features::settings::sections::section_title;
+use crate::navigation::tabs::SETTINGS_SECTIONS;
 use crate::shared::thread::parts::millis;
 
 /// A room of a project's window, as the renderer's `Room` names it.
@@ -63,6 +65,33 @@ pub struct Borrowed {
     pub usage_key: String,
     /// Dictation's key: `SHORTCUT`.
     pub dictate_key: String,
+}
+
+/// Every section of the settings, in the order its addresses name them, as the entries list them (`sectionText`).
+pub fn settings_sections() -> Vec<SectionText> {
+    SETTINGS_SECTIONS
+        .into_iter()
+        .map(|section| SectionText {
+            section: section.to_owned(),
+            title: section_title(section),
+            icon: match section {
+                "account" => IconName::Session,
+                "agents" => IconName::Agents,
+                "mcp-servers" => IconName::Plug,
+                "skills" => IconName::Knowledge,
+                "instructions" => IconName::Pencil,
+                "code-hosts" => IconName::Branch,
+                "tasks" => IconName::Work,
+                "pull-requests" => IconName::Pr,
+                "computers" => IconName::Worker,
+                "this-mac" => IconName::Load,
+                "notifications" => IconName::Bell,
+                "appearance" => IconName::Image,
+                "editor-and-browser" => IconName::File,
+                _ => IconName::Down,
+            },
+        })
+        .collect()
 }
 
 /// The states an issue's tracker names that are finished with.
