@@ -360,8 +360,9 @@ pub fn show_beside(view: Entity<WindowView>, cx: &mut App) {
         }
     })
     .detach();
-    // Which conversation is on show, as the pages beside them need it: one on show stays awake (and one asleep
-    // wakes), one hidden may sleep past the few kept, and a page comes back beside its conversation as it shows again.
+    // Whose conversation is on show, or page in a tab of its own, as the pages need it: one on show stays awake (and
+    // one asleep wakes), one hidden may sleep past the few kept, and a page comes back beside its conversation as it
+    // shows again.
     cx.spawn(async move |cx: &mut AsyncApp| {
         let mut was: Option<String> = None;
         loop {
@@ -370,8 +371,7 @@ pub fn show_beside(view: Entity<WindowView>, cx: &mut App) {
                 .await;
             let view = shown.upgrade();
             let closed = view.is_none();
-            let now = view
-                .and_then(|view| cx.update(|cx| Some(Conversation::shown(&view, cx)?.owner(cx))));
+            let now = view.and_then(|view| cx.update(|cx| owner_on_show(&view, cx)));
             // Its window closed with none beside it on show.
             if closed && was.is_none() {
                 return;
@@ -399,6 +399,13 @@ pub fn show_beside(view: Entity<WindowView>, cx: &mut App) {
                 .await;
             if let (Some((owner, page)), Some(shown)) = (woke, shown.upgrade()) {
                 cx.update(|cx| {
+                    // In its tab, its pane draws the page that woke.
+                    if shown.read(cx).page_tab(cx).is_some() {
+                        if let Some(pane) = tabbed_pane(&owner, cx) {
+                            pane.update(cx, |pane, cx| pane.watch(cx));
+                        }
+                        return;
+                    }
                     let bare = Conversation::shown(&shown, cx)
                         .is_some_and(|shown| shown.beside(cx).is_none());
                     if bare {
@@ -409,6 +416,11 @@ pub fn show_beside(view: Entity<WindowView>, cx: &mut App) {
         }
     })
     .detach();
+}
+
+/// Whose page the window has on show: the one in the tab on show, else its conversation's.
+fn owner_on_show(view: &Entity<WindowView>, cx: &App) -> Option<String> {
+    (view.read(cx).page_tab(cx)).or_else(|| Some(Conversation::shown(view, cx)?.owner(cx)))
 }
 
 /// The pane beside a task's conversation, where it is a page's.

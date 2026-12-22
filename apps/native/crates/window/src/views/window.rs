@@ -537,6 +537,14 @@ impl WindowView {
         Pages::of(&self.saved)
     }
 
+    /// Whose page is on show in a tab of its own; none where no such tab is.
+    pub fn page_tab(&self, cx: &App) -> Option<String> {
+        match self.shown_screen() {
+            Some(Screen::Page(page)) => Some(page.read(cx).owner().to_owned()),
+            _ => None,
+        }
+    }
+
     /// The comments waiting in the window's composers, which a page's are among; none before a workspace is open.
     pub fn comments(&self, cx: &App) -> Option<Comments> {
         let runtime = self.live()?.read(cx).workspace().runtime().clone();
@@ -1597,10 +1605,7 @@ impl WindowView {
         }
         // ⇧⌘C, or Ctrl+Shift+C off a Mac: a comment on the page on show.
         if comments_on(keystroke) {
-            let tab = match self.shown_screen() {
-                Some(Screen::Page(page)) => Some(page.read(cx).owner().to_owned()),
-                _ => None,
-            };
+            let tab = self.page_tab(cx);
             return browser::comment(tab.as_deref(), window, cx);
         }
         // ⇧⌘, or Ctrl+Shift+, off a Mac: Althar's settings, once the first screen is past.
