@@ -56,10 +56,7 @@ use althar_window::navigation::{At, Place};
 use althar_window::views::{Screen, TaskScreen, WindowView};
 use gpui_kit::driver::Session;
 use gpui_kit::test::{ElementSnapshot, TestQueryExt, TestWindowExt};
-use gpui_kit::{
-    AnyWindowHandle, App, AppContext as _, AsyncApp, Bounds, Entity, PaintedText, Pixels, Window,
-    px,
-};
+use gpui_kit::{AnyWindowHandle, App, AsyncApp, Bounds, Entity, PaintedText, Pixels, Window, px};
 use serde_json::{Value, json};
 
 use crate::Shell;
@@ -814,31 +811,16 @@ async fn canvas_open(
     version: Option<u32>,
     cx: &mut AsyncApp,
 ) -> Result<Value, String> {
-    use althar_window::features::canvases::{model::OpenCanvas, view::CanvasScreen};
-    let (thread, live) = cx
-        .update(|cx| {
-            let view = view.read(cx);
-            Some((view.shown_thread()?, view.live()?.clone()))
-        })
+    use althar_window::features::canvases::model::OpenCanvas;
+    let thread = cx
+        .update(|cx| view.read(cx).shown_thread())
         .ok_or("no conversation on show")?;
     let open = OpenCanvas {
         canvas_id: id.to_owned(),
         version,
         follow: false,
     };
-    let canvas = cx.update(|cx| {
-        let closed = thread.downgrade();
-        let canvas = cx.new(|cx| {
-            let close = move |_: &mut Window, cx: &mut App| {
-                let _ = closed.update(cx, |thread, cx| thread.set_beside(None, cx));
-            };
-            CanvasScreen::new(live, open, None, close, cx)
-        });
-        thread.update(cx, |thread, cx| {
-            thread.set_beside(Some(canvas.clone().into()), cx);
-        });
-        canvas
-    });
+    let canvas = cx.update(|cx| thread.update(cx, |thread, cx| thread.open_canvas(open, cx)));
     let by = cx.background_executor().now() + Duration::from_secs(60);
     loop {
         let (drawn, failed, said) = cx.update(|cx| {

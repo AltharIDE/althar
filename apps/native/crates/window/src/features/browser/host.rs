@@ -9,6 +9,7 @@ use super::opener::{ConversationRuns, Goes, Links, PageRun, link_goes, run_goes}
 use crate::features::canvases::model::{BoardPart, Pin};
 use crate::shared::cards::run_of::RunOpen;
 use crate::shared::composer::picked::{Picked, Rect};
+use crate::shared::items::images::ReadImage;
 
 /// The app's pages, as a conversation opens them.
 pub trait PageHost {
@@ -68,8 +69,8 @@ pub struct CanvasPointed {
     pub picked: Picked,
     /// Where it shows in the view, in points.
     pub at: Rect,
-    /// A picture of it, a PNG.
-    pub crop: Option<Vec<u8>>,
+    /// A picture of it.
+    pub crop: Option<ReadImage>,
 }
 
 pub type HearsCanvas = Rc<dyn Fn(CanvasNews, &mut App)>;
@@ -87,8 +88,8 @@ pub trait CanvasHand {
     fn reload(&self, cx: &mut App);
     /// On a canvas of boards: the pins on its parts.
     fn pins(&self, pins: &[Pin], cx: &mut App);
-    /// Brings a part into view.
-    fn find(&self, part: &BoardPart, cx: &mut App);
+    /// Brings a part into view, and points at it again; nothing where it isn't there.
+    fn find(&self, part: &BoardPart, cx: &mut App) -> Task<Option<Box<CanvasPointed>>>;
     /// Takes away the outline of what was pointed at.
     fn clear(&self, cx: &mut App);
 }
