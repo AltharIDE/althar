@@ -1,4 +1,5 @@
-;(given) => {
+/** Runs a proxy script for an address: what it said, or a name to look up first, or why it failed. Run by `pac.rs`. */
+function runs(given) {
   // What a proxy script may call, as Netscape's own description has it and browsers give it.
   // A name not looked up yet ends the run, whatever the script makes of it: it is run again once it is.
   let looks = null

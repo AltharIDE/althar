@@ -8,7 +8,7 @@ use std::net::{IpAddr, ToSocketAddrs, UdpSocket};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-use serde_json::json;
+use serde_json::{Value, json};
 use url::Url;
 
 use crate::protocol::{FromHelper, Purpose};
@@ -75,7 +75,7 @@ fn asked(
         let answer = devtools
             .call(
                 "Runtime.evaluate",
-                json!({ "expression": format!("({FUNCTIONS})({given})"), "returnByValue": true }),
+                json!({ "expression": called(&given), "returnByValue": true }),
                 left,
             )
             .ok()?;
@@ -88,6 +88,11 @@ fn asked(
         found.insert(name, address);
     }
     None
+}
+
+/// The functions' script called with what a script is run on: a statement, so whatever is laid out again in it still runs.
+fn called(given: &Value) -> String {
+    format!("{FUNCTIONS}\n;runs({given})")
 }
 
 /// The first IPv4 address of a name, as `dnsResolve` gives one.
@@ -131,6 +136,14 @@ fn ways(said: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_functions_are_one_named_script_which_a_formatter_leaves_callable() {
+        assert!(FUNCTIONS.contains("\nfunction runs(given) {"));
+        assert!(
+            called(&json!({ "url": "https://a/" })).ends_with("\n;runs({\"url\":\"https://a/\"})")
+        );
+    }
 
     #[test]
     fn an_answer_is_read_in_its_order() {
