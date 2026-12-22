@@ -196,6 +196,10 @@ impl Span {
         self
     }
 
+    pub(crate) fn has_host(&self) -> bool {
+        self.host.is_some()
+    }
+
     /// What stands for it to the pointer, the keyboard and a screen reader, where it is a link among words: an
     /// element with its role, its name and its handlers, laid over its box on the first line it reaches, as wide and
     /// as tall (it fills what it is given), and drawn over its words. It draws nothing of its own.
