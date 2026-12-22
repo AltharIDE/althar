@@ -1,0 +1,870 @@
+//! A task's thread in rounds, as the kit draws them (the renderer's `features/task/thread/TaskThread.tsx`): each ask,
+//! then its lead's acknowledgement, the line of its work and its result, with what its report showed; what the
+//! coordinator passed on; a reviewer in its own voice; what Althar says. What the person said, what came from outside,
+//! questions, runs and the rest are drawn as every thread draws them (`shared::thread::view`).
+
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
+
+use althar_contract::{
+    HomeEventStepResult, HomeEventStepResultVerdict, NoticeItemContentSeverity,
+    NoticeItemContentStep, NoticeItemContentStepBy, NoticeItemContentStepKind,
+};
+use althar_kit::css::{El, Module, el};
+use althar_kit::dom::Rhythm;
+use althar_kit::foundations::{IconName, Verdict as KitVerdict};
+use althar_kit::primitives::{LinkButton, ModelInfo as KitModel};
+use althar_kit_reads::checked::{Checked, CheckedProps};
+use althar_kit_reads::markdown::Markdown;
+use althar_kit_thread::althar_line::AltharLine;
+use althar_kit_thread::furniture::ThreadDivider;
+use althar_kit_thread::gallery::shot_name;
+use althar_kit_thread::part::{Held, IntoEl, lazy};
+use althar_kit_thread::relayed::Relayed;
+use althar_kit_thread::review_line::{ReviewLine, ReviewLineProps};
+use althar_kit_thread::reviewer::{Reviewer, ReviewerFinding, ReviewerProps};
+use althar_kit_thread::round::Round as KitRound;
+use althar_kit_thread::virtual_blocks::{Block as KitBlock, Ending};
+use althar_kit_thread::work_line::{WorkLine, WorkNote, WorkSaid, WorkShots};
+use althar_kit_thread::work_step::{Tone, WorkStep as StepRow};
+use althar_words::{Part as WordPart, words};
+use gpui_kit::{App, IntoElement, SharedString, Window};
+
+use crate::shared::items::handed::{Handed, PartHanded, handed_by};
+use crate::shared::thread::blocks::Block;
+use crate::shared::thread::evidence::{EvidencePiece, Form, GalleryShot, pieces_of, shots_of};
+use crate::shared::thread::kit;
+use crate::shared::thread::lines::fold_lines::Foldable;
+use crate::shared::thread::parts::Part;
+use crate::shared::thread::rounds::{
+    AltharLine as Said1, Report, Round, RoundBlock, Said, Verdict, WorkStep, without_shot_list,
+};
+use crate::shared::thread::turn_time::{duration, line_of};
+use crate::shared::thread::view::{Draws, ThreadAct, ending_of, id_of};
+use crate::styles;
+
+static STYLES: Module = styles::module("features/task/thread/TaskThread.module.css");
+
+/// A review running now, by who and for how long.
+#[derive(Clone)]
+pub struct Reviewing {
+    pub model: KitModel,
+    pub took: String,
+}
+
+/// A task's rounds, and what is read once through all of them, drawn or not.
+pub struct Rounds {
+    pub blocks: Vec<RoundBlock>,
+    pub draws: Rc<Draws>,
+    /// Steps of the work kept together or dropped since, and changes with a pull request: neither offers its way.
+    pub settled_steps: HashSet<String>,
+    pub shipped: HashSet<String>,
+    /// The task is settled: no step of its work offers anything.
+    pub over: bool,
+    /// The names of its pictures an earlier round showed already, by round: a later report's retakes are shown small.
+    retakes: HashMap<String, HashSet<String>>,
+    /// The thread's last round, turn or wait.
+    last: Option<String>,
+    /// What the person said that the failed last round took and holds for them.
+    on_failed: HashSet<String>,
+}
+
+/// What a report showed, as pictures to see large, and runs and notes as what it checked.
+struct ShownBy {
+    shots: Vec<GalleryShot>,
+    pieces: Vec<EvidencePiece>,
+    unverified: Vec<String>,
+}
+
+fn shown_by(report: &Report) -> ShownBy {
+    let pieces = pieces_of(&report.id, &report.result.evidence);
+    let shots = pieces
+        .iter()
+        .filter_map(|piece| match &piece.form {
+            Form::Picture { shot } => Some(GalleryShot {
+                shot: shot.clone(),
+                id: piece.id.clone(),
+                caption: piece.caption.clone(),
+            }),
+            _ => None,
+        })
+        .collect();
+    ShownBy {
+        shots,
+        pieces,
+        unverified: report.result.unverified.clone().unwrap_or_default(),
+    }
+}
+
+/// What a picture of a report goes by: one taken again later is the same view.
+fn name_of(shot: &GalleryShot) -> String {
+    shot_name(&shot.caption).unwrap_or_else(|| shot.id.clone())
+}
+
+impl Rounds {
+    pub fn new(
+        blocks: Vec<RoundBlock>,
+        draws: Rc<Draws>,
+        settled_steps: HashSet<String>,
+        shipped: HashSet<String>,
+        over: bool,
+    ) -> Rounds {
+        let last_at = blocks.iter().rposition(|block| {
+            matches!(
+                block,
+                RoundBlock::Round(_) | RoundBlock::Block(Block::Waiting(_))
+            )
+        });
+        let mut on_failed = HashSet::new();
+        if let Some(at) = last_at
+            && blocks[at]
+                .as_round()
+                .is_some_and(|round| round.failed.is_some())
+            && draws.retryable
+            && draws.ways_out
+        {
+            for block in blocks[..at].iter().rev() {
+                match block {
+                    RoundBlock::Round(_) => break,
+                    RoundBlock::Block(Block::You(you)) => {
+                        on_failed.insert(you.id.clone());
+                    }
+                    _ => {}
+                }
+            }
+        }
+        let mut seen: HashSet<String> = HashSet::new();
+        let mut retakes = HashMap::new();
+        let mut note = |round: &Round| {
+            let names: Vec<String> = round
+                .report
+                .iter()
+                .flat_map(|report| shown_by(report).shots)
+                .map(|shot| name_of(&shot))
+                .collect();
+            let again: HashSet<String> = names
+                .iter()
+                .filter(|name| seen.contains(*name))
+                .cloned()
+                .collect();
+            if !again.is_empty() {
+                retakes.insert(round.id.clone(), again);
+            }
+            seen.extend(names);
+        };
+        for block in &blocks {
+            match block {
+                RoundBlock::Round(round) => note(round),
+                RoundBlock::Verdict(verdict) => {
+                    if let Some(settle) = &verdict.settle {
+                        note(settle);
+                    }
+                }
+                _ => {}
+            }
+        }
+        Rounds {
+            last: last_at.map(|at| blocks[at].id().to_owned()),
+            blocks,
+            draws,
+            settled_steps,
+            shipped,
+            over,
+            retakes,
+            on_failed,
+        }
+    }
+
+    /// Each block to the rest of the window: its key, the navigator's stop where the person said it, and its items.
+    pub fn keys(&self) -> Vec<KitBlock> {
+        self.blocks
+            .iter()
+            .enumerate()
+            .map(|(at, block)| KitBlock {
+                key: block.id().to_owned().into(),
+                stop: match block {
+                    RoundBlock::Block(Block::You(you)) => {
+                        let reply = self.blocks[at + 1..].iter().find_map(|next| {
+                            let round = next.as_round()?;
+                            let said = round.result.as_ref().or(round.ack.as_ref())?;
+                            Some(said.text.clone())
+                        });
+                        Some((you.text.clone().into(), reply.unwrap_or_default().into()))
+                    }
+                    _ => None,
+                },
+                items: items_in(block).into_iter().map(Into::into).collect(),
+            })
+            .collect()
+    }
+
+    /// How the block at `at` ends, which the next is spaced against.
+    pub fn ending(&self, at: usize) -> Ending {
+        match self.blocks.get(at) {
+            Some(RoundBlock::Block(block)) => ending_of(block),
+            Some(RoundBlock::Round(round)) => Ending {
+                rhythm: (is_line_alone(round)).then_some(Rhythm::Fold),
+                actions: !round.live && round.result.as_ref().or(round.ack.as_ref()).is_some(),
+            },
+            Some(RoundBlock::Verdict(_)) => Ending {
+                rhythm: Some(Rhythm::Line),
+                actions: false,
+            },
+            Some(RoundBlock::WorkStep { .. }) => Ending {
+                rhythm: Some(Rhythm::Fold),
+                actions: false,
+            },
+            _ => Ending::default(),
+        }
+    }
+
+    /// Draws the block at `at`.
+    pub fn draw(self: &Rc<Self>, at: usize, window: &mut Window, cx: &mut App) -> Vec<Held> {
+        let Some(block) = self.blocks.get(at) else {
+            return Vec::new();
+        };
+        let draws = &self.draws;
+        match block {
+            RoundBlock::Block(Block::Waiting(waiting)) => {
+                let agent = draws
+                    .session
+                    .as_ref()
+                    .map(|session| session.agent_id.clone());
+                let round = self
+                    .round_of(&waiting.id, agent.as_deref(), None)
+                    .held([Held::El(draws.waiting(waiting))]);
+                vec![Held::part(round, window, cx)]
+            }
+            RoundBlock::Block(block) => {
+                let on_failed =
+                    matches!(block, Block::You(you) if self.on_failed.contains(&you.id));
+                draws.block(block, false, on_failed, window, cx)
+            }
+            RoundBlock::Round(round) => self.round(round, window, cx),
+            RoundBlock::Relayed { id, title, body } => vec![Held::part(
+                Relayed::new(id_of("relayed", id), body.clone()).title(title.clone()),
+                window,
+                cx,
+            )],
+            RoundBlock::Althar(line) => vec![self.althar(line, window, cx)],
+            RoundBlock::Folder { id, text } => vec![Held::part(
+                ThreadDivider::said(id_of("folder", id), IconName::Folder, text.clone()),
+                window,
+                cx,
+            )],
+            RoundBlock::WorkStep { id, step } => vec![self.work_step(id, step, window, cx)],
+            RoundBlock::Verdict(verdict) => vec![self.verdict(verdict)],
+            RoundBlock::Published { result, id, .. } => {
+                vec![Held::El(self.published(id, result, window, cx))]
+            }
+        }
+    }
+
+    fn round_of(&self, id: &str, agent_id: Option<&str>, model: Option<&str>) -> KitRound {
+        let round = KitRound::new(
+            id_of("round", id),
+            kit::model(&self.draws.model_of(agent_id, model)),
+        );
+        match &self.draws.signed {
+            Some(voice) => round.signed(voice.clone(), gpui_kit::div()),
+            None => round,
+        }
+    }
+
+    /// Something Althar says; a task its lead started, by its title, which opens it.
+    fn althar(&self, line: &Said1, window: &mut Window, cx: &mut App) -> Held {
+        let Some((thread_id, title)) = &line.task else {
+            return self.draws.notice_line(
+                &line.id,
+                &line.text,
+                line.tone,
+                line.links.as_deref(),
+                line.details.as_deref(),
+                line.logs.as_deref(),
+                window,
+                cx,
+            );
+        };
+        let press = self.draws.act(ThreadAct::OpenTask(thread_id.clone()));
+        let open = LinkButton::new(id_of("started", &line.id), title.clone())
+            .on_click(move |_, window, cx| press(window, cx));
+        let parts = words().app.task.task_thread.started(open);
+        Held::part(
+            AltharLine::new(id_of("line", &line.id), move |line| {
+                parts.into_iter().fold(line, |line, part| match part {
+                    WordPart::Words(words) => line.text(words.into_owned()),
+                    WordPart::Item(open) => line.inline(open),
+                })
+            }),
+            window,
+            cx,
+        )
+    }
+
+    /// One step of a round's work, as its header opens to it.
+    fn step(&self, step: &WorkStep, window: &mut Window, cx: &mut App) -> Vec<Held> {
+        match step {
+            WorkStep::Aside { id: _, text } => {
+                vec![Held::part(WorkNote::new(text.clone()), window, cx)]
+            }
+            WorkStep::Part(Part::Message(message)) => vec![Held::part(
+                WorkSaid::new(id_of("work-said", &message.id), message.text.clone()),
+                window,
+                cx,
+            )],
+            WorkStep::Part(part) => {
+                let mut held = self.draws.part(part, window, cx);
+                // What it looked at as it worked: small, under the step that read it, never with what it says.
+                if let Part::Tool(tool) = part
+                    && !tool.pictures.is_empty()
+                {
+                    let looked = handed_by(
+                        &[PartHanded {
+                            id: tool.id.clone(),
+                            pictures: tool.pictures.clone(),
+                            files: Vec::new(),
+                            undone: false,
+                            target: None,
+                        }],
+                        self.draws.worktree.as_deref(),
+                    );
+                    held.push(Held::part(
+                        WorkShots::new(
+                            id_of("work-shots", &tool.id),
+                            looked
+                                .pictures
+                                .iter()
+                                .map(|shot| althar_kit_thread::work_line::WorkShot {
+                                    id: shot.id.clone().into(),
+                                    image: kit::image(shot),
+                                })
+                                .collect(),
+                        ),
+                        window,
+                        cx,
+                    ));
+                }
+                held
+            }
+        }
+    }
+
+    /// What it says, then what it shows and hands back, each a part of the round: its own pictures large.
+    fn said(&self, one: &Said, text: String, showing: Vec<Held>) -> Vec<Held> {
+        let draws = &self.draws;
+        let mut held = vec![Held::any(
+            Markdown::new(id_of("said", &one.id), text).streaming(one.live),
+        )];
+        held.extend(self.pictures_of(&one.id, &one.handed));
+        held.extend(showing);
+        held.extend(draws.handed_back(
+            &one.id,
+            &Handed {
+                pictures: Vec::new(),
+                ..one.handed.clone()
+            },
+        ));
+        held
+    }
+
+    /// The pictures something handed back, large.
+    fn pictures_of(&self, id: &str, handed: &Handed) -> Option<Held> {
+        let shots: Vec<GalleryShot> = handed
+            .pictures
+            .iter()
+            .map(|shot| GalleryShot {
+                id: shot.id.clone(),
+                caption: shot.name.clone(),
+                shot: crate::shared::thread::evidence::EvidenceShot {
+                    name: shot.name.clone(),
+                    alt: shot.name.clone(),
+                    animated: false,
+                    shot: shot.clone(),
+                },
+            })
+            .collect();
+        (!shots.is_empty()).then(|| self.draws.gallery(id, &shots, Vec::new()))
+    }
+
+    /// One round: its ask's acknowledgement, the line of its work, and its result, with what its report showed.
+    fn round(&self, block: &Round, window: &mut Window, cx: &mut App) -> Vec<Held> {
+        let draws = &self.draws;
+        let work = block.work.as_ref();
+        let took_of = |work: &crate::shared::thread::rounds::Work| {
+            work.spent
+                .as_ref()
+                .map_or_else(|| work.took.clone(), |spent| duration(spent.total))
+        };
+        // A round that said nothing is its line alone, with who worked.
+        if let Some(work) = work.filter(|_| is_line_alone(block)) {
+            let summary = [
+                Some(work.counts.clone()),
+                work.spent.as_ref().and_then(line_of),
+            ]
+            .into_iter()
+            .flatten()
+            .filter(|words| !words.is_empty())
+            .collect::<Vec<_>>()
+            .join(" · ");
+            let steps: Vec<Held> = work
+                .steps
+                .iter()
+                .flat_map(|step| self.step(step, window, cx))
+                .collect();
+            let line = WorkLine::new(id_of("work", &block.id), took_of(work))
+                .who(kit::model(
+                    &draws.model_of(block.agent_id.as_deref(), block.model.as_deref()),
+                ))
+                .summary(summary)
+                .held(steps);
+            let mut held = vec![Held::part(line, window, cx)];
+            held.extend(draws.mcp_acts(&block.parts, window, cx));
+            for part in &block.drawn {
+                held.extend(draws.part(part, window, cx));
+            }
+            return held;
+        }
+        let shown = block.report.as_ref().map(shown_by);
+        let nothing = HashSet::new();
+        let before = self.retakes.get(&block.id).unwrap_or(&nothing);
+        let (retaken, fresh): (Vec<GalleryShot>, Vec<GalleryShot>) = shown
+            .iter()
+            .flat_map(|shown| shown.shots.iter().cloned())
+            .partition(|shot| before.contains(&name_of(shot)));
+        let names: HashSet<String> = fresh
+            .iter()
+            .filter_map(|shot| shot_name(&shot.caption))
+            .collect();
+        let showing = || -> Vec<Held> {
+            let Some(shown) = &shown else {
+                return Vec::new();
+            };
+            let mut held = Vec::new();
+            if !fresh.is_empty() || !retaken.is_empty() {
+                held.push(draws.gallery(&block.id, &fresh, retaken.clone()));
+            }
+            held.push(Held::any(Checked::new(
+                id_of("checked", &block.id),
+                CheckedProps {
+                    pieces: shown.pieces.iter().map(kit::checked).collect(),
+                    unverified: shown.unverified.clone(),
+                },
+            )));
+            held
+        };
+        let mut held = Vec::new();
+        if let Some(work) = work {
+            // Its work: what it said first, then each step, thought and word of it on the way.
+            let mut trail = Vec::new();
+            if let Some(ack) = &block.ack {
+                trail.push(Held::part(
+                    WorkSaid::new(id_of("work-said", &ack.id), ack.text.clone()),
+                    window,
+                    cx,
+                ));
+                trail.extend(draws.handed_back(&ack.id, &ack.handed));
+            }
+            for step in &work.steps {
+                trail.extend(self.step(step, window, cx));
+            }
+            // At work, what it has said on the way so far; what it writes now stands where its answer will, under it.
+            let mut way: Vec<(String, String)> = block
+                .ack
+                .iter()
+                .map(|ack| (ack.id.clone(), ack.text.clone()))
+                .collect();
+            way.extend(work.steps.iter().filter_map(|step| match step {
+                WorkStep::Part(Part::Message(message)) if !message.text.trim().is_empty() => {
+                    Some((message.id.clone(), message.text.clone()))
+                }
+                _ => None,
+            }));
+            held.push(draws.worked_for(
+                &block.id,
+                &took_of(work),
+                work.spent.as_ref(),
+                work.live && !block.answered,
+                way,
+                work.doing.as_ref(),
+                trail,
+                window,
+                cx,
+            ));
+        }
+        held.extend(draws.mcp_acts(&block.parts, window, cx));
+        held.extend(draws.rule_receipt(&block.id, &block.parts));
+        let pictures = |sets: &[Part]| -> Vec<Held> {
+            sets.iter()
+                .filter_map(|part| match part {
+                    Part::Pictures { id, pictures } => {
+                        Some(draws.gallery(id, &shots_of(id, pictures), Vec::new()))
+                    }
+                    _ => None,
+                })
+                .collect()
+        };
+        held.extend(pictures(&block.shown.before));
+        // What it writes now, and then the same words as its result, stand in one place.
+        match (&block.result, &block.writing) {
+            (Some(result), _) => {
+                held.extend(self.said(result, without_shot_list(&result.text, &names), showing()))
+            }
+            (None, Some(writing)) => {
+                held.extend(self.said(writing, writing.text.clone(), Vec::new()))
+            }
+            (None, None) => {}
+        }
+        // What it handed over along the way, with no result yet to stand with.
+        if block.result.is_none() {
+            held.extend(self.pictures_of(&block.id, &block.handed));
+            held.extend(draws.handed_back(
+                &block.id,
+                &Handed {
+                    pictures: Vec::new(),
+                    ..block.handed.clone()
+                },
+            ));
+        }
+        // Its report's words stand for its answer where it gave none, once its turn is over.
+        if block.result.is_none()
+            && block.writing.is_none()
+            && !block.live
+            && let Some(report) = &block.report
+        {
+            let said = report
+                .result
+                .built
+                .clone()
+                .unwrap_or_else(|| report.result.summary.clone());
+            held.push(Held::any(Markdown::new(id_of("report", &report.id), said)));
+            held.extend(showing());
+        }
+        held.extend(pictures(&block.shown.after));
+        for part in &block.drawn {
+            held.extend(draws.part(part, window, cx));
+        }
+        if let Some(failed) = &block.failed {
+            let last = self.last.as_deref() == Some(block.id.as_str());
+            held.push(draws.failed_turn(failed, block.agent_id.as_deref(), last));
+        }
+        let mut round = self
+            .round_of(&block.id, block.agent_id.as_deref(), block.model.as_deref())
+            .at(block.at.clone())
+            .held(held);
+        if !block.live
+            && let Some(said) = block.result.as_ref().or(block.ack.as_ref())
+        {
+            round = round.copy(said.text.clone());
+        }
+        vec![Held::part(round, window, cx)]
+    }
+
+    /// A step of the work: a change started, its name in ink, its branch as code; shipped or merged; kept together with
+    /// another, or dropped; a helper its lead started.
+    fn work_step(
+        &self,
+        id: &str,
+        step: &NoticeItemContentStep,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Held {
+        let text = &words().app.task.work_step;
+        let (name, branch) = (step.name.as_str(), step.branch.as_str());
+        let stamp = match &step.kind {
+            NoticeItemContentStepKind::Shipped => text.shipped,
+            NoticeItemContentStepKind::Merged => text.merged,
+            NoticeItemContentStepKind::Joined => text.joined,
+            NoticeItemContentStepKind::Dropped => text.dropped,
+            NoticeItemContentStepKind::Helper => text.helper,
+            _ => text.new_change,
+        };
+        let strong = |words: &str| El::new().tag("strong").text(words.to_owned());
+        let code = |words: &str| El::new().tag("code").text(words.to_owned());
+        let started = step.kind == NoticeItemContentStepKind::NewChange;
+        let row: Vec<WordPart<El>> = match &step.kind {
+            NoticeItemContentStepKind::Helper => text.helper_row(strong(name), branch),
+            NoticeItemContentStepKind::Joined => text.joined_row(strong(name), code(branch)),
+            NoticeItemContentStepKind::Dropped => text.dropped_row(strong(name), code(branch)),
+            NoticeItemContentStepKind::Shipped | NoticeItemContentStepKind::Merged => {
+                text.change_row(strong(name), code(branch))
+            }
+            _ => text.new_row(
+                strong(name),
+                code(branch),
+                step.toward.as_deref().map(code),
+                step.waits
+                    .as_deref()
+                    .map(|waits| text.waits(waits))
+                    .as_deref(),
+            ),
+        };
+        let title = if started {
+            format!(
+                "{}{}",
+                text.whole(name, branch, step.toward.as_deref()),
+                step.waits
+                    .as_deref()
+                    .map(|waits| text.waits(waits))
+                    .unwrap_or_default()
+            )
+        } else {
+            text.titled(stamp, name, branch)
+        };
+        let done = matches!(
+            step.kind,
+            NoticeItemContentStepKind::Shipped | NoticeItemContentStepKind::Merged
+        );
+        let mut drawn = StepRow::new(id_of("step", id), stamp)
+            .tone(if done { Tone::Done } else { Tone::New })
+            .title(title)
+            .said_with(move |line| {
+                row.into_iter().fold(line, |line, part| match part {
+                    WordPart::Words(words) => line.text(words.into_owned()),
+                    WordPart::Item(item) => line.child(item),
+                })
+            });
+        // A change its lead or the coordinator split, before it ships: Keep them together; one its lead's git made: Drop
+        // it. Never once it was kept together, dropped, or opened its pull request.
+        let offers = started && !self.over && !self.settled_steps.contains(name);
+        let act = match &step.by {
+            Some(NoticeItemContentStepBy::Git) if offers => {
+                Some((text.drop_it, ThreadAct::DropChange(step.name.clone())))
+            }
+            Some(NoticeItemContentStepBy::Person) | None => None,
+            Some(_) if offers && !self.shipped.contains(name) => {
+                Some((text.keep_together, ThreadAct::JoinChange(step.name.clone())))
+            }
+            _ => None,
+        };
+        if let Some((label, act)) = act {
+            drawn = drawn.action(label, false, self.draws.act(act));
+        }
+        Held::part(drawn, window, cx)
+    }
+
+    /// One line: who reviewed, what it found, what became of it; opened, its findings and words, and the lead settling
+    /// them.
+    fn verdict(&self, block: &Verdict) -> Held {
+        let result = &block.result;
+        let settled = result
+            .after_merge
+            .as_ref()
+            .filter(|after| after.kept == Some(true))
+            .map(|_| words().app.task.reports.kept.into());
+        let props = ReviewLineProps {
+            model: kit::model(&self.draws.names.model(
+                result.agent_id.as_deref(),
+                block.model.as_deref(),
+                None,
+            )),
+            verdict: Some(
+                if result.verdict == Some(HomeEventStepResultVerdict::Pass) {
+                    KitVerdict::Pass
+                } else {
+                    KitVerdict::Changes
+                },
+            ),
+            findings: result.findings.len() as u32,
+            settled,
+            live: false,
+            took: SharedString::default(),
+            default_open: false,
+        };
+        // Its report is made as the line opens, like its settling.
+        let (id, result) = (block.id.clone(), result.clone());
+        let mut within = vec![
+            lazy(move |window, cx| {
+                review_report(&id, &result, window, cx)
+                    .into_iter()
+                    .fold(El::new(), |all, held| held.into(all))
+            })
+            .into_any_element(),
+        ];
+        if let Some(settle) = &block.settle {
+            let me = Rounds {
+                blocks: Vec::new(),
+                draws: self.draws.clone(),
+                settled_steps: HashSet::new(),
+                shipped: HashSet::new(),
+                over: true,
+                retakes: self
+                    .retakes
+                    .get(&settle.id)
+                    .map(|again| HashMap::from([(settle.id.clone(), again.clone())]))
+                    .unwrap_or_default(),
+                last: self.last.clone(),
+                on_failed: HashSet::new(),
+            };
+            let settle = settle.clone();
+            within.push(
+                lazy(move |window, cx| {
+                    me.round(&settle, window, cx)
+                        .into_iter()
+                        .fold(El::new(), |all, held| held.into(all))
+                })
+                .into_any_element(),
+            );
+        }
+        Held::any(ReviewLine::new(id_of("review", &block.id), props).children(within))
+    }
+
+    /// Althar's own words for what it published, and the pull request under them.
+    fn published(
+        &self,
+        id: &str,
+        result: &HomeEventStepResult,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> El {
+        let text = &words().app.task.reports;
+        let said = result.summary.trim();
+        let line = if !said.is_empty() {
+            said.to_owned()
+        } else {
+            match &result.change {
+                None => text.pushed.to_owned(),
+                Some(change) => text.opened(&format!(
+                    "{} {}{}",
+                    change.short,
+                    change.prefix,
+                    change.number.get()
+                )),
+            }
+        };
+        let mut published = el(&STYLES, "published").child(
+            AltharLine::new(id_of("published", id), move |all| all.text(line)).into_el(window, cx),
+        );
+        // kit: coordinator/Issue once ported: until then, the pull request by its name and title, which open it.
+        if let Some(change) = &result.change {
+            let press = self.draws.act(ThreadAct::OpenUrl(change.url.clone()));
+            published = published.element(
+                LinkButton::new(
+                    id_of("published-change", id),
+                    format!(
+                        "{} {}{} · {}",
+                        change.short,
+                        change.prefix,
+                        change.number.get(),
+                        change.title
+                    ),
+                )
+                .on_click(move |_, window, cx| press(window, cx)),
+            );
+        }
+        published
+    }
+}
+
+/// A review's report under its line, which says its verdict already: each finding in a line, then what the reviewer said.
+fn review_report(
+    id: &str,
+    result: &HomeEventStepResult,
+    window: &mut Window,
+    cx: &mut App,
+) -> Vec<Held> {
+    let mut held = Vec::new();
+    // A review after a merge says which merge it read: the task's other changes carried on meanwhile.
+    if let Some(after) = &result.after_merge {
+        let said = words().app.task.reports.after_merge(&after.words);
+        held.push(Held::part(
+            AltharLine::new(id_of("after-merge", id), move |line| line.text(said)),
+            window,
+            cx,
+        ));
+    }
+    let findings = result
+        .findings
+        .iter()
+        .enumerate()
+        .filter_map(|(at, finding)| {
+            Some(ReviewerFinding {
+                id: SharedString::from(format!("{id}-{at}")),
+                weight: kit::named(finding.severity.as_str())?,
+                at: finding.file.as_ref().map(|file| match finding.line {
+                    None => file.clone(),
+                    Some(line) => format!("{file}:{}", line.get()),
+                }),
+                title: finding.title.clone(),
+                claim: finding.claim.clone(),
+            })
+        })
+        .collect();
+    held.push(Held::any(Reviewer::new(
+        id_of("reviewer", id),
+        ReviewerProps {
+            verdict: if result.verdict == Some(HomeEventStepResultVerdict::Pass) {
+                KitVerdict::Pass
+            } else {
+                KitVerdict::Changes
+            },
+            findings,
+            said: false,
+        },
+    )));
+    if !result.summary.is_empty() {
+        held.push(Held::any(Markdown::new(
+            id_of("review-said", id),
+            result.summary.clone(),
+        )));
+    }
+    held
+}
+
+/// Whether a round is the line of its work alone: over, with nothing said, reported, failed or shown.
+fn is_line_alone(round: &Round) -> bool {
+    round.ack.is_none()
+        && round.result.is_none()
+        && round.report.is_none()
+        && round.failed.is_none()
+        && round.shown.before.is_empty()
+        && round.work.is_some()
+        && !round.live
+}
+
+/// The items a block draws, so a search or a link brings the person to the one it found.
+fn items_in(block: &RoundBlock) -> Vec<String> {
+    fn of_round(round: &Round, items: &mut Vec<String>) {
+        items.extend(round.parts.iter().map(|part| part.id().to_owned()));
+        for said in [&round.ack, &round.result, &round.writing]
+            .into_iter()
+            .flatten()
+        {
+            items.push(said.id.clone());
+        }
+        items.extend(round.report.iter().map(|report| report.id.clone()));
+    }
+    let mut items = vec![block.id().to_owned()];
+    match block {
+        RoundBlock::Round(round) => of_round(round, &mut items),
+        RoundBlock::Verdict(verdict) => {
+            if let Some(settle) = &verdict.settle {
+                of_round(settle, &mut items);
+            }
+        }
+        RoundBlock::Block(Block::Lines(lines)) => {
+            items.extend(lines.lines.iter().map(|line| line.id.clone()));
+        }
+        _ => {}
+    }
+    items.dedup();
+    items
+}
+
+/// The line of a review running now, at the thread's end.
+pub fn reviewing_line(reviewing: &Reviewing) -> ReviewLine {
+    ReviewLine::new(
+        "reviewing",
+        ReviewLineProps {
+            model: reviewing.model.clone(),
+            verdict: None,
+            findings: 0,
+            settled: None,
+            live: true,
+            took: reviewing.took.clone().into(),
+            default_open: false,
+        },
+    )
+}
+
+/// How loud a notice is, for a line Althar says of its own.
+pub const QUIET: NoticeItemContentSeverity = NoticeItemContentSeverity::Info;

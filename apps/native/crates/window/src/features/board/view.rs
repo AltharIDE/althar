@@ -6,7 +6,7 @@
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use althar_contract::{BoardCall, BoardTask, CheckoutWait};
+use althar_contract::{BoardCall, BoardTask};
 use althar_kit::css::El;
 use althar_kit::foundations::vocabulary::{
     BoardLane, Outcome, TaskKind, TaskStatus as KitStatus, TrackStep, Wait,
@@ -28,7 +28,6 @@ use althar_kit_board::{
     Thumb as KitThumb, Thumbs, ThumbsProps, Way, board_divider, board_empty, board_list,
     started_by,
 };
-use althar_words::args::{Wait as WaitArgs, WorkerTasksItem};
 use althar_words::words;
 use gpui_kit::{
     AnyElement, App, ElementId, IntoElement, ParentElement as _, Role, SharedString, Styled as _,
@@ -572,33 +571,6 @@ struct Rows {
     now: String,
 }
 
-/// How a checkout waited for is said (`localText.after`).
-fn local_after(wait: &CheckoutWait) -> String {
-    let said = words().app.shared.local;
-    match wait {
-        CheckoutWait::Taken(taken) => said.after(&WaitArgs {
-            why: "taken",
-            by: Some(WorkerTasksItem {
-                title: &taken.by.title,
-            }),
-            ..WaitArgs::default()
-        }),
-        CheckoutWait::Changes(changes) => {
-            let overwrites: Option<Vec<&str>> = changes
-                .overwrites
-                .as_ref()
-                .map(|files| files.iter().map(String::as_str).collect());
-            said.after(&WaitArgs {
-                why: "changes",
-                repository: Some(&changes.repository),
-                overwrites: overwrites.as_deref(),
-                midway: changes.midway.as_ref().map(|midway| midway.as_str()),
-                ..WaitArgs::default()
-            })
-        }
-    }
-}
-
 /// How many whole seconds until a time, never less than none.
 fn seconds_until(at: &str, now: &str) -> f64 {
     let (at, now) = (stamp(at), stamp(now));
@@ -641,7 +613,7 @@ impl Rows {
             }
         } else if paused {
             match (&work.waits_for_checkout, &work.waits, &work.reconnects) {
-                (Some(wait), _, _) => local_after(wait),
+                (Some(wait), _, _) => crate::shared::tasks::local::after(wait),
                 (None, Some(waits), _) => waits_words(
                     &self.name(&waits.agent_id),
                     &at(&waits.until),

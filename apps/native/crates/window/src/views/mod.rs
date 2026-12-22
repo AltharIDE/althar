@@ -23,6 +23,7 @@ use crate::navigation::Place;
 pub use crate::features::board::screen::BoardScreen;
 pub use crate::features::home::view::HomeScreen;
 pub use crate::features::project::screen::ProjectScreen;
+pub use crate::features::task::screen::TaskScreen;
 pub use frame::Frame;
 pub use live::{Holds, Live, scope};
 pub use settings::SettingsScreen;

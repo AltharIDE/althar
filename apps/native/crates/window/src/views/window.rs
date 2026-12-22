@@ -25,7 +25,7 @@ use gpui_kit::{
 };
 
 use super::style::{self, EDGE, GAP, colour, theme};
-use super::{Goes, Going, HomeScreen, Live, ProjectScreen, SettingsScreen, ThreadScreen};
+use super::{Goes, Going, HomeScreen, Live, ProjectScreen, SettingsScreen, TaskScreen};
 use crate::features::finder::screen::FinderOverlay;
 use crate::model::Scope;
 use crate::models::home::name_of;
@@ -58,7 +58,7 @@ pub enum Screen {
     Home(Entity<HomeScreen>),
     /// A project's screen: its conversation beside its board.
     Board(Entity<ProjectScreen>),
-    Thread(Entity<ThreadScreen>),
+    Thread(Entity<TaskScreen>),
     Settings(Entity<SettingsScreen>),
 }
 
@@ -302,7 +302,7 @@ impl WindowView {
     }
 
     /// The task's conversation on show, where one is.
-    pub fn shown_thread(&self) -> Option<Entity<ThreadScreen>> {
+    pub fn shown_thread(&self) -> Option<Entity<TaskScreen>> {
         let shown = self.navigator.shown()?;
         match self.screens.get(shown)? {
             Screen::Thread(thread) => Some(thread.clone()),
@@ -607,8 +607,8 @@ impl WindowView {
                     }))
                 }
                 At::Thread { thread_id } => {
-                    let thread_id = thread_id.clone();
-                    Screen::Thread(cx.new(|cx| ThreadScreen::new(thread_id, live, cx)))
+                    let (thread_id, saved) = (thread_id.clone(), self.saved.clone());
+                    Screen::Thread(cx.new(|cx| TaskScreen::new(thread_id, live, goes, saved, cx)))
                 }
                 At::Settings { section } => {
                     Screen::Settings(cx.new(|cx| SettingsScreen::new(section, live, cx)))

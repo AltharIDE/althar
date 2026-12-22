@@ -1,0 +1,1394 @@
+//! A task's screen (the renderer's `TaskScreen` and `TaskView`): the way back and which task, where it stands, its faces
+//! and what it opens, in one bar; under it the face on show, its conversation with the composer that talks to its lead,
+//! or what it made.
+//!
+//! Its rounds are made again only as what they are made of moves: its items, its head, a word streamed, or the minute
+//! (the second, while its clock runs). Hidden, it reads nothing and makes nothing.
+
+use std::cell::Cell;
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::rc::Rc;
+use std::sync::Arc;
+
+use althar_contract::{
+    AttentionRequestKind, NoticeItemContentStepKind, TaskAction, TaskPhase, ThreadItem,
+    ThreadSnapshot,
+};
+use althar_kit::css::{El, Module, el};
+use althar_kit::foundations::TaskStatus as KitStatus;
+use althar_kit::foundations::vocabulary::TrackStep;
+use althar_kit::primitives::SegmentedOption;
+use althar_kit_board::{Place as WaysPlace, SettleWays, SettleWaysProps, Way};
+use althar_kit_chrome::abandon_task::{
+    AbandonChange, AbandonTask, AbandonTaskProps, Merged as AbandonMerged,
+};
+use althar_kit_chrome::attach_pull_request::{AttachPullRequest, AttachPullRequestProps};
+use althar_kit_chrome::back_crumb::{BackCrumb, BackCrumbProps};
+use althar_kit_chrome::task_header::{TaskHeader, TaskHeaderProps, TaskHeaderStep};
+use althar_kit_chrome::task_menu::{
+    AllowEverythingProps, ConflictsProps, ShelfProps, ShelfTo, TaskConflicts, TaskMenu,
+    TaskMenuHandlers, TaskMenuProps,
+};
+use althar_kit_chrome::title_bar::{Lights, TitleBar, TitleBarProps};
+use althar_kit_thread::part::Held;
+use althar_kit_thread::task_face::{TaskFace, clear};
+use althar_kit_thread::thread::ThreadMeasure;
+use althar_kit_thread::thread_skeleton::ThreadSkeleton;
+use althar_kit_thread::virtual_blocks::{Block as KitBlock, Blocks, Ending, VirtualBlocks};
+use althar_store::screens::Thread;
+use althar_store::wire::CollectionKey;
+use althar_words::words;
+use futures_lite::future::BoxedLocal;
+use gpui_kit::{
+    AnyElement, AnyView, App, Context, Entity, FocusHandle, InteractiveElement, IntoElement,
+    KeyDownEvent, ListOffset, ListScrollEvent, ListState, ParentElement, Render, SharedString,
+    Styled, Subscription, Task, WeakEntity, Window, div, px,
+};
+use jiff::Timestamp;
+
+use super::calls_view::{CallAct, OnCall, calls};
+use super::composer_view::{ComposerPane, Ways, lead_name};
+use super::model::{TaskModel, ToClose, doing, presses};
+use super::rounds_view::{Reviewing, Rounds, reviewing_line};
+use super::standing::{
+    Face, StandingBy, StepStands, calls_of, elapsed_of, opening_face, status_of, steps_of, took_of,
+    waits_as_read,
+};
+use super::stuck_view::StuckBy;
+use crate::model::Task as Work;
+use crate::models::{Earlier, task_of_thread};
+use crate::navigation::Place;
+use crate::shared::calls::reply_of;
+use crate::shared::conversation::Conversation;
+use crate::shared::models::catalog::ModelPrefs;
+use crate::shared::tasks::TaskStatus;
+use crate::shared::thread::kit;
+use crate::shared::thread::view::{Answering, Draws, PartReads, ThreadAct, id_of};
+use crate::shared::words::{MINUTE, SECOND, clock, short_folder};
+use crate::state::Saved;
+use crate::styles;
+use crate::views::live::{Holds, Live, scope};
+use crate::views::{Goes, Going};
+
+static STYLES: Module = styles::module("features/task/Task.module.css");
+
+/// How long a title may be, as the runtime keeps it.
+const TITLE_LENGTH: usize = 60;
+
+/// Its abandoning, asked first.
+#[derive(Clone, Debug, Default)]
+struct Abandoning {
+    /// Abandoned, the pull requests it was to close may still be open, and are offered again.
+    abandoned: bool,
+}
+
+/// What its rounds were last made of.
+#[derive(PartialEq)]
+struct MadeOf {
+    head: *const ThreadSnapshot,
+    items: *const Vec<ThreadItem>,
+    /// Counts each word streamed or line printed, and each press shown.
+    heard: u64,
+    pending: bool,
+    tick: i64,
+}
+
+pub struct TaskScreen {
+    thread_id: String,
+    workspace: String,
+    live: Entity<Live>,
+    goes: Goes,
+    holds: Holds,
+    saved: Saved,
+    model: Rc<TaskModel>,
+    composer: Entity<ComposerPane>,
+    /// Its thread as the store last gave it.
+    thread: Option<Arc<Thread>>,
+    task: Option<String>,
+    project: Option<String>,
+    shown: bool,
+    views_made: u64,
+    blocks: Blocks,
+    rounds: Option<Rc<Rounds>>,
+    made_of: Option<MadeOf>,
+    /// Told how often anything it hears moved.
+    heard: u64,
+    parts: PartReads,
+    /// The face shown: the one the task's state opened on, read once, so it never moves under the person; then theirs.
+    face: Option<Face>,
+    asking: Option<String>,
+    permitting: bool,
+    answers: BTreeMap<String, Answering>,
+    /// Answers that didn't go through, by call: its card starts afresh.
+    refused: HashMap<String, usize>,
+    /// The local causes its coordinator was asked to fix here, from the press on.
+    fixing: Vec<String>,
+    renaming: bool,
+    abandoning: Option<Abandoning>,
+    attaching: Option<String>,
+    earlier: Earlier,
+    at_top: bool,
+    beside: Option<AnyView>,
+    focus: FocusHandle,
+    _observing: [Subscription; 2],
+    _telling: Task<()>,
+    /// Something of it moves by itself, as it was last drawn: its clock runs each second.
+    moving: Rc<Cell<bool>>,
+    _ticking: Work,
+}
+
+fn kit_status(status: TaskStatus) -> KitStatus {
+    match status {
+        TaskStatus::Running => KitStatus::Running,
+        TaskStatus::Yours => KitStatus::Yours,
+        TaskStatus::Done => KitStatus::Done,
+        TaskStatus::Paused => KitStatus::Paused,
+        TaskStatus::Queued => KitStatus::Queued,
+        TaskStatus::Stopped => KitStatus::Stopped,
+    }
+}
+
+impl TaskScreen {
+    pub fn new(
+        thread_id: String,
+        live: Entity<Live>,
+        goes: Goes,
+        saved: Saved,
+        cx: &mut Context<TaskScreen>,
+    ) -> TaskScreen {
+        let workspace = live.read(cx).workspace().clone();
+        let (scope, telling) = scope(&workspace, cx);
+        let parts = PartReads::new(workspace.clone(), &scope);
+        let moving = Rc::new(Cell::new(false));
+        // The screen's own scope hears the task; what is written is told to the composer alone.
+        let ticking = {
+            let (ticks, moves) = (scope.clone(), moving.clone());
+            scope.spawn(async move {
+                // Each second while something of it moves by itself, else each minute, for how long ago each was said.
+                let mut still = 0;
+                loop {
+                    ticks.sleep(SECOND as u64).await;
+                    still += SECOND;
+                    if moves.get() || still >= MINUTE {
+                        still = 0;
+                        ticks.changed();
+                    }
+                }
+            })
+        };
+        let composer = {
+            let (at, id) = (workspace.clone(), thread_id.clone());
+            let me = cx.entity().downgrade();
+            ComposerPane::new(
+                move |composing| Rc::new(TaskModel::new(at, &id, composing, &scope)),
+                &workspace,
+                saved.clone(),
+                move |cx| {
+                    let _ = me.update(cx, |this, cx| {
+                        this.blocks.to_bottom();
+                        this.refresh(cx);
+                        cx.notify();
+                    });
+                },
+                cx,
+            )
+        };
+        let model = composer.read(cx).model().clone();
+        let blocks = Blocks::new();
+        let me = cx.entity().downgrade();
+        blocks
+            .list()
+            .set_scroll_handler(move |event: &ListScrollEvent, _, cx| {
+                let at_top = event.visible_range.start == 0;
+                let _ = me.update(cx, |this: &mut TaskScreen, cx| this.scrolled(at_top, cx));
+            });
+        let observing = [
+            cx.observe(&live, |this: &mut TaskScreen, _, cx| this.refresh(cx)),
+            // Its composer moves as what it draws of the task does, and it draws itself.
+            cx.observe_self(|this: &mut TaskScreen, cx| {
+                this.heard += 1;
+                if this.shown {
+                    this.composer.update(cx, |_, cx| cx.notify());
+                }
+            }),
+        ];
+        let mut screen = TaskScreen {
+            workspace: workspace.id.clone(),
+            holds: Holds::new(workspace),
+            live,
+            goes,
+            saved,
+            model,
+            composer,
+            thread: None,
+            task: None,
+            project: None,
+            shown: false,
+            views_made: 0,
+            blocks,
+            rounds: None,
+            made_of: None,
+            heard: 0,
+            parts,
+            face: None,
+            asking: None,
+            permitting: false,
+            answers: BTreeMap::new(),
+            refused: HashMap::new(),
+            fixing: Vec::new(),
+            renaming: false,
+            abandoning: None,
+            attaching: None,
+            earlier: Earlier::default(),
+            at_top: false,
+            beside: None,
+            focus: cx.focus_handle(),
+            thread_id,
+            _observing: observing,
+            _telling: telling,
+            moving,
+            _ticking: ticking,
+        };
+        screen.refresh(cx);
+        screen
+    }
+
+    pub fn thread_id(&self) -> &str {
+        &self.thread_id
+    }
+
+    /// The thread's task, once found among the cards: whose page shows beside it.
+    pub fn task(&self) -> Option<&str> {
+        self.task.as_deref()
+    }
+
+    pub fn model(&self) -> &Rc<TaskModel> {
+        &self.model
+    }
+
+    pub fn conversation(&self) -> &Conversation<ThreadSnapshot> {
+        self.model.conversation()
+    }
+
+    fn key(&self) -> CollectionKey {
+        CollectionKey::items(self.thread_id.clone())
+    }
+
+    /// It shows, or no longer does: it holds its thread while it shows, and lets it go as it hides, kept as it was.
+    pub fn set_shown(&mut self, shown: bool, cx: &mut Context<TaskScreen>) {
+        self.shown = shown;
+        self.model.set_shown(shown);
+        self.holds
+            .set(if shown { vec![self.key()] } else { Vec::new() });
+        self.refresh(cx);
+        cx.notify();
+    }
+
+    /// Shows `view` beside the conversation, or nothing.
+    pub fn set_beside(&mut self, view: Option<AnyView>, cx: &mut Context<TaskScreen>) {
+        self.beside = view;
+        cx.notify();
+    }
+
+    pub fn beside(&self) -> Option<&AnyView> {
+        self.beside.as_ref()
+    }
+
+    /// Whether it draws as itself: its thread and its head read, or it can't be.
+    pub fn ready(&self) -> bool {
+        let held = self
+            .thread
+            .as_ref()
+            .is_some_and(|thread| thread.held.read || thread.held.failed || thread.held.missing);
+        held && (self.model.head().is_some() || self.conversation().error().is_some())
+    }
+
+    /// Whether all of the thread is held.
+    pub fn whole(&self) -> bool {
+        !self.model.earlier()
+    }
+
+    pub fn reading_earlier(&self) -> bool {
+        self.earlier.reading()
+    }
+
+    pub fn earlier_failed(&self) -> bool {
+        self.earlier.failed().is_some()
+    }
+
+    /// How many times its thread was made: what a test reads to see it made nothing while hidden.
+    pub fn views_made(&self) -> u64 {
+        self.views_made
+    }
+
+    pub fn rows(&self) -> usize {
+        self.blocks.len()
+    }
+
+    pub fn list(&self) -> &ListState {
+        self.blocks.list()
+    }
+
+    pub fn face(&self) -> Face {
+        self.face.unwrap_or(Face::Talk)
+    }
+
+    /// Its thread again, from the store as it is now, while it shows, or as it is first made.
+    fn refresh(&mut self, cx: &mut Context<TaskScreen>) {
+        if !self.shown && self.thread.is_some() {
+            return;
+        }
+        let workspace = self.live.read(cx).workspace().clone();
+        let synced = workspace.synced();
+        let snapshot = synced.snapshot();
+        if self.task.is_none() {
+            self.task = task_of_thread(&self.thread_id, &snapshot.cards);
+        }
+        let thread = synced
+            .store()
+            .screens()
+            .thread(&self.thread_id)
+            .read(&snapshot);
+        if self
+            .thread
+            .as_ref()
+            .is_some_and(|was| Arc::ptr_eq(was, &thread))
+        {
+            return;
+        }
+        self.thread = Some(thread);
+        cx.notify();
+    }
+
+    /// The person scrolled: at the top, the next earlier page is read, where there is one. A page that failed is read
+    /// again only once they scroll back to the top.
+    fn scrolled(&mut self, at_top: bool, cx: &mut Context<TaskScreen>) {
+        let arrived = at_top && !self.at_top;
+        self.at_top = at_top;
+        let again = self.earlier.failed().is_none() || arrived;
+        if again && self.earlier.wants(at_top, self.whole()) && self.ready() {
+            self.read_earlier(cx).detach();
+        }
+    }
+
+    /// Reads the next earlier page: done once read, or failed with why, for the screen to say.
+    pub fn read_earlier(&mut self, cx: &mut Context<TaskScreen>) -> Task<()> {
+        let workspace = self.live.read(cx).workspace().clone();
+        self.earlier.begin();
+        cx.notify();
+        let older = workspace.synced().older(&self.key());
+        cx.spawn(async move |this: WeakEntity<TaskScreen>, cx| {
+            let failed = older
+                .await
+                .err()
+                .map(|refusal| refusal.map(|refusal| refusal.name).unwrap_or_default());
+            let _ = this.update(cx, |this, cx| {
+                this.earlier.end(failed);
+                this.refresh(cx);
+                cx.notify();
+            });
+        })
+    }
+
+    /// Scrolls to the thread's first row.
+    pub fn scroll_to_top(&self) {
+        self.blocks.list().pause_following_tail();
+        self.blocks.list().scroll_to(ListOffset {
+            item_ix: 0,
+            offset_in_item: px(0.),
+        });
+    }
+
+    /// Puts the person in the composer.
+    pub fn focus_composer(&self, _: &mut Window, cx: &mut App) {
+        self.composer.update(cx, |composer, cx| composer.focus(cx));
+    }
+
+    fn set_face(&mut self, face: Face, cx: &mut Context<TaskScreen>) {
+        self.face = Some(face);
+        cx.notify();
+    }
+
+    /// Where it was opened from is the window's; back goes to its own project's board, else home.
+    // The place it was opened from (`origin.ts`) comes with the navigator's history.
+    fn back(&self, cx: &mut App) {
+        let place = match &self.project {
+            Some(project) => Place::project(project.clone()),
+            None => Place::home(),
+        };
+        self.goes
+            .tell(Going::To(place.in_workspace(self.workspace.clone())), cx);
+    }
+
+    /// Does what is pressed in the thread.
+    fn act(&mut self, act: ThreadAct, cx: &mut Context<TaskScreen>) {
+        let model = &self.model;
+        match act {
+            ThreadAct::TryAgain => model.conversation().try_again(),
+            ThreadAct::Compact => model.conversation().compact(),
+            ThreadAct::SignIn(_) => self.settings("agents", cx),
+            ThreadAct::Rules => self.rules(cx),
+            ThreadAct::OpenTask(thread) => self.goes.go(
+                Place::thread(thread).in_workspace(self.workspace.clone()),
+                cx,
+            ),
+            ThreadAct::PassOn(words) => {
+                let sending = model.send(&words, false, None, Default::default());
+                model.scope().detach(async move {
+                    sending.await;
+                });
+            }
+            ThreadAct::TrustBot(login) => model.trust_bot(&login),
+            // The turn's undo asks first, in its own dialog (`useTurnUndo`), which isn't drawn yet.
+            ThreadAct::UndoFrom(_) => {}
+            ThreadAct::Answer {
+                attention_id,
+                answers,
+                picked,
+            } => {
+                // Said at once, and so it stays once the runtime says so.
+                let mine = self.answers.entry(attention_id.clone()).or_default();
+                mine.error = None;
+                mine.answering = true;
+                mine.sent = Some(picked);
+                let answering = model.answer_question(&attention_id, answers);
+                cx.spawn(async move |this, cx| {
+                    let failed = answering.await;
+                    let _ = this.update(cx, |this, cx| {
+                        let mine = this.answers.entry(attention_id).or_default();
+                        mine.answering = false;
+                        if failed.is_some() {
+                            mine.sent = None;
+                        }
+                        mine.error = failed;
+                        cx.notify();
+                    });
+                })
+                .detach();
+            }
+            ThreadAct::StopRun(id) => model.conversation().stop_launch(&id),
+            ThreadAct::RunAgain(runnable) => model.run_project(runnable.as_deref()),
+            ThreadAct::Push { head, url } => model.push(&head, &url),
+            ThreadAct::JoinChange(change) => model.join_changes(&change),
+            ThreadAct::DropChange(change) => model.drop_change(&change),
+            // Which editor opens files here comes with the window's editors (`useEditors`).
+            ThreadAct::OpenFile(_) => {}
+            ThreadAct::OpenUrl(url) => cx.open_url(&url),
+        }
+        cx.notify();
+    }
+
+    fn rules(&self, cx: &mut App) {
+        if let Some(project) = &self.project {
+            let place = Place::on(
+                self.workspace.clone(),
+                crate::navigation::At::Project {
+                    project_id: project.clone(),
+                    search: crate::navigation::place::ProjectSearch {
+                        room: Some("settings".into()),
+                        section: Some("rules".into()),
+                        automation: None,
+                    },
+                },
+            );
+            self.goes.go(place, cx);
+        }
+    }
+
+    /// Answers a call: its card shows the answer from the press, and starts afresh where it didn't go through.
+    fn call(&mut self, act: CallAct, cx: &mut Context<TaskScreen>) {
+        match act {
+            CallAct::AllowEverything => self.model.set_allow_everything(true),
+            CallAct::Rules => self.rules(cx),
+            CallAct::Checkout { id, answer } => self.model.answer_checkout(&id, answer),
+            CallAct::Permission { id, answer } => {
+                let reply = reply_of(&answer);
+                let answering =
+                    self.model
+                        .answer(&id, reply.allow, reply.reason.as_deref(), reply.always);
+                self.afresh_where_refused(id, answering, cx);
+            }
+            CallAct::Stuck { id, answer } => {
+                let answering = self.model.answer_stuck(&id, answer);
+                self.afresh_where_refused(id, answering, cx);
+            }
+            CallAct::FixWithCoordinator(id) => {
+                let asking = self.model.fix_with_coordinator(&id);
+                self.fixing.push(id.clone());
+                // Offered again where it didn't go through: the coordinator wasn't asked.
+                cx.spawn(async move |this, cx| {
+                    if !asking.await {
+                        let _ = this.update(cx, |this, cx| {
+                            this.fixing.retain(|one| *one != id);
+                            cx.notify();
+                        });
+                    }
+                })
+                .detach();
+            }
+            CallAct::HandOverHeld(to) => {
+                self.model
+                    .hand_over_held(&to.agent_id, Some(&to.account_id), to.model.as_deref())
+            }
+            CallAct::SkipReview => self.model.skip_review(),
+            CallAct::Settings(section) => self.settings(section, cx),
+        }
+        cx.notify();
+    }
+
+    /// Its thread in rounds as of now: the ones it has, where nothing they are made of moved.
+    fn made(
+        &mut self,
+        head: &Rc<ThreadSnapshot>,
+        items: &Rc<Vec<ThreadItem>>,
+        now: Timestamp,
+        cx: &mut Context<TaskScreen>,
+    ) -> Rc<Rounds> {
+        let pace = if self.model.moves(head) {
+            SECOND
+        } else {
+            MINUTE
+        };
+        let made_of = MadeOf {
+            head: Rc::as_ptr(head),
+            items: Rc::as_ptr(items),
+            heard: self.heard,
+            pending: self.conversation().pending(),
+            tick: now.as_millisecond() / pace,
+        };
+        if let Some(rounds) = &self.rounds
+            && self.made_of.as_ref() == Some(&made_of)
+        {
+            return rounds.clone();
+        }
+        self.views_made += 1;
+        let me = cx.entity().downgrade();
+        let blocks = self.model.rounds(head, items, now);
+        let versions = {
+            let parts: Vec<crate::shared::items::handed::VersionPart> = blocks
+                .iter()
+                .filter_map(|block| block.as_round())
+                .flat_map(|round| round.parts.iter())
+                .map(crate::shared::thread::parts::version_part)
+                .collect();
+            crate::shared::items::handed::document_versions(&parts, head.task.worktree.as_deref())
+        };
+        let settled: HashSet<String> = items
+            .iter()
+            .filter_map(|item| match item {
+                ThreadItem::NoticeItem(notice) => notice.content.step.as_ref(),
+                _ => None,
+            })
+            .filter(|step| {
+                matches!(
+                    step.kind,
+                    NoticeItemContentStepKind::Joined | NoticeItemContentStepKind::Dropped
+                )
+            })
+            .map(|step| step.name.clone())
+            .collect();
+        let shipped = head
+            .task
+            .changes
+            .iter()
+            .filter_map(|change| change.change.as_ref()?.name.clone())
+            .collect();
+        let busy = head
+            .session
+            .as_ref()
+            .is_some_and(|session| session.turn_running);
+        // A step that waits on the person: its call, not the thread, has the ways on.
+        let stuck = calls_of(head).any(|call| call.kind == AttentionRequestKind::Stuck);
+        let undoing = busy
+            || self.conversation().pending()
+            || self.conversation().busy().contains(presses::UNDO);
+        let draws = Rc::new(Draws {
+            thread_id: self.thread_id.clone(),
+            project: head.project.name.clone(),
+            worktree: head.task.worktree.clone(),
+            session: head.session.clone(),
+            names: Rc::new(self.model.names()),
+            signed: None,
+            retryable: head.retryable == Some(true),
+            ways_out: !busy && !stuck,
+            undoable: if undoing {
+                HashSet::new()
+            } else {
+                head.undoable.iter().flatten().cloned().collect()
+            },
+            answers: self.answers.clone(),
+            asking: self.asking.clone(),
+            editor: false,
+            reads: self.parts.clone(),
+            previews: self.model.composing().previews.clone(),
+            here: None,
+            now,
+            versions: Rc::new(versions),
+            on: Rc::new(move |act, _, cx| {
+                let _ = me.update(cx, |this, cx| this.act(act, cx));
+            }),
+        });
+        let rounds = Rc::new(Rounds::new(
+            blocks,
+            draws,
+            settled,
+            shipped,
+            head.task.phase == Some(TaskPhase::Settled),
+        ));
+        let mut keys = vec![KitBlock {
+            key: "opening".into(),
+            ..KitBlock::default()
+        }];
+        keys.extend(rounds.keys());
+        keys.push(KitBlock {
+            key: "closing".into(),
+            ..KitBlock::default()
+        });
+        self.blocks.set(keys);
+        // A block in view is laid out as it is now: its words streamed, its clock ticked.
+        self.blocks.list().remeasure();
+        self.rounds = Some(rounds.clone());
+        self.made_of = Some(made_of);
+        rounds
+    }
+
+    /// Its conversation: what opens its thread, its rounds, and what closes it, over its composer.
+    /// Starts a call's card afresh where its answer didn't go through, to be answered again.
+    fn afresh_where_refused(
+        &self,
+        id: String,
+        answering: BoxedLocal<bool>,
+        cx: &mut Context<TaskScreen>,
+    ) {
+        cx.spawn(async move |this, cx| {
+            if !answering.await {
+                let _ = this.update(cx, |this, cx| {
+                    *this.refused.entry(id).or_default() += 1;
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    /// What its stuck and limited steps are named and handed on by.
+    fn stuck_by(&self) -> StuckBy {
+        StuckBy {
+            agents: self.model.agents().unwrap_or_default(),
+            known: self.model.models().unwrap_or_default(),
+            names: self.model.names(),
+            pins: ModelPrefs::read(&self.saved).pins,
+            place: crate::shared::words::device().this.to_string(),
+            asked: self.fixing.clone(),
+        }
+    }
+
+    fn settings(&self, section: &str, cx: &mut App) {
+        let at = crate::navigation::At::Settings {
+            section: section.to_owned(),
+        };
+        self.goes.go(Place::on(self.workspace.clone(), at), cx);
+    }
+
+    fn conversation_face(
+        &mut self,
+        head: &Rc<ThreadSnapshot>,
+        items: &Rc<Vec<ThreadItem>>,
+        now: Timestamp,
+        cx: &mut Context<TaskScreen>,
+    ) -> AnyElement {
+        let rounds = self.made(head, items, now, cx);
+        let count = rounds.blocks.len();
+        let me = cx.entity().downgrade();
+        let on_call: OnCall = {
+            let me = me.clone();
+            Rc::new(move |act, _, cx| {
+                let _ = me.update(cx, |this, cx| this.call(act, cx));
+            })
+        };
+        let earlier = (
+            self.earlier.reading(),
+            self.earlier.failed().map(str::to_owned),
+        );
+        let (permitting, refused) = (self.permitting, Rc::new(self.refused.clone()));
+        let (closing_head, drawn) = (head.clone(), rounds.clone());
+        let reviewing = self.reviewing(head, now);
+        let by = self.stuck_by();
+        let render = move |at: usize, window: &mut Window, cx: &mut App| -> Vec<Held> {
+            if at == 0 {
+                return opening(&earlier, &me);
+            }
+            if at <= count {
+                return drawn.draw(at - 1, window, cx);
+            }
+            let mut held: Vec<Held> = reviewing
+                .iter()
+                .map(|reviewing| Held::any(reviewing_line(reviewing)))
+                .collect();
+            held.extend(calls(
+                &closing_head,
+                permitting,
+                &refused,
+                &by,
+                now,
+                &on_call,
+            ));
+            held.push(Held::El(clear()));
+            held
+        };
+        let ending = move |at: usize| {
+            if at == 0 || at > count {
+                Ending::default()
+            } else {
+                rounds.ending(at - 1)
+            }
+        };
+        let list = VirtualBlocks::new(&self.blocks, render)
+            .ending(ending)
+            .label(words().app.task.view.thread);
+        let mut face = TaskFace::new("task-face")
+            .blocks(&self.blocks, list)
+            .composer(self.composer.clone());
+        if let Some(beside) = &self.beside {
+            face = face.panel(div().size_full().child(beside.clone()).into_any_element());
+        }
+        el(&STYLES, "face").element(face).into_any_element()
+    }
+
+    /// A review running now, while its lead waits: by who reviews, and for how long.
+    fn reviewing(&self, head: &ThreadSnapshot, now: Timestamp) -> Option<Reviewing> {
+        let task = &head.task;
+        let busy = head
+            .session
+            .as_ref()
+            .is_some_and(|session| session.turn_running);
+        if busy || task.phase != Some(TaskPhase::Running) || task.step.as_deref() != Some("review")
+        {
+            return None;
+        }
+        let reviewer = task
+            .steps
+            .iter()
+            .find(|step| step.key.as_str() == "review" && !step.skipped)?;
+        Some(Reviewing {
+            model: kit::model(&self.model.names().model(
+                Some(&reviewer.agent_id),
+                reviewer.model.as_deref(),
+                None,
+            )),
+            took: took_of(head, &now.to_string()).unwrap_or_default(),
+        })
+    }
+
+    /// How its finished work is settled, inside where it stands.
+    fn settling(&self, head: &ThreadSnapshot) -> Option<SettleWays> {
+        let way = Ways::of(head);
+        if !way.done && !way.keep && way.ship.is_none() && way.found.is_none() {
+            return None;
+        }
+        let board = &words().app.projects.board_view;
+        let shared = &words().app.shared;
+        let busy = self.conversation().busy();
+        let under = [
+            (doing::SHIP, Way::Ship),
+            (doing::FIX_AFTER_MERGE, Way::Fix),
+            (doing::LEAVE_AFTER_MERGE, Way::Leave),
+            (doing::MARK_DONE, Way::Done),
+            (doing::KEEP, Way::Keep),
+        ];
+        let props = SettleWaysProps {
+            done_hint: way.done.then(|| board.done_hint.into()),
+            keep_hint: way.keep.then(|| board.keep_hint.into()),
+            ship_hint: way
+                .ship
+                .map(|commits| shared.ship.hint(commits, way.reviewed).into()),
+            fix_hint: way
+                .found
+                .as_ref()
+                .map(|found| shared.after_merge.fix_hint(found).into()),
+            leave_hint: way
+                .found
+                .as_ref()
+                .map(|_| shared.after_merge.leave_hint.into()),
+            busy: under
+                .into_iter()
+                .find(|(key, _)| busy.contains(key))
+                .map(|(_, way)| way),
+            place: WaysPlace::Header,
+        };
+        let does = |act: fn(&TaskModel)| {
+            let model = self.model.clone();
+            move |_: &mut Window, _: &mut App| act(&model)
+        };
+        let mut ways = SettleWays::new("settle", props);
+        if way.found.is_some() {
+            ways = ways
+                .on_fix(does(TaskModel::fix_after_merge))
+                .on_leave(does(TaskModel::leave_after_merge));
+        }
+        if way.ship.is_some() {
+            ways = ways.on_ship(does(TaskModel::ship));
+        }
+        if way.done {
+            ways = ways.on_done(does(TaskModel::mark_done));
+        }
+        if way.keep {
+            ways = ways.on_keep(does(TaskModel::keep));
+        }
+        Some(ways)
+    }
+
+    /// What else it can do, each in its menu only when it applies.
+    fn menu(&self, head: &ThreadSnapshot, cx: &mut Context<TaskScreen>) -> TaskMenu {
+        type Act = Rc<dyn Fn(&mut Window, &mut App)>;
+        let task = &head.task;
+        let can = |action: TaskAction| task.actions.contains(&action);
+        let settled = task.phase == Some(TaskPhase::Settled);
+        let me = cx.entity().downgrade();
+        let does = |act: fn(&TaskModel)| -> Option<Act> {
+            let model = self.model.clone();
+            Some(Rc::new(move |_: &mut Window, _: &mut App| act(&model)))
+        };
+        let here = |act: fn(&mut TaskScreen, &mut Context<TaskScreen>)| -> Option<Act> {
+            let me = me.clone();
+            Some(Rc::new(move |_: &mut Window, cx: &mut App| {
+                let _ = me.update(cx, |this, cx| act(this, cx));
+            }))
+        };
+        let drafts: Vec<String> = task
+            .changes
+            .iter()
+            .filter(|one| !settled && one.state.as_str() == "open" && one.draft)
+            .map(|one| one.url.clone())
+            .collect();
+        let shelves = !settled
+            && (task.scratch == Some(true)
+                || (task.kind == Some(althar_contract::TaskKind::Plain)
+                    && task.changes.is_empty()));
+        let scratch = task.scratch == Some(true);
+        let props = TaskMenuProps {
+            toward: task.toward.clone().map(Into::into),
+            merged: can(TaskAction::LeaveOut),
+            conflicts: (!settled).then(|| ConflictsProps {
+                choice: match task.resolve_conflicts.task {
+                    None => TaskConflicts::Project,
+                    Some(true) => TaskConflicts::On,
+                    Some(false) => TaskConflicts::Off,
+                },
+                project: task.resolve_conflicts.project,
+            }),
+            allow_everything: (!settled).then(|| AllowEverythingProps {
+                on: task.allow_everything.task,
+                project: task.allow_everything.project,
+            }),
+            shelf: shelves.then(|| ShelfProps {
+                to: if scratch {
+                    ShelfTo::Board
+                } else {
+                    ShelfTo::Scratch
+                },
+            }),
+            ..TaskMenuProps::default()
+        };
+        let plan = task.plan_id.clone().filter(|_| can(TaskAction::Start));
+        let (starts, marks, saves) = (self.model.clone(), self.model.clone(), self.model.clone());
+        let (resolving, allowing) = (self.model.clone(), self.model.clone());
+        let title: String = {
+            let units: Vec<u16> = task.title.encode_utf16().take(40).collect();
+            String::from_utf16_lossy(&units)
+        };
+        let handlers = TaskMenuHandlers {
+            on_rename: here(|this, cx| {
+                this.renaming = true;
+                cx.notify();
+            }),
+            on_start_now: plan.map(|plan| {
+                Rc::new(move |_: &mut Window, _: &mut App| starts.start_plan(&plan)) as Act
+            }),
+            on_mark_ready: (!drafts.is_empty()).then(|| {
+                Rc::new(move |_: &mut Window, _: &mut App| marks.mark_ready(&drafts)) as Act
+            }),
+            on_attach: (can(TaskAction::Abandon)
+                && !settled
+                && task.review.is_none()
+                && task.worktree.is_some())
+            .then(|| {
+                here(|this, cx| {
+                    this.conversation().dismiss_error();
+                    this.attaching = Some(String::new());
+                    cx.notify();
+                })
+            })
+            .flatten(),
+            on_make_change: (task.to_change == Some(true))
+                .then(|| does(TaskModel::make_change))
+                .flatten(),
+            on_save_preset: Some(Rc::new(move |_: &mut Window, _: &mut App| {
+                saves.save_preset(&title)
+            })),
+            on_shelf_move: shelves
+                .then(|| {
+                    if scratch {
+                        does(|model| model.shelve(false))
+                    } else {
+                        does(|model| model.shelve(true))
+                    }
+                })
+                .flatten(),
+            on_stop: can(TaskAction::Stop)
+                .then(|| does(TaskModel::stop))
+                .flatten(),
+            on_resume: can(TaskAction::Resume)
+                .then(|| does(TaskModel::resume))
+                .flatten(),
+            on_abandon: (can(TaskAction::Abandon) || can(TaskAction::LeaveOut))
+                .then(|| {
+                    here(|this, cx| {
+                        this.conversation().dismiss_error();
+                        this.abandoning = Some(Abandoning::default());
+                        cx.notify();
+                    })
+                })
+                .flatten(),
+            on_reopen: can(TaskAction::Reopen)
+                .then(|| does(TaskModel::reopen))
+                .flatten(),
+            on_rules: here(|this, cx| this.rules(cx)),
+            on_conflicts_change: (!settled).then(|| {
+                Rc::new(move |choice: TaskConflicts, _: &mut Window, _: &mut App| {
+                    resolving.set_resolve_conflicts(match choice {
+                        TaskConflicts::Project => None,
+                        TaskConflicts::On => Some(true),
+                        TaskConflicts::Off => Some(false),
+                    })
+                }) as _
+            }),
+            on_allow_everything_change: (!settled).then(|| {
+                Rc::new(move |on: bool, _: &mut Window, _: &mut App| {
+                    allowing.set_allow_everything(on)
+                }) as _
+            }),
+            ..TaskMenuHandlers::default()
+        };
+        TaskMenu::new("task-menu", props).handlers(handlers)
+    }
+
+    /// The bar is the header: the way back and which task, then where it stands, its faces and what it opens.
+    fn bar(
+        &self,
+        head: &Rc<ThreadSnapshot>,
+        items: &[ThreadItem],
+        now: Timestamp,
+        cx: &mut Context<TaskScreen>,
+    ) -> TitleBar {
+        let names = self.model.names();
+        let agents = self.model.agents().unwrap_or_default();
+        let at = now.to_string();
+        let standing = status_of(
+            head,
+            items,
+            &StandingBy {
+                agent_name: &|id| {
+                    agents
+                        .iter()
+                        .find(|agent| agent.id == id)
+                        .map_or_else(|| id.to_owned(), |agent| agent.name.clone())
+                },
+                place: &crate::shared::words::device().this,
+                merge_waits: &waits_as_read,
+                clock: &|iso| clock(iso, now),
+            },
+        );
+        let lead = lead_name(&self.model, head);
+        let steps = steps_of(head, &lead, &|agent, model| {
+            names.model(Some(agent), model, None).name
+        });
+        let graph = head
+            .task
+            .graph
+            .as_ref()
+            .is_some_and(|graph| !graph.is_empty());
+        let face = self.shown_face(head);
+        let faces: Vec<SegmentedOption> = Face::ALL
+            .into_iter()
+            .filter(|face| *face != Face::Graph || graph)
+            .map(|face| SegmentedOption {
+                value: face.id().into(),
+                label: face.label().into(),
+                kbd: Some(face.key().into()),
+                icon: None,
+                disabled: false,
+                tooltip: None,
+                dot: None,
+                dot_label: None,
+            })
+            .collect();
+        let props = TaskHeaderProps {
+            title: head.task.title.clone().into(),
+            status: Some(kit_status(standing.status)),
+            state: Some(standing.state.into()),
+            why: standing.why.map(Into::into),
+            steps: steps
+                .into_iter()
+                .map(|step| TaskHeaderStep {
+                    label: step.label.into(),
+                    state: match step.stands {
+                        StepStands::Done => TrackStep::Done,
+                        StepStands::Now => TrackStep::Now,
+                        StepStands::Todo => TrackStep::Next,
+                    },
+                    who: step.who.into(),
+                })
+                .collect(),
+            took: took_of(head, &at).map(Into::into),
+            elapsed: elapsed_of(head, items, &at).map(Into::into),
+            faces,
+            face: Some(face.id().into()),
+        };
+        let me = cx.entity().downgrade();
+        let faced = me.clone();
+        let mut header = TaskHeader::new(
+            "task-header",
+            head.task.title.clone(),
+            kit_status(standing.status),
+        )
+        .props(props)
+        .on_face(move |face, _, cx| {
+            let _ = faced.update(cx, |this, cx| {
+                if let Some(face) = Face::of(&face) {
+                    this.set_face(face, cx);
+                }
+            });
+        })
+        .action(self.menu(head, cx));
+        if let Some(settling) = self.settling(head) {
+            header = header.beside(settling);
+        }
+        let (backs, renames, edits) = (me.clone(), self.model.clone(), me);
+        let crumb = BackCrumb::new("task-crumb", head.project.name.clone(), move |_, cx| {
+            let _ = backs.update(cx, |this, cx| this.back(cx));
+        })
+        .props(BackCrumbProps {
+            to: head.project.name.clone().into(),
+            kbd: Some(words().app.task.view.back_key.into()),
+            title: Some(head.task.title.clone().into()),
+            shown: Some(head.task.title.clone().into()),
+            title_level: Some(1),
+            max_length: Some(TITLE_LENGTH),
+            editing: Some(self.renaming),
+            ..BackCrumbProps::default()
+        })
+        .on_rename(move |title, _, _| renames.rename(title))
+        .on_editing_change(move |editing, _, cx| {
+            let _ = edits.update(cx, |this, cx| {
+                this.renaming = editing;
+                cx.notify();
+            });
+        });
+        TitleBar::new(
+            "task-bar",
+            TitleBarProps {
+                lights: Lights::None,
+                ..TitleBarProps::default()
+            },
+        )
+        .child(crumb)
+        .end(header)
+    }
+
+    /// The face on show: the Graph's only where it has rounds of work to draw.
+    fn shown_face(&self, head: &ThreadSnapshot) -> Face {
+        let graph = head
+            .task
+            .graph
+            .as_ref()
+            .is_some_and(|graph| !graph.is_empty());
+        match self.face() {
+            Face::Graph if !graph => Face::Talk,
+            face => face,
+        }
+    }
+
+    /// Abandoning it asks first, saying what happens to its worktree and branch, and offering to close its pull requests.
+    fn abandon_dialog(
+        &self,
+        head: &ThreadSnapshot,
+        cx: &mut Context<TaskScreen>,
+    ) -> Option<AbandonTask> {
+        let abandoning = self.abandoning.as_ref()?;
+        let task = &head.task;
+        let open: Vec<_> = task
+            .changes
+            .iter()
+            .filter(|one| one.state.as_str() == "open")
+            .collect();
+        let merged = task
+            .changes
+            .iter()
+            .rev()
+            .find(|one| one.state.as_str() == "merged")
+            .filter(|_| task.actions.contains(&TaskAction::LeaveOut));
+        let props = AbandonTaskProps {
+            worktree: task.worktree.as_deref().map(|at| short_folder(at).into()),
+            branch: task.branch.clone().map(Into::into),
+            changes: open
+                .iter()
+                .map(|one| AbandonChange {
+                    id: one.url.clone().into(),
+                    name: format!("{} {}{}", one.noun, one.prefix, one.number.get()).into(),
+                    host: crate::shared::words::product_name(one.product).into(),
+                })
+                .collect(),
+            abandoned: abandoning.abandoned,
+            merged: merged.map(|one| AbandonMerged {
+                name: format!("{} {}{}", one.short, one.prefix, one.number.get()).into(),
+                commits: task
+                    .unshipped
+                    .as_ref()
+                    .map_or(0, |unshipped| unshipped.commits as u32),
+            }),
+            busy: self.conversation().busy().contains(presses::ABANDON),
+            error: self.conversation().error().map(Into::into),
+            final_: false,
+        };
+        let named: Vec<(String, String)> = open
+            .iter()
+            .map(|one| {
+                (
+                    one.url.clone(),
+                    format!("{} {}{}", one.short, one.prefix, one.number.get()),
+                )
+            })
+            .collect();
+        let me = cx.entity().downgrade();
+        let (closes, model) = (me.clone(), self.model.clone());
+        let mut dialog = AbandonTask::new("abandon-task", props)
+            .on_abandon(move |choices, _, cx| {
+                let close: Vec<ToClose> = named
+                    .iter()
+                    .filter(|(url, _)| choices.close.iter().any(|one| one.as_ref() == url))
+                    .map(|(url, name)| ToClose {
+                        url: url.clone(),
+                        name: name.clone(),
+                        delete_branch: choices.delete_branch.iter().any(|one| one.as_ref() == url),
+                    })
+                    .collect();
+                let going = model.abandon(close);
+                let _ = me.update(cx, |_, cx| {
+                    cx.spawn(async move |this, cx| {
+                        let abandoned = going.await;
+                        let _ = this.update(cx, |this, cx| {
+                            if !abandoned {
+                                return;
+                            }
+                            // One its host wouldn't close stays offered, with why.
+                            this.abandoning = this
+                                .conversation()
+                                .error()
+                                .map(|_| Abandoning { abandoned: true });
+                            cx.notify();
+                        });
+                    })
+                    .detach();
+                });
+            })
+            .on_close(move |_, cx| {
+                let _ = closes.update(cx, |this, cx| {
+                    this.abandoning = None;
+                    cx.notify();
+                });
+            });
+        // Commits that wait for Ship: settling asks first, Ship them or leave them on the branch.
+        if let Some(held) = &task.held {
+            let (me, model) = (cx.entity().downgrade(), self.model.clone());
+            dialog = dialog.held(held.commits.get() as u32, move |_, cx| {
+                model.ship();
+                let _ = me.update(cx, |this, cx| {
+                    this.abandoning = None;
+                    cx.notify();
+                });
+            });
+        }
+        Some(dialog)
+    }
+
+    fn attach_dialog(&self, cx: &mut Context<TaskScreen>) -> Option<AttachPullRequest> {
+        let value = self.attaching.clone()?;
+        let me = cx.entity().downgrade();
+        let (closes, model) = (me.clone(), self.model.clone());
+        Some(
+            AttachPullRequest::new(
+                "attach-pull-request",
+                AttachPullRequestProps {
+                    start: None,
+                    default_value: value.into(),
+                    busy: self.conversation().busy().contains(presses::ATTACH),
+                    error: self.conversation().error().map(Into::into),
+                },
+            )
+            .on_attach(move |pull_request, start, _, cx| {
+                let going = model.attach(pull_request, start);
+                let _ = me.update(cx, |_, cx| {
+                    cx.spawn(async move |this, cx| {
+                        if going.await {
+                            let _ = this.update(cx, |this, cx| {
+                                this.attaching = None;
+                                cx.notify();
+                            });
+                        }
+                    })
+                    .detach();
+                });
+            })
+            .on_close(move |_, cx| {
+                let _ = closes.update(cx, |this, cx| {
+                    this.attaching = None;
+                    cx.notify();
+                });
+            }),
+        )
+    }
+
+    /// c, o and g switch the faces, and Escape goes back to the project: never while typing, or with something else open.
+    fn key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<TaskScreen>) {
+        let keystroke = &event.keystroke;
+        let modifiers = keystroke.modifiers;
+        if modifiers.control || modifiers.alt || modifiers.platform {
+            return;
+        }
+        if self.abandoning.is_some() || self.attaching.is_some() || self.renaming {
+            return;
+        }
+        let graph = self.model.head().is_some_and(|head| {
+            head.task
+                .graph
+                .as_ref()
+                .is_some_and(|graph| !graph.is_empty())
+        });
+        match keystroke.key.as_str() {
+            "escape" => self.back(cx),
+            "c" => self.set_face(Face::Talk, cx),
+            "o" => self.set_face(Face::Out, cx),
+            "g" if graph => self.set_face(Face::Graph, cx),
+            _ => return,
+        }
+        cx.stop_propagation();
+    }
+
+    /// Opens on the face its state says, once its head is first read: read once, so it never moves under the person.
+    fn open(&mut self, head: &ThreadSnapshot) {
+        if self.face.is_some() {
+            if self.permitting
+                && !calls_of(head).any(|call| call.kind == AttentionRequestKind::Permission)
+            {
+                // Those answered, one that comes later is like any other: it takes no focus from what is typed.
+                self.permitting = false;
+            }
+            return;
+        }
+        self.asking = calls_of(head)
+            .find(|call| call.kind == AttentionRequestKind::Question)
+            .map(|call| call.id.clone());
+        self.permitting = self.asking.is_none()
+            && calls_of(head).any(|call| call.kind == AttentionRequestKind::Permission);
+        self.face = Some(opening_face(head));
+    }
+}
+
+/// What opens its thread, over its rounds: the earlier turns as they are read, or why they couldn't be.
+fn opening(earlier: &(bool, Option<String>), me: &WeakEntity<TaskScreen>) -> Vec<Held> {
+    use althar_kit::foundations::IconName;
+    use althar_kit_thread::furniture::ThreadDivider;
+    let text = &words().app.conversation.earlier_turns;
+    let mut held = Vec::new();
+    if let Some(failed) = &earlier.1 {
+        let me = me.clone();
+        held.push(Held::any(
+            ThreadDivider::said(id_of("earlier", "failed"), IconName::Up, failed.clone()).action(
+                text.retry,
+                move |_, cx| {
+                    let _ = me.update(cx, |this, cx| this.read_earlier(cx).detach());
+                },
+            ),
+        ));
+    } else if earlier.0 {
+        held.push(Held::any(ThreadDivider::said(
+            id_of("earlier", "reading"),
+            IconName::Up,
+            text.loading,
+        )));
+    }
+    held
+}
+
+impl Render for TaskScreen {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<TaskScreen>) -> impl IntoElement {
+        if let Some(thread) = self.thread.clone() {
+            self.model.read(&thread);
+        }
+        let now = Timestamp::now();
+        let Some(head) = self.model.head() else {
+            // Its thread's shape while it is read, where it will be; or why it couldn't be.
+            let reading = match self.conversation().error() {
+                None => el(&STYLES, "reading").element(ThreadMeasure::new().child(
+                    ThreadSkeleton::new("task-reading", words().app.shared.pending.thread),
+                )),
+                Some(error) => {
+                    el(&STYLES, "loading").element(althar_kit::primitives::Problem::new(
+                        "task-read-failed",
+                        SharedString::from(error),
+                    ))
+                }
+            };
+            return window_of(
+                reading.into_any_element(),
+                Vec::new(),
+                None,
+                &self.focus,
+                cx,
+            );
+        };
+        self.project = Some(head.project.id.clone());
+        self.open(&head);
+        self.moving.set(self.shown && self.model.moves(&head));
+        let items = self.model.items();
+        let bar = self.bar(&head, &items, now, cx);
+        let face = match self.shown_face(&head) {
+            Face::Talk => self.conversation_face(&head, &items, now, cx),
+            // What it made (`Outputs.tsx`) and its steps (`GraphFace.tsx`) are drawn next.
+            Face::Out | Face::Graph => el(&STYLES, "outputsFace").into_any_element(),
+        };
+        let mut over: Vec<AnyElement> = Vec::new();
+        over.extend(
+            self.abandon_dialog(&head, cx)
+                .map(IntoElement::into_any_element),
+        );
+        over.extend(self.attach_dialog(cx).map(IntoElement::into_any_element));
+        window_of(face, over, Some(bar.into_any_element()), &self.focus, cx)
+    }
+}
+
+/// The task's window: its bar, the face under it, and what is open over both.
+fn window_of(
+    face: AnyElement,
+    over: Vec<AnyElement>,
+    bar: Option<AnyElement>,
+    focus: &FocusHandle,
+    cx: &mut Context<TaskScreen>,
+) -> AnyElement {
+    let mut window: El = el(&STYLES, "window");
+    if let Some(bar) = bar {
+        window = window.element(bar);
+    }
+    window = window.element(face);
+    for one in over {
+        window = window.element(one);
+    }
+    div()
+        .id("task")
+        .size_full()
+        .track_focus(focus)
+        .on_key_down(cx.listener(TaskScreen::key_down))
+        .child(window)
+        .into_any_element()
+}

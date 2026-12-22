@@ -46,7 +46,7 @@ use std::time::Duration;
 
 use althar_kit::theme::{ActiveTheme, Appearance, Theme};
 use althar_window::navigation::{At, Place};
-use althar_window::views::{Screen, ThreadScreen, WindowView};
+use althar_window::views::{Screen, TaskScreen, WindowView};
 use gpui_kit::driver::Session;
 use gpui_kit::test::{ElementSnapshot, TestQueryExt, TestWindowExt};
 use gpui_kit::{AnyWindowHandle, App, AsyncApp, Bounds, Entity, PaintedText, Pixels, Window, px};
@@ -654,7 +654,7 @@ async fn through(
 }
 
 /// How far down the conversation is scrolled, in px.
-fn scrolled(thread: &Entity<ThreadScreen>, cx: &App) -> f32 {
+fn scrolled(thread: &Entity<TaskScreen>, cx: &App) -> f32 {
     f32::from(-thread.read(cx).list().scroll_px_offset_for_scrollbar().y)
 }
 
@@ -852,8 +852,8 @@ fn state(view: &Entity<WindowView>, cx: &App) -> Value {
             "whole": thread.whole(),
             "ready": thread.ready(),
             "made": thread.views_made(),
-            "composer": thread.composer().text(),
-            "unsent": thread.composer().failed(),
+            "composer": thread.model().composing().drafts.text(thread.model().draft()),
+            "unsent": thread.conversation().error(),
         })
     });
     let workspace = &navigator.asked().workspace;
