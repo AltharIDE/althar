@@ -4,7 +4,6 @@
 use std::rc::Rc;
 
 use althar_kit::{
-    ActiveTheme as _,
     control::{Pointer, focus_handle},
     css::{El, el},
     forced::{self, Forced, Kind},
@@ -15,16 +14,15 @@ use althar_kit::{
     motion::{mix, reduced_motion},
     observe::Observe as _,
     primitives::Pressable,
-    theme::colour,
 };
 use althar_tokens as tokens;
 use althar_words::{NumOrStr, types::WorkspaceWelcomeText};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    App, Bounds, ElementId, InteractiveElement as _, IntoElement, ParentElement as _, Role,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Window,
+    App, ElementId, InteractiveElement as _, IntoElement, ParentElement as _, Role, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Window,
     base::{Transition, transition},
-    canvas, div, fill, linear_color_stop, linear_gradient, point, px, relative, size,
+    div, px, relative,
 };
 
 use super::{
@@ -81,56 +79,6 @@ fn fan(marks: &[WelcomeMark], spread: f32, cx: &App) -> El {
 
 /// How big a fanned mark is.
 const FANNED: f32 = 42.;
-
-/// `.art`'s ground: `radial-gradient(120% 90% at 50% 120%, var(--n-4), transparent 70%)`, which the engine doesn't draw,
-/// as columns each fading up from its foot.
-fn glow(cx: &App) -> impl IntoElement {
-    let ink = colour(cx.theme().tokens.n_4);
-    canvas(
-        |_, _, _| {},
-        move |bounds, (), window, _| {
-            // Columns on whole pixels, so no line shows between two.
-            const COLUMNS: usize = 48;
-            let edge = |column: usize| {
-                (bounds.left() + bounds.size.width * (column as f32 / COLUMNS as f32)).round()
-            };
-            // How strong it is at a point of the box, across and down in shares of it.
-            let at = |x: f32, y: f32| {
-                let away = ((x - 0.5) / 1.2).hypot((y - 1.2) / 0.9);
-                (1. - away / 0.7).clamp(0., 1.)
-            };
-            const ROWS: usize = 6;
-            for column in 0..COLUMNS {
-                let x = (column as f32 + 0.5) / COLUMNS as f32;
-                for row in 0..ROWS {
-                    // From the height it starts at, in the lower half.
-                    let y = |row: usize| 0.5 + 0.5 * row as f32 / ROWS as f32;
-                    let (top, foot) = (at(x, y(row)), at(x, y(row + 1)));
-                    if foot == 0. {
-                        continue;
-                    }
-                    let corner = point(
-                        edge(column),
-                        (bounds.top() + bounds.size.height * y(row)).round(),
-                    );
-                    let tall = (bounds.top() + bounds.size.height * y(row + 1)).round() - corner.y;
-                    window.paint_quad(fill(
-                        Bounds::new(corner, size(edge(column + 1) - edge(column), tall)),
-                        linear_gradient(
-                            180.,
-                            linear_color_stop(ink.opacity(top), 0.),
-                            linear_color_stop(ink.opacity(foot), 1.),
-                        ),
-                    ));
-                }
-            }
-        },
-    )
-    .absolute()
-    .top_0()
-    .left_0()
-    .size_full()
-}
 
 fn icon(name: IconName, size: f32) -> El {
     El::new().tag("svg").styling(Icon::new(name).size(size))
@@ -379,7 +327,6 @@ impl WorkspaceWelcome {
                     .style("background", "var(--n-1)")
                     // The door's own corners, which clip nothing here.
                     .style("border-radius", "18px 18px 0 0")
-                    .element(glow(cx))
                     .child(art),
             )
             .child(
