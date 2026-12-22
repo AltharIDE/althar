@@ -45,6 +45,7 @@ mod picture;
 mod pictures;
 mod places;
 mod previews;
+mod prompts;
 mod quitting;
 mod save_picture;
 mod setups;
@@ -278,6 +279,7 @@ fn main() {
         // By which Windows keeps Althar's windows and its Start menu entry one in the taskbar.
         cx.set_app_identity(althar_shell::APP_ID, "Althar");
         althar_window::views::init(cx);
+        prompts::set_up(cx);
         let workspaces = Workspaces::new();
         let opened = state::open(&window_folder);
         althar_window::shared::composer::crops::keep_in(&opened.saved, &window_folder);
@@ -1184,6 +1186,7 @@ impl Shell {
                 services.quit(|| {
                     runtime.stop();
                 });
+                pages::quit();
                 let _ = stopped.send_blocking(());
             });
         if stopping.is_err() {

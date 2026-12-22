@@ -721,12 +721,8 @@ impl Rounds {
             _ => 0,
         };
         let mut within = vec![
-            lazy(move |window, cx| {
-                review_report(&id, &result, &on, window, cx)
-                    .into_iter()
-                    .fold(El::new(), |all, held| held.into(all))
-            })
-            .into_any_element(),
+            lazy(move |window, cx| apart(review_report(&id, &result, &on, window, cx)))
+                .into_any_element(),
         ];
         if let Some(settle) = &block.settle {
             let me = Rounds {
@@ -748,12 +744,7 @@ impl Rounds {
             };
             let settle = settle.clone();
             within.push(
-                lazy(move |window, cx| {
-                    me.round(&settle, window, cx)
-                        .into_iter()
-                        .fold(El::new(), |all, held| held.into(all))
-                })
-                .into_any_element(),
+                lazy(move |window, cx| apart(me.round(&settle, window, cx))).into_any_element(),
             );
         }
         // As a part of the thread's flow, so the space round it is a line's.
@@ -762,6 +753,16 @@ impl Rounds {
             .children(within);
         Held::part(line, window, cx)
     }
+}
+
+/// Parts under a review's line, as far apart as its body sets them (`ReviewLine.module.css`' `.body`), whose own they are
+/// on the web.
+fn apart(held: Vec<Held>) -> El {
+    let column = El::new()
+        .style("display", "flex")
+        .style("flex-direction", "column")
+        .style("gap", "14px");
+    held.into_iter().fold(column, |all, held| held.into(all))
 }
 
 fn is_helper(step: &NoticeItemContentStep) -> bool {

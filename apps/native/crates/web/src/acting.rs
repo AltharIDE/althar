@@ -19,9 +19,9 @@ use crate::drive::read::{
     snapshot_of,
 };
 use crate::drive::words::{
-    self, LEFT_UNSAVED, PageDialog, PageLine, STILL_LOADING, UNANSWERED, UNREADABLE, acted,
-    covered_words, dialog_words, line_words, moved_words, named, page_header, scrolled_words,
-    shown, snapshot_words, target_words, viewport_words,
+    self, GAVE_UP, LEFT_UNSAVED, PageDialog, PageLine, STILL_LOADING, UNANSWERED, UNREADABLE,
+    acted, covered_words, dialog_words, line_words, moved_words, named, page_header,
+    scrolled_words, shown, snapshot_words, target_words, viewport_words,
 };
 use crate::drive::{Hand, PACE, SNAPSHOT_LIMIT, TALLEST, person_used, png_size};
 use crate::driving::{Found, Layout, Target};
@@ -62,8 +62,14 @@ pub(crate) trait Around {
     fn mark(&self) -> u64;
     /// What went wrong in it since a mark, in words.
     fn trouble(&self, since: u64) -> String;
+    /// It stops saying the agent is at work.
+    fn stands(&self) {}
     /// The person used the page: it stops saying the agent is at work, and what waits its turn isn't done.
     fn yields(&self);
+    /// The runtime gave up on the call: an action stops at its next step.
+    fn gave_up(&self) -> bool {
+        false
+    }
     /// The document its last snapshot's references are of; none where it went meanwhile.
     fn read(&self, document: Option<u64>);
 }
@@ -273,6 +279,10 @@ impl<C: Cdp> Acting<'_, C> {
     fn yielded(&self, run: &mut Run, done: &str) -> Result<(), String> {
         if self.around.now().dialog.is_some() {
             return Err(DIALOG_OPEN.to_owned());
+        }
+        if self.around.gave_up() {
+            self.around.stands();
+            return Err(GAVE_UP.to_owned());
         }
         let pointing = self.around.now().pointing;
         if !pointing && !person_used(&mut run.hand, self.input_now()) {
@@ -752,6 +762,7 @@ impl<C: Cdp> Acting<'_, C> {
         }
         let until = Instant::now() + within;
         let held = || match self.around.now().dialog {
+            _ if self.around.gave_up() => Err(GAVE_UP.to_owned()),
             Some(dialog) => Err(dialog_words(&dialog, false)),
             None => Ok(()),
         };
@@ -822,6 +833,7 @@ mod tests {
         opens: Option<PageDialog>,
         dialog: RefCell<Option<PageDialog>>,
         yielded: Cell<bool>,
+        gave_up: Cell<bool>,
         read: Cell<Option<u64>>,
     }
 
@@ -832,6 +844,7 @@ mod tests {
             opens: None,
             dialog: RefCell::default(),
             yielded: Cell::new(false),
+            gave_up: Cell::new(false),
             read: Cell::new(None),
         }
     }
@@ -900,6 +913,9 @@ mod tests {
         fn trouble(&self, _: u64) -> String {
             String::new()
         }
+        fn gave_up(&self) -> bool {
+            self.gave_up.get()
+        }
         fn yields(&self) {
             self.yielded.set(true);
         }
@@ -944,6 +960,19 @@ mod tests {
         // And one the person adds after the press stops it, saying the press was made.
         let stopped = does(&page(&[3.0, 3.0, 5.0]), click()).unwrap_err();
         assert_eq!(stopped, words::yielded("the press had been made"));
+    }
+
+    #[test]
+    fn a_call_the_runtime_gave_up_on_presses_nothing() {
+        let page = page(&[3.0]);
+        page.gave_up.set(true);
+        assert_eq!(does(&page, click()).unwrap_err(), GAVE_UP);
+        let sent = page.sent.borrow().clone();
+        let presses = sent.iter().filter(|one| *one == "Input.dispatchMouseEvent");
+        assert_eq!(presses.count(), 1, "the pointer moved there alone");
+        assert!(!page.yielded.get(), "what waits its turn is still done");
+        let wait = json!({ "op": "wait", "text": "Saved", "seconds": 1 });
+        assert_eq!(does(&page, wait).unwrap_err(), GAVE_UP);
     }
 
     #[test]
