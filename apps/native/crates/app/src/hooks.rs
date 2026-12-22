@@ -47,6 +47,9 @@
 //! - `appearance light|dark`: shows the kit's theme, as a page's `prefers-color-scheme` does Electron's;
 //! - `motion reduce|full`: reduces motion or lets it play, as a page's `prefers-reduced-motion` does;
 //! - `kept <key>`, `keep <key> <value>`: what the window keeps under a key between launches, as a page's `localStorage`;
+//! - `menu report`: presses a Mac's Help › Report a problem;
+//! - `features`: the features the window is told are on, and whether it may change them;
+//! - `shown`: the files the app showed in the file manager, which opens nothing for a spec;
 //! - `quit`: quits as the menu's Quit does, answered before the app goes;
 //! - `choose folder ["<path>", …]`: what the folder picker answers from now on, as the specs answer Electron's
 //!   (`dialog.showOpenDialog` replaced), taken by [`chosen_folders`].
@@ -91,6 +94,18 @@ const LOOK: Duration = Duration::from_millis(25);
 const STILL_LOOKS: u32 = 4;
 
 type Line = (String, async_channel::Sender<String>);
+
+/// The files shown in the file manager, in order.
+static SHOWN: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+/// Keeps a file that would be shown in the file manager, where a spec drives the app; whether it was kept.
+pub fn keeps_shown(path: &std::path::Path) -> bool {
+    let driven = std::env::var("ALTHAR_DRIVER").is_ok_and(|asked| !asked.is_empty());
+    if driven && let Ok(mut shown) = SHOWN.lock() {
+        shown.push(path.to_owned());
+    }
+    driven
+}
 
 /// The folders the folder picker answers with, once a spec has said (`choose folder`).
 static CHOSEN: Mutex<Option<Vec<PathBuf>>> = Mutex::new(None);
@@ -360,6 +375,17 @@ async fn run(
                 "pointed": stands.pointed,
             })),
         })),
+        ["menu", "report"] => {
+            cx.update(|cx| cx.dispatch_action(&crate::menus::Report));
+            Ok(json!({}))
+        }
+        ["features"] => Ok(cx.update(|cx| {
+            let host = view.read(cx).host();
+            json!({ "accounts": host.accounts(), "changes": host.changes_features() })
+        })),
+        ["shown"] => {
+            Ok(json!({ "shown": SHOWN.lock().map(|shown| shown.clone()).unwrap_or_default() }))
+        }
         ["quit"] => {
             // Asked once this line is answered: the app may be gone before another is read.
             cx.spawn(async move |cx: &mut AsyncApp| {
@@ -501,6 +527,8 @@ fn tree(window: AnyWindowHandle, cx: &mut AsyncApp) -> Result<Value, String> {
             window.render_frame(cx);
             let lines = observe::painted_text(window);
             let nodes = observe::nodes(window);
+            // What is under a modal dialog is hidden from assistive technology, as a page's is.
+            let modal = observe::modal_layer(&nodes);
             let viewport = window.viewport_size();
             // Read before the frame is forgotten, and a line's runs with it.
             let texts: Vec<Value> = (lines.iter().enumerate())
@@ -519,7 +547,14 @@ fn tree(window: AnyWindowHandle, cx: &mut AsyncApp) -> Result<Value, String> {
                 .iter()
                 .map(|part| {
                     let node = nodes.iter().find(|node| node.path == part.path());
-                    element(part, node)
+                    let mut said = element(part, node);
+                    if node
+                        .zip(modal)
+                        .is_some_and(|(node, modal)| node.layer < modal)
+                    {
+                        said["under"] = true.into();
+                    }
+                    said
                 })
                 .collect();
             facts["texts"] = texts.into();
