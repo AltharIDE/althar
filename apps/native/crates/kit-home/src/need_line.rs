@@ -78,6 +78,8 @@ pub struct NeedLineProps {
 struct Lines {
     whose: bool,
     heading_level: HeadingLevel,
+    /// Whether a line is over it, which its rule sets it apart from.
+    after: bool,
 }
 
 /// The few words to answer by.
@@ -170,6 +172,7 @@ impl RenderOnce for NeedLine {
         let lines = provided::<Lines>().map(|lines| *lines).unwrap_or(Lines {
             whose: true,
             heading_level: HeadingLevel::H3,
+            after: false,
         });
         let NeedLineProps {
             kind,
@@ -291,6 +294,9 @@ impl RenderOnce for NeedLine {
         el(&STYLES, "line")
             .tag("article")
             .when(alone, |line| line.class(&STYLES, "alone"))
+            .when(lines.after, |line| {
+                line.style("border-top", "1px solid var(--line)")
+            })
             .when(settled, |line| line.class(&STYLES, "settled"))
             .when(line_forced.focus_visible, |line| {
                 line.state(althar_kit::css::State::FocusVisible, true)
@@ -358,18 +364,21 @@ impl NeedList {
 
     /// Its tree, for a part that gives it a class of its own (`<NeedList className={s.calls}>`).
     pub fn el(self) -> El {
-        let lines = Rc::new(Lines {
-            whose: self.whose,
-            heading_level: self.heading_level,
-        });
+        let (whose, heading_level) = (self.whose, self.heading_level);
         el(&STYLES, if self.bare { "list bare" } else { "list" })
             .id(self.id)
             .refine(&self.style)
-            .children(
-                self.children
-                    .into_iter()
-                    .map(|child| El::new().element(Provide::new(lines.clone(), child))),
-            )
+            .children(self.children.into_iter().enumerate().map(|(at, child)| {
+                let lines = Rc::new(Lines {
+                    whose,
+                    heading_level,
+                    after: at > 0,
+                });
+                // The rule over it is the line's own (`.list > * + *`), inside its height.
+                El::new()
+                    .when(at > 0, |item| item.style("border-top", "0 solid"))
+                    .element(Provide::new(lines, child))
+            }))
     }
 }
 
