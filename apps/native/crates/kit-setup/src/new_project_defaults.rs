@@ -19,7 +19,7 @@ use althar_words::words;
 use gpui_kit::{App, ElementId, IntoElement, RenderOnce, SharedString, Window};
 use serde::{Deserialize, Serialize};
 
-use crate::{Said, SettingList, SettingRow, SettingSwitch};
+use crate::{Bit, Said, SettingList, SettingRow, SettingSwitch};
 
 /// What happens to the work when an agent's account runs out.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
@@ -214,7 +214,8 @@ impl NewProjectDefaults {
 fn note(line: Option<El>, plain: &str, other: Option<gpui_kit::AnyElement>) -> Option<Said> {
     match (line, other) {
         (None, None) if plain.is_empty() => None,
-        (None, None) => Some(Said::Words(plain.to_owned().into())),
+        // A node, as the web's fragment is, so the row shows every sentence of it rather than the first and an ⓘ.
+        (None, None) => Some(Said::Line(vec![Bit::Words(plain.to_owned().into())])),
         (line, other) => {
             let both = line.is_some() || !plain.is_empty();
             let mut el = El::new().tag("span");
@@ -435,12 +436,13 @@ impl RenderOnce for NewProjectDefaults {
             let other_said = self.differs_said.remove(key);
             if let Some(said) = note(None, line, self.differs.remove(key)) {
                 switch = switch.note(said);
-                if let Some(other) = other_said {
-                    let described = [line, other.as_str()]
-                        .into_iter()
-                        .filter(|words| !words.is_empty())
-                        .collect::<Vec<_>>()
-                        .join(" ");
+                let described = [Some(line), other_said.as_deref()]
+                    .into_iter()
+                    .flatten()
+                    .filter(|words| !words.is_empty())
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                if !described.is_empty() {
                     switch = switch.described(described);
                 }
             }
@@ -501,5 +503,29 @@ impl RenderOnce for NewProjectDefaults {
             .rows(review)
             .rows(limit)
             .rows(strategy)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::harness::{app, open, painted};
+
+    /// A choice's note shows whole, both its sentences, as the web's does.
+    #[test]
+    fn says_all_of_what_a_choice_does() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            crate::setting_parts::InSettingsPage::scrolled(
+                Default::default(),
+                NewProjectDefaults::new("defaults", NewProjectDefaultsValue::default()),
+            )
+            .into_any_element()
+        });
+        let painted = painted(cx);
+        assert!(
+            painted.contains("Switch accounts when usage runs low."),
+            "{painted}"
+        );
     }
 }

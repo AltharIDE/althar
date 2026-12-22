@@ -3,8 +3,8 @@
 //! person gives ([`SetupField`], [`SetupMethod`]). And its steps as they go ([`SetupSteps`]), with what one asks or
 //! where it stopped under it ([`SetupCommand`], [`SetupFailed`], [`SetupHostKey`]).
 //!
-//! The board's dots and its line are painted beside their `El`s, as the relay's are ([`crate::relay`]): the engine
-//! draws neither a tiled `radial-gradient` nor an `<svg>`'s lines. What travels along the line stands still, as an
+//! The board's line is painted beside its `El`s, as the relay's is ([`crate::relay`]): the engine draws no `<svg>`'s
+//! lines. What travels along the line stands still, as an
 //! infinite animation does where it starts.
 
 use althar_kit::{
@@ -26,7 +26,7 @@ use gpui_kit::{
 };
 use serde::Deserialize;
 
-use crate::relay::{dots, stroke};
+use crate::relay::stroke;
 
 static STYLES: Module = Module::new("setup/SetupWalk/SetupWalk.module.css");
 
@@ -269,7 +269,6 @@ impl RenderOnce for SetupBoard {
                         )
                     }),
             )
-            .element(dots(cx))
     }
 }
 
