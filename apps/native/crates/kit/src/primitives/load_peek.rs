@@ -219,6 +219,8 @@ fn name_and_figure(name: &str, shown: String, cx: &App) -> gpui_kit::Div {
         div()
             .flex()
             .items_baseline()
+            // The web's only laid along; one under another, a name and its figure are never this near.
+            .gap(px(10.))
             .child(
                 words(12., colour(theme.t_2), name.to_owned())
                     .flex_1()
@@ -419,6 +421,12 @@ impl RenderOnce for LoadReadings {
                     cx,
                 ))
             });
+        // Laid along, as wide as the wider of memory's figure and its column (`width: max-content; min-width: 100%`), so
+        // its bar and swap's under it are one length.
+        let memory = match self.along {
+            true => div().flex().child(memory.flex_none().min_w_full()),
+            false => memory,
+        };
         let agents = self
             .agents
             .as_ref()
