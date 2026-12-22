@@ -537,16 +537,7 @@ impl Draws {
             Some(voice) => Speaker::Voice {
                 voice: voice.clone(),
                 // Althar's mark.
-                mark: Some(
-                    HalftoneMark::from_props(
-                        "signed",
-                        HalftoneMarkProps {
-                            size: 15.,
-                            rise: false,
-                        },
-                    )
-                    .into_any_element(),
-                ),
+                mark: Some(althar_mark("signed")),
             },
             None => Speaker::Model(kit::model(&self.model_of(agent_id, model))),
         }
@@ -1940,6 +1931,15 @@ pub fn ending_of(block: &Block) -> Ending {
         },
         _ => Ending::default(),
     }
+}
+
+/// Althar's mark, as what the coordinator says is signed with.
+pub fn althar_mark(id: &'static str) -> AnyElement {
+    let props = HalftoneMarkProps {
+        size: 15.,
+        rise: false,
+    };
+    HalftoneMark::from_props(id, props).into_any_element()
 }
 
 #[cfg(test)]

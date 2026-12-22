@@ -556,6 +556,11 @@ impl WindowView {
     fn going(&mut self, going: Going, cx: &mut Context<WindowView>) {
         match going {
             Going::To(place) => self.go(place, cx),
+            Going::Back { from, to } => {
+                if self.navigator.asked().at == from.at {
+                    self.go(to, cx);
+                }
+            }
             Going::Rests(place) => self.rests(Reach::Pointer, place, cx),
             Going::Pressed(place) => self.pressed(place, cx),
             Going::Focused(place) => self.rests(Reach::Focus, Some(place), cx),
@@ -930,6 +935,9 @@ impl WindowView {
         if let Some(Screen::Board(board)) = self.asked_screen() {
             board.read(cx).came_forward(cx);
         }
+        if let Some(Screen::Thread(thread)) = self.asked_screen() {
+            thread.read(cx).came_forward();
+        }
         if let Some(new) = &self.new_project {
             new.read(cx).came_forward();
         }
@@ -1045,6 +1053,7 @@ impl WindowView {
                     settings,
                     automations,
                     tabs: self.tabs.clone(),
+                    preferences: self.preferences.clone(),
                 };
                 Screen::Board(cx.new(|cx| {
                     ProjectScreen::new(project_id, live, goes, saved, coordinators, rooms, cx)
@@ -1052,10 +1061,10 @@ impl WindowView {
             }
             At::Thread { thread_id } => {
                 let (thread_id, saved) = (thread_id.clone(), self.saved.clone());
-                let preferences = self.preferences.clone();
-                Screen::Thread(
-                    cx.new(|cx| TaskScreen::new(thread_id, live, goes, saved, &preferences, cx)),
-                )
+                let (preferences, host) = (self.preferences.clone(), self.host.clone());
+                Screen::Thread(cx.new(|cx| {
+                    TaskScreen::new(thread_id, live, goes, saved, &preferences, host, cx)
+                }))
             }
             At::Settings { section, .. } => {
                 let state = self.settings_state(&place.workspace, &live, cx);

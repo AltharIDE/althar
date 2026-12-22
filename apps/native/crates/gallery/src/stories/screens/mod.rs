@@ -5,10 +5,12 @@
 
 mod automations;
 mod not_open;
+mod whats_new;
 
 use crate::tree::Registry;
 
 pub fn register(registry: &mut Registry) {
     automations::register(registry);
     not_open::register(registry);
+    whats_new::register(registry);
 }

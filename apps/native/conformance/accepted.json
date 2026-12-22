@@ -145,5 +145,40 @@
     "rules": ["play"],
     "reason": "The play counts the empty days by walking the DOM by CSS (querySelectorAll), which the play translator can't say (scripts/plays.ts), so the native play stops at it whatever the port draws; every other rule passes",
     "by": "native-kit-setup-places"
+  },
+  {
+    "case": "screens-whatsnew-yourworkers--playing/*@*",
+    "component": "YourWorkers",
+    "rules": ["boxes", "texts", "pixels", "motion"],
+    "reason": "The lead's picture plays its own 17 s loop from script, on the wall clock while the web's case is taken, so the web's frame is wherever the loop had got to; native holds it on the fleet. The picture is held to the web by its stories given a time (one-worker, pulling-back, fleet)",
+    "by": "native-window-edges"
+  },
+  {
+    "case": "screens-whatsnew-yourworkers--dark/*@*",
+    "component": "YourWorkers",
+    "rules": ["boxes", "texts", "pixels", "motion"],
+    "reason": "The lead's picture plays its own 17 s loop from script, on the wall clock while the web's case is taken, so the web's frame is wherever the loop had got to; native holds it on the fleet. The picture is held to the web by its stories given a time (one-worker, pulling-back, fleet)",
+    "by": "native-window-edges"
+  },
+  {
+    "case": "screens-whatsnew--dark/*@*",
+    "component": "WhatsNew",
+    "rules": ["boxes", "texts", "pixels"],
+    "reason": "The lead's picture plays its own 17 s loop from script, on the wall clock while the web's case is taken, so the web's frame is wherever the loop had got to; native holds it on the fleet. The picture is held to the web by its stories given a time (one-worker, pulling-back, fleet)",
+    "by": "native-window-edges"
+  },
+  {
+    "case": "screens-whatsnew--from-two-before/*@*",
+    "component": "WhatsNew",
+    "rules": ["boxes", "texts", "pixels"],
+    "reason": "The lead's picture plays its own 17 s loop from script, on the wall clock while the web's case is taken, so the web's frame is wherever the loop had got to; native holds it on the fleet. The picture is held to the web by its stories given a time (one-worker, pulling-back, fleet)",
+    "by": "native-window-edges"
+  },
+  {
+    "case": "screens-whatsnew--narrow/*@*",
+    "component": "WhatsNew",
+    "rules": ["boxes", "texts", "pixels"],
+    "reason": "The lead's picture plays its own 17 s loop from script, on the wall clock while the web's case is taken, so the web's frame is wherever the loop had got to; native holds it on the fleet. The picture is held to the web by its stories given a time (one-worker, pulling-back, fleet)",
+    "by": "native-window-edges"
   }
 ]

@@ -76,6 +76,20 @@ fn a_long_text_in_part_is_laid_out_as_it_is_whole() {
     }
 }
 
+/// The class its consumer gives it stands on the text's own root, whose blocks its CSS reads.
+#[test]
+fn a_consumers_class_stands_on_the_text() {
+    let mut app = app();
+    let cx = open(&mut app, |_, _| {
+        Markdown::new("said", "Two words.")
+            .class(&super::STYLES, "panel")
+            .into_any_element()
+    });
+    let dom = cx.update(|window, _| althar_kit::observe::dom(window));
+    let root = (dom.iter()).find(|one| one.classes.iter().any(|class| &**class == "md"));
+    assert!(root.is_some_and(|root| root.classes.iter().any(|class| &**class == "panel")));
+}
+
 #[test]
 #[ignore = "a measure, run by hand"]
 fn time_a_frame_of_a_long_message_as_it_streams() {
