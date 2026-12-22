@@ -520,8 +520,7 @@ mod tests {
         let cx = open(&mut app, |_, _| {
             DictationTray::new("tray", offer()).into_any_element()
         });
-        let t = (self.text.clone())
-            .unwrap_or_else(|| words().kit.composer.dictation_tray(device().this));
+        let t = words().kit.composer.dictation_tray(device().this);
         let line = format!("{} · {}", t.offer, t.offer_facts("480 MB"));
         assert!(lines(cx).contains(&line), "{:?}", lines(cx));
         // The status is the headline alone, and what names it is nothing: it is read as it changes.

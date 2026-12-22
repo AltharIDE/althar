@@ -27,9 +27,8 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
     AnyView, App, AppContext, Context, Entity, FontWeight, InteractiveElement, IntoElement,
     KeyDownEvent, KeyUpEvent, Keystroke, KeystrokeEvent, ModifiersChangedEvent, ParentElement,
-    Render, Role, SharedString,
-    StatefulInteractiveElement, Styled, Subscription, Task, TestSupportExt, Window, WindowId, div,
-    px,
+    Render, Role, SharedString, StatefulInteractiveElement, Styled, Subscription, Task,
+    TestSupportExt, Window, WindowId, div, px,
 };
 
 mod bar;
@@ -1145,12 +1144,7 @@ impl WindowView {
     }
 
     /// What dictation hears before anything else: Escape, while a composer on screen listens, throws it away.
-    fn key_first(
-        &mut self,
-        event: &KeyDownEvent,
-        _: &mut Window,
-        cx: &mut Context<WindowView>,
-    ) {
+    fn key_first(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<WindowView>) {
         if event.keystroke.key == "escape"
             && let Some(over) = &self.dictation
             && over.read(cx).dictations().escape()

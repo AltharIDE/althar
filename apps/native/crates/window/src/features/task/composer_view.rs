@@ -36,8 +36,8 @@ use crate::shared::models::view::model_choice;
 use crate::shared::thread::kit as thread_kit;
 use crate::state::Saved;
 use crate::styles;
-use crate::views::{Goes, host};
 use crate::views::live::scope;
+use crate::views::{Goes, host};
 
 static STYLES: Module = styles::module("renderer/features/task/Task.module.css");
 
@@ -620,11 +620,7 @@ fn thousands(tokens: f64) -> f64 {
 }
 
 impl Render for ComposerPane {
-    fn render(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<ComposerPane>,
-    ) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<ComposerPane>) -> impl IntoElement {
         let text = &words().app.task.view;
         let me = cx.entity().downgrade();
         let Some(head) = self.model.head() else {

@@ -34,7 +34,7 @@ use crate::shared::words::device;
 use crate::state::Saved;
 use crate::styles;
 use crate::views::live::scope;
-use crate::views::{Going, Goes};
+use crate::views::{Goes, Going};
 
 static STYLES: Module = styles::module("renderer/shared/dictation/Carried.module.css");
 
@@ -147,13 +147,23 @@ pub fn dictating(
         composer = composer.tray(tray(voice, state));
     }
     match (voice.dictations().carrying().key).filter(|key| key != voice.key()) {
-        Some(key) => match carried(voice.dictations(), &key, Some(voice.key()), goes, window, cx) {
+        Some(key) => match carried(
+            voice.dictations(),
+            &key,
+            Some(voice.key()),
+            goes,
+            window,
+            cx,
+        ) {
             Some(pill) => composer.carried(pill),
             None => composer,
         },
         None => composer,
     }
 }
+
+/// What a press on the pill does to the thread's dictation it carries.
+type Act = Rc<dyn Fn(&Dictations, &str)>;
 
 /// The dictation carried from `key`, over the composer of `here`, or at the window's foot.
 fn carried(
@@ -170,7 +180,9 @@ fn carried(
     let draft = dictations.drafts().draft_of(key);
     let id = SharedString::from(format!("carried-{key}"));
     // It didn't go, until it is sent again.
-    let unsent = window.use_keyed_state(SharedString::from(format!("unsent-{key}")), cx, |_, _| Rc::new(Cell::new(false)));
+    let unsent = window.use_keyed_state(SharedString::from(format!("unsent-{key}")), cx, |_, _| {
+        Rc::new(Cell::new(false))
+    });
     let unsent = unsent.read(cx).clone();
     let phase = match session.phase {
         Phase::Listening => DictationPillPhase::Listening,
@@ -207,7 +219,7 @@ fn carried(
             .map(|there| action(&there.take, false)),
         place: (to.back.is_none() && bare).then(|| action(text.place, false)),
     };
-    let with = |act: Rc<dyn Fn(&Dictations, &str)>| {
+    let with = |act: Act| {
         let (dictations, key) = (dictations.clone(), key.to_owned());
         move |_: &mut Window, _: &mut App| act(&dictations, &key)
     };

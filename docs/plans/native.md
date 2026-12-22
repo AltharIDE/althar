@@ -537,8 +537,9 @@ Pages run in Chromium's sandbox on all three; on Windows that takes CEF's
 starter with the helper as its DLL, and leave for the sandbox to read both and
 CEF's folder. A thread's mermaid diagrams are drawn in the helper too, in a
 page that reaches nothing. The shell hears the microphone and writes speech
-down with the desktop's own speech process, over pipes; the window has the
-port (`althar_client::dictation`), and its screens for it are still to port.
+down with the desktop's own speech process, over pipes, and the window writes
+it down as the person speaks (`shared/dictation`): in a task's and the
+coordinator's composers, and from anywhere, placed after.
 The person's terminals are drawn (`crates/terminal`, on `alacritty_terminal`)
 and tied to the foot's store; the bar and its drawer are still to port. A task
 uses this computer through the desktop's own driver process, over pipes, asked

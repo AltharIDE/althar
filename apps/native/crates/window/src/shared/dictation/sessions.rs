@@ -13,9 +13,9 @@ use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap};
 use std::rc::{Rc, Weak};
 
-use althar_client::press::command_id;
 use althar_client::Workspace;
 use althar_client::dictation::{Frame, RATE, Records};
+use althar_client::press::command_id;
 use althar_contract::{Disposition, SendPayload, calls};
 use futures_lite::future::BoxedLocal;
 
@@ -130,10 +130,7 @@ pub(super) struct Handles {
 impl Handles {
     /// Whether nothing of it is under way, nor its composer shown.
     fn unheld(&self) -> bool {
-        self.shown == 0
-            && self.recording.is_none()
-            && self.writer.is_none()
-            && self.clock.is_none()
+        self.shown == 0 && self.recording.is_none() && self.writer.is_none() && self.clock.is_none()
     }
 }
 
@@ -273,8 +270,8 @@ impl Dictations {
         if next == was {
             return;
         }
-        let forgotten = next.settled()
-            && (self.0.handles.borrow().get(key)).is_none_or(Handles::unheld);
+        let forgotten =
+            next.settled() && (self.0.handles.borrow().get(key)).is_none_or(Handles::unheld);
         if forgotten {
             self.forget(key);
         } else {
@@ -542,18 +539,20 @@ impl Dictations {
 
     fn retrying(&self, transcribe: Transcribe) -> Transcribe {
         let scope = self.0.scope.clone();
-        Rc::new(move |samples: Vec<f32>| -> BoxedLocal<Result<String, String>> {
-            let (transcribe, scope) = (transcribe.clone(), scope.clone());
-            Box::pin(async move {
-                for delay in RETRY_DELAYS {
-                    if let Ok(text) = transcribe(samples.clone()).await {
-                        return Ok(text);
+        Rc::new(
+            move |samples: Vec<f32>| -> BoxedLocal<Result<String, String>> {
+                let (transcribe, scope) = (transcribe.clone(), scope.clone());
+                Box::pin(async move {
+                    for delay in RETRY_DELAYS {
+                        if let Ok(text) = transcribe(samples.clone()).await {
+                            return Ok(text);
+                        }
+                        scope.sleep(delay).await;
                     }
-                    scope.sleep(delay).await;
-                }
-                transcribe(samples).await
-            })
-        })
+                    transcribe(samples).await
+                })
+            },
+        )
     }
 
     fn wrote(&self, key: &str, text: Result<String, String>, said: Rc<Said>) {

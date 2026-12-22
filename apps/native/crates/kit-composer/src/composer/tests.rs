@@ -754,6 +754,31 @@ mod dictation {
     }
 
     #[test]
+    fn holds_back_what_failed_while_an_earlier_failure_was_still_kept() {
+        let log = log();
+        said(&log, "Typed.");
+        let failed = |which| Dictation {
+            failed: Some(FailedRecording(which)),
+            ..Dictation::default()
+        };
+        set(&log, |l| {
+            l.dictation = Some(Dictation {
+                failed: Some(FailedRecording(1)),
+                ..listening()
+            })
+        });
+        let mut app = app();
+        let cx = open(&mut app, host(&log, |_, _| {}, |c, _| c));
+        focus(cx);
+        keys("enter", cx);
+        set(&log, |l| l.dictation = Some(failed(2)));
+        frame(cx);
+        frame(cx);
+        assert!(log.borrow().submitted.is_empty());
+        assert!(painted(cx).contains("Not sent"), "{}", painted(cx));
+    }
+
+    #[test]
     fn sends_now_with_command_enter_when_the_voice_note_is_all_there_is_once_it_is_written_down() {
         let log = log();
         set(&log, |l| {

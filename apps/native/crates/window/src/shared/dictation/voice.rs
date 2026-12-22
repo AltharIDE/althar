@@ -300,7 +300,8 @@ impl Voice {
     fn transcribe(&self) -> Transcribe {
         let vocabularies = self.0.dictations.clone();
         let about = self.change(|state| state.about.clone());
-        let of = (about.as_ref()).map(|(workspace, project)| (workspace.id.clone(), project.clone()));
+        let of =
+            (about.as_ref()).map(|(workspace, project)| (workspace.id.clone(), project.clone()));
         if let (Some(of), Some((workspace, project_id))) = (of.clone(), about)
             && !vocabularies.0.vocabularies.borrow().contains_key(&of)
         {
@@ -771,9 +772,7 @@ impl Dictations {
     pub fn escape(&self) -> bool {
         let listening = (self.0.claims.composers.borrow().iter())
             .filter_map(|(_, one)| one.upgrade().map(Voice))
-            .find(|one| {
-                one.phase() == Phase::Listening && !one.change(|state| state.inputs_open)
-            });
+            .find(|one| one.phase() == Phase::Listening && !one.change(|state| state.inputs_open));
         if let Some(voice) = &listening {
             self.cancel(&voice.0.key);
         }
