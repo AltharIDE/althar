@@ -92,6 +92,7 @@ use crate::data::merges::merge_standing_of;
 use crate::features::browser::host::{opens, reopen};
 use crate::features::browser::opener::{ConversationRuns, PageRun, run_cards_of};
 use crate::features::canvases::model::OpenCanvas;
+use crate::features::canvases::opening::ask_to_open;
 use crate::features::canvases::view::{CanvasDraft, CanvasScreen};
 use crate::features::connections::panel_view::connect_panel;
 use crate::features::connections::walk::{Connect, Opens as Walks};
@@ -298,8 +299,19 @@ pub struct TaskScreen {
     ticks: Ticks,
     /// Shown inside another screen: its conversation alone, with its composer, and no header, faces or keys of its own.
     within: bool,
+    /// The artifact's room it is in, where it is an artifact's own chat.
+    room: Option<ArtifactRoom>,
     /// Who its lead signs as, where not as itself.
     signed: Option<SharedString>,
+}
+
+/// Goes to a canvas by its id, at a version or its latest.
+pub type OnCanvas = Rc<dyn Fn(&str, Option<u32>, &mut App)>;
+
+/// An artifact's own chat, in the artifact's room: the canvas shown beside it, and where one it names goes: the room.
+pub struct ArtifactRoom {
+    pub opened: Option<String>,
+    pub on_canvas: OnCanvas,
 }
 
 fn kit_status(status: TaskStatus) -> KitStatus {
@@ -315,6 +327,22 @@ fn kit_status(status: TaskStatus) -> KitStatus {
 
 impl TaskScreen {
     pub fn new(
+        thread_id: String,
+        live: Entity<Live>,
+        goes: Goes,
+        saved: Saved,
+        preferences: &Rc<PreferenceStore>,
+        host: Hosted,
+        cx: &mut Context<TaskScreen>,
+    ) -> TaskScreen {
+        let draft = draft_key::task(&thread_id);
+        TaskScreen::writing_in(draft, thread_id, live, goes, saved, preferences, host, cx)
+    }
+
+    /// One whose composer's draft is kept by `draft`, as [`TaskModel::writing_in`].
+    #[allow(clippy::too_many_arguments)]
+    fn writing_in(
+        draft: String,
         thread_id: String,
         live: Entity<Live>,
         goes: Goes,
@@ -353,7 +381,7 @@ impl TaskScreen {
             let (at, id) = (workspace.clone(), thread_id.clone());
             let me = cx.entity().downgrade();
             ComposerPane::new(
-                move |composing| Rc::new(TaskModel::new(at, &id, composing, &scope)),
+                move |composing| Rc::new(TaskModel::writing_in(draft, at, &id, composing, &scope)),
                 &workspace,
                 saved.clone(),
                 goes.clone(),
@@ -408,7 +436,7 @@ impl TaskScreen {
                     };
                     let _ = me.update(cx, |this, cx| {
                         this.set_face(Face::Talk, cx);
-                        this.open_canvas(open, cx);
+                        this.go_to_canvas(open, cx);
                     });
                 })
             });
@@ -510,6 +538,7 @@ impl TaskScreen {
             _telling: telling,
             ticks,
             within: false,
+            room: None,
             signed: None,
         };
         screen.refresh(cx);
@@ -792,6 +821,52 @@ impl TaskScreen {
         screen
     }
 
+    /// An artifact's own chat, in its room (`TaskAside`'s `artifact`): what the person writes is kept by the artifact, in
+    /// `draft`, from before the chat started, and its lead speaks as itself.
+    #[allow(clippy::too_many_arguments)]
+    pub fn of_artifact(
+        thread_id: String,
+        draft: String,
+        room: ArtifactRoom,
+        live: Entity<Live>,
+        goes: Goes,
+        saved: Saved,
+        preferences: &Rc<PreferenceStore>,
+        cx: &mut Context<TaskScreen>,
+    ) -> TaskScreen {
+        let host = crate::views::host(cx);
+        let mut screen =
+            TaskScreen::writing_in(draft, thread_id, live, goes, saved, preferences, host, cx);
+        screen.within = true;
+        screen.room = Some(room);
+        (screen.composer).update(cx, |composer, _| composer.within = true);
+        screen
+    }
+
+    /// The canvas its artifact's room shows, as it is another version's or arrives.
+    pub fn set_opened(&mut self, canvas: Option<&str>, cx: &mut Context<TaskScreen>) {
+        if let Some(room) = &mut self.room
+            && room.opened.as_deref() != canvas
+        {
+            room.opened = canvas.map(str::to_owned);
+            cx.notify();
+        }
+    }
+
+    /// Opens a canvas its conversation names: beside it, or in its artifact's room.
+    fn go_to_canvas(&mut self, open: OpenCanvas, cx: &mut Context<TaskScreen>) {
+        match &self.room {
+            Some(room) => {
+                // The room is told once this is let go of: it draws this again.
+                let on = room.on_canvas.clone();
+                cx.defer(move |cx| on(&open.canvas_id, open.version, cx));
+            }
+            None => {
+                self.open_canvas(open, cx);
+            }
+        }
+    }
+
     /// One of a project's coordinator's, with its moves over its composer, its lead signing as the coordinator does.
     pub fn set_parts(&mut self, parts: AsideParts, cx: &mut Context<TaskScreen>) {
         self.signed = Some(words().app.conversation.signed.coordinator.into());
@@ -924,7 +999,11 @@ impl TaskScreen {
             ThreadAct::OpenFindings { review, index } => {
                 model.changes().show_findings(&review, index);
             }
-            ThreadAct::OpenArtifact { project_id, .. } => {
+            ThreadAct::OpenArtifact {
+                project_id,
+                artifact,
+            } => {
+                ask_to_open(&self.workspace, &project_id, &artifact);
                 open_artifacts(&self.goes, &self.workspace, project_id, cx);
             }
         }
@@ -1635,16 +1714,18 @@ impl TaskScreen {
         }
         // What the lead names opens beside the thread, from any part of it.
         let mut shell = self.opened.shell(true);
-        shell.opened_canvas = self.canvas.clone().map(Into::into);
+        let opened = match &self.room {
+            Some(room) => room.opened.clone(),
+            None => self.canvas.clone(),
+        };
+        shell.opened_canvas = opened.map(Into::into);
         shell.open_canvas = Some(Rc::new(move |canvas: CanvasRef, _, cx| {
             let open = OpenCanvas {
                 canvas_id: canvas.canvas_id.to_string(),
                 version: canvas.version,
                 follow: false,
             };
-            let _ = me_too.update(cx, |this, cx| {
-                this.open_canvas(open, cx);
-            });
+            let _ = me_too.update(cx, |this, cx| this.go_to_canvas(open, cx));
         }));
         el(&STYLES, "face")
             .element(ThreadShellProvider::new(shell, face))
@@ -3057,8 +3138,7 @@ fn undo_dialog(model: &Rc<TaskModel>, asked: Asked) -> UndoTurnDialog {
     dialog
 }
 
-/// Opens a project's artifacts, in their room.
-// The artifact itself opens there once the room has its page (`features/canvases/opening.ts`).
+/// Opens a project's artifacts, in their room; the one asked for ([`ask_to_open`]) opens there as itself.
 pub fn open_artifacts(goes: &Goes, workspace: &str, project_id: String, cx: &mut App) {
     let place = Place::on(
         workspace.to_owned(),
