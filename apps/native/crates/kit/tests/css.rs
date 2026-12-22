@@ -325,7 +325,6 @@ fn resolves_as_chromium_computes() {
                         );
                     }
                 }
-                Some(Paint::Gradient(_)) => {}
                 None if theirs.background[3] != 0 && seen.tag != "kbd" => {
                     differs(
                         "background",

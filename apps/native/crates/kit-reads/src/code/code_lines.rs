@@ -310,7 +310,7 @@ impl RenderOnce for CodeLines {
                     .on(host)
                     .observed()
                     .child(
-                        el(&STYLES, "gapIcon").tag("span").element(
+                        el(&STYLES, "gapIcon").tag("span").glyph(
                             Icon::new(if upward {
                                 IconName::ChevronU
                             } else {

@@ -508,7 +508,7 @@ impl RenderOnce for PartsDrill {
                 head = head.child(
                     el(&STYLES, "headGlyph")
                         .tag("span")
-                        .element(Icon::new(icon).size(13.)),
+                        .glyph(Icon::new(icon).size(13.)),
                 );
             }
             head = head.child(el(&STYLES, "headName").tag("span").text(match kind {

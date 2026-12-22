@@ -513,7 +513,7 @@ impl RenderOnce for LineCommentNote {
                         el(&STYLES, "state")
                             .tag("span")
                             .when(comment.state == CommentState::Addressed, |state| {
-                                state.element(Icon::new(IconName::Check).size(12.))
+                                state.glyph(Icon::new(IconName::Check).size(12.))
                             })
                             .text(state)
                             .when_some(

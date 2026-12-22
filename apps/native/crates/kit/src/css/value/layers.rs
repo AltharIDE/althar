@@ -62,6 +62,26 @@ fn word(term: &Term) -> Option<&str> {
     }
 }
 
+/// A token's gradient, over the whole box.
+pub fn of_token(gradient: &althar_tokens::Gradient) -> Layer {
+    let stop = |stop: &althar_tokens::GradientStop| {
+        (
+            crate::theme::colour(stop.colour),
+            Some(Place::share(stop.at)),
+        )
+    };
+    Layer {
+        image: Gradient {
+            line: Line::Angle(gradient.angle),
+            repeating: false,
+            stops: vec![stop(&gradient.from), stop(&gradient.to)],
+        },
+        place: [Place::START; 2],
+        size: [None; 2],
+        repeat: [true; 2],
+    }
+}
+
 /// An angle in degrees.
 fn angle(term: &Term) -> Option<f32> {
     match term {

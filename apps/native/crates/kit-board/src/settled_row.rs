@@ -154,7 +154,7 @@ impl RenderOnce for SettledRow {
                 .child(
                     el(&STYLES, "outcome")
                         .tag("span")
-                        .element(Icon::new(glyph(outcome)).size(11.))
+                        .glyph(Icon::new(glyph(outcome)).size(11.))
                         .text(said),
                 )
                 // No words in it where the window names no task, so `.ref:empty` takes its gap away.

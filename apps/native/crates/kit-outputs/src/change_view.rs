@@ -1352,7 +1352,7 @@ fn finding_mark(here: &[ViewedFinding], t: &ViewWords) -> (El, String) {
     };
     let mut mark = el(&STYLES, class).tag("span").text(words.clone());
     if open.is_empty() {
-        mark = mark.element(Icon::new(IconName::Check).size(11.));
+        mark = mark.glyph(Icon::new(IconName::Check).size(11.));
     }
     (mark, words)
 }

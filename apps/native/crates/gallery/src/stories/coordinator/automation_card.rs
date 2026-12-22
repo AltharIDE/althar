@@ -12,7 +12,8 @@ use althar_kit_coordinator::{
     AutomationTime,
 };
 use gpui_kit::{
-    AnyElement, App, ElementId, Entity, IntoElement, ParentElement as _, SharedString, Window, div,
+    AnyElement, App, AppContext as _, ElementId, Entity, IntoElement, ParentElement as _,
+    SharedString, Window, div,
 };
 
 use crate::{
@@ -36,9 +37,21 @@ pub struct Form {
     pub missing: bool,
 }
 
+/// The form each window's page keeps: the page and its card are drawn apart, so by window.
+#[derive(Default)]
+struct Forms(HashMap<gpui_kit::WindowId, Entity<Form>>);
+
+impl gpui_kit::Global for Forms {}
+
 /// The form of the page being made, the same for the page and its card.
 pub fn form(window: &mut Window, cx: &mut App) -> Entity<Form> {
-    window.use_keyed_state("automation-form", cx, |_, _| Form::default())
+    let id = window.window_handle().window_id();
+    if let Some(form) = cx.default_global::<Forms>().0.get(&id) {
+        return form.clone();
+    }
+    let form = cx.new(|_| Form::default());
+    cx.default_global::<Forms>().0.insert(id, form.clone());
+    form
 }
 
 /// What the stories' harnesses keep.
