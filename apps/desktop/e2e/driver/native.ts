@@ -518,6 +518,8 @@ export const launchNative = async (home: string, env: Record<string, string>, op
     appearance: async () => ((await hooks.ask('window')).appearance === 'dark' ? 'dark' : 'light'),
     still: async () => void (await hooks.ask('still')),
     screenshot: ({ path, clip }) => shoot(path, clip),
+    kept: async (key) => ((await hooks.ask(`kept ${key}`)) as { readonly kept: string | null }).kept,
+    keep: async (key, value) => void (await hooks.ask(`keep ${key} ${value}`)),
     // The window keeps nothing a page would read again but in the app itself: Althar quits and starts again on its home,
     // back where it was, at its size, so what shows is what was kept.
     reload: async () => {

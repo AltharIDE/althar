@@ -311,13 +311,17 @@ impl Recorder {
                     read.iter()
                         .filter(|(_, row)| row.looped.is_none_or(|looped| looped.settles))
                         .map(|(key, row)| {
-                            (
-                                key.clone(),
-                                Row {
-                                    moves: None,
-                                    ..*row
-                                },
-                            )
+                            let mut own = Row {
+                                moves: None,
+                                ..*row
+                            };
+                            // What the kit's CSS engine draws, it says itself: a button under what loops goes where
+                            // that takes it, and has settled where its own style has.
+                            if let Some(moves) = row.moves.filter(|_| row.styled) {
+                                let still = Bounds::new(gpui_kit::Point::default(), row.laid.size);
+                                (own.bounds, own.laid, own.opacity) = (still, still, moves.opacity);
+                            }
+                            (key.clone(), own)
                         })
                         .collect()
                 };
