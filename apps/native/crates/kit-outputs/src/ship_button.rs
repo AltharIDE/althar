@@ -219,6 +219,7 @@ impl ShipRouteLine {
         let label = t.line_label(&taken);
         el(&STYLES, "line")
             .tag("small")
+            .attr("aria-label", label.clone())
             .on(div()
                 .id(self.id)
                 .role(Role::GenericContainer)
@@ -368,12 +369,19 @@ impl RenderOnce for ShipGuide {
                 || no_reviewer
                 || !editable;
             let name = stop_name(stop);
+            let why = match stop {
+                _ if !editable => None,
+                ShipStop::Push => Some(t.push_always),
+                _ if no_reviewer => Some(t.no_reviewer),
+                _ => None,
+            };
             let mark = match (fixed, &self.on_route) {
                 (false, Some(on_route)) => {
                     let said = match on {
                         true => t.skip(name),
                         false => t.bring_back(name),
                     };
+                    let said_whole = said.clone();
                     let (to, on_route) = (toggled(&self.route, stop, !on), on_route.clone());
                     // Its `title` says the same, which is how the web describes it.
                     let (root, pointer) = Pressable {
@@ -394,6 +402,7 @@ impl RenderOnce for ShipGuide {
                     el(&STYLES, "mark press")
                         .tag("button")
                         .attr("type", "button")
+                        .attr("title", said_whole)
                         .attr("aria-pressed", if on { "true" } else { "false" })
                         .pointer(pointer)
                         .on(root)
@@ -402,6 +411,7 @@ impl RenderOnce for ShipGuide {
                 }
                 _ => el(&STYLES, "mark")
                     .tag("span")
+                    .when_some(why, |mark, why| mark.attr("title", why))
                     .element(Icon::new(icon_of(stop)).size(14.)),
             };
             let said = match no_reviewer && !on {

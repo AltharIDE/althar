@@ -1425,15 +1425,9 @@ impl Core {
 
     /// Where a line that can't hold its first word breaks inside it, under `overflow-wrap: anywhere`: after the
     /// last letter that fits, or after the first where none does.
-    fn inside(
-        &self,
-        from: Stop,
-        to: Stop,
-        room: Pixels,
-        cloned: &[(Pixels, Pixels)],
-    ) -> Option<Stop> {
+    fn inside(&self, from: Stop, to: Stop, room: Pixels, cloned: &[Pixels]) -> Option<Stop> {
         let mut found = None;
-        let lead = cloned[from.piece].0;
+        let lead = cloned[from.piece];
         let mut reached = (from, (lead, lead));
         for index in from.piece..self.pieces.len().min(to.piece + 1) {
             let piece = &self.pieces[index];
@@ -1480,21 +1474,18 @@ impl Core {
         found
     }
 
-    /// What the spans open at each piece take of every line they are on, at its start and at its end: the edges of
-    /// those whose decoration is cloned.
-    fn cloned_edges(&self) -> Vec<(Pixels, Pixels)> {
-        let mut edges = (px(0.), px(0.));
+    /// What the spans open at each piece take of every line they go on to, at its start: the left edges of those whose
+    /// decoration is cloned. Their right edges take nothing of a line they are cut at: Chromium lets those hang past
+    /// it, and counts one only where its span ends.
+    fn cloned_edges(&self) -> Vec<Pixels> {
+        let mut edges = px(0.);
         (self.pieces.iter())
             .map(|piece| {
                 let before = edges;
                 let span = (self.spans.get(piece.span)).filter(|span| span.cloned);
                 match (piece.kind, span) {
-                    (Kind::Open, Some(span)) => {
-                        edges = (edges.0 + span.left, edges.1 + span.right);
-                    }
-                    (Kind::Close, Some(span)) => {
-                        edges = (edges.0 - span.left, edges.1 - span.right);
-                    }
+                    (Kind::Open, Some(span)) => edges += span.left,
+                    (Kind::Close, Some(span)) => edges -= span.left,
                     _ => {}
                 }
                 before
@@ -1503,10 +1494,9 @@ impl Core {
     }
 
     /// How wide a line from one stop to another is: to the end of its last printed thing.
-    fn width_between(&self, from: Stop, to: Stop, cloned: &[(Pixels, Pixels)]) -> Pixels {
-        let lead = cloned[from.piece].0;
-        let closing = (cloned.get(to.piece)).map_or(px(0.), |edges| edges.1);
-        self.walk(from, to, (lead, lead)).1 + closing
+    fn width_between(&self, from: Stop, to: Stop, cloned: &[Pixels]) -> Pixels {
+        let lead = cloned[from.piece];
+        self.walk(from, to, (lead, lead)).1
     }
 
     /// Where each line ends, first-fit: as full as the room `room` gives the line of each index lets it be, for no
@@ -1514,7 +1504,7 @@ impl Core {
     fn greedy(
         &self,
         room: &dyn Fn(usize) -> Option<Pixels>,
-        cloned: &[(Pixels, Pixels)],
+        cloned: &[Pixels],
         most: usize,
     ) -> Breaks {
         let mut breaks = Breaks {
@@ -1535,15 +1525,14 @@ impl Core {
         let mut next = 0;
         while content && next < self.stops.len() && breaks.ends.len() < most {
             let room = room(breaks.ends.len());
-            let lead = cloned[start.piece].0;
+            let lead = cloned[start.piece];
             let mut reached = (start, (lead, lead));
             let mut fits = None;
             let mut index = next;
             let end = loop {
                 let stop = self.stops[index];
                 let measured = self.walk(reached.0, stop, reached.1);
-                let closing = (cloned.get(stop.piece)).map_or(px(0.), |edges| edges.1);
-                if room.is_none_or(|room| measured.1 + closing <= room) {
+                if room.is_none_or(|room| measured.1 <= room) {
                     if stop.forced {
                         break stop;
                     }
@@ -1595,7 +1584,7 @@ impl Core {
         (first, lines): (usize, usize),
         wrap: Pixels,
         balanced: bool,
-        cloned: &[(Pixels, Pixels)],
+        cloned: &[Pixels],
     ) -> Option<Vec<Stop>> {
         const OVERFULL: f32 = 1e12;
         let mut candidates = vec![from];
@@ -1679,7 +1668,7 @@ impl Core {
 
     /// `text-wrap: pretty`, as Chromium has it: in each paragraph whose last line is one word shorter than a third
     /// of the line, its last four lines (or fewer) rebroken by [`Self::score`].
-    fn pretty(&self, ends: &mut [Stop], wrap: Pixels, cloned: &[(Pixels, Pixels)]) {
+    fn pretty(&self, ends: &mut [Stop], wrap: Pixels, cloned: &[Pixels]) {
         let mut first = 0;
         for last in 0..ends.len() {
             if !ends[last].forced && last + 1 < ends.len() {
@@ -1724,7 +1713,7 @@ impl Core {
 
     /// `text-wrap: balance`, as Chromium has it: a first paragraph of two to six lines rebroken by [`Self::score`],
     /// or, where that can't say, every line broken at the narrowest width (to a pixel) that makes no more lines.
-    fn balance(&self, breaks: &mut Breaks, wrap: Pixels, cloned: &[(Pixels, Pixels)]) {
+    fn balance(&self, breaks: &mut Breaks, wrap: Pixels, cloned: &[Pixels]) {
         const MOST: usize = 6;
         let ends = &mut breaks.ends;
         let Some(last) = ends.iter().position(|end| end.forced) else {
