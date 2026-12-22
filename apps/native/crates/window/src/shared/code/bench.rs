@@ -3,6 +3,9 @@
 //! `shared/code/bench.ts`). It starts at a third of the window, and never leaves the conversation narrower than a readable
 //! measure.
 
+use std::cell::Cell;
+use std::rc::Rc;
+
 use crate::model::{Scope, State};
 use crate::state::Saved;
 
@@ -75,10 +78,12 @@ pub struct BenchWidth {
     saved: Saved,
     width: State<f64>,
     window: State<f64>,
+    /// It is to start by the window's width once it is told: nothing kept, and no window drawn yet.
+    starts: Rc<Cell<bool>>,
 }
 
 impl BenchWidth {
-    /// `window` is the window's width now.
+    /// `window` is the window's width as far as it is known: it starts by the first it is told ([`Self::resized`]).
     pub fn new(saved: Saved, bench: Bench, window: f64, scope: &Scope) -> BenchWidth {
         let kept = saved
             .get(bench.key)
@@ -89,11 +94,17 @@ impl BenchWidth {
             saved,
             width: State::new(kept.unwrap_or_else(|| start_of(bench, window)), scope),
             window: State::new(window, scope),
+            starts: Rc::new(Cell::new(kept.is_none())),
         }
     }
 
     /// The window is this wide: told only where it wasn't, so a screen may say it each time it draws.
     pub fn resized(&self, window: f64) {
+        if self.starts.replace(false) {
+            let start = start_of(self.bench, window);
+            self.width
+                .update_if(|was| std::mem::replace(was, start) != start);
+        }
         self.window
             .update_if(|was| std::mem::replace(was, window) != window);
     }
@@ -115,11 +126,13 @@ impl BenchWidth {
 
     /// While it is dragged.
     pub fn set(&self, next: f64) {
+        self.starts.set(false);
         self.width.set(next);
     }
 
     /// Once a move ends: the width is kept.
     pub fn keep(&self, next: f64) {
+        self.starts.set(false);
         self.width.set(next);
         self.saved.set(self.bench.key, next.to_string());
     }
