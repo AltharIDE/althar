@@ -770,7 +770,7 @@ async fn run(
         ["thread", "end"] => end(view, cx),
         ["back"] => back::standing(view, cx),
         ["back", "to", px] => match px.parse() {
-            Ok(px) => back::to(px, view, window, session, cx),
+            Ok(px) => back::to(px, view, window, cx),
             Err(_) => Err(format!("a place in px, not {px}")),
         },
         ["back", "sweep", step] => match step.parse() {
