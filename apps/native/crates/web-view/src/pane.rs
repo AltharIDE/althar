@@ -16,7 +16,7 @@ use althar_kit::ActiveTheme as _;
 use althar_kit::foundations::IconName;
 use althar_kit::theme::colour;
 use althar_kit_browser::{
-    PageBox, PageEmpty, PageFrame, PageFrameProps, PageLine, PagePanel, PagePanelProps,
+    Docked, PageBox, PageEmpty, PageFrame, PageFrameProps, PageLine, PagePanel, PagePanelProps,
     PageViewportOption,
 };
 use althar_web::addresses::{Refusal, is_local_host, shown_address};
@@ -80,6 +80,7 @@ pub struct PagePane {
     on_change_keep: Option<Act>,
     overs: Option<Overs>,
     ask_lead: Option<AskLead>,
+    dock: Option<(Docked, Act)>,
 }
 
 /// Where the page is in its frame at a device's size, and how much smaller it is drawn; `None` for the frame's own.
@@ -208,6 +209,7 @@ impl PagePane {
             on_change_keep: None,
             overs: None,
             ask_lead: None,
+            dock: None,
         };
         pane.watch(cx);
         pane
@@ -216,6 +218,12 @@ impl PagePane {
     /// What the window does as the person closes the page (the pane goes from beside the conversation).
     pub fn on_close(mut self, on: impl Fn(&mut Window, &mut App) + 'static) -> Self {
         self.on_close = Some(Rc::new(on));
+        self
+    }
+
+    /// Where it is, and moving it to a tab of its own, or back beside the conversation.
+    pub fn docked(mut self, at: Docked, on: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.dock = Some((at, Rc::new(on)));
         self
     }
 
@@ -467,7 +475,7 @@ impl Render for PagePane {
                 viewports: viewport_options(),
                 pointing: false,
                 comment_key: None,
-                docked: None,
+                docked: self.dock.as_ref().map(|(at, _)| *at),
             },
         )
         .on_back(act(|this, _| this.go(PageMove::Back)))
@@ -502,6 +510,9 @@ impl Render for PagePane {
         });
         if let Some(change) = self.on_change_keep.clone() {
             panel = panel.on_change_keep(move |window, cx| change(window, cx));
+        }
+        if let Some((_, dock)) = self.dock.clone() {
+            panel = panel.on_dock(move |window, cx| dock(window, cx));
         }
         if loaded {
             panel = panel.on_outside(act(|this, cx| this.outside(false, cx)));
