@@ -1186,9 +1186,17 @@ pub fn follow(
 ) -> Change {
     let was = kept.read(cx).was;
     let parent = current_layer();
+    // What the layer does as it closes keeps `kept`, which keeps the layer: so what holds it open is apart, and goes as
+    // the overlay is taken off the page, open or not.
+    let id = ElementId::NamedInteger("layer".into(), kept.entity_id().as_u64());
+    let held = window.use_keyed_state(id, cx, |_, _| None::<Rc<()>>);
+    // Drawn again, still open, after it was off the page: its layer went with it.
+    let was = was && (!open || held.read(cx).is_some());
     match (was, open) {
         (false, true) => {
-            let layer = Layer::open(parent, on_escape, window, cx);
+            let mut layer = Layer::open(parent, on_escape, window, cx);
+            let alive = layer.alive.take();
+            held.update(cx, |held, _| *held = alive);
             kept.update(cx, |kept, _| {
                 kept.layer = Some(layer);
                 kept.was = true;
@@ -1197,6 +1205,7 @@ pub fn follow(
             Change::Opened
         }
         (true, false) => {
+            held.update(cx, |held, _| *held = None);
             kept.update(cx, |kept, _| {
                 kept.layer = None;
                 kept.was = false;
@@ -1370,7 +1379,8 @@ impl EscapeKey {
 #[derive(Clone)]
 pub struct Layer {
     id: u64,
-    _alive: Rc<()>,
+    /// Open while this is held: by the layer, or by the part that is drawn ([`follow`]).
+    alive: Option<Rc<()>>,
     bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     on_outside: Rc<RefCell<Option<OnOutside>>>,
 }
@@ -1527,7 +1537,7 @@ impl Layer {
         });
         Layer {
             id: layers.next,
-            _alive: alive,
+            alive: Some(alive),
             bounds,
             on_outside: Rc::new(RefCell::new(None)),
         }

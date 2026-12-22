@@ -129,6 +129,7 @@ impl AttentionHooks for NoWindow {
     }
     fn working(&self, _now: bool) {}
     fn waiting(&self, _count: u64) {}
+    fn badge(&self, _count: u64) {}
     fn notifications(&self, _state: &NotificationsState) {}
     fn awake_refused(&self, _refused: bool) {}
 }
@@ -158,6 +159,9 @@ impl AttentionHooks for Told {
     }
     fn waiting(&self, count: u64) {
         self.window.waiting(count);
+    }
+    fn badge(&self, count: u64) {
+        self.window.badge(count);
     }
     fn notifications(&self, state: &NotificationsState) {
         self.window.notifications(state);
@@ -586,6 +590,21 @@ impl Services {
             .ok()
             .and_then(|said| value_of(&said))
             .and_then(|value| work_in(&value))
+    }
+
+    /// Asks the runtime which of these owners' tasks are over, waiting at most `wait`; none where it isn't there or
+    /// didn't say. Blocking.
+    pub fn settled_among(&self, owners: Vec<String>, wait: Duration) -> Vec<String> {
+        self.runtime()
+            .and_then(|runtime| {
+                self.asks.ask_value(
+                    |request_id| ToRuntime::SettledAmong { request_id, owners },
+                    |message| runtime.post(message),
+                    wait,
+                )
+            })
+            .and_then(|settled| serde_json::from_value(settled).ok())
+            .unwrap_or_default()
     }
 
     /// Tells the runtime a folder the person chose, and gives the grant the window opens it by (Electron's
