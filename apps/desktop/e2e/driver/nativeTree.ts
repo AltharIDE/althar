@@ -36,13 +36,13 @@ export interface Element {
   readonly selected?: boolean
   readonly expanded?: boolean
   readonly disabled?: boolean
+  /** A field that can be read and not written in. */
+  readonly readOnly?: boolean
   readonly focused?: boolean
   /** A heading's level, where it says one. */
   readonly level?: number
   /** A value that is a number: a slider's, a splitter's. */
   readonly number?: number
-  /** Which of the lines painted is its first. */
-  readonly from?: number
   /** The attributes of the web element a kit part stands for (`aria-pressed`, `aria-current`). */
   readonly attrs?: Readonly<Record<string, string>>
 }
@@ -55,8 +55,6 @@ export interface Line {
   readonly whole?: string | null
   readonly bounds: Box
   readonly visible: boolean
-  /** Which of the lines painted it is, from 0. */
-  readonly at?: number
   /** Its words between what is set among them (a picker, a chip), each run where it stands; none in a line of words alone. */
   readonly runs?: ReadonlyArray<{ readonly text: string; readonly bounds: Box }>
 }
@@ -296,7 +294,8 @@ const joined = (lines: ReadonlyArray<Line>): Line => {
   const boxes = lines.map((line) => line.bounds)
   const [x, y] = [Math.min(...boxes.map((box) => box.x)), Math.min(...boxes.map((box) => box.y))]
   return {
-    text: lines.map((line) => line.text.trim()).join(' '),
+    // A word broken after its own hyphen goes on, on the next line; any other line ends at a space.
+    text: lines.reduce((said, line) => (said === '' || /\S-$/.test(said) ? said + line.text.trim() : `${said} ${line.text.trim()}`), ''),
     at: lines[0]?.at,
     bounds: {
       x,

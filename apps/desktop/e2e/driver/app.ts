@@ -86,6 +86,8 @@ export interface Loc extends Scope {
   press(chord: string): Promise<void>
   /** Types `text` key by key, after what the field holds. */
   pressSequentially(text: string): Promise<void>
+  /** Files of this computer dragged from its desktop and dropped on it. */
+  dropFiles(paths: ReadonlyArray<string>): Promise<void>
   /** Until it shows. */
   waitFor(options?: Wait): Promise<void>
   scrollIntoViewIfNeeded(): Promise<void>
@@ -113,6 +115,8 @@ export interface Expectations {
   toBeAttached(options?: Wait): Promise<void>
   toBeDisabled(options?: Wait): Promise<void>
   toBeEnabled(options?: Wait): Promise<void>
+  /** A field that can be written in now. */
+  toBeEditable(options?: Wait): Promise<void>
   toBeFocused(options?: Wait): Promise<void>
   toBeInViewport(options?: Wait): Promise<void>
   toHaveAccessibleDescription(description: string | RegExp, options?: Wait): Promise<void>
@@ -168,6 +172,8 @@ export interface Win extends Scope {
 export interface LaunchOptions {
   /** The app's appearance as its profile says, not light (Electron's `colorScheme: null`). */
   readonly scheme?: 'system'
+  /** The `althar://` link it is started on, as the system starts it on one. */
+  readonly link?: string
 }
 
 /** Althar, launched on a profile of its own. */
@@ -176,6 +182,12 @@ export interface App {
   readonly window: Win
   /** Answers the folder picker with `path`, or several, as if the person chose them. */
   chooseFolder(path: string | ReadonlyArray<string>): Promise<void>
+  /** Answers its save dialogs from now on with the name each offers, in `folder`. */
+  saveInto(folder: string): Promise<void>
+  /** The path each save dialog has offered since, in order. */
+  savesOffered(): Promise<ReadonlyArray<string>>
+  /** Hands it a link while it runs, as the system hands one to an app already open. */
+  openLink(link: string): Promise<void>
   /** Kills Althar's runtime as a crash would, and waits until another runs and the window has come back on it. */
   crashRuntime(): Promise<void>
   close(): Promise<void>

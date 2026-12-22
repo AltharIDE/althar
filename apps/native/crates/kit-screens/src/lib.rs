@@ -16,6 +16,7 @@ pub mod project_task_rules;
 pub mod update_workspace;
 pub mod welcome;
 pub mod whats_new;
+pub mod workspace_welcome;
 pub mod your_account;
 
 pub use account_door::{AccountDoor, AccountDoorStep, CloudAccountPanel, initials_of};
