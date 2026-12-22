@@ -25,6 +25,11 @@ pub fn provided<T: 'static>() -> Option<Rc<T>> {
     })
 }
 
+/// All that is given to the part being made, the innermost last.
+pub(crate) fn all() -> Vec<Rc<dyn Any>> {
+    PROVIDED.with(|provided| provided.borrow().clone())
+}
+
 /// Runs `f` with `value` given to what it makes, however it ends.
 pub fn providing<R>(value: Rc<dyn Any>, f: impl FnOnce() -> R) -> R {
     struct Off;

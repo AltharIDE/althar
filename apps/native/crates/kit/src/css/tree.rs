@@ -7,7 +7,11 @@
 //! [`Tree::within`] the other's: its first element stands in the foreign element's place, among the other's siblings
 //! and under its ancestors, as the web's DOM has it.
 
-use std::{cell::Cell, rc::Rc};
+use std::{
+    cell::Cell,
+    hash::{DefaultHasher, Hash, Hasher},
+    rc::Rc,
+};
 
 use gpui_kit::SharedString;
 
@@ -62,6 +66,24 @@ pub struct Node {
 }
 
 impl Node {
+    /// Hashes what it is to a selector.
+    fn seen(&self, hasher: &mut impl Hasher) {
+        self.tag.hash(hasher);
+        self.classes.hash(hasher);
+        self.attrs.hash(hasher);
+        self.inline.hash(hasher);
+        (
+            self.states,
+            self.settled,
+            self.has_text,
+            self.container_block,
+        )
+            .hash(hasher);
+        if let Some((name, (width, height))) = &self.container {
+            (name, width.to_bits(), height.to_bits()).hash(hasher);
+        }
+    }
+
     pub fn new(tag: impl Into<SharedString>) -> Node {
         Node {
             tag: tag.into(),
@@ -270,6 +292,35 @@ impl Tree {
 
     pub fn at(&self, node: u32) -> At<'_> {
         At { tree: self, node }
+    }
+
+    /// Hashes what a selector, or a style inherited, can read from `node`'s place: it and each element above it as it is,
+    /// with those beside each.
+    pub(super) fn stands(&self, node: u32, hasher: &mut impl Hasher) {
+        let nearest = self.node(node).parent.map(|parent| self.node(parent));
+        if let Some(parent) = nearest {
+            // A share of a part's corners, or a colour, is itself however it was come to.
+            format!("{:?} {:?}", parent.colour, parent.radius).hash(hasher);
+            (parent.vars.hash(), parent.items).hash(hasher);
+        }
+        for at in std::iter::successors(Some(node), |at| self.node(*at).parent) {
+            self.node(at).seen(hasher);
+            let beside = |way: fn(&Node) -> Option<u32>, hasher: &mut dyn Hasher| {
+                let mut count = 0u32;
+                for at in std::iter::successors(way(self.node(at)), |at| way(self.node(*at))) {
+                    // How many are beside it, and what the nearest are: no rule of the kit's asks more of one further off.
+                    if count < 2 {
+                        let mut own = DefaultHasher::new();
+                        self.node(at).seen(&mut own);
+                        hasher.write_u64(own.finish());
+                    }
+                    count += 1;
+                }
+                hasher.write_u32(count);
+            };
+            beside(|node| node.prev, hasher);
+            beside(|node| node.next, hasher);
+        }
     }
 
     pub fn node(&self, node: u32) -> &Node {

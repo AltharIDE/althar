@@ -7,11 +7,13 @@
 //! - [`tree`]: the elements of a part as the engine sees them while it resolves their styles.
 //! - [`resolve`]: the cascade, custom properties, `@media` and `@container`, and the styles it has worked out, kept.
 //! - [`el`]: what a component's `render` is made of: elements with a module's classes ([`el()`]), drawn as GPUI's.
+//! - [`kept`]: a part drawn again only when what it is drawn from isn't the same.
 //! - [`value`]: what declarations come to ([`Css`]): each property an element sets, its values read through the
 //!   theme's tokens and the custom properties set above it.
 
 pub mod el;
 mod gradient;
+pub mod kept;
 mod marker;
 pub mod resolve;
 pub mod select;
@@ -23,6 +25,7 @@ pub mod value;
 
 pub(crate) use el::at_the_root;
 pub use el::{El, Environment, colour_here, el};
+pub use kept::{Latest, kept};
 pub use resolve::{Media, Vars};
 pub use select::{State, States};
 pub use sheet::{Module, Sheet};
