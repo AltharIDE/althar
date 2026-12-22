@@ -436,7 +436,7 @@ impl CodeBeside {
             drawn = drawn.viewer(file_viewer(id, &self.0.workspace, versions, window, cx));
         }
         if panel.action(f64::from(width)) == PanelAction::OwnApp {
-            let (opens, label) = (panel.clone(), words().kit.files.file_panel.open_app);
+            let (opens, label) = (panel.clone(), words().kit.files.file_viewer.open_app);
             drawn = drawn.actions([Button::new("code-open-app", label)
                 .size(ButtonSize::Small)
                 .on_click(move |_, _, _| opens.open_in_app())

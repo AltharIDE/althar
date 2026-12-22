@@ -1095,7 +1095,7 @@ impl Draws {
             // One Althar shows, a PDF, a workbook, a film, opens beside the thread as what it is.
             let shows = file.local.is_some() && !is_table(&file.shown) && shows_file(&file.shown);
             let own_app = (self.own_app.as_ref()).filter(|app| shows && app.opens(&file.whole));
-            let text = &words().kit.files.file_panel;
+            let text = &words().kit.files.file_viewer;
             let props = FileArtifactProps {
                 path: file.shown.clone().into(),
                 source: shows.then(|| file.whole.clone().into()),
