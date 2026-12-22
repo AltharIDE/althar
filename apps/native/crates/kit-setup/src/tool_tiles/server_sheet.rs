@@ -584,7 +584,7 @@ fn file_card(
         sign_in = Some(
             el(&STYLES, "signedIn")
                 .tag("span")
-                .element(Icon::new(IconName::Check).size(11.))
+                .glyph(Icon::new(IconName::Check).size(11.))
                 .text(t.signed_in)
                 .into_any_element(),
         );

@@ -16,8 +16,8 @@ mod pieces;
 
 pub use new_repository::{NewRepositoryFields, RepositoryOwner, RepositoryVisibility};
 pub use pieces::{
-    SetupConnectRow, SetupDrop, SetupFixed, SetupLineTone, SetupPick, SetupPicks, SetupSection,
-    SetupSource, SetupStatus, SetupWay, SetupWays, SetupZone, clone_note,
+    SetupConnectRow, SetupDrop, SetupFixed, SetupLineTone, SetupPick, SetupPicks, SetupRow,
+    SetupSection, SetupSource, SetupStatus, SetupWay, SetupWays, SetupZone, clone_note,
 };
 
 use std::rc::Rc;
@@ -491,7 +491,7 @@ impl RenderOnce for SetupRepositories {
                             connect.on_click(move |_, window, cx| on_connect(&host, window, cx));
                     }
                     el(&STYLES, "connectHost")
-                        .element(BrandMark::new(host.brand).size(26.))
+                        .glyph(BrandMark::new(host.brand).size(26.))
                         .child(
                             el(&STYLES, "connectHostName")
                                 .tag("span")
@@ -594,7 +594,7 @@ impl RenderOnce for SetupRepositories {
                                 facts.child(
                                     el(&STYLES, "from")
                                         .tag("span")
-                                        .element(Icon::new(IconName::Computer).size(11.))
+                                        .glyph(Icon::new(IconName::Computer).size(11.))
                                         .text(from.clone()),
                                 )
                             } else if let Some(landing) = landing {
@@ -605,11 +605,7 @@ impl RenderOnce for SetupRepositories {
                                         .on(div()
                                             .id(sub(&id, format!("landing-{}-{landing}", one.id))))
                                         .finish(|host| host.part("mono").into_any_element())
-                                        .child(
-                                            El::new()
-                                                .tag("svg")
-                                                .styling(Icon::new(IconName::Folder).size(11.)),
-                                        )
+                                        .glyph(Icon::new(IconName::Folder).size(11.))
                                         .text(landing),
                                 )
                             } else if one.archived {
@@ -645,7 +641,7 @@ impl RenderOnce for SetupRepositories {
                                     el(&STYLES, "repoMark")
                                         .tag("span")
                                         .when_some(mark, |part, mark| {
-                                            part.element(BrandMark::new(mark).size(20.))
+                                            part.glyph(BrandMark::new(mark).size(20.))
                                         }),
                                 )
                                 .child(
@@ -665,9 +661,7 @@ impl RenderOnce for SetupRepositories {
                                                         .text(one.name.clone()),
                                                 )
                                                 .when(one.private, |name| {
-                                                    name.element(
-                                                        Icon::new(IconName::Lock).size(11.),
-                                                    )
+                                                    name.glyph(Icon::new(IconName::Lock).size(11.))
                                                 })
                                                 .when(one.like, |name| {
                                                     name.child(
@@ -696,7 +690,7 @@ impl RenderOnce for SetupRepositories {
                                                     }
                                                     false => host.into_any_element(),
                                                 })
-                                                .element(
+                                                .glyph(
                                                     Icon::new(if on {
                                                         IconName::Check
                                                     } else if one.here.is_none() {
@@ -860,8 +854,20 @@ mod tests {
     };
     use serde_json::{Value, json};
 
-    use super::{HostedRepository, SetupHost, SetupRepositories, shown};
+    use super::{HostedRepository, SetupHost, SetupRepositories, SetupSection, shown};
     use crate::harness::{Count, app, click, frame, keys, nodes, open};
+
+    /// A section's title is painted and named in the capitals its class asks for.
+    #[test]
+    fn a_sections_title_is_in_capitals() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            SetupSection::new("issues", "Issues").into_any_element()
+        });
+        assert!(lines(cx).contains(&"ISSUES".to_owned()));
+        let heading = of_role(cx, Role::Heading);
+        assert_eq!(heading[0].node.label(), Some("ISSUES"));
+    }
 
     fn github() -> Value {
         json!({ "id": "github", "name": "GitHub", "brand": "github", "thing": "repository", "connected": true, "how": "With a token" })

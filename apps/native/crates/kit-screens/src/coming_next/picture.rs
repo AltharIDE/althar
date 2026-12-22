@@ -3,7 +3,7 @@
 //! a lead trying the app it changed, a project's notes, a team on one project). Decoration to assistive technology: the
 //! card's words say it. With motion reduced, each stands on how it ends.
 //!
-//! What the engine doesn't draw is drawn here: the frame's dots and the wires' dashes, tiled gradients; and `zoom`, which
+//! What the engine doesn't draw is drawn here: the wires' dashes, tiled gradients; and `zoom`, which
 //! lays out the lead's picture larger: here it is laid out as it is and painted larger about its middle, which is the same
 //! picture where its frame has the room, and for the phone, taller than its frame, on a box as large as it is drawn.
 
@@ -16,8 +16,8 @@ use althar_kit::{
 };
 use althar_words::{Part, words};
 use gpui_kit::{
-    AnyElement, App, Bounds, ElementId, Hsla, IntoElement as _, Styled as _, canvas, fill, point,
-    px, size,
+    AnyElement, App, Bounds, ElementId, IntoElement as _, Styled as _, canvas, fill, point, px,
+    size,
 };
 use serde::Deserialize;
 
@@ -354,38 +354,11 @@ fn team(id: &ElementId, near: f32) -> El {
         )
 }
 
-/// The frame's dots: `radial-gradient(circle, var(--line-2) 1px, transparent 1.5px)` every 14px.
-fn dots(cx: &App) -> AnyElement {
-    let ink: Hsla = colour(cx.theme().tokens.line_2);
-    canvas(
-        |_, _, _| {},
-        move |bounds, _, window, _| {
-            let mut y = px(7.);
-            while y - px(1.25) < bounds.size.height {
-                let mut x = px(7.);
-                while x - px(1.25) < bounds.size.width {
-                    let at = bounds.origin + point(x - px(1.25), y - px(1.25));
-                    window.paint_quad(
-                        fill(Bounds::new(at, size(px(2.5), px(2.5))), ink).corner_radii(px(1.25)),
-                    );
-                    x += px(14.);
-                }
-                y += px(14.);
-            }
-        },
-    )
-    .absolute()
-    .inset_0()
-    .size_full()
-    .into_any_element()
-}
-
 /// A scene on the frame's dotted table, `near` times as large.
-pub(crate) fn framed(scene: El, id: &ElementId, near: f32, cx: &App) -> El {
+pub(crate) fn framed(scene: El, id: &ElementId, near: f32) -> El {
     part("frame")
         .id(id.clone())
         .attr("aria-hidden", "true")
-        .element(dots(cx))
         .child(nearer(scene, near))
 }
 
@@ -416,6 +389,5 @@ pub(crate) fn drawn(picture: RoadmapPicture, id: &ElementId, near: f32, cx: &App
         .id(id.clone())
         .attr("data-picture", name)
         .attr("aria-hidden", "true")
-        .element(dots(cx))
         .child(scene)
 }

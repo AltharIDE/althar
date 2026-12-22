@@ -6,14 +6,14 @@
 //! with the last.
 
 use anyhow::{Context as _, Result};
-use gpui::{Backdrop, BackdropParams, BackdropPlan, DevicePixels, Size};
+use gpui::{Backdrop, BackdropParams, BackdropPlan, BackdropStrip, DevicePixels, Size};
 use objc2::{rc::Retained, runtime::ProtocolObject};
 use objc2_foundation::NSString;
 use objc2_metal::{
-    MTLBlendFactor, MTLCommandBuffer, MTLCommandEncoder, MTLCompareFunction,
+    MTLBlendFactor, MTLBlitCommandEncoder, MTLCommandBuffer, MTLCommandEncoder, MTLCompareFunction,
     MTLDepthStencilDescriptor, MTLDepthStencilState, MTLDevice, MTLLibrary, MTLLoadAction,
-    MTLPixelFormat, MTLPrimitiveType, MTLRenderCommandEncoder, MTLRenderPassDescriptor,
-    MTLRenderPipelineDescriptor, MTLRenderPipelineState, MTLStorageMode, MTLStoreAction,
+    MTLOrigin, MTLPixelFormat, MTLPrimitiveType, MTLRenderCommandEncoder, MTLRenderPassDescriptor,
+    MTLRenderPipelineDescriptor, MTLRenderPipelineState, MTLSize, MTLStorageMode, MTLStoreAction,
     MTLTexture, MTLTextureDescriptor, MTLTextureUsage, MTLViewport,
 };
 use std::ptr::NonNull;
@@ -37,12 +37,14 @@ pub(crate) struct Backdrops {
     /// The box is drawn before all its stretch draws, whatever its depth.
     depth: Retained<ProtocolObject<dyn MTLDepthStencilState>>,
     levels: Vec<Levels>,
+    /// The copies of what is under a group that fades as one, each as large as it.
+    kept: Vec<Option<Texture>>,
 }
 
-/// A box's blur as it was drawn, ready to be laid in it.
+/// A box's blur as it was drawn, ready to be laid in it; or a copy of what was under a group, for each of its strips.
 pub(crate) struct Blurred {
     texture: Texture,
-    params: BackdropParams,
+    params: Vec<BackdropParams>,
 }
 
 impl Backdrops {
@@ -81,13 +83,17 @@ impl Backdrops {
             depth,
             device: device.clone(),
             levels: Vec::new(),
+            kept: Vec::new(),
         })
     }
 
-    /// Starts a frame with `count` boxes, letting go of the textures of any there were past them.
-    pub(crate) fn begin(&mut self, count: usize) {
+    /// Starts a frame with `count` boxes, and `kept` copies of what is under one, letting go of the textures of any there
+    /// were past them.
+    pub(crate) fn begin(&mut self, count: usize, kept: usize) {
         self.levels.truncate(count);
         self.levels.resize_with(count, Levels::default);
+        self.kept.truncate(kept);
+        self.kept.resize_with(kept, || None);
     }
 
     /// Blurs what `frame` has under `backdrop`, the frame's `index`th: `None` where none of it is in the window.
@@ -137,18 +143,77 @@ impl Backdrops {
         }
         Ok(Some(Blurred {
             texture,
-            params: plan.draw(),
+            params: vec![plan.draw()],
         }))
     }
 
-    /// Lays a box's blur in it.
+    /// Keeps a copy of what `frame` has under `backdrop`, as `group`.
+    pub(crate) fn keep(
+        &mut self,
+        command_buffer: &ProtocolObject<dyn MTLCommandBuffer>,
+        frame: &ProtocolObject<dyn MTLTexture>,
+        backdrop: &Backdrop,
+        group: u32,
+        size: Size<DevicePixels>,
+    ) -> Result<()> {
+        let Some([x, y, width, height]) = backdrop.region(size) else {
+            return Ok(());
+        };
+        let kept = self
+            .kept
+            .get_mut(group as usize)
+            .context("a copy past its frame's")?;
+        if let Some(texture) = fitting(&self.device, kept.as_ref(), [width, height])? {
+            *kept = Some(texture);
+        }
+        let kept = kept.as_ref().context("a group's copy")?;
+        let encoder = command_buffer
+            .blitCommandEncoder()
+            .context("creating the copy's encoder")?;
+        // SAFETY: The region is inside the frame, and the copy's texture is at least as large as it.
+        unsafe {
+            encoder.copyFromTexture_sourceSlice_sourceLevel_sourceOrigin_sourceSize_toTexture_destinationSlice_destinationLevel_destinationOrigin(
+                frame,
+                0,
+                0,
+                MTLOrigin { x: x as usize, y: y as usize, z: 0 },
+                MTLSize { width: width as usize, height: height as usize, depth: 1 },
+                kept,
+                0,
+                0,
+                MTLOrigin { x: 0, y: 0, z: 0 },
+            );
+        }
+        encoder.endEncoding();
+        Ok(())
+    }
+
+    /// The copy `group` kept, to be laid back over what was drawn since: in `strips`.
+    pub(crate) fn lay_back(
+        &self,
+        backdrop: &Backdrop,
+        group: u32,
+        strips: &[BackdropStrip],
+        size: Size<DevicePixels>,
+    ) -> Option<Blurred> {
+        Some(Blurred {
+            texture: self.kept.get(group as usize)?.clone()?,
+            params: (strips.iter())
+                .filter_map(|strip| backdrop.lay_back(strip, size))
+                .collect(),
+        })
+    }
+
+    /// Lays a box's blur in it, or a copy back.
     pub(crate) fn draw(
         &self,
         blurred: &Blurred,
         encoder: &ProtocolObject<dyn MTLRenderCommandEncoder>,
     ) {
         encoder.setDepthStencilState(Some(&self.depth));
-        encode(encoder, &self.draw, &blurred.params, &blurred.texture);
+        for params in &blurred.params {
+            encode(encoder, &self.draw, params, &blurred.texture);
+        }
     }
 }
 
@@ -164,7 +229,7 @@ fn fitting(
         return Ok(None);
     }
     let descriptor = MTLTextureDescriptor::new();
-    // SAFETY: The size is positive, and at most half a render target's and a little more, which the device supports.
+    // SAFETY: The size is positive, and at most a render target's and a little more, which the device supports.
     unsafe {
         descriptor.setWidth(width);
         descriptor.setHeight(height);

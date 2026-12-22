@@ -211,7 +211,7 @@ impl RenderOnce for UsageToggle {
             El::new()
                 .tag("span")
                 .when_some(line.mark, |one, mark| {
-                    one.child(El::new().tag("svg").styling(BrandMark::new(mark).size(12.)))
+                    one.glyph(BrandMark::new(mark).size(12.))
                 })
                 .text(said)
         });

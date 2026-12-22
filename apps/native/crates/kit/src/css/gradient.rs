@@ -79,6 +79,12 @@ fn drawn(
     Some(image)
 }
 
+/// How many pictures are kept.
+#[cfg(all(test, feature = "test-support"))]
+pub(super) fn kept(cx: &mut App) -> usize {
+    cx.default_global::<Drawn>().pictures.len()
+}
+
 impl Element for Layers {
     type RequestLayoutState = ();
     type PrepaintState = ();
