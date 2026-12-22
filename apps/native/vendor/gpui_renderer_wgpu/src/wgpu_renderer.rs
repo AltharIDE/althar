@@ -1,3 +1,4 @@
+use crate::backdrop::{Backdrops, Blurred};
 use crate::{CompositorGpuHint, DeviceErrorState, WgpuAtlas, WgpuContext};
 use anyhow::{Context as _, Result};
 use bytemuck::{Pod, Zeroable};
@@ -227,11 +228,9 @@ struct WgpuRendererCore {
     transient_attachments: bool,
     adapter_info: wgpu::AdapterInfo,
     depth_texture: Option<DepthTexture>,
-    /// Read by the headless renderer to create its render target.
-    #[cfg(all(
-        not(target_family = "wasm"),
-        any(test, feature = "bench-support", feature = "test-support")
-    ))]
+    /// Made when a box that blurs what is under it first shows, its textures let go with the last.
+    backdrops: Option<Backdrops>,
+    /// What frames are drawn in.
     target_format: wgpu::TextureFormat,
     max_texture_size: u32,
 }
@@ -1303,10 +1302,7 @@ impl WgpuRendererCore {
             transient_attachments: context.supports_transient_attachments(),
             adapter_info: context.adapter.get_info(),
             depth_texture: None,
-            #[cfg(all(
-                not(target_family = "wasm"),
-                any(test, feature = "bench-support", feature = "test-support")
-            ))]
+            backdrops: None,
             target_format,
             max_texture_size,
         }
@@ -1321,6 +1317,7 @@ impl WgpuRendererCore {
         surface_format: wgpu::TextureFormat,
         alpha_mode: wgpu::CompositeAlphaMode,
     ) {
+        self.target_format = surface_format;
         self.resources.pipelines = Self::create_pipelines(
             &self.resources.device,
             &self.resources.bind_group_layouts,
@@ -1416,11 +1413,6 @@ impl WgpuRendererCore {
         );
         self.prepare_texture_bind_groups(scene);
         self.ensure_depth_texture(size);
-        let depth_view = &self
-            .depth_texture
-            .as_ref()
-            .context("depth texture missing")?
-            .view;
         // Quads are written first, so their instance indices are their
         // indices in `scene.quads` on both transports, which the quad depths
         // rely on.
@@ -1433,7 +1425,30 @@ impl WgpuRendererCore {
                     label: Some("main_encoder"),
                 });
 
-        {
+        let mut backdrops = self.backdrops_for(scene);
+        let window_view = frame_view;
+        let own_view = backdrops.as_mut().map(|backdrops| {
+            backdrops.begin(&self.resources().device, size, scene.backdrops.len())
+        });
+        let frame_view = own_view.as_ref().unwrap_or(window_view);
+        let depth_view = &self
+            .depth_texture
+            .as_ref()
+            .context("depth texture missing")?
+            .view;
+
+        let viewport_width = size.width.0 as f32;
+        let viewport_height = size.height.0 as f32;
+        let mut quad_cursor: u32 = 0;
+        let mut path_tile_cursor = 0;
+        let mut batches = scene.batches();
+        // A frame is one pass, but where a backdrop shows what is drawn before it: that ends the pass it is met in, and
+        // starts the next.
+        let mut ends = scene.quads_before_backdrops().into_iter();
+        let mut drawn_quads = 0;
+        let mut blurred: Option<Blurred> = None;
+        let mut load = wgpu::LoadOp::Clear(clear_color);
+        loop {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("main_pass"),
                 timestamp_writes: queries
@@ -1443,7 +1458,7 @@ impl WgpuRendererCore {
                     view: frame_view,
                     resolve_target: None,
                     ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(clear_color),
+                        load: std::mem::replace(&mut load, wgpu::LoadOp::Load),
                         store: wgpu::StoreOp::Store,
                     },
                     depth_slice: None,
@@ -1461,20 +1476,24 @@ impl WgpuRendererCore {
             if let Some(queries) = queries.as_deref_mut() {
                 queries.pass_began(&mut pass);
             }
+            if let Some((backdrops, blurred)) = backdrops.as_ref().zip(blurred.take()) {
+                backdrops.draw(&blurred, &mut pass);
+            }
             pass.set_bind_group(0, &self.resources().globals_bind_group, &[]);
 
+            // The last quad is the first instance, as the nearest is drawn first.
+            let count = scene.quads.len();
+            let end = ends.next().unwrap_or(count);
             self.draw_instances(
                 &instance_bindings.quads,
                 &self.resources().pipelines.opaque_quads,
-                instance_range(0..scene.quads.len()),
+                instance_range(count - end..count - drawn_quads),
                 &mut pass,
             );
+            drawn_quads = end;
 
-            let viewport_width = size.width.0 as f32;
-            let viewport_height = size.height.0 as f32;
-            let mut quad_cursor: u32 = 0;
-            let mut path_tile_cursor = 0;
-            for batch in scene.batches() {
+            let mut under = None;
+            for batch in batches.by_ref() {
                 // Quad shaders assign each quad its own depth.
                 // In every other batch type, the depth is fixed to the position of the quad cursor.
                 let (minimum_depth, maximum_depth) = if matches!(&batch, PrimitiveBatch::Quads(_)) {
@@ -1493,6 +1512,10 @@ impl WgpuRendererCore {
                 );
 
                 match batch {
+                    PrimitiveBatch::Backdrop(index) => {
+                        under = Some(index);
+                        break;
+                    }
                     PrimitiveBatch::Quads(range) => {
                         quad_cursor += range.len() as u32;
                         self.draw_instances(
@@ -1566,15 +1589,65 @@ impl WgpuRendererCore {
                     PrimitiveBatch::NativeViews(_) => {}
                 }
             }
-            if let Some(queries) = queries {
+            if let Some(queries) = queries.as_deref_mut() {
                 queries.pass_ending(&mut pass);
             }
+            drop(pass);
+            let Some((index, backdrops)) = under.zip(backdrops.as_mut()) else {
+                break;
+            };
+            let resources = self.resources();
+            blurred = backdrops.blur(
+                &resources.device,
+                &resources.queue,
+                &mut encoder,
+                index,
+                &scene.backdrops[index],
+                size,
+            );
+        }
+        if let Some(backdrops) = &mut backdrops {
+            let resources = self.resources();
+            backdrops.present(
+                &resources.device,
+                &resources.queue,
+                &mut encoder,
+                window_view,
+            );
         }
 
         self.resources()
             .queue
             .submit(std::iter::once(encoder.finish()));
+        if backdrops.is_some() {
+            self.backdrops = backdrops;
+        }
         Ok(())
+    }
+
+    /// What blurs the scene's backdrops, taken for the frame: `None`, with the textures of the last let go, where it has
+    /// none.
+    fn backdrops_for(&mut self, scene: &Scene) -> Option<Backdrops> {
+        if scene.backdrops.is_empty() {
+            if let Some(backdrops) = &mut self.backdrops {
+                backdrops.release();
+            }
+            return None;
+        }
+        let kept = self.backdrops.take();
+        kept.filter(|backdrops| backdrops.draws(self.target_format))
+            .or_else(|| {
+                let shaders = match self.uses_texture_instance_data {
+                    true => WEBGL_SHADERS,
+                    false => STORAGE_BUFFER_SHADERS,
+                };
+                Some(Backdrops::new(
+                    &self.resources.device,
+                    shaders,
+                    self.target_format,
+                    DEPTH_FORMAT,
+                ))
+            })
     }
 
     fn ensure_depth_texture(&mut self, size: Size<DevicePixels>) {
@@ -3177,6 +3250,100 @@ mod tests {
         Ok(())
     }
 
+    #[cfg(target_os = "linux")]
+    fn backdrop(x: f32, y: f32, width: f32, height: f32, blur_radius: f32) -> gpui::Backdrop {
+        let quad = solid_quad(x, y, width, height, gpui::red());
+        gpui::Backdrop {
+            bounds: quad.bounds,
+            content_mask: quad.content_mask,
+            blur_radius: blur_radius.into(),
+            saturation: 1.,
+            opacity: 1.,
+            ..gpui::Backdrop::default()
+        }
+    }
+
+    /// A box shows what was drawn before it blurred, nothing drawn after it, and nothing of itself outside.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_backdrop_blurs_what_is_under_it_alone() -> anyhow::Result<()> {
+        for (sigma, away) in [(2., 197.), (6., 209.), (28., 213.)] {
+            let mut renderer = WgpuHeadlessRenderer::new()?;
+            let mut scene = Scene::default();
+            scene.insert_primitive(solid_quad(0., 0., 64., 128., gpui::red()));
+            scene.insert_primitive(solid_quad(64., 0., 64., 128., gpui::blue()));
+            scene.insert_primitive(backdrop(0., 32., 128., 64., sigma));
+            scene.insert_primitive(solid_quad(100., 60., 8., 8., gpui::red()));
+            scene.finish();
+            let image = renderer.render_scene_to_image(&scene, device_size(128, 128))?;
+            // Above and below the box, the edge is as it was.
+            for y in [8, 31, 96, 120] {
+                assert_pixel(&image, 63, y, RED);
+                assert_pixel(&image, 64, y, BLUE);
+            }
+            // In it, the edge is a normal curve: as red on one side as blue on the other, and `away` a deviation off.
+            let row = |x: u32| image.get_pixel(x, 64).0;
+            assert!(row(63)[0].abs_diff(row(64)[2]) < 4 && row(63)[3] == 255);
+            let red = f32::from(row(64 - sigma as u32)[0]);
+            assert!((red - away).abs() < 6., "{sigma}: {red}");
+            // Not blurred itself, and not in what the box shows.
+            assert_pixel(&image, 104, 64, RED);
+            assert_eq!(row(98), image.get_pixel(98, 40).0);
+        }
+        Ok(())
+    }
+
+    /// Its corners and its opacity, and one over another, which shows the first's blur.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_backdrop_is_cut_to_its_corners_and_lies_on_another() -> anyhow::Result<()> {
+        let mut renderer = WgpuHeadlessRenderer::new()?;
+        let scene = |boxes: &[gpui::Backdrop]| {
+            let mut scene = Scene::default();
+            for stripe in 0..16 {
+                let color = if stripe % 2 == 0 {
+                    gpui::red()
+                } else {
+                    gpui::blue()
+                };
+                scene.insert_primitive(solid_quad(stripe as f32 * 4., 0., 4., 64., color));
+            }
+            for backdrop in boxes {
+                scene.insert_primitive(*backdrop);
+            }
+            scene.finish();
+            scene
+        };
+        let round = gpui::Backdrop {
+            corner_radii: Corners::all(24.0.into()),
+            ..backdrop(0., 0., 64., 64., 8.)
+        };
+        let image = renderer.render_scene_to_image(&scene(&[round]), device_size(64, 64))?;
+        assert_pixel(&image, 1, 1, RED);
+        assert_pixel(&image, 62, 62, BLUE);
+        assert_pixel(&image, 32, 32, [128, 0, 128, 255]);
+
+        let gone = gpui::Backdrop {
+            opacity: 0.,
+            ..round
+        };
+        let image = renderer.render_scene_to_image(&scene(&[gone]), device_size(64, 64))?;
+        assert_pixel(&image, 33, 32, RED);
+
+        let over = backdrop(16., 16., 32., 32., 2.);
+        let image = renderer.render_scene_to_image(&scene(&[round, over]), device_size(64, 64))?;
+        assert_pixel(&image, 32, 32, [128, 0, 128, 255]);
+        let outside = gpui::Backdrop {
+            bounds: solid_quad(80., 80., 9., 9., gpui::red()).bounds,
+            ..over
+        };
+        let image = renderer.render_scene_to_image(&scene(&[outside]), device_size(64, 64))?;
+        assert_pixel(&image, 33, 32, RED);
+        // Its textures go with the last box.
+        renderer.render_scene_to_image(&scene(&[]), device_size(64, 64))?;
+        Ok(())
+    }
+
     #[test]
     fn webgl_shader_is_valid_wgsl_without_storage_buffers() {
         assert!(!WEBGL_SHADERS.contains("var<storage"));
@@ -3203,6 +3370,16 @@ mod tests {
             SUBPIXEL_WEBGL_SHADERS,
             naga::valid::Capabilities::DUAL_SOURCE_BLENDING,
         );
+    }
+
+    #[test]
+    fn backdrop_shader_is_valid_wgsl() {
+        for shaders in [STORAGE_BUFFER_SHADERS, WEBGL_SHADERS] {
+            validate_wgsl(
+                &format!("{shaders}\n{}", crate::backdrop::SHADERS),
+                naga::valid::Capabilities::empty(),
+            );
+        }
     }
 
     fn validate_wgsl(source: &str, capabilities: naga::valid::Capabilities) {
