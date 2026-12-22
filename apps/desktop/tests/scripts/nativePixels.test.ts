@@ -1,7 +1,7 @@
-import { expect, test } from 'bun:test'
+import { expect, test } from 'vitest'
 
-import { spots } from './pixels'
-import type { Picture } from './png'
+import { spots } from '../../../native/conformance/compare/pixels'
+import type { Picture } from '../../../native/conformance/compare/png'
 
 type Ink = readonly [number, number, number]
 

@@ -6,7 +6,7 @@
 //! asks first, under the row, where something of the person's goes with it.
 //!
 //! Sent here (`lit`), the row has a well behind it that fades back after a moment, and while it does it is marked
-//! `data-lit`, by which the end-to-end driver finds it (the web's by its `glow` class).
+//! `data-glow`, by which the end-to-end driver finds it (the web's by its `glow` class).
 //!
 //! What the native side does differently from the web: the row brings itself into view on the settings page, since
 //! GPUI's focus scrolls nothing.
@@ -613,7 +613,7 @@ impl RenderOnce for TaskFolders {
         .when_some(under, |row, under| row.under(under))
         .when(p.lit, |row| row.class(&STYLES, "lit"))
         .when(glowing, |row| {
-            row.class(&STYLES, "glow").attr("data-lit", "true")
+            row.class(&STYLES, "glow").attr("data-glow", "true")
         })
     }
 }
@@ -933,7 +933,7 @@ mod tests {
         let lit = |cx: &mut gpui_kit::VisualTestContext| {
             cx.update(|window, _| althar_kit::observe::dom(window))
                 .iter()
-                .any(|one| one.attrs.iter().any(|(name, _)| name == "data-lit"))
+                .any(|one| one.attrs.iter().any(|(name, _)| name == "data-glow"))
         };
         assert!(lit(cx));
         after(Duration::from_millis(1000), cx);

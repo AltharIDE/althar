@@ -36,7 +36,7 @@ use crate::{
     room_switch::{ArtifactsNews, RoomOptionsOf, room_face, room_options},
     task_header::TaskHeader,
     title_bar::{Lights, TitleBar, TitleBarProps},
-    work_status::{WorkNeed, WorkStatus, WorkStatusProps},
+    work_status::{PreviewAlign, WorkNeed, WorkStatus, WorkStatusProps},
 };
 
 static STYLES: Module = Module::new("chrome/ProjectHeader/ProjectHeader.module.css");
@@ -210,6 +210,7 @@ impl RenderOnce for ProjectHeader {
                     WorkStatusProps {
                         yours: props.yours.unwrap_or_default(),
                         bare: true,
+                        align: PreviewAlign::Start,
                         ..WorkStatusProps::default()
                     },
                 )

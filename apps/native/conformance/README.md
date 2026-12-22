@@ -335,7 +335,7 @@ A case passes when:
    difference of pixels can't: words set a pixel off, or cut by another
    rasteriser, have as much ink as they had and are found beside where they
    were; a thing missing, added or in another colour is found nowhere
-   (`compare/pixels.test.ts`: `bun run compare:test`). A spot in an area
+   (`apps/desktop/tests/scripts/nativePixels.test.ts`). A spot in an area
    `accepted.json` names is left to that area's threshold.
 5. **Focus walks the same way**, where both sides recorded it.
 6. **The motion matches:** the same samples, and at each the same things

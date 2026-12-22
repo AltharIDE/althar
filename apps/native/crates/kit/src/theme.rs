@@ -4,7 +4,10 @@
 //! root's `data-theme` does for the web kit (`lib/dom/theme.ts`).
 
 use althar_tokens as tokens;
-use gpui_kit::{App, Global, Hsla, Rgba, WindowAppearance};
+use gpui_kit::{
+    App, Global, Hsla, Rgba, ScrollbarColor, ScrollbarLook, ScrollbarSize, Scrollbars,
+    WindowAppearance, transparent_black,
+};
 
 /// Which of the kit's two themes shows: Storybook's Light and Dark, the app's appearance.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -90,6 +93,7 @@ impl Theme {
             None => appearance.tokens(),
         };
         cx.set_global(Theme { appearance, tokens });
+        dress_scrollbars(cx);
         cx.refresh_windows();
     }
 
@@ -116,6 +120,38 @@ impl Theme {
             Theme::set(theme.appearance, cx);
         }
     }
+}
+
+/// Whose scrollbars the windows show: none asked for, a stable gutter alone keeps the room of one, as headless
+/// Chromium has it in Storybook's shots.
+struct Shown(Option<ScrollbarLook>);
+
+impl Global for Shown {}
+
+/// Shows scrollbars in every window, in the theme's colour: `look`'s, or the system's own where it says none.
+pub fn show_scrollbars(look: Option<ScrollbarLook>, cx: &mut App) {
+    cx.set_global(Shown(look));
+    dress_scrollbars(cx);
+}
+
+/// `scrollbar-width: thin; scrollbar-color: var(--scroll-thumb) transparent`, which `base.css` gives everything.
+fn dress_scrollbars(cx: &mut App) {
+    let look = match cx.try_global::<Shown>() {
+        Some(Shown(look)) => *look,
+        None => Some(ScrollbarLook::Hidden),
+    };
+    let Some(theme) = cx.try_global::<Theme>() else {
+        return;
+    };
+    let thumb = colour(theme.tokens.scroll_thumb);
+    cx.set_scrollbars(Some(Scrollbars {
+        look,
+        size: ScrollbarSize::Thin,
+        color: ScrollbarColor {
+            thumb,
+            track: transparent_black(),
+        },
+    }));
 }
 
 /// The theme showing, from anything that holds the app.

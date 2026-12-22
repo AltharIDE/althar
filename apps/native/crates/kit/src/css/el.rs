@@ -2198,11 +2198,15 @@ impl Build {
     /// browser's own sheet sets anew on it.
     fn passed_to(&self, at: usize, inherited: Type) -> Type {
         match &*self.tree.node(self.parts[at].node).tag {
-            "button" | "input" | "select" | "textarea" => Type {
+            tag @ ("button" | "input" | "select" | "textarea") => Type {
                 case: None,
                 run: Run {
                     indent: 0.,
-                    selects: Some(false),
+                    // A button's words are selected with those around them, though a press on it selects none.
+                    selects: match tag {
+                        "button" => inherited.run.selects,
+                        _ => Some(false),
+                    },
                     ..inherited.run
                 },
                 ..inherited
@@ -4409,7 +4413,13 @@ mod tests {
                         .text(" before."),
                 )
                 .child(block("div").style("user-select", "none").text("Copy"))
-                .child(block("p").attr("data-turn", "").text("Then push it."));
+                .child(block("p").attr("data-turn", "").text("Then push it."))
+                .child(
+                    block("p")
+                        .text("In ")
+                        .child(El::new().tag("button").text("checkout.ts"))
+                        .text(", once."),
+                );
             selectable(&held, page).into_any_element()
         });
         let at = |x: f32, y: f32| point(px(x), px(y));
@@ -4439,6 +4449,12 @@ mod tests {
             drag(cx, at(300., 50.), at(0., 8.), 1),
             "Run npm test before.\nThen push it."
         );
+        // A button's words go with those around them, but a drag that starts on it selects nothing.
+        assert_eq!(
+            drag(cx, at(0., 70.), at(300., 70.), 1),
+            "In checkout.ts, once."
+        );
+        assert_eq!(drag(cx, at(40., 70.), at(300., 70.), 1), "");
         assert_eq!(drag(cx, at(2., 50.), at(2., 50.), 2), "Then");
         assert_eq!(drag(cx, at(2., 50.), at(2., 50.), 3), "Then push it.");
         // Words painted in parts, those selected in their own ink, are one line's still.
@@ -4472,6 +4488,9 @@ mod tests {
                     "/div/div/p/code: npm test",
                     "/div/div/p:  before.",
                     "/div/div/p: Then push it. *",
+                    "/div/div/p: In ",
+                    "/div/div/p/button: checkout.ts",
+                    "/div/div/p: , once.",
                 ]
             );
         });
@@ -6896,6 +6915,37 @@ mod tests {
         assert_eq!(top(cx), rest - 200.);
         wheel(-500., cx);
         assert_eq!(top(cx), rest);
+    }
+
+    /// What scrolls has its scrollbar beside its content where the windows show them, but where its CSS says
+    /// `scrollbar-width: none`; `scrollbar-gutter: stable both-edges` keeps the room of one either side of what fits.
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn what_scrolls_has_a_scrollbar_beside_its_content() {
+        let mut app = app();
+        app.update(|cx| crate::show_scrollbars(Some(gpui_kit::ScrollbarLook::Classic), cx));
+        let cx = open(&mut app, |_, _| {
+            let scroller = |id: &'static str, role: Role, tall: &'static str| {
+                El::new()
+                    .id(id)
+                    .style("height", "100px")
+                    .style("width", "200px")
+                    .style("overflow-y", "auto")
+                    .child(El::new().child(seen(id, role, tall)))
+            };
+            El::new()
+                .child(scroller("overflows", Role::Heading, "300px"))
+                .child(scroller("fits", Role::Image, "50px"))
+                .child(scroller("bare", Role::Note, "300px").style("scrollbar-width", "none"))
+                .child(
+                    scroller("stable", Role::Article, "50px")
+                        .style("scrollbar-gutter", "stable both-edges"),
+                )
+                .into_any_element()
+        });
+        let wide = [Role::Heading, Role::Image, Role::Note, Role::Article]
+            .map(|role| f32::from(bounds_of(cx, role).size.width));
+        assert_eq!(wide, [190., 200., 200., 180.]);
     }
 
     /// The container units are shares of the nearest container's content box: `50cqw` of a container 400px wide
