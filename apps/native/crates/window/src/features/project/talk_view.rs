@@ -15,9 +15,10 @@ use althar_contract::{
 use althar_kit::css::{Module, el};
 use althar_kit::foundations::{Icon, IconName};
 use althar_kit::primitives::{IconButton, IconButtonSize, LinkButton, Problem};
+use althar_kit::text::Selection;
 use althar_kit_composer::behind::{Behind, BehindProps};
 use althar_kit_composer::composer::{Composer, ComposerHandlers, ComposerProps};
-use althar_kit_composer::context_ring::{ContextRing, ContextRingProps};
+use althar_kit_reads::shell::CanvasRef;
 use althar_kit_reads::shell::ThreadShellProvider;
 use althar_kit_thread::asides::{Aside as KitAside, AsideMoves as KitMoves, AsidePill};
 use althar_kit_thread::clear_chat::{ClearChatDialog, ClearKind as KitClear, ClearedLine};
@@ -44,15 +45,19 @@ use super::asides_model::{AsideMoves, AsideWays, AsidesModel, Seen, Unsaid};
 use super::card_view::{CardAct, Cards, card, drafting};
 use super::clear_chat::{ClearKind, cleared_line_shown, command};
 use super::drafting_card::Placed;
+use super::first_connections_card::FirstCard;
 use super::talk::TalkModel;
 use crate::features::automations::thread_view::{AutomationCards, CardsWith, automation};
 use crate::features::board::lanes::{Task as BoardedTask, lanes_of};
 use crate::features::board::screen::BoardScreen;
 use crate::features::browser::host::{opens, reopens};
 use crate::features::browser::opener::{ConversationRuns, PageRun, run_cards_of};
-use crate::features::canvases::opening::ask_to_open;
+use crate::features::canvases::arrivals::Arrivals;
+use crate::features::canvases::model::OpenCanvas;
+use crate::features::canvases::view::{CanvasDraft, CanvasScreen};
+use crate::features::task::changes::ran_last;
 use crate::features::task::composer_view::{AsideParts, RUNS, merging_back, merging_pills};
-use crate::features::task::screen::{TaskScreen, open_artifacts};
+use crate::features::task::screen::{TaskScreen, opens_artifact};
 use crate::features::team::ChangesTeam;
 use crate::models::Earlier;
 use crate::navigation::{At, Place, place::ProjectSearch};
@@ -69,21 +74,24 @@ use crate::shared::composer::help_me_fix::{Fix, HelpMeFix};
 use crate::shared::composer::kit;
 use crate::shared::composer::plan_it::{AskSession, PlansAsked, plan_it};
 use crate::shared::conversation::composer::Sending;
+use crate::shared::conversation::quote_selected::quote_selected;
 use crate::shared::conversation::{Composing, Hears};
 use crate::shared::dictation::view::dictating;
 use crate::shared::dictation::{Destination, Voice, voice_of};
 use crate::shared::merges::pinned_merges::PinnedMerges;
 use crate::shared::models::agents::can_pick;
+use crate::shared::models::browser::Browsing;
 use crate::shared::models::choice::Choice;
-use crate::shared::models::view::model_choice;
+use crate::shared::models::context_meter::{Compacting, Used, context_meter};
+use crate::shared::models::view::{OnChoice, model_choice};
 use crate::shared::tasks::running::{pill_of, run_id_of};
 use crate::shared::thread::artifact_view::newest_in_blocks;
 use crate::shared::thread::blocks::Block;
 use crate::shared::thread::host_view::ThreadHost;
-use crate::shared::thread::kit as thread_kit;
 use crate::shared::thread::view::{
     Answering, DrawAutomation, Draws, PartReads, ThreadAct, althar_mark, earlier_turns, ending_of,
 };
+use crate::shared::thread::workbench_view::{Benches, OverBoard};
 use crate::shared::ticks::Ticks;
 use crate::shared::window::preferences::{PreferenceStore, PreferencesModel};
 use crate::shared::words::{MINUTE, SECOND, ago};
@@ -123,6 +131,12 @@ impl gpui_kit::EventEmitter<ChangesTeam> for TalkScreen {}
 pub struct TalkScreen {
     /// What is open beside the conversation: a page of the project's.
     beside: Option<AnyView>,
+    /// The canvas shown there, by its id, where it is one.
+    canvas: Option<String>,
+    /// What is open beside it, and how wide, over the board where that shows.
+    benches: Benches,
+    board_place: OverBoard,
+    arrivals: Arrivals,
     project_id: String,
     live: Entity<Live>,
     goes: Goes,
@@ -131,6 +145,8 @@ pub struct TalkScreen {
     composer: Entity<TalkComposer>,
     /// Which conversation the pane shows: the coordinator's, or an aside's in its place.
     asides: AsidesModel,
+    /// What a new project's tasks will need later, while its conversation hasn't begun.
+    first_card: Rc<FirstCard>,
     board: Entity<BoardScreen>,
     /// The board's chats on Scratch and every task on it, as the person's moves leave them; none before it is read.
     boarded: Option<Boarded>,
@@ -138,6 +154,8 @@ pub struct TalkScreen {
     aside: Option<(String, Entity<TaskScreen>)>,
     /// The first words of a new aside, as its thread shows them until it has them.
     first: Blocks,
+    /// Every model there is, behind its plans' pickers.
+    browsing: Browsing,
     /// The search over every conversation, and what it reads of what was said in them.
     searching: bool,
     passages: Option<Watch<SearchDocuments>>,
@@ -145,6 +163,8 @@ pub struct TalkScreen {
     thread: Option<Arc<Thread>>,
     shown: bool,
     blocks: Blocks,
+    /// The words selected in the coordinator's conversation.
+    selection: Entity<Selection>,
     made: Option<Rc<Made>>,
     made_of: Option<MadeOf>,
     heard: u64,
@@ -223,6 +243,8 @@ impl TalkScreen {
                     asides,
                     docked: false,
                     pinned: PinnedMerges::new(&own),
+                    compacting: Rc::new(Compacting::new(&own)),
+                    browsing: Browsing::new(&workspace, &saved, &own),
                     opens: {
                         let me = me.clone();
                         Rc::new(move |url, cx| {
@@ -243,6 +265,7 @@ impl TalkScreen {
             })
         };
         let model = composer.read(cx).model.clone();
+        let browsing = Browsing::new(&workspace, &kept, &scope);
         let blocks = Blocks::new();
         let me = cx.entity().downgrade();
         blocks
@@ -276,8 +299,14 @@ impl TalkScreen {
             &scope,
         );
         let opened = ThreadHost::new(workspace.clone(), thread_id, code, parts.clone(), &scope);
+        let (mut benches, board_place) = (Benches::new(&kept, &scope), OverBoard::default());
+        benches.over(board_place.clone());
         let mut screen = TalkScreen {
             beside: None,
+            canvas: None,
+            benches,
+            board_place,
+            arrivals: Arrivals::default(),
             project_id: project_id.to_owned(),
             preferences: preferences.clone(),
             holds: Holds::new(workspace.clone()),
@@ -289,16 +318,25 @@ impl TalkScreen {
             model,
             composer,
             asides,
+            first_card: FirstCard::new(
+                workspace.clone(),
+                host(cx),
+                kept.clone(),
+                project_id,
+                &scope,
+            ),
             board,
             boarded: None,
             aside: None,
             first: Blocks::new(),
             searching: false,
+            browsing,
             passages: None,
             scope: scope.clone(),
             thread: None,
             shown: false,
             blocks,
+            selection: cx.new(|_| Selection::new()),
             made: None,
             made_of: None,
             heard: 0,
@@ -511,7 +549,7 @@ impl TalkScreen {
         }
         let (live, goes, saved) = (self.live.clone(), self.goes.clone(), self.saved.clone());
         let (shown, asides) = (self.shown, self.asides.clone());
-        let preferences = self.preferences.clone();
+        let (preferences, over) = (self.preferences.clone(), self.board_place.clone());
         let aside = cx.new(|cx| {
             let mut aside =
                 TaskScreen::aside(thread_id.to_owned(), live, goes, saved, &preferences, cx);
@@ -525,6 +563,7 @@ impl TalkScreen {
                 },
                 cx,
             );
+            aside.over_board(over);
             aside.set_shown(shown, cx);
             aside
         });
@@ -576,7 +615,11 @@ impl TalkScreen {
             return;
         }
         self.shown = shown;
+        if shown {
+            self.arrivals.restart();
+        }
         self.model.set_shown(shown);
+        self.first_card.set_shown(shown);
         self.ticks.shown(shown, false);
         if let Some((_, aside)) = &self.aside {
             aside.update(cx, |aside, cx| aside.set_shown(shown, cx));
@@ -585,6 +628,11 @@ impl TalkScreen {
             .set(if shown { vec![self.key()] } else { Vec::new() });
         self.refresh(cx);
         cx.notify();
+    }
+
+    /// The window came back to the front.
+    pub fn came_forward(&self) {
+        self.first_card.came_forward();
     }
 
     /// Whether its conversation is read, so what is said goes after what it holds.
@@ -623,6 +671,15 @@ impl TalkScreen {
         cx.notify();
     }
 
+    /// The thread's list, as a spec reads and sets where it is scrolled: an aside's, where one is in its place.
+    #[cfg(feature = "test-hooks")]
+    pub fn list(&self, cx: &App) -> gpui_kit::ListState {
+        match &self.aside {
+            Some((_, aside)) => aside.read(cx).list().clone(),
+            None => self.blocks.list().clone(),
+        }
+    }
+
     /// The person scrolled: at the top, the next earlier page is read, where there is one.
     fn scrolled(&mut self, at_top: bool, cx: &mut Context<TalkScreen>) {
         let arrived = at_top && !self.at_top;
@@ -658,14 +715,51 @@ impl TalkScreen {
         self.goes.go(Place::on(workspace, at), cx);
     }
 
+    /// Closes what is open beside the conversation: whether anything was.
+    pub fn close_opened(&self) -> bool {
+        self.opened.close()
+    }
+
     pub fn beside(&self) -> Option<&AnyView> {
         self.beside.as_ref()
     }
 
     /// Shows `view` beside the conversation, or nothing.
     pub fn set_beside(&mut self, view: Option<AnyView>, cx: &mut Context<TalkScreen>) {
+        if view.is_some() {
+            self.opened.close_all();
+        }
         self.beside = view;
+        self.canvas = None;
         cx.notify();
+    }
+
+    /// The place over the project's board, for whichever of its conversations shows.
+    pub fn board_place(&self) -> &OverBoard {
+        &self.board_place
+    }
+
+    /// Opens a canvas beside the conversation, or over the board: comments on it wait in the coordinator's draft.
+    fn open_canvas(&mut self, open: OpenCanvas, cx: &mut Context<TalkScreen>) {
+        self.opened.close_all();
+        let id = open.canvas_id.clone();
+        let draft = CanvasDraft {
+            comments: self.model.composing().comments.clone(),
+            key: self.model.draft().to_owned(),
+        };
+        let (live, me) = (self.live.clone(), cx.weak_entity());
+        let (goes, artifact) = (self.goes.clone(), id.clone());
+        let (workspace, project) = (self.model.workspace().id.clone(), self.project_id.clone());
+        let screen = cx.new(|cx| {
+            let close = move |_: &mut Window, cx: &mut App| {
+                let _ = me.update(cx, |this, cx| this.set_beside(None, cx));
+            };
+            CanvasScreen::new(live, open, Some(draft), close, cx).on_artifact(move |_, cx| {
+                opens_artifact(&goes, &workspace, project.clone(), &artifact, cx)
+            })
+        });
+        self.set_beside(Some(screen.into()), cx);
+        self.canvas = Some(id);
     }
 
     /// Opens an address of the conversation's: a run's beside it, a link where the person has links open. The run to
@@ -772,8 +866,7 @@ impl TalkScreen {
                 artifact,
             } => {
                 let workspace = model.workspace().id.clone();
-                ask_to_open(&workspace, &project_id, &artifact);
-                open_artifacts(&self.goes, &workspace, project_id, cx);
+                opens_artifact(&self.goes, &workspace, project_id, &artifact, cx);
             }
             // A task's own: none of these is in the coordinator's thread.
             ThreadAct::TrustBot(_)
@@ -843,6 +936,7 @@ impl TalkScreen {
             agents: Rc::new(self.model.agents().unwrap_or_default()),
             models: self.model.models(),
             saved: self.saved.clone(),
+            browsing: self.browsing.clone(),
             plans: self.model.plans().clone(),
             asked: {
                 let session = self.model.head().and_then(|head| {
@@ -999,7 +1093,7 @@ impl TalkScreen {
 }
 
 impl Render for TalkScreen {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<TalkScreen>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<TalkScreen>) -> impl IntoElement {
         if let Some(thread) = self.thread.clone() {
             self.model.read(&thread);
         }
@@ -1014,11 +1108,20 @@ impl Render for TalkScreen {
         };
         self.ticks.shown(self.shown, self.model.moves(&head));
         self.see();
+        // A canvas the coordinator publishes or opens beside its conversation opens as it arrives.
+        if self.shown
+            && self.thread.as_ref().is_some_and(|thread| thread.held.read)
+            && let Some(canvas) = self.arrivals.heard(&self.model.items())
+        {
+            self.open_canvas(canvas, cx);
+        }
         let open = self.asides.open();
         let now = Timestamp::now();
         let pill = self.pill(&open, now, cx);
+        let every = self.browsing.over("plan-models");
         let under = |face: AnyElement| {
             let pane = div().relative().size_full().flex().flex_col().child(face);
+            let pane = pane.children(every);
             pane.children(pill).into_any_element()
         };
         match &open {
@@ -1045,6 +1148,9 @@ impl Render for TalkScreen {
         let view = &head.view;
         let cleared = cleared_line_shown(view.cleared, self.model.earlier(), view.earlier_open)
             .then(|| (self.model.clone(), view.earlier_open));
+        // A new project's first word: what its tasks will need later, while its conversation hasn't begun.
+        let new = self.model.items().is_empty() && !self.model.earlier() && !view.cleared;
+        let first = new.then(|| (self.first_card.clone(), head.project.name.clone()));
         // The thread's last turn or wait: a failed one has its ways out.
         let last = made
             .blocks
@@ -1054,9 +1160,15 @@ impl Render for TalkScreen {
         let list = VirtualBlocks::new(&self.blocks, move |at, window, cx| {
             if at == 0 {
                 let me = me.clone();
-                let mut opening = earlier_turns(&earlier, move |cx| {
+                let mut opening: Vec<Held> = first
+                    .as_ref()
+                    .and_then(|(card, project)| card.draw(project))
+                    .map(Held::any)
+                    .into_iter()
+                    .collect();
+                opening.extend(earlier_turns(&earlier, move |cx| {
                     let _ = me.update(cx, |this, cx| this.read_earlier(cx));
-                });
+                }));
                 opening.extend(cleared.as_ref().map(cleared_line));
                 return opening;
             }
@@ -1083,16 +1195,53 @@ impl Render for TalkScreen {
             }
         })
         .label(words().app.projects.project_view.conversation);
-        let mut face = TaskFace::new("coordinator-face")
+        let face = TaskFace::new("coordinator-face")
             .under(true)
             .blocks(&self.blocks, list)
+            .selecting({
+                let (model, asides) = (self.model.clone(), self.asides.clone());
+                quote_selected(
+                    &self.selection,
+                    self.composer.read(cx).voice.as_ref(),
+                    move |words| model.composer().quote(words),
+                )
+                .on_ask(move |words, _, _| asides.begin(Some(words.to_owned())))
+            })
             .composer(self.composer.clone());
-        if let Some(beside) = &self.beside {
-            face = face.panel(div().size_full().child(beside.clone()).into_any_element());
+        // Code or a file opened since takes a canvas's place, as a canvas opened takes theirs.
+        if self.canvas.is_some() && self.opened.is_open() {
+            self.canvas = None;
+            self.beside = None;
         }
+        // Over a page of the project's, which shows again once that is closed.
+        let opened = self.opened.clone();
+        let beside = self.beside.clone().filter(|_| !opened.is_open());
+        let page = beside.is_some() || opened.is_page();
+        let face = (self.benches).lay(face, page, window, cx, |width, window, cx| match beside {
+            Some(beside) => Some(div().size_full().child(beside).into_any_element()),
+            None => opened.panel(
+                width,
+                now,
+                &ran_last(&self.model.items()),
+                &|_| String::new(),
+                window,
+                cx,
+            ),
+        });
+        let mut shell = self.opened.shell_of_files();
+        shell.opened_canvas = self.canvas.clone().map(Into::into);
+        let opens = cx.weak_entity();
+        shell.open_canvas = Some(Rc::new(move |canvas: CanvasRef, _, cx| {
+            let open = OpenCanvas {
+                canvas_id: canvas.canvas_id.to_string(),
+                version: canvas.version,
+                follow: false,
+            };
+            let _ = opens.update(cx, |this, cx| this.open_canvas(open, cx));
+        }));
         under(
             el(&STYLES, "coordinatorFace")
-                .element(ThreadShellProvider::new(self.opened.shell(false), face))
+                .element(ThreadShellProvider::new(shell, face))
                 .children(
                     self.opened
                         .lightbox()
@@ -1226,6 +1375,9 @@ pub struct TalkComposer {
     /// What is open on the composer's edge, one at a time: the runs' chip, or a merging pill, pinned there while the thread
     /// scrolls on.
     pinned: PinnedMerges,
+    /// Its agent's context, being compacted from the ring.
+    compacting: Rc<Compacting>,
+    browsing: Browsing,
     /// Opens a run's address beside the conversation.
     opens: OnAddress,
     sent: Rc<dyn Fn(&mut App)>,
@@ -1591,11 +1743,6 @@ fn said(words: String, way: LinkButton) -> AnyElement {
         .into_any_element()
 }
 
-/// Tokens as the context's ring says them, in thousands.
-fn thousands(tokens: f64) -> f64 {
-    (tokens / 1000.0).round()
-}
-
 impl Render for TalkComposer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<TalkComposer>) -> impl IntoElement {
         let text = &words().app.projects.project_view;
@@ -1745,41 +1892,38 @@ impl Render for TalkComposer {
             }
         }
         // A new aside has used nothing of the coordinator's context.
-        if let Some(session) = session.filter(|_| !new)
-            && let Some(context) = session
-                .context
-                .as_ref()
-                .filter(|context| context.size.get() > 0.0)
-        {
-            let (used, total) = (thousands(context.used.get()), thousands(context.size.get()));
-            let compacts = model.clone();
-            composer = composer.meter(
-                ContextRing::new("coordinator-context", used, total)
-                    .props(ContextRingProps {
-                        used,
-                        total,
-                        model: Some(thread_kit::model(&model.names().model(
-                            Some(&session.agent_id),
-                            session.model.as_deref(),
-                            session.account.as_deref(),
-                        ))),
-                        ..ContextRingProps::default()
-                    })
-                    .on_compact(move |_, _| compacts.conversation().compact())
-                    .on_clear({
-                        let me = me.clone();
-                        move |_, cx| {
-                            let _ = me.update(cx, |this, cx| this.ask(ClearKind::Forget, cx));
-                        }
-                    }),
-            );
+        let compacts = model.clone();
+        let ring = context_meter(
+            "coordinator-context",
+            session.filter(|_| !new),
+            &model.names(),
+            Used {
+                usage: head.usage.as_deref(),
+                heading: words().app.projects.project_view.usage_heading,
+            },
+            &self.compacting,
+            move || compacts.conversation().compacts(),
+        );
+        if let Some(ring) = ring {
+            let me = me.clone();
+            composer = composer.meter(ring.on_clear(move |_, cx| {
+                let _ = me.update(cx, |this, cx| this.ask(ClearKind::Forget, cx));
+            }));
         }
         if let Some(agents) = model.agents().filter(|agents| !agents.is_empty())
             && let Some(choice) = lead.or_else(|| model.chosen(&head))
         {
             let known = model.models();
             let (picks, asides) = (model.clone(), self.asides.clone());
-            composer = composer.picker(model_choice(
+            let on_change: OnChoice = Rc::new(move |choice, _, _| {
+                // A new aside's pick is its own: the coordinator's stays as it was.
+                if new {
+                    return asides.choose(lead_of(choice));
+                }
+                let session = picks.conversation().session();
+                picks.lead().choose(session.as_ref(), choice);
+            });
+            let picker = model_choice(
                 "coordinator-model",
                 if new {
                     asides_text().lead
@@ -1790,20 +1934,19 @@ impl Render for TalkComposer {
                 &agents,
                 &choice,
                 &self.saved,
-                Rc::new(move |choice, _, _| {
-                    // A new aside's pick is its own: the coordinator's stays as it was.
-                    if new {
-                        return asides.choose(lead_of(choice));
-                    }
-                    let session = picks.conversation().session();
-                    picks.lead().choose(session.as_ref(), choice);
-                }),
-            ));
+                on_change.clone(),
+            );
+            let known = known.as_ref().map_or(&[][..], |known| known.as_slice());
+            let picker = (self.browsing).offer(picker, known, &agents, &choice, on_change);
+            composer = composer.picker(picker);
         }
         let composer = dictating(composer, self.voice.as_ref(), &self.goes, window, cx);
         let mut drawn = el(&STYLES, "composer").element(composer);
         if let Some(dialog) = self.clear_dialog(&head, &me) {
             drawn = drawn.element(dialog);
+        }
+        if let Some(browser) = self.browsing.over("coordinator-models") {
+            drawn = drawn.element(browser);
         }
         drawn.into_any_element()
     }

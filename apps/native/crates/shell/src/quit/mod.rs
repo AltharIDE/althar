@@ -146,6 +146,9 @@ pub trait QuitHooks: Send + Sync {
     fn close_windows(&self);
     /// Quits the app now.
     fn quit(&self);
+    /// Althar goes on, its question answered with anything but Quit: a system that asked it to end (a Mac's Dock, a
+    /// logout, a shutdown) waits for no more.
+    fn stays(&self);
     /// Althar is quitting: its windows closing is not the person closing them.
     fn quitting(&self) -> bool;
     /// Says, quietly, that Althar is in the tray; pressed, the window comes forward.
@@ -177,6 +180,8 @@ struct State {
     confirmed: bool,
     /// Quit asked and waits on the person: another Quit meanwhile is their yes.
     asking: Option<Sender<QuitAnswer>>,
+    /// The question is in a window: that window closing is a Cancel.
+    in_window: bool,
     /// The person chose to keep working in the background.
     keeping_on: bool,
 }
@@ -278,7 +283,11 @@ impl Quitting {
                 background,
                 update: hooks.update(),
             };
-            let settle = self.state().asking.clone();
+            let settle = {
+                let mut state = self.state();
+                state.in_window = true;
+                state.asking.clone()
+            };
             hooks.ask_in_window(
                 &question,
                 Box::new(move |answer| {
@@ -288,6 +297,7 @@ impl Quitting {
                 }),
             );
             let answer = answered.recv().unwrap_or(QuitAnswer::Cancel);
+            self.state().in_window = false;
             hooks.asked();
             answer
         };
@@ -298,11 +308,13 @@ impl Quitting {
                 hooks.quit();
             }
             QuitAnswer::Background => {
+                hooks.stays();
                 self.state().keeping_on = true;
                 hooks.close_windows();
                 self.remember(true);
             }
             QuitAnswer::Cancel => {
+                hooks.stays();
                 // The window that asked was closed, which is a Cancel; with no tray either, Althar would be left
                 // with nothing to see.
                 if hooks.window_count() == 0 && !cfg!(target_os = "macos") && !background {
@@ -323,6 +335,13 @@ impl Quitting {
                 &[("error", error.to_string().into())],
             );
         }
+    }
+
+    /// Althar's window closed: with Quit's question in it, that is a Cancel. Whether it was.
+    pub fn window_closed(&self) -> bool {
+        let state = self.state();
+        let asked = state.asking.as_ref().filter(|_| state.in_window);
+        asked.is_some_and(|settle| settle.send(QuitAnswer::Cancel).is_ok())
     }
 
     /// Off a Mac, closing Althar's last window leaves it in the system tray, saying so the first time, where the
@@ -418,6 +437,7 @@ mod tests {
         quit: AtomicBool,
         closed: AtomicBool,
         tray: AtomicBool,
+        stays: AtomicUsize,
         said_in_tray: AtomicUsize,
         done: Mutex<Option<Sender<()>>>,
     }
@@ -469,6 +489,9 @@ mod tests {
         fn quit(&self) {
             self.quit.store(true, Ordering::SeqCst);
             self.done();
+        }
+        fn stays(&self) {
+            self.stays.fetch_add(1, Ordering::SeqCst);
         }
         fn quitting(&self) -> bool {
             false
@@ -563,6 +586,55 @@ mod tests {
         assert!(preferences.now().keep_working_on_close);
         let kept = std::fs::read_to_string(profile.path().join("desktop.json")).unwrap();
         assert!(kept.contains("\"keepWorkingOnClose\": true"), "{kept}");
+    }
+
+    #[test]
+    fn the_window_that_asks_closing_is_a_cancel_which_brings_one_back_where_nothing_else_keeps_althar_in_reach()
+     {
+        let app = Arc::new(App::default());
+        *app.work.lock().unwrap() =
+            Some(json!({ "leads": 1, "reviews": 0, "runs": 0, "left": 0, "terminals": 0 }));
+        let (quitting, _, _profile, finished) = quitting_for(&app);
+        assert!(!quitting.window_closed());
+        quitting.ask();
+        for _ in 0..500 {
+            if !app.asked.lock().unwrap().is_empty() {
+                break;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert!(quitting.window_closed());
+        // On a Mac, Althar goes on with no window: nothing comes forward.
+        if !cfg!(target_os = "macos") {
+            finished.recv_timeout(Duration::from_secs(5)).unwrap();
+        }
+        assert!(!app.quit.load(Ordering::SeqCst) && !quitting.confirmed());
+    }
+
+    #[test]
+    fn a_system_that_waits_is_told_althar_stays_unless_the_person_says_quit() {
+        for (answer, stays) in [
+            (QuitAnswer::Cancel, 1),
+            (QuitAnswer::Background, 1),
+            (QuitAnswer::Quit, 0),
+        ] {
+            let app = Arc::new(App::default());
+            // With a tray, a Cancel brings nothing forward.
+            app.tray.store(true, Ordering::SeqCst);
+            *app.answer.lock().unwrap() = Some(answer);
+            *app.work.lock().unwrap() =
+                Some(json!({ "leads": 1, "reviews": 0, "runs": 0, "left": 0, "terminals": 0 }));
+            let (quitting, _, _profile, _finished) = quitting_for(&app);
+            quitting.ask();
+            for _ in 0..500 {
+                if quitting.state().asking.is_none() {
+                    break;
+                }
+                thread::sleep(Duration::from_millis(10));
+            }
+            assert_eq!(app.stays.load(Ordering::SeqCst), stays, "{answer:?}");
+            assert_eq!(app.quit.load(Ordering::SeqCst), stays == 0, "{answer:?}");
+        }
     }
 
     #[test]

@@ -347,6 +347,11 @@ pub struct CodeHost {
 }
 
 impl CodeHost {
+    /// The thread whose code it is.
+    pub fn thread_id(&self) -> &str {
+        &self.thread_id
+    }
+
     pub fn new(
         workspace: Rc<Workspace>,
         host: Option<Rc<dyn WorkspaceEditors>>,

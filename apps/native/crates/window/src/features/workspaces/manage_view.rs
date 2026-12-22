@@ -254,14 +254,27 @@ impl ManageWorkspaces {
             workspace.name.clone(),
         );
         if !row.own {
-            let opening = opening.clone();
-            let close = close.clone();
+            let apart: Rc<dyn Fn()> = {
+                let (model, id) = (model.clone(), id.clone());
+                Rc::new(move || model.open_apart(&id))
+            };
+            let (opening, close, on_its_own) = (opening.clone(), close.clone(), apart.clone());
             menu = menu.child(MenuItem::new(text.open).icon(IconName::External).on_select(
-                move |_, window, cx| {
+                move |pick, window, cx| {
                     close(window, cx);
-                    opening(None);
+                    if pick.apart {
+                        on_its_own();
+                    } else {
+                        opening(None);
+                    }
                 },
             ));
+            let close = self.close.clone();
+            let item = MenuItem::new(text.open_new_window).icon(IconName::Tab);
+            menu = menu.child(item.on_select(move |_, window, cx| {
+                close(window, cx);
+                apart();
+            }));
         }
         {
             let model = model.clone();
@@ -460,14 +473,14 @@ impl ManageWorkspaces {
                         row.projects,
                         row.live == Liveness::Live,
                         false,
+                        opening,
                         {
-                            let close = close.clone();
-                            Rc::new(move |project| {
-                                let _ = &close;
-                                opening(project)
-                            })
+                            let (model, id) = (model.clone(), id.clone());
+                            Some(Rc::new(move |window: &mut Window, cx: &mut App| {
+                                close(window, cx);
+                                model.open_new(&id);
+                            }))
                         },
-                        None,
                     ),
                 }
             })

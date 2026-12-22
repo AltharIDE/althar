@@ -4,6 +4,7 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::stacking::{StackMark, stacked_operations};
 use crate::{
     AtlasTextureId, AtlasTile, Background, Bounds, ContentMask, Corners, Edges, HitboxId, Hsla,
     NativeViewId, Path, PathTiles, Pixels, Point, Radians, Rgba, ScaledPixels, Size,
@@ -66,6 +67,9 @@ pub struct Scene {
     pub subpixel_sprites: Vec<SubpixelSprite>,
     pub polychrome_sprites: Vec<PolychromeSprite>,
     pub surfaces: Vec<PaintSurface>,
+    /// What blurs what is painted under it ([`crate::Window::paint_backdrop`]). Empty but where one shows, and then a
+    /// frame costs what it always did.
+    pub backdrops: Vec<Backdrop>,
     pub native_views: Vec<PaintNativeView>,
     animations: Vec<SpriteAnimation>,
     /// What [`Self::advance_loops`] keeps moving ([`crate::Window::paint_looped`]), as it was painted.
@@ -81,6 +85,8 @@ pub struct Scene {
     pub(crate) fades: Vec<Fade>,
     /// What each glyph and underline inserted now is coloured by ([`crate::Window::with_paint_ink`]).
     pub(crate) ink: Option<Ink>,
+    /// The round corners each primitive inserted now is clipped to ([`crate::Window::with_rounded_mask`]).
+    pub(crate) clip: Option<RoundedClip>,
 }
 
 /// The colour of what is painted across the window, in device pixels: a gradient text is filled with.
@@ -222,6 +228,7 @@ impl Scene {
         self.subpixel_sprites.clear();
         self.polychrome_sprites.clear();
         self.surfaces.clear();
+        self.backdrops.clear();
         self.native_views.clear();
         self.animations.clear();
         self.loops.clear();
@@ -230,6 +237,7 @@ impl Scene {
         self.turn = None;
         self.fades.clear();
         self.ink = None;
+        self.clip = None;
     }
 
     /// Inserts a sprite that [`Self::advance_animations`] keeps moving. The
@@ -239,7 +247,7 @@ impl Scene {
         mut sprite: MonochromeSprite,
         mut animation: SpriteAnimation,
     ) {
-        sprite.animation = SpriteAnimationId(self.animations.len() as u32);
+        sprite.animation = sprite.animation.with(self.animations.len() as u32);
         animation.base_color = sprite.color;
         if self.try_insert_primitive(sprite.into()) {
             self.animations.push(animation);
@@ -343,13 +351,20 @@ impl Scene {
                 Primitive::PolychromeSprite(one) => {
                     put(&mut self.polychrome_sprites, at, one, |it| &mut it.order)
                 }
-                Primitive::Path(_) | Primitive::Surface(_) | Primitive::NativeView(_) => {}
+                Primitive::Backdrop(_)
+                | Primitive::Path(_)
+                | Primitive::Surface(_)
+                | Primitive::NativeView(_) => {}
             }
         }
     }
 
     pub fn len(&self) -> usize {
         self.paint_operations.len()
+    }
+
+    pub(crate) fn mark_stack(&mut self, mark: StackMark) {
+        self.paint_operations.push(PaintOperation::Stack(mark));
     }
 
     pub fn push_layer(&mut self) {
@@ -420,7 +435,7 @@ impl Scene {
                 }
                 _ => continue,
             };
-            if primitive.kind() == PrimitiveKind::NativeView {
+            if primitive.kind().reads_what_is_under() {
                 self.insert_layer_part(std::mem::take(&mut part));
                 self.insert_layer_part(vec![primitive]);
             } else {
@@ -482,7 +497,8 @@ impl Scene {
         if let Some(within) = self.loop_stack.last() {
             return self.insert_in_loop(primitive, *within);
         }
-        if self.fades.is_empty() {
+        // A backdrop is drawn from all that is under it: cut in strips, it would be blurred for each.
+        if self.fades.is_empty() || primitive.kind() == PrimitiveKind::Backdrop {
             return self.insert_drawn(primitive);
         }
         // Each strip of it as opaque as it is there: the same primitive, cut to the strip.
@@ -510,9 +526,17 @@ impl Scene {
             primitive,
             within,
             cuts: SmallVec::new(),
+            clip: self.clip,
             index: 0,
         };
-        if !(self.loop_stack.iter()).all(|one| self.loops[*one].takes(&looped.primitive)) {
+        // A round clip that turns isn't followed.
+        let turns = (self.clip.iter()).any(|clip| {
+            let inside = self.loop_stack.iter().take(clip.depth);
+            inside
+                .into_iter()
+                .any(|one| self.loops[*one].motion.turns())
+        });
+        if turns || !(self.loop_stack.iter()).all(|one| self.loops[*one].takes(&looped.primitive)) {
             self.hold_loops();
             return self.insert_drawn(posed(&self.loops, &[], &looped));
         }
@@ -545,8 +569,10 @@ impl Scene {
         kept
     }
 
-    fn insert_looped(&mut self, looped: Looped) -> bool {
+    fn insert_looped(&mut self, mut looped: Looped) -> bool {
         let covered = covered(&self.loops, &looped, 0);
+        // One around them all that nothing of it comes to the corners of cuts nothing.
+        looped.clip = (looped.clip).filter(|clip| clip.depth > 0 || clip.rounding.cuts(covered));
         let kind = looped.primitive.kind();
         if let Some(order) = self.order_of(covered, kind) {
             self.push_looped(looped.clone(), order);
@@ -557,8 +583,13 @@ impl Scene {
         true
     }
 
-    fn insert_drawn(&mut self, primitive: Primitive) -> bool {
+    fn insert_drawn(&mut self, mut primitive: Primitive) -> bool {
         let covered = primitive.clipped_bounds();
+        if let Some(clip) = &self.clip
+            && clip.rounding.cuts(covered)
+        {
+            primitive.round(clip.rounding);
+        }
         if let Some(order) = self.order_of(covered, primitive.kind()) {
             self.push_primitive(primitive.clone(), order);
         } else if covered.is_empty() {
@@ -586,7 +617,7 @@ impl Scene {
             layer.bounds = layer.bounds.join(&clipped_bounds);
             layer.max_kind = layer.max_kind.max(kind);
             layer.max_shared_kind = layer.max_shared_kind.min(kind.max_shared_kind());
-            layer.has_native_view |= kind == PrimitiveKind::NativeView;
+            layer.has_native_view |= kind.reads_what_is_under();
             let index = self.paint_operations.len();
             match layer.primitives.last_mut() {
                 Some(range) if range.end == index => range.end += 1,
@@ -609,7 +640,10 @@ impl Scene {
             Primitive::MonochromeSprite(_) => self.monochrome_sprites.len(),
             Primitive::SubpixelSprite(_) => self.subpixel_sprites.len(),
             Primitive::PolychromeSprite(_) => self.polychrome_sprites.len(),
-            Primitive::Path(_) | Primitive::Surface(_) | Primitive::NativeView(_) => return,
+            Primitive::Backdrop(_)
+            | Primitive::Path(_)
+            | Primitive::Surface(_)
+            | Primitive::NativeView(_) => return,
         };
         self.push_primitive(posed(&self.loops, &[], &looped), order);
         let mut within = Some(looped.within);
@@ -622,6 +656,7 @@ impl Scene {
 
     fn push_primitive(&mut self, primitive: Primitive, order: DrawOrder) {
         match primitive {
+            Primitive::Backdrop(backdrop) => self.backdrops.push(Backdrop { order, ..backdrop }),
             Primitive::Shadow(shadow) => self.shadows.push(Shadow { order, ..shadow }),
             Primitive::Quad(quad) => self.quads.push(Quad { order, ..quad }),
             Primitive::Path(mut path) => {
@@ -652,14 +687,16 @@ impl Scene {
     }
 
     pub fn replay(&mut self, range: Range<usize>, prev_scene: &Scene) {
-        // What is replayed was kept as it was drawn: already turned and faded, where it was.
+        // What is replayed was kept as it was drawn: already turned, faded and clipped, where it was.
         let turn = self.turn.take();
         let fades = std::mem::take(&mut self.fades);
         let ink = self.ink.take();
+        let clip = self.clip.take();
         self.replay_operations(range, prev_scene);
         self.turn = turn;
         self.fades = fades;
         self.ink = ink;
+        self.clip = clip;
     }
 
     fn replay_operations(&mut self, range: Range<usize>, prev_scene: &Scene) {
@@ -668,8 +705,7 @@ impl Scene {
                 PaintOperation::Primitive(primitive) => {
                     // Animation ids index the scene they were inserted into.
                     if let Primitive::MonochromeSprite(sprite) = primitive
-                        && let Some(animation) =
-                            prev_scene.animations.get(sprite.animation.0 as usize)
+                        && let Some(animation) = prev_scene.animations.get(sprite.animation.index())
                     {
                         self.insert_animated_sprite(*sprite, *animation);
                     } else {
@@ -678,6 +714,7 @@ impl Scene {
                 }
                 PaintOperation::StartLayer => self.push_layer(),
                 PaintOperation::EndLayer => self.pop_layer(),
+                PaintOperation::Stack(mark) => self.mark_stack(*mark),
                 PaintOperation::Looped(looped) => {
                     if let Some(within) = self.loop_stack.last() {
                         let within = *within;
@@ -701,6 +738,16 @@ impl Scene {
     pub fn finish(&mut self) {
         debug_assert!(self.layer_stack.is_empty(), "unbalanced scene layers");
         debug_assert!(self.loop_stack.is_empty(), "a loop still being painted");
+        // What stacks out of the order it was painted in is painted again, in its own; the operations stay as they
+        // were made, as a cached view's are found by their place.
+        if let Some(order) = stacked_operations(&self.paint_operations) {
+            let mut stacked = Scene::default();
+            for range in order {
+                stacked.replay(range, self);
+            }
+            stacked.paint_operations = std::mem::take(&mut self.paint_operations);
+            *self = stacked;
+        }
         self.follow_loops();
         let keys = &mut Vec::new();
         sort_in_place(&mut self.shadows, keys, |shadow| (shadow.order, 0));
@@ -717,6 +764,7 @@ impl Scene {
             (sprite.order, sprite.tile.texture_id.index)
         });
         self.surfaces.sort_by_key(|surface| surface.order);
+        self.backdrops.sort_by_key(|backdrop| backdrop.order);
         self.native_views
             .sort_by_key(|native_view| native_view.order);
         self.keep_first_painted_native_views();
@@ -724,7 +772,7 @@ impl Scene {
         // Sorting moved the sprites, so animations learn where theirs ended up.
         if !self.animations.is_empty() {
             for (index, sprite) in self.monochrome_sprites.iter().enumerate() {
-                if let Some(animation) = self.animations.get_mut(sprite.animation.0 as usize) {
+                if let Some(animation) = self.animations.get_mut(sprite.animation.index()) {
                     animation.sprite_index = index;
                 }
             }
@@ -806,8 +854,28 @@ impl Scene {
         ),
         allow(dead_code)
     )]
+    /// How many quads are drawn before each backdrop, in order: a renderer that draws opaque quads ahead of the rest draws
+    /// those of each stretch alone, as a backdrop shows what is drawn before it.
+    pub fn quads_before_backdrops(&self) -> Vec<usize> {
+        let mut quads = 0;
+        let mut before = Vec::new();
+        if self.backdrops.is_empty() {
+            return before;
+        }
+        for batch in self.batches() {
+            match batch {
+                PrimitiveBatch::Quads(range) => quads = range.end,
+                PrimitiveBatch::Backdrop(_) => before.push(quads),
+                _ => {}
+            }
+        }
+        before
+    }
+
     pub fn batches(&self) -> impl Iterator<Item = PrimitiveBatch> + '_ {
         BatchIterator {
+            backdrops_start: 0,
+            backdrops_iter: self.backdrops.iter().peekable(),
             shadows_start: 0,
             shadows_iter: self.shadows.iter().peekable(),
             quads_start: 0,
@@ -890,6 +958,8 @@ pub fn quad_depth(quad_id: u32, scale: f32) -> f32 {
     allow(dead_code)
 )]
 pub(crate) enum PrimitiveKind {
+    /// Below every other, so what is painted over it in its own place in the order is drawn after it.
+    Backdrop,
     Shadow,
     #[default]
     Quad,
@@ -903,6 +973,12 @@ pub(crate) enum PrimitiveKind {
 }
 
 impl PrimitiveKind {
+    /// Whether it is drawn from what is drawn before it, or erases it: in a layer, whose primitives share a place in the
+    /// order, what is painted before it and after are placed apart.
+    fn reads_what_is_under(self) -> bool {
+        matches!(self, Self::Backdrop | Self::NativeView)
+    }
+
     /// We guarantee that overlapping primitives are drawn in paint order.
     /// But, to improve GPU draw batching, the renderer sorts primitives that
     /// share a draw order by kind, then by atlas texture, and only then in
@@ -926,6 +1002,8 @@ pub(crate) enum PaintOperation {
     /// What a loop moves, as it rests.
     Looped(Looped),
     StartLoop(PaintedLoop),
+    /// Where a stack starts or ends ([`crate::Window::with_stacking`]).
+    Stack(StackMark),
     /// Whether the scene can move it.
     EndLoop {
         moves: bool,
@@ -935,6 +1013,7 @@ pub(crate) enum PaintOperation {
 #[derive(Clone)]
 #[expect(missing_docs)]
 pub enum Primitive {
+    Backdrop(Backdrop),
     Shadow(Shadow),
     Quad(Quad),
     Path(PaintedPath),
@@ -950,6 +1029,7 @@ pub enum Primitive {
 impl Primitive {
     pub(crate) fn kind(&self) -> PrimitiveKind {
         match self {
+            Primitive::Backdrop(_) => PrimitiveKind::Backdrop,
             Primitive::Shadow(_) => PrimitiveKind::Shadow,
             Primitive::Quad(_) => PrimitiveKind::Quad,
             Primitive::Path(_) => PrimitiveKind::Path,
@@ -964,6 +1044,7 @@ impl Primitive {
 
     pub fn bounds(&self) -> &Bounds<ScaledPixels> {
         match self {
+            Primitive::Backdrop(backdrop) => &backdrop.bounds,
             Primitive::Shadow(shadow) => &shadow.bounds,
             Primitive::Quad(quad) => &quad.bounds,
             Primitive::Path(path) => &path.bounds,
@@ -1003,17 +1084,7 @@ impl Primitive {
         let mask = |mask: ContentMask<ScaledPixels>| ContentMask {
             bounds: turn.transform_bounds(mask.bounds),
         };
-        let corners = |mut corners: Corners<ScaledPixels>| {
-            for _ in 0..quarters {
-                corners = Corners {
-                    top_left: corners.bottom_left,
-                    top_right: corners.top_left,
-                    bottom_right: corners.top_right,
-                    bottom_left: corners.bottom_right,
-                };
-            }
-            corners
-        };
+        let corners = |corners: Corners<ScaledPixels>| turned_corners(corners, quarters);
         match self {
             Primitive::Quad(mut quad) => {
                 quad.bounds = bounds(quad.bounds);
@@ -1094,6 +1165,7 @@ impl Primitive {
     /// Cut to `bounds`, whatever it was cut to.
     pub(crate) fn cut(mut self, bounds: Bounds<ScaledPixels>) -> Primitive {
         let mask = match &mut self {
+            Primitive::Backdrop(backdrop) => &mut backdrop.content_mask,
             Primitive::Shadow(shadow) => &mut shadow.content_mask,
             Primitive::Quad(quad) => &mut quad.content_mask,
             Primitive::Path(path) => &mut path.paint.content_mask,
@@ -1108,9 +1180,31 @@ impl Primitive {
         self
     }
 
+    /// Clipped to a box's round corners. A native view isn't.
+    pub fn rounded(mut self, rounding: Rounding) -> Primitive {
+        self.round(rounding);
+        self
+    }
+
+    pub(crate) fn round(&mut self, rounding: Rounding) {
+        match self {
+            Primitive::Backdrop(backdrop) => backdrop.rounding = rounding,
+            Primitive::Shadow(shadow) => shadow.rounding = rounding,
+            Primitive::Quad(quad) => quad.rounding = rounding,
+            Primitive::Path(path) => path.paint.rounding = rounding,
+            Primitive::Underline(underline) => underline.rounding = rounding,
+            Primitive::MonochromeSprite(sprite) => sprite.rounding = rounding,
+            Primitive::SubpixelSprite(sprite) => sprite.rounding = rounding,
+            Primitive::PolychromeSprite(sprite) => sprite.rounding = rounding,
+            Primitive::Surface(surface) => surface.rounding = rounding,
+            Primitive::NativeView(_) => {}
+        }
+    }
+
     /// `opacity` as opaque as it was: not a surface or a native view.
     pub(crate) fn dimmed(mut self, opacity: f32) -> Primitive {
         match &mut self {
+            Primitive::Backdrop(backdrop) => backdrop.opacity *= opacity,
             Primitive::Shadow(shadow) => shadow.color = shadow.color.opacity(opacity),
             Primitive::Quad(quad) => {
                 quad.background = quad.background.opacity(opacity);
@@ -1128,6 +1222,7 @@ impl Primitive {
 
     pub fn content_mask(&self) -> &ContentMask<ScaledPixels> {
         match self {
+            Primitive::Backdrop(backdrop) => &backdrop.content_mask,
             Primitive::Shadow(shadow) => &shadow.content_mask,
             Primitive::Quad(quad) => &quad.content_mask,
             Primitive::Path(path) => &path.paint.content_mask,
@@ -1149,6 +1244,8 @@ impl Primitive {
     allow(dead_code)
 )]
 struct BatchIterator<'a> {
+    backdrops_start: usize,
+    backdrops_iter: Peekable<slice::Iter<'a, Backdrop>>,
     shadows_start: usize,
     shadows_iter: Peekable<slice::Iter<'a, Shadow>>,
     quads_start: usize,
@@ -1174,6 +1271,10 @@ impl<'a> Iterator for BatchIterator<'a> {
 
     fn next(&mut self) -> Option<Self::Item> {
         let mut orders_and_kinds = [
+            (
+                self.backdrops_iter.peek().map(|backdrop| backdrop.order),
+                PrimitiveKind::Backdrop,
+            ),
             (
                 self.shadows_iter.peek().map(|s| s.order),
                 PrimitiveKind::Shadow,
@@ -1221,6 +1322,13 @@ impl<'a> Iterator for BatchIterator<'a> {
         };
 
         match batch_kind {
+            // Each on its own: one may be under another.
+            PrimitiveKind::Backdrop => {
+                let backdrop = self.backdrops_start;
+                self.backdrops_iter.next();
+                self.backdrops_start += 1;
+                Some(PrimitiveBatch::Backdrop(backdrop))
+            }
             PrimitiveKind::Shadow => {
                 let shadows_start = self.shadows_start;
                 let mut shadows_end = shadows_start + 1;
@@ -1384,6 +1492,8 @@ impl<'a> Iterator for BatchIterator<'a> {
 )]
 #[allow(missing_docs)]
 pub enum PrimitiveBatch {
+    /// The backdrop at this index of the scene's.
+    Backdrop(usize),
     Shadows(Range<usize>),
     Quads(Range<usize>),
     Paths(Range<usize>),
@@ -1409,6 +1519,7 @@ impl PrimitiveBatch {
     #[expect(missing_docs)]
     pub fn label(&self) -> String {
         match self {
+            Self::Backdrop(_) => "backdrop".to_owned(),
             Self::Shadows(range) => format!("shadows ({})", range.len()),
             Self::Quads(range) => format!("quads ({})", range.len()),
             Self::Paths(range) => format!("paths ({})", range.len()),
@@ -1440,6 +1551,137 @@ impl PrimitiveBatch {
     }
 }
 
+/// The round corners of a box that clips what is painted in it, as CSS's `overflow: hidden` does under a
+/// `border-radius`: none of it shows past them. Beside its content mask, which cuts it to a rectangle. With no radii,
+/// it cuts nothing, and the renderers pay nothing for it.
+#[derive(Default, Debug, Copy, Clone, PartialEq, Eq)]
+#[repr(C)]
+pub struct Rounding {
+    /// The box, in device pixels.
+    pub bounds: Bounds<ScaledPixels>,
+    /// How round each of its corners is.
+    pub corner_radii: Corners<ScaledPixels>,
+}
+
+impl Rounding {
+    /// Whether some of `bounds` is past one of the corners, or on its edge: what isn't is drawn as if there were none.
+    pub(crate) fn cuts(&self, bounds: Bounds<ScaledPixels>) -> bool {
+        let (left, top) = (self.bounds.left().0, self.bounds.top().0);
+        let (right, bottom) = (self.bounds.right().0, self.bounds.bottom().0);
+        // How far into the box, from the corner each way, `bounds` begins.
+        let within = [
+            (
+                self.corner_radii.top_left,
+                bounds.left().0 - left,
+                bounds.top().0 - top,
+            ),
+            (
+                self.corner_radii.top_right,
+                right - bounds.right().0,
+                bounds.top().0 - top,
+            ),
+            (
+                self.corner_radii.bottom_right,
+                right - bounds.right().0,
+                bottom - bounds.bottom().0,
+            ),
+            (
+                self.corner_radii.bottom_left,
+                bounds.left().0 - left,
+                bottom - bounds.bottom().0,
+            ),
+        ];
+        !bounds.is_empty()
+            && within.into_iter().any(|(radius, x, y)| {
+                let (x, y) = (radius.0 - x.max(0.), radius.0 - y.max(0.));
+                // The outermost half pixel of the arc is drawn part way through.
+                x > 0. && y > 0. && x.hypot(y) > radius.0 - 0.5
+            })
+    }
+
+    /// This within `outer`, which clips it. A primitive carries one: this, and where the two share a corner, the rounder
+    /// of theirs. Another corner of `outer` that this box reaches isn't cut.
+    pub(crate) fn within(mut self, outer: &Rounding) -> Rounding {
+        let near = |one: ScaledPixels, two: ScaledPixels| (one.0 - two.0).abs() < 1.;
+        let (left, right) = (
+            near(self.bounds.left(), outer.bounds.left()),
+            near(self.bounds.right(), outer.bounds.right()),
+        );
+        let (top, bottom) = (
+            near(self.bounds.top(), outer.bounds.top()),
+            near(self.bounds.bottom(), outer.bounds.bottom()),
+        );
+        let (radii, around) = (&mut self.corner_radii, &outer.corner_radii);
+        for (shared, radius, around) in [
+            (left && top, &mut radii.top_left, around.top_left),
+            (right && top, &mut radii.top_right, around.top_right),
+            (
+                right && bottom,
+                &mut radii.bottom_right,
+                around.bottom_right,
+            ),
+            (left && bottom, &mut radii.bottom_left, around.bottom_left),
+        ] {
+            if shared {
+                *radius = (*radius).max(around);
+            }
+        }
+        self
+    }
+
+    /// As `turn`, quarter turns about a point, draws it.
+    pub(crate) fn turned(self, turn: &TransformationMatrix) -> Rounding {
+        Rounding {
+            bounds: turn.transform_bounds(self.bounds),
+            corner_radii: turned_corners(self.corner_radii, turn.quarter_turns()),
+        }
+    }
+}
+
+/// The corners of a box turned `quarters` quarter turns clockwise.
+fn turned_corners(mut corners: Corners<ScaledPixels>, quarters: usize) -> Corners<ScaledPixels> {
+    for _ in 0..quarters {
+        corners = Corners {
+            top_left: corners.bottom_left,
+            top_right: corners.top_left,
+            bottom_right: corners.top_right,
+            bottom_left: corners.bottom_right,
+        };
+    }
+    corners
+}
+
+/// A box that shows what is drawn under it blurred, as CSS's `backdrop-filter: blur() saturate()` does: what is painted
+/// in it after shows over that.
+#[derive(Default, Debug, Copy, Clone)]
+#[repr(C)]
+#[expect(missing_docs)]
+pub struct Backdrop {
+    pub order: DrawOrder,
+    /// The standard deviation of its blur, as CSS gives a `blur()`.
+    pub blur_radius: ScaledPixels,
+    pub bounds: Bounds<ScaledPixels>,
+    pub content_mask: ContentMask<ScaledPixels>,
+    pub corner_radii: Corners<ScaledPixels>,
+    pub rounding: Rounding,
+    /// How saturated what shows is: 1 as it was.
+    pub saturation: f32,
+    pub opacity: f32,
+}
+
+impl From<Backdrop> for Primitive {
+    fn from(backdrop: Backdrop) -> Self {
+        Primitive::Backdrop(backdrop)
+    }
+}
+
+/// A [`Rounding`] over what is painted, in the innermost of the outermost `depth` loops.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct RoundedClip {
+    pub(crate) rounding: Rounding,
+    pub(crate) depth: usize,
+}
+
 #[derive(Default, Debug, Copy, Clone)]
 #[repr(C)]
 #[expect(missing_docs)]
@@ -1452,6 +1694,7 @@ pub struct Quad {
     pub border_color: Hsla,
     pub corner_radii: Corners<ScaledPixels>,
     pub border_widths: Edges<ScaledPixels>,
+    pub rounding: Rounding,
 }
 
 impl From<Quad> for Primitive {
@@ -1471,6 +1714,7 @@ pub struct Underline {
     pub color: Hsla,
     pub thickness: ScaledPixels,
     pub wavy: PaddedBool32,
+    pub rounding: Rounding,
 }
 
 impl From<Underline> for Primitive {
@@ -1495,6 +1739,7 @@ pub struct Shadow {
     pub element_bounds: Bounds<ScaledPixels>,
     pub inset: PaddedBool32,
     pub pad: u32, // align to 8 bytes
+    pub rounding: Rounding,
 }
 
 impl From<Shadow> for Primitive {
@@ -1674,19 +1919,43 @@ pub struct MonochromeSprite {
     pub content_mask: ContentMask<ScaledPixels>,
     pub color: Hsla,
     pub transformation: TransformationMatrix,
+    pub rounding: Rounding,
 }
 
 /// Refers to an animation of the scene a sprite is inserted into.
 ///
 /// A single `u32` so it fits the sprite's existing padding and leaves the
-/// instance layout unchanged on every backend; renderers ignore it.
+/// instance layout unchanged on every backend. Its highest bit says what the
+/// sprite is of ([`Self::of_a_shape`]), which is all of it a renderer reads.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 #[repr(transparent)]
 pub struct SpriteAnimationId(u32);
 
 impl SpriteAnimationId {
-    /// No animation.
-    pub const NONE: Self = Self(u32::MAX);
+    /// No animation, of a glyph.
+    pub const NONE: Self = Self(u32::MAX >> 1);
+
+    const SHAPE: u32 = 1 << 31;
+
+    /// The same, of an icon's shape: its coverage is drawn as it is, where a renderer corrects a glyph's for its
+    /// colour.
+    pub const fn of_a_shape(self) -> Self {
+        Self(self.0 | Self::SHAPE)
+    }
+
+    /// Whether the sprite has an animation.
+    pub fn is_some(self) -> bool {
+        self.index() != Self::NONE.index()
+    }
+
+    /// Where its animation is among the scene's: past the last for none.
+    fn index(self) -> usize {
+        (self.0 & !Self::SHAPE) as usize
+    }
+
+    fn with(self, index: u32) -> Self {
+        Self(index | (self.0 & Self::SHAPE))
+    }
 }
 
 impl Default for SpriteAnimationId {
@@ -1739,6 +2008,7 @@ pub struct SubpixelSprite {
     pub content_mask: ContentMask<ScaledPixels>,
     pub color: Hsla,
     pub transformation: TransformationMatrix,
+    pub rounding: Rounding,
 }
 
 impl From<SubpixelSprite> for Primitive {
@@ -1759,6 +2029,7 @@ pub struct PolychromeSprite {
     pub bounds: Bounds<ScaledPixels>,
     pub content_mask: ContentMask<ScaledPixels>,
     pub corner_radii: Corners<ScaledPixels>,
+    pub rounding: Rounding,
 }
 
 impl From<PolychromeSprite> for Primitive {
@@ -1773,6 +2044,7 @@ pub struct PaintSurface {
     pub order: DrawOrder,
     pub bounds: Bounds<ScaledPixels>,
     pub content_mask: ContentMask<ScaledPixels>,
+    pub rounding: Rounding,
     #[cfg(any(target_os = "macos", target_os = "ios"))]
     pub image_buffer: objc2_core_foundation::CFRetained<objc2_core_video::CVPixelBuffer>,
 }
@@ -1833,6 +2105,7 @@ pub struct PathPaint {
     pub color: Background,
     pub even_odd: PaddedBool32,
     pub pad: u32, // align to 8 bytes
+    pub rounding: Rounding,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1877,6 +2150,7 @@ impl PaintedPath {
             color,
             even_odd: path.even_odd().into(),
             pad: 0,
+            rounding: Rounding::default(),
         };
         Self {
             order: 0,
@@ -1943,12 +2217,71 @@ mod tests {
             color: Hsla::default(),
             thickness: ScaledPixels(1.),
             wavy: false.into(),
+            rounding: Rounding::default(),
         }
     }
 
     fn batch_labels(scene: &mut Scene) -> Vec<String> {
         scene.finish();
         scene.batches().map(|batch| batch.label()).collect()
+    }
+
+    fn rounding(side: f32, radius: f32) -> Rounding {
+        Rounding {
+            bounds: Bounds::new(
+                point(ScaledPixels(0.), ScaledPixels(0.)),
+                size(ScaledPixels(side), ScaledPixels(side)),
+            ),
+            corner_radii: Corners::all(ScaledPixels(radius)),
+        }
+    }
+
+    /// Only what comes to a round corner is cut by it: the rest is drawn as it was, a rectangle among the opaque ones.
+    #[test]
+    fn a_round_clip_marks_what_comes_to_its_corners() {
+        let clip = rounding(40., 10.);
+        let at = |x: f32, y: f32, w: f32, h: f32| {
+            Bounds::new(
+                point(ScaledPixels(x), ScaledPixels(y)),
+                size(ScaledPixels(w), ScaledPixels(h)),
+            )
+        };
+        assert!(clip.cuts(at(0., 0., 40., 40.)));
+        assert!(clip.cuts(at(30., 36., 10., 4.)));
+        assert!(!clip.cuts(at(0., 10., 40., 20.)));
+        assert!(!clip.cuts(at(10., 0., 20., 40.)));
+        // In a corner's square, inside its arc.
+        assert!(!clip.cuts(at(6., 6., 28., 28.)));
+
+        let mut scene = Scene::default();
+        scene.clip = Some(RoundedClip {
+            rounding: clip,
+            depth: 0,
+        });
+        scene.insert_primitive(quad(0.));
+        scene.clip = None;
+        scene.insert_primitive(quad(0.));
+        let kept: Vec<_> = scene.quads.iter().map(|quad| quad.rounding).collect();
+        assert_eq!(kept, [clip, Rounding::default()]);
+    }
+
+    /// A box in another with round corners is cut by its own, and by the other's where they share a corner.
+    #[test]
+    fn a_round_clip_in_another_keeps_the_rounder_corner_they_share() {
+        let mut inner = rounding(40., 4.);
+        inner.bounds.size.height = ScaledPixels(20.);
+        let both = inner.within(&rounding(40., 10.));
+        let (four, ten) = (ScaledPixels(4.), ScaledPixels(10.));
+        assert_eq!(both.bounds, inner.bounds);
+        assert_eq!(
+            both.corner_radii,
+            Corners {
+                top_left: ten,
+                top_right: ten,
+                bottom_right: four,
+                bottom_left: four,
+            }
+        );
     }
 
     #[test]
@@ -1972,6 +2305,40 @@ mod tests {
             batch_labels(&mut scene),
             ["quads (1)", "native views (1)", "quads (2)"]
         );
+    }
+
+    /// A backdrop is drawn after all that is painted under it and before all that is painted on it, in a layer and across
+    /// two, and a renderer is told which quads are under each.
+    #[test]
+    fn a_backdrop_is_drawn_between_what_is_under_it_and_what_is_on_it() {
+        let backdrop = |x: f32| Backdrop {
+            bounds: square(x),
+            content_mask: ContentMask { bounds: square(x) },
+            ..Backdrop::default()
+        };
+        let mut scene = Scene::default();
+        scene.push_layer();
+        scene.insert_primitive(quad(0.));
+        scene.insert_primitive(quad(0.));
+        scene.insert_primitive(backdrop(0.));
+        scene.insert_primitive(quad(0.));
+        scene.pop_layer();
+        scene.push_layer();
+        scene.insert_primitive(backdrop(0.));
+        scene.insert_primitive(quad(0.));
+        scene.pop_layer();
+        assert_eq!(
+            batch_labels(&mut scene),
+            [
+                "quads (2)",
+                "backdrop",
+                "quads (1)",
+                "backdrop",
+                "quads (1)"
+            ]
+        );
+        assert_eq!(scene.quads_before_backdrops(), [2, 3]);
+        assert!(Scene::default().quads_before_backdrops().is_empty());
     }
 
     #[test]
@@ -2096,7 +2463,10 @@ mod tests {
             .map(|line| {
                 let mask = line.content_mask.bounds;
                 let color = Rgba::from(line.color);
-                (mask.left().0, mask.right().0, color.r, color.b, color.a)
+                // To a thousandth: its hue and lightness lose the last digits.
+                let near = |channel: f32| (channel * 1000.).round() / 1000.;
+                let (red, blue) = (near(color.r), near(color.b));
+                (mask.left().0, mask.right().0, red, blue, color.a)
             })
             .collect();
         assert_eq!(

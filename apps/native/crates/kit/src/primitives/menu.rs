@@ -1476,6 +1476,7 @@ impl RenderOnce for MenuSegments {
                         }
                     });
             }
+            crate::observe::say_colours(Some(ground), ink);
             segment.observe().into_any_element()
         });
         let options: Vec<AnyElement> = options.collect();

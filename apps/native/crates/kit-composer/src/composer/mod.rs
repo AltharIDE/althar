@@ -454,8 +454,6 @@ struct Field {
     history: Option<SharedHistory>,
     /// The words and caret as last seen, for the history's step from them.
     last: history::ComposerWords,
-    /// A change the history itself made (Undo, Redo), not to record as a step.
-    putting: bool,
 }
 
 impl RenderOnce for Composer {
@@ -498,7 +496,6 @@ impl RenderOnce for Composer {
                 _subscription: None,
                 history: None,
                 last: history::ComposerWords::caret_at_end(p.value.to_string()),
-                putting: false,
             }
         });
         let state = field.read(cx).state.clone();
@@ -573,9 +570,6 @@ impl RenderOnce for Composer {
                     };
                     kept.update(cx, |kept, _| {
                         let before = std::mem::replace(&mut kept.last, now.clone());
-                        if std::mem::take(&mut kept.putting) {
-                            return;
-                        }
                         if let Some(history) = &kept.history {
                             let typing = match now.text.len().cmp(&before.text.len()) {
                                 std::cmp::Ordering::Greater => {
@@ -860,8 +854,16 @@ impl RenderOnce for Composer {
                 .when_some(self.history.clone(), |host, history| {
                     let (redo_history, undo_field, redo_field) =
                         (history.clone(), field.clone(), field.clone());
-                    // The history's alone: the field's own Undo never runs beside it.
-                    host.capture_action(move |_: &Undo, window, cx| {
+                    let (key_history, key_field) = (history.clone(), field.clone());
+                    // The history's alone: the field's own Undo never runs beside it. By either of the keys, as the web
+                    // reads them: the platform's own comes as the action, the other as itself.
+                    host.on_key_down(move |event: &KeyDownEvent, window, cx| {
+                        if let Some(back) = history_key(event) {
+                            cx.stop_propagation();
+                            step_history(&key_history, &key_field, back, dictating, window, cx);
+                        }
+                    })
+                    .capture_action(move |_: &Undo, window, cx| {
                         cx.stop_propagation();
                         step_history(&history, &undo_field, true, dictating, window, cx)
                     })
@@ -964,6 +966,7 @@ impl RenderOnce for Composer {
                 let focus = state.read(cx).focus_handle(cx);
                 move |host| {
                     althar_kit::observe::say_focus(focus);
+                    althar_kit::observe::say_sized();
                     host.aria(Aria {
                         read_only: dictating,
                         ..Aria::default()
@@ -1064,7 +1067,26 @@ impl RenderOnce for Composer {
                 .class(&STYLES, "pickedWords")
                 .el()
         });
+        // The wheel over the field turns the words arriving, which take no pointer of their own. Where it leaves them
+        // says whether the newest are followed from there: at their end, give or take 4 px, and nowhere else.
+        let read_earlier = overlay.is_some().then(|| {
+            div()
+                .id((id.clone(), "read-earlier"))
+                .on_scroll(move |event, window, cx| {
+                    let turned = f32::from(event.delta.pixel_delta(px(20.)).y);
+                    let most = f32::from(arriving.max_offset().y);
+                    let far = (turned - f32::from(-arriving.offset().y)).clamp(-most, 0.);
+                    arriving.set_offset(point(px(0.), px(far)));
+                    let at_end = (-far - (most - UNDER_LAST).max(0.)).abs() <= 4.;
+                    newest.update(cx, |newest, _| {
+                        *newest = if at_end { -far } else { f32::NAN };
+                    });
+                    window.refresh();
+                    cx.stop_propagation();
+                })
+        });
         let field_el = el(&STYLES, "field")
+            .when_some(read_earlier, El::on)
             .when_some(overlay, |field, overlay| field.child(overlay))
             .when_some(following, El::element)
             .when_some(command_words, |field, words| field.child(words))
@@ -1296,16 +1318,12 @@ impl RenderOnce for Composer {
                             .on_click(move |_, window, cx| {
                                 // The system's picker, as the web's file input opens it; what is picked is read
                                 // from its paths.
-                                let picked = cx.prompt_for_paths(gpui_kit::PathPromptOptions {
-                                    files: true,
-                                    directories: true,
-                                    multiple: true,
-                                    prompt: None,
-                                });
+                                let picked = althar_kit::files::picker::pick_files(cx);
                                 let add = add.clone();
                                 window
                                     .spawn(cx, async move |cx| {
-                                        if let Ok(Ok(Some(paths))) = picked.await {
+                                        let paths = picked.await;
+                                        if !paths.is_empty() {
                                             cx.update(|window, cx| {
                                                 read_paths(paths, AddedBy::Pick, add, window, cx)
                                             })
@@ -2067,7 +2085,6 @@ fn put_words(
     };
     field.update(cx, |kept, _| {
         let before = std::mem::replace(&mut kept.last, words.clone());
-        kept.putting = true;
         if let (true, Some(history)) = (record, &kept.history) {
             history.borrow_mut().wrote(before, words.clone(), None);
         }

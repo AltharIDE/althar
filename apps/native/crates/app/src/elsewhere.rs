@@ -1,18 +1,15 @@
 //! Workspaces elsewhere in the app (Electron's `main/workspaces/main.ts`): the workspaces saved in the profile, which
-//! one each window follows, and their connections, made over the shell's transports. The OS window holds a window for
-//! each workspace it has shown ([`Frame`]): opening a workspace shows its window in the place of the one shown, made the
-//! first time, and parks the other, which keeps following its own.
+//! one each window follows, and their connections, made over the shell's transports. Which window shows where is
+//! `windows.rs`'s.
 //!
-//! Each window is an owner the controller knows by a number; this computer's first window is the first. A window asked
-//! for `apart` opens in the same OS window here: GPUI's windows aren't opened beside one another yet.
+//! Each window is an owner the controller knows by a number; this computer's first window is the first.
 //!
 //! Decided here, for the plan's open questions 5 and 6: a workspace elsewhere is connected while a window follows it,
 //! one connection however many follow it, and closed with the last; and the app holds what reaches it (the device's key
 //! sealed with the keyring on a thread of its own, the SSH and TLS it dials), so a window follows a workspace elsewhere
 //! with no local runtime. The person's Althar account itself is still the runtime's; whether it is on (the Accounts
-//! flag, read as the app starts) says whether a paired workspace is dialed through Althar's relay too. A flag turned
-//! off while the app runs takes effect at its next launch: the flags' change isn't heard here yet, so `relays_off`
-//! isn't called.
+//! flag) says whether a paired workspace is dialed through Althar's relay too: turned off while the app runs, those
+//! reached through it are dialed again without (`relays_off`).
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
@@ -142,6 +139,7 @@ pub const FIRST: Owner = 1;
 impl Elsewhere {
     /// Made with the profile they're saved in and what the app's stores run on: what each opening asks of the app comes
     /// on `openings`.
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         profile: &Path,
         window: &Path,
@@ -149,6 +147,7 @@ impl Elsewhere {
         runtime: Runtime,
         services: Arc<Services>,
         flags: Arc<HeldFlags>,
+        overview_changed: async_channel::Sender<()>,
         cx: &App,
     ) -> (Rc<Elsewhere>, async_channel::Receiver<Opening>) {
         let threaded = ThreadedKeys::start(profile.to_owned(), window.to_owned());
@@ -199,13 +198,19 @@ impl Elsewhere {
                 let _ = open.try_send(opening);
             }),
         );
+        // Said once however much changes before it is heard.
+        options.overview_changed = Rc::new(move || {
+            let _ = overview_changed.try_send(());
+        });
         let transports: Rc<dyn Transports> = Rc::new(ShellTransports::new(ssh_tools()));
         let checking = transports.clone();
-        options.inspect = Rc::new(move |target, _cancel| {
+        options.inspect = Rc::new(move |target, cancel| {
             let checked = checking.inspect(&target);
             Box::pin(async move {
-                checked
+                cancel
+                    .or(checked)
                     .await
+                    .ok_or_else(unopened)?
                     .map_err(|error| althar_client::Failed::of(error).words())
             })
         });
@@ -292,13 +297,32 @@ impl Elsewhere {
         self.owners.borrow().get(id).copied()
     }
 
-    /// A window made for a workspace the OS window didn't hold: it follows it from now.
+    /// A window made for a workspace that had none: it follows it from now.
     pub fn made(&self, id: &str, workspace: WindowWorkspace) -> Result<Owner, String> {
         let owner = self.next.get();
         self.next.set(owner + 1);
         self.connections.follow(owner, workspace)?;
         self.owners.borrow_mut().insert(id.to_owned(), owner);
         Ok(owner)
+    }
+
+    /// The workspace an owner's window is on, by the window's id.
+    pub fn window_of(&self, owner: Owner) -> Option<String> {
+        let owners = self.owners.borrow();
+        let (id, _) = owners.iter().find(|(_, one)| **one == owner)?;
+        Some(id.clone())
+    }
+
+    /// A workspace's window closed: the last on it closes its connection, and what it says needs the person is heard no
+    /// more.
+    pub fn closed(&self, id: &str) {
+        let Some(owner) = self.owners.borrow_mut().remove(id) else {
+            return;
+        };
+        if id != HERE {
+            self.attention.forget(id);
+        }
+        self.connections.closed(owner);
     }
 
     /// The person asks to connect a workspace elsewhere again.
@@ -341,15 +365,16 @@ pub struct AppWorkspaces {
 }
 
 impl AppWorkspaces {
-    /// Goes to a workspace, on a project where one is named; why it can't, where it can't be gone to.
-    pub fn go(&self, id: &str, project_id: Option<&str>) -> Result<(), String> {
+    /// Goes to a workspace, on a project where one is named, in this window's place or `apart` in one of its own; why it
+    /// can't, where it can't be gone to.
+    pub fn go(&self, id: &str, project_id: Option<&str>, apart: bool) -> Result<(), String> {
         let project = project_id.map(|project| serde_json::json!(project));
         self.elsewhere.controller().open(
             self.owner,
             &serde_json::json!(id),
             project.as_ref(),
             None,
-            None,
+            Some(&serde_json::json!(apart)),
             None,
         )
     }
@@ -365,8 +390,22 @@ impl althar_window::features::workspaces::manage::WorkspacesHost for AppWorkspac
     }
 
     fn open(&self, id: &str, project_id: Option<&str>) {
-        if let Err(why) = self.go(id, project_id) {
+        if let Err(why) = self.go(id, project_id, false) {
             eprintln!("a workspace didn't open: {why}");
+        }
+    }
+
+    fn open_apart(&self, id: &str) {
+        if let Err(why) = self.go(id, None, true) {
+            eprintln!("a workspace didn't open: {why}");
+        }
+    }
+
+    fn open_new(&self, id: &str) {
+        let (id, fresh) = (serde_json::json!(id), serde_json::json!(true));
+        let controller = self.elsewhere.controller();
+        if let Err(why) = controller.open(self.owner, &id, None, Some(&fresh), None, None) {
+            eprintln!("a workspace didn't open on New project: {why}");
         }
     }
 
@@ -427,7 +466,8 @@ impl althar_window::features::workspaces::connect::ConnectHost for AppWorkspaces
     }
 
     fn sets_up(&self) -> bool {
-        true
+        // A Flatpak can't reach the person's SSH keys: a workspace is set up by hand there.
+        std::env::var_os("FLATPAK_ID").is_none()
     }
 
     fn setup(&self) -> Option<WorkspaceSetup> {
@@ -439,6 +479,14 @@ impl althar_window::features::workspaces::connect::ConnectHost for AppWorkspaces
     }
 
     fn set_up(&self, target: SetupTarget) -> Result<(), String> {
+        let said = &words().main.app;
+        if !self.sets_up() {
+            return Err(said.workspace_connections.set_up_by_hand.to_owned());
+        }
+        // A distro is WSL's, on Windows alone.
+        if target.is_wsl() && !cfg!(windows) {
+            return Err(said.workspace_store.distro.to_owned());
+        }
         self.elsewhere.setups.start(target)
     }
 

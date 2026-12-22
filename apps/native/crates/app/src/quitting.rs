@@ -15,6 +15,8 @@ use althar_shell::services::Services;
 use althar_window::features::quit::{QuitAsked, QuitSaid, WorkUnderWay};
 use serde_json::Value;
 
+use crate::edge::Reach;
+
 /// What quitting asks of the window's thread.
 pub enum QuitTold {
     /// Ask the question in Althar's window, brought forward; the answer goes to the second, once.
@@ -23,14 +25,18 @@ pub enum QuitTold {
     CloseWindows,
     /// Quit now: the runtime stops, then the app.
     Quit,
+    /// The system asks Althar to end, and waits for it: a Mac's Dock, a logout, a shutdown.
+    EndAsked,
+    /// Althar goes on, which a system that asked it to end is told.
+    Stays,
 }
 
 /// The app's side of quitting, kept as the window's thread says it.
 pub struct AppQuit {
     services: Arc<Services>,
     runtime: Arc<Runtime>,
-    /// Whether Althar's mark is in the tray, as the edge put it.
-    pub in_tray: Arc<AtomicBool>,
+    /// Where Althar stays in reach with its windows closed, as the edge says.
+    reach: Arc<Reach>,
     /// How many of Althar's windows are open.
     pub windows: AtomicUsize,
     /// Althar is quitting: its windows closing is not the person closing them.
@@ -42,13 +48,13 @@ impl AppQuit {
     pub fn new(
         services: Arc<Services>,
         runtime: Arc<Runtime>,
-        in_tray: Arc<AtomicBool>,
+        reach: Arc<Reach>,
         told: async_channel::Sender<QuitTold>,
     ) -> AppQuit {
         AppQuit {
             services,
             runtime,
-            in_tray,
+            reach,
             windows: AtomicUsize::new(0),
             quitting: AtomicBool::new(false),
             told,
@@ -64,12 +70,8 @@ impl QuitHooks for AppQuit {
     fn runtime_running(&self) -> bool {
         self.runtime.pid().is_some()
     }
-    /// The island is a Mac's alone, where closing the last window never quits: elsewhere the tray keeps Althar in reach.
     fn edge(&self) -> Option<Edge> {
-        Some(Edge {
-            notch_island: false,
-            tray: self.in_tray.load(Ordering::SeqCst),
-        })
+        self.reach.now()
     }
     fn update(&self) -> Option<String> {
         self.services.updates().ready()
@@ -98,10 +100,15 @@ impl QuitHooks for AppQuit {
     fn quit(&self) {
         let _ = self.told.try_send(QuitTold::Quit);
     }
+    fn stays(&self) {
+        let _ = self.told.try_send(QuitTold::Stays);
+    }
     fn quitting(&self) -> bool {
         self.quitting.load(Ordering::SeqCst)
     }
     fn say_in_tray(&self, title: &str, body: &str) {
+        #[cfg(feature = "test-hooks")]
+        crate::hooks::said_in_tray(title, body);
         self.services.attention().say_quietly(title, body);
     }
 }

@@ -309,6 +309,8 @@ pub struct SettingRow {
     classes: Vec<(&'static Module, &'static str)>,
     /// What its note says, where the note isn't plain words: what describes the control.
     described: Option<SharedString>,
+    /// A list item in the tree, by the name it goes by now where it has one.
+    listed: Option<Option<SharedString>>,
     /// What stands after the control, in its place: a link beside a button.
     beside: Vec<AnyElement>,
     style: StyleRefinement,
@@ -333,6 +335,7 @@ impl SettingRow {
             under: None,
             classes: Vec::new(),
             described: None,
+            listed: None,
             beside: Vec::new(),
             style: StyleRefinement::default(),
         }
@@ -378,6 +381,13 @@ impl SettingRow {
         self
     }
 
+    /// Makes the row a list item of the tree, named `name` where it has one now. A row that is ever named is made
+    /// one for as long as it may be, so its transitions keep their identity as the name comes and goes.
+    pub fn listed(mut self, name: Option<SharedString>) -> SettingRow {
+        self.listed = Some(name);
+        self
+    }
+
     pub fn indent(mut self, indent: bool) -> SettingRow {
         self.indent = indent;
         self
@@ -407,6 +417,21 @@ impl SettingRow {
             }
             row
         };
+        let listed = self.listed;
+        let identified = {
+            let id = id.clone();
+            move |row: El| match listed {
+                Some(name) => {
+                    let host = div().id(id).role(Role::ListItem);
+                    let host = match name {
+                        Some(name) => host.aria_label(name),
+                        None => host,
+                    };
+                    row.on(host).observed()
+                }
+                None => row.id(id),
+            }
+        };
         if page {
             // A note that is words is cut; what isn't plain text is kept as the line.
             let (line, rest) = match self.note {
@@ -429,9 +454,8 @@ impl SettingRow {
             };
             let about = words().kit.setup.setting_row.more_about(&title);
             let control = (self.control)(ids, window, cx);
-            return classed(el(&PARTS, "row"))
+            return identified(classed(el(&PARTS, "row")))
                 .when(self.indent, |row| row.attr("data-indent", "true"))
-                .id(id.clone())
                 .refine(&self.style)
                 .child(
                     el(&PARTS, "rowWords")
@@ -478,10 +502,9 @@ impl SettingRow {
         let control = (self.control)(ids, window, cx);
         let as_is = self.glyph.is_none();
         let picture = self.glyph.or(self.mark);
-        classed(el(&STYLES, "row"))
+        identified(classed(el(&STYLES, "row")))
             .when(self.indent, |row| row.class(&STYLES, "indent"))
             .when(picture.is_some(), |row| row.class(&STYLES, "withGlyph"))
-            .id(id)
             .refine(&self.style)
             .when_some(picture, |row, picture| {
                 row.child(

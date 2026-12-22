@@ -434,15 +434,16 @@ impl<'a> Face<'a> {
         let choice = self.outputs.ship_choice();
         let route = choice.clone().unwrap_or_else(|| own.route.clone());
         let outputs = self.outputs.clone();
-        // The person's own default route, kept in their settings, isn't read here yet: Ship as it is, or make it mine.
-        ShipButton::new(
+        let mine = self.outputs.default_route();
+        let fallback = mine.clone().flatten().unwrap_or_else(|| own.route.clone());
+        let mut button = ShipButton::new(
             "ship",
             ShipButtonProps {
                 route: kit_route(&route),
                 about,
                 reviewable: own.reviewable,
                 ready_already,
-                default_route: Some(kit_route(&own.route)),
+                default_route: Some(kit_route(&fallback)),
                 note: (approval && choice.is_none()).then(|| t.bent.into()),
                 under_way: None,
                 waiting: false,
@@ -450,8 +451,12 @@ impl<'a> Face<'a> {
             },
         )
         .on_route(move |route, _, _| outputs.choose_route(same(&route)))
-        .on_ship(move |_, _| model.ship())
-        .into_any_element()
+        .on_ship(move |_, _| model.ship());
+        if choice.is_some() && mine.is_some() {
+            let outputs = self.outputs.clone();
+            button = button.on_make_default(move |_, _| outputs.make_default_route(route.clone()));
+        }
+        button.into_any_element()
     }
 
     /// The press that ships what waits on its branch, or connects its host first; none where nothing does.
@@ -1634,7 +1639,7 @@ pub fn outputs(shown: &Shown<'_>) -> AnyElement {
         side = side.child(
             quiet(format!("{said} ")).inline(
                 LinkButton::new(id_of("earlier", &one.url), t.open_on(host))
-                    .on_click(move |_, _, cx| cx.open_url(&url)),
+                    .on_click(move |_, _, cx| althar_kit::links::open(&url, cx)),
             ),
         );
     }

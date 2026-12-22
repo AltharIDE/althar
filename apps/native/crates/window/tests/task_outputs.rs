@@ -309,3 +309,44 @@ fn a_merge_refused_says_whose_it_was_and_leaves_the_rest() {
     assert_eq!(view.outputs.merging(&both.task.changes), None);
     assert!(!view.outputs.awaits(&both.task, &both.task.changes[1].url));
 }
+
+/// Ship's Make this my default: said of the route chosen, once the settings that keep it are read.
+#[test]
+fn makes_the_route_chosen_the_one_the_persons_ships_go() {
+    let (view, _) = view();
+    let merged = json!({ "far": "merge", "review": true });
+    let route: althar_contract::ShipRoute = serde_json::from_value(merged.clone()).unwrap();
+    assert_eq!(view.outputs.default_route(), None, "not read yet");
+    let settings = serde_json::from_value(json!({
+        "agentsAtOnce": { "count": 6, "own": null, "machine": { "count": 6, "memory": 32, "cores": 10 } },
+        "automationsPaused": false,
+        "coAuthor": { "on": true, "line": "Co-authored-by: Althar <ai@althar.ai>" },
+        "folderWait": "week",
+        "newProjects": {
+            "accountStrategy": "most_room", "afterMergeReview": "major", "end": "draft", "moveIssues": true,
+            "postScreenshots": false, "pushCommits": true, "resolveConflicts": true, "rotateAccounts": true,
+            "usageLimit": "move",
+        },
+        "plansAndReviews": { "countdown": 25, "rounds": 3, "roundsOut": "settled" },
+        "postTeamReviews": false,
+        "reviewSeal": { "on": true, "style": "ring" },
+    }))
+    .unwrap();
+    view.opened
+        .workspace
+        .reads()
+        .set::<althar_contract::AppSettings>(&keys::settings().key, move |_| Some(settings));
+    assert_eq!(view.outputs.default_route(), Some(None), "each task's own");
+    view.opened.calls.accept("SetShipRoute");
+    view.outputs.make_default_route(route.clone());
+    assert_eq!(
+        view.outputs.default_route(),
+        Some(Some(route)),
+        "at once, from the press"
+    );
+    view.opened.runtime.run();
+    assert_eq!(
+        view.opened.calls.made_of("SetShipRoute")[0]["route"],
+        merged
+    );
+}

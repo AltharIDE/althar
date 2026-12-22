@@ -72,6 +72,8 @@ pub trait AttentionHooks: Send + Sync {
     fn focused_workspace(&self) -> Option<String>;
     /// Brings the workspace's window forward on a thread, as a notification clicked asks.
     fn open_thread(&self, workspace: &str, thread_id: &str);
+    /// Brings Althar's window forward as it is, as clicking what the app said of itself asks.
+    fn bring_forward(&self);
     /// A workspace's name, as the person keeps it here.
     fn workspace_name(&self, workspace_id: &str) -> Option<String>;
     /// Whether work runs, for updates: nothing restarts into one while it does.
@@ -92,6 +94,8 @@ struct State {
     opens: HashMap<u64, (String, String)>,
     /// The test Settings last sent.
     test: Option<u64>,
+    /// What the app last said of itself (`say_quietly`): a click on it brings the window forward.
+    quiet: Option<u64>,
     heard: NotificationsHeard,
     /// How many things wait, as this computer's runtime and each workspace last said.
     waiting: u64,
@@ -120,6 +124,15 @@ impl Attention {
         flatpak: bool,
         log: MainLog,
     ) -> Attention {
+        #[cfg(feature = "test-hooks")]
+        return Attention::with(
+            preferences,
+            hooks,
+            log,
+            |heard| crate::caught::CaughtDesktop::over(heard, system_desktop),
+            Arc::new(crate::caught::CaughtPower(system_power(flatpak))),
+        );
+        #[cfg(not(feature = "test-hooks"))]
         Attention::with(
             preferences,
             hooks,
@@ -168,6 +181,7 @@ impl Attention {
                     shown: Shown::new(SHOWN_MOST),
                     opens: HashMap::new(),
                     test: None,
+                    quiet: None,
                     heard: NotificationsHeard::new(platform()),
                     waiting: 0,
                     workspaces_waiting: HashMap::new(),
@@ -359,8 +373,7 @@ impl Attention {
     }
 
     /// Says something quietly, with no sound, where the system shows notifications: what the app says of itself, such
-    /// as Althar being in the tray once its last window closed. A click on it opens nothing: the notification server
-    /// only says a notification was clicked, and only a thread's opens a window.
+    /// as Althar being in the tray once its last window closed. A click on it brings the window forward.
     pub fn say_quietly(&self, title: &str, body: &str) {
         if !self.shared.desktop.supported() {
             return;
@@ -368,7 +381,9 @@ impl Attention {
         let id = {
             let mut state = self.state();
             state.next += 1;
-            state.next
+            let id = state.next;
+            state.quiet = Some(id);
+            id
         };
         self.shared.desktop.show(
             id,
@@ -411,6 +426,9 @@ impl Attention {
         }
         match event {
             NoticeEvent::Clicked(id) => {
+                if self.state().quiet.take_if(|said| *said == id).is_some() {
+                    return self.shared.hooks.bring_forward();
+                }
                 let opens = {
                     let mut state = self.state();
                     let opens = state.opens.remove(&id);
@@ -554,6 +572,7 @@ mod tests {
     struct Hooks {
         focused: Mutex<Option<String>>,
         opened: Mutex<Vec<(String, String)>>,
+        forward: Mutex<usize>,
         working: Mutex<Vec<bool>>,
         told: Mutex<Vec<NotificationsState>>,
         refused: Mutex<Vec<bool>>,
@@ -568,6 +587,9 @@ mod tests {
                 .lock()
                 .unwrap()
                 .push((workspace.to_owned(), thread_id.to_owned()));
+        }
+        fn bring_forward(&self) {
+            *self.forward.lock().unwrap() += 1;
         }
         fn workspace_name(&self, workspace_id: &str) -> Option<String> {
             (workspace_id == "home_1").then(|| "studio".to_owned())
@@ -700,13 +722,14 @@ mod tests {
     }
 
     #[test]
-    fn says_what_the_app_says_of_itself_quietly_and_opens_nothing_when_it_is_clicked() {
+    fn says_what_the_app_says_of_itself_quietly_and_comes_forward_when_it_is_clicked() {
         let (attention, desktop, hooks, _profile) = attention(AppPreferences::default());
         attention.say_quietly("Althar is still working", "It’s in the system tray.");
         assert_eq!(desktop.titles(), ["Althar is still working"]);
         assert_eq!(desktop.shown.lock().unwrap()[0].1.sound, Sound::Silent);
         desktop.say(NoticeEvent::Clicked(desktop.last()));
         assert!(hooks.opened.lock().unwrap().is_empty());
+        assert_eq!(*hooks.forward.lock().unwrap(), 1);
     }
 
     #[test]

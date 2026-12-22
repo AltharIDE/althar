@@ -156,6 +156,8 @@ struct Recorder {
     gone: HashSet<u64>,
     /// How many nodes went and came again.
     again: u64,
+    /// The items drawn on as they leave their list ([`Recorder::left`]).
+    leaving: HashSet<Key>,
 }
 
 impl Recorder {
@@ -174,6 +176,7 @@ impl Recorder {
         let published = tree.published();
         self.watch(published);
         let drawn = read(published);
+        self.left(published, &drawn);
         // In the order they were drawn, so the items are listed in it.
         for (key, _) in &drawn {
             if !self.seen.contains(key) {
@@ -202,6 +205,44 @@ impl Recorder {
         }
         self.samples.push((at, read));
         Ok(())
+    }
+
+    /// An item that left its list is drawn on by a part of its own; the web's is the item's own element, so what was
+    /// sampled of the node it was is the part's.
+    fn left(&mut self, published: &Published, drawn: &[(Key, Row)]) {
+        let here: HashSet<&Key> = drawn.iter().map(|(key, _)| key).collect();
+        for (part, key) in published.parts.iter().zip(part_keys(published)) {
+            if !part.left || self.seen.contains(&key) {
+                continue;
+            }
+            let Some((_, last)) = self.samples.last() else {
+                return;
+            };
+            let was = last.iter().find(|(node, row)| {
+                matches!(node, Key::Node(_))
+                    && !here.contains(node)
+                    && row.alias == Some(part.name)
+                    && !boxes_differ(row.laid, part.laid)
+            });
+            let Some(was) = was.map(|(node, _)| node.clone()) else {
+                continue;
+            };
+            for (_, read) in &mut self.samples {
+                if let Some(row) = read.remove(&was) {
+                    read.insert(key.clone(), row);
+                }
+            }
+            for seen in &mut self.seen {
+                if *seen == was {
+                    *seen = key.clone();
+                }
+            }
+        }
+        for (part, key) in published.parts.iter().zip(part_keys(published)) {
+            if part.left {
+                self.leaving.insert(key);
+            }
+        }
     }
 
     /// A node that went and is drawn again (a menu closed and opened once more) is another, as the web's element made
@@ -423,6 +464,7 @@ fn part_keys(published: &Published) -> Vec<Key> {
         Key::Kept(hasher.finish())
     }
     let mut named: HashMap<&str, usize> = HashMap::new();
+    let mut within: HashMap<(Option<Key>, &str), usize> = HashMap::new();
     let mut keys: Vec<Key> = Vec::with_capacity(published.parts.len());
     for part in &published.parts {
         let count = named.entry(part.name).or_default();
@@ -437,7 +479,15 @@ fn part_keys(published: &Published) -> Vec<Key> {
         };
         let key = match (part.kept, above) {
             (Some(own), above) => kept(above, own),
-            (None, above @ Some(Key::Kept(_))) => kept(above, part.name),
+            // Several of one name in one element are told apart by their order there: the first is it alone.
+            (None, above @ Some(Key::Kept(_))) => {
+                let beside = within.entry((above.clone(), part.name)).or_default();
+                *beside += 1;
+                match *beside {
+                    1 => kept(above, part.name),
+                    nth => kept(above, (part.name, nth)),
+                }
+            }
             (None, _) => Key::Part(match *count {
                 1 => part.name.to_owned(),
                 nth => format!("{}#{nth}", part.name),
@@ -467,12 +517,33 @@ fn read(published: &Published) -> Vec<(Key, Row)> {
             },
         ));
     }
+    // One hidden isn't painted: it is as faded as what it is in, as the web reads it.
+    let around = |mut above: Option<observe::Above>| {
+        while let Some(at) = above {
+            match at {
+                observe::Above::Node(at) => {
+                    return published.nodes.get(at).map(|node| node.opacity);
+                }
+                observe::Above::Part(at) => {
+                    let part = published.parts.get(at)?;
+                    if part.painted {
+                        return Some(part.opacity);
+                    }
+                    above = part.above;
+                }
+            }
+        }
+        None
+    };
     for (part, key) in published.parts.iter().zip(part_keys(published)) {
         read.push((
             key,
             Row {
                 bounds: part.bounds,
-                opacity: part.opacity,
+                opacity: match part.painted {
+                    true => part.opacity,
+                    false => around(part.above).unwrap_or(part.opacity),
+                },
                 looped: part.looped,
                 colours: part.colours,
                 alias: None,
@@ -601,6 +672,7 @@ pub fn capture(
         here: HashSet::new(),
         gone: HashSet::new(),
         again: 0,
+        leaving: Default::default(),
     };
     // The trigger: the story's first frame, sampled once its play has done what it does before it waits.
     let mut tree = Tree::new(cx, window);
@@ -672,7 +744,10 @@ pub fn capture(
         }
     }
     althar_kit::foundations::loops::hold(true);
+    // What still eases is there at once, as the web finishes it before it reads where each thing rests.
+    althar_kit::foundations::loops::unseen(true);
     tree.apply(&Op::Frame)?;
+    althar_kit::foundations::loops::unseen(false);
     recorder.rest = read(tree.published()).into_iter().collect();
     // The ids of the nodes in this window: the tree where the story settled, read as the case's was, node for node.
     let last = tree.published();
@@ -792,8 +867,36 @@ fn file(
                 };
                 rest.bounds.origin -= point(whole(0, size.width), whole(1, size.height));
             }
+            // In something still scaled as it went (a card that shrinks away), it is read there, its own move alone undone.
+            // What left its list is scaled by the list, itself.
+            if let (Some(moves), Some(last)) = (rest.moves, drawn.last())
+                && !recorder.leaving.contains(key)
+            {
+                let side = f32::from(last.laid.size.width) * moves.scale;
+                let around = f32::from(last.bounds.size.width) / side.max(f32::EPSILON);
+                if side > 0. && (around - 1.).abs() > 0.0005 {
+                    let size = last.laid.size;
+                    let by = |at: usize, side: Pixels| {
+                        px((moves.shift[at] + moves.shift[at + 2] * f32::from(side)) * around)
+                    };
+                    rest.bounds = Bounds::centered_at(
+                        last.bounds.center() - point(by(0, size.width), by(1, size.height)),
+                        size.map(|side| side * around),
+                    );
+                }
+            }
+            // A pseudo-element's own transform is all the web reads of it: gone, it rests at none.
+            if rest.looped.is_some_and(|looped| looped.pseudo) {
+                rest.bounds = drawn.last()?.bounds;
+                rest.moves = rest.moves.map(|_| Moves::default());
+            }
         }
-        moving.push((key, rest));
+        // What was drawn round it then: gone, as the last sample that drew it has it.
+        let held = (recorder.samples.iter().rev())
+            .map(|(_, read)| read)
+            .find(|read| !stays && read.contains_key(key))
+            .unwrap_or(&recorder.rest);
+        moving.push((key, rest, held, stays));
     }
     if items.is_empty() {
         return None;
@@ -808,7 +911,7 @@ fn file(
     // What turns, as its own style has it: the web gives the angle of those alone, and their scale by their own transform.
     let turns: HashSet<&Key> = moving
         .iter()
-        .map(|(key, _)| *key)
+        .map(|(key, ..)| *key)
         .filter(|key| {
             let mut all = recorder
                 .samples
@@ -818,13 +921,24 @@ fn file(
                 .is_some_and(|first| all.any(|turned| (turned - first).abs() > 0.0001))
         })
         .collect();
+    // What a component turns, likewise, where its turn changed.
+    let turning: HashSet<&Key> = moving
+        .iter()
+        .map(|(key, ..)| *key)
+        .filter(|key| {
+            let mut all =
+                (recorder.samples.iter()).filter_map(|(_, read)| read.get(*key)?.looped?.rotate);
+            all.next()
+                .is_some_and(|first| all.any(|turned| (turned - first).abs() > 0.01))
+        })
+        .collect();
     let samples: Vec<Value> = recorder
         .samples
         .iter()
         .map(|(t, read)| {
             let drawn: Vec<Value> = moving
                 .iter()
-                .filter_map(|(key, rest)| {
+                .filter_map(|(key, rest, held, stays)| {
                     let row = read.get(key)?;
                     let mut entry = keyed(key);
                     let (here, there) = (centre(row.bounds), centre(rest.bounds));
@@ -842,8 +956,11 @@ fn file(
                     // the part it is in (a panel's entrance) isn't its move.
                     let (scale, opacity) = (
                         match looped.scale {
+                            Some(own) if !stays && looped.pseudo => {
+                                own * looped.starts.unwrap_or(1.)
+                            }
                             Some(own) => own,
-                            None if looped.pseudo => 1.,
+                            None if looped.pseudo || turning.contains(key) => 1.,
                             None => scale,
                         },
                         row.opacity * looped.opacity.unwrap_or(1.),
@@ -893,7 +1010,7 @@ fn file(
                                     _ => at,
                                 }
                             };
-                            let (now, then) = (within(row, read), within(rest, &recorder.rest));
+                            let (now, then) = (within(row, read), within(rest, held));
                             (now.0 - then.0, now.1 - then.1)
                         }
                         _ => (here.0 - there.0, here.1 - there.1),
@@ -1223,9 +1340,9 @@ fn moves_as_styled(pairs: &[(&Row, Option<&Row>)]) -> Option<bool> {
         (f32::from(size.width), f32::from(size.height))
     };
     let (width, height) = size(row);
-    let changed = said.iter().any(|(_, other)| {
+    let changed = said.iter().any(|(moves, other)| {
         let (wide, tall) = size(other);
-        !near(wide, width) || !near(tall, height) || colours(other) != ink
+        !near(wide, width) || !near(tall, height) || (!moves.sized && colours(other) != ink)
     });
     Some(moved || (ran && changed))
 }
@@ -1410,6 +1527,7 @@ mod tests {
             here: Default::default(),
             gone: Default::default(),
             again: 0,
+            leaving: Default::default(),
         };
         assert!(!moves_itself(&recorded(&[100., 300., 300., 300.]), &key));
         assert!(moves_itself(&recorded(&[100., 200., 300., 300.]), &key));
@@ -1466,6 +1584,7 @@ mod tests {
             here: Default::default(),
             gone: Default::default(),
             again: 0,
+            leaving: Default::default(),
         };
         assert!(moves_itself(&recorder, &fold));
         assert!(!moves_itself(&recorder, &under));

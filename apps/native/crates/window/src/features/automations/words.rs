@@ -9,6 +9,7 @@ use althar_contract::{
     AutomationStep, AutomationWork, AutomationWorkReview, AutomationWorkTask,
     HeardAutomationDefinition, HeardAutomationSummary, HeardAutomationSummaryPausedBy,
 };
+use althar_words::dates::{self, Day};
 use althar_words::types::DayAhead;
 use althar_words::words;
 use jiff::{Timestamp, ZonedDateTime};
@@ -46,8 +47,8 @@ fn day_ahead(
 ) -> String {
     let days = days_from(now, at);
     let (weekday, date) = (
-        at.strftime("%A").to_string(),
-        at.strftime("%-d %b").to_string(),
+        dates::day(at.date(), Day::LongWeekday),
+        dates::day(at.date(), Day::Month),
     );
     let kind = match days {
         0 if at.hour() >= 18 => "tonight",
@@ -92,8 +93,8 @@ pub fn run_at(iso: &str, now: &ZonedDateTime) -> String {
     match days_from(now, &at) {
         0 => t.ran_today(&clock),
         -1 => t.ran_yesterday(&clock),
-        -6..=-2 => t.ran_on(&at.strftime("%a").to_string(), &clock),
-        _ => t.ran_on(&at.strftime("%-d %b").to_string(), &clock),
+        -6..=-2 => t.ran_on(&dates::day(at.date(), Day::Weekday), &clock),
+        _ => t.ran_on(&dates::day(at.date(), Day::Month), &clock),
     }
 }
 

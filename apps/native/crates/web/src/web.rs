@@ -19,7 +19,7 @@ use serde_json::{Value, json};
 use crate::frames::{self, Frames};
 use crate::install::{Installer, State};
 use crate::lifetime::{Act, Lifetime};
-use crate::process::{Launch, Process};
+use crate::process::{GRACE, Launch, Process};
 use crate::protocol::{FromHelper, PageId, Purpose, ToHelper};
 use crate::tunnels::Way;
 
@@ -206,6 +206,15 @@ impl Web {
         clean.then(|| self.inner.cache.join(name).to_string_lossy().into_owned())
     }
 
+    /// Every profile's folder on disk, with its name.
+    pub fn profiles(&self) -> Vec<(PathBuf, String)> {
+        let folders = std::fs::read_dir(&self.inner.cache);
+        let folders = folders.into_iter().flatten().flatten();
+        folders
+            .filter_map(|folder| Some((folder.path(), folder.file_name().into_string().ok()?)))
+            .collect()
+    }
+
     fn frames_path(&self, page: PageId, generation: u32) -> PathBuf {
         frames::folder(&self.inner.run).join(format!("page-{page}-{generation}"))
     }
@@ -363,7 +372,7 @@ impl Web {
     pub fn stop(&self) {
         let process = locked(&self.inner.process).take();
         if let Some(process) = process {
-            thread::spawn(move || process.stop(Duration::from_secs(2)));
+            thread::spawn(move || process.stop(GRACE));
         }
     }
 
@@ -408,6 +417,7 @@ impl Web {
             | FromHelper::Asked { page, .. }
             | FromHelper::Download { page, .. }
             | FromHelper::Dialog { page, .. }
+            | FromHelper::AskedToStay { page }
             | FromHelper::DialogClosed { page }
             | FromHelper::Outside { page, .. }
             | FromHelper::Closed { page }
@@ -562,6 +572,8 @@ struct DevtoolsState {
     choosing: Mutex<Option<i64>>,
 }
 
+/// How often a call still waited for is asked whether to stop.
+const LOOKS: Duration = Duration::from_millis(25);
 /// The id of a DevTools call nothing waits on: its answer is dropped.
 const UNHEARD: u64 = i32::MAX as u64;
 
@@ -607,6 +619,18 @@ pub struct Devtools {
 impl Devtools {
     /// Sends a call and waits for its answer, up to `within`.
     pub fn call(&self, method: &str, params: Value, within: Duration) -> Result<Value, String> {
+        self.call_unless(method, params, within, &|| false)
+            .unwrap_or_else(|| Err(format!("{method} was stopped")))
+    }
+
+    /// Calls a method, unless `stops` says to stop waiting for its answer, asked every little while: none then.
+    pub fn call_unless(
+        &self,
+        method: &str,
+        params: Value,
+        within: Duration,
+        stops: &dyn Fn() -> bool,
+    ) -> Option<Result<Value, String>> {
         let id = self.state.next.fetch_add(1, Ordering::Relaxed) + 1;
         let (tell, answer) = mpsc::channel();
         locked(&self.state.waiting).insert(id, tell);
@@ -615,9 +639,18 @@ impl Devtools {
             page: self.page,
             message: message.to_string(),
         });
-        let answered = answer.recv_timeout(within);
+        let by = Instant::now() + within;
+        let answered = loop {
+            let left = by.saturating_duration_since(Instant::now());
+            match answer.recv_timeout(left.min(LOOKS)) {
+                Ok(answered) => break Some(answered),
+                Err(mpsc::RecvTimeoutError::Timeout) if stops() => break None,
+                Err(mpsc::RecvTimeoutError::Timeout) if !left.is_zero() => {}
+                Err(_) => break Some(Err(format!("{method} wasn't answered in time"))),
+            }
+        };
         locked(&self.state.waiting).remove(&id);
-        answered.unwrap_or_else(|_| Err(format!("{method} wasn't answered in time")))
+        answered
     }
 
     /// Every event the page sends from now (`{"method":…,"params":…}`).

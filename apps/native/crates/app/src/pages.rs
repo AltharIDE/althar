@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use althar_kit::ActiveTheme as _;
 use althar_kit_reads::markdown::{DiagramColours, Diagrams as KitDiagrams, DrawnDiagram};
-use althar_shell::preferences::{LinksOpen, Preferences};
+use althar_shell::preferences::{CookieKeep as KeptFor, LinksOpen, Preferences};
 use althar_shell::resources::or_built;
 use althar_shell::runtime::{Answer, Runtime, ToRuntime};
 use althar_shell::services::packaged;
@@ -30,7 +30,7 @@ use althar_web::canvases::manifest::{artifact_path, file_in, manifest_at};
 use althar_web::canvases::shown::Canvases;
 use althar_web::canvases::tokens::canvas_tokens;
 use althar_web::canvases::views::CanvasTarget;
-use althar_web::cookies::owner_of_str;
+use althar_web::cookies::{CookieKeep, owner_of_str};
 use althar_web::diagrams::{Diagrams, Face};
 use althar_web::install::{CDN, Installer, State, this_pin, url_of};
 use althar_web::process::Launch;
@@ -59,8 +59,7 @@ use althar_window::views::WindowView;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use gpui_kit::{
-    AnyView, App, AppContext, AsyncApp, Entity, Global, PathPromptOptions, SharedString, Task,
-    WeakEntity,
+    AnyView, App, AppContext, AsyncApp, Entity, Global, SharedString, Task, WeakEntity, Window,
 };
 use sha2::{Digest as _, Sha256};
 
@@ -346,6 +345,20 @@ pub fn show_beside(view: Entity<WindowView>, cx: &mut App) {
         view: view.downgrade(),
         panes: HashMap::new(),
     });
+    if let Some(beside) = &core.beside {
+        beside.set_window(true);
+        // A sign-in an agent asks a page for goes to the person's browser.
+        let (outside, asked) = async_channel::unbounded::<String>();
+        beside.set_outside(Arc::new(move |address: &str| {
+            let _ = outside.try_send(address.to_owned());
+        }));
+        cx.spawn(async move |cx: &mut AsyncApp| {
+            while let Ok(address) = asked.recv().await {
+                cx.update(|cx| cx.open_url(&address));
+            }
+        })
+        .detach();
+    }
     let (tell, told) = async_channel::unbounded();
     *core
         .shown
@@ -360,18 +373,25 @@ pub fn show_beside(view: Entity<WindowView>, cx: &mut App) {
         }
     })
     .detach();
-    // Which conversation is on show, as the pages beside them need it: one on show stays awake (and one asleep
-    // wakes), one hidden may sleep past the few kept, and a page comes back beside its conversation as it shows again.
+    // Whose conversation is on show, or page in a tab of its own, as the pages need it: one on show stays awake (and
+    // one asleep wakes), one hidden may sleep past the few kept, and a page comes back beside its conversation as it
+    // shows again.
     cx.spawn(async move |cx: &mut AsyncApp| {
-        let mut was: Option<String> = None;
+        // Whose page, and whether in a tab of its own.
+        let mut was: Option<(String, bool)> = None;
         loop {
             cx.background_executor()
-                .timer(std::time::Duration::from_millis(500))
+                .timer(std::time::Duration::from_millis(200))
                 .await;
             let view = shown.upgrade();
             let closed = view.is_none();
-            let now = view
-                .and_then(|view| cx.update(|cx| Some(Conversation::shown(&view, cx)?.owner(cx))));
+            let now = view.and_then(|view| {
+                cx.update(|cx| {
+                    let owner = owner_on_show(&view, cx)?;
+                    let tabbed = view.read(cx).page_tab(cx).is_some();
+                    Some((owner, tabbed))
+                })
+            });
             // Its window closed with none beside it on show.
             if closed && was.is_none() {
                 return;
@@ -388,10 +408,13 @@ pub fn show_beside(view: Entity<WindowView>, cx: &mut App) {
             let woke = cx
                 .background_executor()
                 .spawn(async move {
-                    if let Some(before) = before {
+                    if let Some((before, _)) = before
+                        && (after.as_ref()).is_none_or(|(after, _)| *after != before)
+                    {
                         beside.shown(&before, false);
                     }
-                    after.and_then(|after| {
+                    after.and_then(|(after, tabbed)| {
+                        beside.set_tabbed(&after, tabbed);
                         beside.shown(&after, true);
                         beside.page_of(&after).map(|page| (after, page))
                     })
@@ -399,8 +422,18 @@ pub fn show_beside(view: Entity<WindowView>, cx: &mut App) {
                 .await;
             if let (Some((owner, page)), Some(shown)) = (woke, shown.upgrade()) {
                 cx.update(|cx| {
-                    let bare = Conversation::shown(&shown, cx)
-                        .is_some_and(|shown| shown.beside(cx).is_none());
+                    // In its tab, its pane draws the page that woke.
+                    if shown.read(cx).page_tab(cx).is_some() {
+                        if let Some(pane) = tabbed_pane(&owner, cx) {
+                            pane.update(cx, |pane, cx| pane.watch(cx));
+                        }
+                        return;
+                    }
+                    // Not one the person took away from beside it.
+                    let placed = shown.read(cx).pages().place_of(&owner);
+                    let bare = placed == Some(Where::Beside)
+                        && Conversation::shown(&shown, cx)
+                            .is_some_and(|shown| shown.beside(cx).is_none());
                     if bare {
                         attach(&shown, &owner, Some(page), cx);
                     }
@@ -409,6 +442,25 @@ pub fn show_beside(view: Entity<WindowView>, cx: &mut App) {
         }
     })
     .detach();
+}
+
+/// Althar's window went: agents drive no page until one opens again.
+pub fn window_closed() {
+    if let Some(beside) = CORE.get().and_then(|core| core.beside.as_ref()) {
+        beside.set_window(false);
+    }
+}
+
+/// Whose page the window has on show: the one in the tab on show, else its conversation's, where it is beside it and the
+/// conversation is the face shown.
+fn owner_on_show(view: &Entity<WindowView>, cx: &App) -> Option<String> {
+    let view_now = view.read(cx);
+    if let Some(owner) = view_now.page_tab(cx) {
+        return Some(owner);
+    }
+    let shown = Conversation::shown(view, cx).filter(|shown| shown.talks(cx))?;
+    let owner = shown.owner(cx);
+    (view_now.pages().place_of(&owner) == Some(Where::Beside)).then_some(owner)
 }
 
 /// The pane beside a task's conversation, where it is a page's.
@@ -430,6 +482,7 @@ fn pane_beside(shown: &Conversation, owner: &str, cx: &mut App) -> Option<Entity
     let comments = comments_of(&shown.origin(cx), cx);
     let pane = cx.new(|cx| {
         let pane = PagePane::new(beside, owner.to_owned(), kind, cx)
+            .on_change_keep(|_, cx| to_browser_settings(cx))
             .on_close(move |_, cx| {
                 clears(cx);
                 if let Some(tabs) = PageTabs::of(cx) {
@@ -439,8 +492,8 @@ fn pane_beside(shown: &Conversation, owner: &str, cx: &mut App) -> Option<Entity
             // Its history and its session go with it: the page is the app's, wherever it shows.
             .docked(Docked::Beside, move |_, cx| {
                 if let Some(tabs) = PageTabs::of(cx) {
-                    leaves(cx);
                     tabs.pages(cx).place(&tabbed, Where::Tab, None);
+                    leaves(cx);
                     tabs.shows(&tabbed, cx);
                 }
             });
@@ -459,6 +512,24 @@ fn pane_beside(shown: &Conversation, owner: &str, cx: &mut App) -> Option<Entity
         cx.global_mut::<PageTabs>().panes.remove(owner);
     }
     Some(pane)
+}
+
+/// How long pages keep their cookies, as the person set it.
+fn keep_of(preferences: &Preferences) -> CookieKeep {
+    match preferences.now().browser_cookies {
+        KeptFor::Page => CookieKeep::Page,
+        KeptFor::Quit => CookieKeep::Quit,
+        KeptFor::Task => CookieKeep::Task,
+        KeptFor::Site => CookieKeep::Site,
+    }
+}
+
+/// Settings › Browser, where how long pages keep their cookies is set.
+fn to_browser_settings(cx: &mut App) {
+    if let Some(tabs) = PageTabs::of(cx) {
+        tabs.0
+            .update(cx, |view, cx| view.go(Place::settings("browser"), cx));
+    }
 }
 
 /// The comments that wait in the conversation a page came from.
@@ -502,6 +573,7 @@ impl PageTabs {
         let comments = origin.and_then(|origin| comments_of(&origin, cx));
         let pane = cx.new(|cx| {
             let pane = PagePane::new(beside, owner.to_owned(), kind, cx)
+                .on_change_keep(|_, cx| to_browser_settings(cx))
                 .on_close(move |_, _| closes.forget(&closed))
                 .docked(Docked::Tab, move |_, _| {
                     docks.place(&docked, Where::Beside, None)
@@ -624,6 +696,28 @@ struct Opening {
     preferences: Arc<Preferences>,
 }
 
+impl Opening {
+    /// The page beside the conversation on show.
+    fn beside_now(&self, cx: &App) -> Option<Entity<PagePane>> {
+        Conversation::shown(&self.view.upgrade()?, cx)?.pane(cx)
+    }
+}
+
+/// The page on show: in the tab on show, else beside the conversation.
+#[cfg(feature = "test-hooks")]
+pub fn on_show(view: &Entity<WindowView>, cx: &mut App) -> Option<Entity<PagePane>> {
+    match view.read(cx).page_tab(cx) {
+        Some(owner) => tabbed_pane(&owner, cx),
+        None => Conversation::shown(view, cx)?.pane(cx),
+    }
+}
+
+/// The pane of `owner`'s page, where it shows in its tab.
+fn tabbed_pane(owner: &str, cx: &mut App) -> Option<Entity<PagePane>> {
+    let at = PageTabs::of(cx)?.pages(cx).place_of(owner);
+    (at == Some(Where::Tab)).then(|| PageTabs::pane(owner, cx))?
+}
+
 impl PageHost for Opening {
     fn links(&self) -> Links {
         match self.preferences.now().browser_links {
@@ -634,11 +728,52 @@ impl PageHost for Opening {
     }
 
     fn reopen(&self, owner: &str, id: &str, cx: &mut App) {
-        let shown = (self.view.upgrade()).and_then(|view| Conversation::shown(&view, cx));
-        let beside = shown.and_then(|shown| shown.pane(cx));
-        let pane = beside.filter(|pane| pane.read(cx).owner() == owner);
-        if let Some(pane) = pane {
+        let beside = (self.beside_now(cx)).filter(|pane| pane.read(cx).owner() == owner);
+        if let Some(pane) = beside.or_else(|| tabbed_pane(owner, cx)) {
             pane.update(cx, |pane, cx| pane.reopen(id, cx));
+        }
+    }
+
+    fn comment(&self, tab: Option<&str>, window: &mut Window, cx: &mut App) {
+        let pane = match tab {
+            Some(owner) => tabbed_pane(owner, cx),
+            None => self.beside_now(cx),
+        };
+        if let Some(pane) = pane {
+            pane.update(cx, |pane, cx| pane.point(window, cx));
+        }
+    }
+
+    fn toggle(&self, owner: &str, cx: &mut App) -> bool {
+        if (self.beside_now(cx)).is_some_and(|pane| pane.read(cx).owner() == owner) {
+            self.hide(owner, cx);
+            return true;
+        }
+        let Some(beside) = CORE.get().and_then(|core| core.beside.clone()) else {
+            return false;
+        };
+        let Some(view) = self.view.upgrade() else {
+            return false;
+        };
+        match beside.page_of(owner) {
+            Some(page) => {
+                view.read(cx).pages().place(owner, Where::Beside, None);
+                attach(&view, owner, Some(page), cx);
+                true
+            }
+            None => false,
+        }
+    }
+
+    fn hide(&self, owner: &str, cx: &mut App) {
+        let shown = (self.view.upgrade()).and_then(|view| Conversation::shown(&view, cx));
+        if let Some(shown) = shown
+            && (shown.pane(cx)).is_some_and(|pane| pane.read(cx).owner() == owner)
+        {
+            shown.set_beside(None, cx);
+        }
+        if let Some(tabs) = PageTabs::of(cx) {
+            tabs.pages(cx).hide(owner);
         }
     }
 
@@ -694,8 +829,9 @@ impl PageHost for Opening {
     }
 
     fn outside(&self, address: &str, cx: &mut App) {
+        // As the window it is pressed in may: one on a workspace elsewhere opens only what the web reaches.
         if let Some(address) = thread_link_address(address) {
-            cx.open_url(&address);
+            althar_window::views::host(cx).open_page(&address);
         }
     }
 
@@ -724,6 +860,8 @@ impl PageHost for Opening {
             manifest: at.manifest,
             boards: laid.is_some(),
         };
+        #[cfg(feature = "test-hooks")]
+        let profile = althar_web::canvases::shown::profile_of(&target.project_id);
         let canvases = core.canvases.clone();
         canvases.set_listening(
             core.listening
@@ -759,6 +897,8 @@ impl PageHost for Opening {
             )
         });
         *drawn.borrow_mut() = Some(page.downgrade());
+        #[cfg(feature = "test-hooks")]
+        CANVAS.with(|shown| *shown.borrow_mut() = Some((page.downgrade(), profile)));
         Some(CanvasPlace {
             view: page.clone().into(),
             hand: Rc::new(Hand(page)),
@@ -894,6 +1034,16 @@ fn download_board(
     .detach();
 }
 
+/// Where the person saves a file named `name`, from the system's dialog, or as a spec said; none where they called it off.
+async fn save_as(folder: &std::path::Path, name: &str, cx: &mut AsyncApp) -> Option<PathBuf> {
+    #[cfg(feature = "test-hooks")]
+    if let Some(into) = crate::hooks::saved_into(&folder.join(name)) {
+        return Some(into.join(name));
+    }
+    let asked = cx.update(|cx| cx.prompt_for_new_path(folder, Some(name)));
+    asked.await.ok().and_then(Result::ok).flatten()
+}
+
 /// Asks the person where a download goes, and makes it there: what was saved, or nothing where they called it off.
 async fn save_download(
     canvases: Canvases,
@@ -904,21 +1054,12 @@ async fn save_download(
     let chosen = match &download.saves {
         Saves::File { name, extension } => {
             let name = format!("{name}.{extension}");
-            let asked = cx.update(|cx| cx.prompt_for_new_path(&folder, Some(&name)));
-            asked.await.ok().and_then(Result::ok).flatten()
+            save_as(&folder, &name, cx).await
         }
-        Saves::Folder => {
-            let asked = cx.update(|cx| {
-                cx.prompt_for_paths(PathPromptOptions {
-                    files: false,
-                    directories: true,
-                    multiple: false,
-                    prompt: None,
-                })
-            });
-            let folders = asked.await.ok().and_then(Result::ok).flatten();
-            folders.and_then(|folders| folders.into_iter().next())
-        }
+        Saves::Folder => crate::window_host::picking("", false, cx)
+            .await
+            .into_iter()
+            .next(),
     };
     let Some(at) = chosen else { return Ok(None) };
     cx.background_executor()
@@ -1001,6 +1142,19 @@ pub(crate) fn crop_of(png: &[u8]) -> ReadImage {
     }
 }
 
+#[cfg(feature = "test-hooks")]
+thread_local! {
+    /// The canvas last drawn in its own page, and the profile it keeps what it stores in, for the test hooks.
+    static CANVAS: RefCell<Option<(WeakEntity<CanvasPage>, String)>> = const { RefCell::new(None) };
+}
+
+/// The canvas's page on show, and its profile; none where none is open.
+#[cfg(feature = "test-hooks")]
+pub fn canvas_shown(cx: &App) -> Option<(althar_web::protocol::PageId, String)> {
+    let (page, profile) = CANVAS.with(|shown| shown.borrow().clone())?;
+    Some((page.upgrade()?.read(cx).id()?, profile))
+}
+
 /// What the window does to a canvas drawn here.
 struct Hand(Entity<CanvasPage>);
 
@@ -1054,6 +1208,10 @@ impl CanvasHand for Hand {
 /// Gives the window's conversations the app's pages: what a link or a run's address pressed in one opens.
 pub fn open_from(view: &Entity<WindowView>, preferences: Arc<Preferences>, cx: &mut App) {
     let view = view.downgrade();
+    if let Some(beside) = CORE.get().and_then(|core| core.beside.as_ref()) {
+        let kept = preferences.clone();
+        beside.set_keep(Arc::new(move || keep_of(&kept)));
+    }
     set_page_host(Rc::new(Opening { view, preferences }), cx);
 }
 

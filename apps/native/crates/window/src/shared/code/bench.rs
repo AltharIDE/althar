@@ -69,6 +69,7 @@ fn start_of(bench: Bench, window: f64) -> f64 {
 }
 
 /// The workbench's width: dragged, kept once a move ends, put back by a double click.
+#[derive(Clone)]
 pub struct BenchWidth {
     bench: Bench,
     saved: Saved,

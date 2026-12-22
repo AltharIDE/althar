@@ -5,6 +5,7 @@ use althar_window::features::browser::opener::ConversationRuns;
 use althar_window::features::browser::pages::Origin;
 use althar_window::features::project::room::RunRef;
 use althar_window::features::project::screen::ProjectScreen;
+use althar_window::features::task::standing::Face;
 use althar_window::shared::cards::run_of::RunOpen;
 use althar_window::shared::composer::drafts::draft_key;
 use althar_window::views::{TaskScreen, WindowView};
@@ -33,6 +34,14 @@ impl Conversation {
                 thread.task().unwrap_or(thread.thread_id()).to_owned()
             }
             Conversation::Project(project) => project.read(cx).project_id().to_owned(),
+        }
+    }
+
+    /// Whether the conversation is the face shown, and what is beside it with it.
+    pub fn talks(&self, cx: &App) -> bool {
+        match self {
+            Conversation::Task(thread) => thread.read(cx).face() == Face::Talk,
+            Conversation::Project(_) => true,
         }
     }
 

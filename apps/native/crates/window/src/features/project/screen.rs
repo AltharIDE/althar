@@ -19,6 +19,7 @@ use gpui_kit::{
 };
 use jiff::Timestamp;
 
+use super::header_reads::{HeaderReads, made_of};
 use super::model::ProjectModel;
 use super::room::ProjectRoom;
 use super::rooms::{HomeRoom, Pane, Room, home_of, shown_of, toggled};
@@ -30,6 +31,7 @@ use crate::features::board::folds::BoardPlace;
 use crate::features::board::lanes::{lanes_of, yours_of};
 use crate::features::board::needs::{first_need_of, needs_of};
 use crate::features::board::screen::{BoardScreen, ClearsAside, OpensArtifact, Talk, TeamWays};
+use crate::features::browser::pages::{Pages, Where};
 use crate::features::canvases::artifacts::{ArtifactsModel, is_new};
 use crate::features::canvases::artifacts_view::ArtifactsScreen;
 use crate::features::canvases::opening::ask_to_open;
@@ -44,11 +46,12 @@ use crate::navigation::tabs::Tabs;
 use crate::navigation::{Place, place::ProjectSearch};
 use crate::shared::code::bench::{BenchWidth, TALK_BENCH};
 use crate::shared::composer::open_coordinator::{Coordinators, Showing};
+use crate::shared::thread::workbench_view::Over;
 use crate::shared::ticks::Ticks;
 use crate::shared::window::preferences::PreferenceStore;
 use crate::state::Saved;
 use crate::views::live::{Live, scope};
-use crate::views::{Goes, taken};
+use crate::views::{Goes, host, taken};
 
 /// Whether the conversation is on the right of the board, as the person last put it.
 const SWAPPED: &str = "althar.swapped";
@@ -95,6 +98,8 @@ pub struct ProjectScreen {
     foot: Entity<FootView>,
     /// A new terminal opens in its first repository, by its name.
     repositories: Watch<Vec<ProjectRepository>>,
+    /// What its header says beside its board.
+    header: HeaderReads,
     /// While it shows, the window knows a screen of this project can take words.
     showing: Option<Showing>,
     goes: Goes,
@@ -214,6 +219,7 @@ impl ProjectScreen {
             .kept()
             .and_then(|kept| room_of(kept.rooms.get(model.project_id())?))
             .unwrap_or(Room::Both);
+        let header_of = model.project_id().to_owned();
         ProjectScreen {
             ticks: Ticks::new(&scope),
             scope: scope.clone(),
@@ -234,6 +240,7 @@ impl ProjectScreen {
             coordinators,
             foot,
             repositories,
+            header: HeaderReads::new(&workspace, &header_of, &scope),
             showing: None,
             goes,
             room,
@@ -497,7 +504,10 @@ impl ProjectScreen {
             let back = [Room::Both, Room::Board]
                 .into_iter()
                 .find(|room| kept.as_deref() == Some(room.as_str()));
-            if let Some(back) = back.filter(|_| self.room == Room::Talk) {
+            // Gone to a tab of its own, it isn't closed: the conversation stays as it is.
+            let tabbed =
+                Pages::of(&self.saved).place_of(self.model.project_id()) == Some(Where::Tab);
+            if let Some(back) = back.filter(|_| self.room == Room::Talk && !tabbed) {
                 self.asked(ProjectIntent::Room(back), cx);
             }
         }
@@ -509,6 +519,7 @@ impl ProjectScreen {
         self.shown = shown;
         self.model.set_shown(shown);
         self.repositories.set_shown(shown);
+        self.header.set_shown(shown);
         self.follow(cx);
         self.ready = self.board.read(cx).ready();
         cx.notify();
@@ -550,6 +561,9 @@ impl ProjectScreen {
     pub fn came_forward(&self, cx: &App) {
         if let Some(settings) = &self.settings {
             settings.read(cx).came_forward();
+        }
+        if let Some(talk) = &self.talk {
+            talk.read(cx).came_forward();
         }
     }
 
@@ -606,6 +620,11 @@ impl ProjectScreen {
             return false;
         }
         // The home's panes: away from it, the pane picked goes back to it, showing.
+        if keystroke.key == "escape"
+            && (self.talk.as_ref()).is_some_and(|talk| talk.read(cx).close_opened())
+        {
+            return true;
+        }
         let pane = match keystroke.key.as_str() {
             "c" => Pane::Talk,
             "b" => Pane::Board,
@@ -655,6 +674,7 @@ impl ProjectScreen {
     }
 
     fn asked(&mut self, intent: ProjectIntent, cx: &mut Context<ProjectScreen>) {
+        let was = self.room;
         match intent {
             ProjectIntent::Room(room) => {
                 if let Some(home) = home_of(room) {
@@ -684,6 +704,12 @@ impl ProjectScreen {
         self.tabs.view(self.model.project_id(), self.room.as_str());
         self.follow(cx);
         cx.notify();
+        if was == Room::Settings
+            && self.room != Room::Settings
+            && let Some(settings) = &self.settings
+        {
+            settings.update(cx, |settings, cx| settings.put_away(cx));
+        }
     }
 }
 
@@ -771,8 +797,33 @@ impl Render for ProjectScreen {
         });
         self.width
             .resized(f64::from(f32::from(window.viewport_size().width)));
+        let all = self.repositories.data();
+        let listing = all.as_deref().map(Vec::as_slice);
+        let trackers = self.header.trackers(lanes.as_ref());
+        let opens = host(cx);
+        let parts = made_of(
+            listing,
+            listed
+                .as_ref()
+                .map_or(&[], |one| one.repositories.as_slice()),
+            (self.model.conversation().head())
+                .as_ref()
+                .and_then(|head| head.host.as_ref()),
+            &trackers,
+            Rc::new(move |url| opens.open_page(url)),
+        );
         let width = self.width.width(None) as f32;
         let divider = self.divider(width, cx);
+        let laid = self.talk.as_ref().map(|talk| {
+            let place = talk.read(cx).board_place();
+            let all = f64::from(f32::from(window.viewport_size().width));
+            place.set((panes.talk && panes.board).then(|| Over {
+                talk: f64::from(width),
+                room: all - f64::from(width),
+                swapped: self.swapped,
+            }));
+            place.place().into_any_element()
+        });
         project(
             ProjectShown {
                 name: &name,
@@ -793,6 +844,7 @@ impl Render for ProjectScreen {
                 runs,
                 over,
                 docked,
+                laid,
                 board: div()
                     .size_full()
                     .flex()
@@ -806,6 +858,8 @@ impl Render for ProjectScreen {
                     Room::Artifacts => Some(self.artifacts.clone().into_any_element()),
                     _ => None,
                 },
+                parts,
+                settings_need_you: self.header.settings_need_you(listing, &trackers),
                 artifacts: (self.room != Room::Artifacts)
                     .then(|| news_of(self.artifacts.read(cx).model()))
                     .flatten(),

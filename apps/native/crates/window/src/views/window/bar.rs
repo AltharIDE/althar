@@ -77,7 +77,7 @@ impl WindowView {
         Place::on(asked.workspace.clone(), At::Home { chat })
     }
 
-    /// New project, on this computer's workspace, as the bar's own press opens it.
+    /// New project, on the workspace the window is on, as the bar's own press opens it.
     pub fn new_project(&mut self, cx: &mut Context<WindowView>) {
         self.on_bar(Bar::NewProject(Vec::new()), cx);
     }
@@ -85,19 +85,24 @@ impl WindowView {
     pub(super) fn on_bar(&mut self, bar: Bar, cx: &mut Context<WindowView>) {
         match bar {
             Bar::Select(Some(id)) if self.made_as(&id, cx) => {
-                self.go(Place::on(HERE, At::New), cx);
+                let on = self.navigator.asked().workspace.clone();
+                self.go(Place::on(on, At::New), cx);
             }
             Bar::NewProject(folders) => {
-                self.let_new_go();
-                self.go(Place::on(HERE, At::New), cx);
-                if let Some(new) = self.new_project.as_ref().filter(|_| !folders.is_empty()) {
+                // Made where the window is: on another computer's workspace, there.
+                let on = self.navigator.asked().workspace.clone();
+                if self.leaving_new.contains(&on) {
+                    self.let_new_go(&on);
+                }
+                self.go(Place::on(on.clone(), At::New), cx);
+                if let Some(new) = (self.new_projects.get(&on)).filter(|_| !folders.is_empty()) {
                     new.read(cx).drop_in(&folders);
                 }
             }
             Bar::CloseNew => self.close_new(cx),
-            Bar::Made(project_id) => {
-                self.leaving_new = true;
-                self.go(Place::project(project_id).in_workspace(HERE), cx);
+            Bar::Made(project) => {
+                self.leaving_new.insert(project.workspace.clone());
+                self.go(project, cx);
             }
             Bar::Select(None) => {
                 self.tabs.change(tabs::home_opened);
@@ -158,9 +163,12 @@ impl WindowView {
     /// The new project's tab closes: nothing is made, and where it had the window, the last project's tab has it, else
     /// the home.
     fn close_new(&mut self, cx: &mut Context<WindowView>) {
-        let Some(new) = &self.new_project else { return };
+        let on = self.navigator.asked().workspace.clone();
+        let Some(new) = self.new_projects.get(&on) else {
+            return;
+        };
         new.read(cx).close();
-        self.leaving_new = true;
+        self.leaving_new.insert(on);
         if self.navigator.asked().at == At::New {
             let last = self.open_tabs().pop();
             self.on_bar(Bar::Select(last), cx);
@@ -169,15 +177,14 @@ impl WindowView {
     }
 
     /// The page of a project made or let go goes, once it isn't on show.
-    pub(super) fn let_new_go(&mut self) {
-        if std::mem::take(&mut self.leaving_new) {
-            self.new_project = None;
-            self.navigator.close_new();
-            if let Some(key) = key_of(&Place::on(HERE, At::New)) {
-                self.screens.remove(&key);
-                self.shown.remove(&key);
-                self.observing.remove(&key);
-            }
+    pub(super) fn let_new_go(&mut self, on: &str) {
+        self.leaving_new.remove(on);
+        self.new_projects.remove(on);
+        self.navigator.close_new(on);
+        if let Some(key) = key_of(&Place::on(on.to_owned(), At::New)) {
+            self.screens.remove(&key);
+            self.shown.remove(&key);
+            self.observing.remove(&key);
         }
     }
 
@@ -197,8 +204,8 @@ impl WindowView {
 
     /// The tab of the project being made, at the end of the bar; once made, its own has its id and stands in its place.
     fn making(&self, cx: &App) -> Option<ProjectTab> {
-        let here = self.navigator.asked().workspace == HERE;
-        let new = (self.new_project.as_ref()).filter(|_| here && !self.leaving_new)?;
+        let on = &self.navigator.asked().workspace;
+        let new = (self.new_projects.get(on)).filter(|_| !self.leaving_new.contains(on))?;
         let making = new.read(cx).tab()?;
         Some(ProjectTab {
             seed: making.id.clone().into(),
@@ -275,7 +282,6 @@ impl WindowView {
             && !modifiers.alt
             && !modifiers.shift
             && keystroke.key == "n"
-            && self.navigator.asked().workspace == HERE
             && self.starting().is_none()
         {
             self.on_bar(Bar::NewProject(Vec::new()), cx);
@@ -373,7 +379,7 @@ impl WindowView {
             pages: self.page_tabs(cx),
             lights: self.chrome.lights_in(window),
             controls: self.chrome.controls.clone(),
-            maximized: window.is_maximized(),
+            maximized: super::super::chrome::buttons::maximized(window),
         };
         let says = |going: Going| {
             let goes = self.goes.clone();
@@ -412,10 +418,7 @@ impl WindowView {
             .when(!open.is_empty() || on_new || settings, |bar| {
                 bar.on_close_home(says(Going::Bar(Bar::CloseHome)))
             })
-            // Projects are made on this computer's workspace; one elsewhere's come with its new project page.
-            .when(workspace == HERE, |bar| {
-                bar.on_new_project(says(Going::Bar(Bar::NewProject(Vec::new()))))
-            })
+            .on_new_project(says(Going::Bar(Bar::NewProject(Vec::new()))))
             .on_select_page({
                 let (goes, on) = (self.goes.clone(), workspace.clone());
                 move |owner, _, cx| {
@@ -452,7 +455,7 @@ impl WindowView {
             })
     }
 
-    /// The bar over the first screen, which is all page (`BareBar`): it drags the window, and has its buttons and the
+    /// The bar over the first screen, which is all page (`BareBar`), and over a workspace elsewhere as it opens: it drags the window, and has its buttons and the
     /// workspaces' menu.
     pub(super) fn bar_over_start(&self, window: &Window, cx: &App) -> Div {
         let (props, does) = self.chrome.bar_of(window);
