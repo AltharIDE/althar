@@ -8,21 +8,34 @@ use std::rc::Rc;
 
 use althar_client::Workspace;
 use althar_contract::FileSide;
+use althar_kit::primitives::Edge;
 use althar_kit_files::{FilePanel, FilePanelProps};
 use althar_kit_reads::lightbox::Lightbox;
 use althar_kit_reads::shell::{DocRef, ImageRef, ShownFile, ThreadShell};
 use althar_kit_thread::doc_panel::{DocPanel, DocPanelProps};
+use althar_kit_thread::part::Held;
+use althar_kit_thread::workbench::Workbench;
 use gpui_kit::{AnyElement, App, IntoElement, SharedString, Window};
 use jiff::Timestamp;
 
 use super::view::PartReads;
 use crate::model::Scope;
+use crate::shared::code::bench::BenchWidth;
 use crate::shared::code::view::CodeBeside;
 use crate::shared::files::address::FileAsked;
 use crate::shared::files::viewing::{Versions, file_viewer};
 
 /// What each file of the thread's was last changed by, by its whole path.
 pub type VersionOf<'a> = &'a dyn Fn(&str) -> String;
+
+/// What a workbench opens over: how much room is there, how much of it is left to it, and the edge it is dragged by, the
+/// far one from the conversation.
+#[derive(Clone, Copy)]
+pub struct Over {
+    pub room: f64,
+    pub keep: f64,
+    pub edge: Edge,
+}
 
 /// What is open beside the thread, under the code open on top of it.
 #[derive(Clone)]
@@ -165,6 +178,44 @@ impl ThreadHost {
             Open::Document(doc) => self.document(doc, version),
             Open::File(file) => self.file(&file, version, window, cx),
         })
+    }
+
+    /// What is open beside the thread on its workbench, and how wide that is: as the person drew it, within the window; or
+    /// `over` something, as the board beside a conversation.
+    #[allow(clippy::too_many_arguments)]
+    pub fn workbench(
+        &self,
+        id: &'static str,
+        bench: &Rc<BenchWidth>,
+        over: Option<Over>,
+        now: Timestamp,
+        code: &str,
+        version: VersionOf<'_>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<(f32, Workbench)> {
+        bench.resized(f64::from(f32::from(window.viewport_size().width)));
+        let wanted = bench.width(over.map(|over| over.room));
+        // Where it would leave less than `keep` of what it is over, it takes the whole room.
+        let whole = over.is_some_and(|over| wanted > over.room - over.keep);
+        let room = over.map(|over| match whole {
+            true => over.room,
+            false => over.room - over.keep,
+        });
+        let (max, min) = match (whole, room) {
+            (true, Some(room)) => (room, room),
+            _ => (bench.max(room), bench.min()),
+        };
+        let width = if whole { max } else { wanted } as f32;
+        let panel = self.panel(width, now, code, version, window, cx)?;
+        let (sets, keeps, resets) = (bench.clone(), bench.clone(), bench.clone());
+        let drawn = Workbench::new(id, width, min as f32, max as f32)
+            .edge(over.map_or(Edge::Start, |over| over.edge))
+            .held([Held::Any(panel)])
+            .on_width(move |width, _, _| sets.set(f64::from(width)))
+            .on_commit(move |width, _, _| keeps.keep(f64::from(width)))
+            .on_reset(move |_, _| resets.reset());
+        Some((width, drawn))
     }
 
     /// A document as it was when it opened, then as it is now.

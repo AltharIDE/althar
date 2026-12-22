@@ -76,6 +76,9 @@ test('sends images dropped on a composer to the coordinator and to a lead, which
     await startTask(page, 'Fix the refunds layout')
     // The completed coordinator turn can already be folded into its work. Its reply still proves it read the image.
     await expect(page.getByText(/saw images: image\/png \d+ B/).first()).toBeAttached()
+    // Back up to the message it went with, the task's card drawn under it since.
+    await page.getByRole('region', { name: 'Conversation' }).hover()
+    await page.mouse.wheel(0, -2000)
     await expect(page.getByRole('button', { name: 'View refunds.png' })).toBeVisible()
     await expect(page.getByRole('list', { name: /to send/ })).toHaveCount(0)
 
@@ -89,8 +92,14 @@ test('sends images dropped on a composer to the coordinator and to a lead, which
     await expect(asked).toBeVisible()
     await asked.screenshot({ path: 'test-results/images-task-opens-with.png' })
     await expect(asked.getByRole('button', { name: 'View refunds.png' })).toBeVisible()
-    // What its first turn said is folded into its work, out of sight.
-    await expect(page.getByText(/saw images: image\/png \d+ B/).first()).toBeAttached()
+    // What its first turn said is folded into its work: opened, it says what it read.
+    const worked = page
+      .getByRole('region', { name: 'Thread' })
+      .getByRole('button', { name: /[Ww]orked (for )?\d/ })
+      .first()
+    await worked.click()
+    await expect(shown(page, /saw images: image\/png \d+ B/).first()).toBeVisible()
+    await worked.click()
     await drop(page, composer(page), [join(pictures, 'wide.png')])
     await expect(page.getByRole('list', { name: '1 attachment to send' }).getByRole('img', { name: 'wide.png' })).toBeVisible()
     await page.screenshot({ path: 'test-results/images-task-composer.png' })
