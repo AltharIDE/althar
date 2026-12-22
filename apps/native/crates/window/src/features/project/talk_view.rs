@@ -297,9 +297,14 @@ impl TalkScreen {
         let me = cx.entity().downgrade();
         blocks
             .list()
-            .set_scroll_handler(move |event: &ListScrollEvent, _, cx| {
-                let at_top = event.visible_range.start == 0;
-                let _ = me.update(cx, |this: &mut TalkScreen, cx| this.scrolled(at_top, cx));
+            .set_scroll_handler(move |_: &ListScrollEvent, _, cx| {
+                // The list is borrowed while it says so: where it is now is read once it lets go.
+                let me = me.clone();
+                cx.defer(move |cx| {
+                    let _ = me.update(cx, |this: &mut TalkScreen, cx| {
+                        this.scrolled(this.blocks.near_start(), cx)
+                    });
+                });
             });
         let observing = [
             cx.observe(&live, |this: &mut TalkScreen, _, cx| this.refresh(cx)),
@@ -741,7 +746,7 @@ impl TalkScreen {
         }
     }
 
-    /// The person scrolled: at the top, the next earlier page is read, where there is one.
+    /// The person scrolled: within a view of the top, the next earlier page is read, where there is one.
     fn scrolled(&mut self, at_top: bool, cx: &mut Context<TalkScreen>) {
         let arrived = at_top && !self.at_top;
         self.at_top = at_top;
@@ -1485,7 +1490,7 @@ pub fn move_failed(moves: &AsideMoves) -> Option<AnyElement> {
 fn quoted(asides: &AsidesModel, quote: &str) -> impl IntoElement + use<> {
     let drops = asides.clone();
     el(&ASIDES, "quote")
-        .element(Icon::new(IconName::Quote).size(12.))
+        .glyph(Icon::new(IconName::Quote).size(12.))
         .child(el(&ASIDES, "quoteText").text(glimpse_of(quote)))
         .element(
             IconButton::new("drop-quote", IconName::Close, asides_text().drop_quote)

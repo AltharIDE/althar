@@ -3,8 +3,8 @@
 //! person gives ([`SetupField`], [`SetupMethod`]). And its steps as they go ([`SetupSteps`]), with what one asks or
 //! where it stopped under it ([`SetupCommand`], [`SetupFailed`], [`SetupHostKey`]).
 //!
-//! The board's dots and its line are painted beside their `El`s, as the relay's are ([`crate::relay`]): the engine
-//! draws neither a tiled `radial-gradient` nor an `<svg>`'s lines. What travels along the line stands still, as an
+//! The board's line is painted beside its `El`, as the relay's are ([`crate::relay`]): the engine doesn't draw an
+//! `<svg>`'s lines. What travels along the line stands still, as an
 //! infinite animation does where it starts.
 
 use althar_kit::{
@@ -26,7 +26,7 @@ use gpui_kit::{
 };
 use serde::Deserialize;
 
-use crate::relay::{dots, stroke};
+use crate::relay::stroke;
 
 static STYLES: Module = Module::new("setup/SetupWalk/SetupWalk.module.css");
 
@@ -191,8 +191,8 @@ fn wire(id: &ElementId, stage: SetupStage, how: SharedString, cx: &App) -> El {
             SetupStage::Checking => {
                 node.element(Spinner::new(sub(id, "checking")).size(SpinnerSize::Small))
             }
-            SetupStage::Refused => node.element(Icon::new(IconName::Close).size(11.)),
-            SetupStage::Connected => node.element(Icon::new(IconName::Check).size(12.)),
+            SetupStage::Refused => node.glyph(Icon::new(IconName::Close).size(11.)),
+            SetupStage::Connected => node.glyph(Icon::new(IconName::Check).size(12.)),
             _ => node,
         }))
 }
@@ -209,7 +209,7 @@ impl RenderOnce for SetupBoard {
                     .child(
                         el(&STYLES, "glyph")
                             .tag("span")
-                            .element(Icon::new(here.icon).size(15.)),
+                            .glyph(Icon::new(here.icon).size(15.)),
                     )
                     .child(
                         el(&STYLES, "words")
@@ -234,7 +234,7 @@ impl RenderOnce for SetupBoard {
                             .child(
                                 el(&STYLES, "glyph")
                                     .tag("span")
-                                    .element(Icon::new(there.icon).size(15.)),
+                                    .glyph(Icon::new(there.icon).size(15.)),
                             )
                             .child(
                                 el(&STYLES, "words")
@@ -269,7 +269,6 @@ impl RenderOnce for SetupBoard {
                         )
                     }),
             )
-            .element(dots(cx))
     }
 }
 
@@ -470,10 +469,10 @@ impl RenderOnce for SetupSteps {
             let tick = el(&STYLES, "tick")
                 .tag("span")
                 .map(|tick| match step.state {
-                    SetupStepState::Done => tick.element(Icon::new(IconName::Check).size(10.)),
-                    SetupStepState::Failed => tick.element(Icon::new(IconName::Close).size(10.)),
+                    SetupStepState::Done => tick.glyph(Icon::new(IconName::Check).size(10.)),
+                    SetupStepState::Failed => tick.glyph(Icon::new(IconName::Close).size(10.)),
                     SetupStepState::Now if step.asks => {
-                        tick.element(Icon::new(IconName::Lock).size(10.))
+                        tick.glyph(Icon::new(IconName::Lock).size(10.))
                     }
                     SetupStepState::Now => tick.element(
                         Spinner::new(sub(&id, format!("now-{index}"))).size(SpinnerSize::Small),

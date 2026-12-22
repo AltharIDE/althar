@@ -12,6 +12,7 @@ use althar_kit::{
     foundations::{BrandMark, Icon, IconName, brands::Brand},
     observe::Observe as _,
     primitives::{Button, ButtonSize, Heading, HeadingLevel, LinkButton, Spinner, SpinnerSize},
+    text::Case,
 };
 use althar_words::types::ProjectSetupText;
 use gpui_kit::{
@@ -98,12 +99,15 @@ impl RenderOnce for SetupSection {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         let id = self.id;
         let busy = self.status == SetupStatus::Doing;
+        // In the capitals `.sectionTitle` asks for: a `Heading` draws its own words, which the engine's
+        // `text-transform` doesn't reach. The browser names the heading, and the part it labels, by them too.
+        let title = Case::Upper.of(&self.title);
         let head = el(&STYLES, "sectionHead")
             .tag("header")
             .child(el(&STYLES, "sectionTitle").tag("h3").styling(Heading::new(
                 sub(&id, "title"),
                 HeadingLevel::H3,
-                self.title.clone(),
+                title.clone(),
             )))
             .map(|head| match self.status {
                 SetupStatus::Doing => {
@@ -117,16 +121,13 @@ impl RenderOnce for SetupSection {
                             .role(Role::Image)
                             .aria_label(project_setup_text().done))
                         .observed()
-                        .element(Icon::new(IconName::Check).size(10.)),
+                        .glyph(Icon::new(IconName::Check).size(10.)),
                 ),
                 SetupStatus::Idle | SetupStatus::Waiting => head,
             });
         let mut section = el(&STYLES, "section")
             .tag("section")
-            .on(div()
-                .id(id.clone())
-                .role(Role::Region)
-                .aria_label(self.title))
+            .on(div().id(id.clone()).role(Role::Region).aria_label(title))
             .finish(move |host| {
                 host.aria(Aria {
                     busy,
@@ -150,7 +151,7 @@ impl RenderOnce for SetupSection {
 pub struct SetupPicks {
     id: ElementId,
     label: SharedString,
-    children: Vec<AnyElement>,
+    children: Vec<SetupRow>,
 }
 
 impl SetupPicks {
@@ -163,22 +164,44 @@ impl SetupPicks {
     }
 
     /// A [`SetupPick`], or a [`SetupConnectRow`] where one would be.
-    pub fn child(mut self, child: impl IntoElement) -> SetupPicks {
-        self.children.push(child.into_any_element());
+    pub fn child(mut self, child: impl Into<SetupRow>) -> SetupPicks {
+        self.children.push(child.into());
         self
     }
 }
 
+/// A row of [`SetupPicks`]. It is drawn as part of the sheet's own tree, so the rule between one row and the next
+/// (`.pick + .connectRow`) sees both.
+pub enum SetupRow {
+    Pick(SetupPick),
+    Connect(SetupConnectRow),
+}
+
+impl From<SetupPick> for SetupRow {
+    fn from(pick: SetupPick) -> SetupRow {
+        SetupRow::Pick(pick)
+    }
+}
+
+impl From<SetupConnectRow> for SetupRow {
+    fn from(row: SetupConnectRow) -> SetupRow {
+        SetupRow::Connect(row)
+    }
+}
+
 impl RenderOnce for SetupPicks {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let mut picks = el(&STYLES, "picks")
             .on(div()
                 .id(self.id)
                 .role(Role::RadioGroup)
                 .aria_label(self.label))
             .observed();
-        for child in self.children {
-            picks = picks.element(child);
+        for row in self.children {
+            picks = picks.child(match row {
+                SetupRow::Pick(pick) => pick.into_el(window, cx),
+                SetupRow::Connect(row) => row.into_el(),
+            });
         }
         picks
     }
@@ -242,6 +265,12 @@ impl SetupPick {
 
 impl RenderOnce for SetupPick {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        self.into_el(window, cx)
+    }
+}
+
+impl SetupPick {
+    fn into_el(self, window: &mut Window, cx: &mut App) -> El {
         let id = self.id;
         let head_id = sub(&id, "head");
         let focus = focus_handle(&head_id, window, cx);
@@ -358,13 +387,19 @@ impl SetupConnectRow {
 
 impl RenderOnce for SetupConnectRow {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        self.into_el()
+    }
+}
+
+impl SetupConnectRow {
+    fn into_el(self) -> El {
         let id = self.id;
         let row = el(&STYLES, "connectRow")
             .child(el(&STYLES, "dotless").tag("span"))
             .child(
                 el(&STYLES, "pickMark away")
                     .tag("span")
-                    .element(BrandMark::new(self.brand).size(16.)),
+                    .glyph(BrandMark::new(self.brand).size(16.)),
             )
             .child(
                 el(&STYLES, "pickTitle")
@@ -552,7 +587,7 @@ impl RenderOnce for SetupWays {
                     self.hosts
                         .iter()
                         .fold(el(&STYLES, "wayMarks").tag("span"), |marks, host| {
-                            marks.element(BrandMark::new(host.brand).size(20.))
+                            marks.glyph(BrandMark::new(host.brand).size(20.))
                         }),
                 ),
                 SetupWay::Folder => (
@@ -1048,7 +1083,7 @@ mod tests {
                 .into_any_element()
         });
         assert!(!painted(cx).contains("more"));
-        let section = named(cx, Role::Region, "Code").expect("the section");
+        let section = named(cx, Role::Region, "CODE").expect("the section");
         assert!(section.node.is_busy(), "busy while it is doing");
         assert!(named(cx, Role::RadioGroup, "Where it lives").is_some());
         let radio = named(cx, Role::RadioButton, "Clone").expect("the pick");
@@ -1150,7 +1185,7 @@ mod tests {
                 )
                 .into_any_element()
         });
-        let section = named(cx, Role::Region, "Code").expect("the section");
+        let section = named(cx, Role::Region, "CODE").expect("the section");
         assert!(!section.node.is_busy());
         assert!(named(cx, Role::Image, "Done").is_some());
         let said = painted(cx);

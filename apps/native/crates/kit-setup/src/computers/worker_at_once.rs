@@ -390,7 +390,7 @@ impl WorkerAtOnce {
             .id((id.clone(), "breathe"))
             .style("--heat", heat_style.clone())
             .style("--speed", format!("{}s", js(2.8 - heat * 2.1)))
-            .element(Icon::new(IconName::Agents).size(15.));
+            .glyph(Icon::new(IconName::Agents).size(15.));
         let value: AnyElement = el(&STYLES, "value")
             .tag("span")
             .style("--heat", heat_style)
