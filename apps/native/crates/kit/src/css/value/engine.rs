@@ -9,7 +9,7 @@ use gpui_kit::{CursorStyle, GridTrack, Hsla, OverflowWrap, SharedString, TrackSi
 use crate::text::inline::{TextWrap, VerticalAlign, WhiteSpace, WordBreak};
 
 use super::{
-    Css, Len, Reading, Term, colour_of, expand,
+    Css, Fade, Len, Reading, Term, colour_of, expand,
     layout::{auto_tracks, grid_tracks},
     length, number, sides, terms, tracks,
 };
@@ -130,6 +130,8 @@ pub struct Extra {
     /// `clip-path: inset()`: how far in from its top, right, bottom and left what it paints is cut, a share being
     /// of its box; `Some(None)` for `none`.
     pub clip: Option<Option<[Len; 4]>>,
+    /// `mask-image`: how what it paints fades along its box; `Some(None)` for `none`.
+    pub fade: Option<Option<Fade>>,
     /// `translate`, the property.
     pub translate: Option<(Len, Len)>,
     /// `transform-origin`, each a share of the box (0.5 its middle).
@@ -140,6 +142,9 @@ pub struct Extra {
     pub cursor: Option<CursorStyle>,
     /// `content`: `Some(None)` for `none` and `normal`.
     pub content: Option<Option<SharedString>>,
+    /// `content: attr(data-words)`: the attribute of the element it is before or after whose value it says, which
+    /// whoever draws it puts in `content`.
+    pub content_of: Option<SharedString>,
     pub z_index: Option<i32>,
     /// `pointer-events`: whether the pointer reaches it.
     pub pointer_events: Option<bool>,
@@ -659,6 +664,13 @@ impl Css {
                     _ => None,
                 },
             ),
+            "mask-image" | "-webkit-mask-image" => set(
+                &mut extra.fade,
+                match terms {
+                    [Term::Ident(none)] if none == "none" => Some(None),
+                    _ => Fade::read(terms, reading).map(Some),
+                },
+            ),
             "translate" => {
                 let lens: Option<Vec<Len>> =
                     terms.iter().map(|term| length(term, reading)).collect();
@@ -729,14 +741,21 @@ impl Css {
                 None => false,
             },
             "cursor" => set(&mut extra.cursor, ident.and_then(cursor)),
-            "content" => set(
-                &mut extra.content,
-                match one {
+            "content" => {
+                extra.content_of = match one {
+                    Some(Term::Function(attr, name)) if attr == "attr" => {
+                        Some(name.trim().to_owned().into())
+                    }
+                    _ => None,
+                };
+                let said = match one {
+                    _ if extra.content_of.is_some() => Some(Some(SharedString::default())),
                     Some(Term::Quoted(text)) => Some(Some(text.clone().into())),
                     Some(Term::Ident(none)) if none == "none" || none == "normal" => Some(None),
                     _ => None,
-                },
-            ),
+                };
+                set(&mut extra.content, said)
+            }
             "z-index" => set(
                 &mut extra.z_index,
                 match one {

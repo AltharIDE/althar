@@ -7,6 +7,7 @@ use crate::profiler;
 use crate::subscription::SingleSubscriberSet;
 use crate::taffy::TaffyLayoutEngine;
 use crate::{
+    scene::Fade,
     Action, AnyDrag, AnyElement, AnyImageCache, AnyTooltip, AnyView, App, AppContext, Arena, Asset,
     AsyncWindowContext, AtlasKey, AtlasTextureId, AtlasTile, AvailableSpace, Background,
     BorderStyle, Bounds, BoxShadow, Capslock, Context, Corners, CursorHideMode, CursorStyle,
@@ -5334,6 +5335,33 @@ impl Window {
                 line.turns = (line.turns + 1) % 4;
             }
         }
+        result
+    }
+
+    /// Fades what `f` paints along `bounds` (in the current element space), down it or across it, as CSS's
+    /// `mask-image: linear-gradient()` does: `stops` are shares of that side, in order, each with how opaque what is
+    /// painted there is. Each thing painted fades on its own, so where two overlap in a part half faded, the lower
+    /// shows through the upper. A sprite [`Self::paint_svg`]'s animations move isn't faded as it moves.
+    pub fn with_paint_fade<R>(
+        &mut self,
+        bounds: Bounds<Pixels>,
+        down: bool,
+        stops: impl IntoIterator<Item = (f32, f32)>,
+        f: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        self.invalidator.debug_assert_paint();
+        let drawn = self.paint_scale.map_bounds(bounds).scale(self.scale_factor());
+        let (start, length) = match down {
+            true => (drawn.origin.y.0, drawn.size.height.0),
+            false => (drawn.origin.x.0, drawn.size.width.0),
+        };
+        let stops = stops
+            .into_iter()
+            .map(|(share, opacity)| (start + length * share, opacity))
+            .collect();
+        self.next_frame.scene.fades.push(Fade { down, stops });
+        let result = f(self);
+        self.next_frame.scene.fades.pop();
         result
     }
 

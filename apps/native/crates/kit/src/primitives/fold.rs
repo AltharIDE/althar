@@ -232,6 +232,12 @@ fn fold(
     cx: &mut App,
 ) -> AnyElement {
     let rest = if open { 1. } else { 0. };
+    // Whether it has opened or shut since it was drawn: until then only what it holds sizes it.
+    let turned = window.use_keyed_state((id.clone(), "turned"), cx, |_, _| (open, false));
+    let turned = turned.update(cx, |(was, turned), _| {
+        *turned |= *was != open;
+        *turned
+    });
     // How open its row is.
     let openness = match eases && !cx.reduce_motion() {
         true => eased_number_over(
@@ -263,7 +269,10 @@ fn fold(
         .attr("data-state", if open { "open" } else { "closed" })
         .on(div().id(id))
         .refine(&style)
-        .finish(|host| host.part("fold").into_any_element());
+        .finish(move |host| match turned {
+            true => host.sized_part("fold").into_any_element(),
+            false => host.part("fold").into_any_element(),
+        });
     if 0. < openness && openness < 1. {
         outer = outer.style("grid-template-rows", format!("{openness}fr"));
     }

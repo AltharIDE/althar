@@ -14,11 +14,13 @@ use crate::{text::Case, theme::colour};
 
 mod calc;
 mod engine;
+mod fade;
 mod layout;
 
 pub use crate::text::inline::{TextWrap, VerticalAlign, WhiteSpace, WordBreak};
 use althar_tokens::{self as tokens, Gradient, Value as Token};
 pub use engine::{Animation, Extra, Placement, Transform, Transition, Vertical};
+pub use fade::Fade;
 pub use gpui_kit::OverflowWrap;
 use gpui_kit::{
     AbsoluteLength, BoxShadow, DefiniteLength, FontStyle, FontWeight, Hsla, Length, Overflow,
@@ -553,6 +555,7 @@ impl Css {
             "transform" => extra.transform = None,
             "rotate" => extra.rotate = None,
             "clip-path" => extra.clip = None,
+            "mask-image" | "-webkit-mask-image" => extra.fade = None,
             "translate" => extra.translate = None,
             "transform-origin" => extra.origin = None,
             "outline" => extra.outline = None,
@@ -562,7 +565,7 @@ impl Css {
                     *colour = None;
                 }
             }
-            "content" => extra.content = None,
+            "content" => (extra.content, extra.content_of) = (None, None),
             "z-index" => extra.z_index = None,
             "pointer-events" => extra.pointer_events = None,
             "grid-template-rows" => extra.template_rows = None,
@@ -2617,6 +2620,46 @@ mod tests {
         );
         css.declare("transition", "opacity 200ms linear", &reading);
         assert_eq!(css.extra.transition_delay, None);
+    }
+
+    /// `mask-image: linear-gradient()` is read along the box, from its top or its left, and `content: attr()` as the
+    /// attribute it says; a radial mask, one at an angle and two at once are not.
+    #[test]
+    fn reads_a_linear_mask_and_an_attribute_said() {
+        let none = |_: &str| None;
+        let reading = Reading {
+            theme: &tokens::Theme::LIGHT,
+            var: &none,
+            viewport: (800., 600.),
+        };
+        let fade = |value: &str| {
+            let mut css = Css::default();
+            css.declare("mask-image", value, &reading);
+            let fade = css.extra.fade.flatten()?;
+            Some((fade.down, fade.along(100., 10.)))
+        };
+        assert_eq!(
+            fade("linear-gradient(90deg, transparent, #000 50%, transparent)"),
+            Some((false, vec![(0., 0.), (0.5, 1.), (1., 0.)]))
+        );
+        assert_eq!(
+            fade("linear-gradient(to left, transparent, #000 28px)"),
+            Some((false, vec![(0.72, 1.), (1., 0.)]))
+        );
+        assert_eq!(
+            fade("linear-gradient(#000 calc(100% - 20px), transparent)"),
+            Some((true, vec![(0.8, 1.), (1., 0.)]))
+        );
+        assert_eq!(fade("linear-gradient(45deg, transparent, #000)"), None);
+        assert_eq!(fade("radial-gradient(circle, #000, transparent)"), None);
+        let mut css = Css::default();
+        css.declare("content", "attr(data-words)", &reading);
+        assert_eq!(css.extra.content_of, Some("data-words".into()));
+        css.declare("content", "'·'", &reading);
+        assert_eq!(
+            (css.extra.content_of, css.extra.content),
+            (None, Some(Some("·".into())))
+        );
     }
 
     /// `transform: rotate()` and `rotate` are read as quarter turns, at any angle, and `clip-path` as a square

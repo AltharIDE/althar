@@ -25,7 +25,7 @@ use crate::{
     motion::Pop,
     observe::Observe,
     primitives::{
-        IconButton, Kbd,
+        IconButton, IconButtonProps, Kbd,
         overlay::{
             Align, Anchored, Change, Changer, EscapeKey, Kept, MakeOpener, OnOpenChange, Opener,
             Opening, Placement, Placing, Trigger, WithOverlay, follow, opener,
@@ -779,7 +779,8 @@ impl Tooltip {
 }
 
 /// An icon button with the tooltip the web's draws round it unless told not to: its label and shortcut, where its
-/// `tooltip` places it, opened by the button's own focus too.
+/// `tooltip` places it, opened by the button's own focus too. A button draws its own ([`named_by_tooltip`]) under a key
+/// of its id; `tipped` is for one whose tooltip goes by another, as a consumer that shares its focus finds it.
 pub trait Tipped {
     fn tipped(self, id: impl Into<ElementId>, window: &mut Window, cx: &mut App) -> Self;
 }
@@ -788,20 +789,29 @@ impl Tipped for IconButton {
     fn tipped(self, id: impl Into<ElementId>, window: &mut Window, cx: &mut App) -> IconButton {
         let id: ElementId = id.into();
         let focus = focus_handle(&(id.clone(), "button").into(), window, cx);
-        self.track_focus(&focus).with_tooltip(move |button, props| {
-            let mut tip = Tooltip::new(id, button, props.label.clone())
-                .focus(&focus)
-                .align(props.tooltip_align)
-                .shut(props.tooltip_shut);
-            if let Some(placement) = props.tooltip.placement() {
-                tip = tip.placement(placement);
-            }
-            if let Some(kbd) = &props.kbd {
-                tip = tip.kbd(kbd.clone());
-            }
-            tip.into_any_element()
-        })
+        self.track_focus(&focus)
+            .with_tooltip(move |button, props| named_by_tooltip(id, button, props, &focus))
     }
+}
+
+/// An icon button's own tooltip round it, `focus` its button's.
+pub(super) fn named_by_tooltip(
+    id: ElementId,
+    button: AnyElement,
+    props: &IconButtonProps,
+    focus: &FocusHandle,
+) -> AnyElement {
+    let mut tip = Tooltip::new(id, button, props.label.clone())
+        .focus(focus)
+        .align(props.tooltip_align)
+        .shut(props.tooltip_shut);
+    if let Some(placement) = props.tooltip.placement() {
+        tip = tip.placement(placement);
+    }
+    if let Some(kbd) = &props.kbd {
+        tip = tip.kbd(kbd.clone());
+    }
+    tip.into_any_element()
 }
 
 impl RenderOnce for Tooltip {
@@ -880,11 +890,16 @@ mod plays {
                 .flex()
                 .gap(px(40.))
                 .child(
-                    Tooltip::new("a", IconButton::new("a", IconName::Plus, "Add"), "Add").kbd("a"),
+                    Tooltip::new(
+                        "a",
+                        IconButton::new("a", IconName::Plus, "Add").tooltip(None),
+                        "Add",
+                    )
+                    .kbd("a"),
                 )
                 .child(Tooltip::new(
                     "b",
-                    IconButton::new("b", IconName::Plus, "Bump"),
+                    IconButton::new("b", IconName::Plus, "Bump").tooltip(None),
                     "Bump",
                 ))
                 .into_any_element()
@@ -903,7 +918,12 @@ mod plays {
     fn escape_as_focus_arrives_shuts_the_tip_it_opens() {
         let mut app = app();
         let cx = open(&mut app, |_, _| {
-            Tooltip::new("a", IconButton::new("a", IconName::Plus, "Add"), "Add").into_any_element()
+            Tooltip::new(
+                "a",
+                IconButton::new("a", IconName::Plus, "Add").tooltip(None),
+                "Add",
+            )
+            .into_any_element()
         });
         keys("tab escape", cx);
         after(Duration::ZERO, cx);
@@ -918,7 +938,12 @@ mod plays {
     fn focus_put_there_opens_its_tip_and_a_press_does_not() {
         let mut app = app();
         let cx = open(&mut app, |_, _| {
-            Tooltip::new("a", IconButton::new("a", IconName::Plus, "Add"), "Add").into_any_element()
+            Tooltip::new(
+                "a",
+                IconButton::new("a", IconName::Plus, "Add").tooltip(None),
+                "Add",
+            )
+            .into_any_element()
         });
         // Put there, with no key pressed: the window's next stop.
         cx.update(|window, cx| window.focus_next(cx));
@@ -945,7 +970,7 @@ mod plays {
                 .pt(px(40. + moved.get()))
                 .child(Tooltip::new(
                     "a",
-                    IconButton::new("a", IconName::Plus, "Add"),
+                    IconButton::new("a", IconName::Plus, "Add").tooltip(None),
                     "Add",
                 ))
                 .into_any_element()
