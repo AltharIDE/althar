@@ -522,11 +522,15 @@ impl TaskScreen {
         self.holds.set(keys);
     }
 
-    /// Opens an address of the conversation's: a run's beside it, a link where the person has links open. The run to
-    /// start again, where the link is to one of the task's that has stopped.
-    fn opens_address(&self, url: &str, run: Option<RunOpen>, cx: &mut App) -> Option<PageRun> {
+    /// Opens an address of the conversation's: a run's beside it, a link where the person has links open. One of the
+    /// task's that has stopped starts again.
+    fn opens_address(&self, url: &str, run: Option<RunOpen>, cx: &mut App) {
         let task_id = self.model.head().map(|head| head.task.id.clone());
-        self.with_runs(|runs| opens(task_id.as_deref(), url, run, runs, cx))
+        let model = self.model.clone();
+        let again = Box::new(move |run: PageRun, _: &mut App| {
+            model.run_project(run.opened.runnable_id.as_deref());
+        });
+        self.with_runs(|runs| opens(task_id.as_deref(), url, run, runs, again, cx));
     }
 
     /// What the conversation has of runs, for the page beside it; none before it is read.
@@ -842,14 +846,8 @@ impl TaskScreen {
             ThreadAct::Push { head, url } => model.push(&head, &url),
             ThreadAct::JoinChange(change) => model.join_changes(&change),
             ThreadAct::DropChange(change) => model.drop_change(&change),
-            ThreadAct::OpenUrl(url) => {
-                if let Some(again) = self.opens_address(&url, None, cx) {
-                    model.run_project(again.opened.runnable_id.as_deref());
-                }
-            }
-            ThreadAct::OpenRun(url, run) => {
-                self.opens_address(&url, Some(run), cx);
-            }
+            ThreadAct::OpenUrl(url) => self.opens_address(&url, None, cx),
+            ThreadAct::OpenRun(url, run) => self.opens_address(&url, Some(run), cx),
             ThreadAct::OpenFile(path) => self.open_file(Some(path)),
             ThreadAct::OpenComment { id, path } => {
                 model.changes().show_comment(&id, Some(&path));
