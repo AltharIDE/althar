@@ -18,6 +18,8 @@ pub const VERSION: &str = match option_env!("ALTHAR_APP_VERSION") {
 pub const APP_ID: &str = "dev.althar.app";
 
 pub mod attention;
+#[cfg(feature = "test-hooks")]
+pub mod caught;
 pub mod computer;
 pub mod diagnostics;
 pub mod dictation;

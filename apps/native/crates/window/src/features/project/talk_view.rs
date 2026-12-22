@@ -64,6 +64,7 @@ use crate::navigation::{At, Place, place::ProjectSearch};
 use crate::shared::cards::run_of::{RunOpen, fix_of, printed_by};
 use crate::shared::code::bench::{BENCH, BenchWidth};
 use crate::shared::code::open_in::EditorKept;
+use crate::shared::code::page_bench::PageBench;
 use crate::shared::code::view::{CodeBeside, editors_elsewhere};
 use crate::shared::composer::attachments::{Receiver, takes_images};
 use crate::shared::composer::chips_view::comment_chips;
@@ -166,6 +167,7 @@ pub struct TalkScreen {
     opened: ThreadHost,
     /// The width of what is open beside the conversation.
     bench: Rc<BenchWidth>,
+    page_bench: PageBench,
     /// The board shows beside the conversation, and what is open goes over it (`BoardWorkbench`): the project draws it there.
     over_board: bool,
     answers: BTreeMap<String, Answering>,
@@ -305,6 +307,7 @@ impl TalkScreen {
             automations: Rc::new(AutomationCards::new(workspace.clone(), project_id, &scope)),
             opened,
             bench: Rc::new(BenchWidth::new(kept.clone(), BENCH, 1280., &scope)),
+            page_bench: PageBench::new(kept.clone(), &scope),
             over_board: false,
             live,
             goes,
@@ -660,6 +663,15 @@ impl TalkScreen {
         }
         self.thread = Some(thread);
         cx.notify();
+    }
+
+    /// The thread's list, as a spec reads and sets where it is scrolled: an aside's, where one is in its place.
+    #[cfg(feature = "test-hooks")]
+    pub fn list(&self, cx: &App) -> gpui_kit::ListState {
+        match &self.aside {
+            Some((_, aside)) => aside.read(cx).list().clone(),
+            None => self.blocks.list().clone(),
+        }
     }
 
     /// The person scrolled: at the top, the next earlier page is read, where there is one.
@@ -1227,7 +1239,8 @@ impl Render for TalkScreen {
         if let Some((width, opened)) = opened {
             face = face.panel_width(width).panel(opened);
         } else if let Some(beside) = &self.beside {
-            face = face.panel(div().size_full().child(beside.clone()).into_any_element());
+            let (width, drawn) = (self.page_bench).drawn("talk-page", beside, window);
+            face = face.panel_width(width).panel(drawn);
         }
         under(
             el(&STYLES, "coordinatorFace")

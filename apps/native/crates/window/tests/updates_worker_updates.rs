@@ -4,6 +4,7 @@
 
 mod support;
 
+use althar_client::reads::keys;
 use althar_contract::{ErrorCode, ErrorCodeNotFound, WorkerUpdateWaitWhy, WorkspaceWorker, calls};
 use althar_window::features::updates::hidden::{Kind, hidden_at, hide};
 use althar_window::shared::computers::worker_updates::{
@@ -169,7 +170,7 @@ fn follows_what_its_workspace_says_of_an_update_asked_for() {
 }
 
 #[test]
-fn is_watched_closely_only_while_one_is_asked_for_or_under_way() {
+fn iswatched_closely_only_while_one_is_asked_for_or_under_way() {
     let of = |workers: Value| {
         serde_json::from_value(json!({ "enabled": true, "workers": workers })).unwrap()
     };
@@ -225,6 +226,38 @@ fn an_update_pressed_shows_asked_at_once_and_holds_until_a_read_after_it() {
     // Read again after the workspace took it, and only then let go.
     assert_eq!(on.calls.made_of("GetWorkers").len(), 1);
     assert_eq!(updates.said(), Said::default());
+}
+
+#[test]
+fn a_read_from_before_an_update_was_taken_that_answers_after_it_changes_nothing() {
+    let on = opened();
+    let updates = WorkerUpdates::of(&on.workspace);
+    // A read under way, from before the press.
+    on.calls
+        .answer_with::<calls::GetWorkers>(workers(raw(json!({}))));
+    on.calls.hold("GetWorkers");
+    let read = keys::workers();
+    let watch = on.workspace.reads().watch(&read, true, || {});
+    on.runtime.run();
+    assert_eq!(on.calls.made_of("GetWorkers").len(), 1);
+    on.calls.accept("UpdateWorker");
+    updates.update(&["wrk_hermes".to_owned()], false);
+    on.runtime.run();
+    // The one after it answers first, then the older.
+    let asked = workers(raw(json!({ "update": { "state": "asked" } })));
+    on.calls.answer_with::<calls::GetWorkers>(asked.clone());
+    assert!(on.calls.let_go_last("GetWorkers"));
+    on.runtime.run();
+    assert_eq!(updates.said(), Said::default());
+    on.calls
+        .answer_with::<calls::GetWorkers>(workers(raw(json!({}))));
+    assert!(on.calls.let_go("GetWorkers"));
+    on.runtime.run();
+    let kept = watch.data().unwrap();
+    assert_eq!(
+        serde_json::to_value(&*kept).unwrap()["workers"],
+        asked["workers"]
+    );
 }
 
 #[test]

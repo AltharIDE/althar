@@ -12,7 +12,8 @@ use std::fs;
 use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Duration;
+use std::sync::mpsc::{RecvTimeoutError, sync_channel};
+use std::time::{Duration, Instant};
 
 use althar_contract::transport::ssh::SshTarget;
 use althar_contract::transport::wsl::{wsl_environment, wsl_program};
@@ -158,31 +159,51 @@ impl SetupSystem for NativeSetup {
     ) -> Result<(), String> {
         let said = &words().main.app.setup;
         let agent = net::agent_for(&release.url, None);
-        let mut response = agent
-            .get(&release.url)
-            .call()
-            .map_err(|_| said.download_failed.to_owned())?;
-        let mut reader = response.body_mut().as_reader();
+        // Read on a thread of its own: calling it off, or a server gone silent, ends the download here at once, whatever
+        // the connection does.
+        let (arrived, arriving) = sync_channel::<Result<Vec<u8>, ()>>(8);
+        let url = release.url.clone();
+        std::thread::spawn(move || {
+            let Ok(mut response) = agent.get(&url).call() else {
+                let _ = arrived.send(Err(()));
+                return;
+            };
+            let mut reader = response.body_mut().as_reader();
+            loop {
+                let mut chunk = vec![0_u8; 64 * 1024];
+                let read = reader.read(&mut chunk).map_err(|_| ());
+                let over = !matches!(read, Ok(read) if read > 0);
+                let sent = arrived.send(read.map(|read| {
+                    chunk.truncate(read);
+                    chunk
+                }));
+                if over || sent.is_err() {
+                    return;
+                }
+            }
+        });
+        let mut heard = Instant::now();
         let mut file = open_new(to).map_err(|error| error.to_string())?;
         let mut hash = Context::new(&SHA256);
         let mut bytes = 0_u64;
-        let mut chunk = vec![0_u8; 64 * 1024];
         let result = loop {
             if cancel.is_cancelled() {
                 break Err(cancel.reason().unwrap_or_default());
             }
-            let read = match reader.read(&mut chunk) {
-                Ok(0) => break Ok(()),
-                Ok(read) => read,
-                Err(_) => break Err(said.download_failed.to_owned()),
+            let chunk = match arriving.recv_timeout(Duration::from_millis(100)) {
+                Ok(Ok(chunk)) if chunk.is_empty() => break Ok(()),
+                Ok(Ok(chunk)) => chunk,
+                Err(RecvTimeoutError::Timeout) if heard.elapsed() < SILENT => continue,
+                _ => break Err(said.download_failed.to_owned()),
             };
-            bytes += read as u64;
+            heard = Instant::now();
+            bytes += chunk.len() as u64;
             if bytes > release.bytes {
                 break Err(said.too_large.to_owned());
             }
-            hash.update(&chunk[..read]);
+            hash.update(&chunk);
             progress(bytes);
-            if let Err(error) = file.write_all(&chunk[..read]) {
+            if let Err(error) = file.write_all(&chunk) {
                 break Err(error.to_string());
             }
         };
@@ -207,7 +228,10 @@ impl SetupSystem for NativeSetup {
     }
 
     fn read_file(&self, path: &Path) -> Option<String> {
-        fs::read_to_string(path).ok()
+        // A byte that isn't UTF-8 (an old known_hosts comment) loses that letter, never the file, as Node reads it.
+        fs::read(path)
+            .ok()
+            .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
     }
 
     fn write_file(&self, path: &Path, text: Option<&str>) -> Result<(), String> {
@@ -295,6 +319,9 @@ impl SetupSystem for NativeSetup {
     }
 }
 
+/// How long a download may say nothing before it's given up, as Node's `fetch` gives a body.
+const SILENT: Duration = Duration::from_secs(300);
+
 fn open_options(truncate: bool) -> fs::OpenOptions {
     let mut options = fs::OpenOptions::new();
     if truncate {
@@ -343,4 +370,64 @@ fn make_private_folder(path: &Path) -> std::io::Result<()> {
         folder
     };
     folder.create(path)
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    fn setup(profile: &Path) -> NativeSetup {
+        NativeSetup::new(
+            profile.to_owned(),
+            Box::new(|_, _| Err(ReleaseProblem::NoRelease)),
+            None,
+            None,
+            None,
+        )
+    }
+
+    #[test]
+    fn a_file_with_a_byte_that_is_not_utf_8_is_read_all_the_same() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("known_hosts");
+        fs::write(&path, b"box ssh-ed25519 AAAA caf\xe9\nother ssh-rsa BBBB\n").unwrap();
+        assert_eq!(
+            setup(folder.path()).read_file(&path).as_deref(),
+            Some("box ssh-ed25519 AAAA caf\u{fffd}\nother ssh-rsa BBBB\n")
+        );
+    }
+
+    #[test]
+    fn a_download_called_off_ends_though_its_server_says_nothing_and_leaves_no_file() {
+        let folder = tempfile::tempdir().unwrap();
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/host.tar.gz", server.local_addr().unwrap());
+        let held = std::thread::spawn(move || {
+            let (mut end, _) = server.accept().unwrap();
+            let _ = end.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\nsome");
+            end
+        });
+        let cancel = Cancel::new();
+        let later = cancel.clone();
+        let mut progress = move |_| later.cancel("stopped");
+        let to = folder.path().join("host.tar.gz");
+        let release = HostRelease {
+            envelope: Vec::new(),
+            key: String::new(),
+            version: "0.3.0".into(),
+            api_version: 1,
+            storage: String::new(),
+            url,
+            sha256: String::new(),
+            bytes: 100,
+            unpacked_bytes: 100,
+            base: None,
+        };
+        let began = Instant::now();
+        let ended = setup(folder.path()).fetch_archive(&release, &to, &mut progress, &cancel);
+        assert_eq!(ended, Err("stopped".to_owned()));
+        assert!(began.elapsed() < Duration::from_secs(10));
+        assert!(!to.exists());
+        drop(held);
+    }
 }
