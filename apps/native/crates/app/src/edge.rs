@@ -24,7 +24,7 @@ use std::sync::{Arc, Mutex};
 
 use althar_client::Workspace;
 use althar_shell::edge::{
-    EdgePlace, Rect, SheetInput, Size, edge_in, find_tray, gdbus, sheet_bounds, tray_items,
+    EdgePlace, Rect, SheetInput, Size, edge_in, follow_tray, sheet_bounds, tray_items,
 };
 use althar_shell::windows::portal::follow_scheme;
 use althar_shell::windows::scheme::{Scheme, dark_panel};
@@ -108,22 +108,22 @@ pub struct Edge {
     in_front: Cell<bool>,
 }
 
-/// Whether the system shows a tray: as a build with the tests' hooks is told (`ALTHAR_FAKE_TRAY`, `1` or `0`), else
-/// as the system says (`althar_shell::edge::find_tray`).
-fn shows_tray() -> bool {
+/// Says whether the system shows a tray, now and as that changes: as a build with the tests' hooks is told
+/// (`ALTHAR_FAKE_TRAY`, `1` or `0`), else as the system says (`althar_shell::edge::follow_tray`).
+fn follows_tray(changed: impl Fn(bool) + Send + 'static) {
     if cfg!(feature = "test-hooks") {
         match std::env::var("ALTHAR_FAKE_TRAY").as_deref() {
-            Ok("1") => return true,
-            Ok("0") => return false,
+            Ok("1") => return changed(true),
+            Ok("0") => return changed(false),
             _ => {}
         }
     }
-    find_tray(althar_shell::attention::notify::platform(), gdbus)
+    follow_tray(changed);
 }
 
 impl Edge {
-    /// Starts the edge: whether there is a tray is asked off the window's thread (the bus can take two seconds), and
-    /// the mark put there once it says.
+    /// Starts the edge: whether there is a tray is asked off the window's thread (the bus can take two seconds), the mark
+    /// put there once it says, and taken away where the panel that showed it goes.
     pub fn start(does: Rc<dyn EdgeDoes>, reach: Arc<Reach>, cx: &mut App) -> Rc<Edge> {
         let (heard, hearing) = async_channel::unbounded();
         let edge = Rc::new(Edge {
@@ -161,22 +161,23 @@ impl Edge {
             }
         })
         .detach();
-        let (found, finding) = async_channel::bounded(1);
-        let asked = std::thread::Builder::new()
-            .name("althar-tray".into())
-            .spawn(move || {
-                let _ = found.send_blocking(shows_tray());
-            });
-        if asked.is_ok() {
-            let shown = edge.clone();
-            cx.spawn(async move |cx: &mut AsyncApp| {
-                if finding.recv().await == Ok(true) {
-                    shown.shows_tray.set(true);
-                    cx.update(|cx| shown.apply(cx));
+        let (found, finding) = async_channel::unbounded();
+        follows_tray(move |shows| {
+            let _ = found.send_blocking(shows);
+        });
+        let shown = edge.clone();
+        cx.spawn(async move |cx: &mut AsyncApp| {
+            while let Ok(shows) = finding.recv().await {
+                if shown.shows_tray.replace(shows) != shows {
+                    cx.update(|cx| {
+                        shown.apply(cx);
+                        // Settings › Appearance says it as it draws.
+                        cx.refresh_windows();
+                    });
                 }
-            })
-            .detach();
-        }
+            }
+        })
+        .detach();
         let hears = edge.clone();
         cx.spawn(async move |cx: &mut AsyncApp| {
             while let Ok(heard) = hearing.recv().await {

@@ -1,7 +1,7 @@
 //! One page's handlers: what CEF tells the helper of a page, passed on to the window as lines, and its frames painted
 //! into the page's shared mapping.
 
-use std::sync::atomic::AtomicU32;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
 use althar_web::addresses::sign_in_of;
@@ -130,6 +130,8 @@ pub struct Shared {
     /// The tunnels to runs on workers the page opened, and the host Althar sent it to, while it is going there.
     pub ways: Mutex<Vec<Way>>,
     pub sent: Mutex<Option<String>>,
+    /// An agent is at work on it.
+    pub working: AtomicBool,
     /// The address the page's last navigation set out for, before any redirect, and the one its document stands at.
     pub setting_out: Mutex<String>,
     pub stands_at: Mutex<String>,
@@ -590,10 +592,14 @@ wrap_jsdialog_handler! {
             _is_reload: ::std::os::raw::c_int,
             callback: Option<&mut JsdialogCallback>,
         ) -> ::std::os::raw::c_int {
-            // A leave-page dialog never shows: the page is left, as Electron's pages left it.
-            say(&FromHelper::AskedToStay { page: self.shared.page });
+            // A leave-page dialog never shows. As an agent's action leaves it, the page is left, and the agent hears so;
+            // the person's own leaving is the page's to stop, as Electron's pages had it.
+            let leaves = self.shared.purpose != Purpose::Beside || self.shared.working.load(Ordering::SeqCst);
+            if leaves {
+                say(&FromHelper::AskedToStay { page: self.shared.page });
+            }
             if let Some(callback) = callback {
-                callback.cont(1, None);
+                callback.cont(leaves.into(), None);
             }
             1
         }
