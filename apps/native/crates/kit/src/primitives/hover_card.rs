@@ -426,6 +426,8 @@ impl RenderOnce for HoverCard {
         }
         if let Some(layer) = kept.read(cx).layer.clone() {
             let changer = changer.clone();
+            // It only says more of what is under it: the page keeps its keys.
+            layer.is_tip(cx);
             layer.on_outside(Rc::new(move |_: &MouseDownEvent, window, cx| {
                 changer.change(false, window, cx)
             }));

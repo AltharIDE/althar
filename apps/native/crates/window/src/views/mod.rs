@@ -53,13 +53,26 @@ pub enum Going {
     LeaveHomeChat(String),
     /// A project's tab closes.
     CloseTab(Place),
-    /// This computer's Home's tab is pressed, dismissed or not: it shows, at this place.
-    OpenHome(Place),
-    /// This computer's Home's tab closes, until it is opened again.
-    CloseHome,
+    /// A press on the window's bar.
+    Bar(Bar),
     /// Althar's settings, on a section or the one their tab was last on.
     OpenSettings(Option<String>),
-    /// Their tab closes; where it had the window, the first project's has it, else the home's.
+}
+
+/// What is pressed on the window's bar, of its tabs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Bar {
+    /// A tab: a project's, or the home's (none).
+    Select(Option<String>),
+    CloseHome,
+    /// A project's tab moved before another's, or to the end.
+    Reorder {
+        id: String,
+        before: Option<String>,
+    },
+    /// A project without a tab, from the bar's menu.
+    Open(String),
+    /// The settings' tab closes; where it had the window, the first project's has it, else the home's.
     CloseSettings,
 }
 
@@ -159,11 +172,13 @@ pub fn opener(
         })
 }
 
-/// Whether what has the focus takes the keys itself, a field being typed in, a dialog or a menu: a screen's leave it alone.
-pub fn typing(window: &gpui_kit::Window) -> bool {
-    window.context_stack().iter().any(|context| {
-        ["Input", "Dialog", "Popover", "PopoverContent", "Menu"]
+/// Whether a key is another's: a field's being typed in, or what is open over the page's, which Escape closes first. A
+/// screen's keys leave it alone.
+pub fn taken(window: &gpui_kit::Window, cx: &gpui_kit::App) -> bool {
+    window.default_prevented()
+        || althar_kit::primitives::overlaid(window, cx)
+        || window
+            .context_stack()
             .iter()
-            .any(|taking| context.contains(taking))
-    })
+            .any(|context| context.contains("Input"))
 }
