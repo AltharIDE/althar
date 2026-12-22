@@ -129,6 +129,8 @@ pub struct Picture {
     natural: Option<(f32, f32)>,
     /// Laid to cover its box, rather than fit inside it.
     cover: Option<Kept>,
+    /// How round its corners are drawn.
+    corners: Corners<Pixels>,
 }
 
 /// A document's own size: its root's `width` and `height`, or its `viewBox`'s.
@@ -161,6 +163,7 @@ impl Picture {
             pixels: None,
             natural: None,
             cover: None,
+            corners: Corners::default(),
         }
     }
 
@@ -173,6 +176,7 @@ impl Picture {
             pixels: None,
             natural: None,
             cover: None,
+            corners: Corners::default(),
         }
     }
 
@@ -189,6 +193,12 @@ impl Picture {
         self
     }
 
+    /// Its corners rounded, as those of a rounded box that clips it are.
+    pub fn corners(mut self, corners: Corners<Pixels>) -> Picture {
+        self.corners = corners;
+        self
+    }
+
     /// What a `<canvas>` `width` by `height` pixels shows: the document drawn once at that size, whatever the scale,
     /// and stretched to its box, smoothed, as a browser stretches a canvas.
     pub fn canvas(svg: impl Into<SharedString>, width: i32, height: i32) -> Picture {
@@ -198,6 +208,7 @@ impl Picture {
             pixels: Some((width, height)),
             natural: None,
             cover: None,
+            corners: Corners::default(),
         }
     }
 }
@@ -355,7 +366,7 @@ impl Picture {
             let Some(picture) = draw(cx) else { return };
             picture
         };
-        let _ = window.paint_image(bounds, bounds, Corners::default(), picture, 0, false);
+        let _ = window.paint_image(bounds, bounds, self.corners, picture, 0, false);
     }
 }
 

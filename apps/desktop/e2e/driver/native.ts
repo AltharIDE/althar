@@ -223,12 +223,9 @@ export const launchNative = async (home: string, env: Record<string, string>, op
     if (child.exitCode !== null || child.signalCode !== null || child.pid === undefined) return
     const group = -child.pid
     const running = child
-    try {
-      process.kill(group, 'SIGTERM')
-    } catch {
-      // Gone already.
-    }
-    // Its runtime stopped as Quit stops it, or, where it doesn't end in time, the whole group at once.
+    // The app alone is asked: it stops its runtime as Quit does, which a signal to the runtime too would cut short.
+    child.kill('SIGTERM')
+    // Where it doesn't end in time, the whole group at once.
     await expect
       .poll(() => running.exitCode !== null || running.signalCode !== null, { timeout: budget.small })
       .toBe(true)
@@ -328,18 +325,31 @@ export const launchNative = async (home: string, env: Record<string, string>, op
       return (box.y >= now.height || box.y + box.height <= 0) && box.width > 0 && box.height > 0
     }
 
-    /** Wheels over the part's column of the window, a part of its height at a time, until it shows whole. */
+    /** What a part is seen through: the list that scrolls it, or the window, where it is past the window's own edge. */
+    const seenThrough = (now: Tree, found: Found): Box => {
+      const window = { x: 0, y: 0, width: now.width, height: now.height }
+      const clip = 'element' in found ? found.element.clip : undefined
+      const { y, height } = boundsOf(found)
+      return clip === undefined || clip.height <= 0 || y >= now.height || y + height <= 0 ? window : clip
+    }
+    /** Whether a part is laid out past the top or the bottom of what it is seen through. */
+    const scrolledOut = (now: Tree, found: Found) => {
+      const [box, view] = [boundsOf(found), seenThrough(now, found)]
+      return (box.y >= view.y + view.height || box.y + box.height <= view.y) && box.width > 0 && box.height > 0
+    }
+
+    /** Wheels over what the part is seen through, a part of its height at a time, until it shows whole. */
     const toView = async (steps: ReadonlyArray<Step>) => {
       const by = performance.now() + budget.medium
       for (;;) {
         const { found, tree: now } = await one(steps, false)
         const box = boundsOf(found)
+        const view = seenThrough(now, found)
         if (visibleOf(found) && box.y >= 0 && box.y + Math.min(box.height, now.height) <= now.height) return
         if (performance.now() > by) throw new Error(`${described(steps)} didn’t scroll into view; ${shows(now)}`)
-        const away = box.y + box.height / 2 - now.height / 2
-        await ask(
-          `scroll ${box.x + box.width / 2} ${now.height / 2} 0 ${-Math.sign(away) * Math.min(Math.abs(away), now.height / 2)} pixels`,
-        )
+        const middle = view.y + view.height / 2
+        const away = box.y + box.height / 2 - middle
+        await ask(`scroll ${box.x + box.width / 2} ${middle} 0 ${-Math.sign(away) * Math.min(Math.abs(away), view.height / 2)} pixels`)
       }
     }
 
@@ -405,10 +415,10 @@ export const launchNative = async (home: string, env: Record<string, string>, op
       const attributeNow = (name: AriaAttribute) => () => now((_, found) => attributeOf(found, name))
       /** Its middle, once it holds still: a part still coming in is pressed where it stops, as Playwright waits for it to. */
       const middle = async (timeout?: number) => {
-        // Scrolled to where it is laid out past the window's edge, as Playwright scrolls to what it presses.
+        // Scrolled to where what scrolls it hides it, as Playwright scrolls to what it presses.
         const laid = await tree()
         const [there, ...others] = resolve(laid, steps)
-        if (there !== undefined && others.length === 0 && !visibleOf(there) && past(laid, there)) await toView(steps)
+        if (there !== undefined && others.length === 0 && !visibleOf(there) && scrolledOut(laid, there)) await toView(steps)
         const seen = async () => boundsOf((await one(steps, true, timeout)).found)
         let box = await seen()
         for (let looks = 0, kept = 0; looks < STILL_LOOKS && kept < STILL_FOR; looks++) {
@@ -664,6 +674,13 @@ export const launchNative = async (home: string, env: Record<string, string>, op
       readonly count: number | null
       readonly holds: number
     }>
+  const runtimePid = async () => ((await hooks.ask('runtime')).pid as number | null) ?? undefined
+  const crashRuntime = async () => {
+    const killed = await runtimePid()
+    if (killed === undefined) throw new Error('No runtime runs')
+    process.kill(killed, 'SIGKILL')
+    await expect.poll(async () => [undefined, killed].includes(await runtimePid())).toBe(false)
+  }
   return {
     kind: 'native',
     window: opened,
@@ -714,7 +731,8 @@ export const launchNative = async (home: string, env: Record<string, string>, op
       },
       open: async () => (await hooks.ask('tray state')).sheetOpen === true,
     },
-    runtimePid: async () => ((await hooks.ask('runtime')).pid as number | null) ?? undefined,
+    runtimePid,
+    crashRuntime,
     activate: () => say('reopen'),
     // The app hears nothing of it, as Electron's main doesn't.
     power: async () => {},

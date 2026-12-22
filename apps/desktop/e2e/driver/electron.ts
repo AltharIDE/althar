@@ -149,7 +149,13 @@ const windowOn = (electronApp: ElectronApplication, page: Page): Win => ({
     click: (x, y) => page.mouse.click(x, y),
     wheel: (x, y) => page.mouse.wheel(x, y),
   },
-  setSize: (width, height) => sizeWindow(electronApp, page, width, height),
+  setSize: async (width, height, { below = false } = {}) => {
+    if (below)
+      await (
+        await electronApp.browserWindow(page)
+      ).evaluate((one, [wide, high]) => one.setMinimumSize(wide, high), [width, height] as const)
+    await sizeWindow(electronApp, page, width, height)
+  },
   emulate: (media) => page.emulateMedia(media),
   appearance: async () => ((await page.locator('html').getAttribute('data-theme')) === 'dark' ? 'dark' : 'light'),
   still: () => still(page).then(() => {}),
@@ -276,6 +282,18 @@ export const launchElectron = async (home: string, env: Record<string, string>, 
   const running = () => child.exitCode === null && child.signalCode === null
   // Heard from the start, so it is said however soon the app goes.
   const exited = new Promise<void>((done) => (running() ? child.once('exit', () => done()) : done()))
+  const runtimePid = () =>
+    electronApp.evaluate(
+      ({ app }) => app.getAppMetrics().find((metric) => metric.type === 'Utility' && metric.name === 'Althar runtime')?.pid,
+    )
+  const crashRuntime = async () => {
+    const killed = await runtimePid()
+    if (killed === undefined) throw new Error('No runtime runs')
+    await page.evaluate(() => Object.assign(window, { beforeCrash: true }))
+    process.kill(killed, 'SIGKILL')
+    await expect.poll(runtimePid).not.toBe(killed)
+    await expect.poll(() => page.evaluate(() => 'beforeCrash' in window).catch(() => true)).toBe(false)
+  }
   return {
     kind: 'electron',
     window: windowOn(electronApp, page),
@@ -335,10 +353,8 @@ export const launchElectron = async (home: string, env: Record<string, string>, 
     attention: attentionOf(electronApp),
     menu: menuOf(electronApp),
     tray: trayOf(electronApp),
-    runtimePid: () =>
-      electronApp.evaluate(
-        ({ app }) => app.getAppMetrics().find((metric) => metric.type === 'Utility' && metric.name === 'Althar runtime')?.pid,
-      ),
+    runtimePid,
+    crashRuntime,
     activate: () => electronApp.evaluate(({ app }) => void app.emit('activate')),
     // Quitting may end the app before it answers.
     power: (phase) => electronApp.evaluate(({ powerMonitor }, phase) => void powerMonitor.emit(phase), phase),
