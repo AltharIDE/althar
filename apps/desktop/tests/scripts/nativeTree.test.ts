@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { inReadingOrder, type Line } from '../../e2e/driver/nativeTree'
+import { inReadingOrder, type Line, resolve, type Tree } from '../../e2e/driver/nativeTree'
 
 /*
  * What the specs' driver reads of the native window: its text comes line by line as it was painted, a sentence's own words
@@ -24,5 +24,38 @@ describe('the order the native window’s text is read in', () => {
   it('leaves columns as they were painted, one read to its foot before the next', () => {
     const lines = [line('Name', 0, 0, 40), line('Fix login', 0, 24, 70), line('When', 300, 0, 40), line('1m ago', 300, 24, 50)]
     expect(read(lines)).toEqual(['Name', 'Fix login', 'When', '1m ago'])
+  })
+})
+
+describe('what is inside a part of the native window', () => {
+  it('takes no line painted before the part, as a page’s under a dialog', () => {
+    const window = { x: 0, y: 0, width: 400, height: 300 }
+    const dialog = {
+      path: ['dialog'],
+      role: 'dialog',
+      label: 'Pair a phone',
+      value: null,
+      description: null,
+      placeholder: null,
+      bounds: { x: 0, y: 0, width: 400, height: 200 },
+      visible: true,
+      from: 1,
+    }
+    const tree: Tree = {
+      ...window,
+      scale: 1,
+      appearance: 'light',
+      reducedMotion: false,
+      elements: [dialog],
+      texts: [
+        { ...line('iPhone', 20, 40, 60), at: 0 },
+        { ...line('iPhone', 40, 120, 60), at: 1 },
+      ],
+    }
+    const found = resolve(tree, [
+      { by: 'role', role: 'dialog', options: {} },
+      { by: 'text', text: 'iPhone', options: { exact: true } },
+    ])
+    expect(found.map((one) => ('line' in one ? one.line.at : null))).toEqual([1])
   })
 })
