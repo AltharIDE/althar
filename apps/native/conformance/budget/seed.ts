@@ -13,16 +13,16 @@
 
 import { randomUUID } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 
-import { launch, openFirstProject, shown, startTask } from '../../../desktop/e2e/support'
+import { launch, openFirstProject, shown, startTask, worktreeOf } from '../../../desktop/e2e/support'
 import { startupProfile } from '../../../desktop/e2e/startupProfile'
-import { repository } from '../../../desktop/tests/repository'
+import { author, repository } from '../../../desktop/tests/repository'
 import { conversation, markdown } from './conversation'
-import { HISTORY_TASK, type Scenario, SPIKE_TASK, TEN_TASKS } from './scenarios'
+import { HISTORY_TASK, README_TASK, type Scenario, SPIKE_TASK, TEN_TASKS } from './scenarios'
 
 /** Raised when how a profile is seeded changes, so a kept one is seeded again. */
 export const SEED_VERSION = 1
@@ -87,21 +87,30 @@ const finished = (home: string, title: string) =>
 
 /**
  * A project made from a new repository on the welcome, and these tasks asked of its coordinator and started, each
- * finished before the next is asked for.
+ * finished before the next is asked for; `change` then does its lead's work, in what the first left.
  */
-const withTasks = async (home: string, titles: ReadonlyArray<string>) => {
+const withTasks = async (home: string, titles: ReadonlyArray<string>, repo = repository(home), change?: () => void) => {
   const { electronApp, page } = await launch(home)
   try {
-    await openFirstProject(electronApp, page, repository(home))
+    await openFirstProject(electronApp, page, repo)
     for (const title of titles) {
       say(`  starting ${title}`)
       await startTask(page, title)
       await until(`${title} to finish`, () => finished(home, title))
     }
     await shown(page, 'Ready', { exact: true }).first().waitFor()
+    change?.()
   } finally {
     await electronApp.close()
   }
+}
+
+const commit = (cwd: string, message: string) => {
+  for (const args of [
+    ['add', '.'],
+    ['commit', '-q', '-m', message],
+  ])
+    execFileSync('git', args, { cwd, env: { ...process.env, ...author } })
 }
 
 /** Turns written to a thread after what it has, as earlierTurns.spec.ts writes its history: what was said, in order. */
@@ -222,6 +231,26 @@ const SEEDS: Record<Scenario['seed'], (home: string) => Promise<Readonly<Record<
     } finally {
       await electronApp.close()
     }
+    return {}
+  },
+  // markdown.spec.ts's: this repository's README and the pictures it names, and a task that added a line to it.
+  pictures: async (home) => {
+    const repo = repository(home)
+    const top = resolve(import.meta.dir, '../../../..')
+    const readme = readFileSync(join(top, 'README.md'), 'utf8')
+    for (const [, path] of readme.matchAll(/(?:src|srcset)="([^"]+)"/g)) {
+      if (path === undefined || /^[a-z]+:/i.test(path) || !existsSync(join(top, path))) continue
+      mkdirSync(dirname(join(repo, path)), { recursive: true })
+      copyFileSync(join(top, path), join(repo, path))
+    }
+    writeFileSync(join(repo, 'README.md'), readme)
+    commit(repo, 'README')
+    await withTasks(home, [README_TASK], repo, () => {
+      const worktree = worktreeOf(home, 'say-it-is-early', 'kestrel')
+      if (worktree === '') throw new Error(`No worktree for ${README_TASK}`)
+      writeFileSync(join(worktree, 'README.md'), readme.replace('## Get started', '## Get started\n\nIt is early: try it on real work.'))
+      commit(worktree, README_TASK)
+    })
     return {}
   },
   // Ten tasks, each finished.
