@@ -80,7 +80,7 @@
     "case": "setup-repositorymap--sign-in-again/*@*",
     "component": "RepositoryMap",
     "rules": ["play"],
-    "reason": "The play asks a host's region for 'Its sign-in stopped working', its DOM text; the line is cut with '\u2026' beside its button on both sides, and the native play runner reads the line as painted, cut, so it doesn't find the whole words",
+    "reason": "The play asks a host's region for 'Its sign-in stopped working', its DOM text; the line is cut with '…' beside its button on both sides, and the native play runner reads the line as painted, cut, so it doesn't find the whole words",
     "by": "native-kit-setup-places"
   },
   {
@@ -180,5 +180,82 @@
     "rules": ["boxes", "texts", "pixels"],
     "reason": "The lead's picture plays its own 17 s loop from script, on the wall clock while the web's case is taken, so the web's frame is wherever the loop had got to; native holds it on the fleet. The picture is held to the web by its stories given a time (one-worker, pulling-back, fleet)",
     "by": "native-window-edges"
+  },
+  {
+    "case": "chrome-attachpullrequest--start-from-head/*@*",
+    "component": "AttachPullRequest",
+    "rules": ["motion"],
+    "reason": "A tooltip on a control in a panel that is still arriving: native stands it by the control in the frame that draws it, where the web's Popper measures the control and catches up a frame later (each of native's places is the web's at the next frame); the lead keeps native's",
+    "by": "native-engine"
+  },
+  {
+    "case": "chrome-attachpullrequest--start-refused/*@*",
+    "component": "AttachPullRequest",
+    "rules": ["motion"],
+    "reason": "A tooltip on a control in a panel that is still arriving: native stands it by the control in the frame that draws it, where the web's Popper measures the control and catches up a frame later (each of native's places is the web's at the next frame); the lead keeps native's",
+    "by": "native-engine"
+  },
+  {
+    "case": "chrome-attachpullrequest--nothing-own/*@*",
+    "component": "AttachPullRequest",
+    "rules": ["motion"],
+    "reason": "A tooltip on a control in a panel that is still arriving: native stands it by the control in the frame that draws it, where the web's Popper measures the control and catches up a frame later (each of native's places is the web's at the next frame); the lead keeps native's",
+    "by": "native-engine"
+  },
+  {
+    "case": "chrome-projectswitcher--renaming-it/*@*",
+    "component": "ProjectSwitcher",
+    "rules": ["motion"],
+    "reason": "A tooltip on a control in a panel that is still arriving: native stands it by the control in the frame that draws it, where the web's Popper measures the control and catches up a frame later (each of native's places is the web's at the next frame); the lead keeps native's",
+    "by": "native-engine"
+  },
+  {
+    "case": "setup-computers--add-a-worker-by-hand/*@*",
+    "component": "Computers",
+    "rules": ["motion"],
+    "reason": "A tooltip on a control in a panel that is still arriving: native stands it by the control in the frame that draws it, where the web's Popper measures the control and catches up a frame later (each of native's places is the web's at the next frame); the lead keeps native's",
+    "by": "native-engine"
+  },
+  {
+    "case": "setup-computers--add-a-worker-by-hand-to-a-linux-workspace/*@*",
+    "component": "Computers",
+    "rules": ["motion"],
+    "reason": "A tooltip on a control in a panel that is still arriving: native stands it by the control in the frame that draws it, where the web's Popper measures the control and catches up a frame later (each of native's places is the web's at the next frame); the lead keeps native's",
+    "by": "native-engine"
+  },
+  {
+    "case": "setup-computers-add-a-worker--sandbox-needs-administrator/*@*",
+    "component": "Computers",
+    "rules": ["motion"],
+    "reason": "A tooltip on a control in a panel that is still arriving: native stands it by the control in the frame that draws it, where the web's Popper measures the control and catches up a frame later (each of native's places is the web's at the next frame); the lead keeps native's",
+    "by": "native-engine"
+  },
+  {
+    "case": "setup-computers-add-a-worker--sandbox-needs-root/*@*",
+    "component": "Computers",
+    "rules": ["motion"],
+    "reason": "A tooltip on a control in a panel that is still arriving: native stands it by the control in the frame that draws it, where the web's Popper measures the control and catches up a frame later (each of native's places is the web's at the next frame); the lead keeps native's",
+    "by": "native-engine"
+  },
+  {
+    "case": "setup-computers-add-a-worker--sandbox-needs-root-dark/*@*",
+    "component": "Computers",
+    "rules": ["motion"],
+    "reason": "A tooltip on a control in a panel that is still arriving: native stands it by the control in the frame that draws it, where the web's Popper measures the control and catches up a frame later (each of native's places is the web's at the next frame); the lead keeps native's",
+    "by": "native-engine"
+  },
+  {
+    "case": "setup-computers-add-a-worker--trust-its-key/*@*",
+    "component": "Computers",
+    "rules": ["motion"],
+    "reason": "A tooltip on a control in a panel that is still arriving: native stands it by the control in the frame that draws it, where the web's Popper measures the control and catches up a frame later (each of native's places is the web's at the next frame); the lead keeps native's",
+    "by": "native-engine"
+  },
+  {
+    "case": "setup-computers-add-a-worker--cant-reach-its-workspace-dark/*@*",
+    "component": "Computers",
+    "rules": ["motion"],
+    "reason": "A tooltip on a control in a panel that is still arriving: native stands it by the control in the frame that draws it, where the web's Popper measures the control and catches up a frame later (each of native's places is the web's at the next frame); the lead keeps native's",
+    "by": "native-engine"
   }
 ]

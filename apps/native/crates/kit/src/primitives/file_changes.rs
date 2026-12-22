@@ -7,7 +7,7 @@ use std::rc::Rc;
 use gpui_kit::{
     App, Bounds, Corners, ElementId, FontWeight, InteractiveElement, IntoElement, ParentElement,
     Refineable, RenderOnce, Role, SharedString, StatefulInteractiveElement as _, StyleRefinement,
-    Styled, Window, canvas, div, fill, prelude::FluentBuilder as _, px, size,
+    Styled, Window, canvas, div, fill, prelude::FluentBuilder as _, px, relative, size,
 };
 use serde::Deserialize;
 
@@ -134,7 +134,7 @@ impl RenderOnce for FileChanges {
                             .min_w(px(0.))
                             .family(Family::Mono)
                             .text_size(px(12.))
-                            .line_height(px(12. * 1.3))
+                            .line_height(relative(1.3))
                             .child(
                                 Path::new((row_id.clone(), "path"), file.path.clone())
                                     .dir_color(colour(theme.t_3))
