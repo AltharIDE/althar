@@ -38,6 +38,11 @@ pub fn run_failed(run: &RunItemContent) -> bool {
         .is_some_and(|ended| !ended.stopped && ended.code.is_none_or(|code| code.get() != 0.0))
 }
 
+/// What the project keeps it as, where that is more than its command: a command standing in for a name is shown as code.
+pub fn name_of(run: &RunItemContent) -> Option<String> {
+    run.name.clone().filter(|name| *name != run.command)
+}
+
 /// A failed run, as far as its help needs.
 pub fn fix_of(run: &RunItemContent) -> Fix {
     Fix {

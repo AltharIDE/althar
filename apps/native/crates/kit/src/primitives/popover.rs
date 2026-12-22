@@ -917,4 +917,30 @@ mod tests {
         after(SETTLE, cx);
         assert!(panel(cx).is_some());
     }
+
+    /// Taken off the page while it is open, as what holds it goes, it leaves the window's keys to the page.
+    #[test]
+    fn taken_away_while_open_it_leaves_nothing_over_the_page() {
+        let mut app = app();
+        let there = Rc::new(Cell::new(true));
+        let shown = there.clone();
+        let cx = open(&mut app, move |_, _| {
+            let mut page = gpui_kit::div();
+            if shown.get() {
+                page = page.child(
+                    Popover::new("listening", Button::new("trigger", "Listening"), LABEL)
+                        .default_open(true)
+                        .child(Button::new("stop", "Stop listening")),
+                );
+            }
+            page.into_any_element()
+        });
+        after(SETTLE, cx);
+        assert!(cx.update(|window, cx| crate::primitives::overlaid(window, cx)));
+        there.set(false);
+        cx.update(|window, _| window.refresh());
+        after(SETTLE, cx);
+        after(SETTLE, cx);
+        assert!(!cx.update(|window, cx| crate::primitives::overlaid(window, cx)));
+    }
 }
