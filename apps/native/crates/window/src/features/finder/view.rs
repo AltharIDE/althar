@@ -460,7 +460,11 @@ impl RenderOnce for Finder {
             el(&ONE, "chip")
                 .tag("span")
                 .when(chip.asking, |one| one.class(&ONE, "asking"))
-                .element(Icon::new(glyph(chip.icon)).size(12.))
+                .child(
+                    El::new()
+                        .tag("svg")
+                        .styling(Icon::new(glyph(chip.icon)).size(12.)),
+                )
                 .child(El::new().tag("span").text(chip.text.clone()))
         });
         let hint = shown.hint.as_ref().map(|(text, key)| {
