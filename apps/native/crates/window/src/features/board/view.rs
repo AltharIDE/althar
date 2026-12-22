@@ -44,6 +44,8 @@ use super::cards::{
 };
 use super::folds::BoardFolds;
 use super::lanes::{Lanes, RunningOrder, Task, Waiting, yours_of};
+use crate::features::team::view::{RowTeam, team_menu};
+use crate::features::team::{How, can_hold, team_change_of};
 use crate::shared::calls::takes_done;
 use crate::shared::models::agents::{
     at_once_words, busy_words, in_line_words, reconnects_words, waits_words, worker_wait_words,
@@ -95,6 +97,17 @@ pub struct BoardShown<'a> {
     pub can_talk: bool,
     /// Opens this computer's load and agents, from Up next's line over what is held back (`onPlaces`).
     pub can_see_places: bool,
+    /// Its rows start a plan, hold it, and change its team; none where nothing here can.
+    pub team: Option<Teams>,
+}
+
+/// What the rows of Up next offer of a plan's team.
+#[derive(Clone, Default)]
+pub struct Teams {
+    /// Each plan's team in a line, by its task.
+    pub lines: HashMap<String, String>,
+    /// Plans starting or being held: they offer neither until they have.
+    pub starting: HashSet<String>,
 }
 
 /// What a press on the board asks of its screen.
@@ -133,6 +146,21 @@ pub enum BoardIntent {
         task_id: String,
     },
     Abandon {
+        task_id: String,
+    },
+    /// Asks before a row's task is abandoned.
+    AskAbandon {
+        task_id: String,
+    },
+    /// Starts a plan, or holds it, from its row (`team.start`, `team.hold`).
+    StartPlan {
+        plan_id: String,
+    },
+    HoldPlan {
+        plan_id: String,
+    },
+    /// Opens a task's team (`team.change`).
+    ChangeTeam {
         task_id: String,
     },
     /// Resumes a task folded into another, telling its lead `note` (`sendBack(work, note, true)`).
@@ -569,6 +597,7 @@ struct Rows {
     /// Agents by id, as the board names them.
     names: HashMap<String, String>,
     now: String,
+    team: Option<Teams>,
 }
 
 /// How many whole seconds until a time, never less than none.
@@ -686,6 +715,7 @@ impl Rows {
                 Some(Rc::new(self.draw.open(&parent.thread_id))),
             ));
         }
+        row = self.team(row, work, &base);
         // Held back, it starts now as the person's own start, whatever is free: in its line's place, as Start is for a
         // plan.
         if held {
@@ -694,6 +724,50 @@ impl Rows {
             }));
         }
         row.into_any_element()
+    }
+
+    /// A plan that hasn't begun starts, is held, or changes who does it, from its row; one starting or holding offers
+    /// neither until it has.
+    fn team(&self, mut row: NextRow, work: &BoardTask, base: &str) -> NextRow {
+        let (Some(teams), Some(plan), Some(change)) =
+            (&self.team, work.plan.as_ref(), team_change_of(work))
+        else {
+            return row;
+        };
+        let free = !teams.starting.contains(&plan.id);
+        let start = (change == How::Starts && free).then(|| BoardIntent::StartPlan {
+            plan_id: plan.id.clone(),
+        });
+        let hold = (can_hold(work) && free).then(|| BoardIntent::HoldPlan {
+            plan_id: plan.id.clone(),
+        });
+        if let Some(hold) = &hold {
+            row = row.on_hold(self.draw.tell(hold.clone()));
+        }
+        // A task that has begun changes its team from its own menu, not from its row; a Local task that waits for its
+        // checkout only holds.
+        if change == How::Begun {
+            return row;
+        }
+        if let Some(start) = &start {
+            row = row.on_start(self.draw.tell(start.clone()));
+        }
+        let task_id = work.task_id.clone();
+        let does = |intent: BoardIntent| {
+            Box::new(self.draw.tell(intent)) as Box<dyn Fn(&mut Window, &mut App)>
+        };
+        row.menu(team_menu(
+            base,
+            RowTeam {
+                line: teams.lines.get(&work.task_id).cloned(),
+                start: start.map(does),
+                hold: hold.map(does),
+                change: does(BoardIntent::ChangeTeam {
+                    task_id: task_id.clone(),
+                }),
+                abandon: Some(does(BoardIntent::AskAbandon { task_id })),
+            },
+        ))
     }
 }
 
@@ -784,6 +858,7 @@ fn up_next(shown: &BoardShown<'_>, draw: &Draw) -> BoardColumn {
         held: ids(&held_rows),
         names,
         now: shown.now.to_owned(),
+        team: shown.team.clone(),
     });
     let nothing = lanes.next.is_empty() && lanes.stopped.is_empty();
     let mut column = BoardColumn::new("lane-next", BoardLane::Next, lanes.up_next as u32)
@@ -1471,8 +1546,7 @@ fn settled_lane(shown: &BoardShown<'_>, draw: &Draw) -> BoardColumn {
 
 /// The board: its four lanes, each collapsed to a rail where the person collapsed it or there is no room for it.
 ///
-/// Gaps, each of a part the renderer has that isn't ported: a plan's Start, Hold and team menu (`features/team`), the
-/// abandon question (`AbandonTask`), an artifact's own card (`canvases/ArtifactOnBoard`), the worker a card runs on
+/// Gaps, each of a part the renderer has that isn't ported: an artifact's own card (`canvases/ArtifactOnBoard`), the worker a card runs on
 /// (`shared/computers`), a title an agent renamed (`useTaskTitle`), and a settled row's move-in (`data-move-seen`).
 pub fn board(shown: &BoardShown<'_>, on: On) -> AnyElement {
     let draw = Draw {

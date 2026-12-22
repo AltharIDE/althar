@@ -25,10 +25,13 @@ use gpui_kit::{
     SharedString, StatefulInteractiveElement as _, Window, div,
 };
 
+use serde::Deserialize;
+
 use super::marks::{AutomationRunMark, AutomationTone, AutomationTrigger, STYLES, chip, run_marks};
 
 /// An automation as its card on the tab shows it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
 pub struct AutomationTile {
     pub id: SharedString,
     pub name: SharedString,
@@ -48,7 +51,8 @@ pub struct AutomationTile {
 }
 
 /// One to start from: what it is called, when it would run, and what it asks.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
 pub struct AutomationStarter {
     pub id: SharedString,
     pub name: SharedString,
@@ -57,7 +61,8 @@ pub struct AutomationStarter {
     pub prompt: SharedString,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
 pub struct AutomationsProps {
     /// In the order they show: the one that paused itself first.
     pub automations: Vec<AutomationTile>,

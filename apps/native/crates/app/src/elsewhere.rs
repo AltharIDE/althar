@@ -137,6 +137,7 @@ impl Elsewhere {
         workspaces: Rc<Workspaces>,
         runtime: Runtime,
         services: Arc<Services>,
+        flags: Arc<HeldFlags>,
     ) -> (Rc<Elsewhere>, async_channel::Receiver<Opening>) {
         let attention = WorkspaceAttention::new(
             Rc::new(OwnConnection(workspaces.clone())),
@@ -223,14 +224,7 @@ impl Elsewhere {
             transports,
             keys,
             // Through Althar's relay too only while the person's account is on (the Accounts flag), as Electron's main.
-            relayed: {
-                let profile = profile.to_owned();
-                let flags = HeldFlags::read(
-                    cfg!(any(feature = "test-hooks", debug_assertions)),
-                    move || profile.clone(),
-                );
-                Rc::new(move || flags.now().accounts)
-            },
+            relayed: Rc::new(move || flags.now().accounts),
             runtime,
             store: Rc::new(|| Options {
                 kept: None,

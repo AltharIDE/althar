@@ -9,11 +9,19 @@ use gpui_kit::{App, AsyncApp, PromptButton, PromptLevel};
 
 use crate::Shell;
 
+/// What the window asks of an update, each saying when it is over.
+pub enum UpdateAsk {
+    Check(Done),
+    Restart(Done),
+}
+
+/// Dropped as what was asked is over, which the window hears.
+pub type Done = async_channel::Sender<()>;
+
 impl Shell {
     /// Checks for an update now, off the window's thread, and says what it found in the window in front; Restart, where
-    /// it is offered, restarts into it. What it gives closes once the check is over.
-    pub(crate) fn check_for_updates(self: &Rc<Shell>, cx: &mut App) -> async_channel::Receiver<()> {
-        let (checked, checking) = async_channel::bounded(1);
+    /// it is offered, restarts into it.
+    pub(crate) fn check_for_updates(self: &Rc<Shell>, done: Option<Done>, cx: &mut App) {
         let services = self.services.clone();
         let (found, finding) = async_channel::bounded(1);
         let asked = std::thread::Builder::new()
@@ -22,17 +30,17 @@ impl Shell {
                 let _ = found.send_blocking(services.updates().check_now(althar_shell::VERSION));
             });
         if asked.is_err() {
-            return checking;
+            return;
         }
         let shell = self.clone();
         cx.spawn(async move |cx: &mut AsyncApp| {
-            if let Ok(Some(said)) = finding.recv().await {
+            let found = finding.recv().await;
+            drop(done);
+            if let Ok(Some(said)) = found {
                 cx.update(|cx| shell.say_check(&said, cx));
             }
-            drop(checked);
         })
         .detach();
-        checking
     }
 
     fn say_check(self: &Rc<Shell>, said: &CheckSaid, cx: &mut App) {
@@ -72,14 +80,14 @@ impl Shell {
         let shell = self.clone();
         cx.spawn(async move |cx: &mut AsyncApp| {
             if prompt.await == Ok(0) {
-                cx.update(|cx| shell.restart_into_update(cx));
+                cx.update(|cx| shell.restart_into_update(None, cx));
             }
         })
         .detach();
     }
 
     /// Restarts into the update in place, while no work runs: Althar quits, unasked, as nothing it would stop runs.
-    pub(crate) fn restart_into_update(self: &Rc<Shell>, cx: &mut App) {
+    pub(crate) fn restart_into_update(self: &Rc<Shell>, done: Option<Done>, cx: &mut App) {
         let services = self.services.clone();
         let (began, beginning) = async_channel::bounded(1);
         let asked = std::thread::Builder::new()
@@ -92,7 +100,9 @@ impl Shell {
         }
         let shell = self.clone();
         cx.spawn(async move |cx: &mut AsyncApp| {
-            if beginning.recv().await == Ok(true) {
+            let began = beginning.recv().await;
+            drop(done);
+            if began == Ok(true) {
                 cx.update(|cx| shell.quit(cx));
             }
         })
