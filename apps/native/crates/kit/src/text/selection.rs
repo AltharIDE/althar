@@ -153,6 +153,9 @@ pub struct Selection {
     marked: Vec<Leaf>,
 }
 
+/// What of a run's words, by their range, is selected.
+type Chosen<'a> = dyn FnMut(usize, &Range<usize>) -> Option<Range<usize>> + 'a;
+
 /// A stretch of a run's text.
 #[derive(Clone)]
 struct Leaf {
@@ -280,11 +283,7 @@ impl Selection {
     }
 
     /// Builds the document out of the runs; `selected` says what of a run's words, by their range, is selected.
-    fn build(
-        &self,
-        root: &mut Vec<Said>,
-        selected: &mut dyn FnMut(usize, &Range<usize>) -> Option<Range<usize>>,
-    ) {
+    fn build(&self, root: &mut Vec<Said>, selected: &mut Chosen<'_>) {
         fn inside<'a>(within: &'a mut Vec<Said>, standing: &Standing) -> &'a mut Vec<Said> {
             let found = within.iter().rposition(
                 |said| matches!(said, Said::Element { standing: own, .. } if own.key == standing.key),

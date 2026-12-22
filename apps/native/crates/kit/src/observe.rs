@@ -655,13 +655,15 @@ mod recording {
     /// Says the line painted last whole, where it was drawn cut.
     pub(super) fn says_whole(whole: gpui_kit::SharedString, window: &mut Window) {
         take_lines(window);
-        let last = FRAMES.with(|frames| {
-            let frames = frames.borrow();
-            frames.get(&key(window))?.lines.last().cloned()
+        FRAMES.with(|frames| {
+            let mut frames = frames.borrow_mut();
+            let last = frames
+                .get_mut(&key(window))
+                .and_then(|frame| frame.lines.last_mut());
+            if let Some(line) = last.filter(|line| line.text != whole) {
+                line.whole = Some(whole);
+            }
         });
-        if let Some(line) = last.filter(|line| line.text != whole) {
-            set_whole(&line, whole.to_string());
-        }
     }
 
     thread_local! {
