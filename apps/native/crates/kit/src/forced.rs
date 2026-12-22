@@ -141,6 +141,13 @@ impl<'a> Kind<'a> {
 pub trait Forcer {
     /// What is forced on the part `kind`, made now; called once for each part, in the order they are made.
     fn take(&self, kind: &Kind) -> Forced;
+
+    /// What is forced on the element of the CSS engine that is `kept` from one frame to the next, where the forcer
+    /// knows its elements: a selector read whole picks elements, not parts by what they say they are.
+    fn on(&self, kept: u64) -> Forced {
+        let _ = kept;
+        Forced::NONE
+    }
 }
 
 /// Forces the same states on every part: for a test that draws a part as forced.
@@ -153,6 +160,17 @@ impl Forcer for Forced {
 thread_local! {
     /// What forces states on the parts being made, the innermost last.
     static FORCERS: RefCell<Vec<Rc<dyn Forcer>>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Whether anything forces states where this is made.
+pub(crate) fn any() -> bool {
+    FORCERS.with(|forcers| !forcers.borrow().is_empty())
+}
+
+/// What is forced on an element of the CSS engine, by what it is from one frame to the next.
+pub(crate) fn on(kept: u64) -> Forced {
+    let forcers = FORCERS.with(|forcers| forcers.borrow().clone());
+    (forcers.iter()).fold(Forced::NONE, |forced, forcer| forced.or(forcer.on(kept)))
 }
 
 /// What is forced on the part being made, as what forces states around it picks it: nothing, outside the gallery.

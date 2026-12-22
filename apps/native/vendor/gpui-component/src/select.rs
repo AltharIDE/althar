@@ -639,8 +639,8 @@ where
                             v_flex()
                                 .occlude()
                                 .map(|this| match self.state.menu_width {
-                                    Length::Auto => this.w(bounds.size.width),
                                     Length::Definite(w) => this.w(w),
+                                    _ => this.w(bounds.size.width),
                                 })
                                 .popover_style(cx)
                                 .child(

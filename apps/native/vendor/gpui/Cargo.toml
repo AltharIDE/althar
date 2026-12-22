@@ -343,6 +343,7 @@ features = [
     "flexbox",
     "grid",
     "block_layout",
+    "calc",
 ]
 default-features = false
 

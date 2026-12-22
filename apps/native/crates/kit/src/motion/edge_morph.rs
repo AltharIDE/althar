@@ -35,7 +35,7 @@ use gpui_kit::{
     px, size, transparent_black,
 };
 
-use super::{ENTER, EXIT, MOVE, Transform, mix, moved, reduced_motion};
+use super::{ENTER, EXIT, MOVE, Moved, Transform, mix, moved, reduced_motion};
 
 /// How long what only one shape has waits before it fades in: what travels has all but landed by then.
 pub const FRESH_AFTER: Duration = Duration::from_millis(160);
@@ -340,6 +340,8 @@ pub struct Glider {
 
 pub struct Glided {
     scale: f32,
+    /// What of its move is less than a pixel, painted.
+    rest: Point<Pixels>,
     origin: Point<Pixels>,
 }
 
@@ -444,15 +446,20 @@ impl Element for Glider {
         if by != Point::default() || scale != 1. || self.fading {
             window.request_animation_frame();
         }
-        let about =
-            bounds.origin + by + point(bounds.size.width * origin.x, bounds.size.height * origin.y);
+        // Laid out by the whole pixels of its move, and painted by the rest, as [`super::Moved`] is.
+        let (whole, rest) = Moved::whole(by, window.scale_factor());
+        let about = bounds.origin
+            + whole
+            + point(bounds.size.width * origin.x, bounds.size.height * origin.y);
         let child = self.child.as_mut().expect("drawn once");
-        window.with_element_offset(by, |window| match scale {
-            1. => child.prepaint(window, cx),
-            _ => window.with_paint_scale(scale, about, |window| child.prepaint(window, cx)),
+        window.with_element_offset(whole, |window| {
+            Moved::painted(scale, rest, about, window, |window| {
+                child.prepaint(window, cx)
+            })
         });
         Glided {
             scale,
+            rest,
             origin: about,
         }
     }
@@ -468,12 +475,9 @@ impl Element for Glider {
         cx: &mut App,
     ) {
         let child = self.child.as_mut().expect("drawn once");
-        match glided.scale {
-            1. => child.paint(window, cx),
-            scale => {
-                window.with_paint_scale(scale, glided.origin, |window| child.paint(window, cx))
-            }
-        }
+        Moved::painted(glided.scale, glided.rest, glided.origin, window, |window| {
+            child.paint(window, cx)
+        });
     }
 }
 

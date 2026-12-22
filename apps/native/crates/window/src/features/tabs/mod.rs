@@ -3,6 +3,7 @@
 
 #[cfg(feature = "views")]
 pub mod bar_end;
+pub mod link_drafts;
 pub mod load;
 #[cfg(feature = "views")]
 pub mod load_view;

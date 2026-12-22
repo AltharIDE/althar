@@ -21,6 +21,7 @@ const checks = (on: Checks): Expectations => ({
   toBeAttached: (options) => on.toBeAttached(options),
   toBeDisabled: (options) => on.toBeDisabled(options),
   toBeEnabled: (options) => on.toBeEnabled(options),
+  toBeEditable: (options) => on.toBeEditable(options),
   toBeFocused: (options) => on.toBeFocused(options),
   toBeInViewport: (options) => on.toBeInViewport(options),
   toHaveAccessibleDescription: (description, options) => on.toHaveAccessibleDescription(description, options),
@@ -69,6 +70,7 @@ const loc = (locator: Locator): Loc => {
   const made: Loc = {
     ...scope(locator),
     first: () => loc(locator.first()),
+    inked: () => loc(locator.locator('span[style*="--syn-"]')),
     last: () => loc(locator.last()),
     nth: (index) => loc(locator.nth(index)),
     filter: ({ has, ...options }) => loc(locator.filter({ ...options, ...(has ? { has: locatorOf(has) } : {}) })),
@@ -79,6 +81,7 @@ const loc = (locator: Locator): Loc => {
     fill: (text) => locator.fill(text),
     press: (chord) => locator.press(chord),
     pressSequentially: (text) => locator.pressSequentially(text),
+    dropFiles: async (paths) => (await made.dragFiles(paths))(),
     waitFor: (options) => locator.waitFor(options),
     scrollIntoViewIfNeeded: () => locator.scrollIntoViewIfNeeded(),
     pickFiles: async (paths) => {
@@ -107,7 +110,8 @@ const loc = (locator: Locator): Loc => {
 
 /** Electron's app on `home`, launched as the specs launch it (support.ts, `launch`). */
 export const launchElectron = async (home: string, env: Record<string, string>, options: LaunchOptions): Promise<App> => {
-  const { electronApp, page } = await launch(home, env, options)
+  const { link, ...rest } = options
+  const { electronApp, page } = await launch(home, env, { ...rest, ...(link === undefined ? {} : { switches: [link] }) })
   const window: Win = {
     ...scope(page),
     keyboard: { press: (chord) => page.keyboard.press(chord), type: (text) => page.keyboard.type(text) },
@@ -149,7 +153,6 @@ export const launchElectron = async (home: string, env: Record<string, string>, 
   return {
     kind: 'electron',
     window,
-    crashRuntime,
     pasteFile: async (field, path) => {
       await electronApp.evaluate(
         async ({ clipboard, ClipboardItem }, [uri, name]) =>
@@ -165,6 +168,20 @@ export const launchElectron = async (home: string, env: Record<string, string>, 
     },
     clipboardText: () => electronApp.evaluate(({ clipboard }) => clipboard.readText()),
     chooseFolder: (path) => chooseFolder(electronApp, path),
+    saveInto: (into) =>
+      electronApp.evaluate(({ dialog }, folder) => {
+        const offered: Array<string> = []
+        ;(globalThis as { offered?: Array<string> }).offered = offered
+        dialog.showSaveDialog = (async (_window: unknown, options: Electron.SaveDialogOptions) => {
+          offered.push(options.defaultPath ?? '')
+          const name = (options.defaultPath ?? 'download').split(/[\\/]/).at(-1) ?? 'download'
+          return { canceled: false, filePath: `${folder}/${name}` }
+        }) as never
+      }, into),
+    savesOffered: () => electronApp.evaluate(() => (globalThis as { offered?: Array<string> }).offered ?? []),
+    // As a second launch of Althar on it, whose arguments Windows and Linux hand to the one running.
+    openLink: (link) => electronApp.evaluate(({ app }, argv) => void app.emit('second-instance', {}, argv, ''), ['althar', link]),
+    crashRuntime,
     close: () => electronApp.close(),
   }
 }

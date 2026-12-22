@@ -714,137 +714,139 @@ fn sync_tiles(
         let joined: Vec<&str> = errors.iter().map(|one| one.as_ref()).collect();
         parts.push(Problem::new((id.clone(), "errors"), joined.join(" ")).into_any_element());
     }
-    let cancel = {
+    let cancel = |name: &'static str| {
         let ask = ask.clone();
-        Button::new((id.clone(), "cancel"), t.cancel)
+        Button::new((id.clone(), name), t.cancel)
             .variant(ButtonVariant::Quiet)
             .on_click(move |_, _, cx| ask(Asking::Nothing, cx))
+            .into_any_element()
     };
-    match now {
-        Asking::Nothing => {}
-        Asking::On => {
-            let turn_on = {
-                let (ask, on_sync) = (ask.clone(), on_sync.clone());
-                Button::new((id.clone(), "turn-on"), t.turn_on)
-                    .variant(ButtonVariant::Signal)
-                    .on_click(move |_, window, cx| {
-                        ask(Asking::Nothing, cx);
-                        if let Some(on_sync) = &on_sync {
-                            on_sync(true, false, window, cx);
-                        }
-                    })
-            };
-            let mut targets = el(&STYLES, "targets")
-                .tag("ul")
-                .on(div().id((id.clone(), "targets")).role(Role::List))
-                .observed();
-            for target in &sync.targets {
-                let agent = agents.iter().find(|one| one.id == target.agent);
-                let adds: Vec<&str> = target.adds.iter().map(|one| one.as_ref()).collect();
-                targets =
-                    targets.child(
-                        el(&STYLES, "target")
-                            .tag("li")
-                            .on(div()
-                                .id((
-                                    id.clone(),
-                                    SharedString::from(format!("target-{}", target.agent)),
-                                ))
-                                .role(Role::ListItem))
-                            .observed()
-                            .child(
-                                el(&STYLES, "targetMark")
-                                    .tag("span")
-                                    .attr("aria-hidden", "true")
-                                    .element(agent_mark(agent, 13.)),
-                            )
-                            .child(el(&STYLES, "targetName").tag("span").text(
-                                agent.map_or_else(|| target.agent.clone(), |a| a.name.clone()),
-                            ))
-                            .child(
-                                el(&STYLES, "targetWhere truncate")
-                                    .tag("code")
-                                    .text(target.r#where.clone()),
-                            )
-                            .child(el(&STYLES, "targetAdds").tag("span").text(
-                                if adds.is_empty() {
-                                    t.nothing_to_add.to_owned()
-                                } else {
-                                    t.adds(&tw.and(&adds))
-                                },
-                            )),
-                    );
-            }
-            let mut leave_list = el(&STYLES, "leaveList")
-                .tag("ul")
-                .on(div().id((id.clone(), "leaves-list")).role(Role::List))
-                .observed();
-            for (at, line) in t.leave.iter().enumerate() {
-                leave_list = leave_list.child(
-                    El::new()
-                        .tag("li")
-                        .on(div()
-                            .id((id.clone(), SharedString::from(format!("leave-{at}"))))
-                            .role(Role::ListItem))
-                        .observed()
-                        .text(*line),
-                );
-            }
-            let body = el(&STYLES, "dialogBody").child(targets).child(
-                el(&STYLES, "leaves")
-                    .child(el(&STYLES, "leavesLabel").tag("span").text(t.leaves))
-                    .child(leave_list)
-                    .child(el(&STYLES, "quiet").tag("p").text(t.copy)),
-            );
-            let close = ask.clone();
-            parts.push(
-                Dialog::new((id.clone(), "keep"), t.keep_title, move |_, cx| {
-                    close(Asking::Nothing, cx)
+    // Each is drawn whether or not it is asked: one answered leaves its copy fading.
+    {
+        let turn_on = {
+            let (ask, on_sync) = (ask.clone(), on_sync.clone());
+            Button::new((id.clone(), "turn-on"), t.turn_on)
+                .variant(ButtonVariant::Signal)
+                .on_click(move |_, window, cx| {
+                    ask(Asking::Nothing, cx);
+                    if let Some(on_sync) = &on_sync {
+                        on_sync(true, false, window, cx);
+                    }
                 })
-                .description(format!("{} {}", t.keep_what, t.keep_later))
-                .width(600.)
-                .actions([cancel.into_any_element(), turn_on.into_any_element()])
-                .child(body)
-                .into_any_element(),
+        };
+        let mut targets = el(&STYLES, "targets")
+            .tag("ul")
+            .on(div().id((id.clone(), "targets")).role(Role::List))
+            .observed();
+        for target in &sync.targets {
+            let agent = agents.iter().find(|one| one.id == target.agent);
+            let adds: Vec<&str> = target.adds.iter().map(|one| one.as_ref()).collect();
+            targets = targets.child(
+                el(&STYLES, "target")
+                    .tag("li")
+                    .on(div()
+                        .id((
+                            id.clone(),
+                            SharedString::from(format!("target-{}", target.agent)),
+                        ))
+                        .role(Role::ListItem))
+                    .observed()
+                    .child(
+                        el(&STYLES, "targetMark")
+                            .tag("span")
+                            .attr("aria-hidden", "true")
+                            .element(agent_mark(agent, 13.)),
+                    )
+                    .child(
+                        el(&STYLES, "targetName")
+                            .tag("span")
+                            .text(agent.map_or_else(|| target.agent.clone(), |a| a.name.clone())),
+                    )
+                    .child(
+                        el(&STYLES, "targetWhere truncate")
+                            .tag("code")
+                            .text(target.r#where.clone()),
+                    )
+                    .child(
+                        el(&STYLES, "targetAdds")
+                            .tag("span")
+                            .text(if adds.is_empty() {
+                                t.nothing_to_add.to_owned()
+                            } else {
+                                t.adds(&tw.and(&adds))
+                            }),
+                    ),
             );
         }
-        Asking::Off => {
-            let take_back = {
-                let (ask, on_sync) = (ask.clone(), on_sync.clone());
-                Button::new((id.clone(), "take-back"), t.take_back)
-                    .variant(ButtonVariant::Quiet)
-                    .on_click(move |_, window, cx| {
-                        ask(Asking::Nothing, cx);
-                        if let Some(on_sync) = &on_sync {
-                            on_sync(false, true, window, cx);
-                        }
-                    })
-            };
-            let keep_them = {
-                let (ask, on_sync) = (ask.clone(), on_sync.clone());
-                Button::new((id.clone(), "keep-them"), t.keep_them).on_click(
-                    move |_, window, cx| {
-                        ask(Asking::Nothing, cx);
-                        if let Some(on_sync) = &on_sync {
-                            on_sync(false, false, window, cx);
-                        }
-                    },
-                )
-            };
-            let close = ask.clone();
-            parts.push(
-                Dialog::new((id.clone(), "stop"), t.off_title, move |_, cx| {
-                    close(Asking::Nothing, cx)
-                })
-                .description(t.off_what(added as f64))
-                .actions([
-                    cancel.into_any_element(),
-                    take_back.into_any_element(),
-                    keep_them.into_any_element(),
-                ])
-                .into_any_element(),
+        let mut leave_list = el(&STYLES, "leaveList")
+            .tag("ul")
+            .on(div().id((id.clone(), "leaves-list")).role(Role::List))
+            .observed();
+        for (at, line) in t.leave.iter().enumerate() {
+            leave_list = leave_list.child(
+                El::new()
+                    .tag("li")
+                    .on(div()
+                        .id((id.clone(), SharedString::from(format!("leave-{at}"))))
+                        .role(Role::ListItem))
+                    .observed()
+                    .text(*line),
             );
         }
+        let body = el(&STYLES, "dialogBody").child(targets).child(
+            el(&STYLES, "leaves")
+                .child(el(&STYLES, "leavesLabel").tag("span").text(t.leaves))
+                .child(leave_list)
+                .child(el(&STYLES, "quiet").tag("p").text(t.copy)),
+        );
+        let close = ask.clone();
+        parts.push(
+            Dialog::new((id.clone(), "keep"), t.keep_title, move |_, cx| {
+                close(Asking::Nothing, cx)
+            })
+            .description(format!("{} {}", t.keep_what, t.keep_later))
+            .open(now == Asking::On)
+            .width(600.)
+            .actions([cancel("cancel"), turn_on.into_any_element()])
+            .child(body)
+            .into_any_element(),
+        );
+    }
+    {
+        let take_back = {
+            let (ask, on_sync) = (ask.clone(), on_sync.clone());
+            Button::new((id.clone(), "take-back"), t.take_back)
+                .variant(ButtonVariant::Quiet)
+                .on_click(move |_, window, cx| {
+                    ask(Asking::Nothing, cx);
+                    if let Some(on_sync) = &on_sync {
+                        on_sync(false, true, window, cx);
+                    }
+                })
+        };
+        let keep_them = {
+            let (ask, on_sync) = (ask.clone(), on_sync.clone());
+            Button::new((id.clone(), "keep-them"), t.keep_them).on_click(move |_, window, cx| {
+                ask(Asking::Nothing, cx);
+                if let Some(on_sync) = &on_sync {
+                    on_sync(false, false, window, cx);
+                }
+            })
+        };
+        let close = ask.clone();
+        parts.push(
+            Dialog::new((id.clone(), "stop"), t.off_title, move |_, cx| {
+                close(Asking::Nothing, cx)
+            })
+            .open(now == Asking::Off)
+            .description(t.off_what(added as f64))
+            .actions([
+                cancel("cancel-off"),
+                take_back.into_any_element(),
+                keep_them.into_any_element(),
+            ])
+            .into_any_element(),
+        );
     }
     parts
 }

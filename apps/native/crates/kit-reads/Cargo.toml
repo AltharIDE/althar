@@ -18,6 +18,9 @@ regex = "=1.13.2"
 # GitHub-flavoured markdown read into its blocks, as marked's lexer reads it on the web.
 markdown = "=1.0.0"
 fancy-regex = "=0.14.0"
+# The HTML a markdown file is written with, read as a browser reads it.
+html5ever = "=0.27.0"
+markup5ever_rcdom = "=0.3.0"
 
 [dev-dependencies]
 serde_json.workspace = true

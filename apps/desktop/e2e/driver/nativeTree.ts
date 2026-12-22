@@ -38,6 +38,8 @@ export interface Element {
   readonly selected?: boolean
   readonly expanded?: boolean
   readonly disabled?: boolean
+  /** A field that can be read and not written in. */
+  readonly readOnly?: boolean
   readonly focused?: boolean
   /** A heading's level, where it says one. */
   readonly level?: number
@@ -81,6 +83,7 @@ export type Step =
   | { readonly by: 'text'; readonly text: string | RegExp; readonly options: TextOptions }
   | { readonly by: 'label'; readonly text: string | RegExp; readonly options: TextOptions }
   | { readonly by: 'placeholder'; readonly text: string | RegExp; readonly options: TextOptions }
+  | { readonly by: 'inked' }
   | { readonly by: 'first' }
   | { readonly by: 'last' }
   | { readonly by: 'nth'; readonly index: number }
@@ -303,7 +306,8 @@ const joined = (lines: ReadonlyArray<Line>): Line => {
   const boxes = lines.map((line) => line.bounds)
   const [x, y] = [Math.min(...boxes.map((box) => box.x)), Math.min(...boxes.map((box) => box.y))]
   return {
-    text: lines.map((line) => line.text.trim()).join(' '),
+    // A word broken after its own hyphen goes on, on the next line; any other line ends at a space.
+    text: lines.reduce((said, line) => (said === '' || /\S-$/.test(said) ? said + line.text.trim() : `${said} ${line.text.trim()}`), ''),
     bounds: {
       x,
       y,
@@ -363,7 +367,8 @@ export const resolve = (tree: Tree, steps: ReadonlyArray<Step>, from?: Found): A
       found = ordered(candidates.filter((candidate) => scopes.some((scope) => inside(scope, candidate))))
     } else {
       const some = found.filter((one): one is Found => one !== undefined)
-      if (step.by === 'first') found = some.slice(0, 1)
+      if (step.by === 'inked') found = some.filter((one) => 'element' in one && one.element.attrs?.['data-inked'] !== undefined)
+      else if (step.by === 'first') found = some.slice(0, 1)
       else if (step.by === 'last') found = some.slice(-1)
       else if (step.by === 'nth') found = some.slice(step.index, step.index + 1)
       else if (step.by === 'or') found = ordered([...some, ...resolve(tree, step.other)])
