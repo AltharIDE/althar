@@ -7,7 +7,6 @@ pub mod brands;
 pub mod chrome;
 pub mod frame;
 pub mod live;
-pub mod settings;
 pub mod style;
 pub mod window;
 
@@ -24,11 +23,11 @@ use crate::navigation::Place;
 pub use crate::features::board::screen::BoardScreen;
 pub use crate::features::home::view::HomeScreen;
 pub use crate::features::project::screen::ProjectScreen;
+pub use crate::features::settings::page::{SettingsScreen, SettingsState};
 pub use crate::features::task::screen::TaskScreen;
 pub use chrome::WindowChrome;
 pub use frame::Frame;
 pub use live::{Holds, Live, scope};
-pub use settings::SettingsScreen;
 pub use window::{Ask, Screen, WindowView};
 
 /// Puts in place what the window's views draw with: the kit's fonts and theme. Once, as the app starts.
@@ -56,6 +55,8 @@ pub enum Going {
     CloseTab(Place),
     /// A press on the window's bar.
     Bar(Bar),
+    /// Althar's settings, on a section or the one their tab was last on.
+    OpenSettings(Option<String>),
 }
 
 /// What is pressed on the window's bar, of its tabs.
@@ -71,8 +72,7 @@ pub enum Bar {
     },
     /// A project without a tab, from the bar's menu.
     Open(String),
-    /// The settings, on the section their tab was last on.
-    Settings,
+    /// The settings' tab closes; where it had the window, the first project's has it, else the home's.
     CloseSettings,
 }
 

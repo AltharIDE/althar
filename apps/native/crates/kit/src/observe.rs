@@ -172,6 +172,40 @@ pub struct Looped {
     pub settles: bool,
 }
 
+/// Whether what is drawn is recorded for the gallery to read: what only it reads isn't worked out otherwise.
+pub const READS: bool = cfg!(feature = "test-support");
+
+/// Where an element of the kit's CSS engine is in the tree it was drawn from: the tree, and its node there.
+pub type Place = (usize, u32);
+
+/// Something of what an element says, in the document's order ([`DomSaid::says`]).
+#[derive(Clone, Debug)]
+pub enum Says {
+    /// Words of its own, as they were given: before a `text-transform`, and whole where they are painted cut.
+    Words(gpui_kit::SharedString),
+    /// The element (or span) at this place, by what it says itself.
+    Element(Place),
+    /// What a foreign element drew at this place: the engine's elements in it, or else the lines it painted.
+    Slot(Place),
+}
+
+/// Paints what is drawn at a place of a tree, its lines recorded as that place's ([`Says::Slot`]).
+pub fn in_slot<R>(
+    slot: Place,
+    window: &mut gpui_kit::Window,
+    paint: impl FnOnce(&mut gpui_kit::Window) -> R,
+) -> R {
+    #[cfg(feature = "test-support")]
+    {
+        recording::in_slot(slot, window, paint)
+    }
+    #[cfg(not(feature = "test-support"))]
+    {
+        let _ = slot;
+        paint(window)
+    }
+}
+
 /// What a web element the kit's CSS engine draws is, for a play's `querySelector`: its tag, its module's classes (by
 /// their names in the module) and its attributes.
 #[derive(Clone, Debug, Default)]
@@ -181,6 +215,11 @@ pub struct DomSaid {
     pub attrs: Vec<(gpui_kit::SharedString, gpui_kit::SharedString)>,
     /// Its own words: its text children, joined, as Testing Library's `getNodeText` reads an element's.
     pub text: gpui_kit::SharedString,
+    /// All it says, its own words and its children's in their order, as `textContent` reads them.
+    pub says: Vec<Says>,
+    /// Where it is in its tree, and the place in another's it is drawn in, where it is the first element of its own.
+    pub place: Place,
+    pub within: Option<Place>,
     /// The elements set as spans in its line of text, which draw no element of their own.
     pub spans: Vec<DomSpan>,
     /// Its inline style (`style="…"`), property by property.
@@ -198,6 +237,9 @@ pub struct DomSpan {
     pub attrs: Vec<(gpui_kit::SharedString, gpui_kit::SharedString)>,
     /// Its own words, as [`DomSaid::text`].
     pub text: gpui_kit::SharedString,
+    /// All it says, as [`DomSaid::says`], and where it is, as [`DomSaid::place`].
+    pub says: Vec<Says>,
+    pub place: Place,
     /// The span it is in, by its index among the element's spans; `None` for one directly in the element.
     pub parent: Option<usize>,
 }
@@ -387,7 +429,7 @@ impl<E: gpui_kit::Element> ObservePart for E {}
 mod recording {
     use std::{
         cell::RefCell,
-        collections::HashMap,
+        collections::{HashMap, HashSet},
         hash::{Hash, Hasher},
         ops::Range,
     };
@@ -476,6 +518,14 @@ mod recording {
         pub visible: bool,
         /// Its own words ([`super::DomSaid::text`]).
         pub text: gpui_kit::SharedString,
+        /// All it says, where it is and what it is drawn in ([`super::DomSaid::says`], [`super::DomSaid::place`]).
+        pub says: Vec<super::Says>,
+        pub place: super::Place,
+        pub within: Option<super::Place>,
+        /// The node of the accessibility tree that is this very element, where it has one ([`Node::id`]).
+        pub node: Option<u64>,
+        /// The focus it takes and how far it scrolls, where it does either.
+        pub interactive: Option<gpui_kit::KeptInteractive>,
         /// The spans in its line of text ([`super::DomSaid::spans`]).
         pub spans: Vec<super::DomSpan>,
         /// Its inline style ([`super::DomSaid::style`]).
@@ -495,8 +545,38 @@ mod recording {
         })
     }
 
+    /// The lines painted at each place of a tree a foreign element was drawn at ([`super::Says::Slot`]).
+    pub fn slots(window: &Window) -> HashMap<super::Place, Range<usize>> {
+        FRAMES.with(|frames| {
+            frames
+                .borrow()
+                .get(&key(window))
+                .map(|frame| frame.slots.clone())
+                .unwrap_or_default()
+        })
+    }
+
+    pub(super) fn in_slot<R>(
+        slot: super::Place,
+        window: &mut Window,
+        paint: impl FnOnce(&mut Window) -> R,
+    ) -> R {
+        let start = take_lines(window);
+        let painted = paint(window);
+        let end = take_lines(window);
+        FRAMES.with(|frames| {
+            if let Some(frame) = frames.borrow_mut().get_mut(&key(window)) {
+                frame.slots.insert(slot, start..end);
+            }
+        });
+        painted
+    }
+
     #[derive(Default)]
     struct Frame {
+        /// Which of the frame's nodes, and of the window's kept interactive elements, an element of the engine's is.
+        claimed: (HashSet<usize>, HashSet<usize>),
+        slots: HashMap<super::Place, Range<usize>>,
         nodes: Vec<Node>,
         parts: Vec<Part>,
         dom: Vec<Dom>,
@@ -800,17 +880,44 @@ mod recording {
                         lines: 0..0,
                         visible: false,
                         text: said.text.clone(),
+                        says: said.says.clone(),
+                        place: said.place,
+                        within: said.within,
+                        node: None,
+                        interactive: None,
                         spans: said.spans.clone(),
                         style: said.style.clone(),
                         computed: said.computed.clone(),
                     });
-                    frame.dom.len() - 1
+                    (frame.dom.len() - 1, frame.nodes.len())
                 });
+                let (index, nodes) = index;
+                let kept = window.kept_interactive().len();
                 DOM_STACK.with(|stack| stack.borrow_mut().push(index));
                 let prepainted = self
                     .inner
                     .prepaint(id, inspector, bounds, layout, window, cx);
                 DOM_STACK.with(|stack| stack.borrow_mut().pop());
+                // The node and the interactive element that are this one: the first since it began, where it was laid
+                // out in its box and is nothing it holds.
+                FRAMES.with(|frames| {
+                    let mut frames = frames.borrow_mut();
+                    let Some(frame) = frames.get_mut(&key(window)) else {
+                        return;
+                    };
+                    let own = (frame.nodes.get(nodes))
+                        .filter(|node| node.laid == bounds)
+                        .map(|node| node.id);
+                    if own.is_some() && frame.claimed.0.insert(nodes) {
+                        frame.dom[index].node = own;
+                    }
+                    let own = window.kept_interactive().get(kept);
+                    if let Some(own) = own.filter(|own| own.bounds == bounds)
+                        && frame.claimed.1.insert(kept)
+                    {
+                        frame.dom[index].interactive = Some(own.clone());
+                    }
+                });
                 return (prepainted, Some(Recorded::Dom(index)));
             }
             // A part a component named, round the engine's own of that name: one element, which it names already.

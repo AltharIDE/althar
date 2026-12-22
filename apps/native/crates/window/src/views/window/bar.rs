@@ -15,12 +15,10 @@ use crate::views::{Bar, Going};
 
 /// The settings' tab, as a stop between the home's and the projects'.
 const SETTINGS_STOP: &str = "settings";
-/// The settings' first section, which their tab opens on before it was on one.
-const FIRST_SECTION: &str = "agents";
 
 impl WindowView {
     /// The projects with a tab, in their order, on the workspace on show.
-    fn open_tabs(&self) -> Vec<String> {
+    pub(super) fn open_tabs(&self) -> Vec<String> {
         let workspace = &self.navigator.asked().workspace;
         self.navigator
             .tabs()
@@ -70,33 +68,33 @@ impl WindowView {
     pub(super) fn on_bar(&mut self, bar: Bar, cx: &mut Context<WindowView>) {
         match bar {
             Bar::Select(None) => {
-                self.tabs.change(|kept| tabs::Kept {
-                    home: None,
-                    ..kept.clone()
-                });
+                self.tabs.change(tabs::home_opened);
                 self.go(self.home_place(), cx);
             }
             Bar::Select(Some(id)) | Bar::Open(id) => self.go(self.place_of_tab(&id), cx),
             Bar::CloseHome => {
-                let open = self.open_tabs();
-                let settings = self.tabs.kept().and_then(|kept| kept.settings);
-                if open.is_empty() && settings.is_none() {
+                // Where another tab is left to have the window: the first project's, else the settings'.
+                let first = self.open_tabs().into_iter().next();
+                let settings = self.tabs.kept().is_some_and(|kept| kept.settings.is_some());
+                if first.is_none() && !settings {
                     return;
                 }
-                self.tabs.change(|kept| tabs::Kept {
-                    home: Some(false),
-                    ..kept.clone()
-                });
-                self.leave_dismissed_home(cx);
+                self.tabs.change(tabs::home_dismissed);
+                if matches!(self.navigator.asked().at, At::Home { .. }) {
+                    match first {
+                        Some(first) => self.go(self.place_of_tab(&first), cx),
+                        None => self.open_settings(None, cx),
+                    }
+                }
             }
             Bar::Reorder { id, before } => {
                 self.tabs
                     .change(|kept| tabs::moved(kept, &id, before.as_deref()));
                 self.tabs_kept();
             }
-            Bar::Settings => self.open_settings(cx),
             Bar::CloseSettings => {
                 self.tabs.change(tabs::settings_closed);
+                self.settings.remove(&self.navigator.asked().workspace);
                 // The tab after the settings' has the window: the first project's, else the home's.
                 if matches!(self.navigator.asked().at, At::Settings { .. }) {
                     let next = self.open_tabs().into_iter().next();
@@ -107,29 +105,31 @@ impl WindowView {
         cx.notify();
     }
 
-    fn open_settings(&mut self, cx: &mut Context<WindowView>) {
-        let section = self
-            .tabs
-            .kept()
-            .and_then(|kept| kept.settings)
-            .unwrap_or_else(|| FIRST_SECTION.to_owned());
+    /// Althar's settings, on `section` or the one their tab was last on.
+    pub(super) fn open_settings(&mut self, section: Option<String>, cx: &mut Context<WindowView>) {
+        let section = section
+            .or_else(|| self.tabs.kept()?.settings)
+            .unwrap_or_else(|| tabs::FIRST_SECTION.to_owned());
         let workspace = self.navigator.asked().workspace.clone();
         self.go(Place::on(workspace, At::Settings { section }), cx);
     }
 
-    /// With Home dismissed, the window never rests on it: a launch starts there, and so does what goes home on its own.
-    pub(super) fn leave_dismissed_home(&mut self, cx: &mut Context<WindowView>) {
-        let Some(kept) = self.tabs.kept().filter(|kept| kept.home == Some(false)) else {
-            return;
-        };
-        if !matches!(self.navigator.asked().at, At::Home { .. }) {
-            return;
-        }
-        if let Some(first) = self.open_tabs().into_iter().next() {
-            self.go(self.place_of_tab(&first), cx);
-        } else if kept.settings.is_some() {
-            self.open_settings(cx);
-        }
+    /// Where Home is dismissed, the window never rests on it while a project has a tab: a launch starts there, and so
+    /// does what goes home on its own.
+    pub(super) fn not_home(&self, place: Place) -> Place {
+        let dismissed = matches!(place.at, At::Home { .. })
+            && self
+                .tabs
+                .kept()
+                .is_some_and(|kept| kept.home == Some(false));
+        let first = self
+            .navigator
+            .tabs()
+            .iter()
+            .filter(|_| dismissed)
+            .find(|tab| tab.workspace == place.workspace)
+            .cloned();
+        first.unwrap_or(place)
     }
 
     /// The bar's own keys: a tab by its number, and the next or the last by Control-Tab. Whether it was one.
@@ -169,7 +169,7 @@ impl WindowView {
             let step = if modifiers.shift { -1 } else { 1 };
             let next = beside(&stops, current.as_deref(), step, home);
             if next.as_deref() == Some(SETTINGS_STOP) {
-                self.on_bar(Bar::Settings, cx);
+                self.open_settings(None, cx);
             } else {
                 self.on_bar(Bar::Select(next), cx);
             }
@@ -234,9 +234,9 @@ impl WindowView {
             maximized: window.is_maximized(),
             ..ProjectTabsProps::default()
         };
-        let says = |bar: Bar| {
+        let says = |going: Going| {
             let goes = self.goes.clone();
-            move |_: &mut Window, cx: &mut App| goes.tell(Going::Bar(bar.clone()), cx)
+            move |_: &mut Window, cx: &mut App| goes.tell(going.clone(), cx)
         };
         let (selects, closes, orders, opens) = (
             self.goes.clone(),
@@ -264,12 +264,12 @@ impl WindowView {
                 )
             })
             .on_open(move |id, _, cx| opens.tell(Going::Bar(Bar::Open(id.to_string())), cx))
-            .on_open_home(says(Bar::Select(None)))
+            .on_open_home(says(Going::Bar(Bar::Select(None))))
             .when(!open.is_empty() || settings, |bar| {
-                bar.on_close_home(says(Bar::CloseHome))
+                bar.on_close_home(says(Going::Bar(Bar::CloseHome)))
             })
-            .on_select_settings(says(Bar::Settings))
-            .on_close_settings(says(Bar::CloseSettings))
+            .on_select_settings(says(Going::OpenSettings(None)))
+            .on_close_settings(says(Going::Bar(Bar::CloseSettings)))
             .when_some(
                 self.workspaces_menu
                     .as_ref()

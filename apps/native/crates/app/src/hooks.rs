@@ -471,15 +471,6 @@ fn window_facts(window: &Window, cx: &App) -> Value {
     })
 }
 
-/// A part drawn at no opacity, as a tab's × until the tab is pointed at: there to be pressed, and visible as Playwright
-/// has it, which counts what has a box and isn't `visibility: hidden`.
-fn faded(element: &ElementSnapshot, node: Option<&observe::Node>) -> bool {
-    let bounds = element.bounds();
-    node.is_some_and(|node| node.opacity == 0.)
-        && bounds.size.width > px(0.)
-        && bounds.size.height > px(0.)
-}
-
 /// An observed part, as the driver reads it: with what the kit says of the same part, where it is one of the kit's
 /// (`observe::nodes`), its web element's attributes and its heading's level.
 fn element(element: &ElementSnapshot, node: Option<&observe::Node>) -> Value {
@@ -491,7 +482,8 @@ fn element(element: &ElementSnapshot, node: Option<&observe::Node>) -> Value {
         "description": element.description(),
         "placeholder": element.placeholder(),
         "bounds": bounds(element.bounds()),
-        "visible": element.visible() || faded(element, node),
+        // Playwright's `toBeVisible` counts a part with an opacity of 0, as a tab's × before it is pointed at.
+        "visible": element.visible() || element.transparent(),
     });
     for (name, state) in [
         ("checked", element.checked()),
