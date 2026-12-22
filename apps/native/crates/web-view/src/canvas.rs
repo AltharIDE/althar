@@ -102,12 +102,18 @@ impl CanvasPage {
             Ok(page) => {
                 let shown = self.web.clone();
                 let view = cx.new(|cx| PageView::watching(shown, page, events, cx));
-                self.page = Some((view, page));
                 self.ground = laid.zip(self.web.devtools(page)).map(|(laid, devtools)| {
                     Ground::start(devtools, laid, move |news| {
                         let _ = say.send_blocking(news);
                     })
                 });
+                // Boards are moved around with the middle button, from wherever it is pressed.
+                if let Some(ground) = self.ground.clone() {
+                    view.update(cx, |view, _| {
+                        view.panned_by(Box::new(move |hold| ground.hold(hold)));
+                    });
+                }
+                self.page = Some((view, page));
             }
             Err(why) => self.failed = Some(format!("{why:?}").into()),
         }

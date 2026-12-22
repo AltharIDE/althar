@@ -78,6 +78,11 @@ pub fn proxy_for(url: &str, found: &Found) -> Option<String> {
     }
 }
 
+/// The proxy the app's own request to `url` goes through; none for direct.
+pub fn system_proxy_for(url: &str) -> Option<String> {
+    proxy_for(url, found())
+}
+
 /// rustls on ring, which has no post-quantum key exchange (aws-lc has, at the cost of a C build): the classical ones,
 /// which every server Althar asks offers.
 #[allow(deprecated)]
@@ -87,7 +92,7 @@ fn ring() -> Arc<rustls::crypto::CryptoProvider> {
 
 /// An agent for a request to `url`, waiting at most `timeout` for it whole; none for no limit.
 pub fn agent_for(url: &str, timeout: Option<Duration>) -> Agent {
-    let proxy = proxy_for(url, found()).and_then(|proxy| Proxy::new(&proxy).ok());
+    let proxy = system_proxy_for(url).and_then(|proxy| Proxy::new(&proxy).ok());
     let tls = TlsConfig::builder()
         .root_certs(roots())
         .unversioned_rustls_crypto_provider(ring())

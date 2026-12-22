@@ -16,9 +16,7 @@ pub fn reaches_althar(address: &str, listening: &[u16]) -> bool {
         return false;
     }
     let host = url.host_str().unwrap_or("").to_ascii_lowercase();
-    let loopback =
-        LOOPBACK.contains(&host.as_str()) || is_127(&host) || host.ends_with(".localhost");
-    if !loopback {
+    if !is_loopback(&host) {
         return false;
     }
     // `Url` gives no port where it is the scheme's own.
@@ -30,6 +28,12 @@ pub fn reaches_althar(address: &str, listening: &[u16]) -> bool {
             80
         });
     listening.contains(&port)
+}
+
+/// Whether a host is this computer by its name.
+pub fn is_loopback(host: &str) -> bool {
+    let host = host.to_ascii_lowercase();
+    LOOPBACK.contains(&host.as_str()) || is_127(&host) || host.ends_with(".localhost")
 }
 
 fn is_127(host: &str) -> bool {
