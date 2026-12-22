@@ -33,6 +33,7 @@ use althar_web::install::{Installer, State};
 use althar_web::protocol::{
     Button, DragKind, FromHelper, KeyKind, MouseKind, PageId, Purpose, ToHelper,
 };
+use althar_web::tunnels::Way;
 use althar_web::web::{Opening, PageEvent, Web};
 use althar_words::words;
 use gpui_kit::{
@@ -63,6 +64,8 @@ pub struct PageView {
     title: String,
     loading: bool,
     profile: Option<String>,
+    /// The one run it is of, where it is a preview's: its tunnel's secrets, and the origins it may reach.
+    confined: Option<(Vec<Way>, Vec<String>)>,
     page: Option<PageId>,
     /// Whether the page is this view's, closed as it goes; an agent's page it only shows is not.
     owns: bool,
@@ -145,6 +148,7 @@ impl PageView {
             title: String::new(),
             loading: false,
             profile,
+            confined: None,
             page: None,
             owns: true,
             marked: None,
@@ -166,6 +170,16 @@ impl PageView {
             _hearing: hearing,
             tell,
         }
+    }
+
+    /// Confines it to the origin it opens at, as a preview of one run on a worker is: nothing of it is kept, and it reaches
+    /// nothing else. Its requests there carry the tunnel's secrets.
+    pub fn confined(mut self, ways: Vec<Way>) -> Self {
+        let origins = (ways.iter())
+            .flat_map(|way| [format!("http://{}", way.host), format!("ws://{}", way.host)])
+            .collect();
+        self.confined = Some((ways, origins));
+        self
     }
 
     /// Shows a page someone else holds (an agent's, `althar_web::beside`), from what it says: laid out at the size this
@@ -192,6 +206,7 @@ impl PageView {
             title: String::new(),
             loading: false,
             profile: None,
+            confined: None,
             page: Some(page),
             owns: false,
             marked: None,
@@ -498,17 +513,26 @@ impl PageView {
             }
             None if self.standing == Standing::Opening && self.web.has_cef() => {
                 let tell = self.tell.clone();
+                let (purpose, ways, allowed) = match self.confined.clone() {
+                    // One with nowhere it may go would be let go anywhere.
+                    Some((_, allowed)) if allowed.is_empty() => {
+                        self.standing = Standing::Gone;
+                        return;
+                    }
+                    Some((ways, allowed)) => (Purpose::Preview, ways, allowed),
+                    None => (Purpose::Beside, Vec::new(), Vec::new()),
+                };
                 let opening = Opening {
                     url: self.url.clone(),
                     width,
                     height,
                     scale,
-                    purpose: Purpose::Beside,
+                    purpose,
                     profile: self.profile.clone(),
                     listening: Vec::new(),
-                    allowed: Vec::new(),
+                    allowed,
                 };
-                match self.web.open(opening, move |event| {
+                match self.web.open_through(opening, ways, move |event| {
                     let _ = tell.send_blocking(Heard::Page(event));
                 }) {
                     Ok(page) => self.page = Some(page),

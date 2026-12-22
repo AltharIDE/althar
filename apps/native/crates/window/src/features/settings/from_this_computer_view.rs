@@ -18,13 +18,14 @@ static STYLES: Module = Module::new("renderer/features/settings/setting/Settings
 pub fn line(line: Line, add: impl Fn(&mut App) + 'static) -> AnyElement {
     let mut names = el(&STYLES, "fromHereNames")
         .tag("ul")
-        .on(div().id("from-here-names").role(Role::List));
+        .on(div().id("from-here-names").role(Role::List))
+        .observed();
     for name in line.names {
         let item = div()
             .id(format!("from-here-{name}"))
             .role(Role::ListItem)
             .aria_label(name.clone());
-        names = names.child(El::new().tag("li").on(item).text(name));
+        names = names.child(El::new().tag("li").on(item).observed().text(name));
     }
     names = names.when_some(line.more, |names, more| {
         names.child(el(&STYLES, "fromHereMore").tag("li").text(more))

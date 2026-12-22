@@ -44,6 +44,8 @@ mod pages;
 mod picture;
 mod pictures;
 mod places;
+mod previews;
+mod prompts;
 mod quitting;
 mod save_picture;
 mod setups;
@@ -109,6 +111,8 @@ const CARET_RESTS: std::time::Duration = std::time::Duration::from_secs(10);
 
 fn main() {
     let started = Instant::now();
+    #[cfg(feature = "test-hooks")]
+    hooks::fix_clock();
     let places = Places::here();
     // One Althar for each profile: a second launch hands its arguments to the first, which comes forward, and goes.
     let launches = match instance::claim(
@@ -268,6 +272,7 @@ fn main() {
     application.run(move |cx: &mut App| {
         // Asked before anything else, as a Mac says it in the event being heard now.
         let background = packaged() && althar_shell::preferences::login::opened_at_login(&argv);
+        watch_lag(services.log().clone(), cx);
         gpui_kit::base::init(cx);
         // A field's caret rests, showing, once nothing was typed for ten seconds, as GTK's does: each blink draws the window.
         let blink = gpui_kit::base::input::CursorBlink::default();
@@ -275,6 +280,7 @@ fn main() {
         // By which Windows keeps Althar's windows and its Start menu entry one in the taskbar.
         cx.set_app_identity(althar_shell::APP_ID, "Althar");
         althar_window::views::init(cx);
+        prompts::set_up(cx);
         let workspaces = Workspaces::new();
         let opened = state::open(&window_folder);
         althar_window::shared::composer::crops::keep_in(&opened.saved, &window_folder);
@@ -358,6 +364,7 @@ fn main() {
         let shell = Rc::new(Shell {
             chrome,
             here: Here::new(runtime, workspaces.clone()),
+            previews: previews::Previews::new(workspaces.clone(), cx),
             workspaces,
             elsewhere,
             pictures,
@@ -558,6 +565,8 @@ pub(crate) struct Shell {
     host: Hosted,
     /// What serves each window its own workspace's pictures.
     pictures: pictures::Pictures,
+    /// The runs on workers seen from windows of workspaces elsewhere.
+    previews: Rc<previews::Previews>,
 }
 
 /// What the system says of `althar://` links. A Mac's Info.plist and Linux's desktop files name the scheme as they are
@@ -1178,6 +1187,7 @@ impl Shell {
                 services.quit(|| {
                     runtime.stop();
                 });
+                pages::quit();
                 let _ = stopped.send_blocking(());
             });
         if stopping.is_err() {
@@ -1293,6 +1303,23 @@ fn window_size() -> Option<(f32, f32)> {
     let asked = std::env::var("ALTHAR_WINDOW_SIZE").ok()?;
     let (width, height) = asked.split_once('x')?;
     Some((width.trim().parse().ok()?, height.trim().parse().ok()?))
+}
+
+/// How often this thread is asked for a turn, to hear how late it gives one.
+const LAG_LOOKS: std::time::Duration = std::time::Duration::from_millis(50);
+
+/// Says in main.log each few seconds in which this thread, which draws every window, ran late (`lag.ts`).
+fn watch_lag(log: althar_shell::diagnostics::logs::MainLog, cx: &App) {
+    let meter = althar_shell::diagnostics::lag::LagMeter::default();
+    meter.watch(log);
+    cx.spawn(async move |cx| {
+        loop {
+            let asked = std::time::Instant::now();
+            cx.background_executor().timer(LAG_LOOKS).await;
+            meter.ran_late(asked.elapsed().saturating_sub(LAG_LOOKS));
+        }
+    })
+    .detach();
 }
 
 #[cfg(test)]

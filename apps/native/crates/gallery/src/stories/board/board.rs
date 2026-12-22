@@ -5,8 +5,8 @@ use std::rc::Rc;
 
 use althar_kit::foundations::vocabulary::BoardLane;
 use althar_kit_board::{
-    Board, BoardColumn, BoardFolds, LaneChoice, LaneCount, LaneOrder, LaneShelf, board_divider,
-    board_empty,
+    Board, BoardColumn, BoardFolds, KeptRow, KeptRowProps, LaneChoice, LaneCount, LaneOrder,
+    LaneShelf, board_divider, board_empty, board_list,
 };
 use gpui_kit::{AnyElement, App, IntoElement, ParentElement as _, SharedString, Window, div};
 
@@ -56,6 +56,9 @@ fn board(props: &Props, _: &mut Window, _: &mut App) -> AnyElement {
             }))
         });
     }
+    if let Some(on) = props.handler("onPointerLane") {
+        board = board.on_pointer_lane(move |lane, _, _| on.call(lane.map(BoardLane::as_str)));
+    }
     board.into_any_element()
 }
 
@@ -75,7 +78,36 @@ fn choice<T: serde::de::DeserializeOwned>(props: &Props, key: &str) -> Option<La
     })
 }
 
-fn column(props: &Props, _: &mut Window, _: &mut App) -> AnyElement {
+/// The rows `Finishing` puts on its Kept shelf, which its first render doesn't show.
+fn kept_rows(id: &gpui_kit::ElementId) -> AnyElement {
+    let at = |key: &'static str| gpui_kit::ElementId::from((id.clone(), key));
+    let row = |key: &'static str, title: &'static str, when: &'static str| {
+        let given = KeptRowProps {
+            title: title.into(),
+            at: when.into(),
+            ..KeptRowProps::default()
+        };
+        KeptRow::new(at(key), given)
+            .on_open(|_, _| {})
+            .on_done(|_, _| {})
+            .into_any_element()
+    };
+    let rows = [
+        row(
+            "kept-links",
+            "Prototype: link cards that belong to their messages",
+            "kept 2d ago",
+        ),
+        row(
+            "kept-limits",
+            "Spike: can Althar read Codex’s rate limits",
+            "kept 5h ago",
+        ),
+    ];
+    board_list(&at("kept-list"), rows).into_any_element()
+}
+
+fn column(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
     let lane = props
         .get::<BoardLane>("lane")
         .expect("a BoardColumn has its lane");
@@ -84,7 +116,20 @@ fn column(props: &Props, _: &mut Window, _: &mut App) -> AnyElement {
     if let Some(filled) = props.get::<bool>("filled") {
         column = column.filled(filled);
     }
-    if let Some(shelves) = choice::<LaneShelf>(props, "shelves") {
+    if let Some(mut shelves) = choice::<LaneShelf>(props, "shelves") {
+        // `Finishing` keeps the shelf shown, and draws each one's rows.
+        if props.story() == "board-board--finished" {
+            let first = shelves.value.clone();
+            let shelf = window.use_keyed_state((props.id(), "shelf"), cx, move |_, _| first);
+            shelves.value = shelf.read(cx).clone();
+            if shelves.value == "kept" {
+                column = column.children([kept_rows(&props.id())]);
+            }
+            shelves.on_change = Rc::new(move |value, window, cx| {
+                shelf.update(cx, |shelf, _| *shelf = value);
+                window.refresh();
+            });
+        }
         column = column.shelves(shelves);
     }
     if let Some(order) = choice::<LaneOrder>(props, "order") {
@@ -350,6 +395,9 @@ fn kestrel(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
     }
     if let Some(narrowest) = props.var("--lane-min").and_then(|min| props.css_px(&min)) {
         board = board.narrowest(narrowest);
+    }
+    if let Some(on) = props.handler("onPointerLane") {
+        board = board.on_pointer_lane(move |lane, _, _| on.call(lane.map(BoardLane::as_str)));
     }
     board.into_any_element()
 }

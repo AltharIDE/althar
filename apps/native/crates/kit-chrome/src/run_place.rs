@@ -1051,6 +1051,13 @@ impl RenderOnce for Places {
             (None, None) => None,
         };
 
+        // What it found, said as it changes: nothing, before anything is typed.
+        let found: SharedString = match (typed, rows.is_empty()) {
+            (false, _) => SharedString::default(),
+            (true, true) => t.none(words.trim()).into(),
+            (true, false) => t.count(rows.len() as f64).into(),
+        };
+
         // `.picker { height: min(460px, 66vh) }`: its height stays as it is typed in.
         el(&STYLES, "picker")
             .id(id.clone())
@@ -1060,13 +1067,8 @@ impl RenderOnce for Places {
                 El::new()
                     .tag("span")
                     .attr("aria-live", "polite")
-                    .when(typed, |live| {
-                        live.element(VisuallyHidden::new(if rows.is_empty() {
-                            t.none(words.trim())
-                        } else {
-                            t.count(rows.len() as f64)
-                        }))
-                    }),
+                    .element(althar_kit::aria::says((id.clone(), "found"), found.clone()))
+                    .when(typed, |live| live.element(VisuallyHidden::new(found))),
             )
             .children(hosts)
             .child(results)

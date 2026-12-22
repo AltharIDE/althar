@@ -223,6 +223,7 @@ fn state_word(state: ChangeState) -> &'static str {
 fn link(id: ElementId, url: String, name: Option<String>, classes: &'static str) -> El {
     el(&SET, classes)
         .tag("a")
+        .attr("href", url.clone())
         .on(div()
             .id(id)
             .role(Role::Link)
@@ -330,6 +331,7 @@ fn head(id: &ElementId, props: &ChangeSetProps, push: Option<AnyElement>) -> El 
     let title = match (&props.branch, state) {
         (Some(branch), ChangeState::Branch) => el(&SET, "branch")
             .tag("span")
+            .attr("title", branch.clone())
             .element(Icon::new(IconName::Branch).size(13.))
             .child(el(&SET, "branchName").tag("span").text(branch.clone())),
         _ => el(&SET, "prName").tag("span").text(state_word(state)),
@@ -582,6 +584,7 @@ pub fn checks_line_of(
         el(&SET, "mark").tag("span").child(mark),
         el(&SET, "said")
             .tag("span")
+            .attr("title", whole.clone())
             .text(said)
             .when_some(how, |said, how| {
                 said.child(el(&SET, "went").tag("span").text(how))

@@ -3,13 +3,14 @@
 //! Althar's own Markdown, a drawing and a picture as pictures, a page, boards and a file in its viewer in the app's web
 //! content.
 //!
-//! Not here yet: a comment on the words selected in a document (Markdown has no selection), and the artifact's room.
+//! Words of a document are selected in it, and a comment written then is on them.
 
 use std::rc::Rc;
 use std::sync::Arc;
 
 use althar_contract::{CanvasKind, CanvasSummary, CanvasVersionFacts};
 use althar_kit::observe::Observe as _;
+use althar_kit::text::{Selection, selectable};
 use althar_kit_browser::{CommentBox, CommentBoxProps, PageBox, Room};
 use althar_kit_reads::markdown::{Markdown, MarkdownSize};
 use althar_kit_thread::canvas_panel::{
@@ -18,7 +19,7 @@ use althar_kit_thread::canvas_panel::{
 };
 use althar_words::words;
 use gpui_kit::{
-    AnyElement, AnyView, App, Context, Entity, FocusHandle, Image, ImageFormat,
+    AnyElement, AnyView, App, AppContext as _, Context, Entity, FocusHandle, Image, ImageFormat,
     InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Pixels, Render, Role,
     SMOOTH_SVG_SCALE_FACTOR, SharedString, Size, StatefulInteractiveElement as _, Styled as _,
     Subscription, Task, WeakEntity, Window, canvas, div, img, prelude::FluentBuilder as _, px,
@@ -27,12 +28,13 @@ use gpui_kit::{
 
 use super::actions::{self, DownloadFormat, Downloading};
 use super::artifacts::Then;
-use super::model::{CanvasModel, Drawn, OpenCanvas, number_of, on_board, pins_of};
+use super::model::{CanvasModel, Drawn, OpenCanvas, Passage, number_of, on_board, pins_of};
+use super::passage::passage_in;
 use super::save::SaveModel;
 use crate::features::browser::host::{
     self, CanvasAt, CanvasDownload, CanvasNews, CanvasPlace, CanvasPointed, Chip, FileAt,
 };
-use crate::shared::composer::comments::{CommentOn, Comments, Hearing};
+use crate::shared::composer::comments::{CommentOn, Comments, GatheredComment, Hearing};
 use crate::shared::composer::picked::sized;
 use crate::views::live::{Live, scope};
 
@@ -98,6 +100,12 @@ pub struct CanvasScreen {
     comment_asked: u32,
     /// The chip its own view draws was pressed: acted on as the panel is drawn, which has the window.
     pressed: Option<Pressed>,
+    /// What is selected in a document, the version it is of, and what of it a comment would be on: the last there was
+    /// too, since pressing Comment may let go of it.
+    selecting: Entity<Selection>,
+    selecting_in: Option<u32>,
+    passage: Option<Passage>,
+    last_passage: Option<Passage>,
     focus: FocusHandle,
     on_close: Act,
     on_artifact: Option<Act>,
@@ -155,7 +163,24 @@ impl CanvasScreen {
         let hearing = draft
             .as_ref()
             .map(|draft| (draft.comments).subscribe(&draft.key, move || changed.changed()));
+        let selecting = cx.new(|_| Selection::new());
+        cx.observe(&selecting, |this, selecting, cx| {
+            let selecting = selecting.read(cx);
+            let passage = passage_in(&selecting.text(), &selecting.page());
+            if passage != this.passage {
+                if passage.is_some() {
+                    this.last_passage = passage.clone();
+                }
+                this.passage = passage;
+                cx.notify();
+            }
+        })
+        .detach();
         CanvasScreen {
+            selecting,
+            selecting_in: None,
+            passage: None,
+            last_passage: None,
             model,
             writing: None,
             finding: Task::ready(()),
@@ -299,6 +324,27 @@ impl CanvasScreen {
             Some(Drawn::Markdown(_)) => true,
             None => false,
         }
+    }
+
+    /// What the person wrote as they pressed Comment, on the words selected then or on all of it; what was selected is let
+    /// go of, being the comment's now.
+    fn comment(
+        &mut self,
+        note: &str,
+        on: Option<&str>,
+        cx: &mut Context<CanvasScreen>,
+    ) -> Option<GatheredComment> {
+        self.selecting
+            .update(cx, |selecting, cx| selecting.clear(cx));
+        let Some(text) = on else {
+            return self.model.whole_comment(note);
+        };
+        let kept = self.last_passage.clone().filter(|kept| kept.text == text);
+        let passage = kept.unwrap_or_else(|| Passage {
+            text: text.to_owned(),
+            heading: None,
+        });
+        self.model.passage_comment(note, &passage)
     }
 
     fn show(&mut self, version: u32, cx: &mut Context<CanvasScreen>) {
@@ -745,6 +791,17 @@ impl CanvasScreen {
             self.model.see();
         }
 
+        // Another version's words are others: what was selected goes with those it was in.
+        let shown = version.as_ref().map(number_of);
+        if std::mem::replace(&mut self.selecting_in, shown) != shown
+            && self.passage.take().is_some()
+        {
+            self.selecting
+                .update(cx, |selecting, cx| selecting.clear(cx));
+        }
+        // Only a document's words are a passage: a diagram's are its drawing's.
+        let document = (version.as_ref()).is_some_and(|it| it.kind == CanvasKind::Markdown);
+
         let words = words().kit.thread.canvas_panel;
         let failed = self.model.failed().or_else(|| {
             let web = matches!(drawn, Some(Drawn::Page | Drawn::Boards(_))) && placed.is_none();
@@ -758,6 +815,9 @@ impl CanvasScreen {
             version: version.as_ref().map_or(1, number_of),
             latest: self.model.latest(),
             newer: self.model.newer(),
+            selected: (self.passage.as_ref())
+                .filter(|_| document)
+                .map(|passage| passage.text.clone().into()),
             comment_asked: self.comment_asked,
             comments: (sent.iter())
                 .map(|one| CanvasPanelComment {
@@ -792,9 +852,9 @@ impl CanvasScreen {
         }
         if let Some(draft) = self.draft.clone().filter(|_| commentable) {
             let me = cx.weak_entity();
-            panel = panel.on_comment(move |note, _, _, cx| {
+            panel = panel.on_comment(move |note, on, _, cx| {
                 let comment = me
-                    .read_with(cx, |this, _| this.model.whole_comment(&note))
+                    .update(cx, |this, cx| this.comment(&note, on.as_deref(), cx))
                     .ok()
                     .flatten();
                 if let Some(comment) = comment {
@@ -831,11 +891,13 @@ impl CanvasScreen {
         }
         let canvas_id = self.model.open().canvas_id.clone();
         let on = match (drawn, placed) {
-            (Some(Drawn::Markdown(source)), _) => Some(
-                Markdown::new("canvas-words", source)
-                    .size(MarkdownSize::Panel)
-                    .into_any_element(),
-            ),
+            (Some(Drawn::Markdown(source)), _) => {
+                let words = Markdown::new("canvas-words", source).size(MarkdownSize::Panel);
+                Some(match document {
+                    true => selectable(&self.selecting, words).into_any_element(),
+                    false => words.into_any_element(),
+                })
+            }
             (_, Some(place)) => Some(
                 CanvasPagePlace::new("canvas-page", canvas_id)
                     .child(

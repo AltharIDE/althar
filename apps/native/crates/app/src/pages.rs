@@ -11,6 +11,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use althar_kit::ActiveTheme as _;
@@ -36,9 +37,10 @@ use althar_web::install::{CDN, Installer, State, this_pin, url_of};
 use althar_web::process::Launch;
 use althar_web::protocol::PageId;
 use althar_web::shots;
+use althar_web::tunnels::Way;
 use althar_web::viewer::Viewed;
 use althar_web::web::Web;
-use althar_web_view::{CanvasPage, Docked, FilePage, PageComments, PagePane};
+use althar_web_view::{CanvasPage, Docked, FilePage, PageComments, PagePane, PageView};
 use althar_window::features::browser::host::{
     CanvasAt, CanvasDownload, CanvasHand, CanvasNews, CanvasPlace, CanvasPointed, FileAt,
     HearsCanvas, PageHost, set_page_host,
@@ -269,11 +271,18 @@ pub fn hear(ask: PagesAsk, runtime: Arc<Runtime>) {
                 beside.settle(&owners);
             }
         }
+        PagesAsk::PageCancel(request_id) => {
+            if let Some(gave_up) = going().remove(&request_id) {
+                gave_up.store(true, Ordering::SeqCst);
+            }
+        }
         PagesAsk::Page {
             request_id,
             owner,
             call,
         } => {
+            let gave_up = Arc::new(AtomicBool::new(false));
+            going().insert(request_id.clone(), gave_up.clone());
             let _ = std::thread::Builder::new()
                 .name("page-call".into())
                 .spawn(move || {
@@ -282,8 +291,13 @@ pub fn hear(ask: PagesAsk, runtime: Arc<Runtime>) {
                         (None, _) => {
                             Err("Althar's in-page driver is missing from this build".into())
                         }
-                        (Some(beside), Ok(())) => beside.call(&owner, &call),
+                        (Some(beside), Ok(())) => beside.call_unless(&owner, &call, &gave_up),
                     };
+                    going().remove(&request_id);
+                    // Nobody waits for the answer.
+                    if gave_up.load(Ordering::SeqCst) {
+                        return;
+                    }
                     runtime.post(ToRuntime::PageDone {
                         request_id,
                         answer: answer_of(done),
@@ -313,6 +327,24 @@ pub fn hear(ask: PagesAsk, runtime: Arc<Runtime>) {
                 });
         }
     }
+}
+
+/// A page confined to one run on a worker, its tunnel's `ways` its own; none where this computer has no engine for it.
+pub fn confined(url: String, ways: Vec<Way>, cx: &mut App) -> Option<Entity<PageView>> {
+    let core = CORE.get()?;
+    let installer = installer(&core.data);
+    if !core.web.has_cef() && installer.is_none() {
+        return None;
+    }
+    let web = core.web.clone();
+    Some(cx.new(|cx| PageView::new(web, url, None, installer, cx).confined(ways)))
+}
+
+/// The calls under way, by the runtime's request, each with whether the runtime gave up on it.
+fn going() -> std::sync::MutexGuard<'static, HashMap<String, Arc<AtomicBool>>> {
+    static GOING: OnceLock<Mutex<HashMap<String, Arc<AtomicBool>>>> = OnceLock::new();
+    let going = GOING.get_or_init(Mutex::default);
+    going.lock().unwrap_or_else(|poison| poison.into_inner())
 }
 
 /// CEF, fetched first where it isn't there yet (blocking, on the call's own thread).
@@ -442,6 +474,13 @@ pub fn show_beside(view: Entity<WindowView>, cx: &mut App) {
         }
     })
     .detach();
+}
+
+/// Althar quits, the runtime stopped: what pages keep only until then goes. Blocking.
+pub fn quit() {
+    if let Some(beside) = CORE.get().and_then(|core| core.beside.as_ref()) {
+        beside.quit();
+    }
 }
 
 /// Althar's window went: agents drive no page until one opens again.
@@ -829,6 +868,10 @@ impl PageHost for Opening {
     }
 
     fn outside(&self, address: &str, cx: &mut App) {
+        // A run on a worker, in a window with no page beside its conversations: a window of its own.
+        if althar_window::views::host(cx).open_preview(address, cx) {
+            return;
+        }
         // As the window it is pressed in may: one on a workspace elsewhere opens only what the web reaches.
         if let Some(address) = thread_link_address(address) {
             althar_window::views::host(cx).open_page(&address);
@@ -933,6 +976,22 @@ impl PageHost for Opening {
             cx.new(|cx| FilePage::new(web, bundle, found, ready, drawn, cx))
                 .into(),
         )
+    }
+
+    fn forget_canvas(&self, project_id: &str, canvas_id: &str, cx: &mut App) {
+        let Some(core) = CORE.get() else { return };
+        let (canvases, project, canvas) = (
+            core.canvases.clone(),
+            project_id.to_owned(),
+            canvas_id.to_owned(),
+        );
+        cx.background_executor()
+            .spawn(async move {
+                if let Err(why) = canvases.forget(&project, &canvas) {
+                    eprintln!("a deleted canvas's storage wasn't cleared: {why}");
+                }
+            })
+            .detach();
     }
 
     fn downloads(&self) -> bool {

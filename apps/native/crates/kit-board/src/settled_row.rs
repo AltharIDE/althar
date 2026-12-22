@@ -54,6 +54,9 @@ pub struct SettledRowProps {
     pub error: Option<SharedString>,
 }
 
+/// The window's own words for a task's reference.
+type TaskWords = Rc<dyn Fn(&str) -> String>;
+
 /// One row of the settled ledger. Put it in a [`board_list`](crate::board_list).
 #[derive(IntoElement)]
 pub struct SettledRow {
@@ -61,6 +64,7 @@ pub struct SettledRow {
     props: SettledRowProps,
     on_open: Option<Open>,
     on_action: Option<Open>,
+    task_words: Option<TaskWords>,
     style: StyleRefinement,
 }
 
@@ -71,12 +75,19 @@ impl SettledRow {
             props,
             on_open: None,
             on_action: None,
+            task_words: None,
             style: StyleRefinement::default(),
         }
     }
 
     pub fn on_open(mut self, open: impl Fn(&mut Window, &mut App) + 'static) -> SettledRow {
         self.on_open = Some(Rc::new(open));
+        self
+    }
+
+    /// The window's own words for its task's reference (`text.task`).
+    pub fn task_words(mut self, words: impl Fn(&str) -> String + 'static) -> SettledRow {
+        self.task_words = Some(Rc::new(words));
         self
     }
 
@@ -132,6 +143,10 @@ impl RenderOnce for SettledRow {
             .maybe_class(&STYLES, class_of(outcome))
             .refine(&self.style);
         let title = card_title(&id, props.title, self.on_open, window, cx).class(&STYLES, "title");
+        let reference = match &self.task_words {
+            Some(words) => words(&props.task),
+            None => text.task(&props.task),
+        };
         let kind = props.kind.filter(|kind| !kind.is_empty());
         let meta = props.meta.filter(|meta| !meta.is_empty());
         row.child(
@@ -142,7 +157,11 @@ impl RenderOnce for SettledRow {
                         .element(Icon::new(glyph(outcome)).size(11.))
                         .text(said),
                 )
-                .child(el(&BOARD, "ref").tag("span").text(text.task(&props.task)))
+                // No words in it where the window names no task, so `.ref:empty` takes its gap away.
+                .child(match reference.is_empty() {
+                    true => el(&BOARD, "ref").tag("span"),
+                    false => el(&BOARD, "ref").tag("span").text(reference),
+                })
                 .child(el(&BOARD, "at").tag("span").text(props.at)),
         )
         .child(title)

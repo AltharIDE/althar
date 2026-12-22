@@ -60,7 +60,12 @@ fn figure(id: &ElementId, line: &UsageLine, window: &mut Window, cx: &mut App) -
                 .width(240.),
             )
         }
-        _ => el(&STYLES, "figure").tag("b").text(said),
+        _ => el(&STYLES, "figure")
+            .tag("b")
+            .when(line.estimated, |figure| {
+                figure.attr("title", t.estimate_note)
+            })
+            .text(said),
     }
 }
 
