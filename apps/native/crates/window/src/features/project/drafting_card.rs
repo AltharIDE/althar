@@ -48,6 +48,23 @@ pub fn phase_of(draft: &Draft) -> LaunchPhase {
     LaunchPhase::End
 }
 
+/// How a draft came to nothing: its task was discarded, as here as anywhere, or its plan's call failed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ended {
+    Discarded,
+    Unplanned,
+}
+
+/// How a draft ended; none while it is written. `discarding`: the person discards its task here.
+pub fn ended_of(draft: &Draft, discarding: bool) -> Option<Ended> {
+    // Each is said false too, while it isn't so.
+    if discarding || draft.discarded == Some(true) {
+        Some(Ended::Discarded)
+    } else {
+        (draft.unplanned == Some(true)).then_some(Ended::Unplanned)
+    }
+}
+
 /// Where a draft that became a task was in the thread then: after the item last there, the thread's start where none was.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Anchor {
