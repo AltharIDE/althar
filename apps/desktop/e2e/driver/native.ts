@@ -772,13 +772,17 @@ export const launchNative = async (home: string, env: Record<string, string>, op
       },
       scrolled: async () => Math.round(Number((await ask('conversation')).scrolled)),
       scrollTo: async (px) => void (await ask(`conversation ${px}`)),
-      holdRuntime: async () => {
-        await ask('runtime hold')
+      holdRuntime: async (only) => {
+        await ask(only === undefined ? 'runtime hold' : `runtime hold ${only}`)
         return async () => void (await ask('runtime release'))
       },
       connection: async () => {
-        const { connection, role } = await ask('state workspace')
-        return { state: connection as 'local', ...(typeof role === 'string' ? { role } : {}) }
+        const { connection, role, device } = await ask('state workspace')
+        return {
+          state: connection as 'local',
+          ...(typeof role === 'string' ? { role } : {}),
+          ...(typeof device === 'string' ? { device } : {}),
+        }
       },
       picksFolder: async () => (await ask('folder')).granted !== null,
       savedWorkspaces: async () => {
@@ -789,6 +793,19 @@ export const launchNative = async (home: string, env: Record<string, string>, op
       watch: async (label) => {
         await ask(`watch ${label}`)
         return async () => (await ask(`watched ${label}`)).seen === true
+      },
+      timed: async (label) => {
+        await ask(`timed ${label}`)
+        return async () => {
+          let ms: unknown = null
+          await expect
+            .poll(async () => {
+              ms = (await ask('took')).ms
+              return ms
+            })
+            .not.toBeNull()
+          return Math.round(Number(ms))
+        }
       },
       address: async () => String((await ask('state')).asked),
       go: async (address) => void (await ask(`go ${address}`)),
@@ -928,6 +945,7 @@ export const launchNative = async (home: string, env: Record<string, string>, op
     shownFiles: async () => (await hooks.ask('shown')).shown as ReadonlyArray<string>,
     pressMenu: async (id) => void (await hooks.ask(id === 'quit' ? 'quit' : `menu ${id}`)),
     crashRuntime,
+    online: async (is) => void (await hooks.ask(`online ${String(is)}`)),
     // The connection is OpenSSH's here, a child of the app.
     dropConnection: async () => {
       const children = execFileSync('ps', ['-A', '-o', 'pid=,ppid=,args='], { encoding: 'utf8' }).split('\n')

@@ -248,11 +248,11 @@ const windowOn = (electronApp: ElectronApplication, page: Page): Win => ({
   },
   scrolled: () => scroller(page).evaluate((element) => element.scrollTop),
   scrollTo: (px) => scroller(page).evaluate((element, px) => void (element.scrollTop = px), px),
-  holdRuntime: () => holdRuntime(page),
+  holdRuntime: (only) => holdRuntime(page, only),
   connection: () =>
     page.evaluate(async () => {
       const { connection, identity } = await window.althar.workspaces!.state()
-      return { state: connection, ...(identity === undefined ? {} : { role: identity.role }) }
+      return { state: connection, ...(identity === undefined ? {} : { role: identity.role, device: identity.deviceId }) }
     }),
   picksFolder: () =>
     page.evaluate(() =>
@@ -266,6 +266,37 @@ const windowOn = (electronApp: ElectronApplication, page: Page): Win => ({
     page.evaluate((ids) => {
       for (const id of ids) void window.althar.workspaces!.open(id)
     }, ids),
+  timed: async (label, shown) => {
+    // Timed in the page: nothing of the test's own is in it.
+    await page.evaluate(
+      ({ label, how }) => {
+        const element = document.querySelector(`[aria-label="${label}"]`)
+        if (element === null) throw new Error(`Nothing is named ${label}`)
+        const read = () => (how === 'text' ? element.textContent : element.getAttribute('aria-pressed'))
+        const before = read()
+        const state = window as unknown as { pressedAt?: number; shownAt?: number }
+        state.pressedAt = undefined
+        state.shownAt = undefined
+        const press = () => (state.pressedAt = performance.now())
+        document.addEventListener('pointerup', press, { capture: true })
+        const watch = new MutationObserver(() => {
+          if (read() === before) return
+          state.shownAt = performance.now()
+          document.removeEventListener('pointerup', press, { capture: true })
+          watch.disconnect()
+        })
+        watch.observe(element, { subtree: true, childList: true, characterData: true, attributes: true })
+      },
+      { label, how: shown },
+    )
+    return async () => {
+      await expect.poll(() => page.evaluate(() => (window as unknown as { shownAt?: number }).shownAt)).toBeDefined()
+      return page.evaluate(() => {
+        const state = window as unknown as { pressedAt: number; shownAt: number }
+        return Math.round(state.shownAt - state.pressedAt)
+      })
+    }
+  },
   watch: async (label) => {
     await page.evaluate((label) => {
       const seen = ((window as unknown as { seen?: Record<string, boolean> }).seen ??= {})
@@ -593,6 +624,13 @@ export const launchElectron = async (home: string, env: Record<string, string>, 
     tray,
     runtimePid,
     crashRuntime,
+    // As the main process reads it, which it tells the runtime, and as the window hears it.
+    online: async (is) => {
+      await electronApp.evaluate(({ net }, is) => {
+        net.isOnline = () => is
+      }, is)
+      await electronApp.context().setOffline(!is)
+    },
     dropConnection: () =>
       electronApp.evaluate(({ app }) => {
         const connection = app.getAppMetrics().find((metric) => metric.name === 'Althar workspace connection')
