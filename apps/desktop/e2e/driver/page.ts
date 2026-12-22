@@ -173,8 +173,13 @@ const nativeInside = async (home: string, camera: boolean, options: LaunchOption
       }
     },
     windowAgain: async () => {
+      // Back where it was, at its size, as a page's reload comes back to its own address.
+      const [{ asked }, { width, height }] = [await asks('state'), await asks('window')]
       await app.closeWindow({ reopening: 'destroyed' })
       window = await app.windowAgain()
+      await window.setSize(Number(width), Number(height))
+      await asks(`inside at ${String(asked)}`)
+      await window.still()
       return window
     },
   }
