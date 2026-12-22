@@ -9,6 +9,7 @@ pub mod calls;
 pub mod cards;
 pub mod code;
 pub mod composer;
+pub mod computers;
 pub mod conversation;
 #[cfg(feature = "views")]
 pub mod dictation;

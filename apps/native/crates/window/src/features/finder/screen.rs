@@ -92,12 +92,15 @@ impl FinderOverlay {
                     self.goes.tell(Going::Bar(Bar::NewProject), cx);
                     continue;
                 }
-                // A link, what is copied, a file in the editor, usage and dictation are the shell's and
+                Opens::Usage => {
+                    self.goes.tell(Going::Usage, cx);
+                    continue;
+                }
+                // A link, what is copied, a file in the editor, and dictation are the shell's and
                 // the window's chrome's to do, once they are ported.
                 Opens::External { .. }
                 | Opens::Copy { .. }
                 | Opens::File { .. }
-                | Opens::Usage
                 | Opens::Dictate => continue,
             };
             self.goes.go(place.in_workspace(self.workspace.clone()), cx);

@@ -16,6 +16,7 @@ use std::time::{Duration, Instant};
 
 use althar_client::{HERE, NotMoved, Standing, Stop, Workspaces};
 use althar_contract::ProjectSummary;
+use althar_kit::foundations::keys::primary_down;
 use althar_kit::text::Typed as _;
 use althar_kit::theme::ActiveTheme as _;
 use althar_store::store::{CollectionView, ShownById};
@@ -39,6 +40,7 @@ use super::{
 };
 use crate::features::finder::screen::FinderOverlay;
 use crate::features::start::screen::StartScreen;
+use crate::features::tabs::bar_end::BarEnd;
 use crate::host::Hosted;
 use crate::model::Scope;
 use crate::navigation::tabs::{self, TabPlace, Tabs};
@@ -159,6 +161,8 @@ pub struct WindowView {
     new_project: Option<Entity<NewProjectScreen>>,
     /// It was made, or its tab closed: its page stays until the next one shows, then goes.
     leaving_new: bool,
+    /// What stands at the bar's end, for each workspace whose store is open, heard as it changes.
+    bar_ends: HashMap<String, (Entity<BarEnd>, Subscription)>,
     /// Each workspace's finder, once it was opened: drawn over the window, closed or not, so what it says shows.
     finders: HashMap<String, Entity<FinderOverlay>>,
     /// The screens made, by their key: those kept, the one opening, and the one read ahead.
@@ -232,6 +236,7 @@ impl WindowView {
             host,
             start: None,
             coordinators: HashMap::new(),
+            bar_ends: HashMap::new(),
             finders: HashMap::new(),
             screens: HashMap::new(),
             shown: HashMap::new(),
@@ -317,6 +322,11 @@ impl WindowView {
         {
             let live = Live::new(workspace, cx);
             let observing = cx.observe(&live, |this: &mut WindowView, _, cx| this.moved(cx));
+            let (host, goes) = (self.host.clone(), self.goes.clone());
+            let (preferences, saved) = (self.preferences.clone(), self.saved.clone());
+            let end = cx.new(|cx| BarEnd::new(&live, host, goes, &preferences, saved, cx));
+            let hearing = cx.observe(&end, |_: &mut WindowView, _, cx| cx.notify());
+            self.bar_ends.insert(id.to_owned(), (end, hearing));
             self.lives.insert(id.to_owned(), (live, observing));
             self.sync(cx);
             self.moved(cx);
@@ -407,6 +417,12 @@ impl WindowView {
             Going::CloseTab(tab) => self.close_tab(tab, cx),
             Going::Bar(bar) => self.on_bar(bar, cx),
             Going::OpenSettings(section) => self.open_settings(section, cx),
+            Going::SignIn { agent, account } => self.sign_in(agent, account, cx),
+            Going::Usage => {
+                if let Some(end) = self.bar_end() {
+                    end.read(cx).open_usage();
+                }
+            }
         }
     }
 
@@ -861,7 +877,32 @@ impl WindowView {
                 screen.set_shown(shows, cx);
             }
         }
+        for (workspace, (end, _)) in &self.bar_ends {
+            let shows = !self.parked && *workspace == self.navigator.asked().workspace;
+            end.read(cx).set_shown(shows);
+        }
         self.first_screen(cx);
+    }
+
+    /// What stands at the end of the bar the window shows; none before there is a project, when there is no bar.
+    fn bar_end(&self) -> Option<&Entity<BarEnd>> {
+        if self.starting().is_some() {
+            return None;
+        }
+        self.bar_ends
+            .get(&self.navigator.asked().workspace)
+            .map(|(end, _)| end)
+    }
+
+    /// An agent's page in Settings, with its sign-in started.
+    fn sign_in(&mut self, agent: String, account: Option<String>, cx: &mut Context<WindowView>) {
+        let workspace = self.navigator.asked().workspace.clone();
+        let Some(live) = self.live_of(&workspace).cloned() else {
+            return;
+        };
+        let settings = self.settings_state(&workspace, &live, cx);
+        settings.read(cx).sign_in(agent, account);
+        self.open_settings(Some("agents".to_owned()), cx);
     }
 
     /// The outline of the place opening, from 150 ms: what a screen reader hears it is reading.
@@ -1100,15 +1141,30 @@ impl WindowView {
             self.toggle_finder(cx);
             return true;
         }
-        // ⇧⌘, or Ctrl+Shift+, off a Mac: Althar's settings, once the first screen is past. Not ported: ⌘, alone, the
-        // quick settings (`QuickSettings.tsx`).
+        // ⇧⌘, or Ctrl+Shift+, off a Mac: Althar's settings, once the first screen is past.
         if matches!(keystroke.key.as_str(), "," | "<")
             && (modifiers.platform || modifiers.control)
             && modifiers.shift
             && !modifiers.alt
             && self.starting().is_none()
         {
+            if let Some(end) = self.bar_end() {
+                end.read(cx).close_quick();
+            }
             self.going(Going::OpenSettings(None), cx);
+            return true;
+        }
+        // ⌘, alone: the quick settings; ⌘U: the plans' peek. Each opens, and closes again.
+        if primary_down(&modifiers)
+            && !modifiers.shift
+            && !modifiers.alt
+            && let Some(end) = self.bar_end().cloned()
+        {
+            match keystroke.key.as_str() {
+                "," => end.read(cx).toggle_quick(),
+                "u" => end.read(cx).toggle_usage(),
+                _ => return self.bar_key(keystroke, cx),
+            }
             return true;
         }
         if self.bar_key(keystroke, cx) {
