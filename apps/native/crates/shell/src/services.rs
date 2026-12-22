@@ -26,7 +26,6 @@ use crate::diagnostics::launch::Launch;
 use crate::diagnostics::logs::{Field, MainLog, node_arch, os_release};
 use crate::diagnostics::posthog::Target;
 use crate::diagnostics::usage::{AppFacts, Usage};
-use crate::preferences::flags::HeldFlags;
 use crate::preferences::login::{opened_at_login, start_at_login};
 use crate::preferences::{AppPreferences, Preferences};
 use crate::quit::{Work, work_in};
@@ -198,7 +197,6 @@ pub struct Services {
     online_changed: Option<Arc<dyn Fn() + Send + Sync>>,
     /// Hearing what the running runtime says needs the person: one for each runtime that starts.
     watching: Arc<Mutex<Option<crate::runtime_process::attention::Watching>>>,
-    features: Arc<HeldFlags>,
     quitting: Arc<AtomicBool>,
 }
 
@@ -342,10 +340,6 @@ impl Services {
             window: options.window,
             online: Mutex::new(None),
             is_online: Arc::new(AtomicBool::new(true)),
-            features: {
-                let profile = options.profile.clone();
-                Arc::new(HeldFlags::read(!options.packaged, move || profile()))
-            },
             online_changed: options.online_changed.clone(),
             watching: Arc::default(),
             quitting: Arc::default(),
@@ -399,20 +393,6 @@ impl Services {
     /// Whether the computer is online, as the runtime was last told: so before it is.
     pub fn is_online(&self) -> bool {
         self.is_online.load(Ordering::Relaxed)
-    }
-
-    /// The feature flags, as this launch holds them.
-    pub fn features(&self) -> &Arc<HeldFlags> {
-        &self.features
-    }
-
-    /// A flag changed: the runtime follows.
-    pub fn features_changed(&self) {
-        if let Some(runtime) = self.runtime() {
-            runtime.post(ToRuntime::Accounts {
-                on: self.features.now().accounts,
-            });
-        }
     }
 
     fn runtime(&self) -> Option<&Arc<Runtime>> {

@@ -1,188 +1,110 @@
-//! Report a problem's view model (`features/report/useReport.ts`, DEV-61). Asked to open, it lets the window settle
-//! first (the quick settings' panel closing, say), then asks the shell to open a report, which takes the window's
-//! picture before the dialog draws over it. What goes with the report is read while the person writes. Sent, or saved
-//! for their mail app, it says so; not sent, it says why and keeps what they wrote. One report at a time: asked again
-//! while one is open, it stays on that one.
+//! Report a problem's view model (`useReport.ts`). Asked to open, it asks the app to open a report; what goes with it is
+//! read while the person writes. Sent, or saved for their mail app, it says so; not sent, it says why and keeps what they
+//! wrote. One report at a time: asked again while one is open, it stays on that one.
 
+use std::cell::Cell;
 use std::rc::Rc;
 
 use althar_words::words;
-use futures_lite::future::BoxedLocal;
-use serde_json::{Value, json};
 
-use super::report_words::{Item, ProblemAbout, context_of, items_of};
+use super::words::{About, ReportPreview, context_of};
+use crate::host::{Hosted, OpenedReport, ReportChoices, SentReport};
 use crate::model::{Scope, State};
-use crate::navigation::At;
+use crate::navigation::Place;
 
-/// How long the window is let settle before its picture is taken, in milliseconds: a panel that was open closes in about
-/// this; and a couple of frames, whatever asked.
-const AFTER_PANEL: u64 = 240;
-const FRAMES: u64 = 34;
-
-/// A report as the shell opened it.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Opened {
-    pub report_id: String,
-    /// The email given last time.
-    pub email: Option<String>,
-    /// It goes by the person's mail app, saved for it, as no address takes it.
-    pub by_mail: bool,
-    /// The window as it was, as a picture's address.
-    pub screenshot: Option<String>,
-}
-
-/// What sending came to.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Sent {
-    Sent,
-    Saved { file: String },
-    Failed { reason: String },
-}
-
-/// What the person chose to send.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Draft {
-    pub text: String,
-    pub email: String,
-    pub screenshot: bool,
-    pub logs: bool,
-}
-
-/// The shell's reports (`host.report`).
-pub trait ReportHost {
-    fn open(&self, context: Value) -> BoxedLocal<Option<Opened>>;
-    /// What goes with it, once gathered; none where it couldn't be.
-    fn preview(&self, report_id: &str) -> BoxedLocal<Option<Value>>;
-    fn send(&self, report_id: &str, choices: Value) -> BoxedLocal<Sent>;
-    fn close(&self, report_id: &str);
-}
-
-/// A report open.
+/// A report open in the window.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Report {
-    pub about: ProblemAbout,
-    pub opened: Opened,
-    /// What goes with it; none while it is read.
-    pub items: Option<Vec<Item>>,
+pub struct OpenReport {
+    pub about: About,
+    pub opened: OpenedReport,
+    /// What goes with it; none while it is read, or where it couldn't be.
+    pub preview: Option<ReportPreview>,
     pub sending: bool,
     pub error: Option<String>,
-    /// Sent, or saved for the mail app: what it says in place of the form, a title and a line.
-    pub done: Option<(String, String)>,
+    /// Sent, or saved for the mail app, by the name of its file.
+    pub done: Option<Done>,
 }
 
-impl Report {
-    /// The line under the title: what it is about, and how it goes.
-    pub fn description(&self) -> Option<String> {
-        let text = &words().app.projects.report;
-        let about = match &self.about {
-            ProblemAbout::Failed { what, .. } => Some(text.about(what)),
-            ProblemAbout::Update { .. } => Some(text.about(text.update)),
-            ProblemAbout::Asked { .. } => None,
-        };
-        let by_mail = self.opened.by_mail.then(|| text.by_mail.to_owned());
-        let lines: Vec<String> = about.into_iter().chain(by_mail).collect();
-        (!lines.is_empty()).then(|| lines.join(" "))
-    }
-}
-
-#[derive(Clone, Debug, Default, PartialEq)]
-enum Phase {
-    #[default]
-    Closed,
-    Opening,
-    Open(Box<Report>),
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Done {
+    Sent,
+    Saved(String),
 }
 
 pub struct ReportModel {
-    host: Rc<dyn ReportHost>,
+    host: Hosted,
+    open: State<Option<OpenReport>>,
+    /// One is being opened: its picture is taken first.
+    opening: Rc<Cell<bool>>,
     scope: Scope,
-    phase: State<Phase>,
 }
 
 impl ReportModel {
-    pub fn new(host: Rc<dyn ReportHost>, scope: &Scope) -> ReportModel {
-        ReportModel {
+    pub fn new(host: Hosted, scope: &Scope) -> Rc<ReportModel> {
+        Rc::new(ReportModel {
             host,
-            phase: State::new(Phase::Closed, scope),
+            open: State::new(None, scope),
+            opening: Rc::default(),
             scope: scope.clone(),
-        }
-    }
-
-    /// The report open; none while none is, or one is opening.
-    pub fn report(&self) -> Option<Report> {
-        self.phase.read(|phase| match phase {
-            Phase::Open(report) => Some((**report).clone()),
-            _ => None,
         })
     }
 
-    /// Opens a report, asked for where the window is `at`.
-    pub fn open(&self, about: ProblemAbout, at: At) {
-        if self.phase.read(|phase| *phase != Phase::Closed) {
+    pub fn open(&self) -> Option<OpenReport> {
+        self.open.cloned()
+    }
+
+    /// Opens a report about `about`, the window at `place`; nothing where one is open, or the app can't.
+    pub fn ask(&self, about: About, place: &Place) {
+        if self.open.read(Option::is_some) || self.opening.replace(true) {
             return;
         }
-        self.phase.set(Phase::Opening);
-        let (host, scope, phase) = (self.host.clone(), self.scope.clone(), self.phase.clone());
+        let context = serde_json::to_value(context_of(&about, place)).unwrap_or_default();
+        let asked = self.host.open_report(context);
+        let (host, open, opening) = (self.host.clone(), self.open.clone(), self.opening.clone());
         self.scope.detach(async move {
-            // The picture is of the window as the person saw it: what was closing as they asked has gone first.
-            if about
-                == (ProblemAbout::Asked {
-                    from_settings: true,
-                })
-            {
-                scope.sleep(AFTER_PANEL).await;
-            }
-            scope.sleep(FRAMES).await;
-            let Some(opened) = host.open(context_of(&about, &at)).await else {
-                return phase.set(Phase::Closed);
-            };
+            let opened = asked.await;
+            opening.set(false);
+            let Some(opened) = opened else { return };
             let id = opened.report_id.clone();
-            phase.set(Phase::Open(Box::new(Report {
+            open.set(Some(OpenReport {
                 about,
                 opened,
-                items: None,
+                preview: None,
                 sending: false,
                 error: None,
                 done: None,
-            })));
+            }));
             // What goes couldn't be read: the list says what it can, which is nothing more.
-            if let Some(preview) = host.preview(&id).await {
-                of(&phase, &id, |report| {
-                    report.items = Some(items_of(&preview))
-                });
+            let preview = host.report_preview(&id).await;
+            if let Some(preview) = preview.and_then(|read| serde_json::from_value(read).ok()) {
+                on(&open, &id, |report| report.preview = Some(preview));
             }
         });
     }
 
-    /// Sends it as the person chose; under way at once.
-    pub fn send(&self, draft: &Draft) {
-        let Some(report) = self.report().filter(|report| !report.sending) else {
-            return;
-        };
-        let id = report.opened.report_id;
-        of(&self.phase, &id, |report| {
+    /// Sends it, as the person wrote it and chose.
+    pub fn send(&self, choices: ReportChoices) {
+        let id = self.open.update(|open| {
+            let report = open.as_mut().filter(|report| !report.sending)?;
             report.sending = true;
             report.error = None;
+            Some(report.opened.report_id.clone())
         });
-        let email = (!draft.email.is_empty()).then_some(&draft.email);
-        let sending = self.host.send(
-            &id,
-            json!({ "text": draft.text, "email": email, "screenshot": draft.screenshot, "logs": draft.logs }),
-        );
-        let phase = self.phase.clone();
+        let Some(id) = id else {
+            return;
+        };
+        let (sending, open) = (self.host.send_report(&id, choices), self.open.clone());
         self.scope.detach(async move {
             let sent = sending.await;
-            let text = &words().app.projects.report;
-            of(&phase, &id, |report| {
+            on(&open, &id, |report| {
                 report.sending = false;
                 match sent {
-                    Sent::Failed { reason } => report.error = Some(reason),
-                    Sent::Sent => {
-                        report.done = Some((text.sent.title.to_owned(), text.sent.line.to_owned()));
-                    }
-                    Sent::Saved { file } => {
-                        let saved = text.saved(&file);
-                        report.done = Some((saved.title.to_string(), saved.line.to_string()));
+                    SentReport::Sent => report.done = Some(Done::Sent),
+                    SentReport::Saved(file) => report.done = Some(Done::Saved(file)),
+                    SentReport::Failed(reason) => {
+                        report.error = Some(reason.unwrap_or_else(|| {
+                            words().app.projects.report.could_not_send.to_owned()
+                        }));
                     }
                 }
             });
@@ -190,20 +112,19 @@ impl ReportModel {
     }
 
     pub fn close(&self) {
-        if let Some(report) = self.report() {
-            self.host.close(&report.opened.report_id);
+        if let Some(report) = self.open.update(Option::take) {
+            self.host.close_report(&report.opened.report_id);
         }
-        self.phase.set(Phase::Closed);
     }
 }
 
-/// Changes the report by `id`, where it is still the one open.
-fn of(phase: &State<Phase>, id: &str, change: impl FnOnce(&mut Report)) {
-    phase.update_if(|phase| match phase {
-        Phase::Open(report) if report.opened.report_id == id => {
-            change(report);
-            true
-        }
-        _ => false,
+/// Changes the report open, where it is still that one.
+fn on(open: &State<Option<OpenReport>>, id: &str, change: impl FnOnce(&mut OpenReport)) {
+    open.update_if(|open| {
+        let Some(report) = open.as_mut().filter(|report| report.opened.report_id == id) else {
+            return false;
+        };
+        change(report);
+        true
     });
 }

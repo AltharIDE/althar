@@ -3,10 +3,15 @@
 use std::rc::Rc;
 
 use althar_contract::{AgentModels, AgentStatus, BoardTask, PlanStepKey};
+use althar_kit::foundations::IconName;
+use althar_kit::primitives::{
+    Align, IconButton, IconButtonSize, Menu, MenuItem, MenuSeparator, MenuTone,
+};
 use althar_kit_coordinator::{TeamBusy, TeamDialog, TeamDialogStep};
-use gpui_kit::{App, IntoElement as _, Window};
+use althar_words::words;
+use gpui_kit::{App, IntoElement as _, ParentElement as _, SharedString, Window};
 
-use super::{Busy, ChangeTeam};
+use super::{Busy, ChangeTeam, TeamStands};
 use crate::features::project::card_view::kit_end;
 use crate::shared::models::Choice;
 use crate::shared::models::view::model_choice;
@@ -90,4 +95,75 @@ pub fn team_dialog(
         dialog = dialog.on_start(saves(true));
     }
     dialog
+}
+
+/// A task's team opened by its id, as it stands ([`TeamOf`]); `on_again` reads the board again, and `on_close` closes what
+/// isn't the team yet.
+pub fn team_not_yet(
+    stands: TeamStands,
+    on_again: impl Fn(&mut Window, &mut App) + 'static,
+    on_close: impl Fn(&mut Window, &mut App) + 'static,
+) -> Option<TeamDialog> {
+    match stands {
+        TeamStands::Team(_) => None,
+        TeamStands::Not { title, said } => Some(
+            TeamDialog::new("change-team", title, Vec::new(), on_close).settled(Some(said.into())),
+        ),
+        TeamStands::Unread(why) => Some(
+            TeamDialog::new("change-team", "", Vec::new(), on_close)
+                .error(Some(why.into()))
+                .save_text(words().app.task.team.again)
+                .on_save(on_again),
+        ),
+    }
+}
+
+type Then = Box<dyn Fn(&mut Window, &mut App)>;
+
+/// What a row's menu does.
+pub struct RowTeam {
+    pub line: Option<String>,
+    pub start: Option<Then>,
+    pub hold: Option<Then>,
+    pub change: Then,
+    /// Abandons it: the consumer asks first, since it settles the task.
+    pub abandon: Option<Then>,
+}
+
+/// A row's menu, up next: who's on it, then Start where it starts now, Hold where it can be held, Change the team…, and
+/// Abandon.
+pub fn team_menu(id: &str, team: RowTeam) -> Menu {
+    let t = &words().app.task.team;
+    let trigger = IconButton::new(
+        SharedString::from(format!("{id}-more")),
+        IconName::More,
+        t.more,
+    )
+    .size(IconButtonSize::Small);
+    let item = |label: &'static str, icon, then: Then| {
+        MenuItem::new(label)
+            .icon(icon)
+            .on_select(move |_, window, cx| then(window, cx))
+    };
+    let mut menu = Menu::new(SharedString::from(format!("{id}-team")), trigger, t.menu)
+        .align(Align::End)
+        .width(320.);
+    if let Some(line) = team.line {
+        menu = menu.note(line);
+    }
+    if let Some(start) = team.start {
+        menu = menu.child(item(t.start, IconName::Play, start));
+    }
+    if let Some(hold) = team.hold {
+        menu = menu.child(item(t.hold, IconName::Hold, hold));
+    }
+    menu = menu.child(item(t.change, IconName::Agents, team.change));
+    if let Some(abandon) = team.abandon {
+        menu = menu.child(MenuSeparator::new()).child(
+            item(t.abandon, IconName::Close, abandon)
+                .tone(MenuTone::Danger)
+                .quiet(true),
+        );
+    }
+    menu
 }

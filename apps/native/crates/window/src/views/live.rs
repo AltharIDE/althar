@@ -4,6 +4,7 @@
 use std::rc::Rc;
 
 use althar_store::store::ListenerId;
+use althar_store::sync::Runtime;
 use gpui_kit::{App, AppContext, Context, Entity, Task};
 
 use crate::model::Scope;
@@ -58,8 +59,13 @@ pub use crate::data::Holds;
 /// The scope a view's models run on: the workspace's runtime, and a change of any of them notifies the view, once for
 /// however many came before it next draws. The task it gives runs while the view holds it.
 pub fn scope<V: 'static>(workspace: &Workspace, cx: &mut Context<V>) -> (Scope, Task<()>) {
+    hears(workspace.runtime().clone(), cx)
+}
+
+/// As [`scope`], on `runtime`: for what is drawn with no workspace open.
+pub fn hears<V: 'static>(runtime: Runtime, cx: &mut Context<V>) -> (Scope, Task<()>) {
     let (changed, heard) = async_channel::unbounded::<()>();
-    let scope = Scope::new(workspace.runtime().clone(), move || {
+    let scope = Scope::new(runtime, move || {
         let _ = changed.try_send(());
     });
     let hearing = cx.spawn(async move |this, cx| {

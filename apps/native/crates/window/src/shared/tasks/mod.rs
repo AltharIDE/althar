@@ -1,8 +1,7 @@
 //! The renderer's `shared/tasks` (its `.ts` files; the components `LocalPlace` and `StandInPlace` are the views'):
 //! where a task stands, what it waits for, its steps, its ship route and what it came to.
 //!
-//! Not ported here: `running.ts` (the Running pill's rows, which stand on the thread's `RunContent`, the kit's
-//! `RunningProcess` and the contract's worker helpers), `useDrafts.ts` and `taskTitle.ts` (hooks on the live feed and
+//! Not ported here: `useDrafts.ts` and `taskTitle.ts` (hooks on the live feed and
 //! the agent renames: they come with the thread), `local.ts` is how a wait for the checkout is said.
 
 mod aside_title;
@@ -11,6 +10,8 @@ mod checks;
 mod generated;
 pub mod local;
 mod outcome;
+#[cfg(feature = "views")]
+pub mod running;
 mod ship_route;
 mod shipping;
 pub mod standing;

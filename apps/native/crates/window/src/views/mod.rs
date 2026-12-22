@@ -3,6 +3,7 @@
 //! the kit (`features::home::view`, `features::project::screen` with `features::board::screen` in it); the rest are on plain GPUI elements, the tokens'
 //! colours and the words' words, until the kit's components take their place.
 
+pub mod around;
 pub mod brands;
 pub mod chrome;
 pub mod frame;
@@ -18,7 +19,6 @@ use gpui_kit::{
     StatefulInteractiveElement, Subscription, Window, div,
 };
 
-use crate::features::report::report_words::ProblemAbout;
 use crate::host::Hosted;
 use crate::navigation::Place;
 
@@ -71,8 +71,14 @@ pub enum Going {
     Load,
     /// The workspaces' menu opened or shut.
     Workspaces(bool),
-    /// Report a problem, about where the window is, or what is said.
-    Report(ProblemAbout),
+    /// Pair a phone with the window's workspace.
+    PairPhone,
+    /// Report a problem, about what asks for it.
+    Report(crate::features::report::words::About),
+    /// Dictation, from the finder, as its shortcut starts it.
+    Dictate,
+    /// Chooses where dictation said from anywhere goes.
+    PlaceDictation,
 }
 
 /// What is pressed on the window's bar, of its tabs.
@@ -220,5 +226,6 @@ pub fn taken(window: &gpui_kit::Window, cx: &gpui_kit::App) -> bool {
         || window
             .context_stack()
             .iter()
-            .any(|context| context.contains("Input"))
+            // A terminal's keys are its shell's.
+            .any(|context| context.contains("Input") || context.contains("AltharTerminal"))
 }

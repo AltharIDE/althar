@@ -5,7 +5,7 @@
 use std::rc::Rc;
 
 use althar_client::HERE;
-use althar_kit::foundations::{chord, keys, mod_key};
+use althar_kit::foundations::mod_key;
 use gpui_kit::{
     App, ClipboardItem, Context, Entity, IntoElement, Render, Subscription, Task, Window,
 };
@@ -17,7 +17,9 @@ use super::view::{FinderIntent, FinderShown, On, finder};
 use crate::host::Hosted;
 use crate::models::thread::project_of_thread;
 use crate::navigation::{At, Place};
-use crate::shared::composer::drafts::Drafts;
+use crate::shared::composer::drafts::{Drafts, draft_key};
+use crate::shared::dictation::view::shortcut;
+use crate::shared::dictation::{Dictations, dictation};
 use crate::state::Saved;
 use crate::views::live::{Live, scope};
 use crate::views::{Bar, Goes, Going};
@@ -27,43 +29,48 @@ pub struct FinderOverlay {
     model: FinderModel,
     goes: Goes,
     host: Hosted,
+    dictations: Dictations,
     _telling: Task<()>,
     _observing: Subscription,
 }
 
 impl FinderOverlay {
-    /// The box, open over the window where the person is (`at`).
+    /// The box, open over the window where the person is (`at`); `placing`, to choose where dictation said from anywhere
+    /// goes.
     pub fn new(
         live: Entity<Live>,
         goes: Goes,
         host: Hosted,
         saved: Saved,
         at: &Place,
+        placing: bool,
         cx: &mut Context<FinderOverlay>,
     ) -> FinderOverlay {
         let workspace = live.read(cx).workspace().clone();
         let (scope, telling) = scope(&workspace, cx);
         let open = FinderOpen {
             from: from(at, &live, cx),
-            placing: false,
+            placing,
             remote: workspace.id != HERE,
             https_answers: false,
-            dictation: false,
+            dictation: dictation(cx).is_some(),
             borrowed: Borrowed {
                 sections: settings_sections(),
                 home_key: mod_key("1"),
                 new_project_key: mod_key("N"),
                 usage_key: mod_key("U"),
-                dictate_key: chord(&[keys().r#mod, keys().shift, "D"]),
+                dictate_key: shortcut(),
             },
             now: Rc::new(|| Timestamp::now().as_millisecond() as f64),
             drafts: Drafts::of(&saved, &scope),
         };
+        let dictations = Dictations::of(&saved, &scope);
         FinderOverlay {
             workspace: workspace.id.clone(),
             model: FinderModel::new(workspace, &saved, open, &scope),
             goes,
             host,
+            dictations,
             _telling: telling,
             _observing: cx.observe(&live, |this: &mut FinderOverlay, _, cx| {
                 if !this.model.closed() {
@@ -93,10 +100,17 @@ impl FinderOverlay {
         for opens in self.model.take_opens() {
             let place = match opens {
                 Opens::Home => Place::home(),
-                Opens::Task { thread_id, .. } | Opens::PlaceTask { thread_id } => {
+                Opens::Task { thread_id, .. } => Place::thread(thread_id),
+                Opens::Project { project_id, .. } => Place::project(project_id),
+                Opens::PlaceTask { thread_id } => {
+                    self.model.close();
+                    self.dictations.place_loose(&draft_key::task(&thread_id));
                     Place::thread(thread_id)
                 }
-                Opens::Project { project_id, .. } | Opens::PlaceCoordinator { project_id } => {
+                Opens::PlaceCoordinator { project_id } => {
+                    self.model.close();
+                    self.dictations
+                        .place_loose(&draft_key::coordinator(&project_id));
                     Place::project(project_id)
                 }
                 Opens::Settings { section } => {
@@ -112,6 +126,10 @@ impl FinderOverlay {
                     self.goes.tell(Going::Usage, cx);
                     continue;
                 }
+                Opens::Dictate => {
+                    self.goes.tell(Going::Dictate, cx);
+                    continue;
+                }
                 Opens::External { url } => {
                     self.host.open_page(&url);
                     continue;
@@ -120,8 +138,8 @@ impl FinderOverlay {
                     cx.write_to_clipboard(ClipboardItem::new_string(text));
                     continue;
                 }
-                // A file in the editor and dictation, once the window opens the one and starts the other.
-                Opens::File { .. } | Opens::Dictate => continue,
+                // A file in the editor, once the window opens one from anywhere.
+                Opens::File { .. } => continue,
             };
             self.goes.go(place.in_workspace(self.workspace.clone()), cx);
         }

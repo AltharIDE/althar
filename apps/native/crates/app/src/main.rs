@@ -15,7 +15,9 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 mod chrome;
+mod computer;
 mod control;
+mod conversation;
 mod dictation;
 mod dock;
 mod edge;
@@ -31,11 +33,11 @@ mod island;
 mod keys;
 mod link_drafts;
 mod menus;
+mod page_runs;
 mod pages;
 mod pictures;
 mod places;
 mod quitting;
-mod reports;
 mod signals;
 mod tray;
 mod tunnels;
@@ -53,16 +55,14 @@ use althar_client::{HERE, Workspaces};
 use althar_shell::links::{DraftLink, HeldLinks, LinkApp, LinkDoes, link_among};
 use althar_shell::places::pictures::Store;
 use althar_shell::preferences::Appearance;
+use althar_shell::preferences::flags::HeldFlags;
 use althar_shell::preferences::language::{put_language_in_use, saved_language, system_languages};
 use althar_shell::preferences::read_app_preferences;
 use althar_shell::quit::{LastClosed, QuitAnswer, QuitTesting, Quitting, last_closed_does};
 use althar_shell::runtime::{Runtime, RuntimeOptions, ToRuntime};
 use althar_shell::services::{Services, ServicesOptions, packaged};
 use althar_shell::windows::{OPENS_AT, SMALLEST};
-use althar_window::features::phones::view::PhonesDialog;
-use althar_window::features::quit::QuitDialog;
-use althar_window::features::report::report_words::ProblemAbout;
-use althar_window::features::report::view::ReportDialog;
+use althar_window::features::report::words::About;
 use althar_window::features::workspaces::connect::{Connect, Method};
 use althar_window::features::workspaces::connect_view::ConnectWorkspace;
 use althar_window::features::workspaces::manage::Manage;
@@ -85,6 +85,7 @@ use here::Here;
 use menus::MenuDoes;
 use places::Places;
 use quitting::{AppQuit, QuitTold};
+use updating::UpdateAsk;
 
 fn main() {
     let started = Instant::now();
@@ -110,15 +111,16 @@ fn main() {
     // What the services need of the window: what is in front, a notification clicked, what waits.
     let (told, telling) = async_channel::unbounded();
     let window_hooks = Arc::new(WindowHooks::new(told));
-    let (update_told, update_telling) = async_channel::unbounded();
-    let online_told = update_told.clone();
+    // An update that changes how it stands is drawn as it does.
+    let (update_changed, update_changes) = async_channel::unbounded();
+    let online_changed = update_changed.clone();
     let services = Services::start(ServicesOptions {
         hooks: Some(window_hooks.clone()),
         update_changed: Some(Arc::new(move |_| {
-            let _ = update_told.try_send(());
+            let _ = update_changed.try_send(());
         })),
         online_changed: Some(Arc::new(move || {
-            let _ = online_told.try_send(());
+            let _ = online_changed.try_send(());
         })),
         ..ServicesOptions::here(
             started,
@@ -137,8 +139,15 @@ fn main() {
         &argv,
         althar_shell::attention::notify::platform(),
     )));
+    // Off in a packaged app, always, and in the tests that run it as one.
+    let as_packaged = cfg!(feature = "test-hooks")
+        && std::env::var("ALTHAR_AS_PACKAGED").is_ok_and(|asked| asked == "1");
+    let flags = Arc::new(HeldFlags::read(
+        cfg!(any(feature = "test-hooks", debug_assertions)) && !packaged() && !as_packaged,
+        || Places::here().profile,
+    ));
+    let accounts = flags.clone();
     // Read again for each launch, as Electron's main reads the folder chosen for tasks again each time it starts one.
-    let held_flags = services.features().clone();
     let options = move || {
         let places = Places::here();
         RuntimeOptions {
@@ -152,8 +161,8 @@ fn main() {
             app_version: althar_shell::VERSION.to_owned(),
             // The runtime's words are in the window's language.
             locale: locale.to_owned(),
-            // The person's Althar account comes with its feature flag.
-            accounts: held_flags.now().accounts,
+            // The person's Althar account, behind its feature flag.
+            accounts: accounts.now().accounts,
             env: Vec::new(),
         }
     };
@@ -244,6 +253,7 @@ fn main() {
             workspaces.clone(),
             stores.clone(),
             services.clone(),
+            flags.clone(),
         );
         // Light or dark from the first frame, as Settings › Appearance says.
         let chosen = match services.preferences().now().appearance {
@@ -262,14 +272,19 @@ fn main() {
         let sent = pictures::Sent::default();
         let store = Store::new(data.profile.join("artifacts"));
         pictures::serve(sent.clone(), store, workspaces.clone(), cx);
-        let app_host = Rc::new(window_host::AppHost::new(
+        let (update_asks, update_asked) = async_channel::unbounded();
+        let host: Hosted = Rc::new(window_host::AppHost::new(
             services.clone(),
             data,
             sent,
-            update_telling,
+            window_host::Reaches {
+                flags,
+                runtime: runtime.clone(),
+                updates: update_asks,
+                update_changes,
+            },
             cx,
         ));
-        let host: Hosted = app_host.clone();
         cx.set_global(chrome.double_click());
         let shell = Rc::new(Shell {
             chrome,
@@ -284,8 +299,6 @@ fn main() {
             app_quit,
             quit_testing,
             waiting_ask: RefCell::new(None),
-            quit_asked: RefCell::new(None),
-            report: RefCell::new(None),
             zoom: Rc::new(Cell::new(zoom::kept(&opened.saved))),
             stores,
             saved: opened.saved,
@@ -296,7 +309,6 @@ fn main() {
             _hotkey: RefCell::new(None),
             host,
         });
-        app_host.meet(&shell);
         menus::install(packaged(), !packaged(), Rc::new(Act(shell.clone())), cx);
         *shell.edge.borrow_mut() = Some(Edge::start(Rc::new(Act(shell.clone())), in_tray, cx));
         {
@@ -304,6 +316,18 @@ fn main() {
             cx.spawn(async move |cx: &mut AsyncApp| {
                 while let Ok(told) = quit_telling.recv().await {
                     cx.update(|cx| shell.quit_told(told, cx));
+                }
+            })
+            .detach();
+        }
+        {
+            let shell = shell.clone();
+            cx.spawn(async move |cx: &mut AsyncApp| {
+                while let Ok(asked) = update_asked.recv().await {
+                    cx.update(|cx| match asked {
+                        UpdateAsk::Check(done) => shell.check_for_updates(Some(done), cx),
+                        UpdateAsk::Restart(done) => shell.restart_into_update(Some(done), cx),
+                    });
                 }
             })
             .detach();
@@ -421,10 +445,6 @@ pub(crate) struct Shell {
     zoom: Rc<Cell<f32>>,
     /// Quit's question, waiting for the window it is asked in to open.
     waiting_ask: RefCell<Option<WaitingAsk>>,
-    /// The question asked in it now.
-    quit_asked: RefCell<Option<Entity<QuitDialog>>>,
-    /// Report a problem, once it was asked for.
-    report: RefCell<Option<Entity<ReportDialog>>>,
     /// What the window keeps of its own (its tabs, drafts, folds, widths), in the window folder: moved from Electron's
     /// profile on the first launch (`althar_window::state`).
     /// What the window's stores run on.
@@ -486,22 +506,12 @@ impl MenuDoes for Act {
         self.0.ask_quit(cx);
     }
     fn check_for_updates(&self, cx: &mut App) {
-        let _ = self.0.check_for_updates(cx);
+        self.0.check_for_updates(None, cx);
     }
     fn report(&self, cx: &mut App) {
         self.0.forward(cx);
-        let window = self
-            .0
-            .window
-            .borrow()
-            .as_ref()
-            .map(|(_, view)| view.clone());
-        if let Some(window) = window {
-            let at = window.read(cx).navigator().asked().at.clone();
-            let about = ProblemAbout::Asked {
-                from_settings: false,
-            };
-            self.0.report_problem(about, at, cx);
+        if let Some((_, view)) = self.0.shown(cx) {
+            view.read(cx).report(About::Asked, cx);
         }
     }
     fn workspaces(&self, cx: &mut App) {
@@ -565,11 +575,10 @@ impl Shell {
         match told {
             QuitTold::Ask(asked, answered) => {
                 self.forward(cx);
-                let open = self.window.borrow().is_some();
-                match open {
-                    true => self.ask_in_window(&asked, answered, cx),
+                match self.shown(cx) {
+                    Some((_, view)) => ask_quit_in(&view, &asked, answered, cx),
                     // The window comes forward opened anew: the question waits for it.
-                    false => *self.waiting_ask.borrow_mut() = Some((asked, answered)),
+                    None => *self.waiting_ask.borrow_mut() = Some((asked, answered)),
                 }
             }
             QuitTold::BringForward => self.forward(cx),
@@ -605,6 +614,8 @@ impl Shell {
             ..Default::default()
         };
         dictation::set_up(&Places::here().profile, cx);
+        let opens = Act(self.clone());
+        computer::set_up(move |thread, cx| opens.open_thread(thread, cx), cx);
         if !cx.has_global::<pages::Pages>() {
             pages::set_up(&Places::here().profile, cx);
             pages::reach_through(self.here.runtime().clone());
@@ -618,7 +629,15 @@ impl Shell {
             let workspaces = shell.workspaces.clone();
             let saved = shell.saved.clone();
             let zoom = shell.zoom.clone();
-            let view = cx.new(|cx| WindowView::new(workspaces, saved, shell.host.clone(), cx));
+            let view = cx.new(|cx| {
+                WindowView::new(
+                    workspaces,
+                    saved,
+                    shell.host.clone(),
+                    shell.stores.clone(),
+                    cx,
+                )
+            });
             let services = shell.services.clone();
             let asked = shell.clone();
             // Which workspace is in front, for attention: this computer's while the window is active.
@@ -678,7 +697,7 @@ impl Shell {
                 // Quit's question, if it waited for this window, is asked in it now.
                 let waiting = shell.waiting_ask.borrow_mut().take();
                 if let Some((asked, answered)) = waiting {
-                    cx.update(|cx| shell.ask_in_window(&asked, answered, cx));
+                    cx.update(|cx| ask_quit_in(&view, &asked, answered, cx));
                 }
                 // Links held until there was a window go to it now.
                 let held = shell.links.borrow_mut().windows_open();
@@ -833,13 +852,8 @@ impl Shell {
             let (going, reconnecting, connecting, managing) =
                 (host.clone(), shell.clone(), shell.clone(), shell.clone());
             let window = id.to_owned();
-            let (phones, home) = (shell.clone(), id.to_owned());
-            let name = remote.as_ref().map(|remote| remote.name.clone());
             Some(
                 althar_window::features::workspaces::menu_view::WorkspacesMenu {
-                    pair_phone: Some(Rc::new(move |_, cx| {
-                        phones.phones_dialog(&home, name.clone(), cx);
-                    })),
                     remote,
                     dropped,
                     connecting: coming_back,
@@ -849,43 +863,11 @@ impl Shell {
                     reconnect: Rc::new(move |_, _| reconnecting.elsewhere.reconnect(&window)),
                     connect: Rc::new(move |_, cx| connecting.connect_dialog(cx)),
                     manage: Rc::new(move |_, cx| managing.manage(true, cx)),
+                    // The window's own to say.
+                    pair: None,
                 },
             )
         }
-    }
-
-    /// The workspace a window held is on, once it is open.
-    fn workspace_shown(&self, id: &str, cx: &App) -> Option<Rc<althar_client::Workspace>> {
-        let frame = self.frame.borrow().clone()?;
-        let window = frame.read(cx).window(id)?;
-        let live = window.read(cx).live()?;
-        Some(live.read(cx).workspace().clone())
-    }
-
-    /// Shows Pair a phone over the window on show, for its workspace, `id`: this computer's, or another by its `name`.
-    fn phones_dialog(&self, id: &str, name: Option<String>, cx: &mut App) {
-        let Some(frame) = self.frame.borrow().clone() else {
-            return;
-        };
-        let Some(workspace) = self.workspace_shown(id, cx) else {
-            return;
-        };
-        let name = name.unwrap_or_else(|| {
-            let text = &althar_words::words().app.connections.workspace_menu;
-            text.this_mac.to_owned()
-        });
-        let closes = frame.downgrade();
-        let view = cx.new(|cx| {
-            PhonesDialog::new(
-                name,
-                workspace,
-                move |_, cx| {
-                    let _ = closes.update(cx, |frame, cx| frame.show_over(None, cx));
-                },
-                cx,
-            )
-        });
-        frame.update(cx, |frame, cx| frame.show_over(Some(view.into()), cx));
     }
 
     /// Opens the workspaces' menu on the window on show; where it has no bar yet, Manage workspaces where there are
@@ -1008,7 +990,15 @@ impl Shell {
             }
             let workspaces = self.workspaces.clone();
             let saved = self.saved.clone();
-            let view = cx.new(|cx| WindowView::new(workspaces, saved, self.host.clone(), cx));
+            let view = cx.new(|cx| {
+                WindowView::new(
+                    workspaces,
+                    saved,
+                    self.host.clone(),
+                    self.stores.clone(),
+                    cx,
+                )
+            });
             let asked = self.clone();
             let home = Place::on(id.clone(), At::Home { chat: None });
             let elsewhere = self.elsewhere.clone();
@@ -1175,8 +1165,9 @@ impl Shell {
         let log = self.services.log().clone();
         cx.spawn(async move |_: &mut AsyncApp| {
             while presses.recv().await.is_ok() {
-                // Computer use isn't started by the native shell yet: there is nothing to stop.
-                log.info("Cmd/Ctrl+Shift+Esc: no computer use to stop", &[]);
+                if computer::stop(words().main.processes.computer.stopped_by_you) {
+                    log.info("Computer use stopped with Cmd/Ctrl+Shift+Esc", &[]);
+                }
             }
         })
         .detach();
@@ -1213,6 +1204,7 @@ impl Shell {
             return;
         }
         *self.window.borrow_mut() = None;
+        computer::stop(words().main.processes.computer.window_closed);
         self.window_hooks.focused(None);
         if let Some(edge) = self.edge.borrow().clone() {
             edge.front(false, cx);
@@ -1253,6 +1245,7 @@ impl Shell {
         self.here.close();
         self.elsewhere.close();
         dictation::stop(cx);
+        computer::stop(words().main.processes.computer.quitting);
         let runtime = self.here.runtime().clone();
         let (stopped, waited) = async_channel::bounded(1);
         let services = self.services.clone();
@@ -1305,6 +1298,20 @@ type WaitingAsk = (
     althar_shell::quit::QuitQuestion,
     Box<dyn FnOnce(QuitAnswer) + Send>,
 );
+
+/// Asks Quit's question in Althar's window, its answer to `answered` once; a window gone before it is a Cancel.
+fn ask_quit_in(
+    view: &Entity<WindowView>,
+    asked: &althar_shell::quit::QuitQuestion,
+    answered: Box<dyn FnOnce(QuitAnswer) + Send>,
+    cx: &App,
+) {
+    view.read(cx).ask_quit(
+        quitting::asked_of(asked),
+        move |said| answered(quitting::answer_of(said)),
+        cx,
+    );
+}
 
 /// This computer's workspace, as attention names it.
 const ATTENTION_HERE: &str = "local";

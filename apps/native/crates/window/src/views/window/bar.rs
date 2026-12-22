@@ -7,11 +7,15 @@ use althar_client::HERE;
 use althar_contract::ProjectSummary;
 use althar_kit::foundations::ProjectInk;
 use althar_kit::foundations::keys::{command_down, primary_down};
-use althar_kit_chrome::project_tabs::{ProjectTab, ProjectTabs, ProjectTabsProps, SettingsTab};
+use althar_kit_chrome::project_tabs::{
+    PageTab, ProjectTab, ProjectTabs, ProjectTabsProps, SettingsTab,
+};
+use althar_words::words;
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{App, Context, IntoElement, Keystroke, Window};
 
 use super::WindowView;
+use crate::features::browser::host::host as page_host;
 use crate::features::workspaces::menu_view::{Placed, workspaces_menu};
 use crate::navigation::tabs::{self, TabPlace, beside, by_number};
 use crate::navigation::{At, Place, key_of};
@@ -148,6 +152,20 @@ impl WindowView {
         }
     }
 
+    /// The pages in tabs of their own, by title, or by address where they have none yet.
+    fn page_tabs(&self, cx: &App) -> Vec<PageTab> {
+        let host = page_host(cx);
+        let on = &self.navigator.asked().at;
+        let tab = |owner: String| PageTab {
+            title: (host.as_ref().and_then(|host| host.title(&owner)))
+                .unwrap_or_else(|| words().app.projects.tabs_frame.page.to_owned())
+                .into(),
+            current: matches!(on, At::Page { owner: one } if *one == owner),
+            id: owner.into(),
+        };
+        self.pages().tabs().into_iter().map(tab).collect()
+    }
+
     /// The tab of the project being made, at the end of the bar; once made, its own has its id and stands in its place.
     fn making(&self, cx: &App) -> Option<ProjectTab> {
         let here = self.navigator.asked().workspace == HERE;
@@ -250,7 +268,7 @@ impl WindowView {
     }
 
     /// The project whose tab has the window: the one on show, or a task's.
-    fn current_tab(&self) -> Option<String> {
+    pub(super) fn current_tab(&self) -> Option<String> {
         let asked = self.navigator.asked();
         match &asked.at {
             At::Thread { thread_id } => self.tabs.get().project_of(thread_id).map(str::to_owned),
@@ -305,6 +323,7 @@ impl WindowView {
                 current: on_settings,
             }),
             tabs: open.iter().map(|id| tab_of(id)).chain(making).collect(),
+            pages: self.page_tabs(cx),
             lights: self.chrome.lights_in(window),
             controls: self.chrome.controls.clone(),
             maximized: window.is_maximized(),
@@ -351,6 +370,24 @@ impl WindowView {
             .when(workspace == HERE, |bar| {
                 bar.on_new_project(says(Going::Bar(Bar::NewProject)))
             })
+            .on_select_page({
+                let (goes, on) = (self.goes.clone(), workspace.clone());
+                move |owner, _, cx| {
+                    let page = At::Page {
+                        owner: owner.to_string(),
+                    };
+                    goes.go(Place::on(on.clone(), page), cx);
+                }
+            })
+            .on_close_page({
+                let pages = self.pages();
+                move |owner, _, cx| {
+                    if let Some(host) = page_host(cx) {
+                        host.close(&owner, cx);
+                    }
+                    pages.forget(&owner);
+                }
+            })
             .on_select_settings(says(Going::OpenSettings(None)))
             .on_close_settings(says(Going::Bar(Bar::CloseSettings)))
             .when_some(
@@ -370,14 +407,12 @@ impl WindowView {
     /// The workspaces' menu for the workspace the bar is on, where the app gives one, and which end of the bar it is at.
     fn workspaces_placed(&self, workspace: &str, cx: &App) -> Option<Placed> {
         let mut menu = self.workspaces_menu.as_ref()?(workspace, cx)?;
-        // A phone pairs only where the workspace takes that from this window.
-        menu.pair_phone = menu.pair_phone.filter(|_| {
-            self.live_of(workspace).is_some_and(|live| {
-                let calls = live.read(cx).workspace().calls().clone();
-                calls.can_call("GetPhoneAccess")
-            })
-        });
         let goes = self.goes.clone();
+        // A phone pairs only where the workspace takes that from this window.
+        if self.pairs_phones(cx) {
+            let goes = goes.clone();
+            menu.pair = Some(Rc::new(move |_, cx| goes.tell(Going::PairPhone, cx)));
+        }
         Some(workspaces_menu(
             menu,
             self.workspaces_open,

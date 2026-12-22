@@ -153,7 +153,7 @@ impl RenderOnce for WorkStatus {
                 };
             match self.on_yours {
                 None => {
-                    let mut words = el(&STYLES, "words").tag("span");
+                    let mut words = El::new().tag("span");
                     if !bare {
                         words = el(&STYLES, "yoursText").tag("span");
                     }
@@ -170,7 +170,7 @@ impl RenderOnce for WorkStatus {
                         focus: None,
                         expanded: None,
                     };
-                    el(&STYLES, "slot").element(count)
+                    El::new().element(count)
                 }
                 Some(on_yours) => {
                     let count = Count {
@@ -183,8 +183,7 @@ impl RenderOnce for WorkStatus {
                         focus: None,
                         expanded: None,
                     };
-                    el(&STYLES, "slot")
-                        .element(preview(&self.id, count, self.needs, align, t, window, cx))
+                    El::new().element(preview(&self.id, count, self.needs, align, t, window, cx))
                 }
             }
         })
@@ -276,7 +275,7 @@ impl RenderOnce for CountButton {
         let inner = if bare {
             content(button)
         } else {
-            button.child(content(el(&STYLES, "label").tag("span")))
+            button.child(content(El::new().tag("span")))
         };
         inner.finish(|host| {
             host.aria(Aria {
@@ -420,7 +419,7 @@ fn row(
         }
         holder
     };
-    let item = el(&STYLES, "item")
+    let item = El::new()
         .tag("li")
         .on(div()
             .id((id.clone(), SharedString::from(format!("item-{}", need.id))))

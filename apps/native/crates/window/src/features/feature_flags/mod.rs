@@ -1,106 +1,93 @@
-//! The Feature flags menu, in a build from source only (the renderer's `features/featureFlags`): ⌘⌥⇧F (Ctrl+Alt+Shift+F
+//! The Feature flags menu, in a build from source only (the renderer's `FeatureFlagsMenu.tsx`): ⌘⌥⇧F (Ctrl+Alt+Shift+F
 //! elsewhere) opens it, in any window of this computer's, and each flag is a switch, kept for the next launch and acted on
-//! at once, in the runtime and in every window. A packaged app is never handed a way to change a flag, so there its
-//! shortcut does nothing.
-
-use std::rc::Rc;
-
-use althar_client::{Failed, Pressed, Presses};
-use futures_lite::future::FutureExt as _;
-
-use crate::host::Hosted;
-use crate::model::{Scope, State};
+//! at once. A packaged app is never handed a way to change a flag, so this draws nothing there and its shortcut does
+//! nothing.
 
 #[cfg(feature = "views")]
 pub mod view;
 
-/// Every flag Althar has, by name (`FEATURE_FLAGS`).
-pub const FLAGS: [&str; 1] = ["accounts"];
+use std::cell::Cell;
+use std::rc::Rc;
 
-#[derive(Clone, Debug, Default)]
-struct Now {
+use crate::host::{Feature, Hosted};
+use crate::model::{Scope, State};
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct Shown {
     open: bool,
     /// What the person just switched, shown at once until the app has kept it.
-    shown: Option<bool>,
+    pressed: Option<(Feature, bool)>,
     failed: bool,
 }
 
-/// The menu: whether it is open, and its switch.
 pub struct FlagsModel {
     host: Hosted,
+    shown: State<Shown>,
+    /// Presses in the order they were made: only the latest one's answer counts.
+    made: Rc<Cell<u64>>,
     scope: Scope,
-    now: State<Now>,
-    presses: Presses,
 }
 
 impl FlagsModel {
     pub fn new(host: Hosted, scope: &Scope) -> Rc<FlagsModel> {
         Rc::new(FlagsModel {
             host,
+            shown: State::new(Shown::default(), scope),
+            made: Rc::default(),
             scope: scope.clone(),
-            now: State::new(Now::default(), scope),
-            presses: Presses::latest(),
         })
     }
 
-    pub fn open(&self) -> bool {
-        self.now.read(|now| now.open)
-    }
-
-    /// Its shortcut: opened, or closed where it is open; whether this app has the menu.
+    /// Its shortcut: opens it, or puts it away; whether there is one to open.
     pub fn toggle(&self) -> bool {
-        if !self.host.changes_flags() {
+        if !self.host.changes_features() {
             return false;
         }
-        self.now.update(|now| {
-            now.open = !now.open;
-            now.failed = false;
+        self.shown.update(|shown| {
+            *shown = Shown {
+                open: !shown.open,
+                ..Shown::default()
+            }
         });
         true
     }
 
     pub fn close(&self) {
-        self.now.update(|now| now.open = false);
+        self.shown.set(Shown::default());
     }
 
-    /// Whether Accounts is on, as the person left its switch.
-    pub fn accounts(&self) -> bool {
-        self.now
-            .read(|now| now.shown)
-            .unwrap_or_else(|| self.host.accounts())
+    pub fn is_open(&self) -> bool {
+        self.shown.read(|shown| shown.open)
     }
 
-    /// The last change couldn't be kept.
     pub fn failed(&self) -> bool {
-        self.now.read(|now| now.failed)
+        self.shown.read(|shown| shown.failed)
     }
 
-    pub fn set_accounts(self: &Rc<FlagsModel>, on: bool) {
-        let (shows, keeps, back) = (self.clone(), self.clone(), self.clone());
-        let keeping = self.host.set_flag("accounts", on);
-        let sending = async move {
-            match keeping.await {
-                true => Ok(()),
-                false => Err(Failed::said("")),
+    pub fn on(&self, feature: Feature) -> bool {
+        self.shown
+            .read(|shown| shown.pressed)
+            .filter(|(pressed, _)| *pressed == feature)
+            .map_or_else(|| self.host.feature(feature), |(_, on)| on)
+    }
+
+    pub fn set(&self, feature: Feature, on: bool) {
+        let at = self.made.get() + 1;
+        self.made.set(at);
+        self.shown.update(|shown| {
+            shown.pressed = Some((feature, on));
+            shown.failed = false;
+        });
+        let keeping = self.host.set_feature(feature, on);
+        let (shown, made) = (self.shown.clone(), self.made.clone());
+        self.scope.detach(async move {
+            let kept = keeping.await;
+            if made.get() == at {
+                shown.update(|shown| {
+                    shown.pressed = None;
+                    shown.failed = !kept;
+                });
             }
-        };
-        let pressed = Pressed::new(
-            move |_| {
-                shows.now.update(|now| {
-                    now.failed = false;
-                    now.shown = Some(on);
-                });
-            },
-            sending.boxed_local(),
-            move |_, _| {
-                back.now.update(|now| {
-                    now.shown = None;
-                    now.failed = true;
-                });
-            },
-        )
-        .kept(move |_, _| keeps.now.update(|now| now.shown = None));
-        self.presses
-            .press(self.scope.runtime().spawn.as_ref(), pressed);
+        });
     }
 }

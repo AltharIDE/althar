@@ -1,7 +1,7 @@
-//! Report a problem, wherever the window is (the renderer's `features/report`, DEV-61): what goes with a report and how
-//! it reads ([`report_words`]), the report under way ([`model`]), and its dialog, over the whole window ([`view`]).
+//! Report a problem, wherever the window is (the renderer's `features/report`): round the whole window, so it opens over
+//! the launch, a screen, or the page a stopped update shows, with no runtime needed.
 
 pub mod model;
-pub mod report_words;
 #[cfg(feature = "views")]
 pub mod view;
+pub mod words;

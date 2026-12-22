@@ -157,6 +157,11 @@ pub fn repository_owners(connection_id: &str) -> Read<Vec<RepositoryOwner>> {
     .stale_after(Some(5 * 60_000))
 }
 
+/// Every preset, as Settings lists them (`['presets']`).
+pub fn every_preset() -> Read<Vec<althar_contract::Preset>> {
+    Read::call::<calls::ListPresets>(ReadKey::new("presets"), Default::default())
+}
+
 /// The presets a plan can start from, a project's own with them (`['presets', projectId]`).
 pub fn presets(project_id: &str) -> Read<Vec<althar_contract::Preset>> {
     Read::call::<calls::ListPresets>(

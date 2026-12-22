@@ -17,6 +17,8 @@
 //! - `canvas open <id> [version]`: opens a canvas beside the conversation on show, answered once it is drawn;
 //! - `dictate [ms]`: hears the microphone for `ms` (500) and writes down what was said, as the window's dictation would:
 //!   how many moments it heard, how loud the loudest was, and the words;
+//! - `computer <task> <thread> <call>`: what the lead of a task's turn asks of this computer (`computerBridge.ts`), as
+//!   the runtime would: what it came to, or that it still waits a second on, as an ask does for the person;
 //! - `still [ms]`: answered once nothing moves (no place opening, no read under way), or fails after `ms`;
 //! - `workspaces`: the workspaces saved, how each window's stands, and the window on show;
 //! - `check <ssh target> [launcher] [profile]`: checks a host over SSH, as Add a workspace does, for the window on show: its check's id;
@@ -398,6 +400,10 @@ async fn run(
             Ok(ms) => dictate(ms, cx).await,
             Err(_) => Err(format!("a time in ms, not {ms}")),
         },
+        ["computer", task, thread, ..] => {
+            let call = line.splitn(4, ' ').nth(3).unwrap_or("");
+            computer_call(task, thread, call, cx).await
+        }
         ["agent", owner, ..] => agent(owner, line.splitn(3, ' ').nth(2).unwrap_or(""), cx).await,
         _ => {
             return cx
@@ -594,6 +600,7 @@ fn shows_itself(view: &WindowView, cx: &App) -> bool {
             Screen::Thread(thread) => thread.read(cx).ready(),
             Screen::Settings(settings) => settings.read(cx).ready(),
             Screen::New(new) => new.read(cx).ready(),
+            Screen::Page(_) => true,
         })
 }
 
@@ -892,6 +899,35 @@ async fn dictate(ms: u64, cx: &mut AsyncApp) -> Result<Value, String> {
     Ok(json!({
         "moments": heard.len(), "loudest": loudest, "seconds": seconds, "words": words, "microphones": microphones,
     }))
+}
+
+/// `computer <task> <thread> <call>`: a call of a task's lead, through the app's own sessions.
+async fn computer_call(
+    task: &str,
+    thread: &str,
+    call: &str,
+    cx: &mut AsyncApp,
+) -> Result<Value, String> {
+    let call: Value = serde_json::from_str(call).map_err(|why| why.to_string())?;
+    let owner = json!({
+        "taskId": task, "sessionId": "driver", "threadId": thread, "turnId": "driver", "title": "The driver's task",
+    });
+    let done = crate::computer::asked_by_a_test(owner, call);
+    let late = cx.background_executor().timer(Duration::from_secs(1));
+    futures_lite::future::or(
+        async {
+            match done.recv().await {
+                Ok(Ok(said)) => Ok(json!({ "text": said.text, "picture": said.picture.is_some() })),
+                Ok(Err(why)) => Err(why),
+                Err(_) => Err("computer use isn't set up".into()),
+            }
+        },
+        async {
+            late.await;
+            Ok(json!({ "waiting": true }))
+        },
+    )
+    .await
 }
 
 /// `page accessible`: what the page says it holds for assistive technology, each part with its role and name, from now

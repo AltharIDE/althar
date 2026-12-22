@@ -50,8 +50,8 @@ pub struct WorkspacesMenu {
     pub reconnect: Then,
     pub connect: Then,
     pub manage: Then,
-    /// Pair a phone…, where the window may pair one with its workspace.
-    pub pair_phone: Option<Then>,
+    /// Pairs a phone with the window's workspace, where the window may.
+    pub pair: Option<Then>,
 }
 
 /// Hears the menu opened or shut.
@@ -211,7 +211,7 @@ pub fn workspaces_menu(given: WorkspacesMenu, open: bool, opens: Opens) -> Place
                 .on_select(move |_, window, cx| manage(window, cx)),
         );
     }
-    if let Some(pair) = given.pair_phone.clone() {
+    if let Some(pair) = given.pair.clone() {
         menu = menu.child(MenuSeparator::new()).child(
             MenuItem::new(text.pair_phone)
                 .icon(IconName::Phone)
