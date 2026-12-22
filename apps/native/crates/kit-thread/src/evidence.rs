@@ -122,10 +122,6 @@ fn tag_of(level: HeadingLevel) -> &'static str {
     }
 }
 
-/// `.row`'s `min-height: 28px` on a content box with 5px above and below: the engine's boxes are border boxes. Its
-/// `width: 100%` between its `-8px` margins is `auto`, as `tool.rs` says of the same.
-const CONTENT_BOX_ROW: &str = "calc(28px + 10px)";
-
 /// A section's label: a heading at the level the consumer's outline gives it, in `.label`'s small capitals, named as
 /// it is drawn, as a browser names a heading by its text after `text-transform`.
 fn label(id: impl Into<ElementId>, level: HeadingLevel, words: &'static str) -> El {
@@ -235,7 +231,6 @@ impl IntoEl for Evidence {
                                     let mut row = el(&STYLES, "row opens")
                                         .tag("button")
                                         .style("width", "auto")
-                                        .style("min-height", CONTENT_BOX_ROW)
                                         .id(ElementId::from(button_id))
                                         .pointer(pointer)
                                         .on(root)
@@ -281,7 +276,6 @@ impl IntoEl for Evidence {
                             key,
                             el(&STYLES, "row")
                                 .style("width", "auto")
-                                .style("min-height", CONTENT_BOX_ROW)
                                 .child(el(&STYLES, "kind").tag("span").text(kind_words(kind)))
                                 .child(said),
                         )

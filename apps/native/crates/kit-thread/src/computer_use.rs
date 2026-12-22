@@ -20,7 +20,7 @@ use althar_kit::{
     },
 };
 use althar_kit_reads::{
-    lightbox::ImageView,
+    lightbox::{ImageView, natural_size, svg_of},
     save_picture::SavePicture,
     shell::{ImageRef, thread_shell},
 };
@@ -369,6 +369,25 @@ fn session(
     root
 }
 
+/// The picture in `.picture`'s 200px, whole. One taller than that is as wide as its shape leaves it at that height
+/// (`width: auto` under a `max-height: 100%`), which the engine doesn't work out from the picture.
+fn shot(image: ImageRef) -> El {
+    const TALL: f32 = 200.;
+    let natural = image
+        .src
+        .as_deref()
+        .and_then(svg_of)
+        .and_then(|svg| natural_size(&svg))
+        .or(image.width.zip(image.height));
+    let shown = ImageView::new(image).class(&STYLES, "shot").el();
+    match natural {
+        Some((width, height)) if height > TALL && width <= height => shown
+            .style("width", format!("{}px", width * TALL / height))
+            .style("height", format!("{TALL}px")),
+        _ => shown,
+    }
+}
+
 /// Its last picture, in a recess under the card's row; it opens full size where the shell opens images.
 fn figure(id: &ElementId, latest: ComputerLatest, window: &mut Window, cx: &mut App) -> El {
     let t = words().kit.thread.computer_use;
@@ -396,14 +415,10 @@ fn figure(id: &ElementId, latest: ComputerLatest, window: &mut Window, cx: &mut 
                     .pointer(pointer)
                     .on(root)
                     .observed()
-                    .child(ImageView::new(image.clone()).class(&STYLES, "shot").el())
+                    .child(shot(image.clone()))
             }
         })),
-        None => figure.child(
-            el(&STYLES, "picture")
-                .tag("span")
-                .child(ImageView::new(image).class(&STYLES, "shot").el()),
-        ),
+        None => figure.child(el(&STYLES, "picture").tag("span").child(shot(image))),
     };
     let figure = match save {
         Some(save) => figure.child(save.class(&STYLES, "save")),

@@ -578,6 +578,12 @@ fn file(
         let mut rest = **drawn.last()?;
         if !stays {
             rest.bounds = rest.laid;
+            // Its laid box is where its own move had taken it: undone too.
+            if let Some(moves) = rest.moves {
+                let size = rest.laid.size;
+                rest.bounds.origin.x -= gpui_kit::px(moves.shift[0]) + size.width * moves.shift[2];
+                rest.bounds.origin.y -= gpui_kit::px(moves.shift[1]) + size.height * moves.shift[3];
+            }
         }
         moving.push((key, rest));
     }
