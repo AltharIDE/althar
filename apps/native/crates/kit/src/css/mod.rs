@@ -16,6 +16,7 @@ mod marker;
 pub mod resolve;
 pub mod select;
 pub mod sheet;
+pub mod titled;
 pub mod tree;
 mod turned;
 pub mod value;

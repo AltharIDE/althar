@@ -332,7 +332,8 @@ pub fn this_mac(
     let t = &words().app.settings.setting;
     let now = model.now();
     let settings = choices.settings().filter(|_| !remote);
-    let mut working = SettingList::new().child(
+    // Its two rows are the list's own, so the rule between rows falls between them.
+    let mut working = SettingList::new().rows(
         KeepAwake::new("awake", now.keep_awake, now.awake_on_battery)
             .refused(host.awake_refused())
             .on_change(sets(model, "keepAwake"))

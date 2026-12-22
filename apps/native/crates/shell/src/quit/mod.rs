@@ -146,6 +146,9 @@ pub trait QuitHooks: Send + Sync {
     fn close_windows(&self);
     /// Quits the app now.
     fn quit(&self);
+    /// Althar goes on, its question answered with anything but Quit: a system that asked it to end (a Mac's Dock, a
+    /// logout, a shutdown) waits for no more.
+    fn stays(&self);
     /// Althar is quitting: its windows closing is not the person closing them.
     fn quitting(&self) -> bool;
     /// Says, quietly, that Althar is in the tray; pressed, the window comes forward.
@@ -305,11 +308,13 @@ impl Quitting {
                 hooks.quit();
             }
             QuitAnswer::Background => {
+                hooks.stays();
                 self.state().keeping_on = true;
                 hooks.close_windows();
                 self.remember(true);
             }
             QuitAnswer::Cancel => {
+                hooks.stays();
                 // The window that asked was closed, which is a Cancel; with no tray either, Althar would be left
                 // with nothing to see.
                 if hooks.window_count() == 0 && !cfg!(target_os = "macos") && !background {
@@ -432,6 +437,7 @@ mod tests {
         quit: AtomicBool,
         closed: AtomicBool,
         tray: AtomicBool,
+        stays: AtomicUsize,
         said_in_tray: AtomicUsize,
         done: Mutex<Option<Sender<()>>>,
     }
@@ -483,6 +489,9 @@ mod tests {
         fn quit(&self) {
             self.quit.store(true, Ordering::SeqCst);
             self.done();
+        }
+        fn stays(&self) {
+            self.stays.fetch_add(1, Ordering::SeqCst);
         }
         fn quitting(&self) -> bool {
             false
@@ -600,6 +609,32 @@ mod tests {
             finished.recv_timeout(Duration::from_secs(5)).unwrap();
         }
         assert!(!app.quit.load(Ordering::SeqCst) && !quitting.confirmed());
+    }
+
+    #[test]
+    fn a_system_that_waits_is_told_althar_stays_unless_the_person_says_quit() {
+        for (answer, stays) in [
+            (QuitAnswer::Cancel, 1),
+            (QuitAnswer::Background, 1),
+            (QuitAnswer::Quit, 0),
+        ] {
+            let app = Arc::new(App::default());
+            // With a tray, a Cancel brings nothing forward.
+            app.tray.store(true, Ordering::SeqCst);
+            *app.answer.lock().unwrap() = Some(answer);
+            *app.work.lock().unwrap() =
+                Some(json!({ "leads": 1, "reviews": 0, "runs": 0, "left": 0, "terminals": 0 }));
+            let (quitting, _, _profile, _finished) = quitting_for(&app);
+            quitting.ask();
+            for _ in 0..500 {
+                if quitting.state().asking.is_none() {
+                    break;
+                }
+                thread::sleep(Duration::from_millis(10));
+            }
+            assert_eq!(app.stays.load(Ordering::SeqCst), stays, "{answer:?}");
+            assert_eq!(app.quit.load(Ordering::SeqCst), stays == 0, "{answer:?}");
+        }
     }
 
     #[test]

@@ -270,6 +270,15 @@ impl<H: Host> Driver<'_, H> {
     /// A press as a person makes it: the pointer moved to the middle of the element, then pressed and let go, `count`
     /// times over (a double press, a triple).
     fn press(&mut self, element: &Element, count: usize) -> Run<()> {
+        // What takes no room (a button folded away with what holds it) has no place a pointer is on, and the web's
+        // scripted click is given to the element itself all the same: here, its key presses it.
+        if let Some(bounds) = targets::bounds(self.page()?, element)
+            && (bounds.size.width <= px(0.) || bounds.size.height <= px(0.))
+            && self.held(element)?.is_some()
+        {
+            self.focus(element)?;
+            return (0..count.max(1)).try_for_each(|_| self.press_with("enter", Modifiers::none()));
+        }
         let shown = self.show(element)?;
         let raised = self.raise(element)?;
         let at = self.spot(element)?;
@@ -728,8 +737,9 @@ impl<H: Host> Driver<'_, H> {
             }
             return Ok(());
         }
+        // Setting `scrollTop` on what doesn't scroll does nothing on the web either.
         let Element::Node(id) = element else {
-            return fails("only a part of the page scrolls");
+            return Ok(());
         };
         let (was_top, was_left) = self.scrolled.get(&id).copied().unwrap_or_default();
         let (top, left) = (

@@ -7,7 +7,7 @@
 //!
 //! - **The two buttons at the heading's end** are inline boxes in one line on the web, each on its baseline, which
 //!   for the one with an icon is its icon's foot: they stand 1.7px apart in height. Here they are the same line's
-//!   inline boxes, laid out by the kit's inline formatting.
+//!   inline boxes, laid out by the kit's inline formatting. On a settings page they are two items of its row.
 //! - **A new command's id** is `acp-` and a random UUID on the web (`crypto.randomUUID()`); here `acp-` and digits
 //!   made of the clock and a count, unique in the app's run, unless the consumer gives its own ([`AgentCatalog::ids`]).
 //! - **The form's advanced part** is a `<details>` the browser draws; here a line with a chevron that opens it.
@@ -50,7 +50,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     preferences::SettingGroup,
     said::{Bit, Said},
-    setting_parts::{SettingItem, SettingItems},
+    setting_parts::{SettingItem, SettingItems, in_settings_page},
 };
 
 static STYLES: Module = Module::new("setup/AgentCatalog/AgentCatalog.module.css");
@@ -556,7 +556,16 @@ impl RenderOnce for AgentCatalog {
             } else {
                 said.intro_and_checks
             })
-            .action(El::new().inline(browses).inline(adds));
+            .action(match in_settings_page() {
+                // A settings page puts each of the two in its flex row (`.sectionAction`), centred and apart.
+                true => El::new()
+                    .style("display", "flex")
+                    .style("align-items", "center")
+                    .style("gap", "8px")
+                    .element(browses)
+                    .element(adds),
+                false => El::new().inline(browses).inline(adds),
+            });
         group.extend(self.children);
         if let Some(error) = &error {
             group = group.child(Problem::new(
@@ -1308,6 +1317,37 @@ fn catalog_picker(picker: Picker, window: &mut Window, cx: &mut App) -> El {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The web's section heading holds its two buttons in a flex row: level, and apart.
+    #[test]
+    fn sets_the_headings_buttons_level_and_apart_on_a_settings_page() {
+        use crate::{
+            harness::{app, named, open},
+            setting_parts::InSettingsPage,
+        };
+        use gpui_kit::{Role, div, prelude::*, px};
+
+        let mut app = app();
+        app.update(gpui_kit::base::init);
+        let cx = open(&mut app, |_, _| {
+            let props: AgentCatalogProps = serde_json::from_value(serde_json::json!({
+                "active": true, "items": [], "connections": [], "busy": [],
+            }))
+            .expect("props");
+            div()
+                .w(px(600.))
+                .child(InSettingsPage::provide(AgentCatalog::new(
+                    "more",
+                    props.clone(),
+                )))
+                .into_any_element()
+        });
+        let said = &words().kit.setup.agent_catalog;
+        let browse = named(cx, Role::Button, said.browse).expect("browse");
+        let add = named(cx, Role::Button, said.add_command).expect("add");
+        assert_eq!(browse.bounds.center().y, add.bounds.center().y);
+        assert_eq!(add.bounds.left() - browse.bounds.right(), px(8.));
+    }
 
     fn goose() -> CatalogAgent {
         CatalogAgent {

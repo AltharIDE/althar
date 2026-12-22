@@ -9,7 +9,6 @@ use althar_contract::{
     TaskPhase, ThreadItem, ThreadSnapshot, ThreadSnapshotTask,
 };
 use althar_kit::css::{El, el};
-use althar_kit::dom::safe_href;
 use althar_kit::foundations::code_host::CodeHost;
 use althar_kit::foundations::keys::mod_key;
 use althar_kit::foundations::vocabulary::{ChangeState, CheckState as KitCheck};
@@ -1637,15 +1636,12 @@ pub fn outputs(shown: &Shown<'_>) -> AnyElement {
             face.several.then(|| name_of(&one.repository)),
         );
         let url = one.url.clone();
-        side = side.child(quiet(format!("{said} ")).inline(
-            LinkButton::new(id_of("earlier", &one.url), t.open_on(host)).on_click(
-                move |_, _, cx| {
-                    if let Some(url) = safe_href(Some(&url)) {
-                        cx.open_url(&url);
-                    }
-                },
+        side = side.child(
+            quiet(format!("{said} ")).inline(
+                LinkButton::new(id_of("earlier", &one.url), t.open_on(host))
+                    .on_click(move |_, _, cx| althar_kit::links::open(&url, cx)),
             ),
-        ));
+        );
     }
     if let Some(commits) = face.shipping() {
         let after = latest

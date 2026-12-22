@@ -19,7 +19,7 @@ use serde_json::{Value, json};
 use crate::frames::{self, Frames};
 use crate::install::{Installer, State};
 use crate::lifetime::{Act, Lifetime};
-use crate::process::{Launch, Process};
+use crate::process::{GRACE, Launch, Process};
 use crate::protocol::{FromHelper, PageId, Purpose, ToHelper};
 use crate::tunnels::Way;
 
@@ -206,6 +206,15 @@ impl Web {
         clean.then(|| self.inner.cache.join(name).to_string_lossy().into_owned())
     }
 
+    /// Every profile's folder on disk, with its name.
+    pub fn profiles(&self) -> Vec<(PathBuf, String)> {
+        let folders = std::fs::read_dir(&self.inner.cache);
+        let folders = folders.into_iter().flatten().flatten();
+        folders
+            .filter_map(|folder| Some((folder.path(), folder.file_name().into_string().ok()?)))
+            .collect()
+    }
+
     fn frames_path(&self, page: PageId, generation: u32) -> PathBuf {
         frames::folder(&self.inner.run).join(format!("page-{page}-{generation}"))
     }
@@ -363,7 +372,7 @@ impl Web {
     pub fn stop(&self) {
         let process = locked(&self.inner.process).take();
         if let Some(process) = process {
-            thread::spawn(move || process.stop(Duration::from_secs(2)));
+            thread::spawn(move || process.stop(GRACE));
         }
     }
 

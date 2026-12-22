@@ -217,7 +217,7 @@ impl ArtifactsScreen {
     }
 
     /// The room of what is open, made as it is first drawn: its canvas, and its chat or the composer before it.
-    fn enter(&mut self, shown: &Shown, window: &mut Window, cx: &mut Context<ArtifactsScreen>) {
+    fn enter(&mut self, shown: &Shown, cx: &mut Context<ArtifactsScreen>) {
         let id = shown.id().to_owned();
         let room = self.room.take().filter(|room| {
             // One drawing its first version was opened by its chat's task: its canvas arrived, the same chat goes on.
@@ -265,11 +265,6 @@ impl ArtifactsScreen {
                 let chat = match kept {
                     Some(kept) => kept,
                     None => {
-                        // Written in as its chat started, its composer goes on with the caret.
-                        let writing = room
-                            .first
-                            .as_ref()
-                            .is_some_and(|first| first.read(cx).writing());
                         let on_canvas = Rc::new(move |canvas: &str, version, cx: &mut App| {
                             let _ = me.update(cx, |this, _| this.go(canvas, version, None));
                         });
@@ -294,19 +289,25 @@ impl ArtifactsScreen {
                             chat.set_shown(shows, cx);
                             chat
                         });
-                        if writing {
-                            let screen = screen.clone();
-                            window.defer(cx, move |_, cx| {
-                                screen.update(cx, |chat, cx| chat.take_keys(cx));
-                            });
-                        }
+                        // Read, or found it can't be: its composer takes over from the first.
+                        cx.observe(&screen, |this: &mut ArtifactsScreen, chat, cx| {
+                            if this.waits_for(&chat) && chat.read(cx).ready() {
+                                cx.notify();
+                            }
+                        })
+                        .detach();
                         (chat.thread_id.clone(), screen)
                     }
                 };
                 chat.1
                     .update(cx, |chat, cx| chat.set_opened(opened.as_deref(), cx));
+                // What is written meanwhile, and the caret, go on in the first until the chat can take both.
+                if let Some(first) = room.first.take_if(|_| chat.1.read(cx).ready())
+                    && first.read(cx).writing()
+                {
+                    chat.1.update(cx, |chat, cx| chat.take_keys(cx));
+                }
                 room.chat = Some(chat);
-                room.first = None;
             }
             None => {
                 room.chat = None;
@@ -320,6 +321,13 @@ impl ArtifactsScreen {
             }
         }
         self.room = Some(room);
+    }
+
+    /// The composer before `chat` still stands in its place.
+    fn waits_for(&self, chat: &Entity<TaskScreen>) -> bool {
+        self.room.as_ref().is_some_and(|room| {
+            room.first.is_some() && room.chat.as_ref().is_some_and(|(_, one)| one == chat)
+        })
     }
 
     fn canvas(
@@ -478,16 +486,16 @@ impl ArtifactsScreen {
         window: &mut Window,
         cx: &mut Context<ArtifactsScreen>,
     ) -> AnyElement {
-        self.enter(shown, window, cx);
+        self.enter(shown, cx);
         let text = &words().app.projects.artifact_room;
         self.width
             .resized(f64::from(f32::from(window.viewport_size().width)));
         let width = self.width.width(None) as f32;
         let room = self.room.as_ref().expect("the room just entered");
         let screen = room.canvas.as_ref().map(|canvas| canvas.screen.clone());
-        let chat = match (&room.chat, &room.first) {
-            (Some((_, chat)), _) => Some(chat.clone().into_any_element()),
-            (None, first) => first.clone().map(IntoElement::into_any_element),
+        let chat = match (&room.first, &room.chat) {
+            (Some(first), _) => Some(first.clone().into_any_element()),
+            (None, chat) => (chat.as_ref()).map(|(_, chat)| chat.clone().into_any_element()),
         };
         let (actions, panel) = match screen {
             Some(screen) => {

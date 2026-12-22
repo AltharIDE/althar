@@ -55,6 +55,7 @@ mod tunnels;
 mod updating;
 mod window_host;
 mod windows;
+mod worker_copy;
 mod workers;
 mod workspace_updates;
 mod zoom;
@@ -90,7 +91,7 @@ use althar_window::navigation::place::{At, Place};
 use althar_window::shared::composer::drafts::Drafts;
 use althar_window::state::{self, Saved};
 use althar_window::views::{Ask, WindowView};
-use althar_words::words;
+use althar_words::{dates, words};
 use futures_lite::future::{BoxedLocal, FutureExt as _};
 use gpui_kit::{AnyWindowHandle, App, AppContext, AsyncApp, Entity};
 
@@ -102,6 +103,9 @@ use menus::MenuDoes;
 use places::Places;
 use quitting::{AppQuit, QuitTold};
 use updating::UpdateAsk;
+
+/// How long after the last word typed a field's caret stops blinking.
+const CARET_RESTS: std::time::Duration = std::time::Duration::from_secs(10);
 
 fn main() {
     let started = Instant::now();
@@ -236,6 +240,7 @@ fn main() {
     // the tray, and keeps the person's choice; what it asks of the window comes on `quit_telling`.
     let reach = Arc::new(edge::Reach::default());
     let (quit_told, quit_telling) = async_channel::unbounded();
+    let end_asked = quit_told.clone();
     let app_quit = Arc::new(AppQuit::new(
         services.clone(),
         runtime.clone(),
@@ -264,6 +269,9 @@ fn main() {
         // Asked before anything else, as a Mac says it in the event being heard now.
         let background = packaged() && althar_shell::preferences::login::opened_at_login(&argv);
         gpui_kit::base::init(cx);
+        // A field's caret rests, showing, once nothing was typed for ten seconds, as GTK's does: each blink draws the window.
+        let blink = gpui_kit::base::input::CursorBlink::default();
+        gpui_kit::base::Theme::global_mut(cx).cursor_blink = blink.with_idle_timeout(CARET_RESTS);
         // By which Windows keeps Althar's windows and its Start menu entry one in the taskbar.
         cx.set_app_identity(althar_shell::APP_ID, "Althar");
         althar_window::views::init(cx);
@@ -320,7 +328,7 @@ fn main() {
             let one = saved.into_iter().find(|one| one.id == id)?;
             Some(one.workspace_id)
         };
-        pictures::serve(
+        let pictures = pictures::serve(
             sent.clone(),
             &data.profile,
             workspaces.clone(),
@@ -335,6 +343,7 @@ fn main() {
             data,
             sent,
             window_host::Reaches {
+                pictures: pictures.of(None),
                 flags,
                 runtime: runtime.clone(),
                 updates: update_asks,
@@ -351,6 +360,7 @@ fn main() {
             here: Here::new(runtime, workspaces.clone()),
             workspaces,
             elsewhere,
+            pictures,
             windows: windows::Windows::default(),
             quitting: Cell::new(false),
             services,
@@ -489,6 +499,19 @@ fn main() {
             let shell = shell.clone();
             cx.on_window_closed(move |cx, _| shell.closed(cx)).detach();
         }
+        // The system's own asking (a Mac's Dock, a logout, a shutdown) is Quit's: it waits while Althar asks, and until
+        // the runtime has stopped.
+        cx.on_end_asked(words().kit.chrome.quit_work.may_stop, move || {
+            let _ = end_asked.try_send(quitting::QuitTold::EndAsked);
+        });
+        {
+            let shell = shell.clone();
+            cx.on_app_quit(move |_| {
+                shell.ended();
+                async {}
+            })
+            .detach();
+        }
     });
 }
 
@@ -533,6 +556,8 @@ pub(crate) struct Shell {
     _hotkey: RefCell<Option<hotkey::Held>>,
     /// What the window asks of the app itself: folders, preferences, pages.
     host: Hosted,
+    /// What serves each window its own workspace's pictures.
+    pictures: pictures::Pictures,
 }
 
 /// What the system says of `althar://` links. A Mac's Info.plist and Linux's desktop files name the scheme as they are
@@ -663,6 +688,9 @@ impl Shell {
                 }
             }
             QuitTold::Quit => self.quit(cx),
+            // As Quit is asked; quitting already, it is answered as the app goes.
+            QuitTold::EndAsked => self.ask_quit(cx),
+            QuitTold::Stays => cx.stay(),
         }
     }
 
@@ -1170,6 +1198,13 @@ impl Shell {
         .detach();
     }
 
+    /// The app ends, the runtime stopped already where it quit. Where the system ends it without waiting, both are done
+    /// here, for as long as the system gives.
+    fn ended(&self) {
+        self.keep_words();
+        self.here.runtime().stop();
+    }
+
     /// This computer's window's drafts, for a link's words and for quitting.
     fn drafts(&self) -> Drafts {
         self.drafts_in(&self.saved)
@@ -1224,11 +1259,16 @@ fn language(places: &Places) -> &'static str {
         .ok()
         .filter(|asked| !asked.is_empty())
         .unwrap_or(setting);
-    let system = system_languages(&|name| std::env::var(name).ok());
-    put_language_in_use(
-        &setting,
-        &system.iter().map(String::as_str).collect::<Vec<_>>(),
-    )
+    // A Mac and Windows list the person's languages themselves; elsewhere the environment does.
+    let system = if cfg!(any(target_os = "macos", target_os = "windows")) {
+        sys_locale::get_locales().collect()
+    } else {
+        system_languages(&|name| std::env::var(name).ok())
+    };
+    let system: Vec<&str> = system.iter().map(String::as_str).collect();
+    // While the words are English, dates keep to the system's own way of writing them.
+    dates::write_in(dates::shipped_for(&system));
+    put_language_in_use(&setting, &system)
 }
 
 /// Althar's icon, 128 pixels square: a full-size picture would silently overflow X11's property and leave the window

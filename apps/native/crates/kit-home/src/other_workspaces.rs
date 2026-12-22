@@ -2,7 +2,8 @@
 //! where something needs them, a press away, its count by the violet dot. Nothing is drawn where nothing waits
 //! elsewhere. The glyph, the name, the dot and the count are seen; the button is named by them in one sentence.
 //!
-//! The web's `title` (the whole name on hover, where it is cut) has no counterpart in GPUI.
+//! The web's `title` (the whole name, where it is cut) is the button's description; GPUI has no hover of the browser's
+//! own to show it.
 
 use std::rc::Rc;
 
@@ -122,6 +123,7 @@ impl RenderOnce for OtherWorkspaces {
                             open(&id, window, cx)
                         }) as althar_kit::primitives::ClickHandler
                     }),
+                    description: Some(workspace.name.clone()),
                     ..Pressable::new(
                         (item.clone(), "open").into(),
                         name.into(),

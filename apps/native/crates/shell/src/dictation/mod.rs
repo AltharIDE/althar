@@ -194,7 +194,7 @@ impl Dictates for Dictation {
         frames: Sender<Frame>,
     ) -> BoxedLocal<Result<Box<dyn Records>, Refused>> {
         let open = if self.fake_microphone {
-            microphone::tone
+            microphone::played
         } else {
             microphone::open
         };
