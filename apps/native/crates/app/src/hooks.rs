@@ -55,6 +55,8 @@
 //! - `kept <key>`, `keep <key> <value>`: what the window keeps under a key between launches, as a page's `localStorage`;
 //! - `conversation [px]`: how far down the conversation on show is scrolled, a task's or a project's, or scrolls it there;
 //! - `conversation end`, `conversation by <px>`: brings it to its end, or scrolls it that far;
+//! - `back`, `back to <px>`, `back sweep <px>`: how much of the conversation on show is read and where it stands; turns the wheel
+//!   back to there, and what is drawn then (`tree`); goes up through it, that far a frame (hooks/back.rs);
 //! - `put away`: has the windows count as put away until the app brings itself forward (GPUI hides none);
 //! - `windows`: Althar's windows, parked ones among them, each by the name a line starts with to act on it
 //!   (`@<name> tree`); `@tray` is the tray's sheet, or the island. A line that names none acts on the one on show, and
@@ -105,6 +107,7 @@
 //! `ALTHAR_WINDOW_CLOCK` fixes the window's clock from its first screen (watch.rs).
 
 mod app;
+mod back;
 mod hold;
 mod watch;
 
@@ -744,6 +747,15 @@ async fn run(
             )),
         },
         ["thread", "end"] => end(view, cx),
+        ["back"] => back::standing(view, cx),
+        ["back", "to", px] => match px.parse() {
+            Ok(px) => back::to(px, view, window, session, cx),
+            Err(_) => Err(format!("a place in px, not {px}")),
+        },
+        ["back", "sweep", step] => match step.parse() {
+            Ok(step) if step > 0. => back::sweep(step, view, window, cx).await,
+            _ => Err(format!("a sweep goes a number of px a frame, not {step}")),
+        },
         ["conversation"] => conversation(view, cx),
         ["conversation", "end"] => scroll(view, None, cx),
         ["conversation", "by", by] => match by.parse::<f32>() {

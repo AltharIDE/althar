@@ -22,6 +22,9 @@ pub const GO_OFFSET: f32 = 30.;
 /// How far under the scroller's top the message being read is taken to start, in px.
 pub const EDGE: f32 = 40.;
 
+/// How tall a stop is (`.stop`), in px: how far down the navigator each stands.
+pub const STOP: f32 = 12.;
+
 /// The longest a prompt or a reply is kept to preview.
 pub const PREVIEW: usize = 280;
 
@@ -37,12 +40,20 @@ pub struct ThreadStop {
 
 /// A text as a preview holds it: its white space collapsed, trimmed, and at most [`PREVIEW`] characters.
 pub fn words(text: &str) -> String {
-    text.split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-        .chars()
-        .take(PREVIEW)
-        .collect()
+    let mut said = String::new();
+    let mut left = PREVIEW;
+    // Word by word, so a long message is read no further than it is kept.
+    for (at, word) in text.split_whitespace().enumerate() {
+        let spaced = (at > 0).then_some(' ').into_iter().chain(word.chars());
+        for letter in spaced.take(left) {
+            said.push(letter);
+            left -= 1;
+        }
+        if left == 0 {
+            break;
+        }
+    }
+    said
 }
 
 /// The stops of a thread drawn in part, in order.
@@ -192,6 +203,7 @@ mod tests {
     fn a_stops_words_are_collapsed_and_cut() {
         assert_eq!(words("  one \n two\t three  "), "one two three");
         assert_eq!(words(&"x".repeat(400)).len(), 280);
+        assert_eq!(words(&"abc ".repeat(100)), "abc ".repeat(70));
     }
 
     #[test]

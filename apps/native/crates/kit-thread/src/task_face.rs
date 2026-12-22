@@ -125,7 +125,7 @@ impl TaskFace {
         self
     }
 
-    /// The thread's navigator, over the scroller's edge: the host gives it the scroller it walks.
+    /// The thread's navigator, over the scroller's edge, where not the one it has for a thread drawn in part.
     pub fn navigator(mut self, navigator: ThreadNavigator) -> TaskFace {
         self.navigator = Some(navigator);
         self
@@ -184,7 +184,8 @@ impl IntoEl for TaskFace {
                 // like the thread growing.
                 .child(clear()),
         });
-        if let Some(navigator) = self.navigator {
+        let own = |blocks: &Blocks| ThreadNavigator::of((id.clone(), "navigator"), blocks);
+        if let Some(navigator) = self.navigator.or_else(|| blocks.as_ref().map(own)) {
             area = area.child(navigator.into_el(window, cx));
         }
         if !at_bottom {
