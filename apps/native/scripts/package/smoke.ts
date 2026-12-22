@@ -258,6 +258,27 @@ tries("a terminal's shell starts", () =>
     join(modules, 'node-pty'),
   ),
 )
+/** What the packaged speech process answers over its pipes, as the app speaks to it (crates/shell/src/dictation/speech.rs). */
+const speechSays = async (question: Record<string, unknown>) => {
+  const env = { ...process.env, ALTHAR_SPEECH: join(home, 'speech') }
+  const child = spawn(node, [join(resources, 'speech', 'speech.js')], { cwd: resources, env, stdio: ['pipe', 'pipe', 'inherit'] })
+  let said = ''
+  child.stdout.setEncoding('utf8').on('data', (data: string) => (said += data))
+  child.stdin.write(`${JSON.stringify({ id: '1', ...question })}\n`)
+  await until(() => said.includes('\n') || child.exitCode !== null, 60)
+  // It goes with its input, as the app's end of it closes.
+  child.stdin.end()
+  const gone = await until(() => child.exitCode === 0, 30)
+  if (!gone) child.kill()
+  return { said: said.trim(), gone }
+}
+// Nothing it knows, which it says without the model, 670 MB no smoke brings down.
+const answered = await speechSays({ type: 'hello' })
+check(
+  'the speech process answers over its pipes',
+  answered.said === `{"type":"answer","id":"1","error":"The speech process doesn't know hello."}`,
+)
+check('and goes as they close', answered.gone)
 check("no agent's own program ships", agentProgramsIn(resources).length === 0)
 
 const drawn = (started: Started) => until(() => read(started.main).includes('stage=first-screen-drawn'), 150)

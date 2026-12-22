@@ -19,6 +19,7 @@ pub const APP_ID: &str = "dev.althar.app";
 
 pub mod attention;
 pub mod diagnostics;
+pub mod dictation;
 pub mod edge;
 pub mod links;
 pub mod net;

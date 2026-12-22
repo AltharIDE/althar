@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex};
 
 use althar_web::frames::{Frames, SLOTS};
 use althar_web::protocol::{FromHelper, PageId, Purpose};
+use althar_web::tunnels::Way;
 use cef::*;
 
 use crate::dragging::{self, Drag, Fell};
@@ -125,6 +126,9 @@ pub struct Shared {
     /// What is dragged over the page, and what fell on it last.
     pub drag: Mutex<Option<Drag>>,
     pub fell: Mutex<Option<Fell>>,
+    /// The tunnels to runs on workers the page opened, and the host Althar sent it to, while it is going there.
+    pub ways: Mutex<Vec<Way>>,
+    pub sent: Mutex<Option<String>>,
 }
 
 /// A CEF object held across threads: CEF's ref-counted callbacks may be called from any thread.
@@ -133,6 +137,14 @@ pub struct Held<T>(pub T);
 unsafe impl<T> Send for Held<T> {}
 
 impl Shared {
+    /// Where Althar sent the page, or nowhere.
+    pub fn send_to(&self, host: Option<String>) {
+        *self
+            .sent
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner()) = host;
+    }
+
     pub fn view(&self) -> std::sync::MutexGuard<'_, View> {
         self.view
             .lock()
@@ -402,6 +414,10 @@ wrap_load_handler! {
             can_go_forward: ::std::os::raw::c_int,
         ) {
             let Some(browser) = browser else { return };
+            // Where Althar sent it has ended, however it did.
+            if is_loading == 0 {
+                self.shared.send_to(None);
+            }
             say(&FromHelper::Address {
                 page: self.shared.page,
                 url: address_of(browser),

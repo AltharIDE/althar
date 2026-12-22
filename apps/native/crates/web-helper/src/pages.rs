@@ -230,6 +230,7 @@ fn page_in(message: &ToHelper) -> Option<PageId> {
         | ToHelper::Move { page, .. }
         | ToHelper::Mouse { page, .. }
         | ToHelper::Accessible { page, .. }
+        | ToHelper::Ways { page, .. }
         | ToHelper::Drag { page, .. }
         | ToHelper::Wheel { page, .. }
         | ToHelper::Key { page, .. }
@@ -270,6 +271,7 @@ fn handle(message: ToHelper) {
             profile,
             listening,
             allowed,
+            ways,
         } => {
             if QUITTING.with(Cell::get) || PAGES.with(|pages| pages.borrow().contains_key(&page)) {
                 return;
@@ -304,6 +306,8 @@ fn handle(message: ToHelper) {
                 buttons: AtomicU32::new(0),
                 drag: Mutex::new(None),
                 fell: Mutex::new(None),
+                ways: Mutex::new(ways),
+                sent: Mutex::new(None),
             });
             context_for(purpose, profile.as_deref(), Making { page, url, shared });
         }
@@ -389,6 +393,12 @@ fn handle(message: ToHelper) {
                     );
                 }
             }
+        }),
+        ToHelper::Ways { page, ways } => with_page(page, |_, shared| {
+            *shared
+                .ways
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner()) = ways;
         }),
         ToHelper::Accessible { page, on } => host(page, |host| {
             host.set_accessibility_state(if on { State::ENABLED } else { State::DISABLED });
