@@ -8,7 +8,9 @@ use crate::{
     AtlasTextureId, AtlasTile, Background, Bounds, ContentMask, Corners, Edges, HitboxId, Hsla,
     NativeViewId, Path, PathTiles, Pixels, Point, Radians, ScaledPixels, Size, TimedTransformation,
     bounds_tree::BoundsTree,
+    looped::{Cut, Looped, PaintedLoop, SceneLoop, covered, posed},
 };
+use gpui_scheduler::Instant;
 use smallvec::SmallVec;
 use std::{
     collections::VecDeque, fmt::Debug, iter::Peekable, ops::Range, rc::Rc, slice, time::Duration,
@@ -65,6 +67,12 @@ pub struct Scene {
     pub surfaces: Vec<PaintSurface>,
     pub native_views: Vec<PaintNativeView>,
     animations: Vec<SpriteAnimation>,
+    /// What [`Self::advance_loops`] keeps moving ([`crate::Window::paint_looped`]), as it was painted.
+    loops: Vec<SceneLoop>,
+    /// What each of them painted.
+    looped: Vec<Looped>,
+    /// Those still being painted, the outermost first.
+    loop_stack: Vec<usize>,
     /// Quarter turns about a point, in device pixels, that each primitive inserted now is
     /// drawn through ([`crate::Window::with_paint_turn`]).
     pub(crate) turn: Option<TransformationMatrix>,
@@ -79,16 +87,25 @@ pub(crate) struct Fade {
     pub(crate) down: bool,
     /// Where each stop is, in order, and how opaque what is painted there is, from 0 to 1.
     pub(crate) stops: SmallVec<[(f32, f32); 4]>,
+    /// How many loops it is in ([`crate::Window::paint_looped`]), which move it.
+    pub(crate) depth: usize,
 }
 
 impl Fade {
     /// How far opacity runs in one strip before the next starts: too little to see a step in.
     const STEP: f32 = 1. / 64.;
+    /// And in what a loop moves, whose strips are written again each frame.
+    const LOOPED_STEP: f32 = 1. / 16.;
 
     fn at(&self, place: f32) -> f32 {
         let next = self.stops.partition_point(|(at, _)| *at <= place);
-        match (next.checked_sub(1).map(|at| self.stops[at]), self.stops.get(next)) {
-            (Some((from, one)), Some((to, two))) => one + (two - one) * (place - from) / (to - from),
+        match (
+            next.checked_sub(1).map(|at| self.stops[at]),
+            self.stops.get(next),
+        ) {
+            (Some((from, one)), Some((to, two))) => {
+                one + (two - one) * (place - from) / (to - from)
+            }
             (Some((_, last)), None) => last,
             (None, Some((_, first))) => *first,
             (None, None) => 1.,
@@ -97,7 +114,7 @@ impl Fade {
 
     /// `bounds` cut in strips a whole number of device pixels wide, each with the opacity at its middle. A strip none
     /// of which shows is left out.
-    fn strips(&self, bounds: Bounds<ScaledPixels>) -> Vec<(Bounds<ScaledPixels>, f32)> {
+    fn strips(&self, bounds: Bounds<ScaledPixels>, step: f32) -> Vec<(Bounds<ScaledPixels>, f32)> {
         let (start, end) = match self.down {
             true => (bounds.top().0, bounds.bottom().0),
             false => (bounds.left().0, bounds.right().0),
@@ -108,7 +125,7 @@ impl Fade {
             // `to` is a pixel's edge until the end, so its middle is half a pixel on.
             let first = self.at(from.floor() + 0.5);
             let mut to = (from.floor() + 1.).min(end);
-            while to < end && (self.at(to + 0.5) - first).abs() < Self::STEP {
+            while to < end && (self.at(to + 0.5) - first).abs() < step {
                 to = (to + 1.).min(end);
             }
             let opacity = self.at((from + to) / 2.);
@@ -149,6 +166,9 @@ impl Scene {
         self.surfaces.clear();
         self.native_views.clear();
         self.animations.clear();
+        self.loops.clear();
+        self.looped.clear();
+        self.loop_stack.clear();
         self.turn = None;
         self.fades.clear();
     }
@@ -170,16 +190,55 @@ impl Scene {
     /// How long the window may wait between presents of this scene while only
     /// its animations need a frame: `None` when nothing in it animates, and
     /// zero when an animation wants every frame.
-    pub(crate) fn animation_frame_interval(&self) -> Option<Duration> {
-        self.animations
-            .iter()
-            .map(|animation| {
-                animation
-                    .transformation
-                    .min_frame_interval()
-                    .unwrap_or_default()
-            })
-            .min()
+    pub(crate) fn animation_frame_interval(&self, now: Instant) -> Option<Duration> {
+        let sprites = self.animations.iter().map(|animation| {
+            animation
+                .transformation
+                .min_frame_interval()
+                .unwrap_or_default()
+        });
+        let loops = (self.loops.iter())
+            .filter(|one| one.painted > 0 && self.loops[one.root].moves)
+            .map(|one| one.motion.rests(now));
+        sprites.chain(loops).min()
+    }
+
+    /// How many loops are being painted.
+    pub(crate) fn loop_depth(&self) -> usize {
+        self.loop_stack.len()
+    }
+
+    /// Starts what `painted` moves: what is painted until [`Self::end_loop`].
+    pub(crate) fn start_loop(&mut self, painted: PaintedLoop) {
+        self.paint_operations
+            .push(PaintOperation::StartLoop(painted.clone()));
+        let index = self.loops.len();
+        self.loops.push(SceneLoop {
+            motion: painted.motion.clone(),
+            place: painted,
+            parent: self.loop_stack.last().copied(),
+            root: self.loop_stack.first().copied().unwrap_or(index),
+            // What is turned as it is painted isn't followed.
+            moves: self.turn.is_none(),
+            painted: 0,
+        });
+        self.loop_stack.push(index);
+    }
+
+    /// Ends it, and whether the scene can move all that was painted.
+    pub(crate) fn end_loop(&mut self) -> bool {
+        let moves =
+            (self.loop_stack.pop()).is_some_and(|one| self.loops[self.loops[one].root].moves);
+        self.paint_operations
+            .push(PaintOperation::EndLoop { moves });
+        moves
+    }
+
+    /// Leaves the loops being painted as they rest.
+    fn hold_loops(&mut self) {
+        if let Some(root) = self.loop_stack.first() {
+            self.loops[*root].moves = false;
+        }
     }
 
     /// Moves every animated sprite to its pose at `elapsed` time on the app's
@@ -192,6 +251,41 @@ impl Scene {
             let pose = animation.transformation.at(elapsed);
             sprite.transformation = pose.into_matrix(animation.center, animation.scale_factor);
             sprite.color = animation.base_color.opacity(pose.alpha_factor());
+        }
+    }
+
+    /// Moves all that loops to where it has it at `now`, without the scene being rebuilt.
+    pub(crate) fn advance_loops(&mut self, now: Instant) {
+        fn put<T>(all: &mut [T], at: usize, mut one: T, order: fn(&mut T) -> &mut DrawOrder) {
+            if let Some(place) = all.get_mut(at) {
+                *order(&mut one) = *order(place);
+                *place = one;
+            }
+        }
+        if self.looped.is_empty() {
+            return;
+        }
+        let poses: Vec<_> = self.loops.iter().map(|one| one.at(now)).collect();
+        for looped in &self.looped {
+            if !self.loops[self.loops[looped.within].root].moves {
+                continue;
+            }
+            let at = looped.index;
+            match posed(&self.loops, &poses, looped) {
+                Primitive::Shadow(one) => put(&mut self.shadows, at, one, |it| &mut it.order),
+                Primitive::Quad(one) => put(&mut self.quads, at, one, |it| &mut it.order),
+                Primitive::Underline(one) => put(&mut self.underlines, at, one, |it| &mut it.order),
+                Primitive::MonochromeSprite(one) => {
+                    put(&mut self.monochrome_sprites, at, one, |it| &mut it.order)
+                }
+                Primitive::SubpixelSprite(one) => {
+                    put(&mut self.subpixel_sprites, at, one, |it| &mut it.order)
+                }
+                Primitive::PolychromeSprite(one) => {
+                    put(&mut self.polychrome_sprites, at, one, |it| &mut it.order)
+                }
+                Primitive::Path(_) | Primitive::Surface(_) | Primitive::NativeView(_) => {}
+            }
         }
     }
 
@@ -233,9 +327,16 @@ impl Scene {
             self.primitive_bounds
                 .insert(layer.bounds, layer.max_kind, layer.max_shared_kind);
         for index in layer.primitives.into_iter().flatten() {
-            if let PaintOperation::Primitive(primitive) = &self.paint_operations[index] {
-                let primitive = primitive.clone();
-                self.push_primitive(primitive, order);
+            match &self.paint_operations[index] {
+                PaintOperation::Primitive(primitive) => {
+                    let primitive = primitive.clone();
+                    self.push_primitive(primitive, order);
+                }
+                PaintOperation::Looped(looped) => {
+                    let looped = looped.clone();
+                    self.push_looped(looped, order);
+                }
+                _ => {}
             }
         }
     }
@@ -249,10 +350,17 @@ impl Scene {
     fn insert_layer_around_native_views(&mut self, layer: Layer) {
         let mut part = Vec::new();
         for index in layer.primitives.into_iter().flatten() {
-            let PaintOperation::Primitive(primitive) = &self.paint_operations[index] else {
-                continue;
+            let primitive = match &self.paint_operations[index] {
+                PaintOperation::Primitive(primitive) => primitive.clone(),
+                // Drawn in parts, it isn't followed: it stands as it rests.
+                PaintOperation::Looped(looped) => {
+                    let looped = looped.clone();
+                    let root = self.loops[looped.within].root;
+                    self.loops[root].moves = false;
+                    posed(&self.loops, &[], &looped)
+                }
+                _ => continue,
             };
-            let primitive = primitive.clone();
             if primitive.kind() == PrimitiveKind::NativeView {
                 self.insert_layer_part(std::mem::take(&mut part));
                 self.insert_layer_part(vec![primitive]);
@@ -294,6 +402,9 @@ impl Scene {
             Some(turn) => primitive.turned(turn),
             None => primitive,
         };
+        if let Some(within) = self.loop_stack.last() {
+            return self.insert_in_loop(primitive, *within);
+        }
         if self.fades.is_empty() {
             return self.insert_drawn(primitive);
         }
@@ -303,7 +414,7 @@ impl Scene {
             strips = strips
                 .into_iter()
                 .flat_map(|(bounds, around)| {
-                    let inside = fade.strips(bounds).into_iter();
+                    let inside = fade.strips(bounds, Fade::STEP).into_iter();
                     inside.map(move |(bounds, opacity)| (bounds, opacity * around))
                 })
                 .collect();
@@ -315,13 +426,83 @@ impl Scene {
         kept
     }
 
-    fn insert_drawn(&mut self, primitive: Primitive) -> bool {
-        let clipped_bounds = primitive.clipped_bounds();
-        if clipped_bounds.is_empty() {
+    /// Inserts what the loop `within` moves. What fades it is where the loops that fade is in have it, and it is cut to
+    /// every strip of that it comes to.
+    fn insert_in_loop(&mut self, primitive: Primitive, within: usize) -> bool {
+        let mut looped = Looped {
+            primitive,
+            within,
+            cuts: SmallVec::new(),
+            index: 0,
+        };
+        if !(self.loop_stack.iter()).all(|one| self.loops[*one].takes(&looped.primitive)) {
+            self.hold_loops();
+            return self.insert_drawn(posed(&self.loops, &[], &looped));
+        }
+        let mut parts = vec![(SmallVec::<[Cut; 1]>::new(), 1.)];
+        for fade in &self.fades {
+            let mut cut = Vec::new();
+            for (cuts, around) in parts {
+                looped.cuts = cuts;
+                let covered = covered(&self.loops, &looped, fade.depth);
+                for (bounds, opacity) in fade.strips(covered, Fade::LOOPED_STEP) {
+                    let mut cuts = looped.cuts.clone();
+                    if bounds != covered {
+                        let depth = fade.depth;
+                        cuts.push(Cut { depth, bounds });
+                    }
+                    cut.push((cuts, opacity * around));
+                }
+            }
+            parts = cut;
+        }
+        let mut kept = false;
+        for (cuts, opacity) in parts {
+            let looped = Looped {
+                primitive: looped.primitive.clone().dimmed(opacity),
+                cuts,
+                ..looped
+            };
+            kept |= self.insert_looped(looped);
+        }
+        kept
+    }
+
+    fn insert_looped(&mut self, looped: Looped) -> bool {
+        let covered = covered(&self.loops, &looped, 0);
+        let kind = looped.primitive.kind();
+        if let Some(order) = self.order_of(covered, kind) {
+            self.push_looped(looped.clone(), order);
+        } else if covered.is_empty() {
             return false;
         }
+        self.paint_operations.push(PaintOperation::Looped(looped));
+        true
+    }
 
-        let kind = primitive.kind();
+    fn insert_drawn(&mut self, primitive: Primitive) -> bool {
+        let covered = primitive.clipped_bounds();
+        if let Some(order) = self.order_of(covered, primitive.kind()) {
+            self.push_primitive(primitive.clone(), order);
+        } else if covered.is_empty() {
+            return false;
+        }
+        self.paint_operations
+            .push(PaintOperation::Primitive(primitive));
+        true
+    }
+
+    /// Where what covers `clipped_bounds` is drawn among the rest: `None` for what nothing shows of, and for what is in
+    /// a layer, which the next operation is then noted in and which finds its place as a whole.
+    fn order_of(
+        &mut self,
+        clipped_bounds: Bounds<ScaledPixels>,
+        kind: PrimitiveKind,
+    ) -> Option<DrawOrder> {
+        if clipped_bounds.is_empty() {
+            return None;
+        }
+
         if let Some(&layer) = self.layer_stack.last()
             && let Some(layer) = self.layers.get_mut(layer)
         {
@@ -334,15 +515,32 @@ impl Scene {
                 Some(range) if range.end == index => range.end += 1,
                 _ => layer.primitives.push(index..index + 1),
             }
+            None
         } else {
-            let order = self
-                .primitive_bounds
-                .insert(clipped_bounds, kind, kind.max_shared_kind());
-            self.push_primitive(primitive.clone(), order);
+            Some(
+                self.primitive_bounds
+                    .insert(clipped_bounds, kind, kind.max_shared_kind()),
+            )
         }
-        self.paint_operations
-            .push(PaintOperation::Primitive(primitive));
-        true
+    }
+
+    fn push_looped(&mut self, mut looped: Looped, order: DrawOrder) {
+        looped.index = match &looped.primitive {
+            Primitive::Shadow(_) => self.shadows.len(),
+            Primitive::Quad(_) => self.quads.len(),
+            Primitive::Underline(_) => self.underlines.len(),
+            Primitive::MonochromeSprite(_) => self.monochrome_sprites.len(),
+            Primitive::SubpixelSprite(_) => self.subpixel_sprites.len(),
+            Primitive::PolychromeSprite(_) => self.polychrome_sprites.len(),
+            Primitive::Path(_) | Primitive::Surface(_) | Primitive::NativeView(_) => return,
+        };
+        self.push_primitive(posed(&self.loops, &[], &looped), order);
+        let mut within = Some(looped.within);
+        while let Some(one) = within {
+            self.loops[one].painted += 1;
+            within = self.loops[one].parent;
+        }
+        self.looped.push(looped);
     }
 
     fn push_primitive(&mut self, primitive: Primitive, order: DrawOrder) {
@@ -401,12 +599,30 @@ impl Scene {
                 }
                 PaintOperation::StartLayer => self.push_layer(),
                 PaintOperation::EndLayer => self.pop_layer(),
+                PaintOperation::Looped(looped) => {
+                    if let Some(within) = self.loop_stack.last() {
+                        let within = *within;
+                        self.insert_looped(Looped {
+                            within,
+                            ..looped.clone()
+                        });
+                    }
+                }
+                PaintOperation::StartLoop(painted) => self.start_loop(painted.clone()),
+                PaintOperation::EndLoop { moves } => {
+                    if !moves {
+                        self.hold_loops();
+                    }
+                    self.end_loop();
+                }
             }
         }
     }
 
     pub fn finish(&mut self) {
         debug_assert!(self.layer_stack.is_empty(), "unbalanced scene layers");
+        debug_assert!(self.loop_stack.is_empty(), "a loop still being painted");
+        self.follow_loops();
         let keys = &mut Vec::new();
         sort_in_place(&mut self.shadows, keys, |shadow| (shadow.order, 0));
         sort_in_place(&mut self.quads, keys, |quad| (quad.order, 0));
@@ -433,6 +649,46 @@ impl Scene {
                     animation.sprite_index = index;
                 }
             }
+        }
+    }
+
+    /// Sorting is about to move the primitives: finds where each that loops ends up, as [`sort_in_place`] sorts.
+    fn follow_loops(&mut self) {
+        if self.looped.is_empty() {
+            return;
+        }
+        fn places<T>(all: &[T], key: impl Fn(&T) -> (u32, u32)) -> Vec<usize> {
+            let mut sorted: Vec<usize> = (0..all.len()).collect();
+            sorted.sort_by_key(|at| key(&all[*at]));
+            let mut places = vec![0; all.len()];
+            for (place, at) in sorted.into_iter().enumerate() {
+                places[at] = place;
+            }
+            places
+        }
+        let shadows = places(&self.shadows, |it| (it.order, 0));
+        let quads = places(&self.quads, |it| (it.order, 0));
+        let underlines = places(&self.underlines, |it| (it.order, 0));
+        let mono = places(&self.monochrome_sprites, |it| {
+            (it.order, it.tile.texture_id.index)
+        });
+        let subpixel = places(&self.subpixel_sprites, |it| {
+            (it.order, it.tile.texture_id.index)
+        });
+        let poly = places(&self.polychrome_sprites, |it| {
+            (it.order, it.tile.texture_id.index)
+        });
+        for looped in &mut self.looped {
+            let places = match looped.primitive {
+                Primitive::Shadow(_) => &shadows,
+                Primitive::Quad(_) => &quads,
+                Primitive::Underline(_) => &underlines,
+                Primitive::MonochromeSprite(_) => &mono,
+                Primitive::SubpixelSprite(_) => &subpixel,
+                Primitive::PolychromeSprite(_) => &poly,
+                _ => continue,
+            };
+            looped.index = places[looped.index];
         }
     }
 
@@ -588,6 +844,13 @@ pub(crate) enum PaintOperation {
     Primitive(Primitive),
     StartLayer,
     EndLayer,
+    /// What a loop moves, as it rests.
+    Looped(Looped),
+    StartLoop(PaintedLoop),
+    /// Whether the scene can move it.
+    EndLoop {
+        moves: bool,
+    },
 }
 
 #[derive(Clone)]
@@ -642,10 +905,13 @@ impl Primitive {
         }
     }
 
-    fn clipped_bounds(&self) -> Bounds<ScaledPixels> {
-        self.transformation()
-            .transform_bounds(*self.bounds())
-            .intersect(&self.content_mask().bounds)
+    pub(crate) fn clipped_bounds(&self) -> Bounds<ScaledPixels> {
+        self.placed_bounds().intersect(&self.content_mask().bounds)
+    }
+
+    /// Where it is, clipped or not.
+    pub(crate) fn placed_bounds(&self) -> Bounds<ScaledPixels> {
+        self.transformation().transform_bounds(*self.bounds())
     }
 
     /// The primitive as `turn`, quarter turns about a point, draws it: a box where the turn
@@ -728,40 +994,41 @@ impl Primitive {
     }
 
     /// The primitive cut to `bounds`, `opacity` as opaque. A surface and a native view are cut alone.
-    fn faded(mut self, bounds: Bounds<ScaledPixels>, opacity: f32) -> Primitive {
-        let mask = ContentMask { bounds };
+    fn faded(self, bounds: Bounds<ScaledPixels>, opacity: f32) -> Primitive {
+        self.dimmed(opacity).cut(bounds)
+    }
+
+    /// Cut to `bounds`, whatever it was cut to.
+    pub(crate) fn cut(mut self, bounds: Bounds<ScaledPixels>) -> Primitive {
+        let mask = match &mut self {
+            Primitive::Shadow(shadow) => &mut shadow.content_mask,
+            Primitive::Quad(quad) => &mut quad.content_mask,
+            Primitive::Path(path) => &mut path.paint.content_mask,
+            Primitive::Underline(underline) => &mut underline.content_mask,
+            Primitive::MonochromeSprite(sprite) => &mut sprite.content_mask,
+            Primitive::SubpixelSprite(sprite) => &mut sprite.content_mask,
+            Primitive::PolychromeSprite(sprite) => &mut sprite.content_mask,
+            Primitive::Surface(surface) => &mut surface.content_mask,
+            Primitive::NativeView(native_view) => &mut native_view.content_mask,
+        };
+        *mask = ContentMask { bounds };
+        self
+    }
+
+    /// `opacity` as opaque as it was: not a surface or a native view.
+    pub(crate) fn dimmed(mut self, opacity: f32) -> Primitive {
         match &mut self {
-            Primitive::Shadow(shadow) => {
-                shadow.content_mask = mask;
-                shadow.color = shadow.color.opacity(opacity);
-            }
+            Primitive::Shadow(shadow) => shadow.color = shadow.color.opacity(opacity),
             Primitive::Quad(quad) => {
-                quad.content_mask = mask;
                 quad.background = quad.background.opacity(opacity);
                 quad.border_color = quad.border_color.opacity(opacity);
             }
-            Primitive::Path(path) => {
-                path.paint.content_mask = mask;
-                path.paint.color = path.paint.color.opacity(opacity);
-            }
-            Primitive::Underline(underline) => {
-                underline.content_mask = mask;
-                underline.color = underline.color.opacity(opacity);
-            }
-            Primitive::MonochromeSprite(sprite) => {
-                sprite.content_mask = mask;
-                sprite.color = sprite.color.opacity(opacity);
-            }
-            Primitive::SubpixelSprite(sprite) => {
-                sprite.content_mask = mask;
-                sprite.color = sprite.color.opacity(opacity);
-            }
-            Primitive::PolychromeSprite(sprite) => {
-                sprite.content_mask = mask;
-                sprite.opacity *= opacity;
-            }
-            Primitive::Surface(surface) => surface.content_mask = mask,
-            Primitive::NativeView(native_view) => native_view.content_mask = mask,
+            Primitive::Path(path) => path.paint.color = path.paint.color.opacity(opacity),
+            Primitive::Underline(underline) => underline.color = underline.color.opacity(opacity),
+            Primitive::MonochromeSprite(sprite) => sprite.color = sprite.color.opacity(opacity),
+            Primitive::SubpixelSprite(sprite) => sprite.color = sprite.color.opacity(opacity),
+            Primitive::PolychromeSprite(sprite) => sprite.opacity *= opacity,
+            Primitive::Surface(_) | Primitive::NativeView(_) => {}
         }
         self
     }
@@ -1721,6 +1988,7 @@ mod tests {
         scene.fades.push(Fade {
             down: false,
             stops: smallvec::smallvec![(0., 0.), (4., 1.)],
+            depth: 0,
         });
         scene.insert_primitive(Quad {
             background: crate::black().into(),

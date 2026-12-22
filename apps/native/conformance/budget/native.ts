@@ -185,8 +185,17 @@ const profileEnv = (home: string): Record<string, string> => ({
   ALTHAR_FAKE_TRAY: '0',
 })
 
+/** The native app's driver, which can be asked its hooks' other commands too (frames.ts). */
+export interface NativeDriver extends Driver {
+  readonly ask: Hooks['ask']
+}
+
 /** The native app on `facts`' profile, its window `size`. */
-export const nativeDriver = (facts: Facts, size: { readonly width: number; readonly height: number }, options: NativeOptions): Driver => {
+export const nativeDriver = (
+  facts: Facts,
+  size: { readonly width: number; readonly height: number },
+  options: NativeOptions,
+): NativeDriver => {
   let app: ChildProcess | undefined
   let hooks: Promise<Hooks> | undefined
   // A driver's socket is a Unix socket: on Windows it speaks on the app's own input and output.
@@ -256,6 +265,7 @@ export const nativeDriver = (facts: Facts, size: { readonly width: number; reado
       return { ...shown, ready }
     },
     root: () => launched().pid ?? 0,
+    ask: async (command) => (await driven()).ask(command),
     runtime: (one: Proc) => options.runtime.test(one.command),
     engine: () => {
       const found = tree(launched().pid ?? 0).find((one) => one.pid !== launched().pid && options.runtime.test(one.command))

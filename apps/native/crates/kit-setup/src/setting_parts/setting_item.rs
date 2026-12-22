@@ -11,9 +11,9 @@ use althar_kit::{
     primitives::Pressable,
 };
 use gpui_kit::{
-    AnyElement, App, ClickEvent, ElementId, InteractiveElement as _, IntoElement, RenderOnce, Role,
-    SharedString, StatefulInteractiveElement as _, StyleRefinement, Styled, Window, div,
-    prelude::FluentBuilder as _,
+    AnyElement, App, ClickEvent, ElementId, FocusHandle, InteractiveElement as _, IntoElement,
+    RenderOnce, Role, SharedString, StatefulInteractiveElement as _, StyleRefinement, Styled,
+    Window, div, prelude::FluentBuilder as _,
 };
 use serde::Deserialize;
 
@@ -117,6 +117,7 @@ pub struct SettingItem {
     actions: Option<AnyElement>,
     control: Option<AnyElement>,
     on_open: Option<Open>,
+    focus: Option<FocusHandle>,
     open: Option<AnyElement>,
     /// Classes a consumer's module gives it, as a `className` does.
     classes: Vec<(&'static althar_kit::css::Module, &'static str)>,
@@ -136,6 +137,7 @@ impl SettingItem {
             actions: None,
             control: None,
             on_open: None,
+            focus: None,
             open: None,
             classes: Vec::new(),
             style: StyleRefinement::default(),
@@ -199,6 +201,12 @@ impl SettingItem {
     /// Goes in, to the right, as a module opens; or, with [`SettingItem::open`], folds.
     pub fn on_open(mut self, on_open: impl Fn(&mut Window, &mut App) + 'static) -> SettingItem {
         self.on_open = Some(Rc::new(on_open));
+        self
+    }
+
+    /// The focus of its head, which opened it: back from what it opened, focus goes there.
+    pub fn focus(mut self, focus: &FocusHandle) -> SettingItem {
+        self.focus = Some(focus.clone());
         self
     }
 
@@ -309,6 +317,7 @@ impl RenderOnce for SettingItem {
                 let press: ElementId = (self.id.clone(), "head").into();
                 let (root, pointer) = Pressable {
                     expanded: folds.then_some(opened),
+                    focus: self.focus,
                     on_click: Some(Rc::new(
                         move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
                             on_open(window, cx)

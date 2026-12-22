@@ -14,10 +14,13 @@ use std::path::PathBuf;
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
 
+use althar_client::elsewhere::model::{OwnSkill, ServerHere};
+use althar_contract::SyncedAgent;
 use futures_lite::future::{BoxedLocal, FutureExt};
 use serde_json::Value;
 
 use crate::shared::account::cloud_account::Picture;
+use crate::shared::computers::worker_host::WorkersHost;
 use crate::shared::items::files::Attached;
 use crate::shared::items::images::{PictureType, ReadImage, picture_url};
 use crate::shared::window::preferences::Preferences;
@@ -53,6 +56,74 @@ pub struct ClonePlace {
 pub enum PickFor {
     Project,
     Account,
+}
+
+/// Who decided where new tasks' folders go: the environment, the person, the platform; or a Flatpak, where only its own
+/// folder can be used.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PlacedBy {
+    Environment,
+    Setting,
+    #[default]
+    Default,
+    Sandboxed,
+}
+
+/// Why the folder chosen for them can't be used now: new ones go to the default meanwhile.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PlaceTrouble {
+    Missing,
+    Unwritable,
+}
+
+/// Where new tasks' folders go (`TaskFolders`), each path as the person knows the place.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TaskFolderPlace {
+    /// The folder chosen, else where they go.
+    pub shown: String,
+    /// The folder above it, then its own name.
+    pub crumbs: (String, String),
+    /// Where new ones go now, which is the default where the chosen one can't be used.
+    pub in_use: String,
+    /// Where the platform keeps them, and its crumbs.
+    pub default_folder: String,
+    pub default_crumbs: (String, String),
+    pub from: PlacedBy,
+    pub trouble: Option<PlaceTrouble>,
+    /// The free space of its disk, in bytes; none where it couldn't be read.
+    pub free: Option<u64>,
+    /// Earlier places that still hold tasks' folders, each with how many.
+    pub earlier: Vec<(String, usize)>,
+}
+
+/// What Settings asks of where new tasks' folders go (the renderer's `TaskFoldersHost`). What fails says why, in words.
+pub trait TaskFoldersHost {
+    fn read(&self) -> BoxedLocal<Result<TaskFolderPlace, String>>;
+    /// Another folder, from the system's picker; none where the person cancels, and a refusal says why.
+    fn choose(&self) -> BoxedLocal<Result<Option<TaskFolderPlace>, String>>;
+    fn use_default(&self) -> BoxedLocal<Result<TaskFolderPlace, String>>;
+    /// Opens it in the system's file manager.
+    fn show(&self) -> BoxedLocal<Result<(), String>>;
+}
+
+/// What adding this computer's MCP servers to a workspace came to: what went wrong with any, in words, or nothing, where
+/// the person said no.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ServersAdded {
+    pub cancelled: bool,
+    pub failed: Vec<String>,
+}
+
+/// This computer's own MCP servers and skills, for a window on another computer's workspace (the renderer's
+/// `thisComputerServers` and its like).
+pub trait ToolsHere {
+    /// Its servers, each by its name and the variables it reads, never what its settings write out.
+    fn servers(&self) -> BoxedLocal<Vec<ServerHere>>;
+    /// Adds those named to the workspace's agents given, once the person says so in a dialog of the system's.
+    fn add_servers(&self, names: Vec<String>, agents: Vec<SyncedAgent>)
+    -> BoxedLocal<ServersAdded>;
+    /// The skills the person added here from GitHub, each at the commit they approved.
+    fn skills(&self) -> BoxedLocal<Vec<OwnSkill>>;
 }
 
 /// The system the app runs on, as the window words things by it.
@@ -347,6 +418,43 @@ pub trait Host {
     fn restart_into_update(&self) -> BoxedLocal<()> {
         async {}.boxed_local()
     }
+
+    /// Whether a screen has a notch and the system a tray, and where the person chose Althar's edge to be; none where
+    /// the window's computer can't say.
+    fn edge(&self) -> Option<(EdgeRoom, EdgePlace)> {
+        None
+    }
+
+    /// Keeps where the edge is and puts it there; whether it was kept.
+    fn set_edge(&self, _place: EdgePlace) -> BoxedLocal<bool> {
+        async { false }.boxed_local()
+    }
+
+    /// The app's icon, as it was chosen; none where there is no Dock to show it in.
+    fn app_icon(&self) -> Option<String> {
+        None
+    }
+
+    /// The icons offered now.
+    fn app_icons(&self) -> Vec<AppIconChoice> {
+        Vec::new()
+    }
+
+    /// Keeps the app's icon and shows it on the Dock; whether it was kept.
+    fn set_app_icon(&self, _icon: &str) -> BoxedLocal<bool> {
+        async { false }.boxed_local()
+    }
+
+    /// Where new tasks' folders go on this computer; none where this window can't choose it.
+    fn task_folders(&self) -> Option<Rc<dyn TaskFoldersHost>> {
+        None
+    }
+
+    /// Adds the workspace's workers over SSH, and asks those already added; none where the app can't reach the
+    /// person's SSH.
+    fn workers(&self) -> Option<Rc<dyn WorkersHost>> {
+        None
+    }
 }
 
 /// Work already on main that isn't released yet, behind its flag.
@@ -396,6 +504,28 @@ pub enum SentReport {
     Failed(Option<String>),
 }
 
+/// Whether a screen has a notch for Althar's edge to go round, and the system a tray for its mark.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct EdgeRoom {
+    pub notch: bool,
+    pub tray: bool,
+}
+
+/// Where Althar's edge is put where a notch leaves a choice: round it, or in the menu bar.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum EdgePlace {
+    #[default]
+    Island,
+    Menu,
+}
+
+/// An icon the person can give the app: its name as it is kept, and its picture, a PNG.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AppIconChoice {
+    pub id: &'static str,
+    pub picture: &'static [u8],
+}
+
 /// What a window shows of Althar's own update: only one that is ready.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct UpdateGlance {
@@ -410,7 +540,7 @@ pub struct UpdateGlance {
 }
 
 /// A host for a test: what it says, and the rest on their defaults.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Default)]
 pub struct FakeHost {
     pub platform: Platform,
     pub app_version: Option<String>,
@@ -446,9 +576,33 @@ pub struct FakeHost {
     /// Where the update stands, and the checks and restarts asked for.
     pub update: Rc<RefCell<Option<UpdateGlance>>>,
     pub update_asked: Rc<RefCell<Vec<&'static str>>>,
+    /// Where its edge can be and is, and the changes to it: whether each is kept, as the test says.
+    pub edge: Rc<Cell<Option<(EdgeRoom, EdgePlace)>>>,
+    pub edge_kept: Rc<RefCell<Vec<async_channel::Receiver<bool>>>>,
+    /// Where new tasks' folders go.
+    pub task_folders: Option<Rc<dyn TaskFoldersHost>>,
+    /// The workers it adds and asks.
+    pub workers: Option<Rc<dyn WorkersHost>>,
 }
 
 impl Host for FakeHost {
+    fn edge(&self) -> Option<(EdgeRoom, EdgePlace)> {
+        self.edge.get()
+    }
+
+    fn set_edge(&self, _place: EdgePlace) -> BoxedLocal<bool> {
+        let kept = self.edge_kept.borrow_mut().remove(0);
+        async move { kept.recv().await.unwrap_or(false) }.boxed_local()
+    }
+
+    fn task_folders(&self) -> Option<Rc<dyn TaskFoldersHost>> {
+        self.task_folders.clone()
+    }
+
+    fn workers(&self) -> Option<Rc<dyn WorkersHost>> {
+        self.workers.clone()
+    }
+
     fn platform(&self) -> Platform {
         self.platform
     }

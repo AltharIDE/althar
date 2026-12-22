@@ -12,8 +12,9 @@ use serde::Deserialize;
 use crate::{
     ActiveTheme,
     control::{edge, shadows},
+    foundations::Moving,
     observe::{Looped, ObservePart},
-    primitives::looping::looping,
+    primitives::looping::{looping, posed},
     theme::colour,
 };
 
@@ -124,11 +125,18 @@ impl RenderOnce for Skeleton {
         let theme = cx.theme().tokens;
         // There and back (`alternate`): a round each way, eased on the way it's going, as CSS eases a reversed
         // round's directed progress.
-        let looped = looping(&self.id, BREATH * 2, window, cx);
-        let opacity = looped.map_or(1., |at| {
+        let breath = |at: f32| {
             let directed = if at < 0.5 { at * 2. } else { 2. - at * 2. };
             1. + (FAINTEST - 1.) * tokens::EASE.sample(directed)
-        });
+        };
+        // The scene fades it, but while the gallery captures.
+        let pose = posed(move |at| (1., breath(at)));
+        let moving = Moving::of(self.id.clone(), BREATH * 2, pose, window, cx);
+        let looped = match &moving {
+            Some(_) => None,
+            None => looping(&self.id, BREATH * 2, window, cx),
+        };
+        let opacity = looped.map_or(1., breath);
         let height = self.height.unwrap_or(match self.shape {
             SkeletonShape::Line => 9.,
             SkeletonShape::Block => 36.,
@@ -156,6 +164,10 @@ impl RenderOnce for Skeleton {
         // Sampled as the web samples it: a part that breathes for as long as it is shown. Its opacity is the one it is
         // painted with, which the capture reads from the part itself.
         let breathing = Looped::default();
+        if let Some(moving) = moving {
+            let skeleton = skeleton.looping_part("skeleton", breathing);
+            return moving.draw(skeleton).into_any_element();
+        }
         match looped {
             Some(_) => skeleton
                 .looping_part("skeleton", breathing)
