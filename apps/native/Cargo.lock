@@ -315,6 +315,7 @@ dependencies = [
 name = "althar-contract"
 version = "0.0.0"
 dependencies = [
+ "async-channel",
  "async-io",
  "async-net",
  "async-process",
