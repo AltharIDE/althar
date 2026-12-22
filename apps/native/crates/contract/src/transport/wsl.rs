@@ -216,16 +216,45 @@ pub async fn open(
     workspace_id: &str,
 ) -> Result<super::ssh::Bridged, Box<ApiError>> {
     let arguments = wsl_arguments(target, Some(workspace_id))?;
-    let (child, stdin, stdout) = super::ssh::spawn(program, environment, &arguments)?;
-    let handshake = super::Handshake::Bridged {
-        workspace_id: workspace_id.to_owned(),
-    };
-    let (connection, driver, identity) = super::Connection::open(stdout, stdin, handshake).await?;
-    let identity = identity.ok_or_else(ApiError::authentication_failed)?;
-    Ok(super::ssh::Bridged {
-        connection,
-        driver,
-        identity,
-        child,
-    })
+    let spawned = super::ssh::spawn(program, environment, &arguments, wsl_not_installed)?;
+    super::ssh::bridged(spawned, workspace_id, wsl_failure).await
+}
+
+fn wsl_not_installed() -> Box<ApiError> {
+    ApiError::new(
+        "WslNotInstalled",
+        "WSL isn’t installed or turned on on this PC. Install it, then try again.",
+    )
+}
+
+/// What wsl.exe's own failure says, by its error's code, which reads the same in every language Windows speaks: the distro
+/// gone, WSL not installed or not turned on, or the distro not starting; none where it says nothing WSL's (`wslFailure`).
+pub fn wsl_failure(diagnostics: &[u8]) -> Option<Box<ApiError>> {
+    let said = wsl_text(diagnostics);
+    let upper = said.to_ascii_uppercase();
+    let says = |codes: &[&str]| codes.iter().any(|code| upper.contains(code));
+    if says(&["WSL_E_DISTRO_NOT_FOUND", "WSL_E_DISTRIBUTION_NOT_FOUND"]) {
+        Some(ApiError::new(
+            "WslDistroMissing",
+            "This WSL distro isn’t on this PC any more. Check its name in a terminal with wsl --list.",
+        ))
+    } else if says(&[
+        "WSL_E_WSL_OPTIONAL_COMPONENT_REQUIRED",
+        "WSL_E_NOT_INSTALLED",
+        "HCS_E_HYPERV_NOT_INSTALLED",
+        "VIRTUALIZATION",
+        "WSL_E_VM_MODE_INVALID_STATE",
+    ]) {
+        Some(wsl_not_installed())
+    } else if ["WSL_E_", "Wsl/", "HCS_E_", "E_ACCESSDENIED", "E_UNEXPECTED"]
+        .iter()
+        .any(|code| said.contains(code))
+    {
+        Some(ApiError::new(
+            "WslWontStart",
+            "Althar could not start WSL or its distro. Restart WSL, then try again.",
+        ))
+    } else {
+        None
+    }
 }

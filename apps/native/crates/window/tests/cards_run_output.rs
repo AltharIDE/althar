@@ -7,7 +7,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use althar_contract::RunItemContent;
-use althar_window::shared::cards::run_of::{RunActions, RunOf, RunOutput, RunRef};
+use althar_window::shared::cards::run_of::{RunActions, RunOf, RunOutput, RunRef, name_of};
 use futures_lite::future::BoxedLocal;
 use serde_json::{Value, json};
 
@@ -205,4 +205,15 @@ fn stops_while_it_runs_and_runs_again_once_it_ended_where_it_ran() {
             .map(|(url, open)| (url.to_owned(), open.id)),
         Some(("http://localhost:4173/".to_owned(), "proc_1".to_owned()))
     );
+}
+
+/// `runCardOf`: a name that only says the command again is none, so the card shows the command as code.
+#[test]
+fn a_run_is_named_only_by_more_than_its_command() {
+    let mut run = run(Value::Null);
+    assert_eq!(name_of(&run), None);
+    run.name = Some("npm run dev".to_owned());
+    assert_eq!(name_of(&run), None);
+    run.name = Some("Storybook".to_owned());
+    assert_eq!(name_of(&run).as_deref(), Some("Storybook"));
 }
