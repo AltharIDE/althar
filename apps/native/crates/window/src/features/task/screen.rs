@@ -10,8 +10,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use althar_contract::{
-    AttentionRequestKind, HeardAttentionRequest, NoticeItemContentStepKind, TaskAction, TaskPhase,
-    ThreadItem, ThreadSnapshot,
+    AttentionRequestKind, HeardAttentionRequest, Launch, NoticeItemContentStepKind, TaskAction,
+    TaskPhase, ThreadItem, ThreadSnapshot,
 };
 use althar_kit::css::{El, Module, el};
 use althar_kit::foundations::TaskStatus as KitStatus;
@@ -79,6 +79,7 @@ use crate::features::runs::running::{Have, Running, RunsFor};
 use crate::features::runs::running_view::{RunsDrawn, RunsView};
 use crate::features::team::{ChangeTeam, team_change_of, view::team_dialog};
 use crate::model::{Scope, State};
+use crate::features::foot::view::{FootAt, FootView};
 use crate::models::{Earlier, task_of_thread};
 use crate::navigation::{At, Place, ProjectSearch};
 use crate::shared::calls::reply_of;
@@ -190,6 +191,8 @@ pub struct TaskScreen {
     earlier: Earlier,
     at_top: bool,
     beside: Option<AnyView>,
+    /// The project's runs and terminals, along its foot, once its project is known.
+    foot: Option<Entity<FootView>>,
     /// The canvas shown there, by its id, where it is one.
     canvas: Option<String>,
     /// Its use of this computer, where the window has one.
@@ -300,6 +303,7 @@ impl TaskScreen {
             earlier: Earlier::default(),
             at_top: false,
             beside: None,
+            foot: None,
             canvas: None,
             computer: None,
             focus: cx.focus_handle(),
@@ -555,7 +559,13 @@ impl TaskScreen {
         match act {
             ThreadAct::TryAgain => model.conversation().try_again(),
             ThreadAct::Compact => model.conversation().compact(),
-            ThreadAct::SignIn(_) => self.settings("agents", cx),
+            ThreadAct::SignIn(agent) => self.goes.tell(
+                Going::SignIn {
+                    agent,
+                    account: None,
+                },
+                cx,
+            ),
             ThreadAct::Rules => self.rules(cx),
             ThreadAct::OpenTask(thread) => self.goes.go(
                 Place::thread(thread).in_workspace(self.workspace.clone()),
@@ -1855,6 +1865,13 @@ impl TaskScreen {
         window: &mut Window,
         cx: &mut Context<TaskScreen>,
     ) -> bool {
+        // The terminal's key, wherever the focus is: in the terminal too, and in what is typed.
+        if FootView::is_key(keystroke)
+            && let Some(foot) = self.foot.clone()
+        {
+            foot.update(cx, |foot, cx| foot.pressed(keystroke, window, cx));
+            return true;
+        }
         let modifiers = keystroke.modifiers;
         if modifiers.control || modifiers.alt || modifiers.platform {
             return false;
@@ -1908,6 +1925,34 @@ impl TaskScreen {
     }
 }
 
+impl TaskScreen {
+    /// The project's runs and terminals, along the foot; a new terminal opens in this task's worktree.
+    fn foot(&mut self, head: &ThreadSnapshot, cx: &mut Context<TaskScreen>) -> Entity<FootView> {
+        let at = FootAt {
+            task_id: Some(head.task.id.clone()),
+            place: head.task.title.clone(),
+        };
+        if let Some(foot) = &self.foot {
+            foot.update(cx, |foot, _| foot.set_at(at));
+            return foot.clone();
+        }
+        let workspace = self.live.read(cx).workspace().clone();
+        let (project, saved) = (head.project.id.clone(), self.saved.clone());
+        let (task, model) = (head.task.id.clone(), self.model.clone());
+        // This task's run again, its card in this thread; another's, from the line.
+        let again = Rc::new(move |launch: &Launch, _: &mut App| {
+            let mine = launch.task_id.as_ref() == Some(&task);
+            if mine {
+                model.run_project(launch.runnable_id.as_deref());
+            }
+            mine
+        });
+        let foot = cx.new(|cx| FootView::new(&workspace, &project, at, &saved, None, again, cx));
+        self.foot = Some(foot.clone());
+        foot
+    }
+}
+
 impl Render for TaskScreen {
     fn render(&mut self, window: &mut Window, cx: &mut Context<TaskScreen>) -> impl IntoElement {
         if let Some(thread) = self.thread.clone() {
@@ -1952,7 +1997,8 @@ impl Render for TaskScreen {
             Face::Out => self.outputs_face(&head, &items, cx),
             Face::Graph => self.graph_face(&head, &items, now, cx),
         };
-        let mut over: Vec<AnyElement> = Vec::new();
+        let foot = self.foot(&head, cx);
+        let mut over: Vec<AnyElement> = vec![foot.into_any_element()];
         over.extend(
             self.abandon_dialog(&head, cx)
                 .map(IntoElement::into_any_element),
