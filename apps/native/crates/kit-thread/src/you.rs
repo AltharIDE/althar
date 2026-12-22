@@ -26,9 +26,9 @@ use althar_kit_reads::{
 use althar_words::words;
 use gpui_kit::StyledImage as _;
 use gpui_kit::{
-    AnyElement, App, ElementId, InteractiveElement as _, IntoElement, ParentElement as _,
-    RenderOnce, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
-    prelude::FluentBuilder as _, px,
+    AnyElement, App, ElementId, FocusHandle, InteractiveElement as _, IntoElement,
+    ParentElement as _, RenderOnce, Role, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 use serde::Deserialize;
 
@@ -88,6 +88,7 @@ type Fill = Box<dyn FnOnce(El) -> El>;
 #[derive(IntoElement)]
 pub struct You {
     id: ElementId,
+    focus: Option<FocusHandle>,
     said: Option<Fill>,
     at: Option<SharedString>,
     attach: Vec<MessageAttachment>,
@@ -100,6 +101,12 @@ pub struct You {
 }
 
 impl You {
+    /// Can be given focus, as the message a search found is; no Tab stops at it.
+    pub fn focus(mut self, focus: FocusHandle) -> You {
+        self.focus = Some(focus);
+        self
+    }
+
     pub fn new(id: impl Into<ElementId>) -> You {
         You {
             id: id.into(),
@@ -107,6 +114,7 @@ impl You {
             at: None,
             attach: Vec::new(),
             on_open_attachment: None,
+            focus: None,
             delivery: Delivery::Delivered,
             unfurl: None,
             comments: None,
@@ -197,7 +205,10 @@ impl IntoEl for You {
             .on(div()
                 .id(id.clone())
                 .role(Role::Article)
-                .aria_label(if queued { t.you_queued } else { t.you }))
+                .aria_label(if queued { t.you_queued } else { t.you })
+                .when_some(self.focus, |you, focus| {
+                    you.track_focus(&focus.tab_stop(false))
+                }))
             .observed();
 
         if !self.attach.is_empty() {

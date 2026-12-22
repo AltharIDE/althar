@@ -31,7 +31,8 @@ use althar_kit::{
 use gpui_kit::{
     AnyElement, App, FollowMode, Global, InteractiveElement as _, IntoElement, ListAlignment,
     ListOffset, ListState, ParentElement as _, RenderOnce, Role, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window, div, list, px,
+    StatefulInteractiveElement as _, Styled as _, Window, div, list, prelude::FluentBuilder as _,
+    px,
 };
 
 use crate::part::{Held, holding};
@@ -237,6 +238,7 @@ pub struct VirtualBlocks {
     wide: bool,
     label: Option<SharedString>,
     top: f32,
+    roomed: bool,
 }
 
 impl VirtualBlocks {
@@ -252,6 +254,7 @@ impl VirtualBlocks {
             wide: false,
             label: None,
             top: 0.,
+            roomed: false,
         }
     }
 
@@ -264,6 +267,13 @@ impl VirtualBlocks {
     /// Room over its first block, in px, which scrolls with it.
     pub fn top(mut self, top: f32) -> VirtualBlocks {
         self.top = top;
+        self
+    }
+
+    /// Its last block is only the room at its end ([`clear`](crate::task_face::clear)): the thread ends with the block
+    /// before it, whose last turn's actions keep their room out of that one.
+    pub fn roomed(mut self, roomed: bool) -> VirtualBlocks {
+        self.roomed = roomed;
         self
     }
 
@@ -294,11 +304,19 @@ fn stand_in(ending: Ending) -> El {
 }
 
 /// One block in the thread's column: `.measure > .thread`, after the stand-in for the block before it, named by
-/// its `key`, which stays with it as blocks come before it.
-fn block(key: &SharedString, held: Vec<Held>, before: Option<Ending>, wide: bool) -> AnyElement {
+/// its `key`, which stays with it as blocks come before it. `last` is the thread's end: its column's, for the rule that
+/// keeps the last turn's actions out of the room left there, as each block is a column of its own here.
+fn block(
+    key: &SharedString,
+    held: Vec<Held>,
+    before: Option<Ending>,
+    wide: bool,
+    last: bool,
+    room: f32,
+) -> AnyElement {
     let mut thread = el(&STYLES, "thread")
         .attr("data-arrivals", "")
-        .attr("data-thread-column", "")
+        .when(last, |thread| thread.attr("data-thread-column", ""))
         .id(SharedString::from(format!("block-{key}")));
     if let Some(before) = before {
         thread = thread.child(stand_in(before));
@@ -309,21 +327,28 @@ fn block(key: &SharedString, held: Vec<Held>, before: Option<Ending>, wide: bool
         .flex()
         .flex_col()
         .w_full()
+        .pt(px(room))
         .child(el(&STYLES, if wide { "measure wide" } else { "measure" }).child(thread))
         .into_any_element()
 }
 
 impl RenderOnce for VirtualBlocks {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        let (render, ending, wide) = (self.render, self.ending, self.wide);
-        let blocks = self.blocks.clone();
+        let (render, ending, wide, roomed) = (self.render, self.ending, self.wide, self.roomed);
+        let (blocks, top) = (self.blocks.clone(), self.top);
         let drawn = list(self.blocks.0.list.clone(), move |at, window, cx| {
             let before = at.checked_sub(1).map(|before| ending(before));
-            let key = blocks.0.blocks.borrow()[at].key.clone();
-            block(&key, render(at, window, cx), before, wide)
+            let (key, count) = {
+                let blocks = blocks.0.blocks.borrow();
+                (blocks[at].key.clone(), blocks.len())
+            };
+            let last = at + 1 + usize::from(roomed) == count;
+            // The room over the thread is the first block's own: the list's padding is out of its view, and a block
+            // scrolled into it would go before it is out of sight.
+            let room = if at == 0 { top } else { 0. };
+            block(&key, render(at, window, cx), before, wide, last, room)
         })
-        .size_full()
-        .pt(px(self.top));
+        .size_full();
         match self.label {
             None => drawn.into_any_element(),
             Some(label) => div()
@@ -644,6 +669,46 @@ mod tests {
         frame(cx);
         assert_eq!(column.top("b290", cx), was);
         assert!(!column.thread.follows());
+    }
+
+    /// The room over the thread scrolls away with its first block: a block between the view's top and where the thread
+    /// began is in sight still, and is drawn until it is out of it.
+    #[test]
+    fn it_draws_a_block_in_the_room_over_the_thread_until_it_is_out_of_sight() {
+        let mut app = app();
+        let thread = Blocks::new();
+        let blocks = (0..30).map(|at| Block {
+            key: format!("b{at}").into(),
+            ..Block::default()
+        });
+        thread.set(blocks.collect());
+        let drawn = Rc::new(RefCell::new(Vec::<usize>::new()));
+        let (told, held) = (drawn.clone(), thread.clone());
+        let cx = open(&mut app, move |_, _| {
+            let told = told.clone();
+            let blocks = VirtualBlocks::new(&held, move |at, _, _| {
+                told.borrow_mut().push(at);
+                vec![Held::any(div().w_full().h(px(100.)))]
+            })
+            .top(30.);
+            div()
+                .w(px(600.))
+                .h(px(800.))
+                .child(blocks)
+                .into_any_element()
+        });
+        // At its end, 3000 px of blocks and the room over them in an 800 px view: up 20 px, that much of the one above.
+        assert_eq!(cx.update(|_, cx| thread.top_of("b22", cx)), Some(0.));
+        thread.scroll_by(-20.);
+        frame(cx);
+        assert_eq!(cx.update(|_, cx| thread.top_of("b22", cx)), Some(20.));
+        drawn.borrow_mut().clear();
+        frame(cx);
+        assert!(drawn.borrow().contains(&21), "{:?}", drawn.borrow());
+        // At its start, the room is over the first block.
+        cx.update(|_, cx| thread.bring("b0", 0., cx));
+        frame(cx);
+        assert_eq!(cx.update(|_, cx| thread.top_of("b0", cx)), Some(0.));
     }
 
     /// A trackpad's scroll is a few px at a time: each stands, though the bottom is still near, and though the last
