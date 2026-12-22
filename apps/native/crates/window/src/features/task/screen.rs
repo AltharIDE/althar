@@ -21,6 +21,7 @@ use althar_kit::foundations::vocabulary::TrackStep;
 use althar_kit::primitives::{
     Align, Button, ButtonSize, Menu, MenuItem, SegmentedOption, SplitButton,
 };
+use althar_kit::text::Selection;
 use althar_kit_board::{Place as WaysPlace, SettleWays, SettleWaysProps, Way};
 use althar_kit_chrome::abandon_task::{
     AbandonChange, AbandonTask, AbandonTaskProps, Merged as AbandonMerged,
@@ -122,6 +123,7 @@ use crate::shared::code::view::{CodeBeside, editors_elsewhere};
 use crate::shared::composer::comments::CommentOn;
 use crate::shared::composer::drafts::{Drafts, draft_key};
 use crate::shared::conversation::Conversation;
+use crate::shared::conversation::quote_selected::quote_selected;
 use crate::shared::models::browser::{Browse, ModelsBrowser};
 use crate::shared::models::catalog::{Keeping, ModelPrefs, catalog_of};
 use crate::shared::models::view::worker_choice;
@@ -232,6 +234,8 @@ pub struct TaskScreen {
     shown: bool,
     views_made: u64,
     blocks: Blocks,
+    /// The words selected in its thread.
+    selection: Entity<Selection>,
     rounds: Option<Rc<Rounds>>,
     made_of: Option<MadeOf>,
     /// Told how often anything it hears moved.
@@ -492,6 +496,7 @@ impl TaskScreen {
             shown: false,
             views_made: 0,
             blocks,
+            selection: cx.new(|_| Selection::new()),
             rounds: None,
             made_of: None,
             heard: 0,
@@ -1677,6 +1682,14 @@ impl TaskScreen {
         let face = TaskFace::new("task-face")
             .under(self.within)
             .blocks(&self.blocks, list)
+            .selecting({
+                let model = self.model.clone();
+                quote_selected(
+                    &self.selection,
+                    self.composer.read(cx).voice(),
+                    move |words| model.composer().quote(words),
+                )
+            })
             .composer(self.composer.clone());
         // Code opened since takes a canvas's place, as a canvas opened takes its.
         if self.canvas.is_some() && self.opened.is_open() {
