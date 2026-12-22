@@ -49,7 +49,7 @@ pub fn line(line: Line, add: impl Fn(&mut App) + 'static) -> AnyElement {
         .child(
             el(&STYLES, "fromHereGlyph")
                 .tag("span")
-                .element(Icon::new(IconName::Computer).size(16.)),
+                .glyph(Icon::new(IconName::Computer).size(16.)),
         )
         .child(words)
         .when_some(line.add, |drawn, said| {

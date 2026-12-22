@@ -249,6 +249,8 @@ export const settle = async ({ rounds, scriptWait }: { rounds: number; scriptWai
       if (end === Infinity) {
         animation.pause()
         animation.currentTime = 0
+        // Held there: the light sets its drift going again as its window takes the focus, which it does as it is read.
+        animation.play = () => undefined
         paused.add(animation)
         continue
       }

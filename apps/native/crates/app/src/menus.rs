@@ -114,11 +114,9 @@ fn menu_item(item: &Item) -> MenuItem {
     }
 }
 
-/// Sets the app's menu and binds its shortcuts, each item's action handled by `does` or the window in front; `dev`, a
-/// build from source, keeps reload and the developer tools.
-pub fn install(updates: bool, dev: bool, does: std::rc::Rc<dyn MenuDoes>, cx: &mut App) {
+/// The app's menu, in the language in use; `dev`, a build from source, keeps reload and the developer tools.
+fn menus(updates: bool, dev: bool) -> (Vec<althar_shell::windows::menu::Menu>, bool) {
     let platform = althar_shell::attention::notify::platform();
-    let mac = platform == "darwin";
     let menus = app_menu(MenuFor {
         platform,
         name: "Althar",
@@ -126,6 +124,12 @@ pub fn install(updates: bool, dev: bool, does: std::rc::Rc<dyn MenuDoes>, cx: &m
         updates,
         workspaces: true,
     });
+    (menus, platform == "darwin")
+}
+
+/// Says the app's menu, on a Mac the system's own to draw: again as the language changes. Elsewhere it isn't shown.
+pub fn say(updates: bool, dev: bool, cx: &mut App) {
+    let (menus, mac) = menus(updates, dev);
     if mac {
         cx.set_menus(menus.iter().map(|menu| Menu {
             name: menu.label.clone().into(),
@@ -133,6 +137,13 @@ pub fn install(updates: bool, dev: bool, does: std::rc::Rc<dyn MenuDoes>, cx: &m
             disabled: false,
         }));
     }
+}
+
+/// Sets the app's menu and binds its shortcuts, each item's action handled by `does` or the window in front; `dev`, a
+/// build from source, keeps reload and the developer tools.
+pub fn install(updates: bool, dev: bool, does: std::rc::Rc<dyn MenuDoes>, cx: &mut App) {
+    say(updates, dev, cx);
+    let (menus, mac) = menus(updates, dev);
     let bindings = shortcuts(&menus)
         .into_iter()
         .filter_map(|(accelerator, does)| {

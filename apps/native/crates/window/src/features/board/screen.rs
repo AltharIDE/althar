@@ -26,6 +26,7 @@ use jiff::Timestamp;
 use super::arrived::Arrived;
 use super::cards::{Acting, Press};
 use super::folds::{BoardPlace, folds, keep_folds};
+use super::landing::Landing;
 use super::lanes::lanes_of;
 use super::model::BoardModel;
 use super::running_order::{keep_running_order, running_order};
@@ -66,6 +67,8 @@ pub struct TeamWays {
 impl EventEmitter<ChangesTeam> for BoardScreen {}
 
 pub struct BoardScreen {
+    /// The card something flies to, as the project says.
+    pub landing: Option<Landing>,
     team: Option<TeamWays>,
     /// Whether the window's bar shows this computer's load, which the line over what is held back opens.
     preferences: PreferencesModel,
@@ -120,6 +123,7 @@ impl BoardScreen {
             move || scope.changed()
         };
         BoardScreen {
+            landing: None,
             canvases: {
                 let scope = scope.clone();
                 (workspace.reads())
@@ -521,6 +525,7 @@ impl Render for BoardScreen {
                     arrived: self.model.arrived(),
                     more_settled: self.model.more_settled(),
                     titles,
+                    landing: self.landing.clone(),
                     line_failed: line_failed.as_deref(),
                     current: None,
                     can_sign_in: true,

@@ -516,6 +516,11 @@ pub trait Host {
         false
     }
 
+    /// Whether its window shows a page beside its conversations: one on a workspace elsewhere has none.
+    fn shows_pages(&self) -> bool {
+        true
+    }
+
     /// Copies a task's files from its worker to a folder here; none where the app can't.
     fn worker_copies(&self) -> Option<Rc<dyn WorkerCopies>> {
         None

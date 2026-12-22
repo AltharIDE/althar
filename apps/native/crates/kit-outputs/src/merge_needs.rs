@@ -192,13 +192,13 @@ fn said_words(
 fn mark(id: &ElementId, need: &MergeNeed) -> El {
     let mark = el(&SET, "mark").tag("span");
     match need.state {
-        MergeNeedState::Unmet => mark.element(Icon::new(IconName::Close).size(12.)),
+        MergeNeedState::Unmet => mark.glyph(Icon::new(IconName::Close).size(12.)),
         MergeNeedState::Waiting if &*need.kind == "checks" => {
             mark.element(LiveDot::new((id.clone(), "live")).ping(true))
         }
         MergeNeedState::Waiting => mark.child(el(&STYLES, "ring").tag("span")),
         MergeNeedState::Unknown => mark.child(el(&STYLES, "unknown").tag("span").text("?")),
-        MergeNeedState::Met => mark.element(Icon::new(IconName::Check).size(12.)),
+        MergeNeedState::Met => mark.glyph(Icon::new(IconName::Check).size(12.)),
     }
 }
 
@@ -477,7 +477,7 @@ impl RenderOnce for MergeNeeds {
                     parts: vec![
                         el(&SET, "mark")
                             .tag("span")
-                            .element(Icon::new(IconName::Check).size(12.)),
+                            .glyph(Icon::new(IconName::Check).size(12.)),
                         el(&SET, "said").tag("span").text(label),
                     ],
                     open,

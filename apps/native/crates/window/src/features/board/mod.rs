@@ -5,6 +5,8 @@ pub mod arrived;
 pub mod artifacts;
 pub mod cards;
 pub mod folds;
+#[cfg(feature = "views")]
+pub mod landing;
 pub mod lanes;
 pub mod model;
 pub mod needs;
