@@ -708,14 +708,18 @@ impl RenderOnce for AddWorkerDialog {
             worker_card(chosen, setup.as_ref(), &address, &t),
         );
 
-        // The one thing to type, as the dialog opens.
-        let focus = Rc::new(Cell::new(false));
-        let opened = window.use_keyed_state((id.clone(), "opened"), cx, |_, _| false);
-        if !*opened.read(cx) {
-            opened.update(cx, |opened, _| *opened = true);
-            focus.set(true);
-            window.refresh();
-        }
+        // The one thing to type, as the dialog opens. The dialog gives the focus to its first control a frame after it
+        // opens, so the field takes it in the draw after that, as `autoFocus` keeps it on the web.
+        let focus = window.use_keyed_state((id.clone(), "opened"), cx, |window, cx| {
+            let asked = Rc::new(Cell::new(false));
+            let later = asked.clone();
+            cx.on_next_frame(window, move |_, window, _| {
+                later.set(true);
+                window.refresh();
+            });
+            asked
+        });
+        let focus = focus.read(cx).clone();
 
         let method = (setup.is_none() && ssh && !blocked).then(|| {
             let on_way = on_way.clone();
@@ -993,10 +997,18 @@ fn worker_code(
 
 #[cfg(test)]
 mod tests {
-    use gpui_kit::Role;
+    use std::cell::RefCell;
+
+    use gpui_kit::{
+        Role, SharedString, TestAppContext, VisualTestContext, accesskit::Invalid, div,
+    };
+    use serde_json::json;
 
     use super::*;
-    use crate::harness::{app, frame, nodes, open};
+    use crate::{
+        computers::worker_reach_strip::WorkerReachTone,
+        harness::{Count, app, click, frame, keys, named, nodes, of_role, open, painted, press},
+    };
 
     /// The test app, with GPUI's inputs set up.
     fn app_with_input() -> gpui_kit::TestAppContext {
@@ -1120,5 +1132,473 @@ mod tests {
             stage(Some(&done), "", WorkerWay::Ssh),
             SetupStage::Connecting
         );
+    }
+
+    /// What the web tests' `dialog` hears.
+    #[derive(Clone, Default)]
+    struct Heard {
+        add: Count,
+        trust: Count,
+        again: Count,
+        stop: Count,
+        reach: Count,
+        allow: Count,
+        check_worker: Count,
+        ways: Rc<RefCell<Vec<WorkerWay>>>,
+    }
+
+    /// What varies between the web tests' dialogs.
+    #[derive(Clone, Default)]
+    struct With {
+        way: WorkerWay,
+        setup: Option<WorkerSetupView>,
+        code: Option<WorkerCodeView>,
+        address_error: Option<&'static str>,
+        relay: Option<&'static str>,
+        no_ssh: bool,
+        workspace: Option<&'static str>,
+    }
+
+    /// The web tests' `dialog`: it holds the address typed, as their `Held` does.
+    fn dialog<'a>(
+        app: &'a mut TestAppContext,
+        with: With,
+        heard: &Heard,
+    ) -> &'a mut VisualTestContext {
+        let heard = heard.clone();
+        let address = Rc::new(RefCell::new(String::new()));
+        let cx = open(app, move |_, _| {
+            let h = heard.clone();
+            let kept = address.clone();
+            let mut dialog =
+                AddWorkerDialog::new("add", with.workspace.unwrap_or("This Mac"), |_, _| {})
+                    .way(with.way)
+                    .ssh(!with.no_ssh)
+                    .address(address.borrow().clone())
+                    .address_error(with.address_error.map(SharedString::from))
+                    .setup(with.setup.clone())
+                    .code(with.code.clone())
+                    .on_address(move |value, window, _| {
+                        *kept.borrow_mut() = value.to_string();
+                        window.refresh();
+                    })
+                    .on_way(move |way, _, _| h.ways.borrow_mut().push(way));
+            let h = heard.clone();
+            dialog = dialog.on_add(move |_, _| h.add.bump());
+            let h = heard.clone();
+            dialog = dialog.on_trust(move |_, _| h.trust.bump());
+            let h = heard.clone();
+            dialog = dialog.on_again(move |_, _| h.again.bump());
+            let h = heard.clone();
+            dialog = dialog.on_stop(move |_, _| h.stop.bump());
+            let h = heard.clone();
+            dialog = dialog.on_reach(move |_, _| h.reach.bump());
+            let h = heard.clone();
+            dialog = dialog.on_allow(move |_, _| h.allow.bump());
+            let h = heard.clone();
+            dialog = dialog.on_check_worker(move |_, _| h.check_worker.bump());
+            if let Some(line) = with.relay {
+                dialog = dialog.relay(div().child(line));
+            }
+            dialog.into_any_element()
+        });
+        frame(cx);
+        frame(cx);
+        cx
+    }
+
+    fn with_setup(setup: WorkerSetupView) -> With {
+        With {
+            setup: Some(setup),
+            ..With::default()
+        }
+    }
+
+    /// The web tests' `UNREACHED`: what a worker that can't reach its workspace found.
+    fn unreached() -> WorkerReachView {
+        serde_json::from_value(json!({
+            "title": "build-box can’t reach This Mac",
+            "line": "It’s on another network, 10.0.4.x, without Tailscale.",
+            "ways": [
+                {
+                    "title": "Install Tailscale on build-box",
+                    "body": "Signed in to the same tailnet as This Mac.",
+                    "command": "curl -fsSL https://tailscale.com/install.sh | sh"
+                },
+                {
+                    "title": "Or put it on This Mac’s network",
+                    "body": "192.168.1.x, where This Mac is at 192.168.1.24."
+                }
+            ],
+            "tried": [
+                {
+                    "address": "192.168.1.24:6770",
+                    "via": "Local network",
+                    "said": "No answer",
+                    "answered": false
+                },
+                {
+                    "address": "100.88.12.7:6770",
+                    "via": "Tailscale",
+                    "said": "build-box isn’t on Tailscale",
+                    "answered": false
+                }
+            ]
+        }))
+        .expect("a reach")
+    }
+
+    fn reads(cx: &mut VisualTestContext, words: &str) {
+        let said = painted(cx);
+        assert!(said.contains(words), "no {words:?} in {said:?}");
+    }
+
+    fn unread(cx: &mut VisualTestContext, words: &str) {
+        let said = painted(cx);
+        assert!(!said.contains(words), "{words:?} in {said:?}");
+    }
+
+    /// The state of the last step, as its `data-state` says.
+    fn last_step(cx: &mut VisualTestContext) -> String {
+        frame(cx);
+        cx.update(|window, _| althar_kit::observe::dom(window))
+            .iter()
+            .filter(|element| element.tag == "li")
+            .filter_map(|element| {
+                element
+                    .attrs
+                    .iter()
+                    .find(|(name, _)| name == "data-state")
+                    .map(|(_, value)| value.to_string())
+            })
+            .next_back()
+            .expect("a step")
+    }
+
+    #[test]
+    fn takes_an_ssh_address_as_for_a_workspace_and_adds_it_on_enter() {
+        let heard = Heard::default();
+        let mut app = app_with_input();
+        let cx = dialog(&mut app, With::default(), &heard);
+        assert!(named(cx, Role::Dialog, "Add a worker to This Mac").is_some());
+        let add = named(cx, Role::Button, "Add worker").expect("Add worker");
+        assert!(add.node.is_disabled());
+        cx.simulate_input("build@build-box");
+        frame(cx);
+        keys("enter", cx);
+        assert_eq!(heard.add.get(), 1);
+        let code = named(cx, Role::RadioButton, "With a code").expect("With a code");
+        click(code.bounds.center(), cx);
+        assert_eq!(*heard.ways.borrow(), [WorkerWay::Code]);
+    }
+
+    #[test]
+    fn offers_the_relay_at_its_foot_over_ssh_not_with_a_code() {
+        let mut app = app_with_input();
+        let relay = Some("The relay’s line");
+        let over = With {
+            relay,
+            ..With::default()
+        };
+        let cx = dialog(&mut app, over, &Heard::default());
+        reads(cx, "The relay’s line");
+        let mut app = app_with_input();
+        let code = With {
+            way: WorkerWay::Code,
+            relay,
+            ..With::default()
+        };
+        let cx = dialog(&mut app, code, &Heard::default());
+        unread(cx, "The relay’s line");
+    }
+
+    #[test]
+    fn says_what_is_wrong_with_the_address_at_its_field() {
+        let mut app = app_with_input();
+        let with = With {
+            address_error: Some("That isn’t an SSH address."),
+            ..With::default()
+        };
+        let cx = dialog(&mut app, with, &Heard::default());
+        let field = of_role(cx, Role::TextInput).pop().expect("the field");
+        assert_eq!(field.node.invalid(), Some(Invalid::True));
+        assert_eq!(of_role(cx, Role::Alert).len(), 1);
+        reads(cx, "That isn’t an SSH address.");
+    }
+
+    #[test]
+    fn shows_its_steps_what_each_did_the_release_coming_and_stop_while_it_goes() {
+        let heard = Heard::default();
+        let mut app = app_with_input();
+        let setup = WorkerSetupView {
+            at: 2,
+            facts: Some("Linux · arm64 · 62 GB free".into()),
+            progress: Some(WorkerProgress {
+                fraction: 0.5,
+                megabytes: 148.,
+                sending: true,
+            }),
+            ..running()
+        };
+        let cx = dialog(&mut app, with_setup(setup), &heard);
+        reads(cx, "build-box");
+        reads(cx, "Linux · arm64 · 62 GB free");
+        reads(cx, "Sending from this computer · 74 of 148 MB");
+        press("Stop", cx);
+        assert_eq!(heard.stop.get(), 1);
+    }
+
+    #[test]
+    fn downloads_on_the_machine() {
+        let mut app = app_with_input();
+        let setup = WorkerSetupView {
+            at: 2,
+            progress: Some(WorkerProgress {
+                fraction: 0.25,
+                megabytes: 100.,
+                sending: false,
+            }),
+            ..running()
+        };
+        let cx = dialog(&mut app, with_setup(setup), &Heard::default());
+        reads(cx, "Downloading · 25 of 100 MB");
+    }
+
+    #[test]
+    fn asks_to_trust_the_machines_key_the_first_time_with_where_to_read_it_there() {
+        let heard = Heard::default();
+        let mut app = app_with_input();
+        let setup = WorkerSetupView {
+            phase: WorkerPhase::Trust,
+            host_key: Some(WorkerHostKey {
+                fingerprint: "SHA256:abc".into(),
+                kind: None,
+            }),
+            ..running()
+        };
+        let cx = dialog(&mut app, with_setup(setup), &heard);
+        reads(cx, "Is this build-box’s key?");
+        reads(cx, "ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub");
+        press("Trust and go on", cx);
+        assert_eq!(heard.trust.get(), 1);
+    }
+
+    fn failed(at: usize, problem: WorkerProblem) -> WorkerSetupView {
+        WorkerSetupView {
+            phase: WorkerPhase::Failed,
+            at,
+            problem: Some(problem),
+            ..running()
+        }
+    }
+
+    #[test]
+    fn says_where_it_stopped_and_what_to_do_with_try_again_where_it_can_help() {
+        let heard = Heard::default();
+        let mut app = app_with_input();
+        let problem = WorkerProblem {
+            title: "Couldn’t sign in to build-box over SSH.".into(),
+            body: Some("Check that this works:".into()),
+            command: Some("ssh build-box".into()),
+            retry: true,
+        };
+        let cx = dialog(&mut app, with_setup(failed(0, problem)), &heard);
+        reads(cx, "Couldn’t sign in to build-box over SSH.");
+        reads(cx, "ssh build-box");
+        press("Try again", cx);
+        assert_eq!(heard.again.get(), 1);
+    }
+
+    #[test]
+    fn offers_no_try_again_where_nothing_can_be_installed_yet() {
+        let mut app = app_with_input();
+        let problem = WorkerProblem {
+            title: "There’s no Althar release to install yet.".into(),
+            retry: false,
+            ..WorkerProblem::default()
+        };
+        let cx = dialog(&mut app, with_setup(failed(2, problem)), &Heard::default());
+        assert!(named(cx, Role::Button, "Try again").is_none());
+        assert!(named(cx, Role::Button, "Close").is_some());
+    }
+
+    fn done(at: usize) -> WorkerSetupView {
+        WorkerSetupView {
+            phase: WorkerPhase::Done,
+            at,
+            ..running()
+        }
+    }
+
+    #[test]
+    fn once_started_and_checked_waits_for_it_to_connect_its_last_step() {
+        let mut app = app_with_input();
+        let setup = WorkerSetupView {
+            version: Some("0.11.0".into()),
+            checked: Some("Its sandbox starts, and Codex started.".into()),
+            ..done(6)
+        };
+        let cx = dialog(&mut app, with_setup(setup), &Heard::default());
+        reads(cx, "0.11.0, signature checked");
+        reads(cx, "Signed by This Mac");
+        reads(cx, "Starts with the machine, updates as it connects");
+        reads(cx, "Its sandbox starts, and Codex started.");
+        reads(cx, "Connect to This Mac");
+        assert_eq!(last_step(cx), "now");
+        reads(cx, "Waiting for it to connect");
+        assert!(named(cx, Role::Button, "Close").is_some());
+    }
+
+    #[test]
+    fn says_it_is_finding_out_whether_it_reaches_its_workspace() {
+        let mut app = app_with_input();
+        let setup = WorkerSetupView {
+            connect: Some(WorkerConnect {
+                reaching: true,
+                ..WorkerConnect::default()
+            }),
+            ..done(6)
+        };
+        let cx = dialog(&mut app, with_setup(setup), &Heard::default());
+        reads(
+            cx,
+            "Not connected yet: checking whether it reaches This Mac",
+        );
+    }
+
+    #[test]
+    fn fails_its_last_step_where_it_cant_reach_its_workspace() {
+        let heard = Heard::default();
+        let mut app = app_with_input();
+        let setup = WorkerSetupView {
+            checked: Some("Its sandbox starts.".into()),
+            connect: Some(WorkerConnect {
+                reaching: false,
+                reach: Some(unreached()),
+                failed: Some("It can’t reach This Mac.".into()),
+            }),
+            ..done(6)
+        };
+        let cx = dialog(&mut app, with_setup(setup), &heard);
+        assert_eq!(last_step(cx), "failed");
+        reads(cx, "It can’t reach This Mac.");
+        // What the other steps did gives way to what this one found.
+        unread(cx, "Its sandbox starts.");
+        assert!(named(cx, Role::Region, "build-box can’t reach This Mac").is_some());
+        reads(cx, "It’s on another network, 10.0.4.x, without Tailscale.");
+        reads(cx, "curl -fsSL https://tailscale.com/install.sh | sh");
+        reads(cx, "It stays added, and connects by itself once it can.");
+        press("What it tried", cx);
+        reads(cx, "build-box isn’t on Tailscale");
+        press("Check again", cx);
+        assert_eq!(heard.reach.get(), 1);
+    }
+
+    #[test]
+    fn keeps_its_last_step_to_come_where_its_check_stopped_it() {
+        let mut app = app_with_input();
+        let setup = WorkerSetupView {
+            problem: Some(WorkerProblem {
+                title: "Its agents’ sandbox can’t start on box.".into(),
+                retry: true,
+                ..WorkerProblem::default()
+            }),
+            ..done(5)
+        };
+        let cx = dialog(&mut app, with_setup(setup), &Heard::default());
+        assert_eq!(last_step(cx), "later");
+    }
+
+    #[test]
+    fn stops_at_its_check_where_it_found_what_stops_a_task() {
+        let heard = Heard::default();
+        let mut app = app_with_input();
+        let setup = WorkerSetupView {
+            can_allow: true,
+            problem: Some(WorkerProblem {
+                title: "Its agents’ sandbox can’t start on box.".into(),
+                body: Some("Allow the worker’s once:".into()),
+                command: Some("sudo sh -c x".into()),
+                retry: true,
+            }),
+            ..done(5)
+        };
+        let cx = dialog(&mut app, with_setup(setup), &heard);
+        reads(cx, "Its agents’ sandbox can’t start on box.");
+        reads(cx, "sudo sh -c x");
+        unread(cx, "Waiting for it to connect");
+        press("Allow with sudo", cx);
+        assert_eq!(heard.allow.get(), 1);
+        press("Check again", cx);
+        assert_eq!(heard.check_worker.get(), 1);
+    }
+
+    fn coded(code: WorkerCodeView) -> With {
+        With {
+            way: WorkerWay::Code,
+            code: Some(code),
+            ..With::default()
+        }
+    }
+
+    const JOIN: &str = "curl … | sh -s -- join 'althar-worker1.x'";
+
+    #[test]
+    fn gives_a_codes_line_and_says_while_it_is_made() {
+        let mut app = app_with_input();
+        let with = With {
+            workspace: Some("studio"),
+            ..coded(WorkerCodeView::default())
+        };
+        let cx = dialog(&mut app, with, &Heard::default());
+        reads(cx, "Making a code…");
+        let mut app = app_with_input();
+        let code = WorkerCodeView {
+            command: Some(JOIN.into()),
+            ..WorkerCodeView::default()
+        };
+        let cx = dialog(&mut app, coded(code), &Heard::default());
+        reads(cx, JOIN);
+        // Only what the person needs: the line, not how long it lasts or where the worker will show.
+        unread(cx, "Works for");
+        unread(cx, "once it connects");
+        reads(cx, "Waiting for it to connect…");
+    }
+
+    #[test]
+    fn says_the_ways_a_machine_reaches_its_workspace_once_nothing_used_the_code_in_a_while() {
+        let mut app = app_with_input();
+        let code = WorkerCodeView {
+            command: Some(JOIN.into()),
+            failed: None,
+            waited: Some(WorkerReachView {
+                title: "Nothing has used the code yet".into(),
+                line: Some("If the line says it can’t reach This Mac:".into()),
+                tone: Some(WorkerReachTone::Waiting),
+                ways: unreached().ways,
+                ..WorkerReachView::default()
+            }),
+        };
+        let cx = dialog(&mut app, coded(code), &Heard::default());
+        assert!(named(cx, Role::Region, "Nothing has used the code yet").is_some());
+        reads(cx, "Install Tailscale on build-box");
+        // Nothing to check again from here: the machine says why itself.
+        assert!(named(cx, Role::Button, "Check again").is_none());
+    }
+
+    #[test]
+    fn without_ssh_here_offers_only_the_code() {
+        let mut app = app_with_input();
+        let with = With {
+            no_ssh: true,
+            code: Some(WorkerCodeView {
+                failed: Some("The workspace couldn’t make a code.".into()),
+                ..WorkerCodeView::default()
+            }),
+            ..With::default()
+        };
+        let cx = dialog(&mut app, with, &Heard::default());
+        assert!(named(cx, Role::RadioButton, "Over SSH").is_none());
+        reads(cx, "The workspace couldn’t make a code.");
     }
 }

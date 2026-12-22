@@ -163,7 +163,8 @@ pub fn workers_row(fleet: Option<FleetUpdate>, count: usize, on: &WorkersOn) -> 
     })
 }
 
-fn update_of(update: UpdateView) -> kit::WorkerUpdateView {
+/// A worker's update as the kit draws it.
+pub fn update_of(update: UpdateView) -> kit::WorkerUpdateView {
     use kit::{WorkerUpdateStep, WorkerUpdateView as View, WorkerUpdateWait, WorkerUpdateWhy};
     let wait = |wait: Wait| WorkerUpdateWait {
         why: match wait.why.as_str() {

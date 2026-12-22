@@ -35,6 +35,8 @@ const SAYS_CH: f32 = 52.;
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct SignInEndsWords {
+    /// The line once it has ended, whole.
+    pub ended: Option<SharedString>,
     pub ended_short: Option<SharedString>,
     pub sign_in: Option<SharedString>,
     pub dismiss: Option<SharedString>,
@@ -51,7 +53,7 @@ impl SignInEndsWords {
     fn over(&self, kit: &SignInEndsText, whose: &str, when: Option<&str>) -> Said {
         let (says, short) = match when {
             None => (
-                kit.ended(whose).into(),
+                (self.ended.clone()).unwrap_or_else(|| kit.ended(whose).into()),
                 self.ended_short.clone().unwrap_or(kit.ended_short.into()),
             ),
             Some(when) => (kit.ends(whose, when).into(), kit.ends_short(when).into()),

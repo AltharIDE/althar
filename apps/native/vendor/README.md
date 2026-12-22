@@ -229,11 +229,22 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
 41. **A translucent underline is painted as its colour says** (`gpui_renderer_wgpu`). The shader multiplied an underline's
    opacity by itself, so one at 18% was drawn at 3%: a link's line was hardly there on Linux and in the gallery. Metal
    has it right.
-
 42. **A text area's rows run to its edge, and its placeholder wraps** (`gpui-base`). Every input that wraps kept 10px
    free at the end of its rows for the caret, so a text area broke lines a browser doesn't; now only a code editor
    does. A placeholder was one line however long, cut at the field's edge.
-43. **Borders and underlines dashed and dotted as Chromium strokes them** (`gpui`, `gpui_renderer_wgpu`,
+43. **What moves for ever is moved by the scene** (`gpui`). A frame asked for by `request_animation_frame` notifies the
+   view that asked, and with it every view it is in: the window was laid out and painted again for each frame of a
+   spinner, some 12 ms of a processor on a task's screen. `Window::paint_looped` paints it once as it rests, and before
+   each frame shows, the scene writes what was painted where a `LoopMotion` has it by then: moved, scaled, turned and
+   faded, a loop in a loop and a fade between them too (`src/looped.rs`), as a browser's compositor does for an
+   animation of `transform` and `opacity`. What it covers over a round finds its place among what is drawn. A path, a
+   surface, a native view and a box turned can't be moved so, which it says. `LoopMotion::every` holds it to so many
+   frames a second, and a stretch it stands still for needs none. `frames_presented` counts a window's frames, and
+   `advance_scene` (`test-support` only) moves the scene as the next frame would. Its own tests are in that file; the
+   kit's `tests/looped.rs` and `tests/looped_same.rs` hold it to what drawing anew shows.
+44. **Where the pointer is now** (`gpui`). A window that lets the pointer through hears none, and the one call that asked
+   the system afresh, `bounds_changed`, also asked for a frame. `Window::pointer_now` only asks.
+45. **Borders and underlines dashed and dotted as Chromium strokes them** (`gpui`, `gpui_renderer_wgpu`,
    `gpui_platform_apple`, and the struct literals of `gpui-base` and `gpui-component`). GPUI's dashes were two and one
    times the border's width whatever that was; Chromium's are three and two times it under 3px. They are laid round
    the outer edge from the end of its top left corner, or along each side of a square box, their gap stretched to the
@@ -241,20 +252,27 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
    dots as Chromium draws them up to 3px, and `UnderlineStyle` a `line`: a broken underline is painted as the top
    border of a box as tall as it, so one shader breaks up both. A dotted line over 3px, whose dots are round, isn't
    drawn so, and Metal's half is checked by CI's build alone.
-44. **Glyphs filled with a gradient across a box** (`gpui`). CSS's `background-clip: text`: `Window::with_paint_ink`
+46. **Glyphs filled with a gradient across a box** (`gpui`). CSS's `background-clip: text`: `Window::with_paint_ink`
    takes a box and stops across it, each with its colour, and the scene cuts each glyph and underline painted in it
    into strips along whole pixels, each in the colour there. Colours that run down or at an angle have no way in.
-45. **An italic a family lacks is slanted on Linux** (`gpui_renderer_wgpu`). A font asked for in italics whose face is
+47. **An italic a family lacks is slanted on Linux** (`gpui_renderer_wgpu`). A font asked for in italics whose face is
    upright is another `FontId` of the same face, its glyphs slanted by a quarter as they're rasterised and its
    advances its own, as Chromium draws one (`font-synthesis`). CoreText and DirectWrite are as they were.
-46. **Sizes of what a box holds, and of a fraction and pixels** (`gpui`, `gpui-base`, `gpui-component`, `taffy`).
+48. **Sizes of what a box holds, and of a fraction and pixels** (`gpui`, `gpui-base`, `gpui-component`, `taffy`).
    `Length` gains `MaxContent`, `MinContent` and `FitContent`, the sizing keywords Taffy already lays a box out by, and
    `Calc`, so many pixels and a fraction of the parent's size: a size, a margin or an inset of `calc(100% - 24px)`.
    Taffy holds a `calc()` as a handle, whose bits are the two, and its tree, which gave back 0, now reads them.
-47. **What is laid out on its own keeps its place to a fraction of a pixel** (`gpui`). An element laid out as a root and
+49. **What is laid out on its own keeps its place to a fraction of a pixel** (`gpui`). An element laid out as a root and
    placed (`prepaint_at`: a box in a line of text, a list's row, a cached view) was moved to the nearest whole pixel,
    up to half a pixel off what Chromium draws. It keeps its place, and is snapped as it's painted, like everything
    else; what scrolls is offset by whole pixels, as before.
+50. **A transition interrupted goes on from what the last frame showed** (`gpui-base`). It started the next from where it
+   would be at the frame that shows the change, a frame further on than a browser, whose style changes are made between
+   two frames. One no frame drew for longer than one lasts is still read where it is now.
+51. **A grid's least width counts an item with a least size of its own by that** (`taffy`). Asked for its least width, a
+   grid sized its `auto` columns by the longest word of what they hold, whatever least size that says. Chromium takes
+   `min-width: 0` at its word there, as Taffy already did a scroll container's zero, so a line cut short in nested
+   grids holds none of them open.
 
 ### What the patches don't do yet
 

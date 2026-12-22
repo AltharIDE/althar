@@ -298,11 +298,16 @@ impl<H: Host> Driver<'_, H> {
             Assert::Role(role) => {
                 let element = self.one(&target()?)?;
                 let page = self.page()?;
-                let is = match element {
+                let is = match &element {
                     Element::Node(id) => {
-                        page.node(id).and_then(|node| node.role).unwrap_or_default()
+                        (page.node(*id).and_then(|node| node.role)).unwrap_or_default()
                     }
-                    _ => "",
+                    // Words, or an element of the engine's: by the role it is given, or its tag's.
+                    _ => targets::dom_of(page, &element).map_or("", |at| {
+                        let dom = &page.dom[at];
+                        let given = dom.attrs.iter().find(|(name, _)| name.as_ref() == "role");
+                        given.map_or_else(|| role_of_tag(&dom.tag), |(_, role)| role.as_ref())
+                    }),
                 };
                 holds(
                     is == role,
@@ -358,6 +363,18 @@ impl<H: Host> Driver<'_, H> {
             _ => drawn.and_then(|at| page.dom[at].node),
         };
         match id.and_then(|id| page.node(id)) {
+            // Native has no ids of its own to write: a part is known by its node's.
+            Some(node) if name == "id" && node.attribute(name).is_none() => {
+                Ok(Some(format!("node-{}", node.id)))
+            }
+            // The option the keys are on, which native says by its selection alone.
+            Some(node) if name == "aria-activedescendant" => Ok((page.nodes.iter())
+                .find(|one| {
+                    one.role == Some("option")
+                        && one.layer == node.layer
+                        && one.selected == Some(true)
+                })
+                .map(|one| format!("node-{}", one.id))),
             Some(node) => match node.attribute(name) {
                 None if drawn.is_none() && !Node::publishes(name) => {
                     fails(format!("native publishes no {name} attribute"))
@@ -661,6 +678,26 @@ fn visible(page: &Page, element: &Element) -> bool {
 }
 
 /// Where focus is, as a failure says it.
+/// The role a tag has of itself, for those an element of words may be.
+fn role_of_tag(tag: &str) -> &'static str {
+    match tag {
+        "code" => "code",
+        "strong" => "strong",
+        "em" => "emphasis",
+        "mark" => "mark",
+        "time" => "time",
+        "p" => "paragraph",
+        "del" => "deletion",
+        "ins" => "insertion",
+        "a" => "link",
+        "button" => "button",
+        "li" => "listitem",
+        "ul" | "ol" => "list",
+        "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => "heading",
+        _ => "",
+    }
+}
+
 fn focus_said(page: &Page) -> String {
     match page.focus.and_then(|id| page.node(id)) {
         Some(node) => format!(

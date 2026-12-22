@@ -370,7 +370,8 @@ fn session(
 }
 
 /// The picture in `.picture`'s 200px, whole. One taller than that is as wide as its shape leaves it at that height
-/// (`width: auto` under a `max-height: 100%`), which the engine doesn't work out from the picture.
+/// (`width: auto` under a `max-height: 100%`), or as its card is where that is narrower, which the engine doesn't work
+/// out from the picture.
 fn shot(image: ImageRef) -> El {
     const TALL: f32 = 200.;
     let natural = image
@@ -381,9 +382,9 @@ fn shot(image: ImageRef) -> El {
         .or(image.width.zip(image.height));
     let shown = ImageView::new(image).class(&STYLES, "shot").el();
     match natural {
-        Some((width, height)) if height > TALL && width <= height => shown
+        Some((width, height)) if height > TALL => shown
             .style("width", format!("{}px", width * TALL / height))
-            .style("height", format!("{TALL}px")),
+            .style("aspect-ratio", format!("{width} / {height}")),
         _ => shown,
     }
 }

@@ -18,18 +18,49 @@ use super::{
     html,
     scope::{Content, Slot},
 };
-use crate::data::{Element, FnRef, Value};
+use crate::data::{Element, ElementKind, FnRef, Value};
 
 /// A component's props as a story gives them, where it is drawn.
 #[derive(Clone)]
 pub struct Props<'a> {
     value: &'a Value,
     at: Scope,
+    renders: Option<&'a Value>,
 }
 
 impl<'a> Props<'a> {
     pub fn new(value: &'a Value, at: Scope) -> Props<'a> {
-        Props { value, at }
+        Props {
+            value,
+            at,
+            renders: None,
+        }
+    }
+
+    /// A story's own component's: with what React rendered of it.
+    pub fn rendering(mut self, renders: Option<&'a Value>) -> Props<'a> {
+        self.renders = renders;
+        self
+    }
+
+    /// Whether a story's own component gives the first `module` it renders none of `key`: a prop its story takes away
+    /// (`picker={undefined}`), which the export leaves out of its props as one it never named.
+    pub fn takes_away(&self, module: &str, key: &str) -> bool {
+        fn find<'v>(value: &'v Value, module: &str) -> Option<&'v Value> {
+            match value {
+                Value::Element(element) => match &element.kind {
+                    ElementKind::Component(of) if &**of == module => Some(&element.props),
+                    _ => element
+                        .props
+                        .get("children")
+                        .and_then(|children| find(children, module)),
+                },
+                Value::Array(items) => items.iter().find_map(|item| find(item, module)),
+                _ => None,
+            }
+        }
+        (self.renders.and_then(|renders| find(renders, module)))
+            .is_some_and(|props| props.get(key).is_none())
     }
 
     /// The props, whole.

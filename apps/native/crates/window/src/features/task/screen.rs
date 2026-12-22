@@ -86,13 +86,13 @@ use super::started_view::{Opens, started_part};
 use super::stuck_view::StuckBy;
 use super::turn_undo::{Asked, RefusedFor};
 use crate::data::merges::merge_standing_of;
-use crate::features::browser::host::opens;
+use crate::features::browser::host::{opens, reopen};
 use crate::features::browser::opener::{ConversationRuns, PageRun, run_cards_of};
 use crate::features::canvases::model::OpenCanvas;
 use crate::features::canvases::view::{CanvasDraft, CanvasScreen};
 use crate::features::connections::panel_view::connect_panel;
 use crate::features::connections::walk::{Connect, Opens as Walks};
-use crate::features::foot::view::{FootAt, FootView};
+use crate::features::foot::view::{FootAt, FootView, OnHelp};
 use crate::features::project::worker_placement::{worker_name, worker_name_of};
 use crate::features::report::words::About;
 use crate::features::runs::dialogs_view::{RunDialog, RunDialogs};
@@ -109,12 +109,12 @@ use crate::shared::calls::reply_of;
 use crate::shared::cards::put_on_host::{
     HostConnection, PutOnHost, host_choices, service_of_product, thing_on,
 };
-use crate::shared::cards::run_of::RunOpen;
+use crate::shared::cards::run_of::{RunOpen, fix_of, printed_by};
 use crate::shared::code::bench::{BENCH, BenchWidth};
 use crate::shared::code::open_in::{
-    At, Editor, EditorChoice, EditorKept, Editors, text_in, text_more,
+    At, Editor, EditorChoice, EditorKept, Editors, WorkspaceEditors, text_in, text_more,
 };
-use crate::shared::code::view::CodeBeside;
+use crate::shared::code::view::{CodeBeside, editors_elsewhere};
 use crate::shared::composer::comments::CommentOn;
 use crate::shared::composer::drafts::{Drafts, draft_key};
 use crate::shared::conversation::Conversation;
@@ -260,6 +260,8 @@ pub struct TaskScreen {
     /// The editors here that open the task's folder, by the task they are of.
     editors: Option<(String, Editors)>,
     choice: Rc<dyn EditorChoice>,
+    /// The editors here that open its files, where the workspace is elsewhere.
+    elsewhere: Option<Rc<dyn WorkspaceEditors>>,
     scope: Scope,
     app_settings: Watch<AppSettings>,
     projects: Watch<ProjectList>,
@@ -311,7 +313,14 @@ impl TaskScreen {
         let parts = PartReads::new(workspace.clone(), &scope);
         let choice: Rc<dyn EditorChoice> =
             Rc::new(EditorKept(PreferencesModel::new(preferences, &scope)));
-        let code = CodeBeside::new(workspace.clone(), &thread_id, choice.clone(), &scope);
+        let elsewhere = editors_elsewhere(&workspace.id, cx);
+        let code = CodeBeside::new(
+            workspace.clone(),
+            elsewhere.clone(),
+            &thread_id,
+            choice.clone(),
+            &scope,
+        );
         let told = scope.clone();
         let app_settings = workspace
             .reads()
@@ -364,7 +373,17 @@ impl TaskScreen {
                             });
                             return;
                         }
-                        _ => return,
+                        // On the page beside the conversation, where it was pointed at.
+                        CommentOn::Page(_) => {
+                            let task = (me.upgrade()).and_then(|this| {
+                                let head = this.read(cx).model.head()?;
+                                Some(head.task.id.clone())
+                            });
+                            if let Some(task) = task {
+                                reopen(&task, &comment.id, cx);
+                            }
+                            return;
+                        }
                     };
                     let open = OpenCanvas {
                         canvas_id: spot.canvas_id.clone(),
@@ -451,6 +470,7 @@ impl TaskScreen {
             moving: None,
             editors: None,
             choice,
+            elsewhere,
             scope: own_scope,
             app_settings,
             projects,
@@ -524,11 +544,15 @@ impl TaskScreen {
         self.holds.set(keys);
     }
 
-    /// Opens an address of the conversation's: a run's beside it, a link where the person has links open. The run to
-    /// start again, where the link is to one of the task's that has stopped.
-    fn opens_address(&self, url: &str, run: Option<RunOpen>, cx: &mut App) -> Option<PageRun> {
+    /// Opens an address of the conversation's: a run's beside it, a link where the person has links open. One of the
+    /// task's that has stopped starts again.
+    fn opens_address(&self, url: &str, run: Option<RunOpen>, cx: &mut App) {
         let task_id = self.model.head().map(|head| head.task.id.clone());
-        self.with_runs(|runs| opens(task_id.as_deref(), url, run, runs, cx))
+        let model = self.model.clone();
+        let again = Box::new(move |run: PageRun, _: &mut App| {
+            model.run_project(run.opened.runnable_id.as_deref());
+        });
+        self.with_runs(|runs| opens(task_id.as_deref(), url, run, runs, again, cx));
     }
 
     /// What the conversation has of runs, for the page beside it; none before it is read.
@@ -855,18 +879,22 @@ impl TaskScreen {
                 .detach();
             }
             ThreadAct::StopRun(id) => model.conversation().stop_launch(&id),
+            ThreadAct::HelpRun(run) => {
+                let printed = printed_by(model.workspace(), &run.launch_id);
+                let composer = self.composer.downgrade();
+                cx.spawn(async move |_, cx| {
+                    let printed = printed.await;
+                    let _ =
+                        composer.update(cx, |composer, _| composer.help(&fix_of(&run), printed));
+                })
+                .detach();
+            }
             ThreadAct::RunAgain(runnable) => model.run_project(runnable.as_deref()),
             ThreadAct::Push { head, url } => model.push(&head, &url),
             ThreadAct::JoinChange(change) => model.join_changes(&change),
             ThreadAct::DropChange(change) => model.drop_change(&change),
-            ThreadAct::OpenUrl(url) => {
-                if let Some(again) = self.opens_address(&url, None, cx) {
-                    model.run_project(again.opened.runnable_id.as_deref());
-                }
-            }
-            ThreadAct::OpenRun(url, run) => {
-                self.opens_address(&url, Some(run), cx);
-            }
+            ThreadAct::OpenUrl(url) => self.opens_address(&url, None, cx),
+            ThreadAct::OpenRun(url, run) => self.opens_address(&url, Some(run), cx),
             ThreadAct::OpenFile(path) => self.open_file(Some(path)),
             ThreadAct::OpenComment { id, path } => {
                 model.changes().show_comment(&id, Some(&path));
@@ -1123,6 +1151,7 @@ impl TaskScreen {
             || self.conversation().busy().contains(presses::UNDO);
         let draws = Rc::new(Draws {
             thread_id: self.thread_id.clone(),
+            task_id: Some(head.task.id.clone()),
             project: head.project.name.clone(),
             worktree: head.task.worktree.clone(),
             session: head.session.clone(),
@@ -1130,6 +1159,7 @@ impl TaskScreen {
             signed: self.signed.clone(),
             card: None,
             small: Some(self.small_change(&me)),
+            automation: None,
             cards: self.model.cards().clone(),
             retryable: head.retryable == Some(true),
             ways_out: !busy && !stuck,
@@ -1384,10 +1414,8 @@ impl TaskScreen {
     }
 
     fn settings(&self, section: &str, cx: &mut App) {
-        let at = Where::Settings {
-            section: section.to_owned(),
-        };
-        self.goes.go(Place::on(self.workspace.clone(), at), cx);
+        let place = Place::settings(section).in_workspace(self.workspace.clone());
+        self.goes.go(place, cx);
     }
 
     /// What is open beside the thread, on its workbench: as wide as the person drew it.
@@ -2732,7 +2760,7 @@ impl TaskScreen {
         if self.editors.as_ref().is_none_or(|(of, _)| of != task) {
             let editors = Editors::new(
                 self.model.workspace().clone(),
-                None,
+                self.elsewhere.clone(),
                 self.choice.clone(),
                 task,
                 &self.scope,
@@ -2798,7 +2826,12 @@ impl TaskScreen {
             }
             mine
         });
-        let foot = cx.new(|cx| FootView::new(&workspace, &project, at, &saved, None, again, cx));
+        let composer = self.composer.downgrade();
+        let help: OnHelp = Rc::new(move |fix, printed, cx| {
+            let _ = composer.update(cx, |composer, _| composer.help(&fix, Some(printed)));
+        });
+        let foot =
+            cx.new(|cx| FootView::new(&workspace, &project, at, &saved, Some(help), again, cx));
         self.foot = Some(foot.clone());
         foot
     }

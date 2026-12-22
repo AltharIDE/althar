@@ -11,9 +11,10 @@ use serde::Deserialize;
 
 use crate::{
     ActiveTheme,
+    foundations::Moving,
     motion::scaled,
     observe::{Looped, ObservePart},
-    primitives::looping::{keyframes, looping},
+    primitives::looping::{keyframes, looping, posed},
     theme::colour,
 };
 
@@ -109,19 +110,25 @@ impl RenderOnce for LiveDot {
         dot.style().refine(&self.style);
         // `.ping::after`: a ring 3px out (2px for a violet one), a hairline outside it, growing from 0.6 of itself to
         // 1.7 (1.35) and fading, over the first 70% of each round; with less motion, not there.
-        let ring = match ping {
-            true => looping(
-                &(self.id.clone(), "ping").into(),
-                if urgent { URGENT } else { PING },
-                window,
-                cx,
-            ),
-            false => None,
-        }
-        .map(|at| {
-            let grown = if signal { 1.35 } else { 1.7 };
+        let grown = if signal { 1.35 } else { 1.7 };
+        let ringing = move |at: f32| {
             let scale = keyframes(at, &[(0., 0.6), (0.7, grown), (1., grown)], ease);
             let opacity = keyframes(at, &[(0., 0.55), (0.7, 0.), (1., 0.)], ease);
+            (scale, opacity)
+        };
+        let ping_id = ElementId::from((self.id.clone(), "ping"));
+        let round = if urgent { URGENT } else { PING };
+        // The scene moves what loops, but while the gallery captures.
+        let ring_moving = match ping {
+            true => Moving::of(ping_id.clone(), round, posed(ringing), window, cx),
+            false => None,
+        };
+        let ring = match (ping, &ring_moving) {
+            (false, _) => None,
+            (true, Some(_)) => Some((1., 1.)),
+            (true, None) => looping(&ping_id, round, window, cx).map(ringing),
+        }
+        .map(|(scale, opacity)| {
             let out = if signal { 2. } else { 3. } + 1.;
             let ring = scaled(
                 div()
@@ -144,6 +151,10 @@ impl RenderOnce for LiveDot {
         let dot = match ring {
             Some((ring, looped)) => {
                 let out = if signal { 3. } else { 4. };
+                let ring = match ring_moving {
+                    Some(moving) => moving.draw(ring).into_any_element(),
+                    None => ring.into_any_element(),
+                };
                 dot.child(
                     div()
                         .absolute()
@@ -160,17 +171,22 @@ impl RenderOnce for LiveDot {
         if !pulse {
             return dot.into_any_element();
         }
-        match looping(&(self.id.clone(), "pulse").into(), PULSE, window, cx) {
-            Some(at) => {
-                let frames = |low: f32| [(0., low), (0.5, 1.), (1., low)];
-                let opacity = keyframes(at, &frames(0.35), ease);
-                let scale = keyframes(at, &frames(0.82), ease);
-                scaled(
-                    dot.opacity(opacity).looping_part("dot", Looped::default()),
-                    scale,
-                )
-                .into_any_element()
-            }
+        let breathing = move |at: f32| {
+            let frames = |low: f32| [(0., low), (0.5, 1.), (1., low)];
+            let scale = keyframes(at, &frames(0.82), ease);
+            (scale, keyframes(at, &frames(0.35), ease))
+        };
+        let pulse_id = ElementId::from((self.id.clone(), "pulse"));
+        if let Some(moving) = Moving::of(pulse_id.clone(), PULSE, posed(breathing), window, cx) {
+            let dot = dot.looping_part("dot", Looped::default());
+            return moving.draw(dot).into_any_element();
+        }
+        match looping(&pulse_id, PULSE, window, cx).map(breathing) {
+            Some((scale, opacity)) => scaled(
+                dot.opacity(opacity).looping_part("dot", Looped::default()),
+                scale,
+            )
+            .into_any_element(),
             None => dot.opacity(0.85).into_any_element(),
         }
     }

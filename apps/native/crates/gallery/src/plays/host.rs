@@ -44,6 +44,8 @@ pub enum Op {
     ClipboardFiles(Vec<PathBuf>),
     /// The page deaf to the pointer, or hearing it again (`Deaf`).
     Deaf(bool),
+    /// What the presses from here say they are at across the window (`observe::say_press_x`).
+    PressX(Option<f32>),
     /// The page moved up under the window by so much, or back at 0 (`frame::raise`).
     Raise(Pixels),
     /// A frame: what waits for one runs, and the window is drawn, as the capture's own frames are.
@@ -122,8 +124,6 @@ pub trait Host {
     fn next_frame(&self) -> Duration {
         FRAME
     }
-    /// The play is over and something still moves: what is done from now on is done as an animation ends.
-    fn over(&mut self) {}
 }
 
 /// A frame of a 60 Hz display, as the capture steps its own.
@@ -170,6 +170,7 @@ fn apply(op: &Op, window: &mut Window, cx: &mut App, keep: Option<&mut Published
             ))],
         }),
         Op::Deaf(deaf) => DEAF.set(*deaf),
+        Op::PressX(x) => observe::say_press_x(*x),
         Op::Raise(by) => crate::frame::raise(*by),
         Op::Frame => {
             observe::begin_frame(window);

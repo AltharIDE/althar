@@ -2,11 +2,12 @@
 //! agent and for how the work ends, and Start now, Hold and the countdown. While the coordinator drafts it, its rows
 //! fill as the plan comes; waiting on other tasks, it shows them first.
 //!
-//! The web's `useAtPointer` (a picker opening where its row was pressed) isn't drawn: a row's picker opens over the
-//! whole row.
+//! A row's picker opens where its row was pressed, as the web's `useAtPointer` has it: the cover its button fills
+//! narrows to 16px there until its menu has gone.
 
 use std::{
-    collections::HashSet,
+    cell::Cell,
+    collections::HashMap,
     rc::Rc,
     time::{Duration, Instant},
 };
@@ -17,18 +18,19 @@ use althar_kit::{
     dom::Rhythm,
     forced::{self, Kind},
     foundations::{
-        Brand, BrandMark, Icon, IconName,
+        Brand, BrandMark, Icon, IconName, loops,
         vocabulary::{BlockerStands, TaskEnd, TaskStatus, WorksIn},
         vocabulary_text::{blocker_stands_text, task_end_text},
     },
     motion::now,
-    observe::Observe as _,
+    observe::{Observe as _, press_x},
     primitives::{
         Align, BranchSelect, BranchSelectProps, BranchVariant, Button, ButtonVariant, ClickHandler,
         CountdownRing, LinkButton, LiveDot, Menu, MenuItem, MenuRadioGroup, MenuRadioItem,
         MenuSeparator, ModelInfo, OpenWith, Opening, OptionTip, Placement, Pressable, Problem,
         ProblemSize, Segmented, SegmentedOption, Skeleton, TaskGlyph, VisuallyHidden, Width,
     },
+    theme::{ActiveTheme as _, colour},
 };
 use althar_words::{
     Part,
@@ -36,15 +38,18 @@ use althar_words::{
     words,
 };
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Div, ElementId, Entity, InteractiveElement as _, IntoElement,
-    ParentElement as _, RenderOnce, Role, SharedString, Stateful, StatefulInteractiveElement as _,
-    Window, div, prelude::FluentBuilder as _,
+    AnyElement, App, Bounds, ClickEvent, ContentMask, Div, ElementId, Entity,
+    InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, RenderOnce, Role,
+    SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Window, canvas, div,
+    fill, point, prelude::FluentBuilder as _, px, size,
 };
 use serde::Deserialize;
 
 use crate::{IssueRef, IssueRefProps};
 
 static STYLES: Module = Module::new("coordinator/TaskLaunch/TaskLaunch.module.css");
+
+const FRAME: Duration = Duration::from_millis(17);
 
 const ROLL: [Brand; 5] = [
     Brand::Anthropic,
@@ -89,6 +94,57 @@ pub struct LaunchPick {
     pub owner: SharedString,
     /// Where the step can be skipped: what the picker's row says, and the skip.
     pub skip: Option<(SharedString, Skip)>,
+    /// What the picker says as it opens and shuts: the row keeps its button where it was pressed while it is open.
+    pub on_open_change: OpenChange,
+}
+
+/// Says a row's picker opened or shut.
+pub type OpenChange = Rc<dyn Fn(bool, &mut Window, &mut App)>;
+
+/// Where a row was pressed, while its picker is there.
+#[derive(Default)]
+struct Pressed {
+    x: Option<f32>,
+    open: bool,
+    /// Whether the cover is narrowed to it: from the press's release, so it lets go on the button it pressed.
+    placed: bool,
+    /// The row's left edge in the window, as last drawn.
+    row: Rc<Cell<f32>>,
+}
+
+/// How long a shut menu takes to fade: moving its anchor sooner drags it along.
+const FADE: Duration = Duration::from_millis(200);
+
+fn at_pointer(id: &ElementId, key: &str, window: &mut Window, cx: &mut App) -> Entity<Pressed> {
+    window.use_keyed_state(named(id, format!("pressed-{key}")), cx, |_, _| {
+        Pressed::default()
+    })
+}
+
+fn open_change(pressed: &Entity<Pressed>) -> OpenChange {
+    let pressed = pressed.clone();
+    Rc::new(move |open, window, cx| {
+        pressed.update(cx, |pressed, _| pressed.open = open);
+        if !open {
+            back(&pressed, FADE, window, cx);
+        }
+    })
+}
+
+/// The cover over its whole row again, after `after`, unless a menu is open by then.
+fn back(pressed: &Entity<Pressed>, after: Duration, window: &mut Window, cx: &mut App) {
+    let pressed = pressed.clone();
+    window
+        .spawn(cx, async move |cx| {
+            cx.background_executor().timer(after).await;
+            let _ = cx.update(|window, cx| {
+                if !pressed.read(cx).open {
+                    pressed.update(cx, |pressed, _| (pressed.x, pressed.placed) = (None, false));
+                    window.refresh();
+                }
+            });
+        })
+        .detach();
 }
 
 /// A task this one waits for.
@@ -247,7 +303,7 @@ pub struct TaskLaunch {
     on_create_branch: Option<ActWith<SharedString>>,
     on_plan: Option<Act>,
     on_discard: Option<Act>,
-    blockers: std::collections::HashMap<SharedString, BlockerActs>,
+    blockers: HashMap<SharedString, BlockerActs>,
 }
 
 macro_rules! setter {
@@ -342,28 +398,27 @@ struct Kept {
     /// Seconds left of its own countdown, once it counts.
     left: Option<u32>,
     ticking: bool,
-    /// What was in the card when it was first drawn: it doesn't move in.
-    first: Option<HashSet<String>>,
-    seen: HashSet<String>,
+    /// What the last frame drew, and whether each part moved in as it came; none before the first.
+    mounted: Option<HashMap<String, bool>>,
     since: Option<Instant>,
 }
 
-/// Which parts move in: those that come once the card is on screen.
+/// Which parts move in: those that come once the card is on screen, read as each comes, so one taken away and put
+/// back moves in again. A card being drafted moves in from the start.
 struct Arrivals {
-    first: Option<HashSet<String>>,
+    mounted: Option<HashMap<String, bool>>,
     all: bool,
-    here: HashSet<String>,
+    here: HashMap<String, bool>,
 }
 
 impl Arrivals {
     fn arrives(&mut self, key: impl Into<String>) -> bool {
         let key = key.into();
-        let arrives = self.all
-            || self
-                .first
-                .as_ref()
-                .is_some_and(|first| !first.contains(&key));
-        self.here.insert(key);
+        let arrives = match &self.mounted {
+            Some(mounted) => mounted.get(&key).copied().unwrap_or(true),
+            None => self.all,
+        };
+        self.here.insert(key, arrives);
         arrives
     }
 }
@@ -400,6 +455,41 @@ fn roll(arrivals: &mut Arrivals, key: String) -> El {
     el(&STYLES, "words")
         .tag("span")
         .when(arrivals.arrives(key), |words| words.class(&STYLES, "roll"))
+}
+
+/// A link's dotted line: `radial-gradient(circle at 1px 1px, …) 0 0 / 2px 5px repeat-y`, which the engine doesn't draw,
+/// so a dot every 5px is painted here, in `--line-3`, `--live` while it runs toward the node being chosen (`run`, 5px
+/// down every 420ms), and `--t-4` once that node is in.
+fn dots(state: &'static str, since: Instant, cx: &App) -> AnyElement {
+    let theme = cx.theme().tokens;
+    let ink = colour(match state {
+        "flow" => theme.live,
+        "done" => theme.t_4,
+        _ => theme.line_3,
+    });
+    let down = if state == "flow" && !cx.reduce_motion() && !loops::held() {
+        5. * (now(cx).saturating_duration_since(since).as_millis() % 420) as f32 / 420.
+    } else {
+        0.
+    };
+    canvas(
+        |_, _, _| {},
+        move |bounds, _, window, _| {
+            let mut y = down - 5.;
+            while y < f32::from(bounds.size.height) {
+                let at = bounds.origin + point(px(0.), px(y));
+                window.with_content_mask(Some(ContentMask { bounds }), |window| {
+                    window.paint_quad(
+                        fill(Bounds::new(at, size(px(2.), px(2.))), ink).corner_radii(px(1.)),
+                    );
+                });
+                y += 5.;
+            }
+        },
+    )
+    .absolute()
+    .size_full()
+    .into_any_element()
 }
 
 /// What is under way, with a light over it.
@@ -474,19 +564,21 @@ fn popping(host: Stateful<Div>, popup: Option<HasPopup>) -> AnyElement {
 struct Row {
     i: usize,
     node: El,
-    link: Option<&'static str>,
+    /// The line to the next node: its state, and the dots it draws.
+    link: Option<(&'static str, AnyElement)>,
     label: SharedString,
     struck: bool,
     under: Option<El>,
     who: Vec<El>,
-    pick: Option<AnyElement>,
+    /// What changes it, and where its row was pressed.
+    pick: Option<(AnyElement, Entity<Pressed>)>,
     chevron: bool,
     truncating: bool,
     out: bool,
 }
 
-fn row(id: &ElementId, arrivals: &mut Arrivals, key: String, row: Row) -> El {
-    let link = row.link.map(|state| {
+fn row(id: &ElementId, arrivals: &mut Arrivals, key: String, row: Row, cx: &App) -> El {
+    let link = row.link.map(|(state, dots)| {
         el(&STYLES, "link")
             .tag("span")
             .when(arrivals.arrives(format!("link-{key}")), |link| {
@@ -494,6 +586,7 @@ fn row(id: &ElementId, arrivals: &mut Arrivals, key: String, row: Row) -> El {
             })
             .attr("data-state", state)
             .attr("aria-hidden", "true")
+            .element(dots)
     });
     let who = el(&STYLES, "who")
         .tag("span")
@@ -524,8 +617,55 @@ fn row(id: &ElementId, arrivals: &mut Arrivals, key: String, row: Row) -> El {
         .child(row.node)
         .child(lines)
         .child(who)
-        .when_some(row.pick, |body, pick| {
-            body.child(el(&STYLES, "cover").tag("span").element(pick))
+        .when_some(row.pick, |body, (pick, pressed)| {
+            let left = pressed.read(cx).row.clone();
+            let at = pressed.read(cx).x.filter(|_| pressed.read(cx).placed);
+            let edge = left.clone();
+            body.element(
+                canvas(
+                    move |bounds, _, _| edge.set(f32::from(bounds.origin.x)),
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .inset_0(),
+            )
+            .child(
+                el(&STYLES, "cover")
+                    .tag("span")
+                    .when_some(at, |cover, x| {
+                        cover
+                            .style("left", format!("{}px", x - 8.))
+                            .style("right", "auto")
+                            .style("width", "16px")
+                    })
+                    .on_div(
+                        div()
+                            .capture_any_mouse_down({
+                                let pressed = pressed.clone();
+                                move |event, _, cx| {
+                                    // A menu open keeps its anchor where it is.
+                                    if pressed.read(cx).open {
+                                        return;
+                                    }
+                                    let x = press_x(f32::from(event.position.x)) - left.get();
+                                    pressed.update(cx, |pressed, _| pressed.x = Some(x));
+                                }
+                            })
+                            // A menu opens on the press's click, as it lets go: none by then, it's back over the whole row.
+                            .capture_any_mouse_up({
+                                let pressed = pressed.clone();
+                                move |_, window, cx| {
+                                    pressed.update(cx, |pressed, _| pressed.placed = true);
+                                    back(&pressed, Duration::ZERO, window, cx);
+                                    window.refresh();
+                                }
+                            })
+                            .on_mouse_up_out(MouseButton::Left, move |_, window, cx| {
+                                back(&pressed, Duration::ZERO, window, cx)
+                            }),
+                    )
+                    .element(pick),
+            )
         });
     el(&STYLES, "item")
         .tag("li")
@@ -754,7 +894,7 @@ fn end_of(value: &str) -> Option<TaskEnd> {
 }
 
 /// One second off the card's own countdown, or off the runtime's clock.
-fn tick(kept: &Entity<Kept>, window: &mut Window, cx: &mut App) {
+fn tick(kept: &Entity<Kept>, after: Duration, window: &mut Window, cx: &mut App) {
     if kept.read(cx).ticking {
         return;
     }
@@ -762,7 +902,7 @@ fn tick(kept: &Entity<Kept>, window: &mut Window, cx: &mut App) {
     let kept = kept.clone();
     window
         .spawn(cx, async move |cx| {
-            cx.background_executor().timer(Duration::from_secs(1)).await;
+            cx.background_executor().timer(after).await;
             let _ = cx.update(|window, cx| {
                 kept.update(cx, |kept, cx| {
                     kept.ticking = false;
@@ -845,10 +985,16 @@ impl RenderOnce for TaskLaunch {
                 if kept.read(cx).left == Some(0) {
                     start(window, cx);
                 } else {
-                    tick(&kept, window, cx);
+                    // Its own clock runs once the card has been seen, a frame after it is first drawn, as the web's
+                    // does; a card with the switch is seen at once there.
+                    let unseen = match kept.read(cx).mounted.is_none() && props.works_in.is_none() {
+                        true => FRAME,
+                        false => Duration::ZERO,
+                    };
+                    tick(&kept, Duration::from_secs(1) + unseen, window, cx);
                 }
             } else if left > 0 {
-                tick(&kept, window, cx);
+                tick(&kept, Duration::from_secs(1), window, cx);
             }
         }
         let when: SharedString = if due || started {
@@ -932,9 +1078,9 @@ impl RenderOnce for TaskLaunch {
 
         // Which parts move in.
         let mut arrivals = Arrivals {
-            first: kept.read(cx).first.clone(),
+            mounted: kept.read(cx).mounted.clone(),
             all: drafting.is_some(),
-            here: HashSet::new(),
+            here: HashMap::new(),
         };
         // The reel's turn, a maker every 130ms.
         let since = kept.read(cx).since.unwrap_or_else(|| now(cx));
@@ -1027,6 +1173,9 @@ impl RenderOnce for TaskLaunch {
                     .width(280.)
                     .placement(Placement::Below)
                     .align(Align::End);
+                let pressed = at_pointer(&id, &key, window, cx);
+                let changed = open_change(&pressed);
+                menu = menu.on_open_change(move |open, window, cx| changed(open, window, cx));
                 if let Some(on) = acts.on_open {
                     menu = menu.child(
                         MenuItem::new(text.open_blocker(&blocker.name))
@@ -1067,7 +1216,7 @@ impl RenderOnce for TaskLaunch {
                     Row {
                         i: n,
                         node: blocker_node(&named(&id, key), blocker.stands),
-                        link: Some("idle"),
+                        link: Some(("idle", dots("idle", since, cx))),
                         label: text.merges(&blocker.name).into(),
                         struck: blocker.stands == BlockerStands::Abandoned,
                         under: None,
@@ -1077,11 +1226,12 @@ impl RenderOnce for TaskLaunch {
                                 .attr("data-stands", blocker.stands.as_str())
                                 .text(stands),
                         ],
-                        pick: Some(menu.into_any_element()),
+                        pick: Some((menu.into_any_element(), pressed)),
                         chevron: true,
                         truncating: false,
                         out: false,
                     },
+                    cx,
                 ));
             }
         }
@@ -1181,8 +1331,11 @@ impl RenderOnce for TaskLaunch {
                 None => svg(Icon::new(IconName::Agents).size(16.)),
             });
             let seat = named(&id, key.clone());
+            let pressed = at_pointer(&id, &key, window, cx);
             let pick = match agent {
                 Some(_) if drafting.is_none() && step.skipped => {
+                    // Its picker went with the step, and says nothing of shutting.
+                    pressed.update(cx, |pressed, _| (pressed.open, pressed.x) = (false, None));
                     let add = patch(&step.id, false);
                     let click: ClickHandler =
                         Rc::new(move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
@@ -1211,13 +1364,15 @@ impl RenderOnce for TaskLaunch {
                             k,
                             owner,
                             skip,
+                            on_open_change: open_change(&pressed),
                         },
                         window,
                         cx,
                     ))
                 }
                 _ => None,
-            };
+            }
+            .map(|pick| (pick, pressed));
             let node_state = if step.skipped { NodeState::Idle } else { state };
             let node = node(&seat, &mut arrivals, &key, node_state, mark, turn);
             rows.push(row(
@@ -1227,7 +1382,7 @@ impl RenderOnce for TaskLaunch {
                 Row {
                     i: n,
                     node,
-                    link: link_at(n),
+                    link: link_at(n).map(|state| (state, dots(state, since, cx))),
                     label: step.label.clone(),
                     struck: step.skipped,
                     under,
@@ -1237,6 +1392,7 @@ impl RenderOnce for TaskLaunch {
                     truncating: false,
                     out: step.waits && !step.skipped,
                 },
+                cx,
             ));
         }
         if end_row {
@@ -1305,10 +1461,14 @@ impl RenderOnce for TaskLaunch {
                         MenuRadioItem::new(end_value(one), words_of.title.clone()).hint(hint),
                     );
                 }
-                Menu::new(named(&id, "ends"), trigger, text.end_label)
+                let pressed = at_pointer(&id, "end", window, cx);
+                let changed = open_change(&pressed);
+                let menu = Menu::new(named(&id, "ends"), trigger, text.end_label)
                     .width(420.)
+                    .on_open_change(move |open, window, cx| changed(open, window, cx))
                     .child(group)
-                    .into_any_element()
+                    .into_any_element();
+                (menu, pressed)
             });
             let n = seats.len();
             let seat = named(&id, "end");
@@ -1341,6 +1501,7 @@ impl RenderOnce for TaskLaunch {
                     truncating: true,
                     out: false,
                 },
+                cx,
             ));
         }
 
@@ -1400,6 +1561,11 @@ impl RenderOnce for TaskLaunch {
             });
         let title = el(&STYLES, "title")
             .tag("p")
+            // The engine sizes a grid's row for a wrapped inline-block as if it didn't wrap: a flex item, as wide as
+            // its words, is the same box.
+            .style("display", "flex")
+            .style("flex-direction", "column")
+            .style("align-items", "flex-start")
             .when(!props.title.is_empty(), |title| {
                 title.attr("title", text.task(&props.task))
             })
@@ -1638,6 +1804,8 @@ impl RenderOnce for TaskLaunch {
                 foot = foot.child(
                     el(&STYLES, "bar")
                         .tag("i")
+                        // Kept, so its width eases from where it was (`transition: width`).
+                        .id(named(&id, "bar"))
                         .style("--left", share.to_string())
                         .attr("aria-hidden", "true"),
                 );
@@ -1645,14 +1813,8 @@ impl RenderOnce for TaskLaunch {
             foot
         };
 
-        // What is here now stays put from here on.
         let here = std::mem::take(&mut arrivals.here);
-        kept.update(cx, |kept, _| {
-            if kept.first.is_none() {
-                kept.first = Some(here.clone());
-            }
-            kept.seen = here;
-        });
+        kept.update(cx, |kept, _| kept.mounted = Some(here));
 
         el(&STYLES, "launch")
             .when(held, |launch| launch.class(&STYLES, "held"))

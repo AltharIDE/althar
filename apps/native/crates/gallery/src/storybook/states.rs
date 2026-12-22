@@ -121,7 +121,21 @@ pub fn build(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
                     // `.stage > * { min-width: 0 }`: a part as wide as its cell shrinks to it. A GPUI parent can't style its
                     // child, so each child sits in a box that can; a fragment's nodes are each the stage's child, set apart
                     // by its gap.
-                    let stage = stage.children(cell.nodes("node").into_iter().map(|node| {
+                    let nodes = cell.nodes("node");
+                    // In a block at the thread's measure, the thread's parts stand as elements of its tree, whose margins
+                    // meet as they do under the web's stage.
+                    #[cfg(feature = "thread")]
+                    let (nodes, parts) = match thread {
+                        true => (Vec::new(), Some(nodes)),
+                        false => (nodes, None),
+                    };
+                    #[cfg(feature = "thread")]
+                    let stage = stage.children(parts.map(|nodes| {
+                        althar_kit_thread::part::lazy(move |window, cx| {
+                            crate::stories::thread::flow::column(nodes, window, cx)
+                        })
+                    }));
+                    let stage = stage.children(nodes.into_iter().map(|node| {
                         // A part that grows in the stage (`style={{ flex: 1 }}`) grows its box with it, and grows along the
                         // stage's row inside it.
                         let grows = grows(node.value());

@@ -665,7 +665,7 @@ fn row_of(
 
 /// The layer drawn over the window: what it holds is recorded in a layer of its own (`observe::in_layer`), as the
 /// web's portal content is.
-struct Layered(AnyElement);
+pub struct Layered(pub AnyElement);
 
 impl Element for Layered {
     type RequestLayoutState = ();
