@@ -109,7 +109,7 @@ pub struct ProjectHeader {
     on_room: Option<OnRoom>,
     parts: Vec<ProjectPart>,
     panes: Option<PaneLayoutGroup>,
-    run: Option<AnyElement>,
+    run: Vec<AnyElement>,
     style: StyleRefinement,
 }
 
@@ -123,7 +123,7 @@ impl ProjectHeader {
             on_room: None,
             parts: Vec::new(),
             panes: None,
-            run: None,
+            run: Vec::new(),
             style: StyleRefinement::default(),
         }
     }
@@ -158,9 +158,9 @@ impl ProjectHeader {
         self
     }
 
-    /// What it runs, with no agent: a `RunButton`.
+    /// What it runs, with no agent: a `RunButton`, after the picker of where it runs, given first.
     pub fn run(mut self, run: impl IntoElement) -> ProjectHeader {
-        self.run = Some(run.into_any_element());
+        self.run.push(run.into_any_element());
         self
     }
 }
@@ -236,7 +236,7 @@ impl RenderOnce for ProjectHeader {
                 }
             });
         }
-        if let Some(run) = self.run {
+        for run in self.run {
             header = header.action(run);
         }
         if self.panes.is_some() || !self.parts.is_empty() {

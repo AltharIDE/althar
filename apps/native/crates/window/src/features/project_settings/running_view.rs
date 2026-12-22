@@ -13,6 +13,7 @@ use althar_kit::foundations::{Icon, IconName};
 use althar_kit::primitives::{
     Button, ButtonSize, ButtonVariant, HeadingLevel, IconButton, IconButtonSize, Problem,
 };
+use althar_kit_setup::runnables::AddWay;
 use althar_kit_setup::setup_timeline::{FolderSetup, SetupLines, SetupTimeline};
 use althar_kit_setup::{
     SettingDrill, SettingGroup, SettingItem, SettingItems, SettingList, SettingRow,
@@ -106,7 +107,7 @@ impl Running<'_> {
             .flat_map(|all| all.iter())
             .map(|one| one.name.clone())
             .collect();
-        drawn.extend(self.dialogs.draw(&names));
+        drawn.extend(self.dialogs.draw("", &names));
         drawn
     }
 
@@ -164,7 +165,7 @@ impl Running<'_> {
                     .variant(ButtonVariant::Quiet)
                     .size(ButtonSize::Small)
                     .icon(IconName::Plus)
-                    .on_click(move |_, _, _| adding.show(Some(RunDialog::Add))),
+                    .on_click(move |_, _, _| adding.show(Some(RunDialog::Add(AddWay::Type)))),
             );
         let Some(ordered) = self.dialogs.model.shown() else {
             return group;

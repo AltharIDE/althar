@@ -158,6 +158,7 @@ impl ProjectSettingsScreen {
                         let _ = me.update(cx, |_, cx| cx.emit(AskCoordinator));
                     })
                 },
+                after_edit: None,
             },
             setups: SetupsModel::new(workspace.clone(), project_id, &scope),
             artifacts: ArtifactsModel::new(workspace.clone(), project_id, &scope),

@@ -880,8 +880,13 @@ impl TaskModel {
 
     /// Runs one of the project's runnables in its worktree, its default without one.
     pub fn run_project(&self, runnable_id: Option<&str>) {
+        self.go(self.runs_project(runnable_id));
+    }
+
+    /// The same, saying whether it went: false where the runtime refused it, which the task's line says.
+    pub fn runs_project(&self, runnable_id: Option<&str>) -> BoxedLocal<bool> {
         let Some(head) = self.conversation.head() else {
-            return;
+            return Box::pin(async { false });
         };
         let mut payload = json!({
             "projectId": head.project.id, "taskId": head.task.id, "threadId": self.thread_id,
@@ -890,7 +895,7 @@ impl TaskModel {
             payload["runnableId"] = json!(id);
         }
         let call = self.conversation.call::<calls::RunProject>(payload);
-        self.go(self.press(presses::ACT, None, call));
+        self.press(presses::ACT, None, call)
     }
 
     pub fn join_changes(&self, change: &str) {
