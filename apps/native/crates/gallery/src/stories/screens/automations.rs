@@ -7,6 +7,7 @@ use althar_kit::primitives::SelectOption;
 use althar_kit_screens::automations::{
     AutomationLimit, AutomationPage, AutomationPageProps, Automations, AutomationsProps, LimitKind,
 };
+use althar_words::words;
 use gpui_kit::{AnyElement, App, IntoElement, SharedString, Window, div};
 
 use crate::tree::{Props, Registry};
@@ -25,7 +26,15 @@ pub fn register(registry: &mut Registry) {
 }
 
 fn automations(props: &Props, _: &mut Window, _: &mut App) -> AnyElement {
-    let mut tab = Automations::new(props.id(), props.de::<AutomationsProps>());
+    let mut tab = Automations::new(
+        props.id(),
+        AutomationsProps {
+            location: props
+                .bool("where")
+                .then(|| words().kit.screens.automations.r#where.into()),
+            ..props.de()
+        },
+    );
     if let Some(on) = props.handler("onOpen") {
         tab = tab.on_open(move |id, _, _| on.call(id.to_string()));
     }
@@ -61,7 +70,7 @@ fn limit(props: &Props) -> AutomationLimit {
             options: props
                 .get::<Vec<SelectOption>>("options")
                 .unwrap_or_default(),
-            on_change: Rc::new(move |to: &SharedString, _, _| {
+            on_change: Rc::new(move |to: SharedString, _, _| {
                 if let Some(on) = &on {
                     on.call(to.to_string());
                 }
@@ -84,8 +93,14 @@ fn automation_page(props: &Props, _: &mut Window, _: &mut App) -> AnyElement {
         .node("card")
         .unwrap_or_else(|| div().into_any_element());
     let limits = props.list("limits").iter().map(limit).collect();
-    let mut page =
-        AutomationPage::new(props.id(), props.de::<AutomationPageProps>(), card).limits(limits);
+    let mut page = AutomationPage::new(
+        props.id(),
+        AutomationPageProps {
+            limits,
+            ..props.de()
+        },
+        card,
+    );
     macro_rules! then {
         ($($name:literal $on:ident),+ $(,)?) => {
             $(if let Some(on) = props.handler($name) {
@@ -96,12 +111,15 @@ fn automation_page(props: &Props, _: &mut Window, _: &mut App) -> AnyElement {
     then!(
         "onRunNow" on_run_now,
         "onOpenCurrentRun" on_open_current_run,
-        "onTryOnce" on_try_once,
         "onSave" on_save,
         "onTurnOn" on_turn_on,
         "onDelete" on_delete,
         "onBack" on_back,
     );
+    // Tried once, a proposed one runs now.
+    if props.bool("proposed") {
+        then!("onTryOnce" on_run_now);
+    }
     macro_rules! said {
         ($($name:literal $on:ident),+ $(,)?) => {
             $(if let Some(on) = props.handler($name) {

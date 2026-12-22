@@ -21,7 +21,7 @@ use althar_contract::{
 use althar_words::words;
 use futures_lite::future::BoxedLocal;
 
-use super::words::known_definition;
+use super::schedule::known_definition;
 use crate::model::{Scope, State};
 
 /// What a press made of the card, from the press: held through any card that comes back before its answer, and gone with
