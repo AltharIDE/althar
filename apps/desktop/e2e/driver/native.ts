@@ -27,6 +27,7 @@ import type {
 import {
   attributeOf,
   boundsOf,
+  contentOf,
   type Element,
   type Found,
   keystroke,
@@ -288,11 +289,21 @@ export const launchNative = async (home: string, env: Record<string, string>, op
     if (theirs === undefined) throw new Error('A locator takes another of the same app')
     return theirs
   }
+  /** Puts words in the field that has the keys, a new line as one, not as the Enter that sends. */
+  const typing = async (words: string) => {
+    for (const [index, line] of words.split('\n').entries()) {
+      if (index > 0) await hooks.ask('key shift-enter')
+      if (line !== '') await hooks.ask(`type ${JSON.stringify(line)}`)
+    }
+  }
   /** Where the pointer is: gpui-kit's driver takes a place with each press, as a page's pointer keeps its own. */
   let pointer = { x: 0, y: 0 }
   const point = async (x: number, y: number) => {
-    pointer = { x, y }
-    await hooks.ask(`move ${x} ${y}`)
+    // Past the window's edge, as a page's pointer may be put too, it is at the edge: gpui-kit's driver takes no place outside.
+    const { width, height } = await hooks.ask('window')
+    const within = (at: number, size: unknown) => Math.min(Math.max(at, 0), Number(size) - 1)
+    pointer = { x: within(x, width), y: within(y, height) }
+    await hooks.ask(`move ${pointer.x} ${pointer.y}`)
   }
 
   const loc = (steps: ReadonlyArray<Step>): Loc => {
@@ -310,7 +321,7 @@ export const launchNative = async (home: string, env: Record<string, string>, op
       const [only] = found
       return found.length === 1 && only !== undefined ? read(seen, only) : `(${found.length} parts)`
     }
-    const textNow = async () => normal(String(await now(textOf)))
+    const textNow = async () => normal(String(await now(contentOf)))
     const attributeNow = (name: AriaAttribute) => () => now((_, found) => attributeOf(found, name))
     /** Its middle, once it holds still: a part still coming in is pressed where it stops, as Playwright waits for it to. */
     const middle = async (timeout?: number) => {
@@ -438,7 +449,7 @@ export const launchNative = async (home: string, env: Record<string, string>, op
       fill: async (words) => {
         await focus()
         await hooks.ask(`key ${keystroke('ControlOrMeta+a')}`)
-        await hooks.ask(words === '' ? 'key backspace' : `type ${JSON.stringify(words)}`)
+        await (words === '' ? hooks.ask('key backspace') : typing(words))
       },
       press: async (chord) => {
         await focus()

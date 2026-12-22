@@ -92,6 +92,11 @@ fn free_of(worker: &ProjectWorker) -> AppProjectsRunsOnFreeWorker {
     }
 }
 
+/// How a worker with room stands.
+pub fn free_words(worker: &ProjectWorker) -> String {
+    runs_on_text().free(&free_of(worker))
+}
+
 fn load_of(worker: &ProjectWorker) -> Option<Load> {
     worker.load.as_ref().map(|load| Load {
         running: load.running as f64,

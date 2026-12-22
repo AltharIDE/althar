@@ -47,6 +47,7 @@ use crate::features::automations::view::AutomationsScreen;
 use crate::features::browser::pages::Pages;
 use crate::features::browser::tab_view::PageTabScreen;
 use crate::features::finder::screen::FinderOverlay;
+use crate::features::home::kept_chats::KeptChats;
 use crate::features::news::{News, view::NewsScreen};
 use crate::features::phones::view::PhonesDialog;
 use crate::features::project::screen::{MakesSettings, Rooms};
@@ -57,6 +58,7 @@ use crate::features::start::screen::StartScreen;
 use crate::features::tabs::bar_end::BarEnd;
 use crate::host::Hosted;
 use crate::model::Scope;
+use crate::navigation::origins::Origins;
 use crate::navigation::tabs::{self, TabPlace, Tabs};
 use crate::navigation::{At, Navigator, Place, REST, Resting, Shows, key_of};
 use crate::shared::composer::open_coordinator::Coordinators;
@@ -187,12 +189,17 @@ pub struct WindowView {
     around: Entity<Around>,
     /// Pair a phone, while it is open.
     phones: Option<Entity<PhonesDialog>>,
+    /// Where each task was opened from, and whether a tab opens the place gone to next.
+    origins: Origins,
+    by_tab: bool,
     /// The app's own preferences, one store for every screen.
     preferences: Rc<PreferenceStore>,
     /// What the settings hold from one section to another, in each workspace, while their tab is open.
     settings: HashMap<String, Entity<SettingsState>>,
     /// The project being made, one a window, while its tab is open: the same whichever tab the person went to meanwhile.
     new_project: Option<Entity<NewProjectScreen>>,
+    /// Whether the person has chats on no project, asked while they have no project.
+    kept_chats: Option<(Entity<KeptChats>, Subscription)>,
     /// It was made, or its tab closed: its page stays until the next one shows, then goes.
     leaving_new: bool,
     /// What stands at the bar's end, for each workspace whose store is open, heard as it changes.
@@ -271,11 +278,14 @@ impl WindowView {
             tabs: Tabs::new(saved.clone()),
             projects_read: RefCell::default(),
             saved,
+            origins: Origins::default(),
+            by_tab: false,
             phones: None,
             around: cx.new(|cx| Around::new(runtime, host.clone(), cx)),
             preferences: PreferenceStore::new(host.clone()),
             settings: HashMap::new(),
             new_project: None,
+            kept_chats: None,
             leaving_new: false,
             host,
             news,
@@ -423,8 +433,15 @@ impl WindowView {
             // A page that is no place's.
             return;
         };
+        let by_tab = std::mem::take(&mut self.by_tab);
+        let from = self.navigator.asked().clone();
+        self.origins.went(Some(&from), &place, by_tab);
         let ready = match self.screen(&key, &place, cx) {
             Some(screen) => {
+                if let (Screen::Thread(thread), At::Thread { thread_id }) = (&screen, &place.at) {
+                    let origin = self.origins.of(&place.workspace, thread_id).cloned();
+                    thread.update(cx, |thread, cx| thread.set_origin(origin, cx));
+                }
                 screen.set_shown(true, cx);
                 self.shown.insert(key, true);
                 screen.ready(cx)
@@ -514,6 +531,11 @@ impl WindowView {
     fn going(&mut self, going: Going, cx: &mut Context<WindowView>) {
         match going {
             Going::To(place) => self.go(place, cx),
+            Going::Back { from, to } => {
+                if self.navigator.asked().at == from.at {
+                    self.go(to, cx);
+                }
+            }
             Going::Rests(place) => self.rests(Reach::Pointer, place, cx),
             Going::Pressed(place) => self.pressed(place, cx),
             Going::Focused(place) => self.rests(Reach::Focus, Some(place), cx),
@@ -527,6 +549,7 @@ impl WindowView {
             Going::Bar(bar) => self.on_bar(bar, cx),
             Going::OpenSettings(section) => self.open_settings(section, cx),
             Going::SignIn { agent, account } => self.sign_in(agent, account, cx),
+            Going::OpenAgent(agent) => self.open_agent(agent, cx),
             Going::Dictate => {
                 if let Some(over) = &self.dictation {
                     over.read(cx).dictations().shortcut_down();
@@ -838,7 +861,6 @@ impl WindowView {
             }
             return;
         }
-        // Not ported: a person with no project but chats with none has the home (`useChatsKept`).
         if self.navigator.asked().workspace != HERE
             || self
                 .projects_of(HERE, cx)
@@ -849,6 +871,15 @@ impl WindowView {
         let Some(live) = self.live_of(HERE).cloned() else {
             return;
         };
+        // With no project, the person's chats on no project still have the home: the last project removed takes none.
+        let (chats, _) = self.kept_chats.get_or_insert_with(|| {
+            let chats = KeptChats::new(live.clone(), cx);
+            let observing = cx.observe(&chats, |this: &mut WindowView, _, cx| this.moved(cx));
+            (chats, observing)
+        });
+        if chats.update(cx, |chats, cx| chats.kept(cx)) != Some(false) {
+            return;
+        }
         let (host, goes, saved) = (self.host.clone(), self.goes.clone(), self.saved.clone());
         let preferences = self.preferences.clone();
         let start = cx.new(|cx| StartScreen::new(live, host, goes, saved, &preferences, cx));
@@ -876,6 +907,9 @@ impl WindowView {
         }
         if let Some(Screen::Board(board)) = self.asked_screen() {
             board.read(cx).came_forward(cx);
+        }
+        if let Some(Screen::Thread(thread)) = self.asked_screen() {
+            thread.read(cx).came_forward();
         }
         if let Some(new) = &self.new_project {
             new.read(cx).came_forward();
@@ -986,6 +1020,8 @@ impl WindowView {
                 let rooms = Rooms {
                     settings,
                     automations,
+                    tabs: self.tabs.clone(),
+                    preferences: self.preferences.clone(),
                 };
                 Screen::Board(cx.new(|cx| {
                     ProjectScreen::new(project_id, live, goes, saved, coordinators, rooms, cx)
@@ -993,7 +1029,10 @@ impl WindowView {
             }
             At::Thread { thread_id } => {
                 let (thread_id, saved) = (thread_id.clone(), self.saved.clone());
-                Screen::Thread(cx.new(|cx| TaskScreen::new(thread_id, live, goes, saved, cx)))
+                let (preferences, host) = (self.preferences.clone(), self.host.clone());
+                Screen::Thread(cx.new(|cx| {
+                    TaskScreen::new(thread_id, live, goes, saved, &preferences, host, cx)
+                }))
             }
             At::Settings { section } => {
                 let state = self.settings_state(&place.workspace, &live, cx);
@@ -1016,7 +1055,9 @@ impl WindowView {
             _ => {
                 let (saved, coordinators) =
                     (self.saved.clone(), self.coordinators_of(place, &live, cx));
-                Screen::Home(cx.new(|cx| HomeScreen::new(live, goes, saved, coordinators, cx)))
+                Screen::Home(cx.new(|cx| {
+                    HomeScreen::new(live, goes, saved, &self.preferences, coordinators, cx)
+                }))
             }
         };
         let observing = match &screen {
@@ -1065,6 +1106,13 @@ impl WindowView {
         }
         for (key, place) in &wanted {
             self.screen(key, place, cx);
+            // The home's chat is its address's: the same screen, whichever is open in it.
+            if let (At::Home { chat }, Some(Screen::Home(home))) =
+                (&place.at, self.screens.get(key))
+            {
+                let (home, chat) = (home.clone(), chat.clone());
+                home.update(cx, |home, cx| home.set_chat(chat, cx));
+            }
         }
         self.screens
             .retain(|key, _| wanted.iter().any(|(one, _)| one == key));
@@ -1072,6 +1120,14 @@ impl WindowView {
             .retain(|key, _| wanted.iter().any(|(one, _)| one == key));
         self.observing
             .retain(|key, _| wanted.iter().any(|(one, _)| one == key));
+        // What a project's address asks, its screen takes anew at each visit.
+        for kept in self.navigator.kept().screens() {
+            if let (At::Project { search, .. }, Some(Screen::Board(board))) =
+                (&kept.place.at, self.screens.get(&kept.key))
+            {
+                board.update(cx, |board, cx| board.visited(search, kept.visit, cx));
+            }
+        }
         let shown = self.navigator.shown().map(str::to_owned);
         let opening = self.navigator.opening();
         let screens: Vec<(String, Screen)> = self
@@ -1113,6 +1169,17 @@ impl WindowView {
         };
         let settings = self.settings_state(&workspace, &live, cx);
         settings.read(cx).sign_in(agent, account);
+        self.open_settings(Some("agents".to_owned()), cx);
+    }
+
+    /// Settings, on an agent's page.
+    fn open_agent(&mut self, agent: String, cx: &mut Context<WindowView>) {
+        let workspace = self.navigator.asked().workspace.clone();
+        let Some(live) = self.live_of(&workspace).cloned() else {
+            return;
+        };
+        let settings = self.settings_state(&workspace, &live, cx);
+        settings.read(cx).open_agent(agent);
         self.open_settings(Some("agents".to_owned()), cx);
     }
 

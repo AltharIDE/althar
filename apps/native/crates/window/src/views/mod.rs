@@ -12,6 +12,7 @@ pub mod style;
 pub mod window;
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::rc::Rc;
 
 use gpui_kit::{
@@ -44,6 +45,11 @@ pub fn init(cx: &mut App) {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Going {
     To(Place),
+    /// To a place, while the person is still on the one it was asked from.
+    Back {
+        from: Place,
+        to: Place,
+    },
     /// The pointer comes to rest on what opens a place, or on nothing that does.
     Rests(Option<Place>),
     /// The pointer presses on what opens a place: its click is on its way.
@@ -65,6 +71,8 @@ pub enum Going {
         agent: String,
         account: Option<String>,
     },
+    /// An agent's page in Settings, where it is installed.
+    OpenAgent(String),
     /// The plans' peek, from the finder.
     Usage,
     /// The load meter's peek, from what else says how this computer's agents stand.
@@ -100,8 +108,8 @@ pub enum Bar {
     Althar,
     /// Its tab closes; where it had the window, the first project's has it, else the home's.
     CloseAlthar,
-    /// A new project, in a tab of its own: the one being made, or one started now.
-    NewProject,
+    /// A new project, in a tab of its own: the one being made, or one started now, with the folders dropped for it.
+    NewProject(Vec<PathBuf>),
     /// Its tab closes: nothing is made.
     CloseNew,
     /// It was made, by its id: its tab becomes the project's.

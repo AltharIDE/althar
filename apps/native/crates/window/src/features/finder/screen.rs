@@ -119,7 +119,7 @@ impl FinderOverlay {
                 }
                 // On this computer, wherever the finder is open.
                 Opens::NewProject { .. } => {
-                    self.goes.tell(Going::Bar(Bar::NewProject), cx);
+                    self.goes.tell(Going::Bar(Bar::NewProject(Vec::new())), cx);
                     continue;
                 }
                 Opens::Usage => {

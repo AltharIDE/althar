@@ -13,11 +13,11 @@ use std::{
 };
 
 use gpui_kit::{
-    AnyElement, App, AvailableSpace, Bounds, DispatchPhase, Display, Element, ElementId, Entity,
-    FocusHandle, Global, GlobalElementId, Hitbox, HitboxBehavior, InspectorElementId, IntoElement,
-    KeyDownEvent, KeyUpEvent, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    Pixels, Point, Position, SharedString, Size, Style, Subscription, Task, Window, WindowId,
-    point, px, size,
+    AnyElement, App, AvailableSpace, Bounds, ContentMask, DispatchPhase, Display, Element,
+    ElementId, Entity, FocusHandle, Global, GlobalElementId, Hitbox, HitboxBehavior,
+    InspectorElementId, IntoElement, KeyDownEvent, KeyUpEvent, LayoutId, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Position, SharedString, Size,
+    Style, Subscription, Task, Window, WindowId, point, px, size,
 };
 
 use crate::primitives::handlers::{On, Then};
@@ -535,7 +535,11 @@ impl Element for Anchored {
                 if !self.inert {
                     window.insert_hitbox(placed.rect.bounds(), HitboxBehavior::BlockMouse);
                 }
-                window.with_element_offset(offset, |window| self.child.prepaint(window, cx))
+                // Nor does what is in it, shutting: masked away as it says where it is pressed, it is still painted whole.
+                let mask = self.inert.then(ContentMask::default);
+                window.with_content_mask(mask, |window| {
+                    window.with_element_offset(offset, |window| self.child.prepaint(window, cx))
+                })
             })
         });
         Some(placed)

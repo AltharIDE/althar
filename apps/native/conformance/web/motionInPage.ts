@@ -171,7 +171,17 @@ export const virtualClock = (plan: MotionPlan) => {
     }
   }
   const page = window as any
-  page.setTimeout = (handler: unknown, timeout?: unknown, ...args: unknown[]) => addTimer(handler, timeout, args, false)
+  /*
+   * What the story's still capture loaded once it was drawn (`keepLateModules` in inPage.ts), here before it is drawn: a
+   * person opens such a view from an app that has it. React still puts up what stands in for it, and then holds that
+   * 300 ms, however soon the view is there: that wait, which is the network's, is none here. It is the one timer React
+   * sets on a function it bound (`commitRootWhenReady`).
+   */
+  const late = JSON.parse(localStorage.getItem('conformance-late') ?? '[]') as string[]
+  const throttled = (handler: unknown, timeout: unknown) =>
+    late.length > 0 && typeof handler === 'function' && handler.name.startsWith('bound ') && Number(timeout) > 10 && Number(timeout) <= 300
+  page.setTimeout = (handler: unknown, timeout?: unknown, ...args: unknown[]) =>
+    addTimer(handler, throttled(handler, timeout) ? 0 : timeout, args, false)
   page.setInterval = (handler: unknown, timeout?: unknown, ...args: unknown[]) => addTimer(handler, timeout, args, true)
   page.clearTimeout = (id: unknown) => void timers.delete(Number(id))
   page.clearInterval = page.clearTimeout
@@ -227,6 +237,46 @@ export const virtualClock = (plan: MotionPlan) => {
     this.addEventListener('loadend', () => (fetching -= 1), { once: true })
     return send.call(this, body)
   }
+  /*
+   * What a worker was asked and hasn't answered (the syntax colours): by the id asked under, until an answer that isn't
+   * said to be one of several (`done: false`), or it is told to drop it.
+   */
+  const asked = new Set<string>()
+  let workers = 0
+  page.Worker = class extends Worker {
+    readonly #name = (workers += 1)
+    constructor(url: string | URL, given?: WorkerOptions) {
+      super(url, given)
+      this.addEventListener('message', ({ data }) => {
+        if (data?.done !== false) asked.delete(`${this.#name} ${data?.id}`)
+      })
+      this.addEventListener('error', () => {
+        for (const one of asked) if (one.startsWith(`${this.#name} `)) asked.delete(one)
+      })
+    }
+    override postMessage(message: any, ...rest: any[]) {
+      const id = `${this.#name} ${message?.id}`
+      if (message?.type === 'drop') asked.delete(id)
+      else asked.add(id)
+      super.postMessage(message, ...(rest as []))
+    }
+  }
+  let warming = 0
+  for (const url of late) {
+    warming += 1
+    const done = () => (warming -= 1)
+    if (!url.endsWith('.css')) {
+      import(/* @vite-ignore */ url).then(done, done)
+      continue
+    }
+    const link = document.createElement('link')
+    link.rel = 'stylesheet'
+    link.href = url
+    link.addEventListener('load', done, { once: true })
+    link.addEventListener('error', done, { once: true })
+    // Its own place is in the head, once there is one.
+    document.addEventListener('DOMContentLoaded', () => document.head.append(link), { once: true })
+  }
   const loading = new Set<Element>()
   const loads = new MutationObserver((records) => {
     for (const record of records) {
@@ -252,6 +302,8 @@ export const virtualClock = (plan: MotionPlan) => {
   const waitingOn = () => {
     const why: string[] = []
     if (fetching > 0) why.push('a fetch')
+    if (warming > 0) why.push('a module')
+    if (asked.size > 0) why.push('a worker')
     for (const element of loading) if (!element.isConnected) loading.delete(element)
     if (loading.size > 0) why.push('a stylesheet or script')
     if (document.fonts.status === 'loading') why.push('a font')
@@ -585,9 +637,17 @@ export const virtualClock = (plan: MotionPlan) => {
     const began = real.now()
     for (;;) {
       if (phase === 'before' && drawn && start === null) {
-        // The trigger: the first frame after the story is drawn, at the time it was drawn, its pictures loaded, however
-        // long they take.
-        for (const since = real.now(); pictures() && real.now() - since < plan.patience;) await realSleep(10)
+        // The trigger: the first frame after the story is drawn, at the time it was drawn, its pictures loaded and its
+        // code coloured, however long they take.
+        for (const since = real.now(); (pictures() || asked.size > 0) && real.now() - since < plan.patience;) await realSleep(10)
+        // What stands in for a view gives way to it: its module is there, and React asks for it again.
+        if (late.length > 0) {
+          for (const since = real.now(); real.now() - since < 200;) {
+            const timer = nextTimer()
+            if (timer && timer.due <= now) fire(timer)
+            await task()
+          }
+        }
         await realIdle()
         start = now
         phase = 'window'

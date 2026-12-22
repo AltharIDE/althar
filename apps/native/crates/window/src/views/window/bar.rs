@@ -79,9 +79,12 @@ impl WindowView {
             Bar::Select(Some(id)) if self.made_as(&id, cx) => {
                 self.go(Place::on(HERE, At::New), cx);
             }
-            Bar::NewProject => {
+            Bar::NewProject(folders) => {
                 self.let_new_go();
                 self.go(Place::on(HERE, At::New), cx);
+                if let Some(new) = self.new_project.as_ref().filter(|_| !folders.is_empty()) {
+                    new.read(cx).drop_in(&folders);
+                }
             }
             Bar::CloseNew => self.close_new(cx),
             Bar::Made(project_id) => {
@@ -92,7 +95,10 @@ impl WindowView {
                 self.tabs.change(tabs::home_opened);
                 self.go(self.home_place(), cx);
             }
-            Bar::Select(Some(id)) | Bar::Open(id) => self.go(self.place_of_tab(&id), cx),
+            Bar::Select(Some(id)) | Bar::Open(id) => {
+                self.by_tab = true;
+                self.go(self.place_of_tab(&id), cx);
+            }
             Bar::CloseHome => {
                 // Where another tab is left to have the window: the first project's, else the settings'.
                 let first = self.open_tabs().into_iter().next();
@@ -103,7 +109,10 @@ impl WindowView {
                 self.tabs.change(tabs::home_dismissed);
                 if matches!(self.navigator.asked().at, At::Home { .. }) {
                     match first {
-                        Some(first) => self.go(self.place_of_tab(&first), cx),
+                        Some(first) => {
+                            self.by_tab = true;
+                            self.go(self.place_of_tab(&first), cx);
+                        }
                         None => self.open_settings(None, cx),
                     }
                 }
@@ -251,7 +260,7 @@ impl WindowView {
             && self.navigator.asked().workspace == HERE
             && self.starting().is_none()
         {
-            self.on_bar(Bar::NewProject, cx);
+            self.on_bar(Bar::NewProject(Vec::new()), cx);
             return true;
         }
         if modifiers.control && !modifiers.platform && !modifiers.alt && keystroke.key == "tab" {
@@ -387,7 +396,7 @@ impl WindowView {
             })
             // Projects are made on this computer's workspace; one elsewhere's come with its new project page.
             .when(workspace == HERE, |bar| {
-                bar.on_new_project(says(Going::Bar(Bar::NewProject)))
+                bar.on_new_project(says(Going::Bar(Bar::NewProject(Vec::new()))))
             })
             .on_select_page({
                 let (goes, on) = (self.goes.clone(), workspace.clone());
