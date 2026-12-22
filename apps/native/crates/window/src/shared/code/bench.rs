@@ -67,9 +67,10 @@ impl BenchWidth {
         }
     }
 
-    /// The window was resized.
+    /// The window is this wide: told only where it wasn't, so a screen may say it each time it draws.
     pub fn resized(&self, window: f64) {
-        self.window.set(window);
+        self.window
+            .update_if(|was| std::mem::replace(was, window) != window);
     }
 
     pub fn min(&self) -> f64 {

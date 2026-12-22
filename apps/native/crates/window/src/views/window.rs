@@ -14,6 +14,8 @@ use std::time::{Duration, Instant};
 
 use althar_client::{HERE, NotMoved, Standing, Stop, Workspaces};
 use althar_contract::ProjectSummary;
+use althar_kit::ActiveTheme as _;
+use althar_kit::text::Typed as _;
 use althar_store::wire::CollectionKey;
 use althar_words::words;
 use futures_lite::future::{BoxedLocal, FutureExt};
@@ -1020,9 +1022,7 @@ impl Render for WindowView {
             .flex()
             .flex_col()
             .bg(colour(theme.n_2))
-            .text_size(style::text())
-            .line_height(style::line())
-            .text_color(colour(theme.t_1))
+            .root_type(&cx.theme().clone())
             .on_key_down(cx.listener(Self::key_down));
         let workspace = self.navigator.asked().workspace.clone();
         if let Some(opening) = self.opening(&workspace) {

@@ -20,7 +20,7 @@ use althar_contract::{
 use althar_kit::css::{El, Module, el};
 use althar_kit::dom::Rhythm;
 use althar_kit::foundations::{AllowedBy as KitAllowedBy, IconName};
-use althar_kit::primitives::{LinkButton, Problem, ProblemWords};
+use althar_kit::primitives::{LinkButton, Problem, ProblemWords, Provide};
 use althar_kit_reads::markdown::Markdown;
 use althar_kit_reads::shell::{CanvasKind, CanvasRef};
 use althar_kit_thread::althar_line::{AltharLine, Tone};
@@ -73,6 +73,7 @@ use crate::shared::calls::server_brand;
 use crate::shared::calls::{
     QuestionAnswer, QuestionPick as Pick, answers_of, parts_of, picked_of, question_text,
 };
+use crate::shared::code::view::SaidIn;
 use crate::shared::items::files::file_attachments;
 use crate::shared::items::handed::{Handed, HandedFile, Ran, bytes_text, lines_of};
 use crate::shared::items::images::Previews;
@@ -82,8 +83,8 @@ use crate::shared::words::clock;
 use crate::shared::words::{product_brand, product_name};
 use crate::styles;
 
-static STYLES: Module = styles::module("shared/thread/ThreadBlocks.module.css");
-static LINES: Module = styles::module("shared/thread/lines/Lines.module.css");
+static STYLES: Module = styles::module("renderer/shared/thread/ThreadBlocks.module.css");
+static LINES: Module = styles::module("renderer/shared/thread/lines/Lines.module.css");
 
 /// How long a command can be before its row, at the thread's width, clips it.
 const LONG_COMMAND: usize = 72;
@@ -487,9 +488,9 @@ impl Draws {
     }
 
     pub fn markdown(&self, message: &MessagePart) -> Held {
-        Held::any(
-            Markdown::new(id_of("said", &message.id), message.text.clone()).streaming(message.live),
-        )
+        let said =
+            Markdown::new(id_of("said", &message.id), message.text.clone()).streaming(message.live);
+        Held::any(Provide::new(Rc::new(SaidIn(message.id.clone())), said))
     }
 
     /// A failed turn: the problem, its way out beside it, and the agent's words under it where they say more. The ways
