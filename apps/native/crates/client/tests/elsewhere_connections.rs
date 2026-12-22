@@ -333,6 +333,8 @@ struct At {
     connections: Rc<Connections>,
     /// The pages opened in the browser.
     pages: Rc<RefCell<Vec<String>>>,
+    /// Why the browser doesn't open, where it doesn't.
+    unopened: Rc<RefCell<Option<String>>>,
     _profile: tempfile::TempDir,
 }
 
@@ -352,6 +354,8 @@ fn fixture() -> At {
     let reading = relayed.clone();
     let pages: Rc<RefCell<Vec<String>>> = Rc::default();
     let opens = pages.clone();
+    let unopened: Rc<RefCell<Option<String>>> = Rc::default();
+    let refuses = unopened.clone();
     let connections = Connections::new(Options {
         controller: controller.clone(),
         workspaces: workspaces.clone(),
@@ -359,7 +363,11 @@ fn fixture() -> At {
         keys: keys.clone(),
         relayed: Rc::new(move || reading.get()),
         runtime: runtime.runtime(),
-        open_page: Rc::new(move |url| opens.borrow_mut().push(url.to_owned())),
+        open_page: Rc::new(move |url| {
+            opens.borrow_mut().push(url.to_owned());
+            let opened = refuses.borrow().clone().map_or(Ok(()), Err);
+            Box::pin(async move { opened })
+        }),
         store: Rc::new(StoreOptions::default),
     });
     At {
@@ -371,6 +379,7 @@ fn fixture() -> At {
         workspaces,
         connections,
         pages,
+        unopened,
         _profile: profile,
     }
 }
@@ -739,6 +748,10 @@ fn answers_a_paired_workspaces_permission_on_the_page_the_person_confirms_it_on(
     at.connections.reconnect(&id);
     at.runtime.run();
     assert_eq!(refused(&left).as_deref(), Some(said.connection_changed));
+    // A page the browser didn't open is said at once: nobody can confirm on it.
+    *at.unopened.borrow_mut() = Some("no browser".to_owned());
+    let shut = hears(&at, at.connections.answer_permission(&id, &answer("cmd_4")));
+    assert_eq!(refused(&shut).as_deref(), Some("no browser"));
     // Over SSH, the workspace takes the call itself.
     at.connections
         .follow(3, WindowWorkspace::of(over_ssh()))

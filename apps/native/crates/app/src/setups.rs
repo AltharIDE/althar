@@ -6,7 +6,8 @@
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::{Rc, Weak};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 use althar_client::elsewhere::model::{SetupAction, SetupTarget, WorkspaceSetup, WslLook};
 use althar_contract::API_VERSION;
@@ -53,8 +54,15 @@ pub fn claims(
     }
 }
 
+/// How long a look at WSL stands for the next.
+const LOOKED: Duration = Duration::from_secs(5);
+
+/// When WSL was looked at last, and what was seen.
+type Seen = Arc<Mutex<Option<(Instant, WslLook)>>>;
+
 pub struct AppSetups {
     setups: Arc<Setups>,
+    seen: Seen,
     /// The setup as last said.
     now: Rc<RefCell<Option<WorkspaceSetup>>>,
     hears: Hearers,
@@ -110,6 +118,7 @@ impl AppSetups {
             }
         });
         Rc::new(AppSetups {
+            seen: Seen::default(),
             setups: Arc::new(setups),
             now,
             hears,

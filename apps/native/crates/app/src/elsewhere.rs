@@ -52,6 +52,7 @@ use gpui_kit::App;
 
 use crate::keys::ThreadedKeys;
 use crate::setups::AppSetups;
+use crate::workers::apart;
 use crate::workspace_updates::AppUpdates;
 
 /// How many items a page of a thread reads, as this computer's workspace reads them.

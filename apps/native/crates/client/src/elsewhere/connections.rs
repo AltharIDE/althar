@@ -24,6 +24,7 @@ use std::rc::Rc;
 use althar_contract::{ApiError, ClientIdentity};
 use althar_store::sync::{Options as StoreOptions, Runtime};
 use althar_words::words;
+use futures_lite::future::BoxedLocal;
 
 use super::cancel::Cancel;
 use super::controller::FORGOTTEN_FOR;
