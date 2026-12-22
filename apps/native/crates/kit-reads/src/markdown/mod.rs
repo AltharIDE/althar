@@ -171,12 +171,6 @@ impl Markdown {
         self
     }
 
-    /// `className`: a class of what holds it, whose CSS reads the text's own blocks (`.words > *`).
-    pub fn class(mut self, module: &'static Module, class: &'static str) -> Markdown {
-        self.class = Some((module, class));
-        self
-    }
-
     pub fn file(mut self, file: impl Into<Rc<MarkdownFile>>) -> Markdown {
         self.file = Some(file.into());
         self
@@ -247,9 +241,6 @@ impl RenderOnce for Markdown {
                 root.class(module, class)
             })
             .refine(&self.style);
-        if let Some((module, class)) = self.class {
-            root = root.class(module, class);
-        }
         match &self.marks {
             None => {
                 for block in &blocks[from..to] {
