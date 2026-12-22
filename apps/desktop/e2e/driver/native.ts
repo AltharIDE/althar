@@ -195,12 +195,9 @@ export const launchNative = async (home: string, env: Record<string, string>, op
     if (child.exitCode !== null || child.signalCode !== null || child.pid === undefined) return
     const group = -child.pid
     const running = child
-    try {
-      process.kill(group, 'SIGTERM')
-    } catch {
-      // Gone already.
-    }
-    // Its runtime stopped as Quit stops it, or, where it doesn't end in time, the whole group at once.
+    // The app alone is asked: it stops its runtime as Quit does, which a signal to the runtime too would cut short.
+    child.kill('SIGTERM')
+    // Where it doesn't end in time, the whole group at once.
     await expect
       .poll(() => running.exitCode !== null || running.signalCode !== null, { timeout: budget.small })
       .toBe(true)

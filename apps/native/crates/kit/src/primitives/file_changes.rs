@@ -357,7 +357,7 @@ impl RenderOnce for DiffStat {
 
 #[cfg(test)]
 mod tests {
-    use super::{ChangedFile, DiffStat, bar_of};
+    use super::{ChangedFile, DiffStat, FileChanges, bar_of};
 
     /// A file's button says its window's own words where it gives them (`text.open`): its whole path, under a folder.
     #[cfg(feature = "test-support")]

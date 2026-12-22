@@ -27,7 +27,7 @@ use gpui_kit::{
 };
 use serde::Deserialize;
 
-use crate::part::IntoEl;
+use crate::part::{IntoEl, lazy};
 
 static STYLES: Module = Module::new("thread/ReviewLine/ReviewLine.module.css");
 
@@ -123,6 +123,7 @@ pub struct ReviewLine {
     id: ElementId,
     props: ReviewLineProps,
     children: Vec<AnyElement>,
+    revealed: usize,
     text: ReviewLineText,
 }
 
@@ -132,8 +133,15 @@ impl ReviewLine {
             id: id.into(),
             props,
             children: Vec::new(),
+            revealed: 0,
             text: words().kit.thread.review_line,
         }
+    }
+
+    /// How many times the person was taken to it from elsewhere: each opens it, and gives it the keys.
+    pub fn revealed(mut self, times: usize) -> ReviewLine {
+        self.revealed = times;
+        self
     }
 
     /// Its verdict, findings and words, shown when opened. Without them, the line doesn't open.
@@ -156,12 +164,19 @@ impl IntoEl for ReviewLine {
             id,
             props,
             children,
+            revealed,
             text: t,
         } = self;
         let child =
             |what: &str| ElementId::NamedChild(Arc::new(id.clone()), what.to_owned().into());
         let opens = !children.is_empty() && !props.live;
         let open = window.use_keyed_state(child("open"), cx, |_, _| props.default_open);
+        let seen = window.use_keyed_state(child("revealed"), cx, |_, _| 0);
+        let takes = opens && *seen.read(cx) != revealed;
+        if takes {
+            seen.update(cx, |seen, _| *seen = revealed);
+            open.update(cx, |open, _| *open = true);
+        }
         let is_open = opens && *open.read(cx);
         let said = found(&props, &t);
         // how far the chevron is turned once it rests: a quarter turn when open
@@ -250,7 +265,19 @@ impl IntoEl for ReviewLine {
             if let Some(expanded) = opening.expanded {
                 host = host.aria_expanded(expanded);
             }
-            (row.id(press).on(host).observed().into_any_element(), true)
+            let row = row.id(press).on(host).observed();
+            let row = match takes {
+                false => row.into_any_element(),
+                true => {
+                    let focus = opening.focus.clone();
+                    lazy(move |window, cx| {
+                        focus.focus(window, cx);
+                        El::new().style("display", "contents").child(row)
+                    })
+                    .into_any_element()
+                }
+            };
+            (row, true)
         }));
         let opened = open.clone();
         review.element(

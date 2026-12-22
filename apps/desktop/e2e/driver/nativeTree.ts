@@ -106,8 +106,18 @@ const holds = (box: Box, point: { readonly x: number; readonly y: number }) =>
 const runsOf = (line: Line): ReadonlyArray<Line> =>
   line.runs === undefined || line.runs.length === 0 ? [line] : line.runs.map((run) => ({ ...run, visible: line.visible }))
 
+/** How far out of its part a line kept for a screen reader starts: its margin, as `VisuallyHidden` has it. */
+const UNSEEN = 2
+
+/** Whether a line starts in a part: words no one sees run on out of it from there, their middle anywhere. */
+const startsIn = (box: Box, line: Box) =>
+  holds({ x: box.x - UNSEEN, y: box.y - UNSEEN, width: box.width + UNSEEN * 2, height: box.height + UNSEEN * 2 }, line)
+
 /** The lines of text painted inside a part. */
-const linesIn = (tree: Tree, element: Element) => tree.texts.flatMap(runsOf).filter((line) => holds(element.bounds, centre(line.bounds)))
+const linesIn = (tree: Tree, element: Element) =>
+  tree.texts
+    .flatMap(runsOf)
+    .filter((line) => holds(element.bounds, centre(line.bounds)) || (!line.visible && startsIn(element.bounds, line.bounds)))
 
 /** Whether two lines stand on one row. */
 const onOneRow = (one: Box, other: Box) => Math.abs(centre(one).y - centre(other).y) < Math.min(one.height, other.height) / 2

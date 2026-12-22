@@ -3,6 +3,7 @@
 //! coordinator passed on; a reviewer in its own voice; what Althar says. What the person said, what came from outside,
 //! questions, runs and the rest are drawn as every thread draws them (`shared::thread::view`).
 
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
@@ -56,6 +57,9 @@ pub struct Reviewing {
     pub took: String,
 }
 
+/// The review the person was taken to from elsewhere on the task's screen, by its block, and how many times: its line opens.
+pub type Revealed = Rc<RefCell<Option<(String, usize)>>>;
+
 /// A task's rounds, and what is read once through all of them, drawn or not.
 pub struct Rounds {
     pub blocks: Vec<RoundBlock>,
@@ -69,6 +73,7 @@ pub struct Rounds {
     helpers: HelperWork,
     /// What became of each review's findings.
     outcomes: ReviewOutcomes,
+    revealed: Revealed,
     /// The names of its pictures an earlier round showed already, by round: a later report's retakes are shown small.
     retakes: HashMap<String, HashSet<String>>,
     /// The thread's last round, turn or wait.
@@ -182,9 +187,16 @@ impl Rounds {
             over,
             helpers,
             outcomes,
+            revealed: Revealed::default(),
             retakes,
             on_failed,
         }
+    }
+
+    /// The review whose line opens, as the person is taken to it.
+    pub fn revealing(mut self, revealed: Revealed) -> Rounds {
+        self.revealed = revealed;
+        self
     }
 
     /// Each block to the rest of the window: its key, the navigator's stop where the person said it, and its items.
@@ -703,6 +715,10 @@ impl Rounds {
         };
         // Its report is made as the line opens, like its settling.
         let (id, result, on) = (block.id.clone(), result.clone(), self.draws.on.clone());
+        let times = match &*self.revealed.borrow() {
+            Some((shown, times)) if *shown == block.id => *times,
+            _ => 0,
+        };
         let mut within = vec![
             lazy(move |window, cx| {
                 review_report(&id, &result, &on, window, cx)
@@ -720,6 +736,7 @@ impl Rounds {
                 over: true,
                 helpers: self.helpers.clone(),
                 outcomes: self.outcomes.clone(),
+                revealed: self.revealed.clone(),
                 retakes: self
                     .retakes
                     .get(&settle.id)
@@ -738,7 +755,11 @@ impl Rounds {
                 .into_any_element(),
             );
         }
-        Held::any(ReviewLine::new(id_of("review", &block.id), props).children(within))
+        Held::any(
+            ReviewLine::new(id_of("review", &block.id), props)
+                .revealed(times)
+                .children(within),
+        )
     }
 }
 
@@ -880,7 +901,7 @@ fn is_line_alone(round: &Round) -> bool {
 }
 
 /// The items a block draws, so a search or a link brings the person to the one it found.
-fn items_in(block: &RoundBlock) -> Vec<String> {
+pub(super) fn items_in(block: &RoundBlock) -> Vec<String> {
     fn of_round(round: &Round, items: &mut Vec<String>) {
         items.extend(round.parts.iter().map(|part| part.id().to_owned()));
         for said in [&round.ack, &round.result, &round.writing]

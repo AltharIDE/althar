@@ -92,7 +92,12 @@ pub struct Shown<'a> {
     pub on_connect: Act,
     /// The hosts its one repository, only on this computer, can be put on, and the form that puts it on the one chosen.
     pub put_on: Option<PutOn>,
+    /// How wide the page is: narrow, what it changed comes first, and what it made under it (`.side`'s `order`).
+    pub width: f32,
 }
+
+/// The widest a page can be and still be in one column (Task.module.css's `@container (max-width: 960px)`).
+const ONE_COLUMN: f32 = 960.;
 
 /// A value of the wire's as the kit has it, by the names both give its fields.
 fn same<T: DeserializeOwned>(value: &impl Serialize) -> Option<T> {
@@ -1593,6 +1598,7 @@ pub fn outputs(shown: &Shown<'_>) -> AnyElement {
     let telling = made.tells();
     // Held in view as the page scrolls on the web, where `top` is how far under its edge: here it stays where it is laid.
     let mut side = el(&STYLES, if telling { "side" } else { "sideAlone" })
+        .id("task-outputs-side")
         .tag("aside")
         .style("top", "0px");
     if let Some(change) = change {
@@ -1672,11 +1678,18 @@ pub fn outputs(shown: &Shown<'_>) -> AnyElement {
         (false, _) => "outputsChanged",
     };
     let mut both = el(&STYLES, columns);
+    let (first, last) = match (telling && changed, shown.width <= ONE_COLUMN) {
+        (true, true) => (Some(side), None),
+        _ => (None, changed.then_some(side)),
+    };
+    both = both.children(first);
     if telling {
         both = both.element(what_it_made(shown, made));
     }
-    if changed {
-        both = both.child(side);
-    }
-    el(&STYLES, "outputs").child(both).into_any_element()
+    both = both.children(last);
+    // By an id, so it scrolls and keeps how far.
+    el(&STYLES, "outputs")
+        .id("task-outputs")
+        .child(both)
+        .into_any_element()
 }

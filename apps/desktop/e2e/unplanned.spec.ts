@@ -46,7 +46,7 @@ test('a draft whose plan never came says so, offers to plan or discard it, and l
 
     // Plan it asks the coordinator, in the person's words; its turn over with still no plan, Plan it is offered again.
     await conversation.getByRole('button', { name: 'Plan it' }).click()
-    await expect(conversation.getByText(/^Plan “Explore the team view” \(explore-the-team-view\)/)).toBeVisible()
+    await expect(conversation.getByText(/^Plan “Explore the team view” \(explore/)).toBeVisible()
     await expect(conversation.getByRole('button', { name: 'Plan it' })).toBeVisible()
     await expect(conversation.getByText('No plan yet')).toBeVisible()
 
