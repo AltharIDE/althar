@@ -92,6 +92,7 @@ use crate::features::canvases::model::OpenCanvas;
 use crate::features::canvases::view::{CanvasDraft, CanvasScreen};
 use crate::features::foot::view::{FootAt, FootView};
 use crate::features::project::worker_placement::{worker_name, worker_name_of};
+use crate::features::report::words::About;
 use crate::features::runs::dialogs_view::{RunDialog, RunDialogs};
 use crate::features::runs::model::{RunsModel, with_ask};
 use crate::features::runs::running::{Have, Running, RunsFor};
@@ -988,6 +989,16 @@ impl TaskScreen {
             CallAct::Install(agent) => self.goes.tell(Going::OpenAgent(agent), cx),
             // host: Settings opens on this worker once its page goes to one.
             CallAct::Computer(_) => self.settings("computers", cx),
+            CallAct::Report(step) => {
+                let head = self.model.head();
+                let about = About::Failed {
+                    what: words().app.projects.report.stuck(&step),
+                    project_id: self.project.clone(),
+                    task_id: head.as_ref().map(|head| head.task.id.clone()),
+                    thread_id: head.map(|head| head.thread_id.clone()),
+                };
+                self.goes.tell(Going::Report(about), cx);
+            }
             CallAct::Browse { without, take } => {
                 self.browsing = Some(Browsing { without, take });
             }
