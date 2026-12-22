@@ -14,6 +14,9 @@ pub mod cards;
 pub mod choices;
 #[cfg(feature = "views")]
 pub mod code_hosts_view;
+pub mod computers;
+#[cfg(feature = "views")]
+pub mod computers_view;
 #[cfg(feature = "views")]
 pub mod page;
 pub mod presets;

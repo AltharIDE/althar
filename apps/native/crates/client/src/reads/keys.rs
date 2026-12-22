@@ -482,6 +482,11 @@ pub fn places() -> Read<althar_contract::Places> {
     Read::call::<calls::GetPlaces>(ReadKey::new("places"), NoPayload)
 }
 
+/// How hard the workspace's computer works, and how much of it is Althar's (`['load']`).
+pub fn load() -> Read<althar_contract::Load> {
+    Read::call::<calls::GetLoad>(ReadKey::new("load"), NoPayload)
+}
+
 /// The workspace's workers (`['workers']`), each as it stands now.
 pub fn workers() -> Read<althar_contract::WorkspaceWorkers> {
     Read::call::<calls::GetWorkers>(ReadKey::new("workers"), NoPayload)

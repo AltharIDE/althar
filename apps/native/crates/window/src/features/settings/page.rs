@@ -21,6 +21,8 @@ use super::agent_tools::Tool;
 use super::agents_view::Agents;
 use super::choices::Choices;
 use super::code_hosts_view::{OnWalk, code_hosts, walking};
+use super::computers::ComputersModel;
+use super::computers_view::ComputersSection;
 use super::presets::PresetsModel;
 use super::presets_view::PresetsShown;
 use super::quick_view::quick_cards;
@@ -34,9 +36,11 @@ use crate::features::accounts::sign_in::AccountSignIn;
 use crate::features::connections::model::ConnectionsModel;
 use crate::features::connections::walk::{Connect, Opens};
 use crate::features::connections::ways::connections_of;
+use crate::features::phones::view::PhonesDialog;
 use crate::features::start::model::StartModel;
 use crate::host::Hosted;
 use crate::model::{Scope, State};
+use crate::navigation::Place;
 use crate::navigation::tabs::{FIRST_SECTION, settings_section_of};
 use crate::shared::code::open_in::{EditorChoice, EditorList};
 use crate::shared::instructions::view::InstructionsSection;
@@ -257,6 +261,9 @@ pub struct SettingsScreen {
     removal: Rc<AccountRemoval>,
     /// The MCP servers, or the skills, where that is the section.
     tools: Option<Rc<ToolsSection>>,
+    /// The workspace's computers, where that is the section, and Pair a phone while it is open over them.
+    computers: Option<Rc<ComputersModel>>,
+    pairing: Option<Entity<PhonesDialog>>,
     /// The switch of a whole agent the runtime didn't take.
     not_turned: State<Option<(String, bool)>>,
     _hearing: Subscription,
@@ -285,6 +292,7 @@ impl SettingsScreen {
             )
         };
         let (scope, _telling) = scope(&workspace, cx);
+        let computers = workspace.clone();
         // Agents opens on its page, but while one is signing in: on that one.
         let opened = signing.map(|flow| flow.agent_id);
         // This computer's storage is measured by its own runtime, which another workspace's window doesn't reach.
@@ -305,6 +313,8 @@ impl SettingsScreen {
                 _ => None,
             }
             .map(|kind| ToolsSection::new(kind, start.clone(), elsewhere, &scope)),
+            computers: (section == "computers").then(|| ComputersModel::new(computers, &scope)),
+            pairing: None,
             removal: AccountRemoval::new(start, &scope),
             not_turned: State::new(None, &scope),
             section,
@@ -320,6 +330,25 @@ impl SettingsScreen {
         &self.section
     }
 
+    /// Pair a phone, made as it is asked for, and let go as it closes.
+    fn pair(&mut self, cx: &mut Context<SettingsScreen>) {
+        let Some(model) = self.computers.clone() else {
+            return;
+        };
+        if !model.pairing() {
+            self.pairing = None;
+        } else if self.pairing.is_none() {
+            let state = self.state.read(cx);
+            let workspace = state.workspace.clone();
+            let name = workspace_name(state.remote(), state.elsewhere.as_deref()).title;
+            let closes = model.clone();
+            self.pairing =
+                Some(cx.new(|cx| {
+                    PhonesDialog::new(workspace, name, move |_, _| closes.pair(false), cx)
+                }));
+        }
+    }
+
     pub fn set_shown(&mut self, shown: bool, cx: &mut Context<SettingsScreen>) {
         if self.section == "instructions" {
             let instructions = self.state.read(cx).instructions.clone();
@@ -327,6 +356,9 @@ impl SettingsScreen {
         }
         if self.section == "tasks" {
             self.state.read(cx).presets.set_shown(shown);
+        }
+        if let Some(computers) = &self.computers {
+            computers.set_shown(shown);
         }
     }
 
@@ -490,6 +522,26 @@ impl SettingsScreen {
             }
             "appearance" => draws::appearance(model, &state.host),
             "editor-and-browser" => draws::editor_and_browser(model, &state.editors),
+            "computers" => {
+                let Some(model) = &self.computers else {
+                    return Vec::new();
+                };
+                let known = state.start.agents().unwrap_or_default();
+                let (goes, workspace) = (self.goes.clone(), state.workspace.id.clone());
+                let mut parts = ComputersSection {
+                    model,
+                    name: workspace_name(state.remote(), state.elsewhere.as_deref()).title,
+                    choices: &state.choices,
+                    known: &known,
+                    on_task: Rc::new(move |thread_id, cx| {
+                        let place = Place::thread(thread_id.to_owned());
+                        goes.go(place.in_workspace(workspace.clone()), cx);
+                    }),
+                }
+                .draw();
+                parts.extend(self.pairing.clone().map(IntoElement::into_any_element));
+                parts
+            }
             "about" => {
                 let goes = self.goes.clone();
                 draws::about(
@@ -549,6 +601,7 @@ impl Drop for SettingsScreen {
 
 impl Render for SettingsScreen {
     fn render(&mut self, _: &mut Window, cx: &mut Context<SettingsScreen>) -> impl IntoElement {
+        self.pair(cx);
         let side = self.side(cx);
         // As the page's `.body` sets its sections apart.
         let state = self.state.read(cx);
