@@ -1037,6 +1037,7 @@ impl TalkScreen {
         let cards = self.cards(placed, cx);
         let made = Rc::new(Made {
             draws: Rc::new(Draws {
+                own_app: None,
                 newest_artifacts: newest_in_blocks(&blocks),
                 thread_id: self.model.thread_id().to_owned(),
                 task_id: None,
