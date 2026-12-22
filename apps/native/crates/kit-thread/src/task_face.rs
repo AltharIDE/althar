@@ -7,7 +7,10 @@
 
 use althar_kit::{
     css::{El, Module, el},
-    dom::stick::{SLACK, stick_to_bottom},
+    dom::{
+        floats::{floats_host, hosting},
+        stick::{SLACK, stick_to_bottom},
+    },
 };
 use gpui_kit::{
     AnyElement, App, ElementId, InteractiveElement as _, IntoElement, ParentElement as _,
@@ -114,6 +117,8 @@ impl IntoEl for TaskFace {
         let stick = stick_to_bottom((id.clone(), "stick"), &scroll, SLACK, window, cx);
         let scrolled = self.under && scroll.offset().y < gpui_kit::px(0.);
 
+        let (floats, over) = floats_host((id.clone(), "floats"), window, cx);
+
         let mut area =
             el(&STYLES, "scrollArea").when(scrolled, |area| area.attr("data-scrolled", ""));
         if self.under {
@@ -145,11 +150,14 @@ impl IntoEl for TaskFace {
         }
         let mut main = el(&STYLES, "main")
             .attr("data-floats-host", "")
+            .style("--composer-floats", format!("{over}px"))
             .id((id.clone(), "main"))
             .child(area);
         if let Some(composer) = self.composer {
-            main =
-                main.child(el(&STYLES, "composer").element(ThreadMeasure::new().child(composer)));
+            main = main.child(
+                el(&STYLES, "composer")
+                    .element(ThreadMeasure::new().child(hosting(floats, composer))),
+            );
         }
         let has_panel = self.panel.is_some();
         let mut face = el(&STYLES, if has_panel { "face hasPanel" } else { "face" }).child(main);
