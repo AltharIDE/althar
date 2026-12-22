@@ -18,9 +18,9 @@ use althar_kit::{
     foundations::{Icon, IconName, vocabulary::AutomationRunState},
     observe::Observe as _,
     primitives::{
-        Align, Button, ButtonSize, ButtonVariant, Dialog, Field, FieldError, FieldSize, Form,
-        Heading, HeadingLevel, IconButton, Menu, MenuItem, MenuTone, Pressable, Problem, Provide,
-        Select, SelectOption, SelectVariant, Switch, VisuallyHidden,
+        Align, Button, ButtonSize, ButtonVariant, Dialog, Field, FieldError, FieldSize,
+        FirstInvalid, Form, Heading, HeadingLevel, IconButton, Menu, MenuItem, MenuTone, Pressable,
+        Problem, Provide, Select, SelectOption, SelectVariant, Switch, VisuallyHidden,
     },
 };
 use althar_words::words;
@@ -285,6 +285,8 @@ struct Kept {
     missing: bool,
     asked: Option<Asked>,
     focus: Rc<Cell<bool>>,
+    /// Focus goes to the first of its fields that lacks something.
+    lacks: FirstInvalid,
     /// Its title, which takes focus back once it is renamed.
     title: FocusHandle,
     scroll: ScrollHandle,
@@ -298,6 +300,7 @@ impl Kept {
             missing: false,
             asked: None,
             focus: Rc::default(),
+            lacks: FirstInvalid::default(),
             title: cx.focus_handle(),
             scroll: ScrollHandle::default(),
         }
@@ -475,9 +478,7 @@ impl AutomationPage {
             let rest = check.as_ref().is_none_or(|check| check(cx));
             kept.update(cx, |kept, cx| {
                 kept.missing = !named;
-                if !named {
-                    kept.focus.set(true);
-                }
+                kept.lacks.0.set(!named || !rest);
                 if named && rest {
                     kept.asked = Some(action);
                 }
@@ -824,7 +825,8 @@ impl RenderOnce for AutomationPage {
             })
             .child(body);
         let dialog = deleting.then(|| self.deleting(&kept)).flatten();
-        el(&STYLES, "view")
+        let lacks = kept.read(cx).lacks.clone();
+        let view = el(&STYLES, "view")
             .style("display", "flex")
             .style("flex-direction", "column")
             .style("overflow", "hidden")
@@ -840,6 +842,7 @@ impl RenderOnce for AutomationPage {
                         .track_scroll(&scroll))
                     .child(column),
             )
-            .when_some(dialog, |view, dialog| view.element(dialog))
+            .when_some(dialog, |view, dialog| view.element(dialog));
+        Provide::new(Rc::new(lacks), view)
     }
 }
