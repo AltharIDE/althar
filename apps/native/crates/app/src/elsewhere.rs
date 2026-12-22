@@ -161,7 +161,10 @@ impl HomeAttentionEvents for Told {
 
     fn failed(&self, id: &str, reason: &str) {
         self.0.attention().workspace_gone(id);
-        eprintln!("a workspace elsewhere isn't heard: {reason}");
+        let why = [("reason", reason.to_owned().into())];
+        self.0
+            .log()
+            .error("Workspace attention connection failed", &why);
     }
 }
 
