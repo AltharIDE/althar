@@ -12,6 +12,8 @@ pub mod kit;
 pub mod lines;
 pub mod model;
 pub mod parts;
+#[cfg(feature = "views")]
+pub mod pictures_over;
 pub mod rounds;
 pub mod tool_words;
 pub mod turn_time;

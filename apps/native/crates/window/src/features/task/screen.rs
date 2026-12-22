@@ -126,6 +126,7 @@ use crate::shared::tasks::{Waiting, open_blockers};
 use crate::shared::thread::artifact_view::newest_in_rounds;
 use crate::shared::thread::kit;
 use crate::shared::thread::lines::fold_lines::Foldable as _;
+use crate::shared::thread::pictures_over::PicturesOver;
 use crate::shared::thread::view::{
     Answering, DrawSmall, Draws, PartReads, ThreadAct, earlier_turns,
 };
@@ -274,6 +275,8 @@ pub struct TaskScreen {
     foot: Option<Entity<FootView>>,
     /// The canvas shown there, by its id, where it is one.
     canvas: Option<String>,
+    /// The pictures of its thread and its outputs, opened at full size.
+    pictures: PicturesOver,
     /// Its use of this computer, where the window has one.
     pub(super) computer: Option<ComputerHere>,
     focus: FocusHandle,
@@ -310,6 +313,7 @@ impl TaskScreen {
     ) -> TaskScreen {
         let workspace = live.read(cx).workspace().clone();
         let (scope, telling) = scope(&workspace, cx);
+        let pictures = PicturesOver::new(&scope);
         let parts = PartReads::new(workspace.clone(), &scope);
         let choice: Rc<dyn EditorChoice> =
             Rc::new(EditorKept(PreferencesModel::new(preferences, &scope)));
@@ -481,6 +485,7 @@ impl TaskScreen {
             beside: None,
             foot: None,
             canvas: None,
+            pictures,
             computer: None,
             focus: cx.focus_handle(),
             thread_id,
@@ -1565,6 +1570,7 @@ impl TaskScreen {
         }
         // What the lead names opens beside the thread, from any part of it.
         let mut shell = self.code.shell();
+        self.pictures.give(&mut shell);
         shell.opened_canvas = self.canvas.clone().map(Into::into);
         shell.open_canvas = Some(Rc::new(move |canvas: CanvasRef, _, cx| {
             let open = OpenCanvas {
@@ -2884,7 +2890,12 @@ impl Render for TaskScreen {
         };
         let face = match shown {
             Face::Talk => self.conversation_face(&head, &items, now, window, cx),
-            Face::Out => self.outputs_face(&head, &items, cx),
+            Face::Out => {
+                let mut shell = self.code.shell();
+                self.pictures.give(&mut shell);
+                let face = self.outputs_face(&head, &items, cx);
+                ThreadShellProvider::new(shell, face).into_any_element()
+            }
             Face::Graph => self.graph_face(&head, &items, now, cx),
         };
         // Inside another screen, the runs along the foot are that screen's.
@@ -2911,6 +2922,7 @@ impl Render for TaskScreen {
             over.push(undo_dialog(&self.model, asked).into_any_element());
         }
         over.extend(ran);
+        over.extend(self.pictures.over().map(IntoElement::into_any_element));
         // Saved, or closed: it goes.
         if let Some(team) = self.team.take_if(|team| team.closed()) {
             self.saved_team(&team, &items);

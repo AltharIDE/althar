@@ -12,7 +12,7 @@ use althar_contract::{
     CoordinatorSnapshot, FinderQuery, FinderQueryKind, PlanStep, PlanStepKey, SearchDocuments,
     TaskPhase, ThreadItem, ThreadSnapshot,
 };
-use althar_kit::css::{Module, el};
+use althar_kit::css::{El, Module, el};
 use althar_kit::foundations::{Icon, IconName};
 use althar_kit::primitives::{IconButton, IconButtonSize, LinkButton, Problem};
 use althar_kit_composer::composer::{Composer, ComposerHandlers, ComposerProps};
@@ -76,6 +76,7 @@ use crate::shared::models::view::model_choice;
 use crate::shared::thread::artifact_view::newest_in_blocks;
 use crate::shared::thread::blocks::Block;
 use crate::shared::thread::kit as thread_kit;
+use crate::shared::thread::pictures_over::PicturesOver;
 use crate::shared::thread::view::{
     Answering, DrawAutomation, Draws, PartReads, ThreadAct, althar_mark, earlier_turns, ending_of,
 };
@@ -144,6 +145,8 @@ pub struct TalkScreen {
     made_of: Option<MadeOf>,
     heard: u64,
     parts: PartReads,
+    /// The pictures of its thread, opened at full size.
+    pictures: PicturesOver,
     automations: Rc<AutomationCards>,
     code: CodeBeside,
     answers: BTreeMap<String, Answering>,
@@ -260,6 +263,7 @@ impl TalkScreen {
             preferences: preferences.clone(),
             holds: Holds::new(workspace.clone()),
             parts: PartReads::new(workspace.clone(), &scope),
+            pictures: PicturesOver::new(&scope),
             automations: Rc::new(AutomationCards::new(workspace.clone(), project_id, &scope)),
             code: CodeBeside::new(
                 workspace.clone(),
@@ -1070,9 +1074,12 @@ impl Render for TalkScreen {
         if let Some(beside) = &self.beside {
             face = face.panel(div().size_full().child(beside.clone()).into_any_element());
         }
+        let mut shell = self.code.shell();
+        self.pictures.give(&mut shell);
         under(
             el(&STYLES, "coordinatorFace")
-                .element(ThreadShellProvider::new(self.code.shell(), face))
+                .element(ThreadShellProvider::new(shell, face))
+                .children(self.pictures.over().map(|over| El::new().element(over)))
                 .into_any_element(),
         )
     }
