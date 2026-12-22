@@ -47,7 +47,7 @@ use crate::data::merges::Merges;
 use crate::features::board::work_actions::{Action, ActionFailure};
 use crate::navigation::Place;
 use crate::shared::calls::{Glance, Reply};
-use crate::shared::composer::drafts::{Drafts, draft_key};
+use crate::shared::composer::drafts::{Drafts, Listening, draft_key};
 use crate::shared::composer::open_coordinator::Coordinators;
 use crate::shared::models::agents::can_pick;
 use crate::shared::tasks::TaskStatus;
@@ -100,6 +100,8 @@ pub struct HomeScreen {
     /// The place to ask: where what is written goes, and the ideas over it.
     ask: AskModel,
     drafts: Drafts,
+    /// Tells it to draw as its draft changes: an idea pressed, a message given back.
+    _hears: Listening,
     status: Watch<Status>,
     goes: Goes,
     /// Calls answered here: each stays its line, quiet, where it was, until the person leaves.
@@ -126,7 +128,7 @@ impl HomeScreen {
         let workspace = live.read(cx).workspace().clone();
         let (scope, telling) = scope(&workspace, cx);
         // What is written in the home's composer, kept as the renderer kept it (`althar.drafts`).
-        let drafts = Drafts::new(&saved, &scope);
+        let drafts = Drafts::of(&saved, &scope);
         let ask = AskModel::new(&saved, &drafts, &coordinators, &scope);
         // The window's merges, wherever Merge was pressed: until the window keeps them for every screen, the home's
         // own.
@@ -150,6 +152,10 @@ impl HomeScreen {
             workspace: workspace.id.clone(),
             model,
             ask,
+            _hears: {
+                let scope = scope.clone();
+                drafts.subscribe(draft_key::HOME, move || scope.changed())
+            },
             drafts,
             goes,
             answered: Vec::new(),
@@ -587,6 +593,7 @@ impl HomeScreen {
                 })
             })
             .collect();
+        let asks = self.drafts.clone();
         let composer = Composer::new(
             "home-ask",
             ComposerProps {
@@ -614,6 +621,7 @@ impl HomeScreen {
             )),
             ..Default::default()
         })
+        .takes_focus(move || asks.take_focus(draft_key::HOME))
         .picker(
             Pickers::new().child(
                 PlacePick::new(

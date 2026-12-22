@@ -37,8 +37,8 @@ use crate::shared::composer::composer_commands::{
     ComposerCommand, commands_of, compact_command_of, interrupt_command_of, press_of,
 };
 use crate::shared::composer::kit;
-use crate::shared::conversation::Composing;
 use crate::shared::conversation::composer::Sending;
+use crate::shared::conversation::{Composing, Hears};
 use crate::shared::models::view::model_choice;
 use crate::shared::thread::blocks::Block;
 use crate::shared::thread::kit as thread_kit;
@@ -132,16 +132,18 @@ impl TalkScreen {
             let scope = scope.clone();
             cx.new(|cx| {
                 let (own, telling) = self::scope(&workspace, cx);
-                let composing = Composing::new(&saved, &own);
+                let composing = Composing::of(&saved, &own);
+                let model = Rc::new(TalkModel::new(
+                    at,
+                    &project,
+                    &thread,
+                    conversation,
+                    &composing,
+                    &scope,
+                ));
                 TalkComposer {
-                    model: Rc::new(TalkModel::new(
-                        at,
-                        &project,
-                        &thread,
-                        conversation,
-                        &composing,
-                        &scope,
-                    )),
+                    _hears: composing.hear(model.draft(), &own),
+                    model,
                     saved: saved.clone(),
                     asking: None,
                     sent: Rc::new(move |cx: &mut App| {
@@ -533,6 +535,7 @@ pub struct TalkComposer {
     asking: Option<ClearKind>,
     sent: Rc<dyn Fn(&mut App)>,
     _telling: Task<()>,
+    _hears: Hears,
 }
 
 impl TalkComposer {
@@ -789,7 +792,9 @@ impl Render for TalkComposer {
             on_remove_file: Some(with(Rc::new(|model, id| model.images().remove_file(id)))),
             ..ComposerHandlers::default()
         };
+        let asks = model.clone();
         let mut composer = Composer::new("coordinator-composer", props)
+            .takes_focus(move || asks.composing().drafts.take_focus(asks.draft()))
             .handlers(handlers)
             .commands(
                 self.commands(&head, &me, cx)

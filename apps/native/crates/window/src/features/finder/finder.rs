@@ -252,13 +252,19 @@ pub enum Opens {
     },
 }
 
-/// Where the person is, and what this window can do, as the box opens.
-#[derive(Clone)]
-pub struct FinderOpen {
+/// Where the person is as the box opens.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FinderFrom {
     /// The project whose tab has the window.
     pub project_id: Option<String>,
     /// The task on screen, by its thread.
     pub thread: Option<String>,
+}
+
+/// Where the person is, and what this window can do, as the box is first opened.
+#[derive(Clone)]
+pub struct FinderOpen {
+    pub from: FinderFrom,
     /// Choosing where something goes (a project, or a task, an aside among them) rather than where the person does.
     pub placing: bool,
     /// The window is on another computer's workspace.
@@ -475,10 +481,35 @@ struct Inner {
     scope: Scope,
     saved: Saved,
     open: FinderOpen,
-    usage: HashMap<String, Use>,
+    /// Where the person was as it was last opened, and what follows from it.
+    from: RefCell<From>,
     projects: Watch<ProjectList>,
-    current: Option<Watch<ThreadSnapshot>>,
     core: RefCell<Core>,
+}
+
+/// Where the person was as the box was last opened.
+struct From {
+    project_id: Option<String>,
+    thread: Option<String>,
+    /// What was chosen before, read as it opened.
+    usage: HashMap<String, Use>,
+    /// The task on screen, read whole.
+    current: Option<Watch<ThreadSnapshot>>,
+}
+
+impl From {
+    fn new(at: FinderFrom, workspace: &Workspace, saved: &Saved, scope: &Scope) -> From {
+        From {
+            current: at.thread.as_ref().map(|thread| {
+                workspace
+                    .reads()
+                    .watch(&keys::thread(thread), true, told(scope))
+            }),
+            usage: read_uses(saved),
+            project_id: at.project_id,
+            thread: at.thread,
+        }
+    }
 }
 
 /// The finder.
@@ -615,10 +646,7 @@ impl FinderModel {
         scope: &Scope,
     ) -> FinderModel {
         let reads = workspace.reads();
-        let current = open
-            .thread
-            .as_ref()
-            .map(|thread| reads.watch(&keys::thread(thread), true, told(scope)));
+        let from = From::new(open.from.clone(), &workspace, saved, scope);
         let core = Core {
             closed: false,
             typed: String::new(),
@@ -640,7 +668,7 @@ impl FinderModel {
             catalog: None,
             legacy: None,
             older: false,
-            drilled: open.thread.clone(),
+            drilled: from.thread.clone(),
             drilled_watch: None,
             files_thread: None,
             files: None,
@@ -660,13 +688,12 @@ impl FinderModel {
             moved: None,
         };
         let inner = Rc::new(Inner {
-            usage: read_uses(saved),
             projects: reads.watch(&keys::projects(), true, told(scope)),
             workspace: workspace.clone(),
             scope: scope.clone(),
             saved: saved.clone(),
             open,
-            current,
+            from: RefCell::new(from),
             core: RefCell::new(core),
         });
         {
@@ -689,9 +716,13 @@ impl FinderModel {
         self.inner.core.borrow().closed
     }
 
-    /// Opens it again, from nothing typed; a failed action's notice stays.
-    pub fn reopen(&self) {
+    /// Opens it again where the person is now, from nothing typed; a failed action's notice stays.
+    pub fn reopen(&self, at: FinderFrom) {
         {
+            let inner = &self.inner;
+            let from = From::new(at, &inner.workspace, &inner.saved, &inner.scope);
+            let drilled = from.thread.clone();
+            inner.from.replace(from);
             let mut core = self.inner.core.borrow_mut();
             core.closed = false;
             core.typed.clear();
@@ -701,7 +732,9 @@ impl FinderModel {
             core.filter.clear();
             core.enter_when_ready = false;
             core.drill_when_ready = false;
-            core.drilled = self.inner.open.thread.clone();
+            core.drilled = drilled;
+            // What the entries are made of is another place's now, whatever was read.
+            core.made_of.clear();
             core.selection = Selection {
                 reset: String::new(),
                 key: None,
@@ -995,8 +1028,8 @@ impl Inner {
         core.typed.trim().to_owned()
     }
 
-    fn crossing_project(&self) -> Option<&str> {
-        self.open.project_id.as_deref()
+    fn crossing_project(&self) -> Option<String> {
+        self.from.borrow().project_id.clone()
     }
 
     /// The words asked of the workspace, from what is typed and where it is narrowed.
@@ -1108,8 +1141,9 @@ impl Inner {
                 .map(|thread| reads.watch(&keys::thread(thread), true, told(&self.scope)));
         }
         let projects = self.projects.data();
-        let file_thread = self.open.thread.clone().or_else(|| {
-            let project = self.open.project_id.as_deref()?;
+        let from = self.from.borrow();
+        let file_thread = from.thread.clone().or_else(|| {
+            let project = from.project_id.as_deref()?;
             projects
                 .as_ref()?
                 .projects
@@ -1128,7 +1162,7 @@ impl Inner {
         let catalog = self.catalog_of(&core);
         let seen = vec![
             projects.as_ref().map_or(0, |one| Rc::as_ptr(one) as usize),
-            self.current
+            from.current
                 .as_ref()
                 .and_then(Watch::data)
                 .map_or(0, |one| Rc::as_ptr(&one) as usize),
@@ -1154,13 +1188,13 @@ impl Inner {
         ];
         if seen != core.made_of {
             core.made_of = seen;
-            let current = self.current.as_ref().and_then(Watch::data);
+            let current = from.current.as_ref().and_then(Watch::data);
             let drilled = core.drilled_watch.as_ref().and_then(Watch::data);
             let list: &[althar_contract::ProjectSummary] = projects
                 .as_ref()
                 .map_or(&[], |list| list.projects.as_slice());
             core.context = Context {
-                project: self.open.project_id.clone(),
+                project: from.project_id.clone(),
                 task: current.as_ref().map(|one| one.task.id.clone()),
                 projects: list
                     .iter()
@@ -1169,7 +1203,7 @@ impl Inner {
                         name: one.name.clone(),
                     })
                     .collect(),
-                usage: self.usage.clone(),
+                usage: from.usage.clone(),
             };
             let documents = catalog
                 .as_ref()

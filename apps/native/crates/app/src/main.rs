@@ -62,6 +62,7 @@ use althar_window::features::workspaces::manage::Manage;
 use althar_window::features::workspaces::manage_view::ManageWorkspaces;
 use althar_window::host::Hosted;
 use althar_window::navigation::place::{At, Place};
+use althar_window::shared::composer::drafts::Drafts;
 use althar_window::state::{self, Saved};
 use althar_window::views::{Ask, Frame, WindowView};
 use althar_words::words;
@@ -216,6 +217,7 @@ fn main() {
         cx.set_app_identity(althar_shell::APP_ID, "Althar");
         althar_window::views::init(cx);
         let workspaces = Workspaces::new();
+        let opened = state::open(&window_folder);
         let stores = executor::runtime(
             cx.background_executor().clone(),
             cx.foreground_executor().clone(),
@@ -224,7 +226,7 @@ fn main() {
             &profile,
             &window_folder,
             workspaces.clone(),
-            stores,
+            stores.clone(),
             services.clone(),
         );
         // Light or dark from the first frame, as Settings › Appearance says.
@@ -256,7 +258,9 @@ fn main() {
             quit_testing,
             waiting_ask: RefCell::new(None),
             zoom: Rc::new(Cell::new(1.0)),
-            saved: state::open(&window_folder).saved,
+            stores,
+            saved: opened.saved,
+            written: opened.written,
             edge: RefCell::new(None),
             links,
             window_hooks,
@@ -389,7 +393,11 @@ pub(crate) struct Shell {
     waiting_ask: RefCell<Option<WaitingAsk>>,
     /// What the window keeps of its own (its tabs, drafts, folds, widths), in the window folder: moved from Electron's
     /// profile on the first launch (`althar_window::state`).
+    /// What the window's stores run on.
+    stores: althar_store::sync::Runtime,
     saved: Saved,
+    /// Waits for what `saved` was told to be on the disk, as the app quits.
+    written: state::Written,
     /// Where Althar shows while the person is in another app: its mark in the tray, and its sheet.
     edge: RefCell<Option<Rc<Edge>>>,
     /// Links to Althar, held until the window is open.
@@ -990,14 +998,7 @@ impl Shell {
             );
             return;
         };
-        let Some(workspace) = self.workspaces.workspace(HERE) else {
-            return;
-        };
-        let scope = althar_window::model::Scope::new(workspace.runtime().clone(), || {});
-        let drafts = althar_window::shared::composer::drafts::Drafts::new(&self.saved, &scope);
-        link_drafts::draft_in(&drafts, &project_id, text);
-        // Written now, for the project's composer to read as it opens.
-        drafts.write();
+        link_drafts::draft_in(&self.drafts(), &project_id, text);
         if let Some((_, view)) = self.window.borrow().as_ref() {
             view.update(cx, |view, cx| view.go(Place::project(project_id), cx));
         }
@@ -1159,14 +1160,31 @@ impl Shell {
         if stopping.is_err() {
             // No thread to stop it on: it stops here, as the app quits.
             self.here.runtime().stop();
+            self.keep_words();
             cx.quit();
             return;
         }
+        // Now, in case the runtime takes its time and the computer doesn't wait, and again for what is typed meanwhile.
+        self.drafts().write();
+        let shell = self.clone();
         cx.spawn(async move |cx: &mut AsyncApp| {
             let _ = waited.recv().await;
+            shell.keep_words();
             cx.update(|cx| cx.quit());
         })
         .detach();
+    }
+
+    /// The window's drafts, for a link's words and for quitting.
+    fn drafts(&self) -> Drafts {
+        let scope = althar_window::model::Scope::new(self.stores.clone(), || {});
+        Drafts::of(&self.saved, &scope)
+    }
+
+    /// The last words typed, on the disk before the app goes: drafts are written a moment behind, on a thread.
+    fn keep_words(&self) {
+        self.drafts().write();
+        self.written.wait();
     }
 }
 
