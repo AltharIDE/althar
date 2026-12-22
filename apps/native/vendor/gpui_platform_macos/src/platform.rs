@@ -1281,6 +1281,16 @@ impl Platform for MacPlatform {
         NSScroller::preferredScrollerStyle(self.1) == NSScrollerStyle::Overlay
     }
 
+    fn scrollbars_jump(&self) -> bool {
+        let key = NSString::from_str("AppleScrollerPagingBehavior");
+        // SAFETY: `standardUserDefaults` is there on every Mac, and `boolForKey:` takes a string and answers a bool.
+        unsafe {
+            let defaults: *mut AnyObject = msg_send![class!(NSUserDefaults), standardUserDefaults];
+            let jumps: Bool = msg_send![defaults, boolForKey: &*key];
+            jumps.as_bool()
+        }
+    }
+
     fn read_from_clipboard(&self) -> Option<ClipboardItem> {
         let state = self.0.lock();
         state.general_pasteboard.as_ref()?.read()
