@@ -3972,7 +3972,7 @@ impl Dress<'_> {
             style.border_color = Some(border);
         }
         if let Some(shadows) = &look.shadows {
-            style.box_shadow = Some(shadows.0.clone());
+            style.box_shadow = Some(value::back_to_front(&shadows.0));
         }
         if look.opacity != 1. || css.opacity.is_some() {
             style.opacity = Some(look.opacity);
