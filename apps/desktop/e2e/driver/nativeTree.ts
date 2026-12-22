@@ -41,8 +41,6 @@ export interface Element {
   readonly level?: number
   /** A value that is a number: a slider's, a splitter's. */
   readonly number?: number
-  /** Which of the lines painted is its first. */
-  readonly from?: number
   /** The attributes of the web element a kit part stands for (`aria-pressed`, `aria-current`). */
   readonly attrs?: Readonly<Record<string, string>>
 }
@@ -55,8 +53,6 @@ export interface Line {
   readonly whole?: string | null
   readonly bounds: Box
   readonly visible: boolean
-  /** Which of the lines painted it is, from 0. */
-  readonly at?: number
   /** Its words between what is set among them (a picker, a chip), each run where it stands; none in a line of words alone. */
   readonly runs?: ReadonlyArray<{ readonly text: string; readonly bounds: Box }>
 }
