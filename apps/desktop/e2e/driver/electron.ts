@@ -86,7 +86,7 @@ const scope = (on: Page | Locator): Scope => ({
 /** Kept with each of the driver's locators, for one that takes another (`or`, a filter's `has`). */
 const LOCATORS = new WeakMap<Loc, Locator>()
 
-const locatorOf = (other: Loc): Locator => {
+export const locatorOf = (other: Loc): Locator => {
   const theirs = LOCATORS.get(other)
   if (theirs === undefined) throw new Error('A locator takes another of the same app')
   return theirs
