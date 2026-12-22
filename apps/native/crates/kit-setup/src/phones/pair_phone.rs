@@ -18,7 +18,7 @@ use althar_kit::{
         Icon, IconName, loops,
         picture::{Picture, css},
     },
-    observe::{Looped, Observe as _, ObservePart as _},
+    observe::{Looped, Observe as _, ObservePart as _, whole_text},
     primitives::{Button, ButtonVariant, Code, CopyButton, LinkButton},
     theme::colour,
 };
@@ -549,8 +549,11 @@ impl RenderOnce for PairPhone {
                             .child(
                                 command
                                     .child(
-                                        el(&STYLES, "commandLine")
-                                            .styling(Code::new().child(code.clone())),
+                                        el(&STYLES, "commandLine").styling(
+                                            Code::new()
+                                                .child(code.clone())
+                                                .children(whole_text(code.clone())),
+                                        ),
                                     )
                                     .element(
                                         CopyButton::new(sub("copy"), code)

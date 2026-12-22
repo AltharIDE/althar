@@ -37,6 +37,8 @@ export interface Element {
   readonly level?: number
   /** A value that is a number: a slider's, a splitter's. */
   readonly number?: number
+  /** Which of the lines painted is its first. */
+  readonly from?: number
   /** The attributes of the web element a kit part stands for (`aria-pressed`, `aria-current`). */
   readonly attrs?: Readonly<Record<string, string>>
 }
@@ -45,6 +47,12 @@ export interface Line {
   readonly text: string
   readonly bounds: Box
   readonly visible: boolean
+  /** Which of the lines painted it is, from 0. */
+  readonly at?: number
+  /** Its words whole, where it is drawn cut with an ellipsis: what the web's page holds. */
+  readonly whole?: string
+  /** Its words in pieces, where choices or other boxes stand among them. */
+  readonly pieces?: ReadonlyArray<{ readonly text: string; readonly bounds: Box }>
 }
 
 export interface Tree {
@@ -100,16 +108,50 @@ const centre = (box: Box) => ({ x: box.x + box.width / 2, y: box.y + box.height 
 const holds = (box: Box, point: { readonly x: number; readonly y: number }) =>
   point.x >= box.x && point.x < box.x + box.width && point.y >= box.y && point.y < box.y + box.height
 
-/** The lines of text painted inside a part. */
-const linesIn = (tree: Tree, element: Element) => tree.texts.filter((line) => holds(element.bounds, centre(line.bounds)))
+/** How far apart two pieces of one sentence stand on a row at most, a choice's own padding between them. */
+const APART = 14
+
+/** Whether `next` goes on from `line` on its row, with nothing but a space or a choice's padding between them. */
+const besides = (line: Line, next: Line) => {
+  const gap = next.bounds.x - (line.bounds.x + line.bounds.width)
+  return Math.abs(centre(line.bounds).y - centre(next.bounds).y) < 6 && gap > -2 && gap < APART
+}
+
+/**
+ * Lines as they read. A sentence with choices among its words has the words painted first, then the choices: each of
+ * these goes where its row has room for it, before words painted earlier. Every other line stays as it was painted.
+ */
+const reading = (lines: ReadonlyArray<Line>): ReadonlyArray<Line> =>
+  lines.reduce<Line[]>((read, line) => {
+    const before = read.findIndex((one) => besides(one, line))
+    const after = read[before + 1]
+    const between =
+      before !== -1 &&
+      after !== undefined &&
+      (besides(line, after) || centre(after.bounds).y > centre(line.bounds).y + line.bounds.height / 2)
+    return between ? read.toSpliced(before + 1, 0, line) : [...read, line]
+  }, [])
+
+/** A line as the page's own pieces of text, one around each box that stands in it. */
+const piecesOf = (line: Line): ReadonlyArray<Line> =>
+  line.pieces === undefined
+    ? [line]
+    : line.pieces.map((piece) => ({ ...piece, visible: line.visible, ...(line.at === undefined ? {} : { at: line.at }) }))
+
+/** What a line says on the page: whole, where it is drawn cut. */
+const saidIn = (line: Line) => line.whole ?? line.text
+
+/** Whether a line is painted in a part: over it, and for a dialog not before it, as the page behind it is. */
+const paintedIn = (element: Element, line: Line) =>
+  holds(element.bounds, centre(line.bounds)) &&
+  !(element.role?.endsWith('dialog') === true && element.from !== undefined && line.at !== undefined && line.at < element.from)
+
+/** The lines of text painted inside a part, as they read. */
+const linesIn = (tree: Tree, element: Element) => reading(tree.texts.filter((line) => paintedIn(element, line)).flatMap(piecesOf))
 
 /** What a part or a line says: its text, lines joined by a space. */
 export const textOf = (tree: Tree, found: Found): string =>
-  'line' in found
-    ? found.line.text
-    : linesIn(tree, found.element)
-        .map((line) => line.text)
-        .join(' ')
+  'line' in found ? saidIn(found.line) : linesIn(tree, found.element).map(saidIn).join(' ')
 
 /**
  * What a part holds, as Playwright reads the web's text content: what is drawn in it, and a menu item's description where the
@@ -174,7 +216,7 @@ export const attributeOf = (found: Found, name: AriaAttribute): string | null =>
 const inside = (outer: Found | undefined, inner: Found): boolean => {
   if (outer === undefined) return true
   if ('line' in outer) return false
-  if ('line' in inner) return holds(outer.element.bounds, centre(inner.line.bounds))
+  if ('line' in inner) return paintedIn(outer.element, inner.line)
   const { path } = outer.element
   return inner.element.path.length > path.length && path.every((id, index) => inner.element.path[index] === id)
 }
@@ -237,6 +279,7 @@ const joined = (lines: ReadonlyArray<Line>): Line => {
       height: Math.max(...boxes.map((box) => box.y + box.height)) - y,
     },
     visible: lines.some((line) => line.visible),
+    ...(lines[0]?.at === undefined ? {} : { at: lines[0].at }),
   }
 }
 
@@ -244,7 +287,7 @@ const joined = (lines: ReadonlyArray<Line>): Line => {
 const candidatesOf = (tree: Tree, step: Extract<Step, { by: 'role' | 'text' | 'label' | 'placeholder' }>): ReadonlyArray<Found> => {
   if (step.by === 'role') return byRole(tree, step.role, step.options).map((element) => ({ element }))
   if (step.by === 'text') {
-    const says = (line: Line) => matches(line.text, step.text, step.options.exact)
+    const says = (line: Line) => matches(line.text, step.text, step.options.exact) || matches(saidIn(line), step.text, step.options.exact)
     // A sentence set over several lines is found whole, where no line of it is what is looked for.
     return paragraphsOf(tree.texts)
       .flatMap((lines) => {

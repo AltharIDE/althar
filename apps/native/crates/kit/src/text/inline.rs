@@ -2684,6 +2684,47 @@ fn record(core: &Core, line: &LineBox, kept: usize, window: &mut Window) {
         .fold(first.descent.round(), Pixels::max);
     joined.text = words.into();
     painted.push(joined);
+    #[cfg(feature = "test-support")]
+    {
+        let reads = reads_of(core, line);
+        if reads != crate::observe::Reads::default() {
+            crate::observe::reads_as(reads, window);
+        }
+    }
+}
+
+/// What a line is on the web's page beyond what [`record`] keeps of it: whole, where it was cut, and in pieces around
+/// the boxes in it.
+#[cfg(feature = "test-support")]
+fn reads_of(core: &Core, line: &LineBox) -> crate::observe::Reads {
+    let start = core.origin.x + core.start_of(line);
+    let mut pieces: Vec<(Range<usize>, Pixels, Pixels)> = Vec::new();
+    let mut boxed = false;
+    for frag in &line.frags {
+        let Part::Text { range, .. } = &frag.part else {
+            boxed = true;
+            continue;
+        };
+        let (left, right) = (start + frag.x, start + frag.x + frag.width);
+        match pieces.last_mut() {
+            Some((said, _, end)) if said.end == range.start && !boxed => {
+                (said.end, *end) = (range.end, right);
+            }
+            _ => pieces.push((range.clone(), left, right)),
+        }
+        boxed = false;
+    }
+    let whole = (line.ellipsis.as_ref())
+        .and(pieces.first())
+        .map(|(first, ..)| core.text[first.start..].trim().to_owned().into());
+    let atoms = (line.frags.iter()).any(|frag| matches!(frag.part, Part::Atom(_)));
+    crate::observe::Reads {
+        whole,
+        pieces: (pieces.into_iter())
+            .filter(|_| atoms)
+            .map(|(range, left, right)| (core.text[range].trim().to_owned().into(), left, right))
+            .collect(),
+    }
 }
 
 #[cfg(test)]
