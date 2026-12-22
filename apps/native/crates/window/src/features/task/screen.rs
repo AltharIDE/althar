@@ -18,6 +18,7 @@ use althar_contract::{
 use althar_kit::css::{El, Module, el};
 use althar_kit::foundations::TaskStatus as KitStatus;
 use althar_kit::foundations::vocabulary::TrackStep;
+use althar_kit::motion::typed_title::typed_title;
 use althar_kit::primitives::{
     Align, Button, ButtonSize, Menu, MenuItem, SegmentedOption, SplitButton,
 };
@@ -34,7 +35,7 @@ use althar_kit_chrome::task_header::{HeaderWaits, TaskHeader, TaskHeaderProps, T
 use althar_kit_chrome::task_menu::move_task::MoveTaskDialog;
 use althar_kit_chrome::task_menu::{
     AllowEverythingProps, ConflictsProps, RunsOnProps, ShelfProps, ShelfTo, TaskConflicts,
-    TaskMenu, TaskMenuHandlers, TaskMenuProps, TaskPlaceOption,
+    TaskMenu, TaskMenuHandlers, TaskMenuProps, TaskMenuTextOverride, TaskPlaceOption,
 };
 use althar_kit_chrome::task_waits::{TaskWaitedBy, WaitedByTask, WaitsForTask};
 use althar_kit_chrome::title_bar::{Lights, TitleBar, TitleBarProps};
@@ -83,13 +84,12 @@ use super::small_change::{self, Findings};
 use super::small_change_view::{self, planned};
 use super::standing::{
     Face, StandingBy, StepStands, calls_of, elapsed_of, opening_face, status_of, steps_of, took_of,
-    waits_as_read,
 };
 use super::started_view::{Opens, started_part};
 use super::stuck_view::StuckBy;
 use super::turn_undo::{Asked, RefusedFor};
 use crate::data::merges::merge_standing_of;
-use crate::features::browser::host::{hide, opens, reopen, toggle};
+use crate::features::browser::host::{hide, open_run, opens, reopen, toggle};
 use crate::features::browser::opener::{ConversationRuns, PageRun, is_local_address, run_cards_of};
 use crate::features::canvases::arrivals::Arrivals;
 use crate::features::canvases::model::OpenCanvas;
@@ -97,6 +97,7 @@ use crate::features::canvases::opening::ask_to_open;
 use crate::features::canvases::view::{CanvasDraft, CanvasScreen};
 use crate::features::connections::panel_view::connect_panel;
 use crate::features::connections::walk::{Connect, Opens as Walks};
+use crate::features::finder::reveal_search::{Hears, on_wanted, take_for};
 use crate::features::foot::view::{FootAt, FootView, OnHelp};
 use crate::features::project::worker_placement::{worker_name, worker_name_of};
 use crate::features::report::words::About;
@@ -291,6 +292,8 @@ pub struct TaskScreen {
     app_settings: Watch<AppSettings>,
     projects: Watch<ProjectList>,
     origin: Option<Place>,
+    /// Hears of a message found by a search, for one of its own while it shows.
+    _wanted: Hears,
     reads_files: ReadsFiles,
     earlier: Earlier,
     at_top: bool,
@@ -450,6 +453,18 @@ impl TaskScreen {
                 })
             });
         }
+        {
+            // What its lead left running answers beside the conversation, as a run does.
+            let me = cx.entity().downgrade();
+            composer.update(cx, |composer, _| {
+                composer.on_answer(move |url, cx| {
+                    let _ = me.update(cx, |this, cx| {
+                        let task = this.model.head().map(|head| head.task.id.clone());
+                        this.with_runs(|runs| open_run(task.as_deref(), url, None, runs, cx));
+                    });
+                })
+            });
+        }
         let model = composer.read(cx).model().clone();
         let blocks = Blocks::new();
         let me = cx.entity().downgrade();
@@ -482,6 +497,10 @@ impl TaskScreen {
                 .watch(&keys::connections(), false, move || told.changed())
         };
         let browser = ModelsBrowser::new(&workspace, &saved, &own_scope);
+        let wanted = {
+            let told = own_scope.clone();
+            on_wanted(move || told.changed())
+        };
         let mut screen = TaskScreen {
             copying: None,
             runs: None,
@@ -537,6 +556,7 @@ impl TaskScreen {
             app_settings,
             projects,
             origin: None,
+            _wanted: wanted,
             reads_files: ReadsFiles::default(),
             earlier: Earlier::default(),
             at_top: false,
@@ -1337,7 +1357,7 @@ impl TaskScreen {
         self.rounds = Some(rounds.clone());
         self.made_of = Some(made_of);
         if let Some(item) = self.revealing.take() {
-            self.reveal(&item);
+            self.show_item(&item, cx);
         }
         rounds
     }
@@ -2155,6 +2175,10 @@ impl TaskScreen {
                     ShelfTo::Scratch
                 },
             }),
+            text: TaskMenuTextOverride {
+                open: editor.as_ref().map(|editor| text_in(&editor.name).into()),
+                ..TaskMenuTextOverride::default()
+            },
             ..TaskMenuProps::default()
         };
         let plan = task.plan_id.clone().filter(|_| can(TaskAction::Start));
@@ -2351,13 +2375,23 @@ impl TaskScreen {
         items: &[ThreadItem],
         now: Timestamp,
         run: Option<AnyElement>,
+        window: &mut Window,
         cx: &mut Context<TaskScreen>,
     ) -> TitleBar {
         let names = self.model.names();
         let agents = self.model.agents().unwrap_or_default();
         let at = now.to_string();
+        // Its Ship and its merges as they stand here: pressed or called off, from the press on.
+        let outputs = self.model.outputs();
+        let ship = outputs.ship(&head.task, self.model.ship_pressed());
+        let rerouted = head.task.shipping.is_some() && head.task.shipping != ship;
+        let headed = rerouted.then(|| {
+            let mut headed = (**head).clone();
+            headed.task.shipping.clone_from(&ship);
+            headed
+        });
         let standing = status_of(
-            head,
+            headed.as_ref().unwrap_or(head),
             items,
             &StandingBy {
                 agent_name: &|id| {
@@ -2367,7 +2401,7 @@ impl TaskScreen {
                         .map_or_else(|| id.to_owned(), |agent| agent.name.clone())
                 },
                 place: crate::shared::words::device().this,
-                merge_waits: &waits_as_read,
+                merge_waits: &|change| outputs.waits_green(&head.task, ship.as_ref(), change),
                 clock: &|iso| clock(iso, now),
             },
         );
@@ -2471,6 +2505,11 @@ impl TaskScreen {
             .back_to()
             .1
             .unwrap_or_else(|| head.project.name.clone());
+        // An agent's rename types itself into the title; the person's own shows at once.
+        let title = SharedString::from(head.task.title.clone());
+        let by_agent = self.live.read(cx).agent_rename(&head.task.id);
+        let named = SharedString::from(format!("task-title:{}", head.task.id));
+        let typed = typed_title(named, &title, by_agent.as_deref(), window, cx);
         let crumb = BackCrumb::new("task-crumb", back_to.clone(), move |_, cx| {
             let _ = backs.update(cx, |this, cx| this.back(cx));
         })
@@ -2478,7 +2517,7 @@ impl TaskScreen {
             to: back_to.into(),
             kbd: Some(words().app.task.view.back_key.into()),
             title: Some(head.task.title.clone().into()),
-            shown: Some(head.task.title.clone().into()),
+            shown: Some(typed),
             title_level: Some(1),
             max_length: Some(TITLE_LENGTH),
             editing: Some(self.renaming),
@@ -2905,7 +2944,7 @@ impl TaskScreen {
             }
             return changed;
         }
-        if self.within || modifiers.control || modifiers.alt || modifiers.platform {
+        if self.within || modifiers.number_of_modifiers() > 0 {
             return false;
         }
         // Never while something is typed, or with something else open.
@@ -3102,6 +3141,12 @@ impl Render for TaskScreen {
             self.hold();
         }
         self.open(&head);
+        // A message found by a search: the conversation opens on it.
+        if self.shown
+            && let Some(item) = take_for(&self.thread_id)
+        {
+            self.show_item(&item, cx);
+        }
         self.ticks.shown(self.shown, self.model.moves(&head));
         let items = self.model.items();
         // A canvas its lead publishes or opens beside the conversation opens as it arrives.
@@ -3119,7 +3164,7 @@ impl Render for TaskScreen {
             Some(drawn) => (Some(drawn.button), drawn.over),
             None => (None, None),
         };
-        let bar = self.bar(&head, &items, now, run, cx);
+        let bar = self.bar(&head, &items, now, run, window, cx);
         let shown = match self.within {
             true => Face::Talk,
             false => self.shown_face(&head),

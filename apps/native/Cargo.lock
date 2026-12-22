@@ -462,7 +462,6 @@ name = "althar-kit-files"
 version = "0.0.0"
 dependencies = [
  "althar-kit",
- "althar-kit-reads",
  "althar-tokens",
  "althar-words",
  "gpui-kit",
@@ -521,10 +520,7 @@ dependencies = [
  "althar-kit-board",
  "althar-kit-chrome",
  "althar-kit-coordinator",
- "althar-kit-dock",
- "althar-kit-files",
  "althar-kit-home",
- "althar-kit-outputs",
  "althar-kit-reads",
  "althar-kit-setup",
  "althar-kit-thread",
