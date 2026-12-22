@@ -28,6 +28,10 @@ export interface Element {
   readonly placeholder: string | null
   readonly bounds: Box
   readonly visible: boolean
+  /** The first line painted since it began: those before it are of what it is over, as a dialog is over a page. */
+  readonly from?: number
+  /** What it is seen through: the window, or the list that scrolls it. */
+  readonly clip?: Box
   readonly checked?: boolean
   readonly selected?: boolean
   readonly expanded?: boolean
@@ -43,6 +47,8 @@ export interface Element {
 
 export interface Line {
   readonly text: string
+  /** Its place in the order they were painted. */
+  readonly at?: number
   /** All it says, where it is drawn cut short with an ellipsis; null where it is drawn whole. */
   readonly whole?: string | null
   readonly bounds: Box
@@ -106,7 +112,11 @@ const holds = (box: Box, point: { readonly x: number; readonly y: number }) =>
 
 /** A line as what is painted where: whole, or run by run where a picker or a chip is set among its words. */
 const runsOf = (line: Line): ReadonlyArray<Line> =>
-  line.runs === undefined || line.runs.length === 0 ? [line] : line.runs.map((run) => ({ ...run, visible: line.visible }))
+  line.runs === undefined || line.runs.length === 0 ? [line] : line.runs.map((run) => ({ ...run, at: line.at, visible: line.visible }))
+
+/** Whether a line is painted inside a part: over it, not under it, as a page's is under a dialog. */
+const paintedIn = (element: Element, line: Line) =>
+  (line.at ?? Infinity) >= (element.from ?? 0) && holds(element.bounds, centre(line.bounds))
 
 /** How far out of its part a line kept for a screen reader starts: its margin, as `VisuallyHidden` has it. */
 const UNSEEN = 2
@@ -117,9 +127,7 @@ const startsIn = (box: Box, line: Box) =>
 
 /** The lines of text painted inside a part. */
 const linesIn = (tree: Tree, element: Element) =>
-  tree.texts
-    .flatMap(runsOf)
-    .filter((line) => holds(element.bounds, centre(line.bounds)) || (!line.visible && startsIn(element.bounds, line.bounds)))
+  tree.texts.flatMap(runsOf).filter((line) => paintedIn(element, line) || (!line.visible && startsIn(element.bounds, line.bounds)))
 
 /** Whether two lines stand on one row. */
 const onOneRow = (one: Box, other: Box) => Math.abs(centre(one).y - centre(other).y) < Math.min(one.height, other.height) / 2
@@ -219,7 +227,7 @@ export const attributeOf = (found: Found, name: AriaAttribute): string | null =>
 const inside = (outer: Found | undefined, inner: Found): boolean => {
   if (outer === undefined) return true
   if ('line' in outer) return false
-  if ('line' in inner) return holds(outer.element.bounds, centre(inner.line.bounds))
+  if ('line' in inner) return paintedIn(outer.element, inner.line)
   const { path } = outer.element
   return inner.element.path.length > path.length && path.every((id, index) => inner.element.path[index] === id)
 }
@@ -286,6 +294,7 @@ const joined = (lines: ReadonlyArray<Line>): Line => {
   const [x, y] = [Math.min(...boxes.map((box) => box.x)), Math.min(...boxes.map((box) => box.y))]
   return {
     text: lines.map((line) => line.text.trim()).join(' '),
+    at: lines[0]?.at,
     bounds: {
       x,
       y,
@@ -300,8 +309,9 @@ const joined = (lines: ReadonlyArray<Line>): Line => {
 const candidatesOf = (tree: Tree, step: Extract<Step, { by: 'role' | 'text' | 'label' | 'placeholder' }>): ReadonlyArray<Found> => {
   if (step.by === 'role') return byRole(tree, step.role, step.options).map((element) => ({ element }))
   if (step.by === 'text') {
+    // A line drawn cut short is found by all it says, as the page's text is whole however it is drawn.
     const says = (line: Line) =>
-      matches(line.text, step.text, step.options.exact) || matches(saidOf(tree, line), step.text, step.options.exact)
+      [line.text, line.whole ?? line.text, saidOf(tree, line)].some((said) => matches(said, step.text, step.options.exact))
     // A sentence set over several lines is found whole, where no line of it is what is looked for.
     return paragraphsOf(tree.texts)
       .flatMap((lines) => {

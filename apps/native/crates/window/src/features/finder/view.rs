@@ -7,16 +7,16 @@
 //! name lifting into the field as a chip and carrying into the page; the highlight sliding between rows). The rows are
 //! still, as DESIGN.md has them; a key changes the list, and the new list is there at once.
 //!
-//! Drawn on the kit's `Field`, `Kbd` and `Icon`. The kit's `chrome/Finder` finds tasks alone, with a field of its own,
-//! and is not this palette (its sections, scopes, chip and row actions have no place in it): the box, its scrim and its
-//! rows are plain GPUI, each marked where the kit's own part takes its place.
+//! Drawn on the kit's `Field`, `Kbd`, `Button` and `Icon`, by the renderer's own modules (`one.module.css` over
+//! `search.module.css`). The kit's `chrome/Finder` finds tasks alone, with a field of its own, and is not this palette.
 
 use std::cell::Cell;
 use std::rc::Rc;
 
+use althar_kit::css::{El, Module, el};
 use althar_kit::foundations::{Icon, IconName as Glyph};
-use althar_kit::observe::Observe as _;
-use althar_kit::primitives::{Field, Kbd};
+use althar_kit::primitives::{Button, ButtonSize, ButtonVariant, Field, Kbd, Tabbing as _};
+use althar_kit::theme::{ActiveTheme as _, colour};
 use althar_kit_chrome::finder::Layered;
 use althar_words::words;
 use gpui_kit::{
@@ -28,7 +28,10 @@ use gpui_kit::{
 
 use super::finder::{End, Fact, FactStyle, Piece, Row, Section, Shown, Status};
 use super::model::{IconName, Tone};
-use crate::views::style::{self, GAP, colour, theme};
+use crate::styles;
+
+static ONE: Module = styles::module("renderer/features/finder/one.module.css");
+static PARTS: Module = styles::module("renderer/features/finder/search.module.css");
 
 /// What the person did in the box, for the model to hear.
 #[derive(Clone, Debug, PartialEq)]
@@ -84,7 +87,7 @@ pub struct FinderShown<'a> {
 
 /// The box's width and the room over it, as the renderer's `Box` sets them (`width={660}`).
 const WIDTH: f32 = 660.0;
-const TOP: f32 = 0.14;
+const TOP: f32 = 0.12;
 const HEIGHT: f32 = 540.0;
 
 /// The palette, and the notice of a failed action: whichever the model says is there.
@@ -139,8 +142,8 @@ fn glyph(icon: IconName) -> Glyph {
 }
 
 /// The words, the matched ones darker: one text, so it is read and wraps as one.
-fn marked(pieces: &[Piece]) -> AnyElement {
-    let theme = theme();
+fn marked(pieces: &[Piece], cx: &App) -> StyledText {
+    let theme = cx.theme().tokens;
     let mut said = String::new();
     let mut marks: Vec<(std::ops::Range<usize>, HighlightStyle)> = Vec::new();
     for piece in pieces {
@@ -160,232 +163,201 @@ fn marked(pieces: &[Piece]) -> AnyElement {
         said.push_str(text);
         marks.extend(style.map(|style| (start..said.len(), style)));
     }
-    StyledText::new(said)
-        .with_highlights(marks)
-        .into_any_element()
+    StyledText::new(said).with_highlights(marks)
 }
 
-fn fact(fact: &Fact) -> AnyElement {
-    let theme = theme();
-    let ink = match fact.style {
-        FactStyle::Who | FactStyle::Project => theme.t_2,
-        _ => theme.t_3,
-    };
-    div()
-        .text_color(colour(ink))
-        // styles: search.module.css (`.mono`, `.num`) once compiled
-        .child(SharedString::from(fact.text.clone()))
-        .into_any_element()
+fn fact(fact: &Fact) -> El {
+    let one = el(
+        &PARTS,
+        match fact.style {
+            FactStyle::Who => "who",
+            FactStyle::Project => "project",
+            FactStyle::Mono => "mono",
+            FactStyle::Num => "num",
+            FactStyle::Plain => return El::new().tag("span").text(fact.text.clone()),
+        },
+    );
+    one.tag("span").text(fact.text.clone())
 }
 
-fn stand(stand: &super::model::Stand) -> AnyElement {
-    let theme = theme();
-    let ink = match stand.tone {
-        Tone::Live => theme.live,
-        Tone::Signal => theme.signal,
-        Tone::Bad => theme.danger,
-        Tone::Quiet => theme.t_3,
+fn stand(stand: &super::model::Stand) -> El {
+    let state = el(&PARTS, "state").tag("span");
+    let state = match stand.tone {
+        Tone::Live => state.class(&PARTS, "live"),
+        Tone::Signal => state.class(&PARTS, "signal"),
+        Tone::Bad => state.class(&PARTS, "bad"),
+        Tone::Quiet => state,
     };
-    div()
-        .text_color(colour(ink))
-        .child(SharedString::from(stand.word.clone()))
-        .into_any_element()
+    state.text(stand.word.clone())
 }
 
 /// One row: its icon, its name with what matched darker, quieter facts, where it stands and its key.
-fn row_of(index: usize, row: &Row, on: &On) -> AnyElement {
-    let theme = theme();
-    let (pressed, hovered) = (on.clone(), on.clone());
+fn row_of(index: usize, row: &Row, on: &On, cx: &App) -> El {
+    let (pressed, hovered, selected) = (on.clone(), on.clone(), row.selected);
     let end = row.end.iter().map(|end| match end {
-        End::Key(key) => Kbd::new(SharedString::from(key.clone())).into_any_element(),
-        End::More => Kbd::new("→").into_any_element(),
+        End::Key(key) => El::new().element(Kbd::new(SharedString::from(key.clone()))),
+        // Said on the chosen row, its room kept on every one.
+        End::More => el(&ONE, "more")
+            .tag("span")
+            .style("opacity", if selected { "1" } else { "0" })
+            .element(Kbd::new("→")),
     });
-    div()
-        .id((SharedString::from("finder-row"), index))
-        // The renderer's `.row`, `.row[aria-selected=true]`.
-        // styles: search.module.css once compiled
-        .role(Role::ListBoxOption)
-        .aria_label(SharedString::from(row.label.clone()))
-        .aria_selected(row.selected)
-        .flex()
-        .flex_col()
-        .px(px(GAP))
-        .py(px(GAP / 2.))
-        .rounded(px(althar_tokens::R_SM))
-        .when(row.selected, |one| one.bg(colour(theme.chosen)))
-        // A press opens it; focus stays in the field, which owns the keys.
-        .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
-        .on_mouse_move({
-            let selected = row.selected;
-            move |_, window, cx| {
+    let passage = row.passage.as_ref().map(|passage| {
+        let pieces: Vec<Piece> = (passage.iter())
+            .map(|part| match part.hit {
+                true => Piece::Hit(part.text.clone()),
+                false => Piece::Plain(part.text.clone()),
+            })
+            .collect();
+        el(&PARTS, "passage")
+            .tag("span")
+            .element(marked(&pieces, cx))
+    });
+    el(&PARTS, "row")
+        .attr("role", "option")
+        .attr("aria-selected", if selected { "true" } else { "false" })
+        .when(row.danger, |one| one.class(&PARTS, "danger"))
+        .when(row.top, |one| one.class(&ONE, "top"))
+        // `.box [role='option']`; the one highlight under the chosen row is its own ground here, as nothing slides.
+        .style("min-height", if row.top { "44px" } else { "38px" })
+        .style("padding", "7px 12px")
+        .style(
+            "background",
+            if selected {
+                "var(--hover-paper)"
+            } else {
+                "transparent"
+            },
+        )
+        .on(div()
+            .id((SharedString::from("finder-row"), index))
+            .role(Role::ListBoxOption)
+            .aria_label(SharedString::from(row.label.clone()))
+            .aria_selected(selected)
+            // A press opens it; focus stays in the field, which owns the keys.
+            .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+            .on_mouse_move(move |_, window, cx| {
                 if !selected {
                     hovered(FinderIntent::Hover(index), window, cx);
                 }
-            }
-        })
-        .on_click(move |_, window, cx| pressed(FinderIntent::Pick(index), window, cx))
+            })
+            .on_click(move |_, window, cx| pressed(FinderIntent::Pick(index), window, cx)))
+        .observed()
         .child(
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap(px(GAP))
+            el(&PARTS, "icon")
+                .tag("span")
+                .element(Icon::new(glyph(row.icon)).size(14.)),
+        )
+        .child(
+            el(&PARTS, "main")
+                .tag("span")
                 .child(
-                    div()
-                        .text_color(colour(if row.danger { theme.danger } else { theme.t_2 }))
-                        .child(Icon::new(glyph(row.icon)).size(14.)),
+                    el(&PARTS, "title")
+                        .tag("span")
+                        .when(row.top, |title| {
+                            title.style("font-size", "14px").style("font-weight", "500")
+                        })
+                        .element(marked(&row.title, cx)),
                 )
                 .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .flex_wrap()
-                        .gap(px(GAP))
-                        .flex_grow(1.)
-                        .text_size(style::text())
-                        .text_color(colour(theme.t_1))
-                        .child(marked(&row.title))
+                    el(&PARTS, "facts")
+                        .tag("span")
                         .children(row.facts.iter().map(fact)),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap(px(GAP / 2.))
-                        .children(row.stand.as_ref().map(stand))
-                        .children(end),
                 ),
         )
-        .children(row.passage.as_ref().map(|passage| {
-            let pieces: Vec<Piece> = passage
-                .iter()
-                .map(|part| {
-                    if part.hit {
-                        Piece::Hit(part.text.clone())
-                    } else {
-                        Piece::Plain(part.text.clone())
-                    }
-                })
-                .collect();
-            div()
-                .pl(px(GAP * 3.))
-                .text_color(colour(theme.t_3))
-                .child(marked(&pieces))
-        }))
-        .observe()
-        .into_any_element()
+        .child(
+            el(&PARTS, "end")
+                .tag("span")
+                .children(row.stand.as_ref().map(stand))
+                .children(end),
+        )
+        .children(passage)
 }
 
-fn section_of(section: &Section, first: usize, on: &On) -> AnyElement {
-    let theme = theme();
-    div()
-        .id((SharedString::from("finder-section"), first))
-        .role(Role::Group)
-        .flex()
-        .flex_col()
+fn section_of(section: &Section, first: usize, on: &On, cx: &App) -> El {
+    El::new()
+        .on(div()
+            .id((SharedString::from("finder-section"), first))
+            .role(Role::Group))
+        .observed()
         .children(section.label.as_ref().map(|label| {
-            div()
-                .px(px(GAP))
-                .py(px(GAP / 2.))
-                .text_size(px(11.))
-                .text_color(colour(theme.t_3))
-                .child(SharedString::from(label.clone()))
+            // `.box [data-label]`, the first of its group (`.label:first-child`).
+            el(&PARTS, "label")
+                .attr("aria-hidden", "true")
+                .style("padding", "6px 12px 6px")
+                .style("font", "500 12px/1 var(--font)")
+                .style("letter-spacing", "0")
+                .style("text-transform", "none")
+                .text(label.clone())
         }))
         .children(
-            section
-                .rows
-                .iter()
-                .enumerate()
-                .map(|(at, row)| row_of(first + at, row, on)),
+            (section.rows.iter().enumerate()).map(|(at, row)| row_of(first + at, row, on, cx)),
         )
-        .observe()
-        .into_any_element()
 }
 
-fn status_of(status: &Status, on: &On) -> AnyElement {
-    let theme = theme();
-    let retry = on.clone();
-    div()
-        .id("finder-status")
-        .role(Role::Status)
-        .flex()
-        .flex_row()
-        .gap(px(GAP))
-        .px(px(GAP))
-        .py(px(GAP / 2.))
-        .text_color(colour(theme.t_3))
-        .child(SharedString::from(status.text.clone()))
-        .when(status.retry, |one| {
-            one.child(
-                div()
-                    .id("finder-status-retry")
-                    .role(Role::Button)
-                    .text_color(colour(theme.signal))
-                    .child(SharedString::from(
-                        words().app.projects.finder_view.try_again,
-                    ))
-                    .on_click(move |_, window, cx| retry(FinderIntent::ReadAgain, window, cx))
-                    .observe(),
+/// Words, and what does it again.
+fn said(
+    id: &'static str,
+    words: String,
+    again: Option<(&'static str, FinderIntent)>,
+    on: &On,
+) -> El {
+    el(&ONE, "quiet")
+        .on(div().id(id).role(Role::Status))
+        .observed()
+        .style("display", "flex")
+        .style("align-items", "center")
+        .style("gap", "8px")
+        .text(words)
+        .children(again.map(|(label, intent)| {
+            let on = on.clone();
+            El::new().element(
+                Button::new((id, 0usize), label)
+                    .size(ButtonSize::Small)
+                    .variant(ButtonVariant::Quiet)
+                    .on_click(move |_, window, cx| on(intent.clone(), window, cx)),
             )
-        })
-        .observe()
-        .into_any_element()
+        }))
+}
+
+fn status_of(status: &Status, on: &On) -> El {
+    let again = words().app.projects.finder_view.try_again;
+    let again = (status.retry).then_some((again, FinderIntent::ReadAgain));
+    said("finder-status", status.text.clone(), again, on)
 }
 
 /// A failed action, over the window, with a way to try it again: it outlives the palette.
-// kit: foundations/Problem once ported (the renderer's `.notice`, one.module.css)
-fn notice_of(message: &str, on: &On) -> AnyElement {
-    let theme = theme();
-    let (again, dismiss) = (on.clone(), on.clone());
+fn notice_of(message: &str, on: &On) -> El {
     let text = &words().app.projects.search_notice;
-    div()
-        .id("finder-notice")
-        .role(Role::Alert)
-        .absolute()
-        .bottom(px(GAP * 3.))
-        .left_0()
-        .w_full()
-        .flex()
-        .justify_center()
-        .child(
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap(px(GAP))
-                .px(px(GAP * 2.))
-                .py(px(GAP))
-                .rounded(px(althar_tokens::R_LG))
-                .bg(colour(theme.paper))
-                .border_1()
-                .border_color(colour(theme.line))
-                .text_size(style::text())
-                .text_color(colour(theme.danger))
-                .child(SharedString::from(message.to_owned()))
-                .child(
-                    div()
-                        .id("finder-notice-retry")
-                        .role(Role::Button)
-                        .text_color(colour(theme.t_1))
-                        .child(text.try_again)
-                        .on_click(move |_, window, cx| again(FinderIntent::RetryNotice, window, cx))
-                        .observe(),
-                )
-                .child(
-                    div()
-                        .id("finder-notice-dismiss")
-                        .role(Role::Button)
-                        .text_color(colour(theme.t_2))
-                        .child(text.dismiss)
-                        .on_click(move |_, window, cx| {
-                            dismiss(FinderIntent::DismissNotice, window, cx)
-                        })
-                        .observe(),
-                ),
+    let button = |id: &'static str, label: &'static str, intent: FinderIntent| {
+        let on = on.clone();
+        El::new().element(
+            Button::new(id, label)
+                .size(ButtonSize::Small)
+                .variant(ButtonVariant::Quiet)
+                .on_click(move |_, window, cx| on(intent.clone(), window, cx)),
         )
-        .observe()
-        .into_any_element()
+    };
+    el(&ONE, "notice")
+        .style("position", "absolute")
+        .on(div().id("finder-notice").role(Role::Alert))
+        .observed()
+        .child(
+            El::new()
+                .tag("span")
+                .style("flex", "1")
+                .text(message.to_owned()),
+        )
+        .child(button(
+            "finder-notice-retry",
+            text.try_again,
+            FinderIntent::RetryNotice,
+        ))
+        .child(button(
+            "finder-notice-dismiss",
+            text.dismiss,
+            FinderIntent::DismissNotice,
+        ))
 }
 
 impl RenderOnce for Finder {
@@ -411,7 +383,6 @@ impl RenderOnce for Finder {
                 None => div().into_any_element(),
             };
         }
-        let theme = theme();
         let box_id: ElementId = "finder".into();
         let field_id: ElementId = (box_id.clone(), "search").into();
         // The field keeps what is typed; where the model's words differ (a chip took the first character, a row's actions
@@ -438,9 +409,12 @@ impl RenderOnce for Finder {
                 typing(FinderIntent::Typed(text.to_string()), window, cx)
             })
             // The kit's field is a box; here it is the bare input of the renderer's `.field`.
-            .h(px(22.))
+            .h(px(52.))
             .px(px(0.))
             .rounded(px(0.))
+            .border_0()
+            .bg(gpui_kit::transparent_black())
+            .text_size(px(15.))
             .shadow(Vec::new());
         let keys = {
             let (on, empty) = (on.clone(), typed.is_empty());
@@ -461,7 +435,6 @@ impl RenderOnce for Finder {
                     "end" => FinderIntent::Last,
                     "enter" => FinderIntent::Enter,
                     "escape" => FinderIntent::Escape,
-                    "tab" => FinderIntent::Tab,
                     // The kit's field doesn't say where its caret is: → counts as at the end of the words.
                     "right" => FinderIntent::Right { at_end: true },
                     // Only with nothing in the field, which has the key's other work to do.
@@ -476,119 +449,106 @@ impl RenderOnce for Finder {
             }
         };
         let mut first = 0;
-        let sections: Vec<AnyElement> = shown
-            .sections
-            .iter()
+        let sections: Vec<El> = (shown.sections.iter())
             .map(|section| {
-                let one = section_of(section, first, &on);
+                let one = section_of(section, first, &on, cx);
                 first += section.rows.len();
                 one
             })
             .collect();
         let chip = shown.chip.as_ref().map(|chip| {
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap(px(GAP / 2.))
-                .px(px(GAP))
-                .rounded(px(althar_tokens::R_SM))
-                .bg(colour(theme.chip))
-                .text_color(colour(if chip.asking { theme.signal } else { theme.t_1 }))
-                .child(Icon::new(glyph(chip.icon)).size(12.))
-                .child(SharedString::from(chip.text.clone()))
+            el(&ONE, "chip")
+                .tag("span")
+                .when(chip.asking, |one| one.class(&ONE, "asking"))
+                .element(Icon::new(glyph(chip.icon)).size(12.))
+                .child(El::new().tag("span").text(chip.text.clone()))
         });
         let hint = shown.hint.as_ref().map(|(text, key)| {
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap(px(GAP / 2.))
-                .text_color(colour(theme.t_3))
-                .child(SharedString::from(text.clone()))
-                .child(Kbd::new(SharedString::from(key.clone())))
+            el(&ONE, "hint")
+                .tag("span")
+                .child(El::new().tag("span").text(text.clone()))
+                .element(Kbd::new(SharedString::from(key.clone())))
         });
-        let again = on.clone();
         let ranking = shown.ranking_failed.then(|| {
-            div()
-                .id("finder-ranking-failed")
-                .role(Role::Status)
-                .flex()
-                .flex_row()
-                .gap(px(GAP))
-                .px(px(GAP))
-                .text_color(colour(theme.t_3))
-                .child(words().app.projects.one_box.not_started)
-                .child(
-                    div()
-                        .id("finder-rank-again")
-                        .role(Role::Button)
-                        .text_color(colour(theme.signal))
-                        .child(words().app.projects.one_box.try_again)
-                        .on_click(move |_, window, cx| again(FinderIntent::RankAgain, window, cx))
-                        .observe(),
-                )
-                .observe()
+            let text = &words().app.projects.one_box;
+            let again = Some((text.try_again, FinderIntent::RankAgain));
+            said("finder-ranking-failed", text.not_started.into(), again, &on)
         });
-        let closing = on.clone();
-        let dialog =
-            div()
+        let (closing, tabs) = (on.clone(), on.clone());
+        let results = el(&ONE, "results")
+            .on(div()
+                .id("finder-results")
+                .role(Role::ListBox)
+                .aria_label(shown.results_label)
+                .overflow_y_scroll())
+            .observed()
+            .child(
+                el(&ONE, "within")
+                    .children(shown.status.as_ref().map(|status| status_of(status, &on)))
+                    .children(ranking)
+                    .children(
+                        shown
+                            .quiet
+                            .map(|quiet| el(&ONE, "quiet").tag("p").text(quiet)),
+                    )
+                    .children(sections),
+            );
+        // `.box .field`, bare: the words first.
+        let bar = el(&PARTS, "field")
+            .style("min-height", "54px")
+            .style("padding", "0 14px 0 18px")
+            .style("border-bottom", "0")
+            .style("box-shadow", "none")
+            .children(chip)
+            .child(
+                El::new()
+                    .style("flex", "1")
+                    .style("min-width", "0")
+                    .element(field),
+            )
+            .children(hint);
+        let height = (viewport.height * 0.74).min(px(HEIGHT));
+        let dialog = el(&PARTS, "dialog")
+            .class(&PARTS, "fit")
+            .class(&ONE, "box")
+            .style("position", "relative")
+            .style("top", "0")
+            .style("margin-inline", "0")
+            .style(
+                "width",
+                format!("{}px", f32::from((viewport.width - px(32.)).min(px(WIDTH)))),
+            )
+            .on(div()
                 .id("finder-dialog")
                 .role(Role::Dialog)
                 .aria_label(shown.label)
+                .occlude()
                 .capture_key_down(keys)
-                .flex()
-                .flex_col()
-                .w(px(WIDTH))
-                .max_h(px(HEIGHT))
-                // The renderer's `.box`, `.inner`.
-                // styles: search.module.css, one.module.css once compiled
-                .rounded(px(althar_tokens::R_LG))
-                .bg(colour(theme.paper))
-                .border_1()
-                .border_color(colour(theme.line))
-                .text_size(style::text())
-                .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap(px(GAP))
-                        .px(px(GAP * 2.))
-                        .py(px(GAP))
-                        .children(chip)
-                        .child(div().flex_grow(1.).child(field))
-                        .children(hint),
-                )
-                .child(
-                    div()
-                        .id("finder-results")
-                        .role(Role::ListBox)
-                        .aria_label(shown.results_label)
-                        .flex()
-                        .flex_col()
-                        .flex_grow(1.)
-                        .overflow_y_scroll()
-                        .px(px(GAP / 2.))
-                        .pb(px(GAP / 2.))
-                        .children(shown.status.as_ref().map(|status| status_of(status, &on)))
-                        .children(ranking)
-                        .children(shown.quiet.map(|quiet| {
-                            div().px(px(GAP)).text_color(colour(theme.t_3)).child(quiet)
-                        }))
-                        .children(sections)
-                        .observe(),
-                )
-                .observe();
+                // Tab asks the coordinator with the words, and Tab again goes back to searching.
+                .on_tab(
+                    move |back, window, cx| {
+                        if !back {
+                            tabs(FinderIntent::Tab, window, cx);
+                            window.refresh();
+                        }
+                    },
+                    cx,
+                ))
+            .observed()
+            .child(
+                el(&PARTS, "inner")
+                    .style("max-height", format!("{}px", f32::from(height)))
+                    .child(bar)
+                    .child(results),
+            );
         // The scrim and the box, over the window, at its own origin: a modal.
-        // kit: chrome/SearchDialog once ported
         let scrim = div()
             .id("finder-scrim")
             .absolute()
             .top_0()
             .left_0()
             .size_full()
-            .bg(colour(theme.scrim))
+            .bg(colour(cx.theme().tokens.scrim))
             .on_mouse_down(MouseButton::Left, move |_, window, cx| {
                 closing(FinderIntent::Close, window, cx)
             });
