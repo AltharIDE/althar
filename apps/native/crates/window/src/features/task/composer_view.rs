@@ -59,7 +59,20 @@ const GOAL: &str = "goal";
 const RUNS: &str = "runs";
 
 /// The composer's pane.
+/// What is over the composer of a task's as its head stands, or nothing.
+type Over = Rc<dyn Fn(&ThreadSnapshot) -> Option<AnyElement>>;
+
+/// What another screen adds to the composer of a task shown in it: its aside's moves, and why one failed.
+#[derive(Clone)]
+pub struct AsideParts {
+    pub moves: Over,
+    pub failed: Rc<dyn Fn() -> Option<AnyElement>>,
+}
+
 pub struct ComposerPane {
+    pub(super) aside: Option<AsideParts>,
+    /// It is of a task shown inside another screen.
+    pub(super) within: bool,
     model: Rc<TaskModel>,
     saved: Saved,
     voice: Option<Voice>,
@@ -96,6 +109,8 @@ impl ComposerPane {
             let composing = Composing::of(&saved, &scope);
             let model = make(&composing);
             ComposerPane {
+                aside: None,
+                within: false,
                 _hears: composing.hear(model.draft(), &scope),
                 voice: voice_of(&saved, model.draft(), &scope, cx),
                 goes,
@@ -392,6 +407,7 @@ impl ComposerPane {
         let text = &words().app.task.view;
         let task = &head.task;
         let mut lines: Vec<AnyElement> = Vec::new();
+        lines.extend(self.aside.as_ref().and_then(|aside| (aside.failed)()));
         if self.model.turn_undo().restored() {
             let said = words().app.task.turn_undo.restored;
             lines.push(div().child(SharedString::from(said)).into_any_element());
@@ -827,12 +843,14 @@ impl Render for ComposerPane {
             value: drafts.text(&draft).into(),
             placeholder: if busy {
                 text.placeholder_busy.into()
+            } else if self.within {
+                text.reply.into()
             } else {
                 text.placeholder(&receiver.name).into()
             },
             busy,
             queued: queued.iter().map(kit::queued).collect(),
-            suggestion: way.done.then(|| text.suggest.into()),
+            suggestion: (way.done && !self.within).then(|| text.suggest.into()),
             images,
             files,
             file_note: note,
@@ -913,6 +931,9 @@ impl Render for ComposerPane {
             .picks(model.composer().picks().iter().map(kit::picks).collect());
         if let Some(notice) = self.notice(&head) {
             composer = composer.notice(notice);
+        }
+        if let Some(moves) = (self.aside.as_ref()).and_then(|aside| (aside.moves)(&head)) {
+            composer = composer.above(moves);
         }
         // /goal picked shows the goal itself where it is typed: its line over the composer steps aside.
         let commanding = drafts.text(&draft).starts_with("/goal ");

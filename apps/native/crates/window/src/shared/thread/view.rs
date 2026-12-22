@@ -493,16 +493,7 @@ impl Draws {
             Some(voice) => Speaker::Voice {
                 voice: voice.clone(),
                 // Althar's mark.
-                mark: Some(
-                    HalftoneMark::from_props(
-                        "signed",
-                        HalftoneMarkProps {
-                            size: 15.,
-                            rise: false,
-                        },
-                    )
-                    .into_any_element(),
-                ),
+                mark: Some(althar_mark("signed")),
             },
             None => Speaker::Model(kit::model(&self.model_of(agent_id, model))),
         }
@@ -1950,4 +1941,13 @@ mod tests {
         assert_eq!(server_name("mcp_github"), "Github");
         assert_eq!(server_name("Sentry"), "Sentry");
     }
+}
+
+/// Althar's mark, as what the coordinator says is signed with.
+pub fn althar_mark(id: &'static str) -> AnyElement {
+    let props = HalftoneMarkProps {
+        size: 15.,
+        rise: false,
+    };
+    HalftoneMark::from_props(id, props).into_any_element()
 }

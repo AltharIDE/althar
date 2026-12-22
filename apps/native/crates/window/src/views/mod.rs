@@ -45,6 +45,11 @@ pub fn init(cx: &mut App) {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Going {
     To(Place),
+    /// To a place, while the person is still on the one it was asked from.
+    Back {
+        from: Place,
+        to: Place,
+    },
     /// The pointer comes to rest on what opens a place, or on nothing that does.
     Rests(Option<Place>),
     /// The pointer presses on what opens a place: its click is on its way.
