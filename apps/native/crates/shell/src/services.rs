@@ -14,7 +14,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime};
 
-use serde_json::json;
+use serde_json::{Value, json};
 
 use althar_contract::HeardAttention;
 
@@ -50,6 +50,13 @@ const SENDERS_WAIT: Duration = Duration::from_secs(4);
 
 /// Told what a window shows of the update, as it changes.
 pub type UpdateChanged = Arc<dyn Fn(&UpdateGlance) + Send + Sync>;
+
+/// What this computer's agents have of their own, which its runtime says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OwnTools {
+    Servers,
+    Skills,
+}
 
 /// What the services are started with.
 pub struct ServicesOptions {
@@ -548,6 +555,20 @@ impl Services {
     /// start.
     pub fn first_screen(&self) {
         self.launch.stage("first-screen-drawn", None, None);
+    }
+
+    /// Asks the runtime for this computer's own MCP servers or skills, waiting at most `wait`; none where it isn't
+    /// there or didn't say. Blocking.
+    pub fn own_tools(&self, which: OwnTools, wait: Duration) -> Option<Value> {
+        let runtime = self.runtime()?;
+        self.asks.ask_value(
+            |request_id| match which {
+                OwnTools::Servers => ToRuntime::OwnServers { request_id },
+                OwnTools::Skills => ToRuntime::OwnSkills { request_id },
+            },
+            |message| runtime.post(message),
+            wait,
+        )
     }
 
     /// Asks the runtime what Quit would stop, waiting at most `wait`; none where it isn't there or didn't say.

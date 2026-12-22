@@ -56,7 +56,7 @@ use crate::models::Earlier;
 use crate::navigation::{At, Place, place::ProjectSearch};
 use crate::shared::cards::run_of::{RunOpen, fix_of, printed_by};
 use crate::shared::code::open_in::EditorKept;
-use crate::shared::code::view::CodeBeside;
+use crate::shared::code::view::{CodeBeside, editors_elsewhere};
 use crate::shared::composer::attachments::{Receiver, takes_images};
 use crate::shared::composer::chips_view::comment_chips;
 use crate::shared::composer::composer_commands::{
@@ -262,7 +262,8 @@ impl TalkScreen {
             parts: PartReads::new(workspace.clone(), &scope),
             automations: Rc::new(AutomationCards::new(workspace.clone(), project_id, &scope)),
             code: CodeBeside::new(
-                workspace,
+                workspace.clone(),
+                editors_elsewhere(&workspace.id, cx),
                 thread_id,
                 Rc::new(EditorKept(PreferencesModel::new(preferences, &scope))),
                 &scope,

@@ -657,6 +657,8 @@ struct Row {
     label_text: SharedString,
     props: ItemProps,
     lead: Option<AnyElement>,
+    /// Drawn in place of the hint's words, which it is still described by.
+    hint: Option<AnyElement>,
     tone: MenuTone,
     quiet: bool,
     kind: ItemKind,
@@ -680,6 +682,7 @@ pub struct MenuItem {
     props: ItemProps,
     icon: Option<IconName>,
     lead: Option<AnyElement>,
+    hint: Option<AnyElement>,
     tone: MenuTone,
     quiet: bool,
     on_select: Option<On<MenuPick>>,
@@ -693,6 +696,7 @@ impl MenuItem {
             props: ItemProps::default(),
             icon: None,
             lead: None,
+            hint: None,
             tone: MenuTone::Default,
             quiet: false,
             on_select: None,
@@ -713,6 +717,12 @@ impl MenuItem {
     pub fn hint(mut self, hint: impl Into<SharedString>) -> MenuItem {
         self.props.hint = Some(hint.into());
         self
+    }
+
+    /// A hint drawn as `drawn`, and read out as `said`: a dot and a number.
+    pub fn hint_as(mut self, drawn: impl IntoElement, said: impl Into<SharedString>) -> MenuItem {
+        self.hint = Some(drawn.into_any_element());
+        self.hint(said)
     }
 
     pub fn description(mut self, description: impl Into<SharedString>) -> MenuItem {
@@ -777,6 +787,7 @@ impl RenderOnce for MenuItem {
                 label_text: self.label,
                 props: self.props,
                 lead,
+                hint: self.hint,
                 tone: self.tone,
                 quiet: self.quiet,
                 kind: ItemKind::Command {
@@ -912,6 +923,7 @@ impl RenderOnce for MenuRadioItem {
                 label_text: self.label,
                 props: self.props,
                 lead: self.lead,
+                hint: None,
                 tone: MenuTone::Default,
                 quiet: false,
                 kind: ItemKind::Radio { value: self.value },
@@ -983,6 +995,7 @@ impl RenderOnce for MenuCheckboxItem {
                 label_text: self.label,
                 props: self.props,
                 lead: None,
+                hint: None,
                 tone: MenuTone::Default,
                 quiet: false,
                 kind: ItemKind::Checkbox {
@@ -1156,6 +1169,7 @@ fn row(row: Row, window: &mut Window, cx: &mut App) -> AnyElement {
         })
         .child(parts)
         .when_some(props.hint.clone(), |item, hint| {
+            let hint = row.hint.unwrap_or_else(|| hint.into_any_element());
             item.child(
                 div()
                     .flex_none()

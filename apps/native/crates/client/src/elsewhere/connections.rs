@@ -25,11 +25,13 @@ use althar_contract::{ApiError, ClientIdentity};
 use althar_store::sync::{Options as StoreOptions, Runtime};
 use althar_words::words;
 
+use super::cancel::Cancel;
 use super::controller::FORGOTTEN_FOR;
 use super::controller::{Controller, Owner};
 use super::dialing::{RelayedDials, dialed};
 use super::model::{Reach, RemoteWorkspace, WindowWorkspace};
 use super::ports::{Dial, Keys, Link, Restore, Transports};
+use crate::connected::Answers;
 use crate::errors::Failed;
 use crate::workspaces::{Standing, Workspaces};
 
@@ -43,6 +45,8 @@ pub struct Options {
     pub relayed: Rc<dyn Fn() -> bool>,
     /// What each workspace's store runs on.
     pub runtime: Runtime,
+    /// Opens a page in the person's browser: a security key's confirmation.
+    pub open_page: Rc<dyn Fn(&str)>,
     /// How each workspace's store is opened.
     pub store: Rc<dyn Fn() -> StoreOptions>,
 }
@@ -62,7 +66,9 @@ struct Live {
 
 /// The connections to workspaces elsewhere.
 pub struct Connections {
-    options: Options,
+    pub(super) options: Options,
+    /// The confirmations open in the browser, by the workspace each is for.
+    pub(super) approvals: RefCell<HashMap<String, Cancel>>,
     live: RefCell<HashMap<String, Live>>,
     dials: RelayedDials,
     launches: Cell<u32>,
@@ -79,6 +85,7 @@ impl Connections {
     pub fn new(options: Options) -> Rc<Connections> {
         Rc::new(Connections {
             options,
+            approvals: RefCell::default(),
             live: RefCell::new(HashMap::new()),
             dials: RelayedDials::default(),
             launches: Cell::new(0),
@@ -186,6 +193,7 @@ impl Connections {
             return;
         }
         self.live.borrow_mut().remove(&id);
+        self.give_up_approval(&id);
         if let Some(link) = self.options.workspaces.connected(&id) {
             link.close();
         }
@@ -242,7 +250,9 @@ impl Connections {
     /// The app closes: no connection is made again, and every one held goes.
     pub fn close(&self) {
         self.options.controller.stopping();
-        for id in self.live.borrow_mut().drain().map(|(id, _)| id) {
+        let live: Vec<String> = self.live.borrow_mut().drain().map(|(id, _)| id).collect();
+        for id in live {
+            self.give_up_approval(&id);
             if let Some(link) = self.options.workspaces.connected(&id) {
                 link.close();
             }
@@ -251,6 +261,7 @@ impl Connections {
 
     /// Starts an attempt at a workspace's connection, for every window on it.
     fn connect(self: &Rc<Self>, id: &str) {
+        self.give_up_approval(id);
         let launch = self.launches.get() + 1;
         self.launches.set(launch);
         let owners = self.options.controller.owners_on(id);
@@ -278,6 +289,21 @@ impl Connections {
         let workspaces = &self.options.workspaces;
         if let Some(link) = workspaces.connected(id) {
             link.launched(launch);
+            // A paired workspace takes a permission's answer from the page the person confirms it on.
+            let this = Rc::downgrade(self);
+            let on = id.to_owned();
+            link.set_answers(workspace.https().map(|_| -> Answers {
+                Rc::new(move |answer| {
+                    let answering =
+                        (this.upgrade()).map(|this| this.answer_permission(&on, answer));
+                    Box::pin(async move {
+                        match answering {
+                            Some(answering) => answering.await.map_err(|why| Failed::said(&why)),
+                            None => Err(Failed::not_sent()),
+                        }
+                    })
+                })
+            }));
         }
         workspaces.set_standing(
             id,
@@ -453,6 +479,7 @@ impl Connections {
                 return;
             };
             live.identity = None;
+            self.give_up_approval(id);
             live.generations
                 .iter()
                 .map(|(owner, generation)| (*owner, *generation))

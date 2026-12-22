@@ -104,7 +104,8 @@ pub use plans_and_reviews::{
 pub use preferences::{AgentsAtOnce, AgentsAtOnceProps, AtOnceMachine, FewerForNow};
 pub use preferences::{
     BrowserPreferences, CookieKeep, DictationModel, DictationPermission, DictationSettings,
-    DictationSettingsProps, EditorOption, LinksOpen, Microphone, ModelState, OpenFilesIn,
+    DictationSettingsProps, DictationSettingsText, EditorOption, LinksOpen, Microphone, ModelState,
+    OpenFilesIn,
 };
 pub use preferences::{
     CrashReports, CrashReportsLine, KeepAwake, NotificationPermission, NotificationSettings,

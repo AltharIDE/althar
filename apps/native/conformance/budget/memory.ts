@@ -35,7 +35,8 @@ export interface Proc {
 
 /**
  * What one process holds, in MiB, and beside it what the platform says of it, in MiB: on Linux, PSS's parts (`anon`,
- * `file`, `shmem`), its resident set (`rss`) and what of that is its alone (`private`).
+ * `file`, `shmem`), its resident set (`rss`), what of that is its alone (`private`) and what is the software graphics
+ * driver's files (`driver`).
  */
 export interface Held {
   readonly mb: number
@@ -110,6 +111,24 @@ const linuxProcesses = (): ReadonlyArray<Proc> =>
       }
     })
 
+/** The software graphics driver's own files, by name: Mesa's Vulkan and OpenGL on the processor, and the compiler they run on. */
+const DRIVER = /\/lib(vulkan_lvp|LLVM|gallium|GLX_mesa|EGL_mesa|vk_swiftshader)[^/]*$/
+
+/**
+ * How much of what a process holds is the software graphics driver's files, its code and data as mapped, in MiB: a fact
+ * said beside the figures, which all count it (budget/README.md).
+ */
+const linuxDriver = (pid: number): number => {
+  let name = ''
+  let sum = 0
+  for (const line of readFileSync(`/proc/${pid}/smaps`, 'utf8').split('\n')) {
+    const head = /^[0-9a-f]+-[0-9a-f]+ \S{4} \S+ \S+ \d+\s*(.*)$/.exec(line)
+    if (head !== null) name = head[1] ?? ''
+    else if (line.startsWith('Rss:') && DRIVER.test(name)) sum += Number(/(\d+) kB/.exec(line)?.[1] ?? 0) / MIB
+  }
+  return sum
+}
+
 /** A process's proportional set size, from /proc/<pid>/smaps_rollup: what it alone holds, and its share of what it shares. */
 const linuxPss = (pid: number): Held | undefined => {
   try {
@@ -131,6 +150,7 @@ const linuxPss = (pid: number): Held | undefined => {
         shmem: field('Pss_Shmem'),
         rss: field('Rss'),
         private: field('Private_Clean') + field('Private_Dirty'),
+        driver: linuxDriver(pid),
       },
     }
   } catch {

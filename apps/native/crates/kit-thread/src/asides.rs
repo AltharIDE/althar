@@ -424,19 +424,12 @@ impl IntoEl for AsidePill {
         let own = kept.read(cx).own;
         let shown = self.searching.unwrap_or(own);
         let controlled = self.searching.is_some();
-        // The search's field, which the search keeps by the same key: closed, what was typed is gone, as the web's
-        // list is unmounted with its field.
-        let search_id: ElementId = (id.clone(), "search").into();
-        let field = window.use_keyed_state((search_id, "field"), cx, |window, cx| {
-            InputState::new(window, cx).placeholder(t.search)
-        });
         let set_shown: OnShown = {
             let (kept, on_search, on_change) = (
                 kept.downgrade(),
                 self.on_search.clone(),
                 self.on_searching_change.clone(),
             );
-            let field = field.downgrade();
             Rc::new(move |next, window, cx| {
                 if let Some(kept) = kept.upgrade() {
                     kept.update(cx, |kept, _| {
@@ -444,9 +437,6 @@ impl IntoEl for AsidePill {
                             kept.own = next;
                         }
                     });
-                }
-                if !next && let Some(field) = field.upgrade() {
-                    field.update(cx, |input, cx| input.set_value("", window, cx));
                 }
                 if !next && let Some(on) = &on_search {
                     on(SharedString::default(), window, cx);
@@ -745,6 +735,7 @@ impl RenderOnce for Search {
         let t = words().kit.thread.aside_pill;
         let id = self.id.clone();
         let kept = window.use_keyed_state((id.clone(), "kept"), cx, |_, _| Searching::default());
+        // Its own, so what was typed goes once the list has closed and gone, as the web's does with its field.
         let field = window.use_keyed_state((id.clone(), "field"), cx, |window, cx| {
             InputState::new(window, cx).placeholder(t.search)
         });
@@ -819,20 +810,23 @@ impl RenderOnce for Search {
         let mut line = el(&STYLES, "field")
             .element(Icon::new(IconName::Search).size(14.))
             .child(
-                El::new().tag("input").element(
-                    div()
+                El::new()
+                    .tag("input")
+                    // Which row the keys are on.
+                    .attr(
+                        "aria-activedescendant",
+                        at_key
+                            .as_ref()
+                            .map(|key| row_id(&id, key))
+                            .unwrap_or_default(),
+                    )
+                    .on(div()
                         .id((id.clone(), "input"))
                         .track_focus(&field.read(cx).focus_handle(cx))
                         .role(Role::ComboBox)
                         .aria_label(t.search)
                         .aria_expanded(true)
                         .when(!query.is_empty(), |input| input.aria_value(query.clone()))
-                        .aria(Aria {
-                            has_popup: Some(HasPopup::Listbox),
-                            ..Aria::default()
-                        })
-                        .flex_1()
-                        .min_w(gpui_kit::px(0.))
                         .on_key_down({
                             let (move_to, on_choose, ids) =
                                 (move_to.clone(), self.on_choose.clone(), choose_ids.clone());
@@ -853,10 +847,17 @@ impl RenderOnce for Search {
                                 }
                                 _ => {}
                             }
-                        })
-                        .child(Input::new(&field))
-                        .observe(),
-                ),
+                        }))
+                    .finish(|field| {
+                        field
+                            .aria(Aria {
+                                has_popup: Some(HasPopup::Listbox),
+                                ..Aria::default()
+                            })
+                            .observe()
+                            .into_any_element()
+                    })
+                    .element(Input::new(&field)),
             );
         if let Some(kbd) = self.kbd.clone() {
             line = line.element(Kbd::new(kbd));
@@ -952,6 +953,7 @@ impl RenderOnce for Search {
                 text = text.child(holding("said", said));
             }
             let mut one = el(&STYLES, "row")
+                .attr("id", row_id(&id, &key))
                 .attr("aria-selected", if index == at { "true" } else { "false" })
                 .on(div()
                     .id((id.clone(), format!("row-{key}")))
@@ -987,6 +989,11 @@ fn with(el: El, element: Option<AnyElement>) -> El {
         Some(element) => el.element(element),
         None => el,
     }
+}
+
+/// A row's id, which the field names it by.
+fn row_id(id: &ElementId, key: &str) -> SharedString {
+    format!("{id}-{key}").into()
 }
 
 /// A row's name as the web gives it: what its blocks hold, a space between them.
