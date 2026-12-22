@@ -141,6 +141,12 @@ impl ControlCenter {
         }
     }
 
+    /// Its name, where it isn't Settings.
+    pub fn label(mut self, label: impl Into<SharedString>) -> ControlCenter {
+        self.popover = self.popover.label(label);
+        self
+    }
+
     pub fn width(mut self, width: f32) -> ControlCenter {
         self.popover = self.popover.width(width);
         self
@@ -161,6 +167,12 @@ impl ControlCenter {
         on: impl Fn(bool, &mut Window, &mut App) + 'static,
     ) -> ControlCenter {
         self.popover = self.popover.on_open_change(on);
+        self
+    }
+
+    /// Whether focus goes back to what opened it as it closes: not where it was left for a dialog, which has it.
+    pub fn return_focus(mut self, returns: impl Fn(&App) -> bool + 'static) -> ControlCenter {
+        self.popover = self.popover.return_focus(returns);
         self
     }
 

@@ -230,6 +230,10 @@ impl AutomationsScreen {
 
     /// Opens one as its own page.
     pub fn open(&mut self, automation_id: &str, cx: &mut Context<AutomationsScreen>) {
+        // An address names a new one so.
+        if automation_id == "new" {
+            return self.open_new(None, cx);
+        }
         let one = AutomationModel::new(self.workspace.clone(), automation_id, &self.scope);
         self.show(Some(Open::One(one)), cx);
     }

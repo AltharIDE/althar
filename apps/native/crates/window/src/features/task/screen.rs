@@ -279,6 +279,8 @@ pub struct TaskScreen {
     _telling: Task<()>,
     /// Something of it moves by itself, as it was last drawn: its clock runs each second.
     ticks: Ticks,
+    /// Shown inside another screen: its conversation alone, with its composer, and no header, faces or keys of its own.
+    within: bool,
 }
 
 fn kit_status(status: TaskStatus) -> KitStatus {
@@ -463,6 +465,7 @@ impl TaskScreen {
             _observing: observing,
             _telling: telling,
             ticks,
+            within: false,
         };
         screen.refresh(cx);
         screen
@@ -714,6 +717,26 @@ impl TaskScreen {
 
     /// Puts the person in the composer.
     pub fn focus_composer(&self, _: &mut Window, cx: &mut App) {
+        self.composer.update(cx, |composer, cx| composer.focus(cx));
+    }
+
+    /// A task shown inside another screen, by its thread (`TaskAside`): a chat open on the home.
+    pub fn aside(
+        thread_id: String,
+        live: Entity<Live>,
+        goes: Goes,
+        saved: Saved,
+        preferences: &Rc<PreferenceStore>,
+        host: Hosted,
+        cx: &mut Context<TaskScreen>,
+    ) -> TaskScreen {
+        let mut screen = TaskScreen::new(thread_id, live, goes, saved, preferences, host, cx);
+        screen.within = true;
+        screen
+    }
+
+    /// Its composer takes the keys, as it opens.
+    pub fn take_keys(&self, cx: &mut App) {
         self.composer.update(cx, |composer, cx| composer.focus(cx));
     }
 
@@ -2650,7 +2673,7 @@ impl TaskScreen {
             }
             return changed;
         }
-        if modifiers.control || modifiers.alt || modifiers.platform {
+        if self.within || modifiers.control || modifiers.alt || modifiers.platform {
             return false;
         }
         // Never while something is typed, or with something else open.
@@ -2804,7 +2827,11 @@ impl Render for TaskScreen {
             None => (None, None),
         };
         let bar = self.bar(&head, &items, now, run, cx);
-        let face = match self.shown_face(&head) {
+        let shown = match self.within {
+            true => Face::Talk,
+            false => self.shown_face(&head),
+        };
+        let face = match shown {
             Face::Talk => self.conversation_face(&head, &items, now, window, cx),
             Face::Out => self.outputs_face(&head, &items, cx),
             Face::Graph => self.graph_face(&head, &items, now, cx),
@@ -2853,7 +2880,7 @@ impl Render for TaskScreen {
         window_of(
             face,
             over,
-            Some(bar.into_any_element()),
+            (!self.within).then(|| bar.into_any_element()),
             under,
             &self.focus,
             cx,

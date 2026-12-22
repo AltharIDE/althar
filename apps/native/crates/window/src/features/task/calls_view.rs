@@ -25,7 +25,7 @@ use serde_json::Value;
 
 use super::stuck_view::{StuckBy, held_card, stuck_card};
 use crate::shared::calls::{
-    Decision, Glance, IrreversibleThrough as Through, PermissionAnswer, PermissionScope,
+    Asks, Decision, Glance, IrreversibleThrough as Through, PermissionAnswer, PermissionScope,
     permission_of, waited_words,
 };
 use crate::shared::thread::kit as thread_kit;
@@ -139,7 +139,7 @@ fn glance(command: &str) -> Glance {
 }
 
 /// A permission call as the kit's card takes it.
-pub fn request_of(call: &AttentionRequest) -> KitRequest {
+pub fn request_of<'a>(call: impl Into<Asks<'a>>) -> KitRequest {
     let request = permission_of(call, &glance);
     KitRequest {
         id: request.id.into(),
@@ -322,7 +322,7 @@ pub fn calls(
         drawn.push(Held::any(
             Permissions::new(
                 id_of("permissions", &round.to_string()),
-                permissions.iter().map(|call| request_of(call)).collect(),
+                permissions.iter().map(|call| request_of(*call)).collect(),
                 head.project.name.clone(),
             )
             .focus_on_mount(focus(round))

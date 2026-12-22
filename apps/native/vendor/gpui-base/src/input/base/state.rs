@@ -923,7 +923,7 @@ impl<M: InputModeKind> InputBaseState<M> {
         if self.last_layout.is_some() {
             return;
         }
-        let wrap_width = (width - RIGHT_MARGIN).max(px(1.));
+        let wrap_width = (width - self.end_margin()).max(px(1.));
         self.display_map.set_font(font, font_size, cx);
         self.display_map
             .set_tab_size(self.mode.tab_size().tab_size, cx);
@@ -985,6 +985,15 @@ impl<M: InputModeKind> InputBaseState<M> {
     #[inline]
     pub fn is_code_editor(&self) -> bool {
         M::CODE_EDITOR
+    }
+
+    /// What a row leaves free at its end: a code editor's, room for its caret past the last column. A text area's
+    /// rows run to its edge, as a browser's do.
+    pub(crate) fn end_margin(&self) -> Pixels {
+        match self.is_code_editor() {
+            true => RIGHT_MARGIN,
+            false => px(0.),
+        }
     }
 
     /// Whether the user is allowed to copy the selection out.
@@ -3593,7 +3602,7 @@ impl<M: InputModeKind> InputBaseState<M> {
         // For Right alignment use 0 margin: the cursor indicator is clamped inside bounds
         // in layout_cursors, so shifting the text here would cause a first-click visual jump.
         let safety_margin = match last_layout.text_align {
-            TextAlign::Left => RIGHT_MARGIN,
+            TextAlign::Left => self.end_margin().max(CURSOR_WIDTH),
             TextAlign::Right => px(0.),
             TextAlign::Center => CURSOR_WIDTH,
         };
