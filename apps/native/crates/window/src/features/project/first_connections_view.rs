@@ -23,7 +23,7 @@ use crate::features::connections::ways::{
 };
 use crate::shared::words::Brand;
 
-fn text() -> &'static AppProjectsFirstConnections {
+pub(super) fn text() -> &'static AppProjectsFirstConnections {
     &words().app.projects.first_connections
 }
 
@@ -36,7 +36,7 @@ pub struct FirstConnectionsService {
     pub brand: Brand,
 }
 
-fn option(service: Service) -> FirstConnectionsService {
+pub(super) fn option(service: Service) -> FirstConnectionsService {
     FirstConnectionsService {
         id: service,
         name: service_name(service),
