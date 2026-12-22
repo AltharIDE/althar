@@ -464,12 +464,9 @@ impl RenderOnce for HoverCard {
             }
         }
 
-        let pop = Pop::sample((id.clone(), "pop"), shown, window, cx);
-        let instant = !card_kept.read(cx).delayed && shown;
-        let (scale, opacity) = match instant {
-            true => (1., 1.),
-            false => (pop.scale, pop.opacity),
-        };
+        let instant = !card_kept.read(cx).delayed;
+        let pop = Pop::sampled((id.clone(), "pop"), shown, instant, window, cx);
+        let (scale, opacity) = (pop.scale, pop.opacity);
         let (anchor, placed, hovered, pressed_cell) = {
             let kept = kept.read(cx);
             (
@@ -516,10 +513,22 @@ impl RenderOnce for HoverCard {
                 let changer = changer.clone();
                 move |_, window, cx| changer.change(false, window, cx)
             })
+            .on_key_up({
+                let changer = changer.clone();
+                move |event, window, cx| {
+                    if event.keystroke.key == "space" && !event.keystroke.modifiers.modified() {
+                        changer.change(false, window, cx);
+                    }
+                }
+            })
             .on_key_down({
                 let (changer, card_kept, trigger_focus) =
                     (changer.clone(), card_kept.clone(), trigger_focus.clone());
                 move |event, window, cx| {
+                    // The click a key makes shuts it too, as the pointer's does: Enter's as it is pressed.
+                    if event.keystroke.key == "enter" && !event.keystroke.modifiers.modified() {
+                        changer.change(false, window, cx);
+                    }
                     let fresh = trigger_focus.is_focused(window) && !card_kept.read(cx).focused;
                     if event.keystroke.key == "escape" && fresh && !changer.shown(cx) {
                         card_kept.update(cx, |kept, _| kept.escaped = true);

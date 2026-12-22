@@ -211,6 +211,17 @@ struct Opening {
 impl Pop {
     /// Where the overlay `id` is now, open or shutting as `open` says. Call it as the overlay renders.
     pub fn sample(id: impl Into<ElementId>, open: bool, window: &mut Window, cx: &mut App) -> Pop {
+        Pop::sampled(id, open, false, window, cx)
+    }
+
+    /// [`Pop::sample`] of one that, `at_once`, is there whole as it opens, with nothing to run (`instant-open`).
+    pub fn sampled(
+        id: impl Into<ElementId>,
+        open: bool,
+        at_once: bool,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Pop {
         let now = cx.background_executor().now();
         let opening = window.use_keyed_state((id.into(), "pop"), cx, |_, _| Opening {
             open,
@@ -235,7 +246,7 @@ impl Pop {
         };
         let duration = if open { tokens::ENTER } else { tokens::EXIT };
         let elapsed = now.saturating_duration_since(since);
-        let done = elapsed >= duration;
+        let done = elapsed >= duration || (open && at_once);
         let eased = match done {
             true => 1.,
             false => tokens::EASE_OUT.sample(elapsed.as_secs_f32() / duration.as_secs_f32()),

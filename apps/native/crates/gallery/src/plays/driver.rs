@@ -147,7 +147,6 @@ impl<'a, H: Host> Driver<'a, H> {
     /// `:hover`, while what the page made of its moves stays); the story let complete, as Storybook lets it before
     /// its `afterEach` (100 ms, then animations let finish); focus put down.
     pub fn finish(mut self) -> Result<(Played, Vec<Op>)> {
-        self.window.host.over();
         let run = (|| -> Run<()> {
             self.let_go()?;
             if self.moved {
@@ -174,6 +173,9 @@ impl<'a, H: Host> Driver<'a, H> {
                 if asked == 0 || self.elapsed >= until {
                     break false;
                 }
+                // What follows an animation's end is done in the frame that hears it; what follows the wait alone, a
+                // timer, after that time's frame, as a step of the play is.
+                self.window.host.over();
                 self.op(Op::Tick(self.window.next_frame()))?;
             };
             if !given_back {
