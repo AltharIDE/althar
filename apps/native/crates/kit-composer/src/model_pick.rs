@@ -181,6 +181,14 @@ impl ModelPick {
         self
     }
 
+    /// In a plan's row, below which its list opens: `remove` is what taking the model off is there, as skipping its step.
+    pub fn in_a_row(mut self, remove: Option<SharedString>) -> ModelPick {
+        self.props.variant = ModelPickVariant::Field;
+        self.props.placement = Opens::Below;
+        self.props.text.remove = remove;
+        self
+    }
+
     /// Open everyone on the work, in a dialog the consumer shows. Without it, there is no such row.
     pub fn on_team(mut self, on: impl Fn(&mut Window, &mut App) + 'static) -> ModelPick {
         self.on_team = Some(Rc::new(on));

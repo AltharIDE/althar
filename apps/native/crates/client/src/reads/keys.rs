@@ -125,6 +125,30 @@ pub fn repository_owners(connection_id: &str) -> Read<Vec<RepositoryOwner>> {
     .stale_after(Some(5 * 60_000))
 }
 
+/// The presets a plan can start from, a project's own with them (`['presets', projectId]`).
+pub fn presets(project_id: &str) -> Read<Vec<althar_contract::Preset>> {
+    Read::call::<calls::ListPresets>(
+        ReadKey::new("presets").of(project_id.to_owned()),
+        althar_contract::ListPresetsPayload {
+            project_id: Some(project_id.to_owned()),
+            ..Default::default()
+        },
+    )
+}
+
+/// A project's workers as the workspace lists them now (`['project-workers', projectId]`): each view that shows them reads
+/// them again, as how they stand moves without the workspace saying so.
+pub fn project_workers(project_id: &str) -> Read<Vec<althar_contract::ProjectWorker>> {
+    Read::call::<calls::ListProjectWorkers>(
+        ReadKey::new("project-workers").of(project_id.to_owned()),
+        althar_contract::ListProjectWorkersPayload {
+            project_id: project_id.to_owned(),
+            ..Default::default()
+        },
+    )
+    .stale_after(Some(0))
+}
+
 /// Every agent's models (`['models']`, read by `data/models.ts`'s own store in the renderer).
 pub fn models() -> Read<Vec<althar_contract::AgentModels>> {
     Read::call::<calls::GetModels>(ReadKey::new("models"), NoPayload)
