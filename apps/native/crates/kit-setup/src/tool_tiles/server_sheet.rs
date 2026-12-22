@@ -468,9 +468,11 @@ impl RenderOnce for ServerSheet {
                 dialog =
                     dialog.description(t.remove_from(&words().kit.setup.tool_words.and(&names)));
             }
-            if let Some(error) = self.remove_error.clone() {
-                dialog = dialog.child(Problem::new((id.clone(), "remove-error"), error));
-            }
+            // The dialog keeps its body's place where there is nothing to say in it, as the web's does.
+            dialog = match self.remove_error.clone() {
+                Some(error) => dialog.child(Problem::new((id.clone(), "remove-error"), error)),
+                None => dialog.child(div()),
+            };
             opened = opened.element(dialog);
         }
         opened

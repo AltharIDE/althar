@@ -211,7 +211,12 @@ try {
       }
     })
   } finally {
-    rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 })
+    try {
+      rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 })
+    } catch (error) {
+      // Windows lets go of what a program just ended had open in its own time: a folder of the run's, and its to clear.
+      say(`     (its folder is still held: ${error instanceof Error ? error.message : String(error)})`)
+    }
   }
 } finally {
   await stop()

@@ -1709,6 +1709,27 @@ pub fn focus_first(container: &FocusHandle, window: &mut Window, cx: &mut App) {
     }
 }
 
+thread_local! {
+    /// The handle around each overlay lately drawn: this frame's and the ones before, which no longer stand in it.
+    static OVERLAYS: RefCell<Vec<FocusHandle>> = const { RefCell::new(Vec::new()) };
+}
+
+/// More overlays than two frames of every window draw.
+const OVERLAYS_KEPT: usize = 64;
+
+/// Whether the focus is in what `around` is around, as `:focus-within` reads it: not where it is in an overlay that
+/// opened from there, which on the web is a portal's, outside it, though GPUI draws it inside.
+pub(crate) fn focus_within(around: &FocusHandle, window: &Window, cx: &App) -> bool {
+    around.contains_focused(window, cx)
+        && !OVERLAYS.with(|overlays| {
+            (overlays.borrow().iter()).any(|overlay| {
+                overlay.is_rendered(window)
+                    && overlay.contains_focused(window, cx)
+                    && around.contains(overlay, window)
+            })
+        })
+}
+
 /// An overlay as it is drawn over the page: what it holds is recorded in a layer of its own (`observe::in_layer`), as
 /// the web's portals are.
 struct Layered(AnyElement);
@@ -1744,6 +1765,15 @@ impl Element for Layered {
         window: &mut Window,
         cx: &mut App,
     ) {
+        // Set around it, never focused itself, so what is asked whether the focus is in it can tell.
+        let within = cx.focus_handle();
+        window.set_focus_handle(&within, cx);
+        OVERLAYS.with(|overlays| {
+            let mut overlays = overlays.borrow_mut();
+            let past = overlays.len().saturating_sub(OVERLAYS_KEPT);
+            overlays.drain(..past);
+            overlays.push(within);
+        });
         crate::observe::in_layer(|| self.0.prepaint(window, cx));
     }
 

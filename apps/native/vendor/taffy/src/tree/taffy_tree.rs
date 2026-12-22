@@ -404,8 +404,8 @@ where
     }
 
     #[inline(always)]
-    fn resolve_calc_value(&self, _val: CalcHandle, _basis: f32) -> f32 {
-        0.0
+    fn resolve_calc_value(&self, val: CalcHandle, basis: f32) -> f32 {
+        val.resolve(basis)
     }
 
     #[inline(always)]

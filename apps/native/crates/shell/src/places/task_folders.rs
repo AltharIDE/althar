@@ -540,7 +540,9 @@ mod tests {
         }
 
         fn at(&self, path: &str) -> PathBuf {
-            real(self.dir.path()).join(path)
+            // Part by part, so what is said of it has the system's own separators.
+            path.split('/')
+                .fold(real(self.dir.path()), |at, part| at.join(part))
         }
 
         fn check(&self, picked: &str, known: &[PathBuf]) -> Result<PathBuf, String> {
