@@ -172,11 +172,13 @@ pub fn opener(
         })
 }
 
-/// Whether what has the focus takes the keys itself, a field being typed in, a dialog or a menu: a screen's leave it alone.
-pub fn typing(window: &gpui_kit::Window) -> bool {
-    window.context_stack().iter().any(|context| {
-        ["Input", "Dialog", "Popover", "PopoverContent", "Menu"]
+/// Whether a key is another's: a field's being typed in, or what is open over the page's, which Escape closes first. A
+/// screen's keys leave it alone.
+pub fn taken(window: &gpui_kit::Window, cx: &gpui_kit::App) -> bool {
+    window.default_prevented()
+        || althar_kit::primitives::overlaid(window, cx)
+        || window
+            .context_stack()
             .iter()
-            .any(|taking| context.contains(taking))
-    })
+            .any(|context| context.contains("Input"))
 }

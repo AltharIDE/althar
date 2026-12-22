@@ -17,6 +17,7 @@ use futures_lite::future::{BoxedLocal, FutureExt};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
+use crate::data::models::{Models, Watching};
 use crate::model::{Scope, State};
 use crate::shared::composer::attachments::{Attachments, Outgoing, Said};
 use crate::shared::composer::drafts::draft_key;
@@ -49,7 +50,9 @@ pub struct TalkModel {
     composing: Composing,
     draft: String,
     status: Watch<Status>,
-    models: Watch<Vec<AgentModels>>,
+    models: Models,
+    /// While it shows, it hears the models, read again as it comes up.
+    watching: RefCell<Option<Watching>>,
     live: LiveThread,
     shown: Cell<bool>,
     /// What a clear takes from the thread, gone from the press until its view is read rewritten: the view's version as
@@ -121,7 +124,8 @@ impl TalkModel {
         };
         TalkModel {
             status: workspace.reads().watch(&keys::status(), false, told()),
-            models: workspace.reads().watch(&keys::models(), false, told()),
+            models: Models::of(&workspace),
+            watching: RefCell::default(),
             live: LiveThread::new(workspace.clone(), thread_id, scope),
             thread_id: thread_id.to_owned(),
             composing: composing.clone(),
@@ -142,7 +146,10 @@ impl TalkModel {
     pub fn set_shown(&self, shown: bool) {
         self.shown.set(shown);
         self.status.set_shown(shown);
-        self.models.set_shown(shown);
+        *self.watching.borrow_mut() = shown.then(|| {
+            let scope = self.scope.clone();
+            self.models.watch(move || scope.changed())
+        });
         if let Some((_, watch)) = self.cut.borrow_mut().as_mut() {
             watch.set_shown(shown);
         }
@@ -334,11 +341,11 @@ impl TalkModel {
     }
 
     pub fn models(&self) -> Option<Rc<Vec<AgentModels>>> {
-        self.models.data()
+        self.models.known()
     }
 
     pub fn names(&self) -> ModelNames {
-        let (models, status) = (self.models.data(), self.status.data());
+        let (models, status) = (self.models.known(), self.status.data());
         ModelNames::new(
             models.as_ref().map(|models| models.as_slice()),
             status.as_ref().map(|status| status.agents.as_slice()),

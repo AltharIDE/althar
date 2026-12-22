@@ -78,6 +78,7 @@ pub struct TaskCard {
     from: Option<AnyElement>,
     meta: Option<AnyElement>,
     foot_note: Option<AnyElement>,
+    status_word: Option<SharedString>,
     on_open: Option<OnOpen>,
     style: StyleRefinement,
 }
@@ -90,6 +91,7 @@ impl TaskCard {
             from: None,
             meta: None,
             foot_note: None,
+            status_word: None,
             on_open: None,
             style: StyleRefinement::default(),
         }
@@ -110,6 +112,12 @@ impl TaskCard {
     /// Something offered about the task, quiet at the end of its foot's facts: keeping its parts as a preset.
     pub fn foot_note(mut self, note: impl IntoElement) -> TaskCard {
         self.foot_note = Some(note.into_any_element());
+        self
+    }
+
+    /// The status in another word than the kit's (`text.status`): Ready, where the board says it so.
+    pub fn status_word(mut self, word: impl Into<SharedString>) -> TaskCard {
+        self.status_word = Some(word.into());
         self
     }
 
@@ -170,7 +178,10 @@ impl RenderOnce for TaskCard {
             el(&STYLES, "status")
                 .tag("span")
                 .element(TaskGlyph::new(sub("glyph"), p.status))
-                .text(status_words(p.status)),
+                .text(
+                    self.status_word
+                        .unwrap_or_else(|| status_words(p.status).into()),
+                ),
         );
         if let Some(now) = p.now.filter(|now| !now.is_empty()) {
             top = top.child(

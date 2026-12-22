@@ -72,7 +72,7 @@ use crate::shared::words::{MINUTE, SECOND, clock, short_folder};
 use crate::state::Saved;
 use crate::styles;
 use crate::views::live::{Holds, Live, scope};
-use crate::views::{Goes, Going, typing};
+use crate::views::{Goes, Going, taken};
 
 static STYLES: Module = styles::module("renderer/features/task/Task.module.css");
 
@@ -1338,7 +1338,10 @@ impl TaskScreen {
             return false;
         }
         // Never while something is typed, or with something else open.
-        if self.abandoning.is_some() || self.attaching.is_some() || self.renaming || typing(window)
+        if self.abandoning.is_some()
+            || self.attaching.is_some()
+            || self.renaming
+            || taken(window, cx)
         {
             return false;
         }

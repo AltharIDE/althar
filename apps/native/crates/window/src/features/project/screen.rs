@@ -26,7 +26,7 @@ use crate::shared::code::bench::{BenchWidth, TALK_BENCH};
 use crate::shared::composer::open_coordinator::{Coordinators, Showing};
 use crate::state::Saved;
 use crate::views::live::{Live, scope};
-use crate::views::{Goes, typing};
+use crate::views::{Goes, taken};
 
 /// Whether the conversation is on the right of the board, as the person last put it.
 const SWAPPED: &str = "althar.swapped";
@@ -201,7 +201,7 @@ impl ProjectScreen {
         cx: &mut Context<ProjectScreen>,
     ) -> bool {
         let modifiers = keystroke.modifiers;
-        if modifiers.control || modifiers.alt || modifiers.platform || typing(window) {
+        if modifiers.control || modifiers.alt || modifiers.platform || taken(window, cx) {
             return false;
         }
         // The home's panes: away from it, there is no layout to change.
