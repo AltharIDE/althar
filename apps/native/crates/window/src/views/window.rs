@@ -549,6 +549,7 @@ impl WindowView {
             Going::Bar(bar) => self.on_bar(bar, cx),
             Going::OpenSettings(section) => self.open_settings(section, cx),
             Going::SignIn { agent, account } => self.sign_in(agent, account, cx),
+            Going::SignInToAlthar => self.sign_in_to_althar(cx),
             Going::OpenAgent(agent) => self.open_agent(agent, cx),
             Going::Dictate => {
                 if let Some(over) = &self.dictation {
@@ -1170,6 +1171,16 @@ impl WindowView {
         let settings = self.settings_state(&workspace, &live, cx);
         settings.read(cx).sign_in(agent, account);
         self.open_settings(Some("agents".to_owned()), cx);
+    }
+
+    /// Settings › Your account, with its sign-in started.
+    fn sign_in_to_althar(&mut self, cx: &mut Context<WindowView>) {
+        let Some(live) = self.live_of(HERE).cloned() else {
+            return;
+        };
+        let settings = self.settings_state(HERE, &live, cx);
+        settings.update(cx, |settings, cx| settings.sign_in_to_althar(cx));
+        self.open_settings(Some("account".to_owned()), cx);
     }
 
     /// Settings, on an agent's page.
