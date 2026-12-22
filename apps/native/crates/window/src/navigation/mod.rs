@@ -134,6 +134,11 @@ impl Navigator {
         });
     }
 
+    /// The project being made is made, or let go: its page goes, but while it is on show.
+    pub fn close_new(&mut self) {
+        self.kept.keep_only(|place| place.at != At::New);
+    }
+
     /// The chat a workspace's Home had open when it was last shown, which the Home tab opens it on again.
     pub fn home_chat(&self, workspace: &str) -> Option<&str> {
         self.kept.home_chat(workspace)

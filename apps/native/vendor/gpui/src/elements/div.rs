@@ -89,6 +89,11 @@ impl<T: 'static> DragMoveEvent<T> {
 }
 
 impl Interactivity {
+    /// The focus the element tracks (`track_focus`), once it is known.
+    pub fn tracked_focus(&self) -> Option<&FocusHandle> {
+        self.tracked_focus_handle.as_ref()
+    }
+
     /// Create an `Interactivity`, capturing the caller location in debug mode.
     #[cfg(any(feature = "inspector", debug_assertions))]
     #[track_caller]

@@ -20,7 +20,7 @@ indexmap.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 # A command's id: `cmd_` and a random UUID without its dashes, as the window's client names one (`newCommandId`).
-uuid = { version = "=1.29.3", features = ["v4"] }
+uuid = { version = "=1.29.3", features = ["v4", "v7"] }
 
 [target.'cfg(unix)'.dependencies]
 # Whose the profile and homes.json are (`getuid`), and a file read without following a link (`O_NOFOLLOW`).

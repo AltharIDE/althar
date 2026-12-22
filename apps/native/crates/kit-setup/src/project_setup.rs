@@ -90,6 +90,19 @@ pub struct HostedRepository {
     pub brand: Option<Brand>,
 }
 
+/// A host that lists fewer repositories than its account has: what limits it (`token`, `app`), whose, and the page where
+/// it is let reach more.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SetupLimited {
+    pub host: SharedString,
+    pub by: SharedString,
+    pub url: Option<SharedString>,
+    pub owner: Option<SharedString>,
+}
+
+/// Told of the host whose page is asked for.
+type OnWiden = Rc<dyn Fn(&SetupLimited, &mut Window, &mut App)>;
+
 /// The kit's words for a project's setup, with this device named.
 pub fn project_setup_text() -> ProjectSetupText {
     words().kit.setup.project_setup(device().this)
@@ -124,6 +137,7 @@ pub struct SetupRepositories {
     /// `None` while they are read.
     repositories: Option<Vec<HostedRepository>>,
     failed: Vec<SharedString>,
+    limited: Vec<SetupLimited>,
     query: SharedString,
     pasted: Option<HostedRepository>,
     chosen: Vec<SharedString>,
@@ -132,6 +146,7 @@ pub struct SetupRepositories {
     height: f32,
     actions: Option<Vec<AnyElement>>,
     on_retry: Option<Then>,
+    on_widen: Option<OnWiden>,
     on_query: Option<Named>,
     on_choose: Option<Named>,
     on_connect: Option<Named>,
@@ -149,6 +164,7 @@ impl SetupRepositories {
             hosts,
             repositories,
             failed: Vec::new(),
+            limited: Vec::new(),
             query: SharedString::default(),
             pasted: None,
             chosen: Vec::new(),
@@ -157,6 +173,7 @@ impl SetupRepositories {
             height,
             actions: None,
             on_retry: None,
+            on_widen: None,
             on_query: None,
             on_choose: None,
             on_connect: None,
@@ -166,6 +183,21 @@ impl SetupRepositories {
     /// The hosts whose repositories couldn't be read, by id.
     pub fn failed(mut self, failed: Vec<SharedString>) -> SetupRepositories {
         self.failed = failed;
+        self
+    }
+
+    /// The hosts that list fewer than their account has: said under the list, with where each is let reach more.
+    pub fn limited(mut self, limited: Vec<SetupLimited>) -> SetupRepositories {
+        self.limited = limited;
+        self
+    }
+
+    /// Where a host is let reach more was asked for: its page opens, and its list is read again.
+    pub fn on_widen(
+        mut self,
+        on: impl Fn(&SetupLimited, &mut Window, &mut App) + 'static,
+    ) -> SetupRepositories {
+        self.on_widen = Some(Rc::new(on));
         self
     }
 
@@ -306,6 +338,13 @@ impl RenderOnce for SetupRepositories {
                 .placeholder(find_words.clone())
                 .default_value(self.query.clone())
         });
+        // What it finds changes as a host connects.
+        let asks = window.use_keyed_state((id.clone(), "asks"), cx, |_, _| find_words.clone());
+        if *asks.read(cx) != find_words {
+            asks.update(cx, |asks, _| *asks = find_words.clone());
+            let words = find_words.clone();
+            find.update(cx, |input, cx| input.set_placeholder(words, window, cx));
+        }
         find.update(cx, |input, _| {
             input.set_editor_style(InputEditorStyle {
                 foreground: colour(theme.t_1),
@@ -409,6 +448,32 @@ impl RenderOnce for SetupRepositories {
                 .size(ProblemSize::Small)
                 .into_any_element()
         });
+
+        let limited: Vec<El> = self
+            .limited
+            .iter()
+            .filter(|_| !walking)
+            .filter_map(|one| {
+                let host = host_of(&one.host).filter(|host| host.connected)?;
+                let mut words = El::new().tag("span").text(format!(
+                    "{} ",
+                    t.limited(&host.name, &one.by, one.owner.as_deref())
+                ));
+                if let (Some(_), Some(on)) = (&one.url, self.on_widen.clone()) {
+                    let limited = one.clone();
+                    words = words.inline(
+                        LinkButton::new(sub(&id, format!("widen-{}", one.host)), t.widen(&one.by))
+                            .on_click(move |_, window, cx| on(&limited, window, cx)),
+                    );
+                }
+                Some(
+                    el(&STYLES, "limited")
+                        .tag("p")
+                        .element(Icon::new(IconName::Info).size(13.))
+                        .child(words),
+                )
+            })
+            .collect();
 
         let height = format!("{}px", self.height);
         let pasted = self.pasted.is_some();
@@ -740,6 +805,7 @@ impl RenderOnce for SetupRepositories {
             .children(bar)
             .child(body)
             .when_some(unread_alone, |repos, unread| repos.element(unread))
+            .children(limited)
             .when_some(self.actions.filter(|_| !walking), |repos, actions| {
                 let mut row = el(&STYLES, "reposActions");
                 for action in actions {

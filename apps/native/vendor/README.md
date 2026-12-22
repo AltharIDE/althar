@@ -197,6 +197,9 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
 35. **An observed element says it is transparent** (`gpui-base`, `test-support` only). One with an opacity of 0 read
    as hidden, as `visibility: hidden` does; Playwright counts it as visible, since it is there and takes a press, as
    a tab's × does before it is pointed at. `ElementSnapshot::transparent` says so, and the app's driver reads it.
+36. **An observed element says whether the focus it tracks is on it** (`gpui`, `gpui-base`, `test-support` only). One
+   that calls `track_focus` before it is observed read as not known, so a driver's `toBeFocused` never held for it.
+   `Interactivity::tracked_focus` gives the handle, and `ElementSnapshot::focused` reads it where it was given none.
 
 ### What the patches don't do yet
 

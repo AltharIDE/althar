@@ -222,6 +222,35 @@ pub fn find_repositories(places: &[PathBuf]) -> Found {
     }
 }
 
+/// Where a repository cloned for a new project goes, unless the person chooses (`clonePlaceFor`): the folder most of the
+/// repositories found are in, as people keep their code together; else the first of the usual places there is that isn't a
+/// repository itself. A usual place that is one (~/code a checkout) says nothing of where others go: its folder is the
+/// home. None where there is none, and the person is asked.
+pub fn clone_place_for(found: &Found, places: &[PathBuf]) -> Option<PathBuf> {
+    let mut counts: Vec<(&Path, usize)> = Vec::new();
+    for repository in &found.repositories {
+        if found.looked_in.contains(&repository.path) {
+            continue;
+        }
+        let Some(parent) = repository.real.parent() else {
+            continue;
+        };
+        match counts.iter_mut().find(|(place, _)| *place == parent) {
+            Some((_, count)) => *count += 1,
+            None => counts.push((parent, 1)),
+        }
+    }
+    // The first of those with as many, in the order they were found.
+    counts.sort_by_key(|(_, count)| std::cmp::Reverse(*count));
+    if let Some((most, _)) = counts.first() {
+        return Some(most.to_path_buf());
+    }
+    places
+        .iter()
+        .find(|place| place.is_dir() && fs::symlink_metadata(place.join(".git")).is_err())
+        .and_then(|place| real_path(place).ok())
+}
+
 /// The folder to grant for a repository found, if it is still the one found: at the same place on disk, links followed,
 /// and still a repository. A grant goes to where it is on disk, so a link put in its place since can't send it anywhere
 /// else.
@@ -357,5 +386,28 @@ mod tests {
             format!("~{MAIN_SEPARATOR}code{MAIN_SEPARATOR}kestrel")
         );
         assert_eq!(shown_at(Path::new("/srv/x"), home), "/srv/x");
+    }
+
+    #[test]
+    fn a_clone_goes_where_most_of_the_code_is() {
+        let home = Home::new();
+        let place = |home: &Home| {
+            let places = [home.0.join("Projects"), home.0.join("code")];
+            clone_place_for(&find_repositories(&places), &places)
+        };
+        assert_eq!(
+            place(&home),
+            None,
+            "nowhere people keep code: the person is asked"
+        );
+        // A usual place that is a checkout says nothing of where others go.
+        home.repository("Projects", "main");
+        assert_eq!(place(&home), None);
+        fs::create_dir_all(home.0.join("code")).unwrap();
+        assert_eq!(place(&home), Some(home.0.join("code")));
+        home.repository("code/one", "main");
+        home.repository("code/work/two", "main");
+        home.repository("code/work/three", "main");
+        assert_eq!(place(&home), Some(home.0.join("code/work")));
     }
 }
