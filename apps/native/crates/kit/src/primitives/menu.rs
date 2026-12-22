@@ -35,7 +35,7 @@ use crate::{
     ActiveTheme,
     aria::{Aria, AriaExt as _, HasPopup},
     control::{Pointer, eased, edge, focus_handle, shadows},
-    css::{Module, State, el},
+    css::{El, Module, State, el},
     fonts::Family,
     forced::{self, Kind},
     foundations::{Icon, IconName},
@@ -581,7 +581,7 @@ impl RenderOnce for Menu {
 struct Said;
 
 impl RenderOnce for Said {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
         let Some(menu) = provided::<MenuCx>() else {
             return div().into_any_element();
         };
@@ -591,21 +591,19 @@ impl RenderOnce for Said {
             .iter()
             .find(|entry| entry.focus.is_focused(window))
             .and_then(|entry| entry.description.clone());
-        let theme = cx.theme().tokens;
         match said {
             None => div().into_any_element(),
-            Some(said) => div()
-                .mt(px(4.))
-                .mx(px(-5.))
-                .px(px(13.))
-                .pt(px(7.))
-                .pb(px(5.))
-                .border_t_1()
-                .border_color(colour(theme.line))
-                .text_size(px(11.))
-                .line_height(Line::Times(1.45))
-                .text_color(colour(theme.t_3))
-                .child(said)
+            // Read out as each item's own description, so what it says in sight is hidden from what reads.
+            Some(said) => El::new()
+                .tag("div")
+                .attr("aria-hidden", "true")
+                .style("margin", "4px -5px 0")
+                .style("padding", "7px 13px 5px")
+                .style("border-top", "1px solid var(--line)")
+                .style("font-size", "11px")
+                .style("line-height", "1.45")
+                .style("color", "var(--t-3)")
+                .text(said)
                 .into_any_element(),
         }
     }
