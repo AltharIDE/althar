@@ -19,7 +19,7 @@ use althar_words::words;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     App, ElementId, InteractiveElement as _, IntoElement, ParentElement as _, RenderOnce, Role,
-    SharedString, StatefulInteractiveElement as _, Window, div,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
 };
 
 static STYLES: Module = Module::new("screens/WorkspaceWelcome/WorkspaceWelcome.module.css");
@@ -333,7 +333,8 @@ impl RenderOnce for UpdateWorkspace {
             ("unreleased" | "there", _) => end.when_some(check(), El::element),
             ("running", _) => {
                 let names = steps.each_ref().map(String::as_str);
-                let track = StepTrack::new(sub("track"), track_of(&names, at, at, false));
+                let track = StepTrack::new(sub("track"), track_of(&names, at, at, false))
+                    .label(all.update_label(name));
                 end.child(el(&STYLES, "updateTrack").styling(track))
             }
             ("confirm", _) => {
@@ -431,14 +432,21 @@ impl RenderOnce for UpdateWorkspace {
                     let said = all.update_unsure(name, unsure);
                     body.child(el(&STYLES, "updateUnsure").tag("p").text(said))
                 });
-            el(&STYLES, "byHand").styling(
-                Disclosure::new(sub("by-hand"))
-                    .child(DisclosureTrigger::new(by_hand(
-                        sub("trigger"),
-                        words.into(),
-                    )))
-                    .child(Fold::new().bleed(false).child(body)),
-            )
+            // The class's own animation is of a part the engine draws, not of a component it styles.
+            let mut folds = Disclosure::new(sub("by-hand"))
+                .w_full()
+                .flex()
+                .flex_col()
+                .child(DisclosureTrigger::new(by_hand(
+                    sub("trigger"),
+                    words.into(),
+                )))
+                .child(div().w_full().child(Fold::new().bleed(false).child(body)));
+            folds = match self.strip {
+                true => folds.items_start(),
+                false => folds.items_center(),
+            };
+            el(&STYLES, "byHand").id(sub("hand")).element(folds)
         });
         el(&STYLES, "updating")
             .tag("section")

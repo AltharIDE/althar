@@ -513,6 +513,8 @@ pub enum Piece {
     Close,
     /// An inline box: an element of its own size, set in the line.
     Atom(Atom),
+    /// A `<br>`: the line ends, whatever its white space.
+    Break,
 }
 
 /// What a run inherits from its block, and what of the block's own cuts its lines.
@@ -547,6 +549,8 @@ pub fn inline_run(pieces: Vec<Piece>, run: Run) -> AnyElement {
     // Words alone are GPUI's own text, which wraps in its block: nothing for a formatting context to place.
     if let [Piece::Text(text)] = pieces.as_slice()
         && run.wrap.is_none_or(|wrap| wrap == TextWrap::Auto)
+        // GPUI sets a centred line by its width with the space it wraps at, which hangs past it in a browser.
+        && matches!(run.align, None | Some(gpui_kit::TextAlign::Left))
         && run.indent == 0.
         && run.white_space.is_none_or(|white_space| {
             matches!(white_space, WhiteSpace::Normal | WhiteSpace::Nowrap)
@@ -583,6 +587,7 @@ pub fn inline_run(pieces: Vec<Piece>, run: Run) -> AnyElement {
             Piece::Open(span) => inline.open(*span),
             Piece::Close => inline.close(),
             Piece::Atom(atom) => inline.atom_with(atom),
+            Piece::Break => inline.line_break(),
         };
     }
     inline.into_any_element()
@@ -2174,6 +2179,10 @@ impl Build {
             };
             self.spans.push(span);
         }
+        if &*self.tree.node(self.parts[at].node).tag == "br" {
+            pieces.push(Piece::Break);
+            return;
+        }
         let own = self.passed_to(at, inherited).under(&css);
         let mut css = own.underlining(css);
         let any = |all: usize| all > 0;
@@ -3362,6 +3371,7 @@ fn inline_tag(tag: &str) -> bool {
         "span"
             | "a"
             | "b"
+            | "br"
             | "strong"
             | "i"
             | "em"
@@ -4535,6 +4545,49 @@ mod tests {
             mark.top() >= line.top() && mark.bottom() <= line.bottom(),
             "{mark:?} in {line:?}"
         );
+    }
+
+    /// A `<br>` ends its line, in a block's words or in a span's among them; one at the end of a block ends no other.
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn a_break_ends_its_line() {
+        let mut app = app();
+        let cx = app.add_empty_window();
+        cx.update(|window, _| window.keep_painted_text(true));
+        cx.draw(
+            gpui_kit::point(px(0.), px(0.)),
+            gpui_kit::size(px(400.), px(200.)).map(gpui_kit::AvailableSpace::Definite),
+            |_, _| {
+                let br = || El::new().tag("br");
+                let p = || {
+                    El::new()
+                        .tag("p")
+                        .style("font-size", "13px")
+                        .style("line-height", "20px")
+                };
+                div()
+                    .w(px(300.))
+                    .child(p().text("one ").child(br()).text(" two"))
+                    .child(
+                        p().child(El::new().tag("b").text("three").child(br()).text("four"))
+                            .child(br()),
+                    )
+                    .child(p().text("five"))
+            },
+        );
+        let lines = cx.update(|window, _| crate::observe::painted_text(window));
+        let said: Vec<&str> = lines.iter().map(|line| &*line.text).collect();
+        assert_eq!(said, ["one", "two", "three", "four", "five"]);
+        let tops: Vec<f32> = (lines.iter())
+            .map(|line| f32::from(line.bounds.top()))
+            .collect();
+        // Each line of the blocks with a break in them is 20px under the one before.
+        for (at, top) in tops[..4].iter().enumerate() {
+            assert_eq!(*top, tops[0] + 20. * at as f32, "{tops:?}");
+        }
+        // The block after is words alone, set by GPUI's own text, whose line is recorded from its own top: under four
+        // lines, so the break at the end of the block before made none.
+        assert_eq!(tops[4], 80., "{tops:?}");
     }
 
     /// A span that says `opacity` fades its own words, and a span inside it is faded by both, as Chromium paints

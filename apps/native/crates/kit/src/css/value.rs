@@ -2528,6 +2528,17 @@ fn shadows(terms: &[Term], reading: &Reading) -> Option<Vec<BoxShadow>> {
     Some(found)
 }
 
+/// How many times `repeat()` repeats: a whole number, a custom property's as well.
+fn repeats(count: &str, reading: &Reading) -> Option<usize> {
+    let count = expand(terms(count), reading, 0)?;
+    let [count] = count.as_slice() else {
+        return None;
+    };
+    number_in(count, reading)
+        .filter(|count| *count >= 1. && count.fract() == 0.)
+        .map(|count| count as usize)
+}
+
 /// `grid-template-columns`' tracks, with `repeat(<n>, …)` written out.
 fn tracks(terms: &[Term], reading: &Reading) -> Option<Vec<Track>> {
     let mut found = Vec::new();
@@ -2535,7 +2546,7 @@ fn tracks(terms: &[Term], reading: &Reading) -> Option<Vec<Track>> {
         match term {
             Term::Function(name, inner) if name == "repeat" => {
                 let (count, track) = inner.split_once(',')?;
-                let count: usize = count.trim().parse().ok()?;
+                let count = repeats(count, reading)?;
                 let each = tracks(&expand(self::terms(track), reading, 0)?, reading)?;
                 for _ in 0..count {
                     found.extend(each.iter().copied());
@@ -2855,7 +2866,28 @@ mod tests {
         };
         assert_eq!(across("scaleX(0.3)"), Some(0.3));
         assert_eq!(across("scaleX(-1)"), None);
-        assert_eq!(turns("rotate(90deg) translateX(4px)"), None);
+        // A move after a turn is along the turned axes, and a turn may be worked out.
+        let fanned = |value: &str| {
+            let two = |name: &str| (name == "--i").then(|| "2".into());
+            let mut css = Css::default();
+            css.declare(
+                "transform",
+                value,
+                &Reading {
+                    theme: &tokens::Theme::LIGHT,
+                    var: &two,
+                    viewport: (800., 600.),
+                },
+            );
+            css.extra.transform
+        };
+        let turned = fanned("rotate(calc(var(--i) * 45deg)) translateX(4px)").unwrap();
+        assert_eq!(turned.turns, 1.);
+        let Len::Px(down) = turned.y else {
+            panic!("moved by {:?}", turned.y)
+        };
+        assert!((down - 4.).abs() < 0.001);
+        assert_eq!(turns("rotate(90deg) translateX(50%)"), None);
         let mut css = Css::default();
         css.declare("rotate", "180deg", &reading);
         css.declare("clip-path", "inset(50%)", &reading);
