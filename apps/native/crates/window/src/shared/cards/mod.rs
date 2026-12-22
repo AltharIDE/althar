@@ -7,4 +7,6 @@ pub mod draft_card;
 pub mod holders;
 pub mod push_request_of;
 pub mod put_on_host;
+#[cfg(feature = "views")]
+pub mod put_on_host_view;
 pub mod run_of;

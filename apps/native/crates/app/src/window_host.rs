@@ -21,8 +21,8 @@ use althar_shell::system::clipboard::token_in;
 use althar_shell::system::open::open_external;
 use althar_shell::system::sounds::{SOUNDS, alert_sounds, play_sound};
 use althar_window::host::{
-    AddedFrom, ClonePlace, FoundRepositories, FoundRepository, Host, ImageRefused, NotificationsShown, PickFor,
-    StoragePlace,
+    AddedFrom, ClonePlace, FoundRepositories, FoundRepository, Host, ImageRefused,
+    NotificationsShown, PickFor, StoragePlace,
 };
 use althar_window::shared::items::files::{Attached, Why};
 use althar_window::shared::items::images::{PictureType, ReadImage, picture_url};
