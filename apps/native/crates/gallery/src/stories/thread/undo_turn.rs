@@ -149,6 +149,8 @@ mod conversation {
                     div()
                         .id((id.clone(), "restored"))
                         .role(Role::Status)
+                        // A `<span>`: its box is its letters', shorter than its line.
+                        .h(px(15.))
                         .child("Files and conversation restored.")
                         .aria(Aria {
                             live: Some(Live::Polite),

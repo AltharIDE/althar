@@ -104,7 +104,13 @@ impl<'a> Props<'a> {
         match nodes.len() {
             0 => None,
             1 => nodes.pop().map(IntoElement::into_any_element),
-            _ => Some(div().flex().children(nodes).into_any_element()),
+            // In a line where each is inline-level, else one under another, as a block has them.
+            _ => {
+                let inline =
+                    (nodes.iter()).all(|node| node.element().is_none_or(super::html::is_inline));
+                let part = if inline { div().flex() } else { div() };
+                Some(part.children(nodes).into_any_element())
+            }
         }
     }
 

@@ -310,7 +310,7 @@ from the clock, an arg) is written as the value.
 | `upload` | `target`, `files` | Files given to a file input: `{ "$file": "notes.md", "type": "text/markdown", "size": 12 }`. |
 | `focus`, `blur` | `target` | The element's `focus()`, `blur()`. |
 | `fire` | `event`, `target`, `init` | `fireEvent[event](target, init)`: a DOM event, as the play fired it. |
-| `scroll` | `target`; `top`, `left`, `into` | The element's `scrollTop`, `scrollLeft` set, or `scrollIntoView()`. |
+| `scroll` | `target`; `top`, `left`, `into`, `centre` | The element's `scrollTop`, `scrollLeft` set, or `scrollIntoView()`, into the middle with `centre`. |
 | `pointer` | `actions` | `user.pointer([…])`: each presses (`"keys": "[MouseLeft>]"`) or lets go (`[/MouseLeft]`) at a place in the window (`coords`, an expression) or on a `target`, or just moves there. The button stays down from one step to the next. |
 | `selectWords` | `target` | The words of an element selected (`range.selectNodeContents()`, `selection.addRange()`), as dragging over them selects them. |
 | `caret` | `target`, `start`, `end` | `setSelectionRange`; `"end"` is the end of its value. |
