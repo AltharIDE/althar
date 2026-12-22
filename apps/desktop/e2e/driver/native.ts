@@ -903,7 +903,7 @@ export const launchNative = async (home: string, env: Record<string, string>, op
       catch: () => say('attention catch'),
       away: (is) => say(`attention ${is ? 'away' : 'back'}`),
       notifications: async () => (await attention()).notifications,
-      click: () => say('attention click'),
+      click: (title) => say(title === undefined ? 'attention click' : `attention click ${title}`),
       count: async () => (await attention()).count,
       holds: async () => (await attention()).holds,
       power: (source) => say(`power ${source}`),

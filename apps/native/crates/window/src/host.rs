@@ -14,6 +14,7 @@ use std::path::PathBuf;
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
 
+use althar_client::Calls;
 use althar_client::elsewhere::model::{OwnSkill, ServerHere};
 use althar_contract::SyncedAgent;
 use futures_lite::future::{BoxedLocal, FutureExt};
@@ -223,8 +224,20 @@ pub enum PictureKept {
     Failed(String),
 }
 
+/// Copies a task's files from the worker it runs on.
+pub trait WorkerCopies {
+    /// Asks the person for a folder and copies them there, read through `calls`, the window's own workspace's: done once
+    /// they are there, or it failed, which the app says itself.
+    fn save(&self, calls: Calls, project_id: &str, task_id: &str) -> BoxedLocal<()>;
+}
+
 /// What the window asks of the shell.
 pub trait Host {
+    /// Its window is drawn next, or pressed: what the app has one of for every window (what reads its pictures) is this
+    /// window's.
+    #[cfg(feature = "views")]
+    fn draws(&self, _cx: &mut gpui_kit::App) {}
+
     /// Says how far a first run's welcome came, for the usage data the person leaves on (`host.welcomeUsage`).
     fn welcome_usage(&self, _milestone: WelcomeMilestone) {}
 
@@ -473,6 +486,11 @@ pub trait Host {
         async { false }.boxed_local()
     }
 
+    /// Copies a task's files from its worker to a folder here; none where the app can't.
+    fn worker_copies(&self) -> Option<Rc<dyn WorkerCopies>> {
+        None
+    }
+
     /// Where new tasks' folders go on this computer; none where this window can't choose it.
     fn task_folders(&self) -> Option<Rc<dyn TaskFoldersHost>> {
         None
@@ -570,6 +588,7 @@ pub struct UpdateGlance {
 /// A host for a test: what it says, and the rest on their defaults.
 #[derive(Clone, Default)]
 pub struct FakeHost {
+    pub worker_copies: Option<Rc<dyn WorkerCopies>>,
     pub platform: Platform,
     pub app_version: Option<String>,
     /// The grant of the folder the person picks next.
@@ -621,6 +640,10 @@ impl Host for FakeHost {
     fn set_edge(&self, _place: EdgePlace) -> BoxedLocal<bool> {
         let kept = self.edge_kept.borrow_mut().remove(0);
         async move { kept.recv().await.unwrap_or(false) }.boxed_local()
+    }
+
+    fn worker_copies(&self) -> Option<Rc<dyn WorkerCopies>> {
+        self.worker_copies.clone()
     }
 
     fn task_folders(&self) -> Option<Rc<dyn TaskFoldersHost>> {

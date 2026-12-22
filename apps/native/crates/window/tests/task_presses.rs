@@ -11,6 +11,7 @@ use althar_contract::{
 };
 use althar_window::features::task::model::TaskModel;
 use althar_window::shared::conversation::Composing;
+use althar_window::shared::conversation::picks::Picks;
 use althar_window::state::Saved;
 use serde_json::{Value, json};
 use support::{Opened, opened};
@@ -135,4 +136,65 @@ fn a_branch_that_cant_be_worked_toward_says_why_where_it_was_asked() {
         None,
         "the field says it, not the composer"
     );
+}
+
+#[test]
+fn a_press_a_host_refused_for_its_sign_in_offers_signing_in_again_until_it_is_dismissed() {
+    let view = view(json!({}));
+    let refused = |why: &str| -> ErrorCode {
+        serde_json::from_value(
+            json!({ "_tag": "ConnectorFailed", "service": "github", "why": why }),
+        )
+        .unwrap()
+    };
+    view.opened
+        .calls
+        .refuse("StopTask", refused("unauthorized"));
+    view.model.stop();
+    view.opened.runtime.run();
+    assert!(view.model.conversation().error().is_some());
+    assert!(view.model.host_signed_out());
+    view.model.conversation().dismiss_error();
+    assert!(!view.model.host_signed_out());
+    view.opened.calls.refuse("StopTask", refused("unreachable"));
+    view.model.stop();
+    view.opened.runtime.run();
+    assert!(view.model.conversation().error().is_some());
+    assert!(!view.model.host_signed_out());
+}
+
+#[test]
+fn a_task_on_a_worker_not_listed_offers_its_leads_agent_alone() {
+    let lead = json!({ "agentId": "codex", "model": null, "account": null });
+    let view = view(json!({ "workerId": "worker-1", "lead": lead }));
+    let head = view.model.head().unwrap();
+    let worker = view.model.on_worker(&head).expect("its worker");
+    assert_eq!(worker.worker_id, "worker-1");
+    assert_eq!(worker.providers, ["codex"]);
+    let here = self::view(json!({ "lead": lead }));
+    let head = here.model.head().unwrap();
+    assert!(here.model.on_worker(&head).is_none());
+}
+
+#[test]
+fn what_its_agent_says_it_has_again_is_read_again() {
+    let view = view(json!({}));
+    view.opened.calls.answer("ListAgentCommands", |_| {
+        Ok(json!({ "commands": [], "started": true }))
+    });
+    let picks = Picks::new(view.opened.workspace.clone(), &view.opened.scope);
+    picks.set_about(Some("th1"), Some("codex"), None);
+    view.opened.runtime.run();
+    let read = || view.opened.calls.made_of("ListAgentCommands").len();
+    assert_eq!(read(), 1);
+    let says = |thread: &str| {
+        let said = json!({ "_tag": "Commands", "threadId": thread });
+        let heard = serde_json::from_value(said).unwrap();
+        view.opened.workspace.live().heard(&heard);
+        view.opened.runtime.run();
+    };
+    says("another");
+    assert_eq!(read(), 1);
+    says("th1");
+    assert_eq!(read(), 2);
 }

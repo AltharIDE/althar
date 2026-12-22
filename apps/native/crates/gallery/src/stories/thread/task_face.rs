@@ -250,6 +250,11 @@ pub fn part(props: &Props, window: &mut Window, cx: &mut App) -> El {
     if let Some(unseen) = props.f32("unseen") {
         face = face.unseen(unseen as u32);
     }
+    // Its story's `<SelectedWords within={thread}>`, beside it on the web, is of what its face shows here.
+    if props.story().starts_with("thread-selectedwords--") {
+        let args = Props::new(&props.scope().drawing().args, props.scope().clone());
+        face = face.selecting(super::selected_words::selecting(&args, window, cx));
+    }
     let mut prompts = Vec::new();
     prompts_of(&props.nodes("children"), &mut prompts);
     navigated(&props.id(), face, prompts, window, cx)

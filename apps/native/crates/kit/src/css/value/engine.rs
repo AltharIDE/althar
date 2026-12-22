@@ -165,9 +165,14 @@ pub struct Extra {
     pub content: Option<Option<SharedString>>,
     /// `content: attr(data-words)`: the attribute whose value it is, read off the pseudo-element's own element.
     pub content_attr: Option<SharedString>,
-    pub z_index: Option<i32>,
+    /// `z-index`: `Some(None)` for `auto`.
+    pub z_index: Option<Option<i32>>,
+    /// `isolation`: whether what stacks inside it stacks among itself alone.
+    pub isolated: Option<bool>,
     /// `pointer-events`: whether the pointer reaches it.
     pub pointer_events: Option<bool>,
+    /// `user-select`: whether its words can be selected ([`crate::text::selection`]).
+    pub selects: Option<bool>,
     /// `visibility`: whether it is drawn.
     pub visible: Option<bool>,
     /// `grid-template-columns` and `grid-template-rows`, as GPUI's grid takes a track list.
@@ -866,9 +871,17 @@ impl Css {
             "z-index" => set(
                 &mut extra.z_index,
                 match one {
-                    Some(Term::Number(level)) => Some(*level as i32),
-                    Some(Term::Token(Token::Z(level))) => Some(*level),
-                    Some(Term::Ident(auto)) if auto == "auto" => Some(0),
+                    Some(Term::Number(level)) => Some(Some(*level as i32)),
+                    Some(Term::Token(Token::Z(level))) => Some(Some(*level)),
+                    Some(Term::Ident(auto)) if auto == "auto" => Some(None),
+                    _ => None,
+                },
+            ),
+            "isolation" => set(
+                &mut extra.isolated,
+                match ident {
+                    Some("isolate") => Some(true),
+                    Some("auto") => Some(false),
                     _ => None,
                 },
             ),
@@ -877,6 +890,14 @@ impl Css {
                 match ident {
                     Some("none") => Some(false),
                     Some("auto" | "all") => Some(true),
+                    _ => None,
+                },
+            ),
+            "user-select" | "-webkit-user-select" => set(
+                &mut extra.selects,
+                match ident {
+                    Some("none") => Some(false),
+                    Some("text" | "auto" | "all" | "contain") => Some(true),
                     _ => None,
                 },
             ),
