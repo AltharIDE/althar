@@ -1,7 +1,7 @@
 //! `files/Pages/PagesView` and `PageView`: a document as a column of pages, zoomed and searched, each page white
 //! paper of its size with its words on it; a slide's notes under it.
 
-use std::{cell::RefCell, rc::Rc};
+use std::{cell::RefCell, rc::Rc, time::Duration};
 
 use althar_kit::{
     css::{El, Module, el},
@@ -9,7 +9,7 @@ use althar_kit::{
 };
 use althar_words::words;
 use gpui_kit::{
-    AnyElement, App, ElementId, Entity, InteractiveElement as _, IntoElement, Role,
+    AnyElement, App, ElementId, Entity, Task, InteractiveElement as _, IntoElement, Role,
     StatefulInteractiveElement as _, Styled as _, Window, canvas, div,
 };
 
@@ -49,6 +49,8 @@ const FITS: f32 = 1.6;
 const EM_ASCENT: f32 = 1854. / (1854. + 434.);
 /// What three lines of a slide's notes take, and the gap over them.
 const NOTES: f32 = 62.;
+/// How long typing must rest before the pages are searched.
+const SEARCH_PAUSE: Duration = Duration::from_millis(160);
 
 /// Where each page starts, at a zoom, and where the last one ends.
 pub fn starts_of(sizes: &[PageSize], scale: f32) -> (Vec<f32>, f32) {
@@ -77,6 +79,11 @@ struct Kept {
     finding: bool,
     words: String,
     at: usize,
+    /// The words last searched for, `SEARCH_PAUSE` after they stopped changing; what is found stands until then.
+    searched: String,
+    /// The words the pause is under way for, and it: dropped, it is given up.
+    awaited: String,
+    pause: Option<Task<()>>,
 }
 
 pub type OnLink = Rc<dyn Fn(&str, &mut Window, &mut App)>;
@@ -226,6 +233,33 @@ fn page_el(
         .child(layer)
 }
 
+/// Searches for the words typed once they have rested [`SEARCH_PAUSE`].
+fn search_later(kept: &Entity<Kept>, window: &mut Window, cx: &mut App) {
+    let (words, awaited) = {
+        let kept = kept.read(cx);
+        (kept.words.clone(), kept.awaited.clone())
+    };
+    if words == awaited {
+        return;
+    }
+    let pause = (!words.trim().is_empty()).then(|| {
+        let kept = kept.downgrade();
+        let timer = cx.background_executor().timer(SEARCH_PAUSE);
+        let words = words.clone();
+        window.spawn(cx, async move |cx| {
+            timer.await;
+            let _ = cx.update(|window, cx| {
+                let _ = kept.update(cx, |kept, _| kept.searched = words);
+                window.refresh();
+            });
+        })
+    });
+    kept.update(cx, |kept, _| {
+        kept.awaited = words;
+        kept.pause = pause;
+    });
+}
+
 impl PagesView {
     pub fn view(self, window: &mut Window, cx: &mut App) -> Viewed {
         let t = &words().kit.files.file_viewer;
@@ -241,12 +275,18 @@ impl PagesView {
         let scale = place.zoom.unwrap_or(fit);
         let (starts, end) = starts_of(sizes, scale);
         let widest = sizes.iter().fold(1_f32, |most, size| most.max(size.width));
-        let (finding, words_typed, at) = {
+        search_later(&kept, window, cx);
+        let (finding, words_typed, searched, at) = {
             let kept = kept.read(cx);
-            (kept.finding, kept.words.clone(), kept.at)
+            (
+                kept.finding,
+                kept.words.clone(),
+                kept.searched.clone(),
+                kept.at,
+            )
         };
-        let matches = if finding {
-            self.pages.find(&words_typed)
+        let matches = if finding && !words_typed.trim().is_empty() {
+            self.pages.find(&searched)
         } else {
             Vec::new()
         };
@@ -415,7 +455,7 @@ mod tests {
     use crate::{
         bar::zoomed,
         file_viewer::{FileViewer, FileViewerProps},
-        harness::{all, app, find, frame, keys, open, painted, press, room, says},
+        harness::{after, all, app, find, frame, keys, open, painted, press, room, says},
         readers::{PageSize, Pages, Readers, Reading, TextSpan, ViewedFile},
     };
 
@@ -567,6 +607,8 @@ mod tests {
         assert!(press(cx, Role::TextInput, "Find in this file"));
         cx.simulate_input(words);
         frame(cx);
+        // Searched once the typing has rested.
+        after(super::SEARCH_PAUSE, cx);
     }
 
     #[test]
