@@ -83,7 +83,7 @@ fn inline(agent: &ComputerAgent) -> El {
     el(&STYLES, "inline")
         .tag("span")
         .when_some(agent.mark, |one, mark| {
-            one.element(BrandMark::new(mark).size(13.))
+            one.glyph(BrandMark::new(mark).size(13.))
         })
         .text(agent.name.clone())
 }
@@ -467,7 +467,7 @@ impl RenderOnce for WorkerSheet {
                 .when_some(why, |foot, why| {
                     foot.child(el(&STYLES, "line").tag("span").text(why))
                 })
-                .child(el(&TILES, "danger").styling(remove)),
+                .element(remove.class(&TILES, "danger")),
         );
 
         let mut sheet = el(&TILES, "opened").child(detail(

@@ -129,13 +129,15 @@ pub(super) fn grid_tracks(list: &[Term], reading: &Reading) -> Option<Vec<GridTr
         match term {
             Term::Ident(name) if name.starts_with('[') => {}
             Term::Function(name, inner) if name == "repeat" => {
-                let (count, tracks) = inner.split_once(',')?;
-                let count = match count.trim() {
-                    "auto-fill" => GridRepetition::AutoFill,
-                    "auto-fit" => GridRepetition::AutoFit,
+                // Its comma is the first once what it holds is read: `var(--columns, 4)` has one of its own.
+                let held = expand(terms(inner), reading, 0)?;
+                let comma = held.iter().position(|term| matches!(term, Term::Comma))?;
+                let count = match &held[..comma] {
+                    [Term::Ident(fill)] if fill == "auto-fill" => GridRepetition::AutoFill,
+                    [Term::Ident(fit)] if fit == "auto-fit" => GridRepetition::AutoFit,
                     count => GridRepetition::Count(repeats(count, reading)?.try_into().ok()?),
                 };
-                let sizes = track_sizes(&expand(terms(tracks), reading, 0)?, reading)?;
+                let sizes = track_sizes(&held[comma + 1..], reading)?;
                 found.push(GridTrack::Repeat(count, sizes));
             }
             term => found.push(GridTrack::Single(track_size(term, reading)?)),

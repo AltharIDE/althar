@@ -326,6 +326,17 @@ A case passes when:
    glyphs differently): under 0.5% of those pixels differ by more than a
    colour distance of 0.1 in YIQ (pixelmatch's measure), anti-aliased edges
    excepted.
+   And no small spot differs strongly, words included, which a share of the
+   whole hides: a focus ring that isn't drawn, an icon in another ink, a light
+   drawn twice. The frame is read in squares of 10 px, overlapping by half; each
+   one's mean colour is looked for in the other frame, there and up to 2 px
+   round it, and where it is over 8 of 255 away on a channel wherever it is
+   looked for, on either side, that is a spot. That tells the two apart that a
+   difference of pixels can't: words set a pixel off, or cut by another
+   rasteriser, have as much ink as they had and are found beside where they
+   were; a thing missing, added or in another colour is found nowhere
+   (`apps/desktop/tests/scripts/nativePixels.test.ts`). A spot in an area
+   `accepted.json` names is left to that area's threshold.
 5. **Focus walks the same way**, where both sides recorded it.
 6. **The motion matches:** the same samples, and at each the same things
    drawn; opacity within 0.02, and each other value (`dx`, `dy`, `scale`, the

@@ -18,7 +18,7 @@ use althar_kit::{
     dom::{Rhythm, on_screen},
     forced::{self, Kind},
     foundations::{
-        Brand, BrandMark, Icon, IconName, loops,
+        Brand, BrandMark, Icon, IconName,
         vocabulary::{BlockerStands, TaskEnd, TaskStatus, WorksIn},
         vocabulary_text::{blocker_stands_text, task_end_text},
     },
@@ -31,7 +31,6 @@ use althar_kit::{
         Pressable, Problem, ProblemSize, Segmented, SegmentedOption, Skeleton, TaskGlyph,
         VisuallyHidden, Width,
     },
-    theme::{ActiveTheme as _, colour},
 };
 use althar_words::{
     Part,
@@ -39,10 +38,10 @@ use althar_words::{
     words,
 };
 use gpui_kit::{
-    AnyElement, App, Bounds, ClickEvent, ContentMask, Div, ElementId, Entity,
-    InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Pixels, RenderOnce,
-    Role, SharedString, Stateful, StatefulInteractiveElement as _, StyleRefinement, Styled, Window,
-    canvas, div, fill, point, prelude::FluentBuilder as _, px, size,
+    AnyElement, App, Bounds, ClickEvent, Div, ElementId, Entity, InteractiveElement as _,
+    IntoElement, MouseButton, ParentElement as _, Pixels, RenderOnce, Role, SharedString, Stateful,
+    StatefulInteractiveElement as _, StyleRefinement, Styled, Window, canvas, div,
+    prelude::FluentBuilder as _,
 };
 use serde::Deserialize;
 
@@ -462,41 +461,6 @@ fn roll(arrivals: &mut Arrivals, key: String) -> El {
         .when(arrivals.arrives(key), |words| words.class(&STYLES, "roll"))
 }
 
-/// A link's dotted line: `radial-gradient(circle at 1px 1px, …) 0 0 / 2px 5px repeat-y`, which the engine doesn't draw,
-/// so a dot every 5px is painted here, in `--line-3`, `--live` while it runs toward the node being chosen (`run`, 5px
-/// down every 420ms), and `--t-4` once that node is in.
-fn dots(state: &'static str, since: Instant, cx: &App) -> AnyElement {
-    let theme = cx.theme().tokens;
-    let ink = colour(match state {
-        "flow" => theme.live,
-        "done" => theme.t_4,
-        _ => theme.line_3,
-    });
-    let down = if state == "flow" && !cx.reduce_motion() && !loops::held() {
-        5. * (now(cx).saturating_duration_since(since).as_millis() % 420) as f32 / 420.
-    } else {
-        0.
-    };
-    canvas(
-        |_, _, _| {},
-        move |bounds, _, window, _| {
-            let mut y = down - 5.;
-            while y < f32::from(bounds.size.height) {
-                let at = bounds.origin + point(px(0.), px(y));
-                window.with_content_mask(Some(ContentMask { bounds }), |window| {
-                    window.paint_quad(
-                        fill(Bounds::new(at, size(px(2.), px(2.))), ink).corner_radii(px(1.)),
-                    );
-                });
-                y += 5.;
-            }
-        },
-    )
-    .absolute()
-    .size_full()
-    .into_any_element()
-}
-
 /// What is under way, with a light over it.
 fn going(arrivals: &mut Arrivals, key: String, words_of: SharedString) -> El {
     roll(arrivals, key).child(
@@ -604,7 +568,7 @@ struct Row {
     i: usize,
     node: El,
     /// The line to the next node: its state, and the dots it draws.
-    link: Option<(&'static str, AnyElement)>,
+    link: Option<&'static str>,
     label: SharedString,
     struck: bool,
     under: Option<El>,
@@ -617,7 +581,7 @@ struct Row {
 }
 
 fn row(id: &ElementId, arrivals: &mut Arrivals, key: String, row: Row, cx: &App) -> El {
-    let link = row.link.map(|(state, dots)| {
+    let link = row.link.map(|state| {
         el(&STYLES, "link")
             .tag("span")
             .when(arrivals.arrives(format!("link-{key}")), |link| {
@@ -625,7 +589,6 @@ fn row(id: &ElementId, arrivals: &mut Arrivals, key: String, row: Row, cx: &App)
             })
             .attr("data-state", state)
             .attr("aria-hidden", "true")
-            .element(dots)
     });
     let who = el(&STYLES, "who")
         .tag("span")
@@ -1279,7 +1242,7 @@ impl RenderOnce for TaskLaunch {
                     Row {
                         i: n,
                         node: blocker_node(&named(&id, key), blocker.stands),
-                        link: Some(("idle", dots("idle", since, cx))),
+                        link: Some("idle"),
                         label: text.merges(&blocker.name).into(),
                         struck: blocker.stands == BlockerStands::Abandoned,
                         under: None,
@@ -1452,7 +1415,7 @@ impl RenderOnce for TaskLaunch {
                 Row {
                     i: n,
                     node,
-                    link: link_at(n).map(|state| (state, dots(state, since, cx))),
+                    link: link_at(n),
                     label: step.label.clone(),
                     struck: step.skipped,
                     under,

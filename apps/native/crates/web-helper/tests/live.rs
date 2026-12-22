@@ -808,6 +808,49 @@ fn a_frame_of_a_canvas_goes_to_the_web_and_nowhere_else() {
     web.close(page);
 }
 
+/// A proxy script is run as Chromium runs one, with the functions it is given and names looked up for it; one that throws,
+/// never ends or says nothing is no answer, and one that tries to reach anything reaches nothing.
+#[test]
+fn a_proxy_script_says_how_an_address_is_reached() {
+    let cache = tempfile::tempdir().unwrap();
+    let Some(web) = web_for("pac", cache.path()) else {
+        eprintln!("skipped: ALTHAR_CEF_DIR doesn't hold CEF");
+        return;
+    };
+    let (other, elsewhere) = listener();
+    other.set_nonblocking(true).unwrap();
+    let script = format!(
+        "function FindProxyForURL(url, host) {{\
+           try {{ fetch('http://127.0.0.1:{elsewhere}/'); new WebSocket('ws://127.0.0.1:{elsewhere}/') }} catch (e) {{}}\
+           if (isPlainHostName(host) || dnsDomainIs(host, '.corp.example')) return 'DIRECT';\
+           if (shExpMatch(url, 'https://*.cdn.example/*')) return 'PROXY cdn:8080; DIRECT';\
+           let at = null; try {{ at = dnsResolve('localhost') }} catch (e) {{}}\
+           if (at && isInNet(at, '127.0.0.0', '255.0.0.0') && !isResolvable('no.invalid'))\
+             return 'SOCKS5 socks:1080';\
+           return 'PROXY never:1' }}"
+    );
+    let run = |script: &str, address: &str| althar_web::pac::run(&web, script, address);
+    let said = |address: &str| run(&script, address).unwrap();
+    assert_eq!(said("https://intranet/"), ["direct://"]);
+    assert_eq!(said("https://git.corp.example/"), ["direct://"]);
+    assert_eq!(
+        said("https://a.cdn.example/"),
+        ["http://cdn:8080", "direct://"]
+    );
+    assert_eq!(said("https://else.example/"), ["socks5://socks:1080"]);
+    assert_eq!(
+        run("function FindProxyForURL() { throw 1 }", "https://a/"),
+        None
+    );
+    assert_eq!(run("not a script", "https://a/"), None);
+    assert_eq!(
+        run("function FindProxyForURL() { for (;;); }", "https://a/"),
+        None
+    );
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(other.accept().is_err(), "a script reached a server");
+}
+
 /// Nothing of a canvas reaches one of Althar's own listeners by a WebSocket or WebRTC, which the handler of its requests
 /// never hears of: not its page, a frame of it, a frame of the web in it, nor a worker of any; and by the same ways each
 /// reaches another server on this computer.

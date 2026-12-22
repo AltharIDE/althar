@@ -72,7 +72,7 @@ pub fn put_on_host(id: impl Into<ElementId>, model: &Rc<PutOnHost>) -> El {
         );
     let note = el(&STYLES, "note")
         .tag("p")
-        .element(BrandMark::new(mark).size(12.))
+        .glyph(BrandMark::new(mark).size(12.))
         .text(model.note());
     let mut parts = vec![fields.into_any_element(), note.into_any_element()];
     if let Some(said) = said_at(ErrorAt::Card) {

@@ -173,7 +173,7 @@ impl RenderOnce for AcceptCard {
                 el(&STYLES, "checks")
                     .tag("span")
                     .when(checks > 0, |line| {
-                        line.element(Icon::new(IconName::Check).size(11.))
+                        line.glyph(Icon::new(IconName::Check).size(11.))
                     })
                     .text(text.checks(checks as f64)),
             )

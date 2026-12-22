@@ -404,6 +404,7 @@ impl WindowView {
             self.goes.clone(),
         );
         let on = workspace.clone();
+        let any = !projects.is_empty() || !open.is_empty();
         self.chrome
             .wired(ProjectTabs::new("tabs", props))
             .on_select(move |id, _, cx| {
@@ -462,7 +463,7 @@ impl WindowView {
                 },
             )
             .when_some(self.bar_end(), |bar, end| {
-                (end.read(cx).parts())
+                (end.read(cx).parts(any))
                     .into_iter()
                     .fold(bar, ProjectTabs::end)
             })

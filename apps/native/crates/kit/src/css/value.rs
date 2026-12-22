@@ -19,14 +19,14 @@ pub(super) mod layers;
 mod layout;
 
 pub use crate::text::inline::{TextWrap, VerticalAlign, WhiteSpace, WordBreak};
-use althar_tokens::{self as tokens, Filter, Gradient, Value as Token};
+use althar_tokens::{self as tokens, Filter, Value as Token};
 pub use engine::{Animation, Extra, Placement, Transform, Transition, Vertical};
 pub use fade::{Fade, Place};
 pub use gpui_kit::OverflowWrap;
 use gpui_kit::{
     AbsoluteLength, BackdropFilter, BorderStyle, BoxShadow, DefiniteLength, FontStyle, FontWeight,
-    Hsla, Length, Overflow, Position, SharedString, Styled, TextAlign, TextOverflow,
-    line_height_normal, linear_color_stop, linear_gradient, point, px, relative,
+    Hsla, Length, Overflow, Position, ScrollbarColor, ScrollbarGutter, ScrollbarSize, SharedString,
+    Styled, TextAlign, TextOverflow, line_height_normal, point, px, relative,
 };
 
 /// `list-style-type`: what a list item's `::marker` says.
@@ -198,7 +198,6 @@ pub enum LineHeight {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Paint {
     Colour(Hsla),
-    Gradient(Gradient),
 }
 
 /// What the element's CSS comes to: each property it sets, `None` where it sets nothing (and so inherits, or is the
@@ -229,6 +228,10 @@ pub struct Css {
     pub backdrop: Option<BackdropFilter>,
     pub opacity: Option<f32>,
     pub overflow: Option<(Overflow, Overflow)>,
+    /// `scrollbar-width`, `scrollbar-color` and `scrollbar-gutter`, of the scrollbars GPUI draws for what scrolls.
+    pub scrollbar_size: Option<ScrollbarSize>,
+    pub scrollbar_color: Option<ScrollbarColor>,
+    pub scrollbar_gutter: Option<ScrollbarGutter>,
     pub flex_direction: Option<gpui_kit::FlexDirection>,
     pub flex_wrap: Option<gpui_kit::FlexWrap>,
     pub grow: Option<f32>,
@@ -583,6 +586,9 @@ impl Css {
             "text-decoration-color" => self.decoration_colour = None,
             "text-decoration-thickness" => self.decoration_thickness = None,
             "text-overflow" => self.ellipsis = None,
+            "scrollbar-width" => self.scrollbar_size = None,
+            "scrollbar-color" => self.scrollbar_color = None,
+            "scrollbar-gutter" => self.scrollbar_gutter = None,
             "box-decoration-break" | "-webkit-box-decoration-break" => self.decoration_clone = None,
             "-webkit-line-clamp" | "line-clamp" => self.line_clamp = None,
             "vertical-align" => self.vertical_align = None,
@@ -926,9 +932,15 @@ impl Css {
                 if name == "background" {
                     (self.extra.layers, self.extra.filled) = (None, false);
                 }
+                // A token's gradient (`--desk`) is drawn as one written out is.
+                if let Some(Term::Token(Token::Gradient(gradient))) = one() {
+                    (self.extra.layers, self.extra.filled) =
+                        (Some(vec![layers::of_token(gradient)]), false);
+                    (self.background, self.background_mixed) = (None, false);
+                    return true;
+                }
                 self.background_mixed = one().is_some_and(mixed_colour);
                 self.background = Some(match one() {
-                    Some(Term::Token(Token::Gradient(gradient))) => Paint::Gradient(*gradient),
                     Some(Term::Ident(none)) if none == "none" => {
                         Paint::Colour(gpui_kit::transparent_black())
                     }
@@ -951,7 +963,16 @@ impl Css {
                 };
                 self.backdrop = backdrop;
             }
-            // Of a `filter`, only what darkens: a wash of black over what it holds, as brightness multiplies.
+            // A `drop-shadow()` as the shadow of its box, in the corners it has: what it holds fills it.
+            "filter" if let [Term::Function(name, inner)] = terms && name == "drop-shadow" => {
+                let Some(shadows) = expand(self::terms(inner), reading, 0)
+                    .and_then(|inner| shadows(&inner, reading))
+                else {
+                    return false;
+                };
+                self.shadows = Some(shadows);
+            }
+            // Of any other `filter`, only what darkens: a wash of black over what it holds, as brightness multiplies.
             "filter" => {
                 let factor = match terms {
                     [Term::Ident(none)] if none == "none" => Some(1.),
@@ -981,7 +1002,7 @@ impl Css {
                     "visible" => Some(Overflow::Visible),
                     "clip" => Some(Overflow::Clip),
                     "hidden" => Some(Overflow::Hidden),
-                    // Both scroll what overflows; neither's bar is drawn.
+                    // Both scroll what overflows, with a scrollbar where it does.
                     "auto" | "scroll" => Some(Overflow::Scroll),
                     _ => None,
                 };
@@ -1349,6 +1370,38 @@ impl Css {
                 };
                 self.line_clamp = Some(lines as usize);
             }
+            "scrollbar-width" => {
+                self.scrollbar_size = Some(match ident() {
+                    Some("auto") => ScrollbarSize::Auto,
+                    Some("thin") => ScrollbarSize::Thin,
+                    Some("none") => ScrollbarSize::None,
+                    _ => return false,
+                })
+            }
+            "scrollbar-color" => {
+                self.scrollbar_color = match terms {
+                    [Term::Ident(auto)] if auto == "auto" => None,
+                    [thumb, track] => {
+                        let (Some(thumb), Some(track)) =
+                            (colour_of(thumb, reading), colour_of(track, reading))
+                        else {
+                            return false;
+                        };
+                        Some(ScrollbarColor { thumb, track })
+                    }
+                    _ => return false,
+                }
+            }
+            "scrollbar-gutter" => {
+                let both = (terms.iter())
+                    .any(|term| matches!(term, Term::Ident(word) if word == "both-edges"));
+                self.scrollbar_gutter = Some(match ident() {
+                    Some("stable") => ScrollbarGutter::Stable,
+                    _ if both => ScrollbarGutter::StableBothEdges,
+                    Some("auto") => ScrollbarGutter::Auto,
+                    _ => return false,
+                })
+            }
             // What changes nothing the gallery draws: a container's queries are its parts' measured widths, and the
             // pointer and selection aren't shown.
             "container-type"
@@ -1369,9 +1422,6 @@ impl Css {
             | "fill"
             | "stroke"
             // What a native window has no part in, or does its own way.
-            | "scrollbar-width"
-            | "scrollbar-color"
-            | "scrollbar-gutter"
             | "-moz-osx-font-smoothing"
             | "text-size-adjust"
             | "color-scheme"
@@ -1695,16 +1745,6 @@ impl Css {
         }
         match &self.background {
             Some(Paint::Colour(colour)) => style.background = Some((*colour).into()),
-            Some(Paint::Gradient(gradient)) => {
-                style.background = Some(
-                    linear_gradient(
-                        gradient.angle,
-                        linear_color_stop(colour(gradient.from.colour), gradient.from.at),
-                        linear_color_stop(colour(gradient.to.colour), gradient.to.at),
-                    )
-                    .into(),
-                )
-            }
             None => {}
         }
         if let Some(shadows) = &self.shadows {
@@ -1719,6 +1759,15 @@ impl Css {
         if let Some((x, y)) = self.overflows() {
             style.overflow.x = Some(x);
             style.overflow.y = Some(y);
+        }
+        if self.scrollbar_size.is_some() {
+            style.scrollbar_size = self.scrollbar_size;
+        }
+        if self.scrollbar_color.is_some() {
+            style.scrollbar_color = self.scrollbar_color;
+        }
+        if self.scrollbar_gutter.is_some() {
+            style.scrollbar_gutter = self.scrollbar_gutter;
         }
         if let Some(grow) = self.grow {
             style.flex_grow = Some(grow);
@@ -2289,6 +2338,9 @@ fn weight(term: &Term) -> Option<f32> {
 }
 
 /// What Chromium reads `sans-serif` as where the person chose nothing else: Arial's measures, whoever cut them.
+/// `monospace`: what a browser sets code in where nothing names a family.
+pub const MONOSPACE: &str = "DejaVu Sans Mono";
+
 const SANS_SERIF: &str = if cfg!(target_os = "macos") {
     "Helvetica"
 } else if cfg!(target_os = "windows") {
@@ -2328,7 +2380,7 @@ fn families(terms: &[Term]) -> Option<Rc<[SharedString]>> {
                     match own.as_str() {
                         "sans-serif" => SANS_SERIF,
                         "system-ui" | "-apple-system" => "Inter",
-                        "monospace" | "ui-monospace" => "DejaVu Sans Mono",
+                        "monospace" | "ui-monospace" => MONOSPACE,
                         "serif" => "DejaVu Serif",
                         own => own,
                     }
@@ -2440,6 +2492,13 @@ fn colour_of(term: &Term, reading: &Reading) -> Option<Hsla> {
                     match term {
                         Term::Percent(percent) => share = Some(percent / 100.),
                         Term::Token(Token::Percent(percent)) => share = Some(*percent),
+                        // A share worked out, `calc(13% * var(--glow-strength, 1))`.
+                        Term::Function(name, _) if name == "calc" => match length(term, reading)? {
+                            Len::Percent(of) => share = Some(of),
+                            // None of it (`calc(0 * 100%)`), whatever the unit was.
+                            Len::Px(0.) => share = Some(0.),
+                            _ => return None,
+                        },
                         term => found = Some(gpui_kit::Rgba::from(colour_of(term, reading)?)),
                     }
                 }
@@ -2679,9 +2738,8 @@ fn shadows(terms: &[Term], reading: &Reading) -> Option<Vec<BoxShadow>> {
 }
 
 /// How many times `repeat()` repeats: a whole number, a custom property's as well.
-fn repeats(count: &str, reading: &Reading) -> Option<usize> {
-    let count = expand(terms(count), reading, 0)?;
-    let [count] = count.as_slice() else {
+fn repeats(count: &[Term], reading: &Reading) -> Option<usize> {
+    let [count] = count else {
         return None;
     };
     number_in(count, reading)
@@ -2695,9 +2753,11 @@ fn tracks(terms: &[Term], reading: &Reading) -> Option<Vec<Track>> {
     for term in terms {
         match term {
             Term::Function(name, inner) if name == "repeat" => {
-                let (count, track) = inner.split_once(',')?;
-                let count = repeats(count, reading)?;
-                let each = tracks(&expand(self::terms(track), reading, 0)?, reading)?;
+                // Its comma is the first once what it holds is read: `var(--columns, 4)` has one of its own.
+                let held = expand(self::terms(inner), reading, 0)?;
+                let comma = held.iter().position(|term| matches!(term, Term::Comma))?;
+                let count = repeats(&held[..comma], reading)?;
+                let each = tracks(&held[comma + 1..], reading)?;
                 for _ in 0..count {
                     found.extend(each.iter().copied());
                 }
@@ -2792,6 +2852,29 @@ mod tests {
 
     /// `text-wrap` sets the mode beside the style: `wrap` unless it says `nowrap`, whatever it says of the style.
     /// A side's own width is that side's alone, over what its shorthand said.
+    /// A share of a mix worked out, as a project's wash says it: `calc(13% * var(--glow-strength, 1))`.
+    #[test]
+    fn a_mix_takes_a_share_worked_out() {
+        let none = |_: &str| None;
+        let reading = Reading {
+            theme: &tokens::Theme::LIGHT,
+            var: &none,
+            viewport: (800., 600.),
+        };
+        let mixed = |share: &str| {
+            colour_of(
+                &terms(&format!("color-mix(in srgb, #ff0000 {share}, transparent)"))[0],
+                &reading,
+            )
+        };
+        // None of a colour is the other alone, and still a colour.
+        assert_eq!(mixed("calc(0 * 100%)"), mixed("0%"));
+        let worked = mixed("calc(13% * var(--glow-strength, 1))");
+        assert!(worked.is_some());
+        assert_eq!(worked, mixed("13%"));
+        assert_eq!(mixed("calc(13% * var(--unsaid, 0.5))"), mixed("6.5%"));
+    }
+
     #[test]
     fn a_border_side_takes_its_own_width() {
         let css = read(&[
@@ -3074,6 +3157,20 @@ mod tests {
         assert_eq!(css.extra.rotate, Some(0.5));
     }
 
+    /// ControlCenter's columns: a custom property with a fallback has a comma of its own, inside `repeat()`'s count.
+    #[test]
+    fn repeats_as_many_times_as_a_property_says() {
+        let columns = |value: &str| {
+            let css = read(&[("grid-template-columns", value)]);
+            assert_eq!(css.unread, Vec::<String>::new());
+            css
+        };
+        assert_eq!(
+            columns("repeat(var(--columns, 4), minmax(0, 1fr))"),
+            columns("repeat(4, minmax(0, 1fr))")
+        );
+    }
+
     #[test]
     fn reads_an_inset_by_the_way_the_line_runs() {
         assert_eq!(
@@ -3131,6 +3228,13 @@ mod tests {
         let none = read(&[("filter", "brightness(0.97)"), ("filter", "none")]);
         assert_eq!(none.extra.brightness, Some(1.));
         assert_eq!(read(&[("filter", "saturate(0.6)")]).unread.len(), 1);
+        let token = read(&[("filter", "drop-shadow(0 2px 6px var(--shadow))")]);
+        assert!(token.shadows.is_some_and(|shadows| shadows.len() == 1));
+        // A shadow of what it draws is its box's, as `box-shadow` says one.
+        let dropped = read(&[("filter", "drop-shadow(0 2px 6px rgba(0, 0, 0, 0.1))")]);
+        let boxed = read(&[("box-shadow", "0 2px 6px rgba(0, 0, 0, 0.1)")]);
+        assert!(dropped.unread.is_empty() && dropped.shadows.is_some());
+        assert_eq!(dropped.shadows, boxed.shadows);
         let inherits = read(&[("border-radius", "4px"), ("border-radius", "inherit")]);
         assert!(inherits.extra.radius_inherited && inherits.radius == [None; 4]);
         let own = read(&[("border-radius", "inherit"), ("border-radius", "4px")]);

@@ -482,7 +482,7 @@ impl AgentsAtOnce {
             // At the default and under it the breath draws nothing (a shadow no wider than 0, of no colour), so it
             // isn't run: an animation that never ends asks for a frame for ever.
             .when(heat <= 0., |glyph| glyph.style("animation", "none"))
-            .element(Icon::new(IconName::Agents).size(15.));
+            .glyph(Icon::new(IconName::Agents).size(15.));
         let value: AnyElement = el(&STYLES, "value")
             .tag("span")
             .style("--heat", heat_style)

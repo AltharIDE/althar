@@ -40,6 +40,7 @@ use althar_kit::{
         Pressable, Problem, Segmented, SegmentedOption, Spinner, SpinnerSize, WithOverlay,
         after_frame, current_layer, loop_tab, spoken_path,
     },
+    text::{Selection, selectable},
 };
 use althar_kit_reads::{
     code::{folder_of, is_markdown_path},
@@ -743,7 +744,10 @@ impl ChangeView {
                 .map(|way| (ways.clone(), way)),
             path: current.as_ref().map(|file| file.path.clone()),
         });
+        // Its words are selected as a page's are.
+        let selection = window.use_keyed_state(child("words"), cx, |_, _| Selection::new());
         let keys = {
+            let selection = selection.clone();
             let (kept, pick, on_select, on_finding) = (
                 kept.clone(),
                 pick.clone(),
@@ -758,6 +762,12 @@ impl ChangeView {
                 if key.key == "tab" {
                     loop_tab(&content, held.shift, window, cx);
                     window.prevent_default();
+                    cx.stop_propagation();
+                    return;
+                }
+                if !box_focus.contains_focused(window, cx)
+                    && Selection::copied(&selection, event, cx)
+                {
                     cx.stop_propagation();
                     return;
                 }
@@ -1238,7 +1248,7 @@ impl ChangeView {
             // The page under it takes no pointer while it is open.
             .occlude()
             .child(el(&STYLES, "overlay").id(child("overlay")))
-            .child(dialog);
+            .child(selectable(&selection, dialog).focus(&content));
         let over = InLayer::new(layer, over);
         WithOverlay::new(
             div().size(px(0.)),
@@ -1352,7 +1362,7 @@ fn finding_mark(here: &[ViewedFinding], t: &ViewWords) -> (El, String) {
     };
     let mut mark = el(&STYLES, class).tag("span").text(words.clone());
     if open.is_empty() {
-        mark = mark.element(Icon::new(IconName::Check).size(11.));
+        mark = mark.glyph(Icon::new(IconName::Check).size(11.));
     }
     (mark, words)
 }
@@ -1861,7 +1871,7 @@ mod tests {
     use std::{cell::RefCell, rc::Rc, time::Duration};
 
     use althar_kit::observe;
-    use gpui_kit::{VisualTestContext, accesskit, div};
+    use gpui_kit::{Modifiers, MouseButton, VisualTestContext, accesskit, div, point};
     use serde_json::json;
 
     use super::*;
@@ -2339,5 +2349,47 @@ mod tests {
         shown.keys("j escape");
         assert!(!shown.has(R::Form, "Comment on"));
         assert_eq!(shown.heard.all(), Vec::<String>::new());
+    }
+
+    /// Its lines are dragged over and copied, their numbers and signs left out, and its keys still work.
+    #[test]
+    fn copies_the_lines_dragged_over() {
+        let mut shown = show(props(json!({ "view": { "state": "ready", "lines": [
+            { "kind": "context", "old": 1, "new": 1, "text": "const limit = 5" },
+            { "kind": "removed", "old": 2, "text": "refund(charge)", "changed": [] },
+            { "kind": "added", "new": 2, "text": "await refund(charge, limit)", "changed": [] },
+        ] } })));
+        shown.text();
+        let line = |shown: &mut Shown, words: &str| {
+            shown.cx.update(|window, _| {
+                (observe::painted_text(window).into_iter())
+                    .find(|line| line.text.contains(words))
+                    .unwrap_or_else(|| panic!("{words} is drawn"))
+                    .bounds
+            })
+        };
+        let (first, last) = (line(&mut shown, "const"), line(&mut shown, "await"));
+        let from = point(first.left() + px(1.), first.center().y);
+        let to = point(last.right() + px(200.), last.center().y);
+        shown
+            .cx
+            .simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+        shown
+            .cx
+            .simulate_mouse_move(to, Some(MouseButton::Left), Modifiers::none());
+        shown
+            .cx
+            .simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+        after(Duration::ZERO, shown.cx);
+        shown.keys("secondary-c");
+        let copied = shown
+            .cx
+            .update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text()));
+        assert_eq!(
+            copied.as_deref(),
+            Some("const limit = 5\nrefund(charge)\nawait refund(charge, limit)")
+        );
+        shown.keys("up");
+        assert_eq!(shown.heard.last(), "select src/charges/limit.ts");
     }
 }
