@@ -930,7 +930,8 @@ mod tests {
     const ITEM_COUNT: usize = 2_500;
     const INVARIANT_CHECK_INTERVAL: usize = 97;
 
-    const ALL_KINDS: [PrimitiveKind; 9] = [
+    const ALL_KINDS: [PrimitiveKind; 10] = [
+        PrimitiveKind::Backdrop,
         PrimitiveKind::Shadow,
         PrimitiveKind::Quad,
         PrimitiveKind::Path,

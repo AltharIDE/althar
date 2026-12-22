@@ -66,6 +66,9 @@ pub struct Scene {
     pub subpixel_sprites: Vec<SubpixelSprite>,
     pub polychrome_sprites: Vec<PolychromeSprite>,
     pub surfaces: Vec<PaintSurface>,
+    /// What blurs what is painted under it ([`crate::Window::paint_backdrop`]). Empty but where one shows, and then a
+    /// frame costs what it always did.
+    pub backdrops: Vec<Backdrop>,
     pub native_views: Vec<PaintNativeView>,
     animations: Vec<SpriteAnimation>,
     /// What [`Self::advance_loops`] keeps moving ([`crate::Window::paint_looped`]), as it was painted.
@@ -224,6 +227,7 @@ impl Scene {
         self.subpixel_sprites.clear();
         self.polychrome_sprites.clear();
         self.surfaces.clear();
+        self.backdrops.clear();
         self.native_views.clear();
         self.animations.clear();
         self.loops.clear();
@@ -346,7 +350,10 @@ impl Scene {
                 Primitive::PolychromeSprite(one) => {
                     put(&mut self.polychrome_sprites, at, one, |it| &mut it.order)
                 }
-                Primitive::Path(_) | Primitive::Surface(_) | Primitive::NativeView(_) => {}
+                Primitive::Backdrop(_)
+                | Primitive::Path(_)
+                | Primitive::Surface(_)
+                | Primitive::NativeView(_) => {}
             }
         }
     }
@@ -423,7 +430,7 @@ impl Scene {
                 }
                 _ => continue,
             };
-            if primitive.kind() == PrimitiveKind::NativeView {
+            if primitive.kind().reads_what_is_under() {
                 self.insert_layer_part(std::mem::take(&mut part));
                 self.insert_layer_part(vec![primitive]);
             } else {
@@ -485,7 +492,8 @@ impl Scene {
         if let Some(within) = self.loop_stack.last() {
             return self.insert_in_loop(primitive, *within);
         }
-        if self.fades.is_empty() {
+        // A backdrop is drawn from all that is under it: cut in strips, it would be blurred for each.
+        if self.fades.is_empty() || primitive.kind() == PrimitiveKind::Backdrop {
             return self.insert_drawn(primitive);
         }
         // Each strip of it as opaque as it is there: the same primitive, cut to the strip.
@@ -604,7 +612,7 @@ impl Scene {
             layer.bounds = layer.bounds.join(&clipped_bounds);
             layer.max_kind = layer.max_kind.max(kind);
             layer.max_shared_kind = layer.max_shared_kind.min(kind.max_shared_kind());
-            layer.has_native_view |= kind == PrimitiveKind::NativeView;
+            layer.has_native_view |= kind.reads_what_is_under();
             let index = self.paint_operations.len();
             match layer.primitives.last_mut() {
                 Some(range) if range.end == index => range.end += 1,
@@ -627,7 +635,10 @@ impl Scene {
             Primitive::MonochromeSprite(_) => self.monochrome_sprites.len(),
             Primitive::SubpixelSprite(_) => self.subpixel_sprites.len(),
             Primitive::PolychromeSprite(_) => self.polychrome_sprites.len(),
-            Primitive::Path(_) | Primitive::Surface(_) | Primitive::NativeView(_) => return,
+            Primitive::Backdrop(_)
+            | Primitive::Path(_)
+            | Primitive::Surface(_)
+            | Primitive::NativeView(_) => return,
         };
         self.push_primitive(posed(&self.loops, &[], &looped), order);
         let mut within = Some(looped.within);
@@ -640,6 +651,7 @@ impl Scene {
 
     fn push_primitive(&mut self, primitive: Primitive, order: DrawOrder) {
         match primitive {
+            Primitive::Backdrop(backdrop) => self.backdrops.push(Backdrop { order, ..backdrop }),
             Primitive::Shadow(shadow) => self.shadows.push(Shadow { order, ..shadow }),
             Primitive::Quad(quad) => self.quads.push(Quad { order, ..quad }),
             Primitive::Path(mut path) => {
@@ -737,6 +749,7 @@ impl Scene {
             (sprite.order, sprite.tile.texture_id.index)
         });
         self.surfaces.sort_by_key(|surface| surface.order);
+        self.backdrops.sort_by_key(|backdrop| backdrop.order);
         self.native_views
             .sort_by_key(|native_view| native_view.order);
         self.keep_first_painted_native_views();
@@ -826,8 +839,28 @@ impl Scene {
         ),
         allow(dead_code)
     )]
+    /// How many quads are drawn before each backdrop, in order: a renderer that draws opaque quads ahead of the rest draws
+    /// those of each stretch alone, as a backdrop shows what is drawn before it.
+    pub fn quads_before_backdrops(&self) -> Vec<usize> {
+        let mut quads = 0;
+        let mut before = Vec::new();
+        if self.backdrops.is_empty() {
+            return before;
+        }
+        for batch in self.batches() {
+            match batch {
+                PrimitiveBatch::Quads(range) => quads = range.end,
+                PrimitiveBatch::Backdrop(_) => before.push(quads),
+                _ => {}
+            }
+        }
+        before
+    }
+
     pub fn batches(&self) -> impl Iterator<Item = PrimitiveBatch> + '_ {
         BatchIterator {
+            backdrops_start: 0,
+            backdrops_iter: self.backdrops.iter().peekable(),
             shadows_start: 0,
             shadows_iter: self.shadows.iter().peekable(),
             quads_start: 0,
@@ -910,6 +943,8 @@ pub fn quad_depth(quad_id: u32, scale: f32) -> f32 {
     allow(dead_code)
 )]
 pub(crate) enum PrimitiveKind {
+    /// Below every other, so what is painted over it in its own place in the order is drawn after it.
+    Backdrop,
     Shadow,
     #[default]
     Quad,
@@ -923,6 +958,12 @@ pub(crate) enum PrimitiveKind {
 }
 
 impl PrimitiveKind {
+    /// Whether it is drawn from what is drawn before it, or erases it: in a layer, whose primitives share a place in the
+    /// order, what is painted before it and after are placed apart.
+    fn reads_what_is_under(self) -> bool {
+        matches!(self, Self::Backdrop | Self::NativeView)
+    }
+
     /// We guarantee that overlapping primitives are drawn in paint order.
     /// But, to improve GPU draw batching, the renderer sorts primitives that
     /// share a draw order by kind, then by atlas texture, and only then in
@@ -955,6 +996,7 @@ pub(crate) enum PaintOperation {
 #[derive(Clone)]
 #[expect(missing_docs)]
 pub enum Primitive {
+    Backdrop(Backdrop),
     Shadow(Shadow),
     Quad(Quad),
     Path(PaintedPath),
@@ -970,6 +1012,7 @@ pub enum Primitive {
 impl Primitive {
     pub(crate) fn kind(&self) -> PrimitiveKind {
         match self {
+            Primitive::Backdrop(_) => PrimitiveKind::Backdrop,
             Primitive::Shadow(_) => PrimitiveKind::Shadow,
             Primitive::Quad(_) => PrimitiveKind::Quad,
             Primitive::Path(_) => PrimitiveKind::Path,
@@ -984,6 +1027,7 @@ impl Primitive {
 
     pub fn bounds(&self) -> &Bounds<ScaledPixels> {
         match self {
+            Primitive::Backdrop(backdrop) => &backdrop.bounds,
             Primitive::Shadow(shadow) => &shadow.bounds,
             Primitive::Quad(quad) => &quad.bounds,
             Primitive::Path(path) => &path.bounds,
@@ -1104,6 +1148,7 @@ impl Primitive {
     /// Cut to `bounds`, whatever it was cut to.
     pub(crate) fn cut(mut self, bounds: Bounds<ScaledPixels>) -> Primitive {
         let mask = match &mut self {
+            Primitive::Backdrop(backdrop) => &mut backdrop.content_mask,
             Primitive::Shadow(shadow) => &mut shadow.content_mask,
             Primitive::Quad(quad) => &mut quad.content_mask,
             Primitive::Path(path) => &mut path.paint.content_mask,
@@ -1126,6 +1171,7 @@ impl Primitive {
 
     pub(crate) fn round(&mut self, rounding: Rounding) {
         match self {
+            Primitive::Backdrop(backdrop) => backdrop.rounding = rounding,
             Primitive::Shadow(shadow) => shadow.rounding = rounding,
             Primitive::Quad(quad) => quad.rounding = rounding,
             Primitive::Path(path) => path.paint.rounding = rounding,
@@ -1141,6 +1187,7 @@ impl Primitive {
     /// `opacity` as opaque as it was: not a surface or a native view.
     pub(crate) fn dimmed(mut self, opacity: f32) -> Primitive {
         match &mut self {
+            Primitive::Backdrop(backdrop) => backdrop.opacity *= opacity,
             Primitive::Shadow(shadow) => shadow.color = shadow.color.opacity(opacity),
             Primitive::Quad(quad) => {
                 quad.background = quad.background.opacity(opacity);
@@ -1158,6 +1205,7 @@ impl Primitive {
 
     pub fn content_mask(&self) -> &ContentMask<ScaledPixels> {
         match self {
+            Primitive::Backdrop(backdrop) => &backdrop.content_mask,
             Primitive::Shadow(shadow) => &shadow.content_mask,
             Primitive::Quad(quad) => &quad.content_mask,
             Primitive::Path(path) => &path.paint.content_mask,
@@ -1179,6 +1227,8 @@ impl Primitive {
     allow(dead_code)
 )]
 struct BatchIterator<'a> {
+    backdrops_start: usize,
+    backdrops_iter: Peekable<slice::Iter<'a, Backdrop>>,
     shadows_start: usize,
     shadows_iter: Peekable<slice::Iter<'a, Shadow>>,
     quads_start: usize,
@@ -1204,6 +1254,10 @@ impl<'a> Iterator for BatchIterator<'a> {
 
     fn next(&mut self) -> Option<Self::Item> {
         let mut orders_and_kinds = [
+            (
+                self.backdrops_iter.peek().map(|backdrop| backdrop.order),
+                PrimitiveKind::Backdrop,
+            ),
             (
                 self.shadows_iter.peek().map(|s| s.order),
                 PrimitiveKind::Shadow,
@@ -1251,6 +1305,13 @@ impl<'a> Iterator for BatchIterator<'a> {
         };
 
         match batch_kind {
+            // Each on its own: one may be under another.
+            PrimitiveKind::Backdrop => {
+                let backdrop = self.backdrops_start;
+                self.backdrops_iter.next();
+                self.backdrops_start += 1;
+                Some(PrimitiveBatch::Backdrop(backdrop))
+            }
             PrimitiveKind::Shadow => {
                 let shadows_start = self.shadows_start;
                 let mut shadows_end = shadows_start + 1;
@@ -1414,6 +1475,8 @@ impl<'a> Iterator for BatchIterator<'a> {
 )]
 #[allow(missing_docs)]
 pub enum PrimitiveBatch {
+    /// The backdrop at this index of the scene's.
+    Backdrop(usize),
     Shadows(Range<usize>),
     Quads(Range<usize>),
     Paths(Range<usize>),
@@ -1439,6 +1502,7 @@ impl PrimitiveBatch {
     #[expect(missing_docs)]
     pub fn label(&self) -> String {
         match self {
+            Self::Backdrop(_) => "backdrop".to_owned(),
             Self::Shadows(range) => format!("shadows ({})", range.len()),
             Self::Quads(range) => format!("quads ({})", range.len()),
             Self::Paths(range) => format!("paths ({})", range.len()),
@@ -1568,6 +1632,30 @@ fn turned_corners(mut corners: Corners<ScaledPixels>, quarters: usize) -> Corner
         };
     }
     corners
+}
+
+/// A box that shows what is drawn under it blurred, as CSS's `backdrop-filter: blur() saturate()` does: what is painted
+/// in it after shows over that.
+#[derive(Default, Debug, Copy, Clone)]
+#[repr(C)]
+#[expect(missing_docs)]
+pub struct Backdrop {
+    pub order: DrawOrder,
+    /// The standard deviation of its blur, as CSS gives a `blur()`.
+    pub blur_radius: ScaledPixels,
+    pub bounds: Bounds<ScaledPixels>,
+    pub content_mask: ContentMask<ScaledPixels>,
+    pub corner_radii: Corners<ScaledPixels>,
+    pub rounding: Rounding,
+    /// How saturated what shows is: 1 as it was.
+    pub saturation: f32,
+    pub opacity: f32,
+}
+
+impl From<Backdrop> for Primitive {
+    fn from(backdrop: Backdrop) -> Self {
+        Primitive::Backdrop(backdrop)
+    }
 }
 
 /// A [`Rounding`] over what is painted, in the innermost of the outermost `depth` loops.
@@ -2177,6 +2265,40 @@ mod tests {
             batch_labels(&mut scene),
             ["quads (1)", "native views (1)", "quads (2)"]
         );
+    }
+
+    /// A backdrop is drawn after all that is painted under it and before all that is painted on it, in a layer and across
+    /// two, and a renderer is told which quads are under each.
+    #[test]
+    fn a_backdrop_is_drawn_between_what_is_under_it_and_what_is_on_it() {
+        let backdrop = |x: f32| Backdrop {
+            bounds: square(x),
+            content_mask: ContentMask { bounds: square(x) },
+            ..Backdrop::default()
+        };
+        let mut scene = Scene::default();
+        scene.push_layer();
+        scene.insert_primitive(quad(0.));
+        scene.insert_primitive(quad(0.));
+        scene.insert_primitive(backdrop(0.));
+        scene.insert_primitive(quad(0.));
+        scene.pop_layer();
+        scene.push_layer();
+        scene.insert_primitive(backdrop(0.));
+        scene.insert_primitive(quad(0.));
+        scene.pop_layer();
+        assert_eq!(
+            batch_labels(&mut scene),
+            [
+                "quads (2)",
+                "backdrop",
+                "quads (1)",
+                "backdrop",
+                "quads (1)"
+            ]
+        );
+        assert_eq!(scene.quads_before_backdrops(), [2, 3]);
+        assert!(Scene::default().quads_before_backdrops().is_empty());
     }
 
     #[test]
