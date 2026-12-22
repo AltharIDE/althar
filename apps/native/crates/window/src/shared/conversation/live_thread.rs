@@ -2,6 +2,7 @@
 //! items `useConversation` gives): each item the store holds read once for its object, the words its agent is saying and
 //! what its commands print, heard while it shows and held apart from its items.
 
+use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -307,11 +308,11 @@ impl LiveThread {
     ) -> Rc<Vec<ThreadItem>> {
         let items = self.items();
         self.follow(conversation.session_absent(), &items, sendings);
-        let items = own
-            .map(|own| with_heads_own(sendings, &items, own))
-            .filter(|with| with.len() != items.len())
-            .map(Rc::new)
-            .unwrap_or(items);
+        let with = own.and_then(|own| match with_heads_own(sendings, &items, own) {
+            Cow::Borrowed(_) => None,
+            Cow::Owned(with) => Some(Rc::new(with)),
+        });
+        let items = with.unwrap_or(items);
         if !items.iter().any(|item| conversation.withdrawn(id_of(item))) {
             return items;
         }
