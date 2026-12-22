@@ -684,10 +684,11 @@ fn file(
                         entry["rotate"] = json!(round(degrees, 100.));
                     }
                     // A pseudo-element has no box the web can read; a part turned is boxed as a browser boxes it,
-                    // round its turned corners, and one scaled, scaled.
+                    // round its turned corners, and one a transition scales, scaled: one that loops says the box
+                    // it is drawn in.
                     if !looped.pseudo {
                         let drawn = turned(row.bounds, looped.rotate.unwrap_or(0.));
-                        let drawn = match looped.scale {
+                        let drawn = match looped.scale.filter(|_| looped.settles) {
                             Some(scale) => Bounds::centered_at(
                                 drawn.center(),
                                 gpui_kit::size(drawn.size.width * scale, drawn.size.height * scale),

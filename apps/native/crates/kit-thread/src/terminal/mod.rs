@@ -13,7 +13,7 @@ use std::rc::Rc;
 use althar_kit::{
     css::{El, Module, el},
     forced::{self, Kind},
-    foundations::{Icon, IconName},
+    foundations::{IconName, Turning},
     primitives::{Pressable, Skeleton, Width},
 };
 use althar_words::words;
@@ -416,19 +416,21 @@ impl RenderOnce for Earlier {
         let (root, pointer) = pressable.build(window, cx);
         el(&STYLES, "earlier")
             .tag("button")
-            .id(self.id)
+            .id(self.id.clone())
             .attr("aria-expanded", if self.open { "true" } else { "false" })
             .pointer(pointer)
             .on(root)
             .observed()
             .child(
                 el(&STYLES, "chevron").tag("svg").styling(
-                    Icon::new(if self.open {
-                        IconName::ChevronD
-                    } else {
-                        IconName::ChevronU
-                    })
-                    .size(10.),
+                    Turning::new(
+                        (self.id, "turn"),
+                        IconName::ChevronU,
+                        IconName::ChevronD,
+                        180.,
+                        10.,
+                    )
+                    .turned(self.open),
                 ),
             )
             .text(self.label)

@@ -430,7 +430,10 @@ mod tests {
     }
 
     fn names(cx: &mut gpui_kit::VisualTestContext) -> Vec<String> {
-        nodes(cx).iter().map(|node| node.node.label().unwrap_or_default().to_owned()).collect()
+        nodes(cx)
+            .iter()
+            .map(|node| node.node.label().unwrap_or_default().to_owned())
+            .collect()
     }
 
     #[test]
