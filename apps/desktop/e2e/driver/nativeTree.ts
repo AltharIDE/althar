@@ -7,9 +7,9 @@ import type { AriaAttribute, Role, RoleOptions, TextOptions } from './app'
  *
  * A part's role is AccessKit's, named as gpui-kit names it (`checkbox`, `textinput`); its name is its label, or else
  * the text painted inside it. A part is inside another where its path in the window's elements starts with the
- * other's, as an element is inside another in the DOM; a line of text is inside a part where it was painted in the
- * part's box, as lines carry no path. Where Playwright counts a part scrolled out of view as visible, the native window
- * counts only what shows inside its clip, so `toBeVisible` asks more of it.
+ * other's, as an element is inside another in the DOM; a line of text carries no path, and is inside a part where it
+ * was painted in the part's box, or as the part was. Where Playwright counts a part scrolled out of view as visible,
+ * the native window counts only what shows inside its clip, so `toBeVisible` asks more of it.
  */
 
 export interface Box {
@@ -32,7 +32,7 @@ export interface Element {
   readonly under?: boolean
   /** The first line painted since it began: those before it are of what it is over, as a dialog is over a page. */
   readonly from?: number
-  /** The first line painted after it ended. */
+  /** One past the last line painted in it: each from `from` up to it is its own, scrolled out of it or not. */
   readonly to?: number
   /** What it is seen through: the window, or the list that scrolls it. */
   readonly clip?: Box
@@ -49,6 +49,8 @@ export interface Element {
   readonly number?: number
   /** The attributes of the web element a kit part stands for (`aria-pressed`, `aria-current`). */
   readonly attrs?: Readonly<Record<string, string>>
+  /** A picture drawn: where it is read from, and how wide it is in itself. */
+  readonly picture?: { readonly address: string; readonly width: number }
 }
 
 export interface Line {
@@ -58,12 +60,30 @@ export interface Line {
   /** All it says, where it is drawn cut short with an ellipsis; null where it is drawn whole. */
   readonly whole?: string | null
   readonly bounds: Box
+  /** What it is seen through, as an element's. */
+  readonly clip?: Box
   readonly visible: boolean
   /** Its words between what is set among them (a picker, a chip), each run where it stands; none in a line of words alone. */
   readonly runs?: ReadonlyArray<{ readonly text: string; readonly bounds: Box }>
+  /** The words of each span in it (inline code, a link), the outer before the inner. */
+  readonly spans?: ReadonlyArray<{ readonly text: string; readonly bounds: Box }>
 }
 
+/** An element of the kit's own, as the page's: what it is marked by, or the picture it draws, where it has no role. */
+export interface Mark {
+  readonly tag: string
+  readonly attrs: Readonly<Record<string, string>>
+  readonly bounds: Box
+  readonly visible: boolean
+  readonly from: number
+}
+
+/** What a marked element says of itself besides: nothing. Its path is no element's, so what is in it is told by where it is. */
+const UNSAID = { path: [], role: null, label: null, value: null, description: null, placeholder: null }
+
 export interface Tree {
+  /** Its marked elements; none said where a tree is written by hand. */
+  readonly marks?: ReadonlyArray<Mark>
   readonly width: number
   readonly height: number
   readonly scale: number
@@ -81,6 +101,7 @@ export type Step =
   | { readonly by: 'text'; readonly text: string | RegExp; readonly options: TextOptions }
   | { readonly by: 'label'; readonly text: string | RegExp; readonly options: TextOptions }
   | { readonly by: 'placeholder'; readonly text: string | RegExp; readonly options: TextOptions }
+  | { readonly by: 'marked'; readonly name: string; readonly value: string | undefined }
   | { readonly by: 'inked' }
   | { readonly by: 'first' }
   | { readonly by: 'last' }
@@ -128,6 +149,10 @@ const saidIn = (line: Line) => line.whole ?? line.text
 const paintedIn = (element: Element, line: Line) =>
   (line.at ?? Infinity) >= (element.from ?? 0) && holds(element.bounds, centre(line.bounds))
 
+/** Whether a line was painted as a part was: its own, wherever it is scrolled to. */
+const paintedAs = ({ from, to }: Element, { at }: Line) =>
+  at !== undefined && from !== undefined && to !== undefined && at >= from && at < to
+
 /** How far out of its part a line kept for a screen reader starts: its margin, as `VisuallyHidden` has it. */
 const UNSEEN = 2
 
@@ -135,18 +160,14 @@ const UNSEEN = 2
 const startsIn = (box: Box, line: Box) =>
   holds({ x: box.x - UNSEEN, y: box.y - UNSEEN, width: box.width + UNSEEN * 2, height: box.height + UNSEEN * 2 }, line)
 
-/** The lines of text painted inside a part. */
-const linesIn = (tree: Tree, element: Element) =>
-  tree.texts.flatMap(runsOf).filter((line) => paintedIn(element, line) || (!line.visible && startsIn(element.bounds, line.bounds)))
+/** Whether a line is a part's to be read: over it, or kept in it for a screen reader. */
+const readIn = (element: Element, line: Line) => paintedIn(element, line) || (!line.visible && startsIn(element.bounds, line.bounds))
 
-/** The lines painted in a part that are scrolled or cut out of its sight, which the web's text content has too. */
-const outOfSight = (tree: Tree, { bounds, from, to }: Element) =>
-  from === undefined || to === undefined
-    ? []
-    : tree.texts
-        .filter(({ at, bounds: line }) => at !== undefined && at >= from && at < to && !holds(bounds, centre(line)))
-        .filter(({ visible, bounds: line }) => visible || !startsIn(bounds, line))
-        .flatMap(runsOf)
+/** The lines of text painted inside a part. */
+const linesIn = (tree: Tree, element: Element) => tree.texts.flatMap(runsOf).filter((line) => readIn(element, line))
+
+/** Whether a line of a part is scrolled or cut out of its sight, which the web's text content has too. */
+const outOfSight = ({ bounds }: Element, line: Line) => !line.visible || !holds(bounds, centre(line.bounds))
 
 /** Whether two lines stand on one row. */
 const onOneRow = (one: Box, other: Box) => Math.abs(centre(one).y - centre(other).y) < Math.min(one.height, other.height) / 2
@@ -183,8 +204,9 @@ export const textOf = (tree: Tree, found: Found): string =>
  * scrolled away lies on the rows of what is over it.
  */
 const allIn = (tree: Tree, element: Element): ReadonlyArray<Line> => {
-  const [seen, unseen] = [linesIn(tree, element), outOfSight(tree, element)]
-  return unseen.length === 0 ? inReadingOrder(seen) : [...seen, ...unseen].toSorted((one, other) => (one.at ?? 0) - (other.at ?? 0))
+  const lines = tree.texts.flatMap(runsOf).filter((line) => readIn(element, line) || paintedAs(element, line))
+  if (!lines.some((line) => outOfSight(element, line))) return inReadingOrder(lines)
+  return lines.toSorted((one, other) => (one.at ?? 0) - (other.at ?? 0))
 }
 
 /**
@@ -228,6 +250,12 @@ export const boundsOf = (found: Found): Box => ('line' in found ? found.line.bou
 
 export const visibleOf = (found: Found): boolean => ('line' in found ? found.line.visible : found.element.visible)
 
+/** Whether a part is laid out past the window's top or bottom, to be scrolled to: visible, as Playwright has it. */
+export const past = (now: Tree, found: Found): boolean => {
+  const box = boundsOf(found)
+  return (box.y >= now.height || box.y + box.height <= 0) && box.width > 0 && box.height > 0
+}
+
 /** What Playwright's `getAttribute` reads of a part, for the ARIA states the tree has. */
 export const attributeOf = (found: Found, name: AriaAttribute): string | null => {
   if ('line' in found) return null
@@ -248,13 +276,22 @@ export const attributeOf = (found: Found, name: AriaAttribute): string | null =>
 }
 
 /** Whether `inner` is inside `outer`: `undefined` is the whole window. */
-const inside = (outer: Found | undefined, inner: Found): boolean => {
+const inside = (tree: Tree, outer: Found | undefined, inner: Found): boolean => {
   if (outer === undefined) return true
   if ('line' in outer) return false
-  if ('line' in inner) return paintedIn(outer.element, inner.line)
-  const { path } = outer.element
-  return inner.element.path.length > path.length && path.every((id, index) => inner.element.path[index] === id)
+  const { element } = outer
+  if (!('line' in inner)) return under(element, inner.element)
+  const { line } = inner
+  if (paintedIn(element, line) || paintedAs(element, line)) return true
+  // Scrolled out of it, a line stands past its box: it is still inside where a part of it that scrolled out holds it.
+  return !line.visible && tree.elements.some((part) => !part.visible && under(element, part) && paintedIn(part, line))
 }
+
+/** Whether a part is under another in the window's elements; one of the two marked rather than an element, by where it is. */
+const under = (outer: Element, part: Element) =>
+  outer.path.length === 0 || part.path.length === 0
+    ? outer !== part && holds(outer.bounds, centre(part.bounds))
+    : part.path.length > outer.path.length && outer.path.every((id, index) => part.path[index] === id)
 
 /** In the window's order: top to bottom, then left to right, each once. */
 const ordered = (found: ReadonlyArray<Found>): Array<Found> => {
@@ -320,7 +357,6 @@ const joined = (lines: ReadonlyArray<Line>): Line => {
   return {
     // A word broken after its own hyphen goes on, on the next line; any other line ends at a space.
     text: lines.reduce((said, line) => (said === '' || /\S-$/.test(said) ? said + line.text.trim() : `${said} ${line.text.trim()}`), ''),
-    at: lines[0]?.at,
     bounds: {
       x,
       y,
@@ -329,24 +365,46 @@ const joined = (lines: ReadonlyArray<Line>): Line => {
     },
     visible: lines.some((line) => line.visible),
     ...(lines[0]?.at === undefined ? {} : { at: lines[0].at }),
+    ...(lines[0]?.clip === undefined ? {} : { clip: lines[0].clip }),
   }
 }
 
+/** The spans of a line that say what is looked for, an element each on the web: of one inside another, the inner. */
+const spansSaying = (line: Line, says: (text: string) => boolean): ReadonlyArray<Line> => {
+  const saying = (line.spans ?? []).filter((span) => says(span.text))
+  return saying
+    .filter((span, at) => !saying.slice(at + 1).some((inner) => holds(span.bounds, centre(inner.bounds))))
+    .map(({ text, bounds }) => ({ ...line, text, bounds, whole: null, runs: [], spans: [] }))
+}
+
 /** What a step that looks for parts finds in the whole window, wherever it looks from. */
-const candidatesOf = (tree: Tree, step: Extract<Step, { by: 'role' | 'text' | 'label' | 'placeholder' }>): ReadonlyArray<Found> => {
+const candidatesOf = (
+  tree: Tree,
+  step: Extract<Step, { by: 'role' | 'text' | 'label' | 'placeholder' | 'marked' }>,
+): ReadonlyArray<Found> => {
   if (step.by === 'role') return byRole(tree, step.role, step.options).map((element) => ({ element }))
   if (step.by === 'text') {
+    const wanted = (text: string) => matches(text, step.text, step.options.exact)
     // A line drawn cut short is found by all it says, as the page's text is whole however it is drawn.
-    const says = (line: Line) => [line.text, saidIn(line), saidOf(tree, line)].some((said) => matches(said, step.text, step.options.exact))
+    const says = (line: Line) => [line.text, saidIn(line), saidOf(tree, line)].some(wanted)
     // A sentence set over several lines is found whole, where no line of it is what is looked for.
     return paragraphsOf(tree.texts)
       .flatMap((lines) => {
-        const said = lines.filter(says)
+        const said = lines.flatMap((line) => {
+          const spans = spansSaying(line, wanted)
+          return spans.length > 0 ? spans : says(line) ? [line] : []
+        })
         const whole = joined(lines)
-        return said.length > 0 || lines.length === 1 ? said : says(whole) ? [whole] : []
+        if (said.length > 0) return said
+        if (lines.length > 1 && says(whole)) return [whole]
+        return []
       })
       .map((line) => ({ line }))
   }
+  if (step.by === 'marked')
+    return (tree.marks ?? [])
+      .filter(({ attrs }) => attrs[step.name] !== undefined && (step.value === undefined || attrs[step.name] === step.value))
+      .map((mark) => ({ element: { ...UNSAID, ...mark } }))
   // A field's label is its name; a placeholder is kept apart from it.
   return tree.elements
     .filter((element) => {
@@ -361,9 +419,9 @@ export const resolve = (tree: Tree, steps: ReadonlyArray<Step>, from?: Found): A
   let found: Array<Found | undefined> = [from]
   for (const step of steps) {
     const scopes = found
-    if (step.by === 'role' || step.by === 'text' || step.by === 'label' || step.by === 'placeholder') {
+    if (step.by === 'role' || step.by === 'text' || step.by === 'label' || step.by === 'placeholder' || step.by === 'marked') {
       const candidates = candidatesOf(tree, step)
-      found = ordered(candidates.filter((candidate) => scopes.some((scope) => inside(scope, candidate))))
+      found = ordered(candidates.filter((candidate) => scopes.some((scope) => inside(tree, scope, candidate))))
     } else {
       const some = found.filter((one): one is Found => one !== undefined)
       if (step.by === 'inked') found = some.filter((one) => 'element' in one && one.element.attrs?.['data-inked'] !== undefined)
@@ -377,7 +435,7 @@ export const resolve = (tree: Tree, steps: ReadonlyArray<Step>, from?: Found): A
           (one) =>
             (hasText === undefined || matches(textOf(tree, one), hasText)) &&
             (has === undefined || resolve(tree, has, one).length > 0) &&
-            (visible === undefined || visibleOf(one) === visible),
+            (visible === undefined || (visibleOf(one) || past(tree, one)) === visible),
         )
       }
     }

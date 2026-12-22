@@ -77,6 +77,44 @@ fn apply_contrast_and_gamma_correction3(sample: vec3<f32>, color: vec3<f32>, enh
     return apply_alpha_correction3(contrasted, color, gamma_ratios);
 }
 
+// How much of a pixel `coverage` of it is drawn as in a colour this light, as Skia corrects text for a screen: its
+// contrast and its gamma, for the colour on its opposite (SkMaskGamma).
+fn skia_correction(coverage: f32, lightness: f32) -> f32 {
+    if (coverage <= 0.0) {
+        return 0.0;
+    }
+    let gamma = gamma_params.text_gamma;
+    // Skia keeps a table for each of eight.
+    let ink = floor(min(lightness * 255.0 + 0.5, 255.0) / 32.0) / 7.0;
+    let paper = 1.0 - ink;
+    let linear_ink = pow(ink, gamma);
+    let linear_paper = pow(paper, gamma);
+    let contrasted = coverage + (1.0 - coverage) * gamma_params.text_contrast * linear_paper * coverage;
+    let drawn = pow(mix(linear_paper, linear_ink, contrasted), 1.0 / gamma);
+    return saturate((drawn - paper) / (ink - paper));
+}
+
+// A glyph's coverage in this colour, corrected as the platform's browser corrects it.
+fn text_alpha(coverage: f32, color: vec3<f32>) -> f32 {
+    if (gamma_params.text_gamma <= 0.0) {
+        return apply_contrast_and_gamma_correction(coverage, color, gamma_params.grayscale_enhanced_contrast, gamma_params.gamma_ratios);
+    }
+    let gamma = gamma_params.text_gamma;
+    let luminance = dot(pow(color, vec3<f32>(gamma)), vec3<f32>(0.2126, 0.7152, 0.0722));
+    return skia_correction(coverage, pow(luminance, 1.0 / gamma));
+}
+
+fn text_alpha3(coverage: vec3<f32>, color: vec3<f32>) -> vec3<f32> {
+    if (gamma_params.text_gamma <= 0.0) {
+        return apply_contrast_and_gamma_correction3(coverage, color, gamma_params.subpixel_enhanced_contrast, gamma_params.gamma_ratios);
+    }
+    return vec3<f32>(
+        skia_correction(coverage.r, color.r),
+        skia_correction(coverage.g, color.g),
+        skia_correction(coverage.b, color.b),
+    );
+}
+
 struct GlobalParams {
     viewport_size: vec2<f32>,
     path_paint_base: u32,
@@ -92,7 +130,12 @@ struct GammaParams {
     grayscale_enhanced_contrast: f32,
     subpixel_enhanced_contrast: f32,
     is_bgr: u32,
-    pad: u32,
+    // Text corrected as Skia does, where this is over 0, and not as DirectWrite.
+    text_gamma: f32,
+    text_contrast: f32,
+    pad_x: u32,
+    pad_y: u32,
+    pad_z: u32,
 }
 
 @group(0) @binding(0) var<uniform> globals: GlobalParams;
@@ -366,6 +409,24 @@ fn quad_sdf(point: vec2<f32>, bounds: Bounds, corner_radii: Corners) -> f32 {
     return quad_sdf_impl(corner_center_to_point, corner_radius);
 }
 
+// The round corners of a box that clips what is drawn in it.
+struct Rounding {
+    bounds: Bounds,
+    corner_radii: Corners,
+}
+
+fn is_rounded(rounding: Rounding) -> bool {
+    return has_rounded_corners(rounding.corner_radii);
+}
+
+// How much of the pixel at `position` is inside a box's round corners.
+fn rounding_alpha(position: vec2<f32>, rounding: Rounding) -> f32 {
+    if (!is_rounded(rounding)) {
+        return 1.0;
+    }
+    return saturate(0.5 - quad_sdf(position, rounding.bounds, rounding.corner_radii));
+}
+
 fn quad_sdf_impl(corner_center_to_point: vec2<f32>, corner_radius: f32) -> f32 {
     if (corner_radius == 0.0) {
         // Fast path for unrounded corners.
@@ -391,6 +452,11 @@ fn blend_color(color: vec4<f32>, alpha_factor: f32) -> vec4<f32> {
     return vec4<f32>(color.rgb * multiplier, alpha);
 }
 
+// `rounding_alpha` as what a color `blend_color` made is multiplied by.
+fn rounding_factor(position: vec2<f32>, rounding: Rounding) -> vec4<f32> {
+    let alpha = rounding_alpha(position, rounding);
+    return vec4<f32>(vec3<f32>(select(1.0, alpha, globals.premultiplied_alpha != 0u)), alpha);
+}
 
 struct PreparedBackground {
     color0: vec4<f32>,
@@ -525,6 +591,7 @@ struct Quad {
     border_color: Hsla,
     corner_radii: Corners,
     border_widths: Edges,
+    rounding: Rounding,
 }
 
 fn has_rounded_corners(corner_radii: Corners) -> bool {
@@ -556,7 +623,8 @@ fn is_opaque_rectangle(quad: Quad) -> bool {
     return quad.background.tag == 0u
         && quad.background.solid.a >= 1.0
         && !has_rounded_corners(quad.corner_radii)
-        && !has_border(quad.border_widths);
+        && !has_border(quad.border_widths)
+        && !is_rounded(quad.rounding);
 }
 
 struct QuadVarying {
@@ -585,7 +653,7 @@ fn vs_quad(@builtin(vertex_index) vertex_id: u32, @builtin(instance_index) insta
     out.position.z = quad_depth(instance_id);
 
     out.border_color = hsla_to_rgba(quad.border_color);
-    let simple = !is_shaped(quad) && quad.background.tag == 0u;
+    let simple = !is_shaped(quad) && quad.background.tag == 0u && !is_rounded(quad.rounding);
     out.quad_id = instance_id | select(0u, SIMPLE_PRIMITIVE_FLAG, simple);
     let background = prepare_background(quad.background);
     out.background_color0 = background.color0;
@@ -601,6 +669,10 @@ fn fs_quad(input: QuadVarying) -> @location(0) vec4<f32> {
     }
 
     let quad = load_quad(input.quad_id);
+    return quad_color(input, quad) * rounding_factor(input.position.xy, quad.rounding);
+}
+
+fn quad_color(input: QuadVarying, quad: Quad) -> vec4<f32> {
     let prepared = PreparedBackground(input.background_color0, input.background_color1,
         input.background_tag);
     let background = background_color(prepared, quad.background, quad.bounds, input.position.xy);
@@ -894,6 +966,7 @@ struct Shadow {
     // 0 = drop shadow, 1 = inset shadow.
     inset: u32,
     pad: u32, // align to 8 bytes
+    rounding: Rounding,
 }
 
 struct ShadowVarying {
@@ -1015,6 +1088,7 @@ fn fs_shadow(input: ShadowVarying) -> @location(0) vec4<f32> {
         let element_distance = quad_sdf(input.position.xy, shadow.element_bounds, shadow.corner_radii);
         alpha *= saturate(0.5 + element_distance);
     }
+    alpha *= rounding_alpha(input.position.xy, shadow.rounding);
 
     return blend_color(input.color, alpha);
 }
@@ -1048,6 +1122,7 @@ struct PathPaint {
     color: Background,
     even_odd: u32,
     pad: u32,
+    rounding: Rounding,
 }
 
 struct PathTileVarying {
@@ -1058,6 +1133,7 @@ struct PathTileVarying {
     @location(2) @interpolate(flat) background_color1: vec4<f32>,
     @location(3) @interpolate(flat) background_tag: u32,
     @location(4) @interpolate(flat) curve_box: vec4<f32>,
+    @location(5) @interpolate(flat) rounded: u32,
 }
 
 @vertex
@@ -1078,6 +1154,7 @@ fn vs_path_tile(@builtin(vertex_index) vertex_id: u32, @builtin(instance_index) 
     out.position = to_device_position_impl(position);
     out.tile_id = instance_id;
     out.curve_box = vec4<f32>(tile.curves_top_left, tile.curves_bottom_right);
+    out.rounded = select(0u, 1u, is_rounded(paint.rounding));
     let background = prepare_background(paint.color);
     out.background_color0 = background.color0;
     out.background_color1 = background.color1;
@@ -1150,7 +1227,7 @@ fn correct_for_endpoint(endpoint: vec2<f32>, step: f32, reference: vec2<f32>, ce
 @fragment
 fn fs_path_tile(input: PathTileVarying) -> @location(0) vec4<f32> {
     let center = floor(input.position.xy) + 0.5;
-    if (input.background_tag == 0u
+    if (input.background_tag == 0u && input.rounded == 0u
         && (any(center < input.curve_box.xy) || any(center > input.curve_box.zw))) {
         return blend_color(input.background_color0, 1.0);
     }
@@ -1189,7 +1266,7 @@ fn fs_path_tile(input: PathTileVarying) -> @location(0) vec4<f32> {
     let prepared = PreparedBackground(input.background_color0, input.background_color1,
         input.background_tag);
     let color = background_color(prepared, paint.color, paint.bounds, input.position.xy);
-    return blend_color(color, coverage);
+    return blend_color(color, coverage * rounding_alpha(input.position.xy, paint.rounding));
 }
 
 // --- underlines --- //
@@ -1202,6 +1279,7 @@ struct Underline {
     color: Hsla,
     thickness: f32,
     wavy: u32,
+    rounding: Rounding,
 }
 
 
@@ -1220,7 +1298,8 @@ fn vs_underline(@builtin(vertex_index) vertex_id: u32, @builtin(instance_index) 
     let clipped = clip_to_mask(unit_vertex, underline.bounds, underline.content_mask);
     out.position = to_device_position_impl(clipped.position);
     out.color = hsla_to_rgba(underline.color);
-    out.underline_id = instance_id | select(0u, SIMPLE_PRIMITIVE_FLAG, underline.wavy == 0u);
+    out.underline_id = instance_id | select(0u, SIMPLE_PRIMITIVE_FLAG,
+        underline.wavy == 0u && !is_rounded(underline.rounding));
     return out;
 }
 
@@ -1234,6 +1313,10 @@ fn fs_underline(input: UnderlineVarying) -> @location(0) vec4<f32> {
     }
 
     let underline = load_underline(input.underline_id);
+    let rounding = rounding_alpha(input.position.xy, underline.rounding);
+    if (underline.wavy == 0u) {
+        return blend_color(input.color, rounding);
+    }
     let half_thickness = underline.thickness * 0.5;
 
     let st = (input.position.xy - underline.bounds.origin) / underline.bounds.size.y - vec2<f32>(0.0, 0.5);
@@ -1247,19 +1330,21 @@ fn fs_underline(input: UnderlineVarying) -> @location(0) vec4<f32> {
     let distance_from_top_border = distance_in_pixels - half_thickness;
     let distance_from_bottom_border = distance_in_pixels + half_thickness;
     let alpha = saturate(0.5 - max(-distance_from_bottom_border, distance_from_top_border));
-    return blend_color(input.color, alpha);
+    return blend_color(input.color, alpha * rounding);
 }
 
 // --- monochrome sprites --- //
 
 struct MonochromeSprite {
     order: u32,
-    pad: u32,
+    // The highest bit says it is of a shape, not of a glyph.
+    kind: u32,
     tile: AtlasTile,
     bounds: Bounds,
     content_mask: Bounds,
     color: Hsla,
     transformation: TransformationMatrix,
+    rounding: Rounding,
 }
 
 
@@ -1267,7 +1352,10 @@ struct MonoSpriteVarying {
     @builtin(position) position: vec4<f32>,
     @location(0) tile_position: vec2<f32>,
     @location(1) @interpolate(flat) color: vec4<f32>,
+    // The sprite whose round clip cuts it, and one more; 0 for none.
+    @location(2) @interpolate(flat) rounded: u32,
     @location(3) clip_distances: vec4<f32>,
+    @location(4) @interpolate(flat) is_shape: u32,
 }
 
 @vertex
@@ -1281,20 +1369,34 @@ fn vs_mono_sprite(@builtin(vertex_index) vertex_id: u32, @builtin(instance_index
     out.tile_position = to_tile_position(unit_vertex, sprite.tile);
     out.color = hsla_to_rgba(sprite.color);
     out.clip_distances = distance_from_clip_rect_transformed(unit_vertex, sprite.bounds, sprite.content_mask, sprite.transformation);
+    out.rounded = select(0u, instance_id + 1u, is_rounded(sprite.rounding));
+    out.is_shape = sprite.kind >> 31u;
     return out;
+}
+
+// How much of a pixel of a glyph is inside the round corners that clip it.
+fn mono_sprite_rounding(input: MonoSpriteVarying) -> f32 {
+    if (input.rounded == 0u) {
+        return 1.0;
+    }
+    return rounding_alpha(input.position.xy, load_mono_sprite(input.rounded - 1u).rounding);
 }
 
 @fragment
 fn fs_mono_sprite(input: MonoSpriteVarying) -> @location(0) vec4<f32> {
     let sample = textureSample(t_sprite, s_sprite, input.tile_position).r;
-    let alpha_corrected = apply_contrast_and_gamma_correction(sample, input.color.rgb, gamma_params.grayscale_enhanced_contrast, gamma_params.gamma_ratios);
+    // A shape is drawn as a path is, by its coverage alone.
+    var alpha_corrected = sample;
+    if (input.is_shape == 0u) {
+        alpha_corrected = text_alpha(sample, input.color.rgb);
+    }
 
     // Alpha clip after using the derivatives.
     if (any(input.clip_distances < vec4<f32>(0.0))) {
         return vec4<f32>(0.0);
     }
 
-    return blend_color(input.color, alpha_corrected);
+    return blend_color(input.color, alpha_corrected * mono_sprite_rounding(input));
 }
 
 // --- polychrome sprites --- //
@@ -1308,6 +1410,7 @@ struct PolychromeSprite {
     bounds: Bounds,
     content_mask: Bounds,
     corner_radii: Corners,
+    rounding: Rounding,
 }
 
 
@@ -1327,7 +1430,8 @@ fn vs_poly_sprite(@builtin(vertex_index) vertex_id: u32, @builtin(instance_index
     let clipped = clip_to_mask(unit_vertex, sprite.bounds, sprite.content_mask);
     out.position = to_device_position_impl(clipped.position);
     out.tile_position = to_tile_position(clipped.unit_vertex, sprite.tile);
-    let simple = !has_rounded_corners(sprite.corner_radii) && sprite.grayscale == 0u;
+    let simple = !has_rounded_corners(sprite.corner_radii) && sprite.grayscale == 0u
+        && !is_rounded(sprite.rounding);
     out.sprite_id = instance_id | select(0u, SIMPLE_PRIMITIVE_FLAG, simple);
     out.opacity = sprite.opacity;
     return out;
@@ -1345,7 +1449,8 @@ fn fs_poly_sprite(input: PolySpriteVarying) -> @location(0) vec4<f32> {
         color = vec4<f32>(vec3<f32>(dot(color.rgb, GRAYSCALE_FACTORS)), color.a);
     }
     let distance = quad_sdf(input.position.xy, sprite.bounds, sprite.corner_radii);
-    return blend_color(color, input.opacity * saturate(0.5 - distance));
+    let rounding = rounding_alpha(input.position.xy, sprite.rounding);
+    return blend_color(color, input.opacity * saturate(0.5 - distance) * rounding);
 }
 
 // --- surfaces --- //
@@ -1353,6 +1458,8 @@ fn fs_poly_sprite(input: PolySpriteVarying) -> @location(0) vec4<f32> {
 struct SurfaceParams {
     bounds: Bounds,
     content_mask: Bounds,
+    rounding_bounds: Bounds,
+    rounding_radii: vec4<f32>,
 }
 
 @group(1) @binding(0) var<uniform> surface_locals: SurfaceParams;
@@ -1391,5 +1498,7 @@ fn fs_surface(input: SurfaceVarying) -> @location(0) vec4<f32> {
         textureSampleLevel(t_cb_cr, s_surface, input.texture_position, 0.0).rg,
         1.0);
 
-    return ycbcr_to_RGB * y_cb_cr;
+    let radii = surface_locals.rounding_radii;
+    let rounding = Rounding(surface_locals.rounding_bounds, Corners(radii.x, radii.y, radii.z, radii.w));
+    return ycbcr_to_RGB * y_cb_cr * rounding_factor(input.position.xy, rounding);
 }

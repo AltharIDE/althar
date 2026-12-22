@@ -10,12 +10,23 @@ pub fn register(registry: &mut Registry) {
 }
 
 fn chat_list(props: &Props, _: &mut Window, _: &mut App) -> AnyElement {
-    let mut list = ChatList::new(props.id(), props.de::<ChatListProps>());
+    chat_list_of(props, props.de())
+}
+
+/// The list a story gives, showing what `given` says.
+pub fn chat_list_of(props: &Props, given: ChatListProps) -> AnyElement {
+    let mut list = ChatList::new(props.id(), given);
     if let Some(on_open) = props.handler("onOpen") {
-        list = list.on_open(move |id, _, _| on_open.call(id.to_string()));
+        list = list.on_open(move |id, window, _| {
+            on_open.call(id.to_string());
+            window.refresh();
+        });
     }
     if let Some(on_new) = props.handler("onNew") {
-        list = list.on_new(move |_, _| on_new.call(()));
+        list = list.on_new(move |window, _| {
+            on_new.call(());
+            window.refresh();
+        });
     }
     if let Some(on_pin) = props.handler("onPin") {
         list = list.on_pin(move |id, pinned, _, _| on_pin.call((id.to_string(), pinned)));

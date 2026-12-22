@@ -6,7 +6,7 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
-use althar_contract::{BoardCall, BoardTask, CanvasSummary};
+use althar_contract::{BoardCall, BoardTask, CanvasKind as WireKind, CanvasSummary};
 use althar_kit::css::El;
 use althar_kit::foundations::vocabulary::{
     BoardLane, Outcome, TaskKind, TaskStatus as KitStatus, TrackStep, Wait,
@@ -50,6 +50,7 @@ use super::model::AnswersArtifact;
 use crate::features::team::view::{RowTeam, team_menu};
 use crate::features::team::{How, can_hold, team_change_of};
 use crate::shared::calls::takes_done;
+use crate::shared::items::images::picture_url;
 use crate::shared::models::agents::{
     at_once_words, busy_words, held_why_words, in_line_words, reconnects_words, waits_words,
     worker_wait_words,
@@ -553,6 +554,7 @@ fn card_kit(draw: &Draw, key: &str, task_id: &str, thread_id: &str, card: &Card)
         current: draw.is_current(thread_id),
     };
     let mut kit = BoardCard::new(ElementId::from(SharedString::from(base.clone())), props)
+        .moves(task_id.to_owned())
         .on_open(draw.open(thread_id));
     if let Some(parent) = &card.started_by_thread {
         kit = kit.on_open_started_by(draw.open(parent));
@@ -1359,6 +1361,7 @@ fn artifact(
             ..BoardCardProps::default()
         };
         return BoardCard::new(id_of("artifact", &work.task_id), props)
+            .moves(work.task_id.clone())
             .on_open(open)
             .into_any_element();
     };
@@ -1367,6 +1370,12 @@ fn artifact(
         tile.title,
         tile.asks,
         tile.word,
+    )
+    // A drawn page's picture is the app's to keep: until it says one, the artifact's glyph stands for it.
+    .picture(
+        (canvas.map(|canvas| &canvas.latest))
+            .filter(|latest| latest.kind == WireKind::Picture)
+            .map(|latest| picture_url(&latest.entry_sha256, true).into()),
     )
     .on_open(open);
     match (tile.question, call) {
@@ -1716,7 +1725,8 @@ fn settled_lane(shown: &BoardShown<'_>, draw: &Draw) -> BoardColumn {
 
 /// The board: its four lanes, each collapsed to a rail where the person collapsed it or there is no room for it.
 ///
-/// Gaps, each of a part the renderer has that isn't ported: an artifact's picture (`ArtifactPicture`), a title an agent
+/// Gaps, each of a part the renderer has that isn't ported: a drawn page's picture on its artifact's tile (`host.canvases.picture`, which
+/// the native app doesn't keep yet), a title an agent
 /// renamed (`useTaskTitle`), and a settled row's move-in (`data-move-seen`).
 pub fn board(shown: &BoardShown<'_>, on: On, on_move: OnMove) -> AnyElement {
     let draw = Draw {

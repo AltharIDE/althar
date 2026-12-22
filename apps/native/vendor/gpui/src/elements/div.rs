@@ -2144,6 +2144,7 @@ impl Element for Div {
                 if style.display == Display::None {
                     return hitbox;
                 }
+                window.stack_content();
 
                 window.with_image_cache(image_cache, |window| {
                     window.with_element_offset(scroll_offset, |window| {
@@ -2514,8 +2515,9 @@ impl Interactivity {
                 }
 
                 window.with_text_style(style.text_style().cloned(), |window| {
-                    window.with_content_mask(
+                    window.with_rounded_mask(
                         style.overflow_mask(bounds, window.rem_size()),
+                        style.overflow_radii(bounds.size, window.rem_size()),
                         |window| {
                             let hitbox = if self.should_insert_hitbox(&style, window, cx) {
                                 Some(window.insert_hitbox(bounds, self.hitbox_behavior))
@@ -2698,8 +2700,9 @@ impl Interactivity {
                 window.with_element_opacity(style.opacity, |window| {
                     style.paint(bounds, window, cx, |window: &mut Window, cx: &mut App| {
                         window.with_text_style(style.text_style().cloned(), |window| {
-                            window.with_content_mask(
+                            window.with_rounded_mask(
                                 style.overflow_mask(bounds, window.rem_size()),
+                                style.overflow_radii(bounds.size, window.rem_size()),
                                 |window| {
                                     window.with_tab_group(tab_group, |window| {
                                         // Register the container's own focus handle *inside* its
@@ -2766,6 +2769,7 @@ impl Interactivity {
                                             }
                                         }
 
+                                        window.stack_content();
                                         f(&style, window, cx);
 
                                         if let Some(_hitbox) = hitbox {

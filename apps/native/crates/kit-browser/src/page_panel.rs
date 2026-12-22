@@ -10,6 +10,7 @@
 //! focused, the full address, selected; what was typed and not sent is kept while focus goes and comes back, and
 //! dropped when it is sent, put back with Escape, or the page goes elsewhere while the field is at rest.
 
+use std::cell::Cell;
 use std::rc::Rc;
 
 use althar_kit::{
@@ -81,6 +82,15 @@ pub struct PagePanelProps {
     pub comment_key: Option<SharedString>,
     #[serde(default)]
     pub docked: Option<Docked>,
+    /// Whose session it is, as the session's facts are headed; a task's unless it says.
+    #[serde(default)]
+    pub session_title: Option<SharedString>,
+    /// What it is apart from, in its facts; a task's unless it says.
+    #[serde(default)]
+    pub session_apart: Option<SharedString>,
+    /// What takes it back from its tab; "Back beside the conversation" unless it says.
+    #[serde(default)]
+    pub beside_label: Option<SharedString>,
 }
 
 type Act = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -103,6 +113,7 @@ pub struct PagePanel {
     on_outside: Option<Act>,
     on_dock: Option<Act>,
     on_close: Option<Act>,
+    asks_address: Option<Rc<Cell<bool>>>,
     line: Option<AnyElement>,
     children: Vec<AnyElement>,
     style: StyleRefinement,
@@ -125,10 +136,17 @@ impl PagePanel {
             on_outside: None,
             on_dock: None,
             on_close: None,
+            asks_address: None,
             line: None,
             children: Vec::new(),
             style: StyleRefinement::default(),
         }
+    }
+
+    /// Gives the address the keys as the panel is next drawn, once this says so; it is let go then.
+    pub fn asks_address(mut self, asks: Rc<Cell<bool>>) -> PagePanel {
+        self.asks_address = Some(asks);
+        self
     }
 
     pub fn on_back(mut self, on: impl Fn(&mut Window, &mut App) + 'static) -> PagePanel {
@@ -366,7 +384,13 @@ impl RenderOnce for PagePanel {
         });
         // Focus coming and going, as the field's own: it shows the full address, selected, or what was typed and not
         // sent, with its caret at the end; at rest it shows the page's address.
-        let focused = input.read(cx).focus_handle(cx).is_focused(window);
+        let handle = input.read(cx).focus_handle(cx);
+        if (self.asks_address.as_ref()).is_some_and(|asks| asks.take()) {
+            // Once this is drawn: what is drawn says what has the keys as it began.
+            let asked = handle.clone();
+            window.defer(cx, move |window, cx| window.focus(&asked, cx));
+        }
+        let focused = handle.is_focused(window);
         if focused != kept.read(cx).focused {
             kept.update(cx, |kept, _| {
                 kept.focused = focused;
@@ -500,16 +524,18 @@ impl RenderOnce for PagePanel {
             };
             el(&STYLES, "facts")
                 .child(
-                    el(&STYLES, "factsTitle")
-                        .tag("strong")
-                        .text(t.session_title),
+                    el(&STYLES, "factsTitle").tag("strong").text(
+                        (props.session_title.clone()).unwrap_or_else(|| t.session_title.into()),
+                    ),
                 )
                 .child(
                     El::new()
                         .tag("ul")
                         .on(div().id((id.clone(), "facts")).role(Role::List))
                         .observed()
-                        .child(item("apart").text(t.session_apart))
+                        .child(item("apart").text(
+                            (props.session_apart.clone()).unwrap_or_else(|| t.session_apart.into()),
+                        ))
                         .child({
                             let li =
                                 item("kept").text(SharedString::from(t.session_kept(&props.keep)));
@@ -545,6 +571,7 @@ impl RenderOnce for PagePanel {
             .on(div()
                 .id((id.clone(), "address"))
                 .role(Role::TextInput)
+                .track_focus(&handle)
                 .aria_label(t.address)
                 .aria_placeholder(t.address)
                 .aria_value(shown.clone()))
@@ -683,8 +710,11 @@ impl RenderOnce for PagePanel {
         }
         if let (Some(docked), Some(dock)) = (props.docked, self.on_dock.clone()) {
             let (icon, label) = match docked {
-                Docked::Beside => (IconName::Tab, t.tab),
-                Docked::Tab => (IconName::Beside, t.beside),
+                Docked::Beside => (IconName::Tab, SharedString::from(t.tab)),
+                Docked::Tab => (
+                    IconName::Beside,
+                    (props.beside_label.clone()).unwrap_or_else(|| t.beside.into()),
+                ),
             };
             actions.push(
                 IconButton::new((id.clone(), "dock"), icon, label)
@@ -881,6 +911,7 @@ mod tests {
         docked: Option<Docked>,
         host_gives: bool,
         stop: bool,
+        asks: Rc<std::cell::Cell<bool>>,
     }
 
     impl Default for Setting {
@@ -894,6 +925,7 @@ mod tests {
                 docked: None,
                 host_gives: false,
                 stop: false,
+                asks: Rc::default(),
             }
         }
     }
@@ -934,8 +966,12 @@ mod tests {
                 pointing: setting.pointing,
                 comment_key: None,
                 docked: setting.docked,
+                session_title: None,
+                session_apart: None,
+                beside_label: None,
             },
         )
+        .asks_address(setting.asks.clone())
         .on_back(on("back"))
         .on_forward(on("forward"))
         .on_reload(on("reload"))
@@ -1030,6 +1066,24 @@ mod tests {
             *log.borrow(),
             vec!["navigate file:///etc/hosts".to_string()]
         );
+    }
+
+    #[test]
+    fn its_address_has_the_keys_once_asked_for_and_is_not_asked_for_again() {
+        let (setting, log) = (Rc::new(RefCell::new(Setting::default())), Log::default());
+        let mut app = app();
+        let cx = shown(&setting, &log, &mut app);
+        setting.borrow().asks.set(true);
+        for _ in 0..2 {
+            frame(cx);
+            cx.run_until_parked();
+        }
+        frame(cx);
+        assert_eq!(value(cx), "http://localhost:5173/refunds");
+        type_in("localhost:3000", cx);
+        assert_eq!(value(cx), "localhost:3000");
+        blur(cx);
+        assert_eq!(value(cx), "localhost:5173/refunds");
     }
 
     #[test]

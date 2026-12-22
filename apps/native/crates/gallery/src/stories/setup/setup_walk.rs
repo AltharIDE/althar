@@ -2,6 +2,7 @@
 //! fingerprint>{note}</SetupHostKey>`, and the stories' own `Walk`: a board over the walk's fields or its steps.
 
 use althar_kit::{
+    css::El,
     foundations::IconName,
     primitives::{Field, SegmentedOption},
 };
@@ -56,7 +57,7 @@ fn setup_host_key(props: &Props, _: &mut Window, _: &mut App) -> AnyElement {
         props.text("fingerprint"),
     );
     if let Some(note) = props.node("children") {
-        key = key.note(note);
+        key = key.note(El::new().tag("span").element(note));
     }
     key.into_any_element()
 }

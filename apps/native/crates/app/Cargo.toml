@@ -49,6 +49,8 @@ global-hotkey = "=0.11.0"
 image = { version = "=0.25.10", default-features = false }
 # When a season's icon ends, as the shell's icons read it.
 jiff.workspace = true
+# The person's languages, as a Mac and Windows list them: the version the tree has already.
+sys-locale = "=0.3.2"
 
 [target.'cfg(unix)'.dependencies]
 libc = "=0.2.192"
@@ -112,7 +114,14 @@ image = { version = "=0.25.10", default-features = false, features = ["ico", "pn
 [features]
 # What the specs and the memory budget drive the app through (docs/plans/native.md, "C4. Budgets"): a driver on a socket
 # or stdin, speaking gpui-kit's protocol with the app's own commands besides. A release never has it.
-test-hooks = ["dep:althar-kit-thread", "gpui-kit/driver", "althar-kit/test-support", "althar-shell/test-hooks", "althar-window/test-hooks"]
+test-hooks = [
+  "dep:althar-kit-thread",
+  "gpui-kit/driver",
+  "althar-kit/test-support",
+  "althar-shell/test-hooks",
+  "althar-window/test-hooks",
+  "althar-web/test-hooks",
+]
 
 # The app's own tests: the window's drafts on the store's test runtime.
 [dev-dependencies]

@@ -90,6 +90,14 @@ CRATES = [
         [],
         [],
     ),
+    # What draws Windows' windows: its shaders read the scene's records as `gpui` lays them out.
+    (
+        "gpui_renderer_d3d11",
+        "0.3.0",
+        "45d177a9bb51b2ce8ec40209b89bee463d9571e4cb6844546ee8455512e07447",
+        [],
+        [],
+    ),
     (
         "taffy",
         "0.16.1",

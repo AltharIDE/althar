@@ -1,0 +1,1770 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 22 Dec 2026 14:05:32 +0000
+Subject: [PATCH 55/63] What a box holds is cut to its round corners
+
+---
+ gpui/src/debug_overlay.rs                    |   1 +
+ gpui/src/elements/div.rs                     |   6 +-
+ gpui/src/looped.rs                           |  25 +-
+ gpui/src/scene.rs                            | 240 +++++++++++++++++--
+ gpui/src/style.rs                            |  26 +-
+ gpui/src/view.rs                             |   7 +-
+ gpui/src/window.rs                           | 122 ++++++++--
+ gpui_platform_apple/build.rs                 |   1 +
+ gpui_platform_apple/src/metal_renderer.rs    |   5 +-
+ gpui_platform_apple/src/shaders.metal        |  80 ++++++-
+ gpui_renderer_wgpu/src/shaders.wgsl          |  79 +++++-
+ gpui_renderer_wgpu/src/shaders_subpixel.wgsl |   2 +-
+ gpui_renderer_wgpu/src/shaders_webgl.wgsl    |  29 ++-
+ gpui_renderer_wgpu/src/wgpu_renderer.rs      | 129 +++++++++-
+ 14 files changed, 674 insertions(+), 78 deletions(-)
+
+diff --git a/gpui/src/debug_overlay.rs b/gpui/src/debug_overlay.rs
+index 0cca543..c1185ca 100644
+--- a/gpui/src/debug_overlay.rs
++++ b/gpui/src/debug_overlay.rs
+@@ -225,6 +225,7 @@ fn solid_quad(
+         border_color: transparent_black(),
+         corner_radii: Corners::default(),
+         border_widths: Edges::default(),
++        rounding: Rounding::default(),
+     }
+ }
+ 
+diff --git a/gpui/src/elements/div.rs b/gpui/src/elements/div.rs
+index 7039f4e..b3f67ec 100644
+--- a/gpui/src/elements/div.rs
++++ b/gpui/src/elements/div.rs
+@@ -2514,8 +2514,9 @@ impl Interactivity {
+                 }
+ 
+                 window.with_text_style(style.text_style().cloned(), |window| {
+-                    window.with_content_mask(
++                    window.with_rounded_mask(
+                         style.overflow_mask(bounds, window.rem_size()),
++                        style.overflow_radii(bounds.size, window.rem_size()),
+                         |window| {
+                             let hitbox = if self.should_insert_hitbox(&style, window, cx) {
+                                 Some(window.insert_hitbox(bounds, self.hitbox_behavior))
+@@ -2698,8 +2699,9 @@ impl Interactivity {
+                 window.with_element_opacity(style.opacity, |window| {
+                     style.paint(bounds, window, cx, |window: &mut Window, cx: &mut App| {
+                         window.with_text_style(style.text_style().cloned(), |window| {
+-                            window.with_content_mask(
++                            window.with_rounded_mask(
+                                 style.overflow_mask(bounds, window.rem_size()),
++                                style.overflow_radii(bounds.size, window.rem_size()),
+                                 |window| {
+                                     window.with_tab_group(tab_group, |window| {
+                                         // Register the container's own focus handle *inside* its
+diff --git a/gpui/src/looped.rs b/gpui/src/looped.rs
+index 3a12314..cff6b69 100644
+--- a/gpui/src/looped.rs
++++ b/gpui/src/looped.rs
+@@ -15,7 +15,10 @@ use smallvec::SmallVec;
+ 
+ use gpui_scheduler::Instant;
+ 
+-use crate::{Bounds, Point, Primitive, Radians, ScaledPixels, Size, TransformationMatrix, point};
++use crate::{
++    Bounds, Point, Primitive, Radians, RoundedClip, Rounding, ScaledPixels, Size,
++    TransformationMatrix, point,
++};
+ 
+ /// How what loops stands at a moment, against how it rests.
+ #[derive(Clone, Copy, Debug, PartialEq)]
+@@ -110,7 +113,7 @@ impl LoopMotion {
+             .max(self.0.every)
+     }
+ 
+-    fn turns(&self) -> bool {
++    pub(crate) fn turns(&self) -> bool {
+         self.0.poses.iter().any(|pose| pose.turn.0 != 0.)
+     }
+ }
+@@ -162,6 +165,8 @@ pub(crate) struct Looped {
+     pub(crate) within: usize,
+     /// The strip of each fade it is seen through.
+     pub(crate) cuts: SmallVec<[Cut; 1]>,
++    /// The round corners it is clipped to.
++    pub(crate) clip: Option<RoundedClip>,
+     pub(crate) index: usize,
+ }
+ 
+@@ -282,18 +287,34 @@ pub(crate) fn posed(loops: &[SceneLoop], poses: &[Placed], looped: &Looped) -> P
+     let mut depth = around(loops, looped).count();
+     let mut primitive = looped.primitive.clone();
+     let mut mask = within(looped, depth, primitive.content_mask().bounds);
++    let mut clip = looped.clip;
+     for (index, one) in around(loops, looped) {
+         if let Some(placed) = poses.get(index) {
+             primitive = placed.pose(primitive);
+             mask = placed.matrix.transform_bounds(mask);
++            // A round clip painted in this loop goes with it.
++            if let Some(clip) = clip.as_mut().filter(|clip| clip.depth >= depth) {
++                clip.rounding = placed.rounding(clip.rounding);
++            }
+         }
+         depth -= 1;
+         mask = within(looped, depth, mask.intersect(&one.place.mask));
+     }
++    if let Some(clip) = clip {
++        primitive.round(clip.rounding);
++    }
+     primitive.cut(mask)
+ }
+ 
+ impl Placed {
++    fn rounding(&self, rounding: Rounding) -> Rounding {
++        let scale = self.scale.x.min(self.scale.y);
++        Rounding {
++            bounds: self.bounds(rounding.bounds),
++            corner_radii: rounding.corner_radii.map(|radius| *radius * scale),
++        }
++    }
++
+     fn bounds(&self, bounds: Bounds<ScaledPixels>) -> Bounds<ScaledPixels> {
+         Bounds {
+             origin: point(
+diff --git a/gpui/src/scene.rs b/gpui/src/scene.rs
+index e3154f0..42b5559 100644
+--- a/gpui/src/scene.rs
++++ b/gpui/src/scene.rs
+@@ -81,6 +81,8 @@ pub struct Scene {
+     pub(crate) fades: Vec<Fade>,
+     /// What each glyph and underline inserted now is coloured by ([`crate::Window::with_paint_ink`]).
+     pub(crate) ink: Option<Ink>,
++    /// The round corners each primitive inserted now is clipped to ([`crate::Window::with_rounded_mask`]).
++    pub(crate) clip: Option<RoundedClip>,
+ }
+ 
+ /// The colour of what is painted across the window, in device pixels: a gradient text is filled with.
+@@ -230,6 +232,7 @@ impl Scene {
+         self.turn = None;
+         self.fades.clear();
+         self.ink = None;
++        self.clip = None;
+     }
+ 
+     /// Inserts a sprite that [`Self::advance_animations`] keeps moving. The
+@@ -510,9 +513,17 @@ impl Scene {
+             primitive,
+             within,
+             cuts: SmallVec::new(),
++            clip: self.clip,
+             index: 0,
+         };
+-        if !(self.loop_stack.iter()).all(|one| self.loops[*one].takes(&looped.primitive)) {
++        // A round clip that turns isn't followed.
++        let turns = (self.clip.iter()).any(|clip| {
++            let inside = self.loop_stack.iter().take(clip.depth);
++            inside
++                .into_iter()
++                .any(|one| self.loops[*one].motion.turns())
++        });
++        if turns || !(self.loop_stack.iter()).all(|one| self.loops[*one].takes(&looped.primitive)) {
+             self.hold_loops();
+             return self.insert_drawn(posed(&self.loops, &[], &looped));
+         }
+@@ -545,8 +556,10 @@ impl Scene {
+         kept
+     }
+ 
+-    fn insert_looped(&mut self, looped: Looped) -> bool {
++    fn insert_looped(&mut self, mut looped: Looped) -> bool {
+         let covered = covered(&self.loops, &looped, 0);
++        // One around them all that nothing of it comes to the corners of cuts nothing.
++        looped.clip = (looped.clip).filter(|clip| clip.depth > 0 || clip.rounding.cuts(covered));
+         let kind = looped.primitive.kind();
+         if let Some(order) = self.order_of(covered, kind) {
+             self.push_looped(looped.clone(), order);
+@@ -557,8 +570,13 @@ impl Scene {
+         true
+     }
+ 
+-    fn insert_drawn(&mut self, primitive: Primitive) -> bool {
++    fn insert_drawn(&mut self, mut primitive: Primitive) -> bool {
+         let covered = primitive.clipped_bounds();
++        if let Some(clip) = &self.clip
++            && clip.rounding.cuts(covered)
++        {
++            primitive.round(clip.rounding);
++        }
+         if let Some(order) = self.order_of(covered, primitive.kind()) {
+             self.push_primitive(primitive.clone(), order);
+         } else if covered.is_empty() {
+@@ -652,14 +670,16 @@ impl Scene {
+     }
+ 
+     pub fn replay(&mut self, range: Range<usize>, prev_scene: &Scene) {
+-        // What is replayed was kept as it was drawn: already turned and faded, where it was.
++        // What is replayed was kept as it was drawn: already turned, faded and clipped, where it was.
+         let turn = self.turn.take();
+         let fades = std::mem::take(&mut self.fades);
+         let ink = self.ink.take();
++        let clip = self.clip.take();
+         self.replay_operations(range, prev_scene);
+         self.turn = turn;
+         self.fades = fades;
+         self.ink = ink;
++        self.clip = clip;
+     }
+ 
+     fn replay_operations(&mut self, range: Range<usize>, prev_scene: &Scene) {
+@@ -1003,17 +1023,7 @@ impl Primitive {
+         let mask = |mask: ContentMask<ScaledPixels>| ContentMask {
+             bounds: turn.transform_bounds(mask.bounds),
+         };
+-        let corners = |mut corners: Corners<ScaledPixels>| {
+-            for _ in 0..quarters {
+-                corners = Corners {
+-                    top_left: corners.bottom_left,
+-                    top_right: corners.top_left,
+-                    bottom_right: corners.top_right,
+-                    bottom_left: corners.bottom_right,
+-                };
+-            }
+-            corners
+-        };
++        let corners = |corners: Corners<ScaledPixels>| turned_corners(corners, quarters);
+         match self {
+             Primitive::Quad(mut quad) => {
+                 quad.bounds = bounds(quad.bounds);
+@@ -1108,6 +1118,26 @@ impl Primitive {
+         self
+     }
+ 
++    /// Clipped to a box's round corners. A native view isn't.
++    pub fn rounded(mut self, rounding: Rounding) -> Primitive {
++        self.round(rounding);
++        self
++    }
++
++    pub(crate) fn round(&mut self, rounding: Rounding) {
++        match self {
++            Primitive::Shadow(shadow) => shadow.rounding = rounding,
++            Primitive::Quad(quad) => quad.rounding = rounding,
++            Primitive::Path(path) => path.paint.rounding = rounding,
++            Primitive::Underline(underline) => underline.rounding = rounding,
++            Primitive::MonochromeSprite(sprite) => sprite.rounding = rounding,
++            Primitive::SubpixelSprite(sprite) => sprite.rounding = rounding,
++            Primitive::PolychromeSprite(sprite) => sprite.rounding = rounding,
++            Primitive::Surface(surface) => surface.rounding = rounding,
++            Primitive::NativeView(_) => {}
++        }
++    }
++
+     /// `opacity` as opaque as it was: not a surface or a native view.
+     pub(crate) fn dimmed(mut self, opacity: f32) -> Primitive {
+         match &mut self {
+@@ -1440,6 +1470,113 @@ impl PrimitiveBatch {
+     }
+ }
+ 
++/// The round corners of a box that clips what is painted in it, as CSS's `overflow: hidden` does under a
++/// `border-radius`: none of it shows past them. Beside its content mask, which cuts it to a rectangle. With no radii,
++/// it cuts nothing, and the renderers pay nothing for it.
++#[derive(Default, Debug, Copy, Clone, PartialEq, Eq)]
++#[repr(C)]
++pub struct Rounding {
++    /// The box, in device pixels.
++    pub bounds: Bounds<ScaledPixels>,
++    /// How round each of its corners is.
++    pub corner_radii: Corners<ScaledPixels>,
++}
++
++impl Rounding {
++    /// Whether some of `bounds` is past one of the corners, or on its edge: what isn't is drawn as if there were none.
++    pub(crate) fn cuts(&self, bounds: Bounds<ScaledPixels>) -> bool {
++        let (left, top) = (self.bounds.left().0, self.bounds.top().0);
++        let (right, bottom) = (self.bounds.right().0, self.bounds.bottom().0);
++        // How far into the box, from the corner each way, `bounds` begins.
++        let within = [
++            (
++                self.corner_radii.top_left,
++                bounds.left().0 - left,
++                bounds.top().0 - top,
++            ),
++            (
++                self.corner_radii.top_right,
++                right - bounds.right().0,
++                bounds.top().0 - top,
++            ),
++            (
++                self.corner_radii.bottom_right,
++                right - bounds.right().0,
++                bottom - bounds.bottom().0,
++            ),
++            (
++                self.corner_radii.bottom_left,
++                bounds.left().0 - left,
++                bottom - bounds.bottom().0,
++            ),
++        ];
++        !bounds.is_empty()
++            && within.into_iter().any(|(radius, x, y)| {
++                let (x, y) = (radius.0 - x.max(0.), radius.0 - y.max(0.));
++                // The outermost half pixel of the arc is drawn part way through.
++                x > 0. && y > 0. && x.hypot(y) > radius.0 - 0.5
++            })
++    }
++
++    /// This within `outer`, which clips it. A primitive carries one: this, and where the two share a corner, the rounder
++    /// of theirs. Another corner of `outer` that this box reaches isn't cut.
++    pub(crate) fn within(mut self, outer: &Rounding) -> Rounding {
++        let near = |one: ScaledPixels, two: ScaledPixels| (one.0 - two.0).abs() < 1.;
++        let (left, right) = (
++            near(self.bounds.left(), outer.bounds.left()),
++            near(self.bounds.right(), outer.bounds.right()),
++        );
++        let (top, bottom) = (
++            near(self.bounds.top(), outer.bounds.top()),
++            near(self.bounds.bottom(), outer.bounds.bottom()),
++        );
++        let (radii, around) = (&mut self.corner_radii, &outer.corner_radii);
++        for (shared, radius, around) in [
++            (left && top, &mut radii.top_left, around.top_left),
++            (right && top, &mut radii.top_right, around.top_right),
++            (
++                right && bottom,
++                &mut radii.bottom_right,
++                around.bottom_right,
++            ),
++            (left && bottom, &mut radii.bottom_left, around.bottom_left),
++        ] {
++            if shared {
++                *radius = (*radius).max(around);
++            }
++        }
++        self
++    }
++
++    /// As `turn`, quarter turns about a point, draws it.
++    pub(crate) fn turned(self, turn: &TransformationMatrix) -> Rounding {
++        Rounding {
++            bounds: turn.transform_bounds(self.bounds),
++            corner_radii: turned_corners(self.corner_radii, turn.quarter_turns()),
++        }
++    }
++}
++
++/// The corners of a box turned `quarters` quarter turns clockwise.
++fn turned_corners(mut corners: Corners<ScaledPixels>, quarters: usize) -> Corners<ScaledPixels> {
++    for _ in 0..quarters {
++        corners = Corners {
++            top_left: corners.bottom_left,
++            top_right: corners.top_left,
++            bottom_right: corners.top_right,
++            bottom_left: corners.bottom_right,
++        };
++    }
++    corners
++}
++
++/// A [`Rounding`] over what is painted, in the innermost of the outermost `depth` loops.
++#[derive(Clone, Copy, Debug)]
++pub(crate) struct RoundedClip {
++    pub(crate) rounding: Rounding,
++    pub(crate) depth: usize,
++}
++
+ #[derive(Default, Debug, Copy, Clone)]
+ #[repr(C)]
+ #[expect(missing_docs)]
+@@ -1452,6 +1589,7 @@ pub struct Quad {
+     pub border_color: Hsla,
+     pub corner_radii: Corners<ScaledPixels>,
+     pub border_widths: Edges<ScaledPixels>,
++    pub rounding: Rounding,
+ }
+ 
+ impl From<Quad> for Primitive {
+@@ -1471,6 +1609,7 @@ pub struct Underline {
+     pub color: Hsla,
+     pub thickness: ScaledPixels,
+     pub wavy: PaddedBool32,
++    pub rounding: Rounding,
+ }
+ 
+ impl From<Underline> for Primitive {
+@@ -1495,6 +1634,7 @@ pub struct Shadow {
+     pub element_bounds: Bounds<ScaledPixels>,
+     pub inset: PaddedBool32,
+     pub pad: u32, // align to 8 bytes
++    pub rounding: Rounding,
+ }
+ 
+ impl From<Shadow> for Primitive {
+@@ -1674,6 +1814,7 @@ pub struct MonochromeSprite {
+     pub content_mask: ContentMask<ScaledPixels>,
+     pub color: Hsla,
+     pub transformation: TransformationMatrix,
++    pub rounding: Rounding,
+ }
+ 
+ /// Refers to an animation of the scene a sprite is inserted into.
+@@ -1739,6 +1880,7 @@ pub struct SubpixelSprite {
+     pub content_mask: ContentMask<ScaledPixels>,
+     pub color: Hsla,
+     pub transformation: TransformationMatrix,
++    pub rounding: Rounding,
+ }
+ 
+ impl From<SubpixelSprite> for Primitive {
+@@ -1759,6 +1901,7 @@ pub struct PolychromeSprite {
+     pub bounds: Bounds<ScaledPixels>,
+     pub content_mask: ContentMask<ScaledPixels>,
+     pub corner_radii: Corners<ScaledPixels>,
++    pub rounding: Rounding,
+ }
+ 
+ impl From<PolychromeSprite> for Primitive {
+@@ -1773,6 +1916,7 @@ pub struct PaintSurface {
+     pub order: DrawOrder,
+     pub bounds: Bounds<ScaledPixels>,
+     pub content_mask: ContentMask<ScaledPixels>,
++    pub rounding: Rounding,
+     #[cfg(any(target_os = "macos", target_os = "ios"))]
+     pub image_buffer: objc2_core_foundation::CFRetained<objc2_core_video::CVPixelBuffer>,
+ }
+@@ -1833,6 +1977,7 @@ pub struct PathPaint {
+     pub color: Background,
+     pub even_odd: PaddedBool32,
+     pub pad: u32, // align to 8 bytes
++    pub rounding: Rounding,
+ }
+ 
+ #[derive(Clone, Copy, Debug, PartialEq)]
+@@ -1877,6 +2022,7 @@ impl PaintedPath {
+             color,
+             even_odd: path.even_odd().into(),
+             pad: 0,
++            rounding: Rounding::default(),
+         };
+         Self {
+             order: 0,
+@@ -1943,6 +2089,7 @@ mod tests {
+             color: Hsla::default(),
+             thickness: ScaledPixels(1.),
+             wavy: false.into(),
++            rounding: Rounding::default(),
+         }
+     }
+ 
+@@ -1951,6 +2098,64 @@ mod tests {
+         scene.batches().map(|batch| batch.label()).collect()
+     }
+ 
++    fn rounding(side: f32, radius: f32) -> Rounding {
++        Rounding {
++            bounds: Bounds::new(
++                point(ScaledPixels(0.), ScaledPixels(0.)),
++                size(ScaledPixels(side), ScaledPixels(side)),
++            ),
++            corner_radii: Corners::all(ScaledPixels(radius)),
++        }
++    }
++
++    /// Only what comes to a round corner is cut by it: the rest is drawn as it was, a rectangle among the opaque ones.
++    #[test]
++    fn a_round_clip_marks_what_comes_to_its_corners() {
++        let clip = rounding(40., 10.);
++        let at = |x: f32, y: f32, w: f32, h: f32| {
++            Bounds::new(
++                point(ScaledPixels(x), ScaledPixels(y)),
++                size(ScaledPixels(w), ScaledPixels(h)),
++            )
++        };
++        assert!(clip.cuts(at(0., 0., 40., 40.)));
++        assert!(clip.cuts(at(30., 36., 10., 4.)));
++        assert!(!clip.cuts(at(0., 10., 40., 20.)));
++        assert!(!clip.cuts(at(10., 0., 20., 40.)));
++        // In a corner's square, inside its arc.
++        assert!(!clip.cuts(at(6., 6., 28., 28.)));
++
++        let mut scene = Scene::default();
++        scene.clip = Some(RoundedClip {
++            rounding: clip,
++            depth: 0,
++        });
++        scene.insert_primitive(quad(0.));
++        scene.clip = None;
++        scene.insert_primitive(quad(0.));
++        let kept: Vec<_> = scene.quads.iter().map(|quad| quad.rounding).collect();
++        assert_eq!(kept, [clip, Rounding::default()]);
++    }
++
++    /// A box in another with round corners is cut by its own, and by the other's where they share a corner.
++    #[test]
++    fn a_round_clip_in_another_keeps_the_rounder_corner_they_share() {
++        let mut inner = rounding(40., 4.);
++        inner.bounds.size.height = ScaledPixels(20.);
++        let both = inner.within(&rounding(40., 10.));
++        let (four, ten) = (ScaledPixels(4.), ScaledPixels(10.));
++        assert_eq!(both.bounds, inner.bounds);
++        assert_eq!(
++            both.corner_radii,
++            Corners {
++                top_left: ten,
++                top_right: ten,
++                bottom_right: four,
++                bottom_left: four,
++            }
++        );
++    }
++
+     #[test]
+     fn a_native_view_in_a_layer_is_covered_by_what_the_layer_paints_after_it() {
+         let mut scene = Scene::default();
+@@ -2096,7 +2301,10 @@ mod tests {
+             .map(|line| {
+                 let mask = line.content_mask.bounds;
+                 let color = Rgba::from(line.color);
+-                (mask.left().0, mask.right().0, color.r, color.b, color.a)
++                // To a thousandth: its hue and lightness lose the last digits.
++                let near = |channel: f32| (channel * 1000.).round() / 1000.;
++                let (red, blue) = (near(color.r), near(color.b));
++                (mask.left().0, mask.right().0, red, blue, color.a)
+             })
+             .collect();
+         assert_eq!(
+diff --git a/gpui/src/style.rs b/gpui/src/style.rs
+index 04d8483..d3b2b22 100644
+--- a/gpui/src/style.rs
++++ b/gpui/src/style.rs
+@@ -911,6 +911,29 @@ impl Style {
+         }
+     }
+ 
++    /// How round the corners of [`Self::overflow_mask`] are: inside its border, as CSS rounds what `overflow: hidden`
++    /// clips to. None where it hides one way alone, whose content shows past it the other.
++    pub fn overflow_radii(&self, size: Size<Pixels>, rem_size: Pixels) -> Corners<Pixels> {
++        if self.overflow.x == Overflow::Visible || self.overflow.y == Overflow::Visible {
++            return Corners::default();
++        }
++        let radii = self.corner_radii_in(size, rem_size);
++        if radii.max() == Pixels::ZERO
++            || (self.border_color).is_none_or(|color| color.is_transparent())
++        {
++            return radii;
++        }
++        let edges = self.border_widths.to_pixels(rem_size);
++        let inside =
++            |radius: Pixels, one: Pixels, two: Pixels| (radius - one.max(two)).max(Pixels::ZERO);
++        Corners {
++            top_left: inside(radii.top_left, edges.top, edges.left),
++            top_right: inside(radii.top_right, edges.top, edges.right),
++            bottom_right: inside(radii.bottom_right, edges.bottom, edges.right),
++            bottom_left: inside(radii.bottom_left, edges.bottom, edges.left),
++        }
++    }
++
+     /// The radius of each corner of a box of `size` with this style: its share of the box
+     /// where it has one (`corner_shares`), else its length, and none more than half the box's
+     /// shorter side. A corner here is a circle's, so a share is of the shorter side: of a
+@@ -919,7 +942,8 @@ impl Style {
+     pub fn corner_radii_in(&self, size: Size<Pixels>, rem_size: Pixels) -> Corners<Pixels> {
+         let lengths = self.corner_radii.to_pixels(rem_size);
+         let side = size.width.min(size.height);
+-        let radius = |share: Option<f32>, length: Pixels| share.map_or(length, |share| side * share);
++        let radius =
++            |share: Option<f32>, length: Pixels| share.map_or(length, |share| side * share);
+         Corners {
+             top_left: radius(self.corner_shares.top_left, lengths.top_left),
+             top_right: radius(self.corner_shares.top_right, lengths.top_right),
+diff --git a/gpui/src/view.rs b/gpui/src/view.rs
+index 4f9efc9..e840275 100644
+--- a/gpui/src/view.rs
++++ b/gpui/src/view.rs
+@@ -1,7 +1,7 @@
+ use crate::{
+     AnyElement, AnyEntity, AnyWeakEntity, App, AvailableSpace, Bounds, ContentMask, Context,
+-    Element, ElementId, Entity, EntityId, GlobalElementId, InspectorElementId, IntoElement,
+-    LayoutId, PaintIndex, Pixels, PrepaintStateIndex, Render, RenderOnce, Size, Style,
++    Corners, Element, ElementId, Entity, EntityId, GlobalElementId, InspectorElementId,
++    IntoElement, LayoutId, PaintIndex, Pixels, PrepaintStateIndex, Render, RenderOnce, Size, Style,
+     StyleRefinement, TextStyle, WeakEntity,
+ };
+ use crate::{Empty, Window};
+@@ -324,6 +324,7 @@ struct ViewElementState {
+ struct ViewElementCacheKey {
+     bounds: Bounds<Pixels>,
+     content_mask: ContentMask<Pixels>,
++    rounded_mask: Option<(Bounds<Pixels>, Corners<Pixels>)>,
+     text_style: TextStyle,
+     opacity: f32,
+     /// What was drawn under a paint scale is drawn again when the scale changes.
+@@ -546,6 +547,7 @@ fn prepaint_view(
+                 if let Some(mut element_state) = element_state
+                     && element_state.cache_key.bounds == bounds
+                     && element_state.cache_key.content_mask == content_mask
++                    && element_state.cache_key.rounded_mask == window.rounded_mask
+                     && element_state.cache_key.text_style == text_style
+                     && element_state.cache_key.opacity.to_bits() == opacity.to_bits()
+                     && element_state.cache_key.paint_scale == window.paint_scale()
+@@ -583,6 +585,7 @@ fn prepaint_view(
+                         cache_key: ViewElementCacheKey {
+                             bounds,
+                             content_mask,
++                            rounded_mask: window.rounded_mask,
+                             text_style,
+                             opacity,
+                             paint_scale: window.paint_scale(),
+diff --git a/gpui/src/window.rs b/gpui/src/window.rs
+index 6096837..ef905e4 100644
+--- a/gpui/src/window.rs
++++ b/gpui/src/window.rs
+@@ -7,7 +7,6 @@ use crate::profiler;
+ use crate::subscription::SingleSubscriberSet;
+ use crate::taffy::TaffyLayoutEngine;
+ use crate::{
+-    scene::{Fade, Ink},
+     Action, AnyDrag, AnyElement, AnyImageCache, AnyTooltip, AnyView, App, AppContext, Arena, Asset,
+     AsyncWindowContext, AtlasKey, AtlasTextureId, AtlasTile, AvailableSpace, Background,
+     BorderStyle, Bounds, BoxShadow, Capslock, Context, Corners, CursorHideMode, CursorStyle,
+@@ -15,18 +14,23 @@ use crate::{
+     Edges, Effect, Entity, EntityId, EventEmitter, FileDropEvent, FontId, Global, GlobalElementId,
+     GlyphId, GpuSpecs, Hsla, ImageId, InputHandler, InputPreference, IsZero, KeyBinding,
+     KeyContext, KeyDownEvent, KeyEvent, Keystroke, KeystrokeEvent, LayoutId, LetterSpacing,
+-    LineLayoutIndex, LoopMotion, Modifiers, ModifiersChangedEvent, MonochromeSprite, MouseButton, MouseEvent,
+-    MouseMoveEvent, MouseUpEvent, PaintedLoop, PaintedPath, Path, PathHash, Pixels, PlatformAtlas,
+-    PlatformDisplay, PlatformInput, PlatformInputHandler, PlatformWindow, Point, PolychromeSprite,
+-    Priority, PromptButton, PromptLevel, Quad, Radians, Render, RenderGlyphParams, RenderImage,
+-    RenderImageParams, RenderSvgParams, Replay, ResizeEdge, Rgba, SMOOTH_SVG_SCALE_FACTOR,
+-    SUBPIXEL_VARIANTS_X, SUBPIXEL_VARIANTS_Y, ScaledPixels, Scene, Shadow, SharedString, Size,
+-    SpriteAnimation, SpriteAnimationId, StrikethroughStyle, Style, SubpixelSprite, Subscription,
+-    SystemWindowTab, SystemWindowTabController, TabStopMap, Task, TextInputConfiguration,
+-    TextInputStateChange, TextRenderingMode, TextStyle, TextStyleRefinement, ThermalState,
+-    TransformationMatrix, Underline, UnderlineStyle, WindowAppearance, WindowBackgroundAppearance,
+-    WindowBounds, WindowControls, WindowDecorations, WindowInsets, WindowOptions, WindowParams,
+-    WindowTextSystem, WindowVisibility, point, prelude::*, px, rems, size, transparent_black,
++    LineLayoutIndex, LoopMotion, Modifiers, ModifiersChangedEvent, MonochromeSprite, MouseButton,
++    MouseEvent, MouseMoveEvent, MouseUpEvent, PaintedLoop, PaintedPath, Path, PathHash, Pixels,
++    PlatformAtlas, PlatformDisplay, PlatformInput, PlatformInputHandler, PlatformWindow, Point,
++    PolychromeSprite, Priority, PromptButton, PromptLevel, Quad, Radians, Render,
++    RenderGlyphParams, RenderImage, RenderImageParams, RenderSvgParams, Replay, ResizeEdge, Rgba,
++    RoundedClip, Rounding, SMOOTH_SVG_SCALE_FACTOR, SUBPIXEL_VARIANTS_X, SUBPIXEL_VARIANTS_Y,
++    ScaledPixels, Scene, Shadow, SharedString, Size, SpriteAnimation, SpriteAnimationId,
++    StrikethroughStyle, Style, SubpixelSprite, Subscription, SystemWindowTab,
++    SystemWindowTabController, TabStopMap, Task, TextInputConfiguration, TextInputStateChange,
++    TextRenderingMode, TextStyle, TextStyleRefinement, ThermalState, TransformationMatrix,
++    Underline, UnderlineStyle, WindowAppearance, WindowBackgroundAppearance, WindowBounds,
++    WindowControls, WindowDecorations, WindowInsets, WindowOptions, WindowParams, WindowTextSystem,
++    WindowVisibility, point,
++    prelude::*,
++    px, rems,
++    scene::{Fade, Ink},
++    size, transparent_black,
+ };
+ 
+ use crate::gestures::{GestureTuning, RecognizedTouchGesture, TouchGestureRecognizer};
+@@ -1572,6 +1576,8 @@ pub struct Window {
+     #[cfg(any(test, feature = "test-support"))]
+     pub(crate) opacity_probe: Option<Option<f32>>,
+     pub(crate) content_mask_stack: Vec<ContentMask<Pixels>>,
++    /// The round corners what is drawn now is clipped to, the innermost's ([`Window::with_rounded_mask`]).
++    pub(crate) rounded_mask: Option<(Bounds<Pixels>, Corners<Pixels>)>,
+     pub(crate) requested_autoscroll: Option<Bounds<Pixels>>,
+     /// The [`TextInputConfiguration`] most recently forwarded to the platform
+     /// window, so that only actual changes are forwarded (reconfiguring a live
+@@ -2947,6 +2953,7 @@ impl Window {
+             rendered_entity_stack: Vec::new(),
+             element_offset_stack: Vec::new(),
+             content_mask_stack: Vec::new(),
++            rounded_mask: None,
+             element_opacity: 1.0,
+             paint_scale: PaintScale::default(),
+             sprite_rotation: TransformationMatrix::unit(),
+@@ -4316,6 +4323,7 @@ impl Window {
+                 top: underline.thickness,
+                 ..Default::default()
+             },
++            rounding: Rounding::default(),
+         });
+     }
+ 
+@@ -4331,6 +4339,7 @@ impl Window {
+                 .opacity(self.element_opacity()),
+             thickness: self.snap_stroke(style.thickness),
+             wavy: style.wavy.into(),
++            rounding: Rounding::default(),
+         }
+     }
+ 
+@@ -4628,8 +4637,11 @@ impl Window {
+         let previous_focus_path = self.rendered_frame.focus_path();
+         let previous_window_active = self.rendered_frame.window_active;
+         mem::swap(&mut self.rendered_frame, &mut self.next_frame);
+-        self.scene_animation_interval
+-            .set(self.rendered_frame.scene.animation_frame_interval(cx.background_executor().now()));
++        self.scene_animation_interval.set(
++            self.rendered_frame
++                .scene
++                .animation_frame_interval(cx.background_executor().now()),
++        );
+         self.next_frame.clear();
+         self.image_atlas_cache.finish_frame(
+             self.sprite_atlas.as_ref(),
+@@ -5339,6 +5351,58 @@ impl Window {
+         }
+     }
+ 
++    /// [`Self::with_content_mask`], with `radii` round corners: what `f` paints is cut to them too, as CSS's
++    /// `overflow: hidden` cuts it under a `border-radius`, one box inside another by both where they share a corner.
++    /// The pointer is still tested against the rectangle, and a native view isn't cut round.
++    pub fn with_rounded_mask<R>(
++        &mut self,
++        mask: Option<ContentMask<Pixels>>,
++        radii: Corners<Pixels>,
++        f: impl FnOnce(&mut Self) -> R,
++    ) -> R {
++        let Some(bounds) = mask
++            .map(|mask| mask.bounds)
++            .filter(|_| radii.max() > Pixels::ZERO)
++        else {
++            return self.with_content_mask(mask, f);
++        };
++        self.with_content_mask(mask, |window| {
++            let around = window.rounded_mask.replace((bounds, radii));
++            let clip = window.next_frame.scene.clip;
++            if window.invalidator.is_painting() {
++                let rounding = window.device_rounding(bounds, radii);
++                let depth = window.next_frame.scene.loop_depth();
++                window.next_frame.scene.clip = Some(RoundedClip {
++                    rounding: match &clip {
++                        Some(outer) if outer.depth == depth => rounding.within(&outer.rounding),
++                        _ => rounding,
++                    },
++                    depth,
++                });
++            }
++            let result = f(window);
++            window.next_frame.scene.clip = clip;
++            window.rounded_mask = around;
++            result
++        })
++    }
++
++    /// A box's round corners where they are drawn, its edges where its content mask's are.
++    fn device_rounding(&self, bounds: Bounds<Pixels>, radii: Corners<Pixels>) -> Rounding {
++        let scale = self.painted_scale_factor();
++        let rounding = Rounding {
++            bounds: match self.paint_scale.is_identity() {
++                true => self.snap_bounds(bounds),
++                false => (self.paint_scale.map_bounds(bounds)).scale(self.scale_factor()),
++            },
++            corner_radii: radii.map(|radius| ScaledPixels(f32::from(*radius) * scale)),
++        };
++        match &self.next_frame.scene.turn {
++            Some(turn) => rounding.turned(turn),
++            None => rounding,
++        }
++    }
++
+     /// The scale what's painted now is drawn at (see [`PaintScale`]).
+     pub fn paint_scale(&self) -> PaintScale {
+         self.paint_scale
+@@ -5396,7 +5460,8 @@ impl Window {
+                 pivot.y + pivot.x - mask.left(),
+             ),
+         );
+-        self.content_mask_stack.push(ContentMask { bounds: unturned });
++        self.content_mask_stack
++            .push(ContentMask { bounds: unturned });
+         #[cfg(any(test, feature = "test-support"))]
+         let kept = self.painted_text.as_ref().map(Vec::len);
+         let result = f(self);
+@@ -5438,7 +5503,10 @@ impl Window {
+         f: impl FnOnce(&mut Self) -> R,
+     ) -> R {
+         self.invalidator.debug_assert_paint();
+-        let drawn = self.paint_scale.map_bounds(bounds).scale(self.scale_factor());
++        let drawn = self
++            .paint_scale
++            .map_bounds(bounds)
++            .scale(self.scale_factor());
+         let (start, length) = match down {
+             true => (drawn.origin.y.0, drawn.size.height.0),
+             false => (drawn.origin.x.0, drawn.size.width.0),
+@@ -5448,7 +5516,10 @@ impl Window {
+             .map(|(share, opacity)| (start + length * share, opacity))
+             .collect();
+         let depth = self.next_frame.scene.loop_depth();
+-        self.next_frame.scene.fades.push(Fade { down, stops, depth });
++        self.next_frame
++            .scene
++            .fades
++            .push(Fade { down, stops, depth });
+         let result = f(self);
+         self.next_frame.scene.fades.pop();
+         result
+@@ -5465,7 +5536,10 @@ impl Window {
+         f: impl FnOnce(&mut Self) -> R,
+     ) -> R {
+         self.invalidator.debug_assert_paint();
+-        let drawn = self.paint_scale.map_bounds(bounds).scale(self.scale_factor());
++        let drawn = self
++            .paint_scale
++            .map_bounds(bounds)
++            .scale(self.scale_factor());
+         let stops = stops
+             .into_iter()
+             .map(|(share, color)| {
+@@ -6017,6 +6091,7 @@ impl Window {
+                 element_bounds,
+                 inset: false.into(),
+                 pad: 0,
++                rounding: Rounding::default(),
+             });
+         }
+     }
+@@ -6066,6 +6141,7 @@ impl Window {
+                 element_bounds,
+                 inset: true.into(),
+                 pad: 0,
++                rounding: Rounding::default(),
+             });
+         }
+     }
+@@ -6138,6 +6214,7 @@ impl Window {
+             corner_radii: quad.corner_radii.scale(self.painted_scale_factor()),
+             border_widths: snapped_border_widths,
+             border_style: quad.border_style,
++            rounding: Rounding::default(),
+         };
+         self.insert_quad(quad);
+     }
+@@ -6302,6 +6379,7 @@ impl Window {
+             thickness: self.snap_stroke(style.thickness),
+             color: style.color.unwrap_or_default().opacity(opacity),
+             wavy: false.into(),
++            rounding: Rounding::default(),
+         });
+     }
+ 
+@@ -6375,6 +6453,7 @@ impl Window {
+                     color: color.opacity(element_opacity),
+                     tile,
+                     transformation: self.sprite_rotation,
++                    rounding: Rounding::default(),
+                 });
+             } else {
+                 self.next_frame.scene.insert_primitive(MonochromeSprite {
+@@ -6385,6 +6464,7 @@ impl Window {
+                     color: color.opacity(element_opacity),
+                     tile,
+                     transformation: self.sprite_rotation,
++                    rounding: Rounding::default(),
+                 });
+             }
+         }
+@@ -6464,6 +6544,7 @@ impl Window {
+                 content_mask,
+                 tile,
+                 opacity,
++                rounding: Rounding::default(),
+             });
+         }
+         Ok(())
+@@ -6544,6 +6625,7 @@ impl Window {
+             color: color.opacity(element_opacity),
+             tile,
+             transformation: self.sprite_rotation.compose(transformation),
++            rounding: Rounding::default(),
+         };
+         match animation {
+             Some(animation) => self
+@@ -6674,6 +6756,7 @@ impl Window {
+             corner_radii,
+             tile: sub_tile,
+             opacity,
++            rounding: Rounding::default(),
+         });
+         Ok(())
+     }
+@@ -6698,6 +6781,7 @@ impl Window {
+             bounds,
+             content_mask,
+             image_buffer,
++            rounding: Rounding::default(),
+         });
+     }
+ 
+diff --git a/gpui_platform_apple/build.rs b/gpui_platform_apple/build.rs
+index 00283b6..02b2332 100644
+--- a/gpui_platform_apple/build.rs
++++ b/gpui_platform_apple/build.rs
+@@ -61,6 +61,7 @@ mod apple_build {
+             "SpriteInputIndex".into(),
+             "MonochromeSprite".into(),
+             "PolychromeSprite".into(),
++            "Rounding".into(),
+             "SurfaceInputIndex".into(),
+             "SurfaceBounds".into(),
+             "TransformationMatrix".into(),
+diff --git a/gpui_platform_apple/src/metal_renderer.rs b/gpui_platform_apple/src/metal_renderer.rs
+index 253c5bc..aa41529 100644
+--- a/gpui_platform_apple/src/metal_renderer.rs
++++ b/gpui_platform_apple/src/metal_renderer.rs
+@@ -3,7 +3,7 @@ use anyhow::{Context as _, Result};
+ use block2::RcBlock;
+ use gpui::{
+     AtlasTextureId, Bounds, ContentMask, DevicePixels, PaintSurface, PaintedPath, PrimitiveBatch,
+-    ScaledPixels, Scene, Size, quad_depth, quad_depth_scale, size,
++    Rounding, ScaledPixels, Scene, Size, quad_depth, quad_depth_scale, size,
+ };
+ #[cfg(any(
+     test,
+@@ -1464,11 +1464,13 @@ fn write_instances(scene: &Scene, writer: &mut InstanceBufferWriter) -> Result<I
+         surfaces: writer.write_iter(scene.surfaces.iter().map(|surface| SurfaceBounds {
+             bounds: surface.bounds,
+             content_mask: surface.content_mask,
++            rounding: surface.rounding,
+         }))?,
+         native_views: writer.write_iter(scene.native_views.iter().map(|native_view| {
+             SurfaceBounds {
+                 bounds: native_view.bounds,
+                 content_mask: native_view.content_mask,
++                rounding: Rounding::default(),
+             }
+         }))?,
+     })
+@@ -1662,6 +1664,7 @@ enum PathTileInputIndex {
+ pub struct SurfaceBounds {
+     pub bounds: Bounds<ScaledPixels>,
+     pub content_mask: ContentMask<ScaledPixels>,
++    pub rounding: Rounding,
+ }
+ 
+ #[cfg(any(test, feature = "bench-support", feature = "test-support"))]
+diff --git a/gpui_platform_apple/src/shaders.metal b/gpui_platform_apple/src/shaders.metal
+index c0f65ec..ddaff2b 100644
+--- a/gpui_platform_apple/src/shaders.metal
++++ b/gpui_platform_apple/src/shaders.metal
+@@ -53,6 +53,8 @@ float4 background_color(PreparedBackground prepared, Background background,
+ bool has_rounded_corners(Corners_ScaledPixels corner_radii);
+ bool has_border(Edges_ScaledPixels border_widths);
+ bool is_shaped(Quad quad);
++bool is_rounded(Rounding rounding);
++float rounding_alpha(float2 position, Rounding rounding);
+ 
+ struct QuadFragmentInput {
+   uint quad_id [[flat]];
+@@ -71,7 +73,8 @@ float quad_depth(uint quad_id, float depth_scale) {
+ bool is_opaque_rectangle(Quad quad) {
+   return quad.background.tag == 0u && quad.background.solid.a >= 1.0 &&
+          !has_rounded_corners(quad.corner_radii) &&
+-         !has_border(quad.border_widths);
++         !has_border(quad.border_widths) &&
++         !is_rounded(quad.rounding);
+ }
+ 
+ vertex QuadFragmentInput quad_vertex(
+@@ -94,7 +97,8 @@ vertex QuadFragmentInput quad_vertex(
+       to_device_position_impl(clipped.position, viewport_size);
+   device_position.z = quad_depth(quad_id, *depth_scale);
+   float4 border_color = hsla_to_rgba(quad.border_color);
+-  bool simple = !is_shaped(quad) && quad.background.tag == 0u;
++  bool simple = !is_shaped(quad) && quad.background.tag == 0u &&
++                !is_rounded(quad.rounding);
+   PreparedBackground background = prepare_background(quad.background);
+ 
+   return QuadFragmentInput{
+@@ -104,6 +108,8 @@ vertex QuadFragmentInput quad_vertex(
+       background};
+ }
+ 
++float4 quad_color(QuadFragmentInput input, Quad quad);
++
+ fragment float4 quad_fragment(QuadFragmentInput input [[stage_in]],
+                               constant Quad *quads
+                               [[buffer(QuadInputIndex_Quads)]]) {
+@@ -112,6 +118,12 @@ fragment float4 quad_fragment(QuadFragmentInput input [[stage_in]],
+   }
+ 
+   Quad quad = quads[input.quad_id];
++  float4 color = quad_color(input, quad);
++  color.a *= rounding_alpha(input.position.xy, quad.rounding);
++  return color;
++}
++
++float4 quad_color(QuadFragmentInput input, Quad quad) {
+   float4 background = background_color(input.background, quad.background,
+                                        quad.bounds, input.position.xy);
+   bool unrounded = !has_rounded_corners(quad.corner_radii);
+@@ -505,6 +517,7 @@ fragment float4 shadow_fragment(ShadowFragmentInput input [[stage_in]],
+         quad_sdf(input.position.xy, shadow.element_bounds, shadow.corner_radii);
+     alpha *= saturate(0.5 + element_distance);
+   }
++  alpha *= rounding_alpha(input.position.xy, shadow.rounding);
+ 
+   return input.color * float4(1., 1., 1., alpha);
+ }
+@@ -530,7 +543,9 @@ vertex UnderlineFragmentInput underline_vertex(
+   return UnderlineFragmentInput{
+       device_position,
+       color,
+-      underline_id | (underline.wavy == 0u ? SIMPLE_PRIMITIVE_FLAG : 0u)};
++      underline_id | (underline.wavy == 0u && !is_rounded(underline.rounding)
++                          ? SIMPLE_PRIMITIVE_FLAG
++                          : 0u)};
+ }
+ 
+ fragment float4 underline_fragment(UnderlineFragmentInput input [[stage_in]],
+@@ -544,6 +559,10 @@ fragment float4 underline_fragment(UnderlineFragmentInput input [[stage_in]],
+   }
+ 
+   Underline underline = underlines[input.underline_id];
++  float rounding = rounding_alpha(input.position.xy, underline.rounding);
++  if (underline.wavy == 0u) {
++    return input.color * float4(1., 1., 1., rounding);
++  }
+   float half_thickness = underline.thickness * 0.5;
+   float2 origin =
+       float2(underline.bounds.origin.x, underline.bounds.origin.y);
+@@ -561,7 +580,7 @@ fragment float4 underline_fragment(UnderlineFragmentInput input [[stage_in]],
+   float distance_from_bottom_border = distance_in_pixels + half_thickness;
+   float alpha = saturate(
+       0.5 - max(-distance_from_bottom_border, distance_from_top_border));
+-  return input.color * float4(1., 1., 1., alpha);
++  return input.color * float4(1., 1., 1., alpha * rounding);
+ }
+ 
+ struct MonochromeSpriteFragmentInput {
+@@ -569,6 +588,8 @@ struct MonochromeSpriteFragmentInput {
+   float2 tile_position;
+   float4 color [[flat]];
+   float4 clip_distance;
++  // The sprite whose round clip cuts it, and one more; 0 for none.
++  uint rounded [[flat]];
+ };
+ 
+ vertex MonochromeSpriteFragmentInput monochrome_sprite_vertex(
+@@ -590,7 +611,8 @@ vertex MonochromeSpriteFragmentInput monochrome_sprite_vertex(
+       device_position,
+       tile_position,
+       color,
+-      {clip_distance.x, clip_distance.y, clip_distance.z, clip_distance.w}};
++      {clip_distance.x, clip_distance.y, clip_distance.z, clip_distance.w},
++      is_rounded(sprite.rounding) ? sprite_id + 1u : 0u};
+ }
+ 
+ fragment float4 monochrome_sprite_fragment(
+@@ -607,6 +629,10 @@ fragment float4 monochrome_sprite_fragment(
+       atlas_texture.sample(atlas_texture_sampler, input.tile_position);
+   float4 color = input.color;
+   color.a *= sample.a;
++  if (input.rounded != 0u) {
++    color.a *= rounding_alpha(input.position.xy,
++                              sprites[input.rounded - 1u].rounding);
++  }
+   return color;
+ }
+ 
+@@ -633,7 +659,8 @@ vertex PolychromeSpriteFragmentInput polychrome_sprite_vertex(
+   float2 tile_position =
+       to_tile_position(clipped.unit_vertex, sprite.tile, atlas_size);
+   bool simple =
+-      !has_rounded_corners(sprite.corner_radii) && sprite.grayscale == 0u;
++      !has_rounded_corners(sprite.corner_radii) && sprite.grayscale == 0u &&
++      !is_rounded(sprite.rounding);
+   return PolychromeSpriteFragmentInput{
+       device_position,
+       tile_position,
+@@ -662,7 +689,8 @@ fragment float4 polychrome_sprite_fragment(
+   }
+   float distance =
+       quad_sdf(input.position.xy, sprite.bounds, sprite.corner_radii);
+-  color.a *= input.opacity * saturate(0.5 - distance);
++  color.a *= input.opacity * saturate(0.5 - distance) *
++             rounding_alpha(input.position.xy, sprite.rounding);
+   return color;
+ }
+ 
+@@ -670,6 +698,7 @@ struct PathTileFragmentInput {
+   float4 position [[position]];
+   uint tile_id [[flat]];
+   float4 curve_box [[flat]];
++  uint rounded [[flat]];
+   PreparedBackground background;
+ };
+ 
+@@ -700,6 +729,7 @@ vertex PathTileFragmentInput path_tile_vertex(
+       tile_id,
+       float4(tile.curves_top_left.x, tile.curves_top_left.y,
+              tile.curves_bottom_right.x, tile.curves_bottom_right.y),
++      is_rounded(paint.rounding) ? 1u : 0u,
+       prepare_background(paint.color)};
+ }
+ 
+@@ -777,7 +807,7 @@ fragment float4 path_tile_fragment(
+     constant PathCurve *curves [[buffer(PathTileInputIndex_Curves)]],
+     constant PathPaint *paints [[buffer(PathTileInputIndex_Paints)]]) {
+   float2 center = floor(input.position.xy) + 0.5;
+-  if (input.background.tag == 0u &&
++  if (input.background.tag == 0u && input.rounded == 0u &&
+       (any(center < input.curve_box.xy) || any(center > input.curve_box.zw))) {
+     return input.background.color0;
+   }
+@@ -816,17 +846,22 @@ fragment float4 path_tile_fragment(
+ 
+   float4 color = background_color(input.background, paint.color,
+                                   paint.bounds, input.position.xy);
++  coverage *= rounding_alpha(input.position.xy, paint.rounding);
+   return float4(color.rgb, color.a * coverage);
+ }
+ 
+ struct SurfaceVertexOutput {
+   float4 position [[position]];
+   float2 texture_position;
++  float4 rounding_bounds [[flat]];
++  float4 rounding_radii [[flat]];
+ };
+ 
+ struct SurfaceFragmentInput {
+   float4 position [[position]];
+   float2 texture_position;
++  float4 rounding_bounds [[flat]];
++  float4 rounding_radii [[flat]];
+ };
+ 
+ vertex SurfaceVertexOutput surface_vertex(
+@@ -845,9 +880,14 @@ vertex SurfaceVertexOutput surface_vertex(
+   // We are going to copy the whole texture, so the texture position corresponds
+   // to the vertex's position within the unclipped surface bounds.
+   float2 texture_position = clipped.unit_vertex;
++  Bounds_ScaledPixels box = surface.rounding.bounds;
++  Corners_ScaledPixels radii = surface.rounding.corner_radii;
+   return SurfaceVertexOutput{
+       device_position,
+-      texture_position};
++      texture_position,
++      float4(box.origin.x, box.origin.y, box.size.width, box.size.height),
++      float4(radii.top_left, radii.top_right, radii.bottom_right,
++             radii.bottom_left)};
+ }
+ 
+ fragment float4 surface_fragment(SurfaceFragmentInput input [[stage_in]],
+@@ -865,7 +905,14 @@ fragment float4 surface_fragment(SurfaceFragmentInput input [[stage_in]],
+       y_texture.sample(texture_sampler, input.texture_position).r,
+       cb_cr_texture.sample(texture_sampler, input.texture_position).rg, 1.0);
+ 
+-  return ycbcrToRGBTransform * ycbcr;
++  float4 color = ycbcrToRGBTransform * ycbcr;
++  Rounding rounding = {
++      {{input.rounding_bounds.x, input.rounding_bounds.y},
++       {input.rounding_bounds.z, input.rounding_bounds.w}},
++      {input.rounding_radii.x, input.rounding_radii.y, input.rounding_radii.z,
++       input.rounding_radii.w}};
++  color.a *= rounding_alpha(input.position.xy, rounding);
++  return color;
+ }
+ 
+ struct NativeViewVertexOutput {
+@@ -1067,6 +1114,19 @@ float quad_sdf(float2 point, Bounds_ScaledPixels bounds,
+     return quad_sdf_impl(corner_center_to_point, corner_radius);
+ }
+ 
++bool is_rounded(Rounding rounding) {
++    return has_rounded_corners(rounding.corner_radii);
++}
++
++// How much of the pixel at `position` is inside the round corners of a box that
++// clips what is drawn in it.
++float rounding_alpha(float2 position, Rounding rounding) {
++    if (!is_rounded(rounding)) {
++        return 1.0;
++    }
++    return saturate(0.5 - quad_sdf(position, rounding.bounds, rounding.corner_radii));
++}
++
+ // Implementation of quad signed distance field
+ float quad_sdf_impl(float2 corner_center_to_point, float corner_radius) {
+     if (corner_radius == 0.0) {
+diff --git a/gpui_renderer_wgpu/src/shaders.wgsl b/gpui_renderer_wgpu/src/shaders.wgsl
+index da4daea..24b6fbd 100644
+--- a/gpui_renderer_wgpu/src/shaders.wgsl
++++ b/gpui_renderer_wgpu/src/shaders.wgsl
+@@ -366,6 +366,24 @@ fn quad_sdf(point: vec2<f32>, bounds: Bounds, corner_radii: Corners) -> f32 {
+     return quad_sdf_impl(corner_center_to_point, corner_radius);
+ }
+ 
++// The round corners of a box that clips what is drawn in it.
++struct Rounding {
++    bounds: Bounds,
++    corner_radii: Corners,
++}
++
++fn is_rounded(rounding: Rounding) -> bool {
++    return has_rounded_corners(rounding.corner_radii);
++}
++
++// How much of the pixel at `position` is inside a box's round corners.
++fn rounding_alpha(position: vec2<f32>, rounding: Rounding) -> f32 {
++    if (!is_rounded(rounding)) {
++        return 1.0;
++    }
++    return saturate(0.5 - quad_sdf(position, rounding.bounds, rounding.corner_radii));
++}
++
+ fn quad_sdf_impl(corner_center_to_point: vec2<f32>, corner_radius: f32) -> f32 {
+     if (corner_radius == 0.0) {
+         // Fast path for unrounded corners.
+@@ -391,6 +409,11 @@ fn blend_color(color: vec4<f32>, alpha_factor: f32) -> vec4<f32> {
+     return vec4<f32>(color.rgb * multiplier, alpha);
+ }
+ 
++// `rounding_alpha` as what a color `blend_color` made is multiplied by.
++fn rounding_factor(position: vec2<f32>, rounding: Rounding) -> vec4<f32> {
++    let alpha = rounding_alpha(position, rounding);
++    return vec4<f32>(vec3<f32>(select(1.0, alpha, globals.premultiplied_alpha != 0u)), alpha);
++}
+ 
+ struct PreparedBackground {
+     color0: vec4<f32>,
+@@ -525,6 +548,7 @@ struct Quad {
+     border_color: Hsla,
+     corner_radii: Corners,
+     border_widths: Edges,
++    rounding: Rounding,
+ }
+ 
+ fn has_rounded_corners(corner_radii: Corners) -> bool {
+@@ -556,7 +580,8 @@ fn is_opaque_rectangle(quad: Quad) -> bool {
+     return quad.background.tag == 0u
+         && quad.background.solid.a >= 1.0
+         && !has_rounded_corners(quad.corner_radii)
+-        && !has_border(quad.border_widths);
++        && !has_border(quad.border_widths)
++        && !is_rounded(quad.rounding);
+ }
+ 
+ struct QuadVarying {
+@@ -585,7 +610,7 @@ fn vs_quad(@builtin(vertex_index) vertex_id: u32, @builtin(instance_index) insta
+     out.position.z = quad_depth(instance_id);
+ 
+     out.border_color = hsla_to_rgba(quad.border_color);
+-    let simple = !is_shaped(quad) && quad.background.tag == 0u;
++    let simple = !is_shaped(quad) && quad.background.tag == 0u && !is_rounded(quad.rounding);
+     out.quad_id = instance_id | select(0u, SIMPLE_PRIMITIVE_FLAG, simple);
+     let background = prepare_background(quad.background);
+     out.background_color0 = background.color0;
+@@ -601,6 +626,10 @@ fn fs_quad(input: QuadVarying) -> @location(0) vec4<f32> {
+     }
+ 
+     let quad = load_quad(input.quad_id);
++    return quad_color(input, quad) * rounding_factor(input.position.xy, quad.rounding);
++}
++
++fn quad_color(input: QuadVarying, quad: Quad) -> vec4<f32> {
+     let prepared = PreparedBackground(input.background_color0, input.background_color1,
+         input.background_tag);
+     let background = background_color(prepared, quad.background, quad.bounds, input.position.xy);
+@@ -894,6 +923,7 @@ struct Shadow {
+     // 0 = drop shadow, 1 = inset shadow.
+     inset: u32,
+     pad: u32, // align to 8 bytes
++    rounding: Rounding,
+ }
+ 
+ struct ShadowVarying {
+@@ -1015,6 +1045,7 @@ fn fs_shadow(input: ShadowVarying) -> @location(0) vec4<f32> {
+         let element_distance = quad_sdf(input.position.xy, shadow.element_bounds, shadow.corner_radii);
+         alpha *= saturate(0.5 + element_distance);
+     }
++    alpha *= rounding_alpha(input.position.xy, shadow.rounding);
+ 
+     return blend_color(input.color, alpha);
+ }
+@@ -1048,6 +1079,7 @@ struct PathPaint {
+     color: Background,
+     even_odd: u32,
+     pad: u32,
++    rounding: Rounding,
+ }
+ 
+ struct PathTileVarying {
+@@ -1058,6 +1090,7 @@ struct PathTileVarying {
+     @location(2) @interpolate(flat) background_color1: vec4<f32>,
+     @location(3) @interpolate(flat) background_tag: u32,
+     @location(4) @interpolate(flat) curve_box: vec4<f32>,
++    @location(5) @interpolate(flat) rounded: u32,
+ }
+ 
+ @vertex
+@@ -1078,6 +1111,7 @@ fn vs_path_tile(@builtin(vertex_index) vertex_id: u32, @builtin(instance_index)
+     out.position = to_device_position_impl(position);
+     out.tile_id = instance_id;
+     out.curve_box = vec4<f32>(tile.curves_top_left, tile.curves_bottom_right);
++    out.rounded = select(0u, 1u, is_rounded(paint.rounding));
+     let background = prepare_background(paint.color);
+     out.background_color0 = background.color0;
+     out.background_color1 = background.color1;
+@@ -1150,7 +1184,7 @@ fn correct_for_endpoint(endpoint: vec2<f32>, step: f32, reference: vec2<f32>, ce
+ @fragment
+ fn fs_path_tile(input: PathTileVarying) -> @location(0) vec4<f32> {
+     let center = floor(input.position.xy) + 0.5;
+-    if (input.background_tag == 0u
++    if (input.background_tag == 0u && input.rounded == 0u
+         && (any(center < input.curve_box.xy) || any(center > input.curve_box.zw))) {
+         return blend_color(input.background_color0, 1.0);
+     }
+@@ -1189,7 +1223,7 @@ fn fs_path_tile(input: PathTileVarying) -> @location(0) vec4<f32> {
+     let prepared = PreparedBackground(input.background_color0, input.background_color1,
+         input.background_tag);
+     let color = background_color(prepared, paint.color, paint.bounds, input.position.xy);
+-    return blend_color(color, coverage);
++    return blend_color(color, coverage * rounding_alpha(input.position.xy, paint.rounding));
+ }
+ 
+ // --- underlines --- //
+@@ -1202,6 +1236,7 @@ struct Underline {
+     color: Hsla,
+     thickness: f32,
+     wavy: u32,
++    rounding: Rounding,
+ }
+ 
+ 
+@@ -1220,7 +1255,8 @@ fn vs_underline(@builtin(vertex_index) vertex_id: u32, @builtin(instance_index)
+     let clipped = clip_to_mask(unit_vertex, underline.bounds, underline.content_mask);
+     out.position = to_device_position_impl(clipped.position);
+     out.color = hsla_to_rgba(underline.color);
+-    out.underline_id = instance_id | select(0u, SIMPLE_PRIMITIVE_FLAG, underline.wavy == 0u);
++    out.underline_id = instance_id | select(0u, SIMPLE_PRIMITIVE_FLAG,
++        underline.wavy == 0u && !is_rounded(underline.rounding));
+     return out;
+ }
+ 
+@@ -1234,6 +1270,10 @@ fn fs_underline(input: UnderlineVarying) -> @location(0) vec4<f32> {
+     }
+ 
+     let underline = load_underline(input.underline_id);
++    let rounding = rounding_alpha(input.position.xy, underline.rounding);
++    if (underline.wavy == 0u) {
++        return blend_color(input.color, rounding);
++    }
+     let half_thickness = underline.thickness * 0.5;
+ 
+     let st = (input.position.xy - underline.bounds.origin) / underline.bounds.size.y - vec2<f32>(0.0, 0.5);
+@@ -1247,7 +1287,7 @@ fn fs_underline(input: UnderlineVarying) -> @location(0) vec4<f32> {
+     let distance_from_top_border = distance_in_pixels - half_thickness;
+     let distance_from_bottom_border = distance_in_pixels + half_thickness;
+     let alpha = saturate(0.5 - max(-distance_from_bottom_border, distance_from_top_border));
+-    return blend_color(input.color, alpha);
++    return blend_color(input.color, alpha * rounding);
+ }
+ 
+ // --- monochrome sprites --- //
+@@ -1260,6 +1300,7 @@ struct MonochromeSprite {
+     content_mask: Bounds,
+     color: Hsla,
+     transformation: TransformationMatrix,
++    rounding: Rounding,
+ }
+ 
+ 
+@@ -1267,6 +1308,8 @@ struct MonoSpriteVarying {
+     @builtin(position) position: vec4<f32>,
+     @location(0) tile_position: vec2<f32>,
+     @location(1) @interpolate(flat) color: vec4<f32>,
++    // The sprite whose round clip cuts it, and one more; 0 for none.
++    @location(2) @interpolate(flat) rounded: u32,
+     @location(3) clip_distances: vec4<f32>,
+ }
+ 
+@@ -1281,9 +1324,18 @@ fn vs_mono_sprite(@builtin(vertex_index) vertex_id: u32, @builtin(instance_index
+     out.tile_position = to_tile_position(unit_vertex, sprite.tile);
+     out.color = hsla_to_rgba(sprite.color);
+     out.clip_distances = distance_from_clip_rect_transformed(unit_vertex, sprite.bounds, sprite.content_mask, sprite.transformation);
++    out.rounded = select(0u, instance_id + 1u, is_rounded(sprite.rounding));
+     return out;
+ }
+ 
++// How much of a pixel of a glyph is inside the round corners that clip it.
++fn mono_sprite_rounding(input: MonoSpriteVarying) -> f32 {
++    if (input.rounded == 0u) {
++        return 1.0;
++    }
++    return rounding_alpha(input.position.xy, load_mono_sprite(input.rounded - 1u).rounding);
++}
++
+ @fragment
+ fn fs_mono_sprite(input: MonoSpriteVarying) -> @location(0) vec4<f32> {
+     let sample = textureSample(t_sprite, s_sprite, input.tile_position).r;
+@@ -1294,7 +1346,7 @@ fn fs_mono_sprite(input: MonoSpriteVarying) -> @location(0) vec4<f32> {
+         return vec4<f32>(0.0);
+     }
+ 
+-    return blend_color(input.color, alpha_corrected);
++    return blend_color(input.color, alpha_corrected * mono_sprite_rounding(input));
+ }
+ 
+ // --- polychrome sprites --- //
+@@ -1308,6 +1360,7 @@ struct PolychromeSprite {
+     bounds: Bounds,
+     content_mask: Bounds,
+     corner_radii: Corners,
++    rounding: Rounding,
+ }
+ 
+ 
+@@ -1327,7 +1380,8 @@ fn vs_poly_sprite(@builtin(vertex_index) vertex_id: u32, @builtin(instance_index
+     let clipped = clip_to_mask(unit_vertex, sprite.bounds, sprite.content_mask);
+     out.position = to_device_position_impl(clipped.position);
+     out.tile_position = to_tile_position(clipped.unit_vertex, sprite.tile);
+-    let simple = !has_rounded_corners(sprite.corner_radii) && sprite.grayscale == 0u;
++    let simple = !has_rounded_corners(sprite.corner_radii) && sprite.grayscale == 0u
++        && !is_rounded(sprite.rounding);
+     out.sprite_id = instance_id | select(0u, SIMPLE_PRIMITIVE_FLAG, simple);
+     out.opacity = sprite.opacity;
+     return out;
+@@ -1345,7 +1399,8 @@ fn fs_poly_sprite(input: PolySpriteVarying) -> @location(0) vec4<f32> {
+         color = vec4<f32>(vec3<f32>(dot(color.rgb, GRAYSCALE_FACTORS)), color.a);
+     }
+     let distance = quad_sdf(input.position.xy, sprite.bounds, sprite.corner_radii);
+-    return blend_color(color, input.opacity * saturate(0.5 - distance));
++    let rounding = rounding_alpha(input.position.xy, sprite.rounding);
++    return blend_color(color, input.opacity * saturate(0.5 - distance) * rounding);
+ }
+ 
+ // --- surfaces --- //
+@@ -1353,6 +1408,8 @@ fn fs_poly_sprite(input: PolySpriteVarying) -> @location(0) vec4<f32> {
+ struct SurfaceParams {
+     bounds: Bounds,
+     content_mask: Bounds,
++    rounding_bounds: Bounds,
++    rounding_radii: vec4<f32>,
+ }
+ 
+ @group(1) @binding(0) var<uniform> surface_locals: SurfaceParams;
+@@ -1391,5 +1448,7 @@ fn fs_surface(input: SurfaceVarying) -> @location(0) vec4<f32> {
+         textureSampleLevel(t_cb_cr, s_surface, input.texture_position, 0.0).rg,
+         1.0);
+ 
+-    return ycbcr_to_RGB * y_cb_cr;
++    let radii = surface_locals.rounding_radii;
++    let rounding = Rounding(surface_locals.rounding_bounds, Corners(radii.x, radii.y, radii.z, radii.w));
++    return ycbcr_to_RGB * y_cb_cr * rounding_factor(input.position.xy, rounding);
+ }
+diff --git a/gpui_renderer_wgpu/src/shaders_subpixel.wgsl b/gpui_renderer_wgpu/src/shaders_subpixel.wgsl
+index 6329ac7..c75cf93 100644
+--- a/gpui_renderer_wgpu/src/shaders_subpixel.wgsl
++++ b/gpui_renderer_wgpu/src/shaders_subpixel.wgsl
+@@ -22,6 +22,6 @@ fn fs_subpixel_sprite(input: MonoSpriteVarying) -> SubpixelSpriteFragmentOutput
+ 
+     var out = SubpixelSpriteFragmentOutput();
+     out.foreground = vec4<f32>(input.color.rgb, 1.0);
+-    out.alpha = vec4<f32>(input.color.a * alpha_corrected, 1.0);
++    out.alpha = vec4<f32>(input.color.a * alpha_corrected * mono_sprite_rounding(input), 1.0);
+     return out;
+ }
+diff --git a/gpui_renderer_wgpu/src/shaders_webgl.wgsl b/gpui_renderer_wgpu/src/shaders_webgl.wgsl
+index 0580f99..f8e61a5 100644
+--- a/gpui_renderer_wgpu/src/shaders_webgl.wgsl
++++ b/gpui_renderer_wgpu/src/shaders_webgl.wgsl
+@@ -83,6 +83,10 @@ fn read_corners(cursor: ptr<function, InstanceCursor>) -> Corners {
+     );
+ }
+ 
++fn read_rounding(cursor: ptr<function, InstanceCursor>) -> Rounding {
++    return Rounding(read_bounds(cursor), read_corners(cursor));
++}
++
+ fn read_edges(cursor: ptr<function, InstanceCursor>) -> Edges {
+     return Edges(
+         read_f32(cursor),
+@@ -138,7 +142,7 @@ fn read_transformation(cursor: ptr<function, InstanceCursor>) -> TransformationM
+ fn load_quad(instance_id: u32) -> Quad {
+     // Keep this fixed-layout decoder explicit. Some WebGL shader compilers fail
+     // to optimize the cursor's branches and dynamic vector indexing for quads.
+-    let first_texel_index = instance_id * 10u;
++    let first_texel_index = instance_id * 12u;
+     let width = textureDimensions(t_instances).x;
+     let texel0 = fetch_instance_texel(first_texel_index, width);
+     let texel1 = fetch_instance_texel(first_texel_index + 1u, width);
+@@ -150,6 +154,8 @@ fn load_quad(instance_id: u32) -> Quad {
+     let texel7 = fetch_instance_texel(first_texel_index + 7u, width);
+     let texel8 = fetch_instance_texel(first_texel_index + 8u, width);
+     let texel9 = fetch_instance_texel(first_texel_index + 9u, width);
++    let texel10 = fetch_instance_texel(first_texel_index + 10u, width);
++    let texel11 = fetch_instance_texel(first_texel_index + 11u, width);
+ 
+     let values0 = bitcast<vec4<f32>>(texel0);
+     let values1 = bitcast<vec4<f32>>(texel1);
+@@ -161,6 +167,8 @@ fn load_quad(instance_id: u32) -> Quad {
+     let values7 = bitcast<vec4<f32>>(texel7);
+     let values8 = bitcast<vec4<f32>>(texel8);
+     let values9 = bitcast<vec4<f32>>(texel9);
++    let values10 = bitcast<vec4<f32>>(texel10);
++    let values11 = bitcast<vec4<f32>>(texel11);
+ 
+     return Quad(
+         texel0.x,
+@@ -187,11 +195,15 @@ fn load_quad(instance_id: u32) -> Quad {
+         Hsla(values7.x, values7.y, values7.z, values7.w),
+         Corners(values8.x, values8.y, values8.z, values8.w),
+         Edges(values9.x, values9.y, values9.z, values9.w),
++        Rounding(
++            Bounds(values10.xy, values10.zw),
++            Corners(values11.x, values11.y, values11.z, values11.w),
++        ),
+     );
+ }
+ 
+ fn load_shadow(instance_id: u32) -> Shadow {
+-    var cursor = instance_cursor(instance_id * 32u);
++    var cursor = instance_cursor(instance_id * 40u);
+     return Shadow(
+         read_word(&cursor),
+         read_f32(&cursor),
+@@ -204,6 +216,7 @@ fn load_shadow(instance_id: u32) -> Shadow {
+         read_bounds(&cursor),
+         read_word(&cursor),
+         read_word(&cursor),
++        read_rounding(&cursor),
+     );
+ }
+ 
+@@ -236,18 +249,19 @@ fn load_path_curve(index: u32) -> PathCurve {
+ }
+ 
+ fn load_path_paint(index: u32) -> PathPaint {
+-    var cursor = instance_cursor((globals.path_paint_base + index) * 28u);
++    var cursor = instance_cursor((globals.path_paint_base + index) * 36u);
+     return PathPaint(
+         read_bounds(&cursor),
+         read_bounds(&cursor),
+         read_background(&cursor),
+         read_word(&cursor),
+         read_word(&cursor),
++        read_rounding(&cursor),
+     );
+ }
+ 
+ fn load_underline(instance_id: u32) -> Underline {
+-    var cursor = instance_cursor(instance_id * 16u);
++    var cursor = instance_cursor(instance_id * 24u);
+     return Underline(
+         read_word(&cursor),
+         read_word(&cursor),
+@@ -256,11 +270,12 @@ fn load_underline(instance_id: u32) -> Underline {
+         read_hsla(&cursor),
+         read_f32(&cursor),
+         read_word(&cursor),
++        read_rounding(&cursor),
+     );
+ }
+ 
+ fn load_mono_sprite(instance_id: u32) -> MonochromeSprite {
+-    var cursor = instance_cursor(instance_id * 28u);
++    var cursor = instance_cursor(instance_id * 36u);
+     return MonochromeSprite(
+         read_word(&cursor),
+         read_word(&cursor),
+@@ -269,11 +284,12 @@ fn load_mono_sprite(instance_id: u32) -> MonochromeSprite {
+         read_bounds(&cursor),
+         read_hsla(&cursor),
+         read_transformation(&cursor),
++        read_rounding(&cursor),
+     );
+ }
+ 
+ fn load_poly_sprite(instance_id: u32) -> PolychromeSprite {
+-    var cursor = instance_cursor(instance_id * 24u);
++    var cursor = instance_cursor(instance_id * 32u);
+     return PolychromeSprite(
+         read_word(&cursor),
+         read_word(&cursor),
+@@ -283,5 +299,6 @@ fn load_poly_sprite(instance_id: u32) -> PolychromeSprite {
+         read_bounds(&cursor),
+         read_bounds(&cursor),
+         read_corners(&cursor),
++        read_rounding(&cursor),
+     );
+ }
+diff --git a/gpui_renderer_wgpu/src/wgpu_renderer.rs b/gpui_renderer_wgpu/src/wgpu_renderer.rs
+index a78fcdf..e327487 100644
+--- a/gpui_renderer_wgpu/src/wgpu_renderer.rs
++++ b/gpui_renderer_wgpu/src/wgpu_renderer.rs
+@@ -98,6 +98,8 @@ impl From<Bounds<ScaledPixels>> for PodBounds {
+ struct SurfaceParams {
+     bounds: PodBounds,
+     content_mask: PodBounds,
++    rounding_bounds: PodBounds,
++    rounding_radii: [f32; 4],
+ }
+ 
+ #[repr(C)]
+@@ -2866,7 +2868,7 @@ mod tests {
+     use super::*;
+     use gpui::{
+         BorderStyle, ColorSpace, ContentMask, Corners, Edges, Hsla, MonochromeSprite, PathCurve,
+-        PathPaint, PathTile, Point, PolychromeSprite, Quad, Shadow, Size, SubpixelSprite,
++        PathPaint, PathTile, Point, PolychromeSprite, Quad, Rounding, Shadow, Size, SubpixelSprite,
+         Underline, linear_color_stop, linear_gradient,
+     };
+     #[cfg(target_os = "linux")]
+@@ -2901,6 +2903,7 @@ mod tests {
+             border_color: color,
+             corner_radii: Corners::default(),
+             border_widths: Edges::default(),
++            rounding: Rounding::default(),
+         }
+     }
+ 
+@@ -2943,6 +2946,90 @@ mod tests {
+         Ok(())
+     }
+ 
++    /// What is drawn in a box with round corners shows none of itself past them, of each kind of primitive, and all of
++    /// itself inside.
++    #[cfg(target_os = "linux")]
++    #[test]
++    fn a_round_clip_cuts_each_primitive_at_its_corners() -> anyhow::Result<()> {
++        let mut renderer = WgpuHeadlessRenderer::new()?;
++        let quad = solid_quad(0.0, 0.0, 32.0, 32.0, gpui::red());
++        let (bounds, content_mask, color) = (quad.bounds, quad.content_mask, gpui::red());
++        let rounding = Rounding {
++            bounds,
++            corner_radii: Corners {
++                top_left: 12.0.into(),
++                bottom_right: 12.0.into(),
++                ..Corners::default()
++            },
++        };
++        let mut builder = gpui::PathBuilder::fill();
++        builder.move_to(gpui::point(gpui::px(0.), gpui::px(0.)));
++        builder.line_to(gpui::point(gpui::px(32.), gpui::px(0.)));
++        builder.line_to(gpui::point(gpui::px(32.), gpui::px(32.)));
++        builder.line_to(gpui::point(gpui::px(0.), gpui::px(32.)));
++        builder.close();
++        let pixels = gpui::Bounds {
++            origin: gpui::point(gpui::px(0.), gpui::px(0.)),
++            size: gpui::size(gpui::px(32.), gpui::px(32.)),
++        };
++        let path = PaintedPath::new(
++            builder.build()?,
++            1.,
++            ContentMask { bounds: pixels },
++            color.into(),
++        );
++        let primitives: [gpui::Primitive; 4] = [
++            Quad {
++                border_widths: Edges::default(),
++                ..quad
++            }
++            .into(),
++            Underline {
++                order: 0,
++                pad: 0,
++                bounds,
++                content_mask,
++                color,
++                thickness: 32.0.into(),
++                wavy: false.into(),
++                rounding: Rounding::default(),
++            }
++            .into(),
++            Shadow {
++                order: 0,
++                blur_radius: 0.0.into(),
++                bounds,
++                corner_radii: Corners::default(),
++                content_mask,
++                color,
++                shape_bounds: bounds,
++                shape_corner_radii: Corners::default(),
++                element_bounds: Bounds::default(),
++                inset: false.into(),
++                pad: 0,
++                rounding: Rounding::default(),
++            }
++            .into(),
++            path.into(),
++        ];
++        for primitive in primitives {
++            let mut scene = Scene::default();
++            scene.insert_primitive(primitive.clone().rounded(rounding));
++            scene.finish();
++            let image = renderer.render_scene_to_image(&scene, device_size(32, 32))?;
++            for (x, y) in [(0, 0), (2, 2), (31, 31), (29, 29)] {
++                assert_pixel(&image, x, y, BLACK);
++            }
++            for (x, y) in [(31, 0), (0, 31), (16, 16), (12, 0), (0, 12), (5, 5)] {
++                assert_pixel(&image, x, y, RED);
++            }
++            // The arc's own edge is drawn part way through.
++            let edge = image.get_pixel(3, 3).0[0];
++            assert!((20..235).contains(&edge), "{edge}");
++        }
++        Ok(())
++    }
++
+     #[cfg(all(target_os = "linux", feature = "bench-support"))]
+     #[test]
+     fn headless_renderer_measures_each_rendered_frame_on_the_gpu() -> anyhow::Result<()> {
+@@ -3127,15 +3214,15 @@ mod tests {
+ 
+     #[test]
+     fn webgl_record_sizes_match_shader_word_strides() {
+-        assert_eq!(std::mem::size_of::<Quad>(), 40 * 4);
+-        assert_eq!(std::mem::size_of::<Shadow>(), 32 * 4);
++        assert_eq!(std::mem::size_of::<Quad>(), 48 * 4);
++        assert_eq!(std::mem::size_of::<Shadow>(), 40 * 4);
+         assert_eq!(std::mem::size_of::<PathTile>(), 14 * 4);
+         assert_eq!(std::mem::size_of::<PathCurve>(), 10 * 4);
+-        assert_eq!(std::mem::size_of::<PathPaint>(), 28 * 4);
+-        assert_eq!(std::mem::size_of::<Underline>(), 16 * 4);
+-        assert_eq!(std::mem::size_of::<MonochromeSprite>(), 28 * 4);
+-        assert_eq!(std::mem::size_of::<SubpixelSprite>(), 28 * 4);
+-        assert_eq!(std::mem::size_of::<PolychromeSprite>(), 24 * 4);
++        assert_eq!(std::mem::size_of::<PathPaint>(), 36 * 4);
++        assert_eq!(std::mem::size_of::<Underline>(), 24 * 4);
++        assert_eq!(std::mem::size_of::<MonochromeSprite>(), 36 * 4);
++        assert_eq!(std::mem::size_of::<SubpixelSprite>(), 36 * 4);
++        assert_eq!(std::mem::size_of::<PolychromeSprite>(), 32 * 4);
+     }
+ 
+     #[test]
+@@ -3205,6 +3292,24 @@ mod tests {
+                 bottom: 32.0.into(),
+                 left: 33.0.into(),
+             },
++            rounding: Rounding {
++                bounds: Bounds {
++                    origin: Point {
++                        x: 34.0.into(),
++                        y: 35.0.into(),
++                    },
++                    size: Size {
++                        width: 36.0.into(),
++                        height: 37.0.into(),
++                    },
++                },
++                corner_radii: Corners {
++                    top_left: 38.0.into(),
++                    top_right: 39.0.into(),
++                    bottom_right: 40.0.into(),
++                    bottom_left: 41.0.into(),
++                },
++            },
+         };
+ 
+         let bytes = unsafe { WgpuRendererCore::instance_bytes(std::slice::from_ref(&quad)) };
+@@ -3252,6 +3357,14 @@ mod tests {
+                 31.0_f32.to_bits(),
+                 32.0_f32.to_bits(),
+                 33.0_f32.to_bits(),
++                34.0_f32.to_bits(),
++                35.0_f32.to_bits(),
++                36.0_f32.to_bits(),
++                37.0_f32.to_bits(),
++                38.0_f32.to_bits(),
++                39.0_f32.to_bits(),
++                40.0_f32.to_bits(),
++                41.0_f32.to_bits(),
+             ]
+         );
+     }

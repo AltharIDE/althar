@@ -14,7 +14,9 @@ use althar_kit::primitives::{LinkButton, Problem};
 use althar_kit_chrome::pane_layout::{
     Foot, Pane as KitPane, PaneLayoutGroup, PaneLayoutProps, Shown as KitShown,
 };
-use althar_kit_chrome::project_header::{ProjectHeader, ProjectHeaderProps};
+use althar_kit_chrome::project_header::{
+    ProjectHeader, ProjectHeaderProps, ProjectPart as KitPart,
+};
 use althar_kit_chrome::room_switch::ArtifactsNews;
 use althar_kit_chrome::work_status::WorkNeed as KitNeed;
 use althar_words::words;
@@ -23,9 +25,11 @@ use gpui_kit::{
     SharedString, Styled as _, Window, div, px,
 };
 
+use super::front::ProjectPart;
 use super::rooms::{Pane, Room, Shown};
 use crate::features::board::needs::WorkNeed;
 use crate::styles;
+use crate::views::brands::service_mark;
 
 static STYLES: Module = styles::module("renderer/features/project/Project.module.css");
 
@@ -45,6 +49,10 @@ pub struct ProjectShown<'a> {
     /// What waits on the person, for the count's preview.
     pub needs: &'a [WorkNeed],
     pub room: Room,
+    /// What it is made of, in its ⋯: its repositories and its trackers.
+    pub parts: Vec<ProjectPart>,
+    /// Something its work goes to waits on the person: a dot on its settings.
+    pub settings_need_you: bool,
     /// What its artifacts have to say, by their room: one finished that you haven't opened, or one being drawn.
     pub artifacts: Option<ArtifactsNews>,
     /// An artifact is open in their room: its own row stands in place of the header.
@@ -68,6 +76,8 @@ pub struct ProjectShown<'a> {
     pub runs: Vec<AnyElement>,
     /// The dialog open over the screen, from Run's list.
     pub over: Option<AnyElement>,
+    /// What the conversation has open over the board, drawn after both.
+    pub laid: Option<AnyElement>,
     /// The conversation's composer, under the board while the conversation is hidden.
     pub docked: Option<AnyElement>,
     /// [`board`](crate::features::board::view::board), drawn by the screen; this places it.
@@ -134,6 +144,19 @@ fn id_of(key: &str) -> ElementId {
     ElementId::from(SharedString::from(format!("project-{key}")))
 }
 
+/// A part of the project, as the kit's menu lists it.
+fn part(part: ProjectPart) -> KitPart {
+    KitPart {
+        id: part.id.into(),
+        name: part.name.into(),
+        brand: part.brand.map(service_mark),
+        open_label: part.open_label.map(SharedString::from),
+        on_open: part
+            .on_open
+            .map(|open| Rc::new(move |_: &mut Window, _: &mut App| open()) as _),
+    }
+}
+
 /// The project's header: the bar a task has, with the project's mark and name for its crumb, as the screen's heading.
 fn header(shown: &mut ProjectShown<'_>, on: &On) -> ProjectHeader {
     let count = |count: Option<usize>| count.map(|count| count as u32);
@@ -147,6 +170,7 @@ fn header(shown: &mut ProjectShown<'_>, on: &On) -> ProjectHeader {
             yours: count(shown.yours),
             in_progress: count(shown.running),
             room: room_of(shown.room),
+            settings_need_you: Some(shown.settings_need_you),
             automations_need_you: Some(shown.automations_need_you),
             artifacts: shown.artifacts,
             ..ProjectHeaderProps::default()
@@ -223,7 +247,12 @@ fn header(shown: &mut ProjectShown<'_>, on: &On) -> ProjectHeader {
     })
     .on_swap(move |window, cx| swap(ProjectIntent::SwapPanes, window, cx))
     .on_foot_toggle(move |window, cx| foot(ProjectIntent::ToggleFoot, window, cx));
-    let mut header = header.panes(layout);
+    let mut header = header.panes(layout).parts(
+        std::mem::take(&mut shown.parts)
+            .into_iter()
+            .map(part)
+            .collect(),
+    );
     for run in std::mem::take(&mut shown.runs) {
         header = header.run(run);
     }
@@ -282,6 +311,9 @@ pub fn project(mut shown: ProjectShown<'_>, on: On) -> AnyElement {
             board = board.child(el(&STYLES, "dock").element(composer));
         }
         rooms = rooms.child(board);
+    }
+    if let Some(laid) = shown.laid {
+        rooms = rooms.element(laid);
     }
     let mut window = el(&STYLES, "window").on(div().id(id_of("window")).size_full());
     if !shown.bare {

@@ -14,6 +14,8 @@
 //! - `thread end`: or there at once;
 //! - `page open <url>`, `page link <url>`: opens a page beside the conversation on show, whatever the setting, or as a link
 //!   pressed in it goes; `page state`, `page eval <script>`, `page close`: what it shows, what a script says in it, gone;
+//! - `web canvas`, `web eval <script>`, `web reload <script>`: the canvas drawn in a page of its own: its address and
+//!   profile, what a script comes to in it, and it loaded again with a script run before its own;
 //! - `canvas open <id> [version]`: opens a canvas beside the conversation on show, answered once it is drawn;
 //! - `canvas room <id>`: a canvas drawn as in its artifact's own room, its head's actions over it, answered once drawn;
 //! - `idle [ms]`: how many frames the window draws in `ms` (5000) with nothing asked of it, and the CPU they take;
@@ -28,13 +30,17 @@
 //! - `check <ssh target> [launcher] [profile]`: checks a host over SSH, as Add a workspace does, for the window on show: its check's id;
 //! - `connect <check> <name>`: saves the workspace checked and opens it in the window's place;
 //! - `pair <code> <name>`: pairs a workspace by its code, as Add a workspace does, and opens it in the window's place;
-//! - `switch <local|saved id>`: opens a workspace in the window's place, as the chip's menu does;
+//! - `switch <local|saved id> …`: opens a workspace in the window's place, as the chip's menu does, or several, each
+//!   asked for before the one before it shows;
 //! - `forget <saved id>`, `restore <saved id>`: forgets a saved workspace, a paired one's key with it, and puts both
 //!   back (Undo), as Manage workspaces does;
 //! - `manage`, `manage connect`, `manage close`: shows Manage workspaces, or Connect a workspace, over the window on
 //!   show, or takes it away;
 //! - `reconnect`: connects the workspace on show again, as Reconnect does;
 //! - `tray click`: a click on Althar's mark in the tray, which a spec can't press, as Electron's specs emit it;
+//! - `tray tree`, `tray press <x> <y>`: what its sheet shows, as `tree` says a window, and a click in it;
+//! - `tray said`: the notifications that said Althar is in the tray;
+//! - `computer states`: how many turns ask for this computer or use it;
 //! - `tray state`: whether the mark is in the tray and its sheet is open;
 //! - `state`: where the window is (the workspace of the place asked for, and how it stands), and what the conversation
 //!   on show holds: its rows, how many times its view was made, its composer's words, and why its last message
@@ -47,16 +53,48 @@
 //! - `appearance light|dark`: shows the kit's theme, as a page's `prefers-color-scheme` does Electron's;
 //! - `motion reduce|full`: reduces motion or lets it play, as a page's `prefers-reduced-motion` does;
 //! - `kept <key>`, `keep <key> <value>`: what the window keeps under a key between launches, as a page's `localStorage`;
+//! - `conversation [px]`: how far down the conversation on show is scrolled, a task's or a project's, or scrolls it there;
+//! - `put away`: has the windows count as put away until the app brings itself forward (GPUI hides none);
+//! - `windows`: Althar's windows, parked ones among them, each by the name a line starts with to act on it
+//!   (`@<name> tree`); `@tray` is the tray's sheet, or the island. A line that names none acts on the one on show, and
+//!   one whose window is closed, or parked behind another, is answered with which (`gone`);
+//! - `close`: closes the window, as its close button does; `close closing`, `close destroyed`: with a click on Althar's
+//!   icon on the Dock arriving as it starts to close, or once it is gone;
+//! - `remake`: makes a workspace elsewhere's window again from what it kept, as a page's reload: its name now;
+//! - `state workspace`: how the window's workspace is connected, and as what (`ClientIdentity`'s role);
+//! - `folder`: picks a folder as the window's parts do: what it was granted, or none where it isn't this computer's;
+//! - `apart <saved id>`: opens a workspace in a window of its own, beside this one;
+//! - `reopen`: a click on Althar's icon on the Dock, which opens a window where none is;
 //! - `menu report`: presses a Mac's Help › Report a problem;
 //! - `features`: the features the window is told are on, and whether it may change them;
 //! - `shown`: the files the app showed in the file manager, which opens nothing for a spec;
 //! - `quit`: quits as the menu's Quit does, answered before the app goes;
+//! - `menu`, `menu workspaces`: the app's menus, by their labels, and whether a bar shows them; or picks Workspaces;
+//! - `go <address>`: goes to an address as the window writes them (`state`'s `asked`);
+//! - `watch <label>`, `watched <label>`: whether a part by that label shows in any frame drawn from then on;
+//! - `memory`: what the app holds, in MB;
+//! - `computers`: the tasks that use the computer, or ask to;
+//! - `runtime`: its process; `runtime hold`, `runtime release`: holds what the window sends it, or sends it on (hold.rs);
+//! - `attention catch`, `attention away|back`, `attention`, `attention click`: catches notifications, the count and what
+//!   keeps this computer awake; has the person be in another app, or back; what was caught; clicks the last notification, or with a title after it, the last of that title;
+//! - `power battery|mains`: what powers this computer, once attention is caught;
+//! - `outside catch`, `outside`: catches the pages opened outside; those opened since last asked;
+//! - `buttons catch`, `buttons`: catches what the bar's window buttons ask for; what they asked for;
+//! - `tray said`: the notifications that said Althar is in the tray;
 //! - `choose folder ["<path>", …]`: what the folder picker answers from now on, as the specs answer Electron's
 //!   (`dialog.showOpenDialog` replaced), taken by [`chosen_folders`];
-//! - `drop <x> <y> ["<path>", …]`: files dragged over the window and dropped there, as from the desktop;
+//! - `pick files ["<path>", …]`: what the picker of files answers from now on, as a page's file input is given them;
+//! - `drag files <x> <y> ["<path>", …]`, `drop files <x> <y>`: files on disk held over a point of the window, then let go,
+//!   as from the file manager;
+//! - `copy files ["<path>", …]`: files on the clipboard, as the file manager's Copy puts them there;
+//! - `clipboard`: the words on the clipboard;
 //! - `save into <path>`: the folder what is saved goes in from now on, under the name its dialog offers
 //!   (`dialog.showSaveDialog` replaced);
+//! - `save picture <address> <name>`: saves a picture of Althar's, by its address, as Download on it does;
 //! - `saves`: where each save was offered to go, in order.
+
+mod app;
+mod hold;
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -64,10 +102,12 @@ use std::io::{BufRead, Write};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use althar_client::Standing;
 use althar_client::reads::ReadEvent;
+use althar_kit::files::picker::FilesPicked;
 use althar_kit::foundations::{ProjectInk, ProjectMark, TaskStatus};
 use althar_kit::observe;
 use althar_kit::primitives::{LiveDot, Skeleton, Spinner, StepTrack, TaskGlyph, track_of};
@@ -75,19 +115,23 @@ use althar_kit::theme::{ActiveTheme, Appearance, Theme};
 use althar_kit_thread::reasoning::thinking;
 use althar_window::features::canvases::model::OpenCanvas;
 use althar_window::features::canvases::view::CanvasScreen;
+use althar_window::host::PictureKept;
 use althar_window::navigation::Place;
 use althar_window::views::{Screen, TaskScreen, WindowView};
 use gpui_kit::driver::Session;
 use gpui_kit::test::{ElementSnapshot, TestQueryExt, TestWindowExt};
 use gpui_kit::{
-    AnyWindowHandle, App, AppContext as _, AsyncApp, Bounds, Context, Entity, ExternalPaths,
-    FileDropEvent, IntoElement, PaintedText, ParentElement as _, Pixels, PlatformInput, Render,
-    Styled as _, Window, div, px,
+    AnyWindowHandle, App, AppContext as _, AsyncApp, Bounds, ClipboardEntry, ClipboardItem,
+    Context, Entity, ExternalPaths, FileDropEvent, ImgResourceLoader, IntoElement, PaintedText,
+    ParentElement as _, Pixels, PlatformInput, Render, Resource, Styled as _, Window, div, px,
 };
 use serde_json::{Value, json};
 
 use crate::Shell;
 use crate::edge::Edge;
+
+pub use app::came_forward;
+pub use hold::Holds;
 
 /// How long a command that waits waits, unless it says.
 const WAIT: Duration = Duration::from_secs(30);
@@ -132,8 +176,34 @@ pub fn chosen_folders() -> Option<Vec<PathBuf>> {
     CHOSEN.lock().ok()?.clone()
 }
 
+/// What Althar said, the window gone, of where it is: title and words.
+static SAID_IN_TRAY: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
+
+/// Althar says, as a notification, that it is in the tray.
+pub fn said_in_tray(title: &str, body: &str) {
+    if let Ok(mut said) = SAID_IN_TRAY.lock() {
+        said.push((title.to_owned(), body.to_owned()));
+    }
+}
+
+/// What Althar said so.
+fn said_so_far() -> Vec<(String, String)> {
+    SAID_IN_TRAY
+        .lock()
+        .map(|said| said.clone())
+        .unwrap_or_default()
+}
+
+/// Whether the driver has started: it outlives the window it started with.
+static STARTED: AtomicBool = AtomicBool::new(false);
+
 /// Starts the driver where `ALTHAR_DRIVER` asks for one.
-pub fn start(window: AnyWindowHandle, shell: Rc<Shell>, edge: Option<Rc<Edge>>, cx: &mut App) {
+///
+/// Called for each window opened: the first starts it, and it goes on with those open now.
+pub fn start(shell: Rc<Shell>, cx: &mut App) {
+    if STARTED.swap(true, Ordering::SeqCst) {
+        return;
+    }
     // Only the frame a `tree` is read from: what an app draws besides would be kept for ever.
     observe::record(false);
     let Some(asked) = std::env::var("ALTHAR_DRIVER")
@@ -159,21 +229,160 @@ pub fn start(window: AnyWindowHandle, shell: Rc<Shell>, edge: Option<Rc<Edge>>, 
         return;
     }
     let mut session = Session::new();
-    session.add_window(window);
     cx.spawn(async move |cx: &mut AsyncApp| {
         while let Ok((line, answer)) = heard.recv().await {
-            // Each command acts on the window on show: the workspace's window shown last.
-            let Some((_, view)) = cx.update(|cx| shell.shown(cx)) else {
-                continue;
-            };
-            let said = match workspace_command(&line, &shell, cx).await {
-                Some(said) => said,
-                None => run(&line, &view, window, edge.as_ref(), &mut session, cx).await,
-            };
+            let said = heard_line(&line, &shell, &mut session, cx).await;
             let _ = answer.send(said).await;
         }
     })
     .detach();
+}
+
+/// Which of Althar's windows a line acts on.
+#[derive(Debug, PartialEq, Eq)]
+enum Named<'a> {
+    /// The window on show, in the OS window in front.
+    Shown,
+    /// The tray's sheet, or the island round the notch.
+    Tray,
+    /// One by its name, as `windows` lists them.
+    One(&'a str),
+}
+
+/// A window's name for the driver: its own, whatever OS window it shows in, and never that of one opened after it closed.
+fn name_of(view: &Entity<WindowView>) -> String {
+    view.entity_id().as_u64().to_string()
+}
+
+/// A line's window (`@<name> …`), and its command.
+fn named(line: &str) -> (Named<'_>, &str) {
+    let line = line.trim();
+    let Some(rest) = line.strip_prefix('@') else {
+        return (Named::Shown, line);
+    };
+    let (name, command) = rest.split_once(' ').unwrap_or((rest, ""));
+    match name {
+        "tray" => (Named::Tray, command),
+        name => (Named::One(name), command),
+    }
+}
+
+/// Why a line named a window that doesn't show, as the driver tells one from another: `closed`, or `parked` behind
+/// another window.
+fn not_there(why: &str) -> String {
+    json!({ "ok": false, "error": format!("the window is {why}"), "gone": why }).to_string()
+}
+
+async fn heard_line(
+    line: &str,
+    shell: &Rc<Shell>,
+    session: &mut Session,
+    cx: &mut AsyncApp,
+) -> String {
+    let (name, line) = named(line);
+    if let Some(answer) = app::answer(line, shell, cx) {
+        return said(answer);
+    }
+    let edge = shell.edge.borrow().clone();
+    if name == Named::Tray {
+        let Some(window) = edge.and_then(|edge| edge.shown_window()) else {
+            return not_there("closed");
+        };
+        return on_window(line, window, session, cx);
+    }
+    // The first screen is waited for from before its window has opened.
+    if line == "ready" {
+        let _ = wait(LONG_WAIT, cx, |_| !shell.os_windows().is_empty()).await;
+    }
+    let windows = shell.os_windows();
+    let on = match &name {
+        Named::One(name) => cx.update(|cx| {
+            windows.iter().find_map(|window| {
+                let (workspace, view) =
+                    (window.views(cx).into_iter()).find(|(_, view)| name_of(view) == *name)?;
+                Some((window.handle, view, workspace))
+            })
+        }),
+        _ => cx.update(|cx| {
+            let window = shell.front(cx)?;
+            let frame = window.frame.read(cx);
+            Some((
+                window.handle,
+                frame.shown().clone(),
+                frame.shown_id().to_owned(),
+            ))
+        }),
+    };
+    if let Some(asked) = line.trim().strip_prefix("save picture ") {
+        let (address, name) = asked.split_once(' ').unwrap_or((asked, "picture"));
+        let kept = crate::save_picture::save(address.into(), name.into(), cx.clone()).await;
+        return said(match kept {
+            PictureKept::Failed(why) => Err(why),
+            kept => Ok(json!({ "kept": kept == PictureKept::Kept })),
+        });
+    }
+    // What acts on the app's picker or its tray needs no window.
+    if let Some(answer) = on_app(line, edge.as_ref(), cx) {
+        return said(answer);
+    }
+    let Some((window, view, workspace)) = on else {
+        return not_there("closed");
+    };
+    if let Some(said) = workspace_command(line, &workspace, shell, cx).await {
+        return said;
+    }
+    // Parked behind another, a window can't be pressed, but keeps what it kept and stands as it does.
+    let behind = cx.update(|cx| {
+        (windows.iter())
+            .find(|one| one.handle == window && one.frame.read(cx).shown_id() != workspace)
+            .map(|one| one.frame.clone())
+    });
+    // What it would draw is read all the same, as a page hidden with its window has it.
+    if let Some(frame) = &behind
+        && line == "tree"
+    {
+        let before = frame.update(cx, |frame, cx| frame.draw_instead(&workspace, cx));
+        let read = tree(window, cx);
+        if let Some(before) = before {
+            frame.update(cx, |frame, cx| frame.draw_instead(&before, cx));
+        }
+        return said(read);
+    }
+    let reads = line == "state" || line.starts_with("kept ") || line.starts_with("keep ");
+    if behind.is_some() && !reads {
+        return not_there("parked");
+    }
+    run(line, &view, window, shell, session, cx).await
+}
+
+/// What a spec does in any of Althar's windows: reads what it draws, and presses in it.
+fn on_window(
+    line: &str,
+    window: AnyWindowHandle,
+    session: &mut Session,
+    cx: &mut AsyncApp,
+) -> String {
+    match line {
+        "tree" => said(tree(window, cx)),
+        "window" => said(facts(window, cx)),
+        "close" => said(
+            cx.update(|cx| window.update(cx, |_, window, _| window.remove_window()))
+                .map(|()| json!({}))
+                .map_err(|_| "the window has closed".to_owned()),
+        ),
+        _ => cx.update(|cx| {
+            session.add_window(window);
+            session.execute(&format!("target {}", window.window_id().as_u64()), cx);
+            session
+                .execute(line, cx)
+                .unwrap_or_else(|| json!({ "ok": true }).to_string())
+        }),
+    }
+}
+
+fn facts(window: AnyWindowHandle, cx: &mut AsyncApp) -> Result<Value, String> {
+    cx.update(|cx| window.update(cx, |_, window, cx| window_facts(window, cx)))
+        .map_err(|_| "the window has closed".to_owned())
 }
 
 #[cfg(unix)]
@@ -224,16 +433,21 @@ fn serve(reader: impl BufRead, mut writer: impl Write, lines: &async_channel::Se
     }
 }
 
-/// The workspaces' own commands, answered as the others are; none where the line isn't one.
-async fn workspace_command(line: &str, shell: &Rc<Shell>, cx: &mut AsyncApp) -> Option<String> {
+/// The workspaces' own commands, for the window on `shown`, answered as the others are; none where the line isn't one.
+async fn workspace_command(
+    line: &str,
+    shown: &str,
+    shell: &Rc<Shell>,
+    cx: &mut AsyncApp,
+) -> Option<String> {
     let words: Vec<&str> = line.split_whitespace().collect();
-    let shown = cx.update(|cx| shell.shown(cx)).map(|(id, _)| id)?;
-    let owner = shell.elsewhere.owner_of(&shown)?;
+    let owner = shell.elsewhere.owner_of(shown)?;
     let controller = shell.elsewhere.controller().clone();
     let answer: Result<Value, String> = match words.as_slice() {
         ["workspaces"] => cx.update(|cx| {
-            let frame = shell.frame.borrow().clone();
-            let held = frame.map(|frame| frame.read(cx).ids()).unwrap_or_default();
+            let held = (shell.holding(shown, cx))
+                .map(|window| window.frame.read(cx).ids())
+                .unwrap_or_default();
             controller.overview().map(|overview| {
                 let saved: Vec<Value> = overview
                     .workspaces
@@ -275,8 +489,9 @@ async fn workspace_command(line: &str, shell: &Rc<Shell>, cx: &mut AsyncApp) -> 
             .pair(owner, &json!(code), &json!(name))
             .await
             .map(|()| json!({})),
-        ["switch", id] => controller
-            .open(owner, &json!(id), None, None, None, None)
+        // Each at once, as picks made before a window has drawn.
+        ["switch", ids @ ..] => (ids.iter())
+            .try_for_each(|id| controller.open(owner, &json!(id), None, None, None, None))
             .map(|()| json!({})),
         ["forget", id] => shell
             .elsewhere
@@ -291,19 +506,32 @@ async fn workspace_command(line: &str, shell: &Rc<Shell>, cx: &mut AsyncApp) -> 
             .await
             .map(|()| json!({})),
         ["manage"] => {
-            cx.update(|cx| shell.manage(true, cx));
+            cx.update(|cx| shell.manage(shown, true, cx));
             Ok(json!({}))
         }
         ["manage", "connect"] => {
-            cx.update(|cx| shell.connect_dialog(cx));
+            cx.update(|cx| shell.connect_dialog(shown, cx));
             Ok(json!({}))
         }
         ["manage", "close"] => {
-            cx.update(|cx| shell.manage(false, cx));
+            cx.update(|cx| shell.manage(shown, false, cx));
             Ok(json!({}))
         }
+        ["remake"] => cx
+            .update(|cx| shell.remake(shown, cx))
+            .map(|view| json!({ "id": name_of(&view) })),
+        ["state", "workspace"] => {
+            let state = controller.state(owner);
+            Ok(json!({
+                "connection": state.connection,
+                "role": state.identity.map(|identity| identity.role),
+            }))
+        }
+        ["apart", id] => controller
+            .open(owner, &json!(id), None, None, Some(&json!(true)), None)
+            .map(|()| json!({})),
         ["reconnect"] => {
-            shell.elsewhere.reconnect(&shown);
+            shell.elsewhere.reconnect(shown);
             Ok(json!({}))
         }
         _ => return None,
@@ -318,67 +546,33 @@ async fn workspace_command(line: &str, shell: &Rc<Shell>, cx: &mut AsyncApp) -> 
     })
 }
 
-async fn run(
-    line: &str,
-    view: &Entity<WindowView>,
-    window: AnyWindowHandle,
-    edge: Option<&Rc<Edge>>,
-    session: &mut Session,
-    cx: &mut AsyncApp,
-) -> String {
+/// The commands on the app's folder picker and its tray, which need no window; none where it isn't one.
+fn on_app(line: &str, edge: Option<&Rc<Edge>>, cx: &mut AsyncApp) -> Option<Result<Value, String>> {
     let words: Vec<&str> = line.split_whitespace().collect();
     // Paths can hold spaces: the rest of the line is a JSON list of them, or one path.
     if let Some(into) = line.trim().strip_prefix("save into ") {
         if let Ok(mut saves) = SAVES.lock() {
             *saves = Some((into.into(), Vec::new()));
         }
-        return said(Ok(json!({ "into": into })));
-    }
-    if let Some(rest) = line.trim().strip_prefix("drop ") {
-        return said(dropped(rest, window, cx));
+        return Some(Ok(json!({ "into": into })));
     }
     if line.trim() == "saves" {
         let offered = SAVES
             .lock()
             .ok()
             .and_then(|saves| Some(saves.as_ref()?.1.clone()));
-        return said(Ok(json!({ "offered": offered.unwrap_or_default() })));
+        return Some(Ok(json!({ "offered": offered.unwrap_or_default() })));
     }
     if let Some(rest) = line.trim().strip_prefix("choose folder") {
-        let answer = chosen(rest).map(|folders| {
+        return Some(chosen(rest).map(|folders| {
             let said = json!({ "folders": folders });
             if let Ok(mut held) = CHOSEN.lock() {
                 *held = Some(folders);
             }
             said
-        });
-        return said(answer);
+        }));
     }
-    let answer = match words.as_slice() {
-        ["ready"] => ready(view, window, cx).await,
-        ["open", "home"] => open(Place::home(), view, cx).await,
-        ["open", "project", id] => open(Place::project(*id), view, cx).await,
-        ["open", "thread", id] => open(Place::thread(*id), view, cx).await,
-        ["open", "settings", section] => open(Place::settings(*section), view, cx).await,
-        ["finder"] => {
-            view.update(cx, |window, cx| window.toggle_finder(cx));
-            Ok(cx.update(|cx| state(view, cx)))
-        }
-        ["thread", "first"] => first(view, cx).await,
-        ["thread", "through"] => through(view, window, 40.0, cx).await,
-        ["thread", "through", step] => match step.parse() {
-            Ok(step) if step > 0.0 => through(view, window, step, cx).await,
-            _ => Err(format!(
-                "thread through scrolls a number of px a frame, not {step}"
-            )),
-        },
-        ["thread", "end"] => end(view, cx),
-        ["still"] => still(view, WAIT, cx).await,
-        ["still", ms] => match ms.parse() {
-            Ok(ms) => still(view, Duration::from_millis(ms), cx).await,
-            Err(_) => Err(format!("still waits a number of ms, not {ms}")),
-        },
-        ["state"] => Ok(cx.update(|cx| state(view, cx))),
+    Some(match words.as_slice() {
         ["tray", "click"] => match edge {
             Some(edge) => {
                 cx.update(|cx| edge.clicked(cx));
@@ -401,12 +595,109 @@ async fn run(
         },
         ["tray", "state"] => Ok(json!({
             "inTray": edge.is_some_and(|edge| edge.in_tray()),
+            "notch": edge.is_some_and(|edge| edge.room().0),
             "sheetOpen": edge.is_some_and(|edge| edge.sheet_open()),
             "island": edge.and_then(|edge| edge.island()).map(|stands| json!({
                 "visible": stands.visible,
                 "pointed": stands.pointed,
             })),
         })),
+        _ => return None,
+    })
+}
+
+async fn run(
+    line: &str,
+    view: &Entity<WindowView>,
+    window: AnyWindowHandle,
+    shell: &Rc<Shell>,
+    session: &mut Session,
+    cx: &mut AsyncApp,
+) -> String {
+    // Paths can hold spaces: the rest of the line is a JSON list of them.
+    let words: Vec<&str> = line.split_whitespace().collect();
+    if let ["pick" | "drag" | "drop" | "copy", "files", ..] = words.as_slice() {
+        return said(files(line.trim(), window, cx));
+    }
+    let answer = match words.as_slice() {
+        ["clipboard"] => Ok(json!({
+            "text": cx.update(|cx| cx.read_from_clipboard().and_then(|held| held.text())),
+        })),
+        ["ready"] => ready(view, window, cx).await,
+        ["open", "home"] => open(Place::home(), view, cx).await,
+        ["open", "project", id] => open(Place::project(*id), view, cx).await,
+        ["open", "thread", id] => open(Place::thread(*id), view, cx).await,
+        ["open", "settings", section] => open(Place::settings(*section), view, cx).await,
+        ["go", address] => {
+            let workspace = cx.update(|cx| view.read(cx).navigator().asked().workspace.clone());
+            match Place::parse_on(&workspace, address) {
+                Some(place) => {
+                    view.update(cx, |view, cx| view.go(place, cx));
+                    Ok(json!({}))
+                }
+                None => Err(format!("{address} is no address of the window's")),
+            }
+        }
+        ["watch", ..] => {
+            let label = line.trim().trim_start_matches("watch ").to_owned();
+            if let Ok(mut watched) = WATCHED.lock() {
+                watched.insert(label.clone(), false);
+            }
+            let _ = window.update(cx, |_, window, _| watch(label, window));
+            Ok(json!({}))
+        }
+        ["watched", ..] => {
+            let label = line.trim().trim_start_matches("watched ");
+            let seen = WATCHED.lock().ok();
+            let seen = seen.and_then(|watched| watched.get(label).copied());
+            Ok(json!({ "seen": seen }))
+        }
+        ["memory"] => {
+            let said = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
+            let kb = (said.lines().find_map(|line| line.strip_prefix("VmRSS:")))
+                .and_then(|held| held.trim().trim_end_matches(" kB").parse::<f64>().ok());
+            Ok(json!({ "mb": kb.map(|kb| (kb / 102.4).round() / 10.0) }))
+        }
+        ["finder"] => {
+            view.update(cx, |window, cx| window.toggle_finder(cx));
+            Ok(cx.update(|cx| state(view, cx)))
+        }
+        ["folder"] => {
+            let host = cx.update(|cx| {
+                view.update(cx, |view, cx| view.keep_host(cx));
+                althar_window::views::host(cx)
+            });
+            let picked = host.pick_folder(althar_window::host::PickFor::Project);
+            Ok(json!({ "granted": picked.await }))
+        }
+        ["thread", "first"] => first(view, cx).await,
+        ["thread", "through"] => through(view, window, 40.0, cx).await,
+        ["thread", "through", step] => match step.parse() {
+            Ok(step) if step > 0.0 => through(view, window, step, cx).await,
+            _ => Err(format!(
+                "thread through scrolls a number of px a frame, not {step}"
+            )),
+        },
+        ["thread", "end"] => end(view, cx),
+        ["conversation"] => conversation(view, cx),
+        ["conversation", at] => match at.parse::<f32>() {
+            Ok(at) => cx.update(|cx| match view.read(cx).shown_list(cx) {
+                Some(list) => {
+                    list.scroll_by(px(at) + list.scroll_px_offset_for_scrollbar().y);
+                    view.update(cx, |_, cx| cx.notify());
+                    cx.refresh_windows();
+                    Ok(json!({}))
+                }
+                None => Err("no conversation on show".to_owned()),
+            }),
+            Err(_) => Err(format!("a place in px, not {at}")),
+        },
+        ["still"] => still(view, window, WAIT, cx).await,
+        ["still", ms] => match ms.parse() {
+            Ok(ms) => still(view, window, Duration::from_millis(ms), cx).await,
+            Err(_) => Err(format!("still waits a number of ms, not {ms}")),
+        },
+        ["state"] => Ok(cx.update(|cx| state(view, cx))),
         ["menu", "report"] => {
             cx.update(|cx| cx.dispatch_action(&crate::menus::Report));
             Ok(json!({}))
@@ -418,21 +709,14 @@ async fn run(
         ["shown"] => {
             Ok(json!({ "shown": SHOWN.lock().map(|shown| shown.clone()).unwrap_or_default() }))
         }
-        ["quit"] => {
-            // Asked once this line is answered: the app may be gone before another is read.
-            cx.spawn(async move |cx: &mut AsyncApp| {
-                cx.update(|cx| cx.dispatch_action(&crate::menus::Quit));
-            })
-            .detach();
+        ["close", phase @ ("closing" | "destroyed")] => {
+            let destroyed = *phase == "destroyed";
+            cx.update(|cx| close_reopened(window, shell.clone(), destroyed, cx));
             Ok(json!({}))
         }
-        ["tree"] => tree(window, cx),
         ["blur"] => cx
             .update(|cx| window.update(cx, |_, window, cx| window.blur(cx)))
             .map(|()| json!({}))
-            .map_err(|_| "the window has closed".to_owned()),
-        ["window"] => cx
-            .update(|cx| window.update(cx, |_, window, cx| window_facts(window, cx)))
             .map_err(|_| "the window has closed".to_owned()),
         ["appearance", scheme] => match *scheme {
             "light" | "dark" => {
@@ -466,8 +750,20 @@ async fn run(
         ["page", "link", url] => page_link(view, url, cx).await,
         ["page", "state"] => Ok(cx.update(page_state)),
         ["page", "eval", ..] => page_eval(line.splitn(3, ' ').nth(2).unwrap_or(""), cx).await,
+        ["inside", what, ..] => {
+            let rest = line.splitn(3, ' ').nth(2).unwrap_or("");
+            crate::page_hooks::answer(what, rest, view, window, cx).await
+        }
         ["page", "accessible"] => page_accessible(cx).await,
         ["page", "close"] => page_close(view, cx),
+        ["web", "canvas"] => web_canvas(cx).await,
+        ["web", "eval", ..] => {
+            let script = line.splitn(3, ' ').nth(2).unwrap_or("");
+            web_eval(script, cx)
+                .await
+                .map(|value| json!({ "value": value }))
+        }
+        ["web", "reload", ..] => web_reload(line.splitn(3, ' ').nth(2).unwrap_or(""), cx).await,
         ["canvas", "open", id] => canvas_open(view, id, None, cx).await,
         ["canvas", "open", id, version] => canvas_open(view, id, version.parse().ok(), cx).await,
         ["canvas", "room", id] => canvas_room(view, id, cx).await,
@@ -497,13 +793,31 @@ async fn run(
             computer_call(task, thread, call, cx).await
         }
         ["agent", owner, ..] => agent(owner, line.splitn(3, ' ').nth(2).unwrap_or(""), cx).await,
-        _ => {
-            return cx
-                .update(|cx| session.execute(line, cx))
-                .unwrap_or_else(|| json!({ "ok": true }).to_string());
-        }
+        _ => return on_window(line.trim(), window, session, cx),
     };
     said(answer)
+}
+
+/// Closes the window with a click on Althar's icon on the Dock arriving meanwhile, heard as the system's is, a turn after
+/// it is said: before the window goes, or once it has gone and the shell hasn't heard so.
+fn close_reopened(window: AnyWindowHandle, shell: Rc<Shell>, destroyed: bool, cx: &mut App) {
+    let reopen = move |cx: &mut App| {
+        let shell = shell.clone();
+        cx.spawn(async move |cx: &mut AsyncApp| cx.update(|cx| shell.reopened(cx)))
+            .detach();
+    };
+    if destroyed {
+        let closing = std::cell::RefCell::new(Some(reopen));
+        cx.on_window_closed(move |cx, _| {
+            if let Some(reopen) = closing.borrow_mut().take() {
+                reopen(cx);
+            }
+        })
+        .detach();
+    } else {
+        reopen(cx);
+    }
+    let _ = window.update(cx, |_, window, _| window.remove_window());
 }
 
 /// The window's picture as a report goes with it (picture.rs): its size, the colours in it, and none where the system gives
@@ -531,36 +845,6 @@ fn said(answer: Result<Value, String>) -> String {
     }
 }
 
-/// Files dragged over the window and dropped at a place of it: `<x> <y> ["<path>", …]`.
-fn dropped(rest: &str, window: AnyWindowHandle, cx: &mut AsyncApp) -> Result<Value, String> {
-    let mut parts = rest.splitn(3, ' ');
-    let mut at = || parts.next()?.parse::<f32>().ok();
-    let (Some(x), Some(y)) = (at(), at()) else {
-        return Err("drop names where, x then y".into());
-    };
-    let paths: Vec<PathBuf> = serde_json::from_str(parts.next().unwrap_or_default())
-        .map_err(|error| format!("drop's paths aren't a JSON list: {error}"))?;
-    let position = gpui_kit::point(px(x), px(y));
-    let events = [
-        FileDropEvent::Entered {
-            position,
-            paths: ExternalPaths(paths.into_iter().collect()),
-        },
-        FileDropEvent::Pending { position },
-        FileDropEvent::Submit { position },
-    ];
-    for event in events {
-        cx.update(|cx| {
-            window.update(cx, |_, window, cx| {
-                window.dispatch_event(PlatformInput::FileDrop(event), cx);
-                window.refresh();
-            })
-        })
-        .map_err(|_| "the window has closed".to_owned())?;
-    }
-    Ok(json!({}))
-}
-
 /// The folders `choose folder` names: a JSON list of paths, or one path, the rest of the line.
 fn chosen(rest: &str) -> Result<Vec<PathBuf>, String> {
     let rest = rest.trim();
@@ -578,6 +862,67 @@ fn chosen(rest: &str) -> Result<Vec<PathBuf>, String> {
     Ok(vec![PathBuf::from(rest)])
 }
 
+/// The parts a spec watches for, by their labels, and whether each has shown since (`watch`).
+static WATCHED: Mutex<BTreeMap<String, bool>> = Mutex::new(BTreeMap::new());
+
+/// Looks for a part by its label in every frame the window draws from now on, however short it shows.
+fn watch(label: String, window: &mut Window) {
+    window.on_next_frame(move |window, _| {
+        let shows = (window.elements().iter())
+            .any(|part| part.visible() && part.label().is_some_and(|said| *said == *label));
+        if shows && let Ok(mut watched) = WATCHED.lock() {
+            watched.insert(label.clone(), true);
+        }
+        if !shows {
+            watch(label, window);
+        }
+    });
+}
+
+/// Files on disk as the person hands them to the window: picked, held over it and let go, or copied.
+fn files(line: &str, window: AnyWindowHandle, cx: &mut AsyncApp) -> Result<Value, String> {
+    let mut words = line.splitn(3, ' ');
+    let verb = words.next().unwrap_or_default();
+    let rest = words.nth(1).unwrap_or_default();
+    let (at, listed) = match verb {
+        "drag" | "drop" => {
+            let mut parts = rest.splitn(3, ' ');
+            let mut number = || parts.next().and_then(|word| word.parse::<f32>().ok());
+            let (Some(x), Some(y)) = (number(), number()) else {
+                return Err(format!("{verb} files takes a point of the window"));
+            };
+            (gpui_kit::point(px(x), px(y)), parts.next().unwrap_or(""))
+        }
+        _ => (Default::default(), rest),
+    };
+    let event = if verb == "drop" {
+        FileDropEvent::Submit { position: at }
+    } else {
+        let paths = chosen(listed)?;
+        if verb == "pick" {
+            cx.update(|cx| cx.set_global(FilesPicked(paths)));
+            return Ok(json!({}));
+        }
+        let paths = ExternalPaths(paths.into());
+        if verb == "copy" {
+            let entries = vec![ClipboardEntry::ExternalPaths(paths)];
+            cx.update(|cx| cx.write_to_clipboard(ClipboardItem { entries }));
+            return Ok(json!({}));
+        }
+        FileDropEvent::Entered {
+            position: at,
+            paths,
+        }
+    };
+    cx.update(|cx| {
+        window.update(cx, |_, window, cx| {
+            window.dispatch_event(PlatformInput::FileDrop(event), cx);
+        })
+    })
+    .map(|()| json!({}))
+    .map_err(|_| "the window has closed".to_owned())
+}
+
 /// What a frame drawn now shows: each observed part and each line of text, as the specs' driver finds them.
 fn tree(window: AnyWindowHandle, cx: &mut AsyncApp) -> Result<Value, String> {
     cx.update(|cx| {
@@ -589,6 +934,7 @@ fn tree(window: AnyWindowHandle, cx: &mut AsyncApp) -> Result<Value, String> {
             window.render_frame(cx);
             let lines = observe::painted_text(window);
             let nodes = observe::nodes(window);
+            let marks = marks(&observe::dom(window));
             // What is under a modal dialog is hidden from assistive technology, as a page's is.
             let modal = observe::modal_layer(&nodes);
             let viewport = window.viewport_size();
@@ -610,9 +956,18 @@ fn tree(window: AnyWindowHandle, cx: &mut AsyncApp) -> Result<Value, String> {
                 .map(|part| {
                     let node = nodes.iter().find(|node| node.path == part.path());
                     let mut said = element(part, node);
+                    if let Some(picture) = drawn_picture(&said, cx) {
+                        said["picture"] = picture;
+                    }
+                    // What holds a live region stays, as Radix leaves it (its `hideOthers`).
+                    let holds_live = |held: &observe::Node| {
+                        (nodes.iter()).any(|one| {
+                            one.node.live().is_some() && one.path.starts_with(&held.path)
+                        })
+                    };
                     if node
                         .zip(modal)
-                        .is_some_and(|(node, modal)| node.layer < modal)
+                        .is_some_and(|(node, modal)| node.layer < modal && !holds_live(node))
                     {
                         said["under"] = true.into();
                     }
@@ -620,10 +975,33 @@ fn tree(window: AnyWindowHandle, cx: &mut AsyncApp) -> Result<Value, String> {
                 })
                 .collect();
             facts["texts"] = texts.into();
+            facts["marks"] = marks.into();
             facts
         })
     })
     .map_err(|_| "the window has closed".to_owned())
+}
+
+/// The elements the kit marks (`data-review`) and its pictures, as the page's of the same name: those with no role are
+/// found by nothing else.
+fn marks(dom: &[observe::Dom]) -> Vec<Value> {
+    dom.iter()
+        .filter_map(|one| {
+            let attrs: serde_json::Map<String, Value> = (one.attrs.iter())
+                .filter(|(name, _)| name.starts_with("data-") || name.as_ref() == "src")
+                .map(|(name, value)| (name.to_string(), Value::from(value.to_string())))
+                .collect();
+            (!attrs.is_empty()).then(|| {
+                json!({
+                    "tag": one.tag.to_string(),
+                    "attrs": attrs,
+                    "bounds": bounds(one.bounds),
+                    "visible": one.visible,
+                    "from": one.lines.start,
+                })
+            })
+        })
+        .collect()
 }
 
 /// The window's inner size in logical pixels, its scale, its theme and whether motion is reduced.
@@ -635,7 +1013,19 @@ fn window_facts(window: &Window, cx: &App) -> Value {
         "scale": window.scale_factor(),
         "appearance": cx.theme().appearance.name(),
         "reducedMotion": cx.reduce_motion(),
+        "visibility": format!("{:?}", window.visibility()).to_lowercase(),
     })
+}
+
+/// The picture a part draws by its address, once it is read: where from, and how wide it is in itself.
+fn drawn_picture(part: &Value, cx: &mut App) -> Option<Value> {
+    let address = part["attrs"]["src"].as_str()?;
+    if !address.starts_with("althar-picture://") {
+        return None;
+    }
+    let read = Resource::Uri(address.to_owned().into());
+    let read = cx.fetch_asset::<ImgResourceLoader>(&read)?.ok()?;
+    Some(json!({ "address": address, "width": i32::from(read.size(0).width) }))
 }
 
 /// An observed part, as the driver reads it: with what the kit says of the same part, where it is one of the kit's
@@ -704,20 +1094,25 @@ fn role_name(role: gpui_kit::Role) -> String {
         .collect()
 }
 
-/// A line of text as it was painted: its words, its box where it was drawn, and whether any of it shows.
+/// A line of text as it was painted: its words, its box where it was drawn, what it is seen through, and whether any of it
+/// shows.
 fn text(line: &PaintedText, viewport: Bounds<Pixels>) -> Value {
     let drawn = line.paint_scale.map_bounds(line.bounds);
-    let runs: Vec<Value> = (observe::runs_of(line).iter())
-        .map(|run| {
-            let drawn = run.paint_scale.map_bounds(run.bounds);
-            json!({ "text": run.text.as_ref(), "bounds": bounds(drawn) })
-        })
-        .collect();
+    let parts = |parts: Vec<PaintedText>| -> Vec<Value> {
+        (parts.iter())
+            .map(|part| {
+                let drawn = part.paint_scale.map_bounds(part.bounds);
+                json!({ "text": part.text.as_ref(), "bounds": bounds(drawn) })
+            })
+            .collect()
+    };
     json!({
-        "runs": runs,
+        "runs": parts(observe::runs_of(line)),
+        "spans": parts(observe::spans_of(line)),
         "text": line.text.as_ref(),
         "whole": observe::whole_of(line),
         "bounds": bounds(drawn),
+        "clip": bounds(line.content_mask),
         "visible": line.opacity > 0. && shows(drawn, line.content_mask, viewport),
     })
 }
@@ -904,7 +1299,15 @@ async fn through(
     Ok(said)
 }
 
-/// How far down the conversation is scrolled, in px.
+/// How far down the conversation on show is scrolled, a task's or a project's, in px.
+fn conversation(view: &Entity<WindowView>, cx: &mut AsyncApp) -> Result<Value, String> {
+    let list = cx
+        .update(|cx| view.read(cx).shown_list(cx))
+        .ok_or("no conversation on show")?;
+    Ok(json!({ "scrolled": f32::from(-list.scroll_px_offset_for_scrollbar().y) }))
+}
+
+/// How far down a task's conversation is scrolled, in px.
 fn scrolled(thread: &Entity<TaskScreen>, cx: &App) -> f32 {
     f32::from(-thread.read(cx).list().scroll_px_offset_for_scrollbar().y)
 }
@@ -1308,6 +1711,56 @@ async fn page_eval(script: &str, cx: &mut AsyncApp) -> Result<Value, String> {
     Ok(json!({ "value": answer["result"]["value"] }))
 }
 
+/// The canvas's page on show, over its DevTools, and its profile.
+fn web_page(cx: &mut AsyncApp) -> Result<(althar_web::web::Devtools, String), String> {
+    cx.update(|cx| {
+        let (page, profile) = crate::pages::canvas_shown(cx)?;
+        let devtools = cx.global::<crate::pages::Pages>().web.devtools(page)?;
+        Some((devtools, profile))
+    })
+    .ok_or_else(|| "no canvas in a page of its own".to_owned())
+}
+
+/// `web canvas`: the canvas drawn in a page of its own, its address and its profile's name; none where none is.
+async fn web_canvas(cx: &mut AsyncApp) -> Result<Value, String> {
+    let Ok((_, profile)) = web_page(cx) else {
+        return Ok(json!({ "canvas": null }));
+    };
+    let address = web_eval("location.href", cx).await?;
+    Ok(json!({ "canvas": { "address": address, "profile": profile } }))
+}
+
+/// `web eval <script>`: runs a JSON string of a script in the canvas's page, as a person's press would run one: what it
+/// comes to.
+async fn web_eval(script: &str, cx: &mut AsyncApp) -> Result<Value, String> {
+    let (devtools, _) = web_page(cx)?;
+    let script: String = serde_json::from_str(script).unwrap_or_else(|_| script.to_owned());
+    let evaluated = cx.background_executor().spawn(async move {
+        let how = json!({
+            "expression": script, "returnByValue": true, "awaitPromise": true, "userGesture": true,
+        });
+        devtools.call("Runtime.evaluate", how, WAIT)
+    });
+    let answer = evaluated.await?;
+    match answer.get("exceptionDetails") {
+        Some(threw) => Err(format!("the script threw: {threw}")),
+        None => Ok(answer["result"]["value"].clone()),
+    }
+}
+
+/// `web reload <script>`: loads the canvas's page again, a JSON string of a script run in it before its own.
+async fn web_reload(script: &str, cx: &mut AsyncApp) -> Result<Value, String> {
+    let (devtools, _) = web_page(cx)?;
+    let script: String = serde_json::from_str(script).map_err(|why| why.to_string())?;
+    let reloading = cx.background_executor().spawn(async move {
+        devtools.call("Page.enable", json!({}), WAIT)?;
+        let first = json!({ "source": script });
+        devtools.call("Page.addScriptToEvaluateOnNewDocument", first, WAIT)?;
+        devtools.call("Page.reload", json!({}), WAIT)
+    });
+    reloading.await.map(|_| json!({}))
+}
+
 /// `agent <owner> <call>`: a call of the agents' browser tools on its owner's page, as the runtime sends one on the
 /// control channel (`{"op":"open","url":…}`), answered as the runtime would be.
 async fn agent(owner: &str, call: &str, cx: &mut AsyncApp) -> Result<Value, String> {
@@ -1353,8 +1806,30 @@ fn end(view: &Entity<WindowView>, cx: &mut AsyncApp) -> Result<Value, String> {
     Ok(cx.update(|cx| state(view, cx)))
 }
 
+/// How long what moves is waited for, once nothing else is awaited: longer than any motion that ends.
+const MOVES: Duration = Duration::from_secs(3);
+
+/// Where each part of the last frame drawn stands: the same from one look to the next once no height or place eases.
+fn laid(window: AnyWindowHandle, cx: &mut App) -> Vec<[i32; 4]> {
+    let place = |bounds: Bounds<Pixels>| {
+        let quarters = |px: Pixels| (f32::from(px) * 4.) as i32;
+        let (at, size) = (bounds.origin, bounds.size);
+        [at.x, at.y, size.width, size.height].map(quarters)
+    };
+    let read = window.update(cx, |_, window, _| {
+        (window.elements().iter())
+            .filter(|part| part.visible())
+            .map(|part| place(part.bounds()))
+            .collect()
+    });
+    read.unwrap_or_default()
+}
+
+/// Answered once the window awaits nothing and what it draws has come to rest. What moves for as long as it shows is
+/// waited for no longer than [`MOVES`].
 async fn still(
     view: &Entity<WindowView>,
+    window: AnyWindowHandle,
     within: Duration,
     cx: &mut AsyncApp,
 ) -> Result<Value, String> {
@@ -1370,6 +1845,14 @@ async fn still(
     })
     .await
     .map_err(|_| "the window didn't come to rest".to_owned())?;
+    let by = cx.background_executor().now() + MOVES;
+    let (mut before, mut same) = (cx.update(|cx| laid(window, cx)), 0);
+    while same < STILL_LOOKS && cx.background_executor().now() < by {
+        cx.background_executor().timer(LOOK).await;
+        let now = cx.update(|cx| laid(window, cx));
+        same = if now == before { same + 1 } else { 0 };
+        before = now;
+    }
     let waited = cx
         .background_executor()
         .now()
@@ -1416,9 +1899,11 @@ fn state(view: &Entity<WindowView>, cx: &App) -> Value {
         "workspace": workspace,
         "standing": view.workspaces().standing(workspace).map(|standing| format!("{standing:?}")),
         "asked": navigator.asked().address(),
+        "screen": view.asked_screen().map(|screen| screen.view().entity_id().as_u64()),
         "shown": navigator.shown(),
         "opening": navigator.opening(),
         "thread": thread,
+        "buttons": view.buttons_look().map(|look| format!("{look:?}").to_lowercase()),
     })
 }
 
@@ -1440,6 +1925,16 @@ mod tests {
         assert!(chosen("").is_err());
         assert!(chosen(" []").is_err());
         assert!(chosen(" [\"/a").is_err());
+    }
+
+    #[test]
+    fn a_line_names_its_window_before_its_command() {
+        assert_eq!(named("tree"), (Named::Shown, "tree"));
+        assert_eq!(named("@tray tree"), (Named::Tray, "tree"));
+        assert_eq!(
+            named("@4294967297 type \"@you hi\""),
+            (Named::One("4294967297"), "type \"@you hi\"")
+        );
     }
 
     #[test]

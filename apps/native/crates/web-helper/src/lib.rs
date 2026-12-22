@@ -19,9 +19,11 @@ mod sandbox;
 mod schemes;
 
 use std::ffi::c_void;
+use std::fs::{File, TryLockError};
 use std::io::{BufRead, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use althar_web::protocol::{self, FromHelper, ToHelper};
 use cef::*;
@@ -68,6 +70,10 @@ wrap_app! {
             ] {
                 command_line.append_switch(Some(&CefString::from(switch)));
             }
+            // Chromium's own camera and microphone, there on any machine, for a spec that asks a page for one.
+            if std::env::var_os("ALTHAR_WEB_FAKE_MEDIA").is_some() {
+                command_line.append_switch(Some(&CefString::from("use-fake-device-for-media-stream")));
+            }
             // Chromium's platform on Linux: the session's own where it has one, so what a page copies is on the
             // system's clipboard and what another app copied pastes in (the headless platform keeps a clipboard of its
             // own); headless only where there is no display at all (a server, CI). Pages draw windowless either way.
@@ -97,6 +103,28 @@ fn linux_platform() -> &'static str {
         "x11"
     } else {
         "headless"
+    }
+}
+
+/// How long a helper waits for the one before it, which has three seconds to keep its cookies (`pages::ENDS`) and is ended
+/// by the app a second after.
+const OWNED_WITHIN: Duration = Duration::from_secs(8);
+
+/// Makes `cache` this process's alone, once the helper that has it is gone: one started as the last ends, for a page opened
+/// just then or by the app starting again. Chromium opens a cache in one process at a time, and a second on it would hand
+/// its command line to the first and end, its pages never loading. None where it can't be had in time, or at all: Chromium
+/// then has its own say.
+fn own(cache: &Path, within: Duration) -> Option<File> {
+    let file = File::create(cache.join("helper.lock")).ok()?;
+    let deadline = Instant::now() + within;
+    loop {
+        match file.try_lock() {
+            Ok(()) => return Some(file),
+            Err(TryLockError::WouldBlock) if Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(20))
+            }
+            Err(_) => return None,
+        }
     }
 }
 
@@ -152,6 +180,8 @@ pub fn run(sandbox: *mut c_void) -> i32 {
         .map(PathBuf::from)
         .unwrap_or_else(|| std::env::temp_dir().join("althar-web-cache"));
     let _ = std::fs::create_dir_all(&cache);
+    // Held until this process is gone, whichever way it goes.
+    std::mem::forget(own(&cache, OWNED_WITHIN));
     #[cfg(not(windows))]
     let exe = std::env::current_exe().unwrap_or_default();
     let sandboxed = sandbox::usable(&cef_dir, sandbox);
@@ -245,5 +275,23 @@ mod windows_starter {
         _version: *mut c_void,
     ) -> i32 {
         super::run(sandbox)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_cache_is_one_helpers_at_a_time() {
+        let cache = tempfile::tempdir().unwrap();
+        let first = own(cache.path(), Duration::ZERO).expect("no one has it");
+        assert!(own(cache.path(), Duration::from_millis(50)).is_none());
+        let ends = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(200));
+            drop(first);
+        });
+        assert!(own(cache.path(), Duration::from_secs(10)).is_some());
+        ends.join().unwrap();
     }
 }

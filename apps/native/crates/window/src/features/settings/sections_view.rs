@@ -41,7 +41,7 @@ use crate::shared::code::open_in::EditorList;
 use crate::shared::window::preferences::PreferencesModel;
 use crate::shared::window::update::UpdateModel;
 use crate::shared::words::{device, short_folder};
-use crate::views::{Goes, Going};
+use crate::views::{Bar, Goes, Going};
 
 static STYLES: Module = Module::new("renderer/features/settings/setting/Settings.module.css");
 
@@ -332,7 +332,8 @@ pub fn this_mac(
     let t = &words().app.settings.setting;
     let now = model.now();
     let settings = choices.settings().filter(|_| !remote);
-    let mut working = SettingList::new().child(
+    // Its two rows are the list's own, so the rule between rows falls between them.
+    let mut working = SettingList::new().rows(
         KeepAwake::new("awake", now.keep_awake, now.awake_on_battery)
             .refused(host.awake_refused())
             .on_change(sets(model, "keepAwake"))
@@ -819,6 +820,11 @@ pub fn about(
         .on_report({
             let goes = goes.clone();
             move |_, cx| goes.tell(Going::Report(About::Asked), cx)
+        })
+        // What's new is Althar's own page, in the window.
+        .on_notes({
+            let goes = goes.clone();
+            move |_, cx| goes.tell(Going::Bar(Bar::Althar), cx)
         });
     if let Some(line) = update_line(update) {
         head = head.update(line);

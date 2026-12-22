@@ -1,11 +1,10 @@
 //! The pages beside the conversations, as the runtime's tools reach them (`main/browser/pages.ts`, `bridge.ts`): one
 //! page for each owner (a task, or a project), in the owner's own profile, opened where an agent asks for one and
 //! kept while its task runs. A call the runtime sends is read, every field checked ([`crate::bridge`]), then carried
-//! out: what the window's pages.ts did itself (what is open, going somewhere, back and forward, the viewport, the
-//! logs) here, and what reads or drives the page by the agent's driver ([`crate::agent`]).
+//! out ([`crate::driven`]). What the person does with their page from its bar is here.
 //!
-//! The viewport an agent chooses is emulated, as Electron's was: the page lays out at the device's size while the view
-//! keeps its own (scaled to fit it is not yet done: the page shows at 1x from the top left).
+//! The viewport chosen is emulated, as Electron's was: the page lays out at the device's size, drawn smaller where the
+//! window's place for it is.
 //!
 //! A window shows an owner's page by watching it ([`Beside::watch`]): its frames and lines go to every watcher, and
 //! the newest frame to one that starts watching. The page is the agent's whether or not a window shows it, as in
@@ -13,7 +12,8 @@
 //!
 //! Blocking: each call is carried out on a thread of the shell's own.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -21,14 +21,16 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 use crate::addresses::{FrameKind, Refusal, SignInService, refusal_of, sign_in_of, typed_address};
-use crate::agent::{Agent, Answer};
-use crate::bridge::{LogKind as AskedLogs, PageCall, PageMoveWord, PageViewport, read_request};
-use crate::cookies::{Owner, OwnerKind, owner_of_str, partition_of};
-use crate::devices::{Viewport, browser_agent, device_of, mobile_agent};
-use crate::drive::logs::{
-    CAPACITY, LogKind, Logs, MOST_READ, Which, log_words, logs_of, read_logs,
+use crate::agent::Answer;
+use crate::bridge::{PageCall, read_request};
+use crate::cookies::{
+    CookieKeep, Moment, Owner, clears_at, owner_of_folder, owner_of_str, partition_of,
 };
-use crate::drive::words::{NO_TUNNEL, Whose, nothing_open};
+use crate::devices::{Viewport, browser_agent, device_of, mobile_agent};
+use crate::drive::PACE;
+use crate::drive::logs::{CAPACITY, LogKind, Logs, logs_of};
+use crate::drive::words::{PageDialog, Place, dialog_of};
+use crate::driven::Desk;
 use crate::protocol::{FromHelper, PageId, Purpose, ToHelper};
 use crate::tunnels::{Tunnels, target_of};
 use crate::web::{Opening, PageEvent, Web};
@@ -36,21 +38,20 @@ use crate::web::{Opening, PageEvent, Web};
 /// The size a page an agent opens is laid out at before a window shows it (`fit`: the window's, once it does).
 pub const UNSHOWN: (u32, u32) = (1280, 800);
 /// How long a page may take to load before the call that opened it answers anyway.
-const LOAD: Duration = Duration::from_secs(15);
+pub(crate) const LOAD: Duration = Duration::from_secs(15);
 
 /// How a page stands, as its owner's calls see it.
 #[derive(Default)]
 pub(crate) struct Standing {
     pub(crate) url: String,
-    title: String,
-    loading: bool,
+    pub(crate) title: String,
+    pub(crate) loading: bool,
     /// Bumped each time a load ends, so a call can wait for the one it started.
     pub(crate) loads: u64,
-    failed: Option<String>,
-    /// The dialog the page shows: its kind and words.
-    dialog: Option<(String, String)>,
-    back: bool,
-    forward: bool,
+    /// The dialog the page shows, which holds it.
+    pub(crate) dialog: Option<PageDialog>,
+    pub(crate) back: bool,
+    pub(crate) forward: bool,
     /// The size it is laid out at, and how much smaller than that the window draws it.
     pub(crate) viewport: Viewport,
     pub(crate) scale: f64,
@@ -60,8 +61,8 @@ pub(crate) struct Standing {
     pub(crate) pinned: bool,
     /// What it is emulated as now (`emulate`), so the same isn't asked twice.
     emulating: Option<String>,
-    mobile: bool,
-    line: Option<Line>,
+    pub(crate) mobile: bool,
+    pub(crate) line: Option<Line>,
     /// The files that came from a run on a worker during this load.
     preview_files: usize,
     /// What a download refused was of, where it has a web address the person's browser can fetch.
@@ -126,29 +127,38 @@ pub fn host_of(address: &str) -> String {
 }
 
 /// The address a page with nothing loaded yet stands at.
-const BLANK: &str = "about:blank";
+pub(crate) const BLANK: &str = "about:blank";
 
-struct Held {
-    page: PageId,
-    standing: Arc<Mutex<Standing>>,
+pub(crate) struct Held {
+    pub(crate) page: PageId,
+    pub(crate) standing: Arc<Mutex<Standing>>,
     watchers: Arc<Mutex<Vec<Sender<PageEvent>>>>,
     newest: Arc<Mutex<Option<PageEvent>>>,
-    logs: Arc<Mutex<Logs>>,
-    /// Whether its conversation is on show, and since when it hasn't been.
+    pub(crate) logs: Arc<Mutex<Logs>>,
+    /// Where the calls on it stand.
+    pub(crate) desk: Arc<Desk>,
+    /// Whether the window draws it, and since when it hasn't.
     shown: bool,
     hidden_since: Instant,
     /// Calls under way on it: a page an agent is at work on stays awake.
     calls: usize,
-    /// Those of them that act on it, as the window says who is at work.
-    acting: usize,
+    /// An agent is acting on it, or was a moment ago, as the window says; and how many times that was said anew.
+    working: bool,
+    works: u64,
 }
 
 /// Where a page that went to sleep was, to open there again.
 #[derive(Clone, Debug)]
-struct Asleep {
-    url: String,
-    title: String,
+pub(crate) struct Asleep {
+    pub(crate) url: String,
+    pub(crate) title: String,
 }
+
+/// How long the person has pages keep their cookies and storage, now.
+pub type Keep = Arc<dyn Fn() -> CookieKeep + Send + Sync>;
+
+/// Opens an address in the person's own browser.
+pub type Outside = Arc<dyn Fn(&str) + Send + Sync>;
 
 /// How many pages whose conversations aren't on show are kept awake; past them, those hidden longest sleep
 /// (pages.ts's `KEPT_HIDDEN`).
@@ -163,22 +173,23 @@ pub struct Beside {
     web: Web,
     overlay: Arc<String>,
     mac: bool,
-    pages: Arc<Mutex<HashMap<String, Held>>>,
-    asleep: Arc<Mutex<HashMap<String, Asleep>>>,
+    pub(crate) pages: Arc<Mutex<HashMap<String, Held>>>,
+    pub(crate) asleep: Arc<Mutex<HashMap<String, Asleep>>>,
     told: Arc<Mutex<Option<Told>>>,
     /// The ways to runs on workers, once the app gives them.
     tunnels: Arc<OnceLock<Tunnels>>,
+    /// The person's browser, once the app gives it.
+    outside: Arc<OnceLock<Outside>>,
+    /// Althar has no window open.
+    windowless: Arc<AtomicBool>,
+    /// How long pages keep their cookies and storage, as the person set it.
+    keep: Arc<OnceLock<Keep>>,
+    /// The owners whose page is in a tab of its own.
+    tabbed: Arc<Mutex<HashSet<String>>>,
 }
 
 pub(crate) fn locked<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|poison| poison.into_inner())
-}
-
-fn whose(owner: &Owner) -> Whose {
-    match owner.kind {
-        OwnerKind::Task => Whose::Task,
-        OwnerKind::Project => Whose::Project,
-    }
 }
 
 impl Beside {
@@ -192,7 +203,77 @@ impl Beside {
             asleep: Arc::default(),
             told: Arc::default(),
             tunnels: Arc::default(),
+            outside: Arc::default(),
+            windowless: Arc::default(),
+            keep: Arc::default(),
+            tabbed: Arc::default(),
         }
+    }
+
+    /// How long the person has pages keep what they keep; given once, as Althar starts, when what a quit left behind that was
+    /// to go with it goes. Not ported: what a task kept that was settled while Althar wasn't running.
+    pub fn set_keep(&self, keep: Keep) {
+        if self.keep.set(keep).is_err() || !clears_at(self.keeps(), Moment::Started) {
+            return;
+        }
+        let beside = self.clone();
+        std::thread::spawn(move || {
+            for (folder, owner) in beside.web.profiles() {
+                let owner = owner_of_folder(&owner);
+                if owner.is_some_and(|owner| beside.page_of(&owner.id).is_none()) {
+                    let _ = std::fs::remove_dir_all(folder);
+                }
+            }
+        });
+    }
+
+    /// How long pages keep their cookies: until the task is done, where the person's choice isn't known yet.
+    pub fn keeps(&self) -> CookieKeep {
+        self.keep.get().map_or(CookieKeep::Task, |keep| keep())
+    }
+
+    /// Where a sign-in an agent asks for goes; given once.
+    pub fn set_outside(&self, outside: Outside) {
+        let _ = self.outside.set(outside);
+    }
+
+    pub(crate) fn goes_outside(&self, address: &str) {
+        if let Some(outside) = self.outside.get() {
+            outside(address);
+        }
+    }
+
+    /// Whether Althar has a window open: agents drive a page only while it does.
+    pub fn set_window(&self, open: bool) {
+        self.windowless.store(!open, Ordering::SeqCst);
+    }
+
+    pub(crate) fn has_window(&self) -> bool {
+        !self.windowless.load(Ordering::SeqCst)
+    }
+
+    /// An owner's page shows in a tab of its own, or no longer does.
+    pub fn set_tabbed(&self, owner: &str, tabbed: bool) {
+        let mut all = locked(&self.tabbed);
+        if tabbed {
+            all.insert(owner.to_owned());
+        } else {
+            all.remove(owner);
+        }
+    }
+
+    /// Where the window draws an owner's page; none where it doesn't.
+    pub(crate) fn shows(&self, owner: &str) -> Option<Place> {
+        let shown = locked(&self.pages)
+            .get(owner)
+            .is_some_and(|held| held.shown);
+        shown.then(|| {
+            if locked(&self.tabbed).contains(owner) {
+                Place::Tab
+            } else {
+                Place::Beside
+            }
+        })
     }
 
     /// How pages reach runs on workers; given once, before one opens.
@@ -202,7 +283,7 @@ impl Beside {
 
     /// The address a page loads for one asked for: a run on a worker's is its tunnel's, made where there is none yet.
     /// `None` where it can't be made.
-    fn through(&self, owner: &str, address: &str) -> Option<String> {
+    pub(crate) fn through(&self, owner: &str, address: &str) -> Option<String> {
         match target_of(address) {
             None => Some(address.to_owned()),
             Some(target) => self.tunnels.get()?.reach(owner, &target).ok(),
@@ -244,7 +325,7 @@ impl Beside {
         *locked(&self.told) = Some(told);
     }
 
-    fn tell(&self, owner: &str, page: Option<PageId>) {
+    pub(crate) fn tell(&self, owner: &str, page: Option<PageId>) {
         let told = locked(&self.told).clone();
         if let Some(told) = told {
             told(owner, page);
@@ -293,11 +374,9 @@ impl Beside {
             if let Some(tunnels) = self.tunnels.get() {
                 tunnels.release(owner);
             }
-            // What its pages kept goes with it, once CEF has let go of the files.
-            let folder = owner_of_str(owner).and_then(|owner| {
-                self.web
-                    .profile_dir(partition_of(&owner).trim_start_matches("persist:"))
-            });
+            // What its pages kept goes with it, once CEF has let go of the files, but where sites keep their own.
+            let goes = clears_at(self.keeps(), Moment::Settled);
+            let folder = self.folder_of(owner).filter(|_| goes);
             if let Some(folder) = folder {
                 std::thread::spawn(move || {
                     std::thread::sleep(Duration::from_secs(2));
@@ -319,56 +398,29 @@ impl Beside {
         Ok(value)
     }
 
-    fn said(text: String) -> Result<Answer, String> {
-        Ok(Answer {
-            text,
-            picture: None,
-        })
+    fn run(&self, owner: &Owner, call: &PageCall) -> Result<Answer, String> {
+        let done = self.driven(owner, call);
+        self.sleep();
+        done
     }
 
-    fn run(&self, owner: &Owner, call: &PageCall) -> Result<Answer, String> {
-        let asleep = locked(&self.asleep).get(&owner.id).cloned();
-        if let (Some(asleep), None) = (&asleep, self.page_of(&owner.id)) {
-            if matches!(call, PageCall::State) {
-                let title = if asleep.title.is_empty() {
-                    String::new()
-                } else {
-                    format!(", “{}”", asleep.title)
-                };
-                return Self::said(format!(
-                    "At {}{title}, asleep; it wakes where it was when a tool needs it.",
-                    asleep.url
-                ));
-            }
-            // Woken where it was, its profile as it was, before the call is carried out.
-            let (page, standing) = self.open(owner, &asleep.url)?;
-            self.loaded(page, &standing, Some(0))?;
-        }
-        // A page hidden draws nothing: while an agent acts on it, it draws (off screen), and is hidden again after.
-        let hidden = locked(&self.pages).get_mut(&owner.id).and_then(|held| {
+    /// Carries out a call on a page, which draws meanwhile though nothing shows it: a page hidden draws nothing.
+    pub(crate) fn drawing<R>(&self, owner: &str, work: impl FnOnce() -> R) -> R {
+        let hidden = locked(&self.pages).get_mut(owner).and_then(|held| {
             held.calls += 1;
             (!held.shown && held.calls == 1).then_some(held.page)
         });
         if let Some(page) = hidden {
             self.web.send(ToHelper::Shown { page, shown: true });
         }
-        // The window says who is at work on the page while a call acts on it.
-        let acts = !matches!(call, PageCall::State | PageCall::Logs { .. });
-        if acts {
-            self.working(&owner.id, 1);
-        }
-        let done = self.run_awake(owner, call);
-        if acts {
-            self.working(&owner.id, -1);
-        }
-        let still_hidden = locked(&self.pages).get_mut(&owner.id).and_then(|held| {
+        let done = work();
+        let still_hidden = locked(&self.pages).get_mut(owner).and_then(|held| {
             held.calls = held.calls.saturating_sub(1);
             (!held.shown && held.calls == 0).then_some(held.page)
         });
-        if let (Some(page), Some(_)) = (still_hidden, hidden) {
+        if let Some(page) = still_hidden {
             self.web.send(ToHelper::Shown { page, shown: false });
         }
-        self.sleep();
         done
     }
 
@@ -427,147 +479,14 @@ impl Beside {
         }
     }
 
-    fn run_awake(&self, owner: &Owner, call: &PageCall) -> Result<Answer, String> {
-        let held = locked(&self.pages)
-            .get(&owner.id)
-            .map(|held| (held.page, held.standing.clone(), held.logs.clone()));
-        // A dialog holds everything in the page until it is answered.
-        let dialog = held
-            .as_ref()
-            .and_then(|(_, standing, _)| locked(standing).dialog.clone());
-        if let (Some((kind, words)), false) = (
-            &dialog,
-            matches!(call, PageCall::State | PageCall::Dialog { .. }),
-        ) {
-            return Err(format!(
-                "The page shows a {kind} (“{words}”), which holds everything in it until it is answered: page_dialog answers it."
-            ));
-        }
-        // Every press in it is the person's while they point at it to comment.
-        let pointing = held
-            .as_ref()
-            .is_some_and(|(_, standing, _)| locked(standing).pointing);
-        let reads = matches!(
-            call,
-            PageCall::State
-                | PageCall::Logs { .. }
-                | PageCall::Snapshot { .. }
-                | PageCall::Screenshot { .. }
-                | PageCall::Wait { .. }
-        );
-        if pointing && !reads {
-            return Err(crate::drive::words::POINTING.to_owned());
-        }
-        match (call, held) {
-            (PageCall::State, None) => Self::said(nothing_open(whose(owner))),
-            (PageCall::State, Some((_, standing, _))) => {
-                let standing = locked(&standing);
-                Self::said(format!(
-                    "Open at {}{}{}{}.",
-                    standing.url,
-                    if standing.title.is_empty() {
-                        String::new()
-                    } else {
-                        format!(", “{}”", standing.title)
-                    },
-                    if standing.loading {
-                        ", still loading"
-                    } else {
-                        ""
-                    },
-                    match &standing.dialog {
-                        Some((kind, words)) => format!(", showing a {kind}: “{words}”"),
-                        None => String::new(),
-                    },
-                ))
-            }
-            (PageCall::Open { url }, held) => {
-                let url = self.through(&owner.id, url).ok_or(NO_TUNNEL)?;
-                // The loads counted before the page is asked to go: one that ends before the wait for it begins
-                // (a local page, on a slow start) is still the load this call started.
-                let (page, standing, before) = match held {
-                    Some((page, standing, _)) => {
-                        let before = locked(&standing).loads;
-                        self.go(&owner.id, page, &url);
-                        (page, standing, before)
-                    }
-                    None => {
-                        let (page, standing) = self.open(owner, &url)?;
-                        (page, standing, 0)
-                    }
-                };
-                self.loaded(page, &standing, Some(before))
-            }
-            (_, None) => Err(nothing_open(whose(owner))),
-            (PageCall::Dialog { accept, text }, Some((page, standing, _))) => {
-                if locked(&standing).dialog.take().is_none() {
-                    return Err("No dialog is showing.".into());
-                }
-                self.web.send(ToHelper::Answer {
-                    page,
-                    accept: *accept,
-                    text: text.clone(),
-                });
-                Self::said(
-                    if *accept {
-                        "Accepted the dialog."
-                    } else {
-                        "Dismissed the dialog."
-                    }
-                    .into(),
-                )
-            }
-            (PageCall::Move { r#move }, Some((page, standing, _))) => {
-                let before = locked(&standing).loads;
-                let to = match r#move {
-                    PageMoveWord::Back => "back",
-                    PageMoveWord::Forward => "forward",
-                    PageMoveWord::Reload => "reload",
-                    PageMoveWord::Stop => "stop",
-                };
-                self.web.send(ToHelper::Move {
-                    page,
-                    to: to.into(),
-                });
-                if matches!(r#move, PageMoveWord::Stop) {
-                    return Self::said("Stopped loading.".into());
-                }
-                self.loaded(page, &standing, Some(before))
-            }
-            (PageCall::Viewport { viewport }, Some((page, standing, _))) => {
-                let viewport = match viewport {
-                    PageViewport::Fit => Viewport::Fit,
-                    PageViewport::Desktop => Viewport::Desktop,
-                    PageViewport::Laptop => Viewport::Laptop,
-                    PageViewport::Tablet => Viewport::Tablet,
-                    PageViewport::Phone => Viewport::Phone,
-                };
-                locked(&standing).viewport = viewport;
-                let done = self.emulate(page, &standing);
-                self.changed(&owner.id);
-                done
-            }
-            (PageCall::Logs { since, kind }, Some((_, _, logs))) => {
-                let which = match kind {
-                    AskedLogs::All => Which::All,
-                    AskedLogs::Console => Which::Console,
-                    AskedLogs::Network => Which::Network,
-                };
-                let logs = locked(&logs);
-                let read = read_logs(&logs, *since, which, MOST_READ);
-                Self::said(log_words(&read, *since, which))
-            }
-            (call, Some((page, _, _))) => {
-                let devtools = self.web.devtools(page).ok_or("the page closed")?;
-                Agent::new(&devtools, &self.overlay, self.mac).run(call)
-            }
-        }
-    }
-
     /// Lays the page out at its viewport's size and draws it at its scale, as pages.ts's `emulate` does: a device's
     /// size, with a mobile browser's touch and user agent for a phone or a tablet, drawn `scale` smaller where the
     /// window's place for it is smaller than the device; or as the view is (`fit`), the emulation cleared.
-    fn emulate(&self, page: PageId, standing: &Arc<Mutex<Standing>>) -> Result<Answer, String> {
+    pub(crate) fn emulate(
+        &self,
+        page: PageId,
+        standing: &Arc<Mutex<Standing>>,
+    ) -> Result<(), String> {
         let (viewport, scale, was_mobile, emulating) = {
             let standing = locked(standing);
             (
@@ -579,12 +498,8 @@ impl Beside {
         };
         let device = device_of(viewport);
         let key = device.map(|_| format!("{}:{scale:.4}", viewport.as_str()));
-        let said = |device: Option<crate::devices::Device>| match device {
-            None => "The page fits the view again.".to_owned(),
-            Some(device) => format!("The page is {} by {} now.", device.width, device.height),
-        };
         if key == emulating && (device.is_some() || !was_mobile) {
-            return Self::said(said(device));
+            return Ok(());
         }
         let devtools = self.web.devtools(page).ok_or("the page closed")?;
         let within = Duration::from_secs(10);
@@ -619,7 +534,7 @@ impl Beside {
                     to: "reload".into(),
                 });
             }
-            return Self::said(said(None));
+            return Ok(());
         };
         devtools.call(
             "Emulation.setDeviceMetricsOverride",
@@ -662,7 +577,7 @@ impl Beside {
                 to: "reload".into(),
             });
         }
-        Self::said(said(Some(device)))
+        Ok(())
     }
 
     /// Tells an owner's watchers that what is said of its page changed.
@@ -675,20 +590,41 @@ impl Beside {
         }
     }
 
-    /// A call that acts on the page starts (`1`) or ends (`-1`): the window says who is at work on it meanwhile.
-    fn working(&self, owner: &str, by: i32) {
+    fn works(&self, owner: &str, working: bool, of: Option<u64>) {
         let told = locked(&self.pages).get_mut(owner).is_some_and(|held| {
-            let was = held.acting > 0;
-            held.acting = if by > 0 {
-                held.acting + 1
-            } else {
-                held.acting.saturating_sub(1)
-            };
-            was != (held.acting > 0)
+            if of.is_some_and(|of| of != held.works) {
+                return false;
+            }
+            held.works += 1;
+            std::mem::replace(&mut held.working, working) != working
         });
         if told {
             self.changed(owner);
         }
+    }
+
+    /// The page says an agent is at work on it, until its last action has been over a moment.
+    pub(crate) fn busy(&self, owner: &str) {
+        self.works(owner, true, None);
+    }
+
+    /// An action is over: the page stops saying so in a moment, unless another begins.
+    pub(crate) fn fade(&self, owner: &str) {
+        let works = locked(&self.pages).get_mut(owner).and_then(|held| {
+            held.works += 1;
+            held.working.then_some(held.works)
+        });
+        let Some(works) = works else { return };
+        let (beside, owner) = (self.clone(), owner.to_owned());
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(PACE.fade));
+            beside.works(&owner, false, Some(works));
+        });
+    }
+
+    /// The person's input made the agent stop: the page stops saying it at once.
+    pub(crate) fn stood(&self, owner: &str) {
+        self.works(owner, false, None);
     }
 
     pub(crate) fn held(&self, owner: &str) -> Option<(PageId, Arc<Mutex<Standing>>)> {
@@ -697,7 +633,7 @@ impl Beside {
             .map(|held| (held.page, held.standing.clone()))
     }
 
-    fn say(&self, owner: &str, line: Option<Line>) {
+    pub(crate) fn say(&self, owner: &str, line: Option<Line>) {
         if let Some((_, standing)) = self.held(owner) {
             locked(&standing).line = line;
             self.changed(owner);
@@ -721,7 +657,7 @@ impl Beside {
             forward: standing.forward,
             viewport: standing.viewport,
             line: standing.line.clone(),
-            working: held.acting > 0,
+            working: held.working,
             pointing: standing.pointing,
             preview_files: (self.tunnels.get())
                 .and_then(|tunnels| tunnels.run_of(&standing.url))
@@ -857,7 +793,22 @@ impl Beside {
         locked(&self.asleep).remove(owner);
         let held = locked(&self.pages).remove(owner);
         if let Some(held) = held {
-            self.web.close(held.page);
+            if clears_at(self.keeps(), Moment::Closed) {
+                // Kept only until it closes: what it kept goes first, which only a page of its can do.
+                let (beside, owner) = (self.clone(), owner.to_owned());
+                std::thread::spawn(move || {
+                    let _ = beside.forgets(held.page, &held.desk);
+                    beside.web.close(held.page);
+                    // And what an earlier launch's pages kept, unless it was opened again meanwhile.
+                    let folder = beside.folder_of(&owner);
+                    std::thread::sleep(Duration::from_secs(2));
+                    if let (Some(folder), None) = (folder, beside.page_of(&owner)) {
+                        let _ = std::fs::remove_dir_all(folder);
+                    }
+                });
+            } else {
+                self.web.close(held.page);
+            }
             self.tell(owner, None);
         }
         if let Some(tunnels) = self.tunnels.get() {
@@ -868,16 +819,11 @@ impl Beside {
     /// Clears what an owner's pages kept (cookies, storage, cache) at the person's word, and loads its page again
     /// (pages.ts's `clear`). Blocking: it asks the page's DevTools.
     pub fn clear(&self, owner: &str) -> Result<(), String> {
-        let (page, _) = self.held(owner).ok_or("no page is open")?;
-        let devtools = self.web.devtools(page).ok_or("the page closed")?;
-        let within = Duration::from_secs(10);
-        devtools.call("Network.clearBrowserCookies", json!({}), within)?;
-        devtools.call("Network.clearBrowserCache", json!({}), within)?;
-        devtools.call(
-            "Storage.clearDataForOrigin",
-            json!({ "origin": "*", "storageTypes": "all" }),
-            within,
-        )?;
+        let (page, desk) = locked(&self.pages)
+            .get(owner)
+            .map(|held| (held.page, held.desk.clone()))
+            .ok_or("no page is open")?;
+        self.forgets(page, &desk)?;
         self.web.send(ToHelper::Move {
             page,
             to: "reload".into(),
@@ -885,8 +831,37 @@ impl Beside {
         Ok(())
     }
 
+    /// The folder of an owner's profile.
+    fn folder_of(&self, owner: &str) -> Option<String> {
+        let owner = owner_of_str(owner)?;
+        self.web
+            .profile_dir(partition_of(&owner).trim_start_matches("persist:"))
+    }
+
+    /// Clears what a page's profile keeps: its cookies and cache, and what the sites it has shown stored. Blocking.
+    fn forgets(&self, page: PageId, desk: &Desk) -> Result<(), String> {
+        let devtools = self.web.devtools(page).ok_or("the page closed")?;
+        let within = Duration::from_secs(10);
+        devtools.call("Network.clearBrowserCookies", json!({}), within)?;
+        devtools.call("Network.clearBrowserCache", json!({}), within)?;
+        // Site by site: there is no asking for every one's at once.
+        let origins = locked(&desk.origins).clone();
+        for origin in origins {
+            devtools.call(
+                "Storage.clearDataForOrigin",
+                json!({ "origin": origin, "storageTypes": "all" }),
+                within,
+            )?;
+        }
+        Ok(())
+    }
+
     /// Opens an owner's page, in its own profile, keeping what it says.
-    fn open(&self, owner: &Owner, url: &str) -> Result<(PageId, Arc<Mutex<Standing>>), String> {
+    pub(crate) fn open(
+        &self,
+        owner: &Owner,
+        url: &str,
+    ) -> Result<(PageId, Arc<Mutex<Standing>>), String> {
         let standing = Arc::new(Mutex::new(Standing {
             url: url.to_owned(),
             loading: url != BLANK,
@@ -896,6 +871,9 @@ impl Beside {
         let watchers: Arc<Mutex<Vec<Sender<PageEvent>>>> = Arc::default();
         let newest: Arc<Mutex<Option<PageEvent>>> = Arc::default();
         let logs = Arc::new(Mutex::new(logs_of(CAPACITY, 0)));
+        let desk = Arc::new(Desk::default());
+        let asked_to_stay = desk.clone();
+        shows_origin(&desk, url);
         let (keep, kept) = (
             standing.clone(),
             (watchers.clone(), newest.clone(), logs.clone()),
@@ -932,15 +910,13 @@ impl Beside {
                             can_forward,
                             ..
                         }) => {
+                            shows_origin(&asked_to_stay, url);
                             let mut standing = locked(&keep);
                             if !url.is_empty() {
                                 standing.url = url.clone();
                             }
                             if standing.loading && !loading {
                                 standing.loads += 1;
-                            }
-                            if *loading {
-                                standing.failed = None;
                             }
                             // A new page clears what was said of the last.
                             if *loading && !standing.loading {
@@ -954,15 +930,23 @@ impl Beside {
                         PageEvent::Said(FromHelper::Title { title, .. }) => {
                             locked(&keep).title = title.clone()
                         }
-                        PageEvent::Said(FromHelper::Dialog { kind, message, .. }) => {
-                            locked(&keep).dialog = Some((kind.clone(), message.clone()));
+                        PageEvent::Said(FromHelper::Dialog {
+                            kind,
+                            message,
+                            default,
+                            ..
+                        }) => {
+                            let said = json!({ "type": kind, "message": message, "defaultPrompt": default });
+                            locked(&keep).dialog = dialog_of(&said);
+                        }
+                        PageEvent::Said(FromHelper::AskedToStay { .. }) => {
+                            asked_to_stay.left_unsaved.store(true, Ordering::SeqCst);
                         }
                         PageEvent::Said(FromHelper::DialogClosed { .. }) => {
                             locked(&keep).dialog = None
                         }
                         PageEvent::Said(FromHelper::Failed { words, url, .. }) => {
                             locked(&keep).line = Some(Line::Failed { host: host_of(url) });
-                            locked(&keep).failed = Some(format!("{url} didn’t load: {words}"));
                             locked(logs).add(LogKind::Network, "error", &format!("{url}: {words}"));
                         }
                         PageEvent::Said(FromHelper::Download { name, offered, .. }) => {
@@ -1066,7 +1050,7 @@ impl Beside {
         if let Some(devtools) = self.web.devtools(page) {
             let logs = logs.clone();
             let events = devtools.events();
-            let (said, told) = (standing.clone(), watchers.clone());
+            let (said, told, desk) = (standing.clone(), watchers.clone(), desk.clone());
             std::thread::spawn(move || {
                 for event in events {
                     match event["method"].as_str() {
@@ -1084,6 +1068,14 @@ impl Beside {
                                     .retain(|watcher| watcher.send(PageEvent::Changed).is_ok());
                             }
                             locked(&logs).add(LogKind::Console, level, text);
+                        }
+                        Some("Page.frameNavigated") => {
+                            let frame = &event["params"]["frame"];
+                            shows_origin(&desk, frame["url"].as_str().unwrap_or(""));
+                            // A new document: the refs of a snapshot of the last name nothing in it.
+                            if frame["parentId"].is_null() {
+                                desk.documents.fetch_add(1, Ordering::SeqCst);
+                            }
                         }
                         Some("Runtime.consoleAPICalled") => {
                             let level =
@@ -1132,44 +1124,36 @@ impl Beside {
                 shown: false,
                 hidden_since: Instant::now(),
                 calls: 0,
-                acting: 0,
+                desk,
+                working: false,
+                works: 0,
             },
         );
         locked(&self.asleep).remove(&owner.id);
         self.tell(&owner.id, Some(page));
         Ok((page, standing))
     }
+}
 
-    /// Waits for the load a call started to end (one past `before`, or the first), and says where the page is.
-    pub(crate) fn loaded(
-        &self,
-        _page: PageId,
-        standing: &Arc<Mutex<Standing>>,
-        before: Option<u64>,
-    ) -> Result<Answer, String> {
-        let since = before.unwrap_or_else(|| locked(standing).loads);
-        let started = Instant::now();
-        // A navigation starts a moment after it is asked for: a page still showing its last load isn't done yet.
-        std::thread::sleep(Duration::from_millis(50));
-        while started.elapsed() < LOAD {
-            {
-                let standing = locked(standing);
-                if standing.loads > since && !standing.loading {
-                    if let Some(failed) = &standing.failed {
-                        return Err(failed.clone());
-                    }
-                    let title = if standing.title.is_empty() {
-                        String::new()
-                    } else {
-                        format!(", “{}”", standing.title)
-                    };
-                    return Self::said(format!("Opened {}{title}.", standing.url));
-                }
-            }
-            std::thread::sleep(Duration::from_millis(30));
-        }
+/// Waits for a load past `before` to end, as long as one may take: whether one did.
+pub(crate) fn arrived(standing: &Mutex<Standing>, before: u64) -> bool {
+    let started = Instant::now();
+    // A navigation starts a moment after it is asked for: a page still showing its last load isn't done yet.
+    while started.elapsed() < LOAD {
+        std::thread::sleep(Duration::from_millis(30));
         let standing = locked(standing);
-        Self::said(format!("{} is still loading.", standing.url))
+        if standing.loads > before && !standing.loading {
+            return true;
+        }
+    }
+    false
+}
+
+/// Keeps the site of an address a page showed.
+fn shows_origin(desk: &Desk, address: &str) {
+    let origin = url::Url::parse(address).map(|url| url.origin());
+    if let Ok(origin @ url::Origin::Tuple(..)) = origin {
+        locked(&desk.origins).insert(origin.ascii_serialization());
     }
 }
 

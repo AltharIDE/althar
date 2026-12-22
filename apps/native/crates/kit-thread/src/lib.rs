@@ -66,6 +66,7 @@ pub mod reviewer;
 pub mod run_card;
 pub mod save_to_repo;
 pub mod selected_words;
+pub mod selecting;
 pub mod shots;
 pub mod small_change;
 pub mod started_task;
