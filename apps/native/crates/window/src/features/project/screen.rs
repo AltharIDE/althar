@@ -18,6 +18,7 @@ use gpui_kit::{
 };
 use jiff::Timestamp;
 
+use super::header_reads::{HeaderReads, made_of};
 use super::model::ProjectModel;
 use super::room::ProjectRoom;
 use super::rooms::{HomeRoom, Pane, Room, home_of, shown_of, toggled};
@@ -44,7 +45,7 @@ use crate::shared::ticks::Ticks;
 use crate::shared::window::preferences::PreferenceStore;
 use crate::state::Saved;
 use crate::views::live::{Live, scope};
-use crate::views::{Goes, taken};
+use crate::views::{Goes, host, taken};
 
 /// Whether the conversation is on the right of the board, as the person last put it.
 const SWAPPED: &str = "althar.swapped";
@@ -89,6 +90,8 @@ pub struct ProjectScreen {
     foot: Entity<FootView>,
     /// A new terminal opens in its first repository, by its name.
     repositories: Watch<Vec<ProjectRepository>>,
+    /// What its header says beside its board.
+    header: HeaderReads,
     /// While it shows, the window knows a screen of this project can take words.
     showing: Option<Showing>,
     goes: Goes,
@@ -201,6 +204,7 @@ impl ProjectScreen {
             .kept()
             .and_then(|kept| room_of(kept.rooms.get(model.project_id())?))
             .unwrap_or(Room::Both);
+        let header_of = model.project_id().to_owned();
         ProjectScreen {
             ticks: Ticks::new(&scope),
             scope: scope.clone(),
@@ -220,6 +224,7 @@ impl ProjectScreen {
             coordinators,
             foot,
             repositories,
+            header: HeaderReads::new(&workspace, &header_of, &scope),
             showing: None,
             goes,
             room,
@@ -489,6 +494,7 @@ impl ProjectScreen {
         self.shown = shown;
         self.model.set_shown(shown);
         self.repositories.set_shown(shown);
+        self.header.set_shown(shown);
         self.follow(cx);
         self.ready = self.board.read(cx).ready();
         cx.notify();
@@ -530,6 +536,9 @@ impl ProjectScreen {
     pub fn came_forward(&self, cx: &App) {
         if let Some(settings) = &self.settings {
             settings.read(cx).came_forward();
+        }
+        if let Some(talk) = &self.talk {
+            talk.read(cx).came_forward();
         }
     }
 
@@ -731,6 +740,21 @@ impl Render for ProjectScreen {
         });
         self.width
             .resized(f64::from(f32::from(window.viewport_size().width)));
+        let all = self.repositories.data();
+        let listing = all.as_deref().map(Vec::as_slice);
+        let trackers = self.header.trackers(lanes.as_ref());
+        let opens = host(cx);
+        let parts = made_of(
+            listing,
+            listed
+                .as_ref()
+                .map_or(&[], |one| one.repositories.as_slice()),
+            (self.model.conversation().head())
+                .as_ref()
+                .and_then(|head| head.host.as_ref()),
+            &trackers,
+            Rc::new(move |url| opens.open_page(url)),
+        );
         let width = self.width.width(None) as f32;
         let divider = self.divider(width, cx);
         project(
@@ -764,6 +788,12 @@ impl Render for ProjectScreen {
                     Room::Settings => self.settings.clone().map(IntoElement::into_any_element),
                     Room::Automations => Some(self.automations.clone().into_any_element()),
                     _ => None,
+                },
+                parts,
+                settings_need_you: self.header.settings_need_you(listing, &trackers),
+                artifacts: match self.room {
+                    Room::Artifacts => None,
+                    _ => self.header.artifacts(),
                 },
                 automations_need_you: self.automations.read(cx).needs_you(),
                 foot_shown: self.foot.read(cx).shown(cx),
