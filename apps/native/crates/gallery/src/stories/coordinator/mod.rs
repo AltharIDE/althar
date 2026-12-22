@@ -4,9 +4,11 @@
 //! draws a story").
 
 pub mod aside_card;
+pub mod task_ask;
 
 use crate::tree::Registry;
 
 pub fn register(registry: &mut Registry) {
     aside_card::register(registry);
+    task_ask::register(registry);
 }

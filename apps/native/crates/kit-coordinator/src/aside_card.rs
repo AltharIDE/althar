@@ -147,7 +147,11 @@ impl RenderOnce for AsideCard {
             .child(
                 el(&STYLES, "kicker")
                     .tag("span")
-                    .child(El::new().tag("svg").styling(Icon::new(IconName::Comment).size(12.)))
+                    .child(
+                        El::new()
+                            .tag("svg")
+                            .styling(Icon::new(IconName::Comment).size(12.)),
+                    )
                     .text(text.kicker),
             )
             .child(
@@ -188,11 +192,7 @@ impl RenderOnce for AsideCard {
                 .aria_label(self.props.title.clone()))
             .observed()
             .child(top)
-            .child(
-                el(&STYLES, "title")
-                    .tag("p")
-                    .text(self.props.title.clone()),
-            )
+            .child(el(&STYLES, "title").tag("p").text(self.props.title.clone()))
             .when_some(said, |card, said| {
                 card.child(el(&STYLES, "result").tag("p").text(said))
             })
