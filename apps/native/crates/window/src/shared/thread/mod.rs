@@ -17,6 +17,8 @@ pub mod parts;
 pub mod rounds;
 #[cfg(feature = "views")]
 pub mod save_pictures;
+#[cfg(feature = "views")]
+pub mod table_document;
 pub mod tool_words;
 pub mod turn_time;
 #[cfg(feature = "views")]

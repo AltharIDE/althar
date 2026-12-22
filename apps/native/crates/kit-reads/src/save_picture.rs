@@ -80,6 +80,14 @@ pub struct Kept {
     press: u64,
 }
 
+impl Kept {
+    /// Another picture stands where this one did: at rest, whatever becomes of a save under way.
+    pub fn rest(&mut self) {
+        self.saving = Saving::Idle;
+        self.press += 1;
+    }
+}
+
 /// The save kept under `id`, from frame to frame.
 pub fn saving(id: impl Into<ElementId>, window: &mut Window, cx: &mut App) -> Entity<Kept> {
     window.use_keyed_state((id.into(), "saving"), cx, |_, _| Kept::default())

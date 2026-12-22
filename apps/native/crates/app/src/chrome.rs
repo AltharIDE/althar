@@ -23,6 +23,7 @@ use althar_shell::windows::chrome::{
 use althar_shell::windows::desktop::{
     ButtonsLook, ButtonsTone, ChromeKind, DesktopChrome, WindowButton, decide_chrome,
 };
+use althar_window::shared::window::accent::Rgb;
 use althar_window::views::WindowChrome;
 use gpui_kit::{
     App, Bounds, CursorStyle, Div, InteractiveElement, MouseButton, ParentElement, Pixels, Point,
@@ -64,6 +65,16 @@ impl Chrome {
             framed
         });
         chrome_of(&look, framed)
+    }
+
+    /// The system's accent, as the desktop says it now; none where it says none, or hasn't yet.
+    pub fn accent(&self) -> Option<Rgb> {
+        let accent = self.followed.current().accent?;
+        Some(Rgb {
+            r: accent.r,
+            g: accent.g,
+            b: accent.b,
+        })
     }
 
     /// Whether a double-click on a bar maximizes, as the desktop has it.
