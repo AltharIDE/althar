@@ -6706,6 +6706,37 @@ mod tests {
         assert_eq!(top(cx), rest);
     }
 
+    /// What scrolls has its scrollbar beside its content where the windows show them, but where its CSS says
+    /// `scrollbar-width: none`; `scrollbar-gutter: stable both-edges` keeps the room of one either side of what fits.
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn what_scrolls_has_a_scrollbar_beside_its_content() {
+        let mut app = app();
+        app.update(|cx| crate::show_scrollbars(Some(gpui_kit::ScrollbarLook::Classic), cx));
+        let cx = open(&mut app, |_, _| {
+            let scroller = |id: &'static str, role: Role, tall: &'static str| {
+                El::new()
+                    .id(id)
+                    .style("height", "100px")
+                    .style("width", "200px")
+                    .style("overflow-y", "auto")
+                    .child(El::new().child(seen(id, role, tall)))
+            };
+            El::new()
+                .child(scroller("overflows", Role::Heading, "300px"))
+                .child(scroller("fits", Role::Image, "50px"))
+                .child(scroller("bare", Role::Note, "300px").style("scrollbar-width", "none"))
+                .child(
+                    scroller("stable", Role::Article, "50px")
+                        .style("scrollbar-gutter", "stable both-edges"),
+                )
+                .into_any_element()
+        });
+        let wide = [Role::Heading, Role::Image, Role::Note, Role::Article]
+            .map(|role| f32::from(bounds_of(cx, role).size.width));
+        assert_eq!(wide, [190., 200., 200., 180.]);
+    }
+
     /// The container units are shares of the nearest container's content box: `50cqw` of a container 400px wide
     /// is 200px, `25cqi` 100px, and `cqh` a share of the viewport's height where no container has one, as an
     /// `inline-size` container hasn't. A part drawn inside a foreign element reads the container around that

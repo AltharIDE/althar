@@ -30,7 +30,7 @@ use althar_kit::{
 };
 use gpui_kit::{
     AnyElement, App, FollowMode, Global, InteractiveElement as _, IntoElement, ListAlignment,
-    ListOffset, ListState, ParentElement as _, RenderOnce, Role, SharedString,
+    ListOffset, ListState, ParentElement as _, RenderOnce, Role, ScrollbarGutter, SharedString,
     StatefulInteractiveElement as _, Styled as _, Window, div, list, prelude::FluentBuilder as _,
     px,
 };
@@ -239,6 +239,7 @@ pub struct VirtualBlocks {
     label: Option<SharedString>,
     top: f32,
     roomed: bool,
+    gutter: ScrollbarGutter,
 }
 
 impl VirtualBlocks {
@@ -255,6 +256,7 @@ impl VirtualBlocks {
             label: None,
             top: 0.,
             roomed: false,
+            gutter: ScrollbarGutter::Auto,
         }
     }
 
@@ -267,6 +269,12 @@ impl VirtualBlocks {
     /// Room over its first block, in px, which scrolls with it.
     pub fn top(mut self, top: f32) -> VirtualBlocks {
         self.top = top;
+        self
+    }
+
+    /// When its scrollbar has its room (`scrollbar-gutter`): the list is what scrolls, and its scrollbar is its own.
+    pub fn gutter(mut self, gutter: ScrollbarGutter) -> VirtualBlocks {
+        self.gutter = gutter;
         self
     }
 
@@ -336,7 +344,7 @@ impl RenderOnce for VirtualBlocks {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         let (render, ending, wide, roomed) = (self.render, self.ending, self.wide, self.roomed);
         let (blocks, top) = (self.blocks.clone(), self.top);
-        let drawn = list(self.blocks.0.list.clone(), move |at, window, cx| {
+        let mut drawn = list(self.blocks.0.list.clone(), move |at, window, cx| {
             let before = at.checked_sub(1).map(|before| ending(before));
             let (key, count) = {
                 let blocks = blocks.0.blocks.borrow();
@@ -349,6 +357,7 @@ impl RenderOnce for VirtualBlocks {
             block(&key, render(at, window, cx), before, wide, last, room)
         })
         .size_full();
+        drawn.style().scrollbar_gutter = Some(self.gutter);
         match self.label {
             None => drawn.into_any_element(),
             Some(label) => div()

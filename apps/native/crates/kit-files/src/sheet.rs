@@ -252,6 +252,7 @@ impl SheetView {
                                 El::new()
                                     .tag("span")
                                     .style("display", "block")
+                                    .style("width", "max-content")
                                     .on(div()
                                         .id((id.clone(), format!("row {row}")))
                                         .role(Role::Row)

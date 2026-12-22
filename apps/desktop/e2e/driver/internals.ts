@@ -69,7 +69,7 @@ export const systemDark = async (app: App): Promise<boolean> => {
 
 /** The settings row lit for having been sent to it, which the native window marks. */
 export const litRow = (app: App): Loc => {
-  if (app.kind === 'native') return app.window.marked('data-lit')
+  if (app.kind === 'native') return app.window.marked('data-glow')
   const { page, locate } = electronOf(app)
   return locate(page.locator('[class*="glow"]'))
 }

@@ -19,7 +19,7 @@ use crate::{
     observe::Observe,
     primitives::{
         Align, Placement, Spinner, SpinnerSize, SpinnerTone,
-        hover_card::named_by_tooltip,
+        hover_card::{named_by_tooltip, said_by_tooltip},
         pressable::{ClickHandler, Pressable},
         ring,
     },
@@ -143,6 +143,8 @@ pub struct IconButton {
     focus: Option<FocusHandle>,
     /// What wraps it to say what it is, in place of a tooltip of its own: the tooltip, once the kit's is drawn round it.
     tooltip: Option<Wrap>,
+    /// Its tooltip's id, where a consumer gives it one.
+    tip: Option<ElementId>,
     /// What the gallery forces on it, taken as it is made.
     forced: Forced,
     /// What a part wrapping it puts on it ([`Slottable`]).
@@ -177,6 +179,7 @@ impl IconButton {
             tab_index: None,
             focus: None,
             tooltip: None,
+            tip: None,
             slot: Slotted::default(),
             style: StyleRefinement::default(),
             dress: None,
@@ -315,6 +318,12 @@ impl IconButton {
         self
     }
 
+    /// The id its tooltip is known by, where it isn't its own ([`Tipped`](super::Tipped)).
+    pub(super) fn tip_id(mut self, id: ElementId) -> IconButton {
+        self.tip = Some(id);
+        self
+    }
+
     /// Draws a tooltip made by its consumer round it, in place of its own.
     pub fn with_tooltip(
         mut self,
@@ -344,13 +353,17 @@ impl Slottable for IconButton {
 impl RenderOnce for IconButton {
     fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let id = self.id.clone();
-        let slot = std::mem::take(&mut self.slot);
+        let mut slot = std::mem::take(&mut self.slot);
         let has_popup = slot.popup.or(self.has_popup);
         // What it opens says whether it is open, as the web's trigger does.
         let state = (slot.expanded).map(|open| if open { "open" } else { "closed" });
         let props = self.props;
         // Its focus opens its tooltip too, so the two share it.
-        let tip: ElementId = (id.clone(), "tip").into();
+        let tip: ElementId = (self.tip.take()).unwrap_or_else(|| (id.clone(), "tip").into());
+        // While its tooltip shows, it is described by it.
+        if slot.description.is_none() && props.tooltip.placement().is_some() {
+            slot.description = said_by_tooltip(&tip, &props, window, cx);
+        }
         let focus = self
             .focus
             .unwrap_or_else(|| focus_handle(&(tip.clone(), "button").into(), window, cx));

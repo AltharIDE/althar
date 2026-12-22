@@ -299,6 +299,7 @@ fn main() {
         // By which Windows keeps Althar's windows and its Start menu entry one in the taskbar.
         cx.set_app_identity(althar_shell::APP_ID, "Althar");
         althar_window::views::init(cx);
+        althar_kit::show_scrollbars(None, cx);
         prompts::set_up(cx);
         let workspaces = Workspaces::new();
         let opened = state::open(&window_folder);
