@@ -840,6 +840,8 @@ impl PageHost for Opening {
             manifest: at.manifest,
             boards: laid.is_some(),
         };
+        #[cfg(feature = "test-hooks")]
+        let profile = althar_web::canvases::shown::profile_of(&target.project_id);
         let canvases = core.canvases.clone();
         canvases.set_listening(
             core.listening
@@ -875,6 +877,8 @@ impl PageHost for Opening {
             )
         });
         *drawn.borrow_mut() = Some(page.downgrade());
+        #[cfg(feature = "test-hooks")]
+        CANVAS.with(|shown| *shown.borrow_mut() = Some((page.downgrade(), profile)));
         Some(CanvasPlace {
             view: page.clone().into(),
             hand: Rc::new(Hand(page)),
@@ -1116,6 +1120,19 @@ pub(crate) fn crop_of(png: &[u8]) -> ReadImage {
         height: side(20),
         data,
     }
+}
+
+#[cfg(feature = "test-hooks")]
+thread_local! {
+    /// The canvas last drawn in its own page, and the profile it keeps what it stores in, for the test hooks.
+    static CANVAS: RefCell<Option<(WeakEntity<CanvasPage>, String)>> = const { RefCell::new(None) };
+}
+
+/// The canvas's page on show, and its profile; none where none is open.
+#[cfg(feature = "test-hooks")]
+pub fn canvas_shown(cx: &App) -> Option<(althar_web::protocol::PageId, String)> {
+    let (page, profile) = CANVAS.with(|shown| shown.borrow().clone())?;
+    Some((page.upgrade()?.read(cx).id()?, profile))
 }
 
 /// What the window does to a canvas drawn here.

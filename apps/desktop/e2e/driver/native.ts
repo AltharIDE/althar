@@ -1,5 +1,5 @@
 import { type ChildProcess, execFileSync, spawn } from 'node:child_process'
-import { createWriteStream, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { createWriteStream, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { createConnection, type Socket } from 'node:net'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -14,6 +14,7 @@ import type {
   App,
   AriaAttribute,
   Box,
+  Canvas,
   Expectations,
   Expected,
   LaunchOptions,
@@ -39,7 +40,6 @@ import {
   type Step,
   textOf,
   type Tree,
-  past,
   visibleOf,
 } from './nativeTree'
 
@@ -196,11 +196,24 @@ export const launchNative = async (home: string, env: Record<string, string>, op
   const folder = mkdtempSync(join(tmpdir(), 'althar-native-'))
   const socket = join(folder, 'driver.sock')
   const log = join(home, 'native.log')
+  // The engine its pages run on, from this computer rather than downloaded again for each spec (`ALTHAR_NATIVE_WEB`, a
+  // folder the app fetched one into), its cache the spec's own.
+  const engines = process.env.ALTHAR_NATIVE_WEB
+  if (engines !== undefined) {
+    const web = join(home, 'profile', 'web')
+    mkdirSync(web, { recursive: true })
+    for (const name of readdirSync(engines))
+      if (name.startsWith('cef-') && !existsSync(join(web, name))) symlinkSync(join(engines, name), join(web, name))
+  }
   /** Starts the app on the home, until its first screen shows. */
   const start = async (link?: string) => {
     rmSync(socket, { force: true })
     const child = spawn(program(), link === undefined ? [] : [link], {
-      env: { ...appEnv(home, env), ALTHAR_DRIVER: `socket:${socket}` },
+      env: {
+        ...appEnv(home, env),
+        ...(options.voice === undefined ? {} : { ALTHAR_FAKE_VOICE: options.voice }),
+        ALTHAR_DRIVER: `socket:${socket}`,
+      },
       stdio: ['ignore', 'pipe', 'pipe'],
       // A group of its own, so what it starts (its runtime) ends with it.
       detached: true,
@@ -608,6 +621,15 @@ export const launchNative = async (home: string, env: Record<string, string>, op
           await focus()
           await ask(`type ${JSON.stringify(words)}`)
         },
+        selectWords: async () => {
+          await toView(steps)
+          const box = boundsOf((await one(steps, true)).found)
+          const y = box.y + box.height / 2
+          await point(box.x + 1, y)
+          await hooks.ask(`down ${pointer.x} ${pointer.y}`)
+          for (let step = 1; step <= 4; step++) await point(box.x + 1 + ((box.width - 1) * step) / 4, y)
+          await hooks.ask(`up ${pointer.x} ${pointer.y}`)
+        },
         dropFiles: async (paths) => (await made.dragFiles(paths))(),
         waitFor: async (options) => void (await one(steps, true, options?.timeout)),
         scrollIntoViewIfNeeded: () => toView(steps),
@@ -788,9 +810,22 @@ export const launchNative = async (home: string, env: Record<string, string>, op
       .toSorted()
   /** The window the app has open now, the first that shows. */
   const current = async () => windowOn({ name: await first() })
+  const canvas: Canvas = {
+    shown: async () => (await hooks.ask('web canvas')).canvas as { address: string; profile: string } | null,
+    run: async <T>(script: string) => (await hooks.ask(`web eval ${JSON.stringify(script)}`)).value as T,
+    reloadWith: async (script) => void (await hooks.ask(`web reload ${JSON.stringify(script)}`)),
+    press: async (at, panel) => {
+      const box = await panel.boundingBox()
+      if (box === null) throw new Error('The canvas’s panel isn’t there to press in')
+      await (await current()).mouse.click(box.x + at.x, box.y + at.y)
+    },
+    // Its page is painted into the window: the window's picture has it.
+    screenshot: async (options, of) => (of ?? (await current())).screenshot(options),
+  }
   const made: App = {
     kind: 'native',
     window: opened,
+    canvas,
     windowAgain: current,
     closeWindow: async ({ reopening } = {}) => {
       const window = await current()

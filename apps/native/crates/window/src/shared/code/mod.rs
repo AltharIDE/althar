@@ -8,7 +8,6 @@ pub mod file_picture;
 pub mod finds;
 pub mod open_in;
 #[cfg(feature = "views")]
-pub mod page_bench;
 #[cfg(feature = "views")]
 pub mod picture_view;
 #[cfg(feature = "views")]
