@@ -55,6 +55,7 @@ pub fn register(registry: &mut Registry) {
                 if let Some(open) = value.handler("openImage") {
                     // With the pictures as the story gives them, which hold more than the kit reads of one.
                     let mut given = Vec::new();
+                    pictures(&props.scope().drawing().args, &mut given);
                     pictures(props.value(), &mut given);
                     shell.open_image = Some(Rc::new(move |image, set, _, _| {
                         let of = |image: &ImageRef| {
