@@ -555,11 +555,7 @@ impl RenderOnce for ModelBrowser {
                         .text(base.columns.context.clone()),
                 )
             })
-            .child(
-                el(&STYLES, "colEffort")
-                    .tag("span")
-                    .text(base.columns.effort.clone()),
-            )
+            .child(El::new().tag("span").text(base.columns.effort.clone()))
             .child(El::new().tag("span"));
 
         // The rows.
