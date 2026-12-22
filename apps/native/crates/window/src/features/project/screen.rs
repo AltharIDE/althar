@@ -18,6 +18,7 @@ use super::model::ProjectModel;
 use super::rooms::{HomeRoom, Pane, Room, home_of, shown_of, toggled};
 use super::talk_view::{Said, TalkScreen};
 use super::view::{On, ProjectIntent, ProjectShown, project};
+use crate::features::automations::view::AutomationsScreen;
 use crate::features::board::lanes::{lanes_of, yours_of};
 use crate::features::board::needs::{first_need_of, needs_of};
 use crate::features::board::screen::BoardScreen;
@@ -37,6 +38,12 @@ const SWAPPED: &str = "althar.swapped";
 pub type MakesSettings =
     Rc<dyn Fn(&str, Entity<BoardScreen>, &mut App) -> Entity<ProjectSettingsScreen>>;
 
+/// The project's rooms beside its home, as the window makes them.
+pub struct Rooms {
+    pub settings: MakesSettings,
+    pub automations: Entity<AutomationsScreen>,
+}
+
 pub struct ProjectScreen {
     workspace: String,
     live: Entity<Live>,
@@ -47,6 +54,8 @@ pub struct ProjectScreen {
     /// The project's settings, made the first time they are opened.
     settings: Option<Entity<ProjectSettingsScreen>>,
     makes_settings: MakesSettings,
+    /// Its automations: read while the project shows, as its header says one needs the person.
+    automations: Entity<AutomationsScreen>,
     /// Which project's coordinator the window asks for: words said to this one from elsewhere (Home's place to ask) are
     /// taken here, and said in its conversation.
     coordinators: Coordinators,
@@ -67,7 +76,7 @@ pub struct ProjectScreen {
     ready: bool,
     _saying: Option<[Subscription; 2]>,
     _telling: Task<()>,
-    _observing: [Subscription; 2],
+    _observing: [Subscription; 3],
     _asked: Option<Subscription>,
 }
 
@@ -78,7 +87,7 @@ impl ProjectScreen {
         goes: Goes,
         saved: Saved,
         coordinators: Coordinators,
-        makes_settings: MakesSettings,
+        rooms: Rooms,
         cx: &mut Context<ProjectScreen>,
     ) -> ProjectScreen {
         let workspace = live.read(cx).workspace().clone();
@@ -100,6 +109,7 @@ impl ProjectScreen {
                 this.ready = board.read(cx).ready();
                 cx.notify();
             }),
+            cx.observe(&rooms.automations, |_, _, cx| cx.notify()),
         ];
         ProjectScreen {
             workspace: workspace.id.clone(),
@@ -108,7 +118,8 @@ impl ProjectScreen {
             board,
             talk: None,
             settings: None,
-            makes_settings,
+            makes_settings: rooms.settings,
+            automations: rooms.automations,
             coordinators,
             showing: None,
             goes,
@@ -181,6 +192,13 @@ impl ProjectScreen {
         if let Some(settings) = &self.settings {
             settings.read(cx).set_shown(self.shown && settles, cx);
         }
+        let (name, talk) = (self.model.name().unwrap_or_default(), self.talk.clone());
+        let (read, shows) = (self.shown, self.shown && self.room == Room::Automations);
+        self.automations.update(cx, |automations, cx| {
+            automations.follow(&name, talk.as_ref());
+            automations.set_read(read);
+            automations.set_shown(shows, cx);
+        });
         self.claim(cx);
     }
 
@@ -405,11 +423,12 @@ impl Render for ProjectScreen {
                 conversation,
                 docked,
                 board: self.board.clone().into_any_element(),
-                instead: self
-                    .settings
-                    .clone()
-                    .filter(|_| self.room == Room::Settings)
-                    .map(IntoElement::into_any_element),
+                instead: match self.room {
+                    Room::Settings => self.settings.clone().map(IntoElement::into_any_element),
+                    Room::Automations => Some(self.automations.clone().into_any_element()),
+                    _ => None,
+                },
+                automations_need_you: self.automations.read(cx).needs_you(),
             },
             on,
         )

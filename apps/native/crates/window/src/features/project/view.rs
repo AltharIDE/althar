@@ -44,6 +44,8 @@ pub struct ProjectShown<'a> {
     /// What waits on the person, for the count's preview.
     pub needs: &'a [WorkNeed],
     pub room: Room,
+    /// One of its automations paused itself: a violet dot by their room.
+    pub automations_need_you: bool,
     /// Which of the conversation and the board show on the home (`shown_of(room)`).
     pub panes: Shown,
     /// The conversation is on the right of the board.
@@ -131,6 +133,7 @@ fn header(shown: &ProjectShown<'_>, on: &On) -> ProjectHeader {
             yours: count(shown.yours),
             in_progress: count(shown.running),
             room: room_of(shown.room),
+            automations_need_you: Some(shown.automations_need_you),
             ..ProjectHeaderProps::default()
         },
     )
