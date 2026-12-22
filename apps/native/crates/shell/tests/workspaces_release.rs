@@ -7,7 +7,8 @@ use std::cell::RefCell;
 
 use althar_shell::workspaces::release::{
     Fetch, HOST_RELEASE_KEYS, Product, ReleaseProblem, ReleaseSource, Response, WorkerRelease,
-    authenticate_release, find_release, find_worker_release, newest_host_version, worker_release,
+    authenticate_release, find_newest_release, find_release, find_worker_release, newest_host_version,
+    worker_release,
 };
 use althar_shell::workspaces::run::Cancel;
 use base64::Engine as _;
@@ -250,6 +251,9 @@ fn finds_the_newest_release_that_serves_the_api_and_says_when_only_newer_ones_do
         find_release("x64", &source, &cancel, None).unwrap().version,
         "2.0.0"
     );
+    // An update is told of the newest, though this app speaks an older API, so it can refuse it and say why.
+    let newest = find_newest_release("x64", &source, &cancel).unwrap();
+    assert_eq!((newest.version.as_str(), newest.api_version), ("2.0.0", 2));
     assert_eq!(
         find_release("x64", &source, &cancel, Some(1))
             .unwrap()

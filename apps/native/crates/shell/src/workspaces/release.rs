@@ -426,6 +426,16 @@ pub fn find_release(
     find_product(Product::Host, arch, source, cancel, api_version)
 }
 
+/// The newest host release whatever API it serves, for updating a workspace that runs already: one this app can't speak
+/// to is said (`update::api_line`), never passed over, since the workspace's own updater would install it.
+pub fn find_newest_release(
+    arch: &str,
+    source: &ReleaseSource,
+    cancel: &Cancel,
+) -> Result<HostRelease, ReleaseProblem> {
+    find_release(arch, source, cancel, None)
+}
+
 /// The newest release a worker installs, for this architecture, authenticated: the worker's own, published beside the
 /// workspace's; from a release before workers had their own, the workspace's, which carries the worker too.
 pub fn find_worker_release(
