@@ -196,7 +196,7 @@ fn row(
     );
     let body = |row: althar_kit::css::El| {
         row.child(
-            el(&STYLES, "glyph").tag("span").element(
+            el(&STYLES, "glyph").tag("span").glyph(
                 Icon::new(if chat.pinned {
                     IconName::Pin
                 } else {

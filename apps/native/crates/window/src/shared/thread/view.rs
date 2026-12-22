@@ -332,7 +332,7 @@ pub struct Draws {
     /// What each document was last changed by, so it is read again after an edit.
     pub versions: Rc<dyn Fn(&str) -> String>,
     /// Commits are on their way to a pull request.
-    pub pushing: bool,
+    pub pushing: HashSet<String>,
     /// The person's comments on lines open what the task changed there: it changed something.
     pub opens_comments: bool,
     /// The block a search found, by its id, and the focus it takes.
@@ -2034,7 +2034,7 @@ impl Draws {
                     _ => PushBlocked::Unknown,
                 }),
             at: Some(at.to_owned().into()),
-            pushing: self.pushing,
+            pushing: self.pushing.contains(&request.url),
         };
         Held::any(
             PushRequest::new(id_of("push", id), props)

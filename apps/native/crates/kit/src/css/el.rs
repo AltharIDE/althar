@@ -273,6 +273,11 @@ impl El {
         self
     }
 
+    /// Holds an icon as the web's holds its `<svg>`, so that what the module says of one (`.link > svg`) is said of it.
+    pub fn glyph<E: Styled + IntoElement + 'static>(self, icon: E) -> El {
+        self.child(El::new().tag("svg").styling(icon))
+    }
+
     /// Marks it for the gallery and gpui-kit's tests as `.observe()` does: on a host with a role ([`El::on`]).
     pub fn observed(mut self) -> El {
         self.observed = true;
@@ -294,8 +299,9 @@ impl El {
         self
     }
 
-    /// Ends the entrances of it and of what is under it, as the web's `finish()` on each does: what plays once stands
-    /// as it ends, and what loops goes on.
+    /// Ends the entrances of it and of what is under it, as the web's `finish()` on each does: what plays once, first
+    /// drawn in a frame that says so, stands as it ends from then on; what loops goes on, and what comes in later
+    /// plays its own.
     pub fn settled(mut self) -> El {
         self.node.settled = true;
         self
@@ -686,6 +692,7 @@ fn pseudo_span(css: &Css, own: Type, pieces: &mut Vec<Piece>) {
     };
     let under = own.under(css);
     let mut span = css.apply_text(css.apply_box(Span::new(), under.font), under.font);
+    span.drawn_alone = true;
     if let Some(align) = css.vertical_align {
         span = span.vertical_align(align.of(under.font, under.line.px(under.font)));
     }
@@ -1312,6 +1319,8 @@ struct Running {
     started: Instant,
     /// When it was paused (`animation-play-state: paused`), while it is: it holds where it was then.
     paused: Option<Instant>,
+    /// Whether it was finished as it came in ([`El::settled`]).
+    ended: bool,
 }
 
 /// The pointer over an element whose `:hover` or `:active` a selector asks and its component doesn't say.
@@ -1870,7 +1879,7 @@ impl Build {
         let extra = &css.extra;
         let transitions = extra.transitions.as_deref().unwrap_or_default();
         let animations = extra.animations.as_deref().unwrap_or_default();
-        if transitions.is_empty() && animations.is_empty() {
+        if transitions.is_empty() && animations.is_empty() && extra.awaited.is_empty() {
             return look;
         }
         let Some(key) = key else {
@@ -1878,116 +1887,23 @@ impl Build {
         };
         let mut ran = false;
         if !transitions.is_empty() {
-            // The transition of the first of `names` the list has, the last such: its id and its policy.
-            let eased = |name: &'static str, names: &[&str]| -> Option<(ElementId, Policy)> {
-                let spec: &Transition = transitions
-                    .iter()
-                    .rev()
-                    .find(|spec| spec.property == "all" || names.contains(&&*spec.property))?;
-                let easing = extra.transition_easing.unwrap_or(spec.easing);
-                Some((
-                    ElementId::from((key.clone(), name)),
-                    Policy::new(seen_over(
-                        extra.transition_duration.unwrap_or(spec.duration),
-                    ))
-                    .delay(extra.transition_delay.unwrap_or(spec.delay))
-                    .ease(move |progress| easing.sample(progress)),
-                ))
-            };
-            if let Some((id, policy)) = eased("css-background", &["background", "background-color"])
-            {
-                let background = Colour(look.background, look.background_mixed);
-                Colour(look.background, look.background_mixed) =
-                    ease(&mut ran, id, background, policy, window, cx);
-            }
-            if let Some((id, policy)) = eased("css-color", &["color"]) {
-                // One that says none of its own has what it inherits, which its next eases from.
-                look.colour = look
-                    .colour
-                    .or_else(|| Some(self.inherited_ink(node, window)));
-                look.colour = ease(
-                    &mut ran,
-                    id,
-                    Colour::legacy(look.colour),
-                    policy,
-                    window,
-                    cx,
-                )
-                .0;
-            }
-            if look.decoration.is_some()
-                && let Some((id, policy)) = eased(
-                    "css-decoration",
-                    &["text-decoration-color", "text-decoration"],
-                )
-            {
-                let line = Colour::legacy(look.decoration);
-                look.decoration = ease(&mut ran, id, line, policy, window, cx).0;
-            }
-            if let Some((id, policy)) = eased("css-border", &["border-color", "border"]) {
-                look.border = ease(
-                    &mut ran,
-                    id,
-                    Colour::legacy(look.border),
-                    policy,
-                    window,
-                    cx,
-                )
-                .0;
-            }
-            if let Some((id, policy)) = eased("css-shadow", &["box-shadow"]) {
-                let shadows = look.shadows.take().unwrap_or(Shadows(Vec::new()));
-                let eased = ease(&mut ran, id, shadows, policy, window, cx);
-                look.shadows = (!eased.0.is_empty() || css.shadows.is_some()).then_some(eased);
-            }
-            if let Some((id, policy)) = eased("css-opacity", &["opacity"]) {
-                look.opacity = ease(&mut ran, id, look.opacity, policy, window, cx);
-            }
-            if let Some((id, policy)) = eased("css-filter", &["filter"]) {
-                look.dim = ease(&mut ran, id, look.dim, policy, window, cx);
-            }
-            if let Some((id, policy)) = eased("css-scale", &["transform", "scale"]) {
-                look.scale = ease(&mut ran, id, look.scale, policy, window, cx);
-            }
-            if let Some((id, policy)) = eased("css-scale-x", &["transform"]) {
-                look.across = ease(&mut ran, id, look.across, policy, window, cx);
-            }
-            if let Some((id, policy)) = eased("css-move", &["transform", "translate"]) {
-                let Offset(dx, dy) =
-                    ease(&mut ran, id, Offset(look.dx, look.dy), policy, window, cx);
-                (look.dx, look.dy) = (dx, dy);
-            }
-            if let Some((id, policy)) = eased("css-turn", &["transform", "rotate"]) {
-                look.turns = ease(&mut ran, id, look.turns, policy, window, cx);
-            }
-            if let Some(clip) = look.clip
-                && let Some((id, policy)) = eased("css-clip", &["clip-path"])
-            {
-                look.clip = Some(ease(&mut ran, id, Sides(clip), policy, window, cx).0);
-            }
-            // A length of its box from one to another; to or from `auto`, at once, as CSS has it.
-            if transitions.iter().any(|spec| {
-                spec.property == "all"
-                    || (SPANS.iter()).any(|(_, names)| names.contains(&&*spec.property))
-            }) {
-                let own = spans(css, em);
-                let mut now = own;
-                for ((name, names), span) in SPANS.iter().zip(&mut now) {
-                    if let Some(to) = *span
-                        && let Some((id, policy)) = eased(name, names)
-                    {
-                        *span = Some(ease(&mut ran, id, to, policy, window, cx));
-                    }
-                }
-                look.spans = (now != own).then(|| Box::new(now));
-            }
+            self.eased(&mut look, node, &key, css, em, false, &mut ran, window, cx);
         }
-        let settled = !animations.is_empty() && self.tree.settled(node);
+        if !extra.awaited.is_empty() {
+            // Noted, and drawn as it is.
+            self.eased(
+                &mut look.clone(),
+                node,
+                &key,
+                css,
+                em,
+                true,
+                &mut false,
+                window,
+                cx,
+            );
+        }
         for (index, animation) in animations.iter().enumerate() {
-            let count = css.extra.animation_count.unwrap_or(animation.count);
-            if settled && !count.is_infinite() && !animation.forwards {
-                continue;
-            }
             // Two on one element are mixed here: the scene moves it by one.
             let alone = animations.len() == 1;
             if let Some(animated) = self.animated(
@@ -1999,6 +1915,120 @@ impl Build {
         }
         look.ran = ran;
         look
+    }
+
+    /// `look`, each property its `transition` names eased from where it was; or, where `awaited`, those that a rule not
+    /// its own yet would ease, noted as they are for that to start from.
+    #[allow(clippy::too_many_arguments)]
+    fn eased<'c>(
+        &self,
+        look: &mut Look,
+        node: u32,
+        key: &ElementId,
+        css: &'c Css,
+        em: f32,
+        awaited: bool,
+        ran: &mut bool,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let extra = &css.extra;
+        let transitions = extra.transitions.as_deref().unwrap_or_default();
+        // The transition of the first of `names` the list has, the last such: its id and its policy.
+        let eased = |name: &'static str, names: &[&str]| -> Option<(ElementId, Policy)> {
+            let of = |list: &'c [Transition]| {
+                (list.iter().rev())
+                    .find(|spec| spec.property == "all" || names.contains(&&*spec.property))
+            };
+            let id = ElementId::from((key.clone(), name));
+            let spec: &Transition = match (of(transitions), awaited) {
+                (Some(_), true) => return None,
+                (None, true) => {
+                    of(&extra.awaited)?;
+                    return Some((id, Policy::new(Duration::ZERO)));
+                }
+                (spec, false) => spec?,
+            };
+            let easing = extra.transition_easing.unwrap_or(spec.easing);
+            Some((
+                id,
+                Policy::new(seen_over(
+                    extra.transition_duration.unwrap_or(spec.duration),
+                ))
+                .delay(extra.transition_delay.unwrap_or(spec.delay))
+                .ease(move |progress| easing.sample(progress)),
+            ))
+        };
+        if let Some((id, policy)) = eased("css-background", &["background", "background-color"]) {
+            let background = Colour(look.background, look.background_mixed);
+            Colour(look.background, look.background_mixed) =
+                ease(ran, id, background, policy, window, cx);
+        }
+        if let Some((id, policy)) = eased("css-color", &["color"]) {
+            // One that says none of its own has what it inherits, which its next eases from.
+            look.colour = look
+                .colour
+                .or_else(|| Some(self.inherited_ink(node, window)));
+            look.colour = ease(ran, id, Colour::legacy(look.colour), policy, window, cx).0;
+        }
+        if look.decoration.is_some()
+            && let Some((id, policy)) = eased(
+                "css-decoration",
+                &["text-decoration-color", "text-decoration"],
+            )
+        {
+            let line = Colour::legacy(look.decoration);
+            look.decoration = ease(ran, id, line, policy, window, cx).0;
+        }
+        if let Some((id, policy)) = eased("css-border", &["border-color", "border"]) {
+            look.border = ease(ran, id, Colour::legacy(look.border), policy, window, cx).0;
+        }
+        if let Some((id, policy)) = eased("css-shadow", &["box-shadow"]) {
+            let shadows = look.shadows.take().unwrap_or(Shadows(Vec::new()));
+            let eased = ease(ran, id, shadows, policy, window, cx);
+            look.shadows = (!eased.0.is_empty() || css.shadows.is_some()).then_some(eased);
+        }
+        if let Some((id, policy)) = eased("css-opacity", &["opacity"]) {
+            look.opacity = ease(ran, id, look.opacity, policy, window, cx);
+        }
+        if let Some((id, policy)) = eased("css-filter", &["filter"]) {
+            look.dim = ease(ran, id, look.dim, policy, window, cx);
+        }
+        if let Some((id, policy)) = eased("css-scale", &["transform", "scale"]) {
+            look.scale = ease(ran, id, look.scale, policy, window, cx);
+        }
+        if let Some((id, policy)) = eased("css-scale-x", &["transform"]) {
+            look.across = ease(ran, id, look.across, policy, window, cx);
+        }
+        if let Some((id, policy)) = eased("css-move", &["transform", "translate"]) {
+            let Offset(dx, dy) = ease(ran, id, Offset(look.dx, look.dy), policy, window, cx);
+            (look.dx, look.dy) = (dx, dy);
+        }
+        if let Some((id, policy)) = eased("css-turn", &["transform", "rotate"]) {
+            look.turns = ease(ran, id, look.turns, policy, window, cx);
+        }
+        if let Some(clip) = look.clip
+            && let Some((id, policy)) = eased("css-clip", &["clip-path"])
+        {
+            look.clip = Some(ease(ran, id, Sides(clip), policy, window, cx).0);
+        }
+        // A length of its box from one to another; to or from `auto`, at once, as CSS has it.
+        let list = if awaited { &extra.awaited } else { transitions };
+        if list.iter().any(|spec| {
+            spec.property == "all"
+                || (SPANS.iter()).any(|(_, names)| names.contains(&&*spec.property))
+        }) {
+            let own = spans(css, em);
+            let mut now = own;
+            for ((name, names), span) in SPANS.iter().zip(&mut now) {
+                if let Some(to) = *span
+                    && let Some((id, policy)) = eased(name, names)
+                {
+                    *span = Some(ease(ran, id, to, policy, window, cx));
+                }
+            }
+            look.spans = (now != own).then(|| Box::new(now));
+        }
     }
 
     /// `look`, as `animation` has it now; `None` where it isn't running and fills nothing.
@@ -2031,13 +2061,16 @@ impl Build {
                 name,
                 started: now,
                 paused: paused.then_some(now),
+                ended: self.tree.settled(node),
             },
         );
         let Running {
             name: was,
             started,
             paused: since,
+            ended,
         } = running.read(cx);
+        let ended = *ended && *was == animation.name;
         // Started anew where its name changes; held where it is paused, and gone on from there once it runs again.
         let restarted = (*was != animation.name).then_some((now, paused.then_some(now)));
         let (started, since) = restarted.unwrap_or(match (*since, paused) {
@@ -2051,6 +2084,7 @@ impl Build {
                     name: animation.name.clone(),
                     started,
                     paused: since,
+                    ended,
                 }
             });
         }
@@ -2059,6 +2093,10 @@ impl Build {
         let count = extra.animation_count.unwrap_or(animation.count);
         // One that runs for ever is held at its start while the gallery holds every loop there.
         let looping = count.is_infinite();
+        // Finished as it came in ([`El::settled`]).
+        if ended && !looping && !animation.forwards {
+            return None;
+        }
         let elapsed = match looping && crate::foundations::loops::held() {
             true => delay,
             false => since.unwrap_or(now).saturating_duration_since(started),
@@ -2390,7 +2428,8 @@ impl Build {
         let picks = crate::text::selection::within().is_some() && own.run.selects != Some(false);
         let mut css = own.underlining(css);
         let any = |all: usize| all > 0;
-        let eases = any(css.extra.transitions.as_ref().map_or(0, Vec::len))
+        let eases = !css.extra.awaited.is_empty()
+            || any(css.extra.transitions.as_ref().map_or(0, Vec::len))
             || any(css.extra.animations.as_ref().map_or(0, Vec::len));
         let look = eases.then(|| {
             let key = self.parts[at].key();
@@ -2757,6 +2796,7 @@ impl Build {
             }
         };
         let nothing = Css::default();
+        let scale = window.scale_factor();
         let pseudo = |css: Option<Rc<Css>>,
                       eased: Option<(Look, Option<&'static str>)>,
                       run: &mut Vec<Piece>,
@@ -2775,14 +2815,16 @@ impl Build {
             if !flow && words_of(&css).is_some() {
                 return pseudo_span(&css, own, run);
             }
+            // What loops is moved by the scene, its light drawn by its component.
+            let layers = layers_of(&css, &look, font, scale)
+                .filter(|_| !css.extra.loops() && !css.extra.filled);
             let (part, held_in) = Dress {
                 css: &css,
                 look: &look,
                 font,
                 refine: None,
-                held: text
-                    .into_iter()
-                    .map(IntoElement::into_any_element)
+                held: (layers.into_iter().map(IntoElement::into_any_element))
+                    .chain(text.into_iter().map(IntoElement::into_any_element))
                     .collect(),
             }
             .style(div());
@@ -3013,31 +3055,15 @@ impl Build {
         }
 
         // `background-image`: its gradients, under everything it holds.
-        let layers = css
-            .extra
-            .layers
-            .as_ref()
-            .filter(|layers| !layers.is_empty());
+        let layers = layers_of(&css, &look, font, window.scale_factor());
         let filling = css.extra.filled && layers.is_some();
-        let layers = layers.map(|layers| {
-            let mut layers = layers.clone();
-            if let Some(place) = look.slide {
-                layers.iter_mut().for_each(|layer| layer.place = place);
+        let layers = match layers {
+            Some(layers) if !filling => {
+                held.insert(0, layers.into_any_element());
+                None
             }
-            layers
-        });
-        if let Some(layers) = layers.clone().filter(|_| !filling) {
-            let layers = Layers {
-                layers,
-                masks: css.extra.masks.clone().unwrap_or_default(),
-                border: css
-                    .border
-                    .map(|width| width.map_or(0., |width| snapped(width, window.scale_factor()))),
-                radius: css.radius,
-                em: font,
-            };
-            held.insert(0, layers.into_any_element());
-        }
+            layers => layers.map(|layers| layers.layers),
+        };
 
         // `filter: brightness()`: a wash over what it holds, in its corners.
         if look.dim > 0. {
@@ -3382,6 +3408,23 @@ impl Build {
             None => element,
         })
     }
+}
+
+/// `background-image`: the gradients of a style, under everything its box holds; `None` where it has none.
+fn layers_of(css: &Css, look: &Look, em: f32, scale: f32) -> Option<Layers> {
+    let mut layers = (css.extra.layers.clone()).filter(|layers| !layers.is_empty())?;
+    if let Some(place) = look.slide {
+        layers.iter_mut().for_each(|layer| layer.place = place);
+    }
+    Some(Layers {
+        layers,
+        masks: css.extra.masks.clone().unwrap_or_default(),
+        border: css
+            .border
+            .map(|width| width.map_or(0., |width| snapped(width, scale))),
+        radius: css.radius,
+        em,
+    })
 }
 
 /// `element` drawn turned, moved and scaled as `look` has it, about its origin, and laid out where it is.
@@ -4190,13 +4233,19 @@ mod tests {
             },
         );
         // Each element the engine draws takes the lines painted inside it, which the record gives back.
-        let lines: Vec<String> = cx.update(|window, _| {
+        let lines: Vec<(String, Option<String>)> = cx.update(|window, _| {
             crate::observe::painted_text(window)
                 .into_iter()
-                .map(|line| line.text.to_string())
+                .map(|line| (line.text.to_string(), crate::observe::whole_of(&line)))
                 .collect()
         });
-        assert!(lines.iter().any(|line| line == "·now"), "{lines:?}");
+        // Drawn, and no text of the document's.
+        let now = lines.iter().find(|(drawn, _)| drawn == "·now");
+        assert_eq!(
+            now.map(|(_, said)| said.as_deref()),
+            Some(Some("now")),
+            "{lines:?}"
+        );
     }
 
     /// A notice drawn from its module is laid out as the module says: its padding, its gap, its mark's place.
@@ -4333,6 +4382,14 @@ mod tests {
         );
         assert_eq!(drag(cx, at(2., 50.), at(2., 50.), 2), "Then");
         assert_eq!(drag(cx, at(2., 50.), at(2., 50.), 3), "Then push it.");
+        // Words painted in parts, those selected in their own ink, are one line's still.
+        cx.update(|window, _| window.keep_painted_text(true));
+        drag(cx, at(2., 50.), at(2., 50.), 2);
+        let lines: Vec<_> = cx.update(|window, _| {
+            let painted = crate::observe::painted_text(window);
+            painted.iter().map(|line| line.text.to_string()).collect()
+        });
+        assert_eq!(lines, ["Run npm test before.", "Copy", "Then push it."]);
         cx.update(|_, cx| {
             fn walk(all: &[Said], under: &str, found: &mut Vec<String>) {
                 for said in all {
@@ -4530,6 +4587,69 @@ mod tests {
         assert!((between - 21.).abs() < 1.5, "{between}");
         after(Duration::from_millis(200), cx);
         assert_eq!(width(cx), 26.);
+    }
+
+    /// A pseudo-element's gradients are drawn, as ControlCenter's `.ghost::before` has them, and a token's is drawn as one
+    /// written out: `--desk`, on `.desk`.
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn draws_the_gradients_of_a_pseudo_element_and_of_a_token() {
+        static CENTER: Module = Module::new("setup/ControlCenter/ControlCenter.module.css");
+        let mut app = app();
+        let cx = open(&mut app, move |_, _| {
+            let sized = |class: &'static str| {
+                El::new()
+                    .id(class)
+                    .class(&CENTER, class)
+                    .style("width", "40px")
+                    .style("height", "40px")
+            };
+            El::new()
+                .child(sized("ghost").style("position", "relative"))
+                .child(sized("desk"))
+                .into_any_element()
+        });
+        assert_eq!(cx.update(|_, cx| super::super::gradient::kept(cx)), 2);
+    }
+
+    /// NeedLine's `.settled .title`, whose colour and whose `transition` come together, once the line has settled: a
+    /// browser eases by the style the change comes to, from what it was.
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn a_transition_that_comes_with_the_change_eases_it() {
+        static LINE: Module = Module::new("home/NeedLine/NeedLine.module.css");
+        let settled = Rc::new(std::cell::Cell::new(false));
+        let mut app = app();
+        let cx = open(&mut app, {
+            let settled = settled.clone();
+            move |_, _| {
+                let line = El::new().id("line").class(&LINE, "line");
+                let line = match settled.get() {
+                    true => line.class(&LINE, "settled"),
+                    false => line,
+                };
+                line.child(El::new().id("title").class(&LINE, "title").text("title"))
+                    .into_any_element()
+            }
+        });
+        let ink = |cx: &mut gpui_kit::VisualTestContext| {
+            cx.update(|window, _| window.keep_painted_text(true));
+            frame(cx);
+            cx.update(|window, _| crate::observe::painted_text(window)[0].color.l)
+        };
+        let before = ink(cx);
+        settled.set(true);
+        frame(cx);
+        after(tokens::FAST / 4, cx);
+        let between = ink(cx);
+        after(tokens::FAST * 2, cx);
+        let rest = ink(cx);
+        assert!((rest - before).abs() > 0.05, "{before} {rest}");
+        let (low, high) = (before.min(rest), before.max(rest));
+        assert!(
+            low + 0.01 < between && between < high - 0.01,
+            "{before} {between} {rest}"
+        );
     }
 
     /// WindowButtons' `.close:hover { color }`, over a button whose words are its holder's: they ease from the ink they
@@ -6364,34 +6484,47 @@ mod tests {
 
     /// A part whose animation runs for ever loops for the motion capture, and while it samples, asks for no frames.
     #[cfg(feature = "test-support")]
-    /// What is settled stands as its entrance ends, and so does what is under it; what loops goes on.
+    /// What is settled as it comes in stands as its entrance ends, and goes on standing so once nothing says it; what
+    /// comes in under it later plays its own.
     #[test]
     fn what_is_settled_plays_no_entrance() {
         use crate::observe::ObservePart as _;
-        let drawn = |settled: bool| {
-            let mut app = app();
-            let cx = open(&mut app, move |_, _| {
-                let word = El::new()
-                    .id("word")
-                    .on(div().id("word"))
-                    .finish(|word| word.part("word").into_any_element())
-                    .style("animation", "ping 1s linear backwards")
-                    .style("animation-delay", "1s")
-                    .text("word");
-                let page = el(&DOT, "dot").id("page").child(word);
-                match settled {
+
+        let word = |name: &'static str| {
+            El::new()
+                .id(name)
+                .on(div().id(name))
+                .finish(move |word| word.part(name).into_any_element())
+                .style("animation", "ping 1s linear backwards")
+                .style("animation-delay", "1s")
+                .text(name)
+        };
+        let drawn = std::rc::Rc::new(std::cell::Cell::new(0));
+        let mut app = app();
+        let cx = open(&mut app, {
+            let drawn = drawn.clone();
+            move |_, _| {
+                let first = drawn.get() == 0;
+                drawn.set(drawn.get() + 1);
+                let page = el(&DOT, "dot").id("page").child(word("first"));
+                match first {
                     true => page.settled(),
-                    false => page,
+                    false => page.child(word("later")),
                 }
                 .into_any_element()
-            });
+            }
+        });
+        for _ in 0..3 {
             frame(cx);
-            let parts = cx.update(|window, _| crate::observe::parts(window));
-            let word = parts.into_iter().find(|part| part.name == "word");
+        }
+        assert!(drawn.get() > 1);
+        let parts = cx.update(|window, _| crate::observe::parts(window));
+        let ran = |name: &str| {
+            let word = parts.iter().find(|part| part.name == name);
             word.expect("the word").moves.expect("its moves").ran
         };
-        assert!(drawn(false));
-        assert!(!drawn(true));
+        assert!(!ran("first"));
+        assert!(ran("later"));
     }
 
     #[test]

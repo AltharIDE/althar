@@ -2,6 +2,8 @@
 //! pull requests as one card, or as one track where it has several, its branch, what was merged here, and what it used. What
 //! the task's state allows is pressed from here, each once; what stands in its way is said on its own card.
 
+use std::borrow::Cow;
+use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use althar_contract::{
@@ -35,7 +37,8 @@ use gpui_kit::{
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
-use super::model::{TaskModel, doing};
+use super::failure_view::Failure;
+use super::model::{GitSaid, TaskModel, doing};
 use super::outcome::{Outcome, outcome_of};
 use super::outputs::{
     Accept, Outputs, called_off, conflicts_of, files_in, host_of_page, label_of, latest_of,
@@ -210,8 +213,10 @@ struct Face<'a> {
     task: &'a ThreadSnapshotTask,
     outputs: &'a Outputs,
     /// The action on its way, where one is: the others wait, but aren't working.
-    doing: Option<&'static str>,
+    doing: Option<Cow<'static, str>>,
     error: Option<String>,
+    /// What git said of the error, where it did.
+    git_said: Option<GitSaid>,
     review: Option<ChangeReview>,
     ship: Option<ShipUnderWay>,
     /// Its pull requests, or those still to merge here, are several.
@@ -224,29 +229,59 @@ struct Face<'a> {
     parted: Vec<&'a str>,
 }
 
-/// The presses its cards show as working.
-const SHOWN: [&str; 9] = [
+/// The kinds of press its cards show as working.
+const SHOWN: [&str; 10] = [
     doing::SHIP,
     doing::ACCEPT,
-    doing::PUSH,
-    doing::MARK_READY,
+    "push",
+    "mark-ready",
+    doing::MARK_ALL_READY,
     doing::OPEN_CHANGE,
     doing::MERGE_HERE,
     doing::PUSH_HERE,
     doing::PUSH_BRANCH,
-    doing::BRING_IN,
+    "bring-in",
 ];
+
+/// The press its cards show as working, of those under way.
+fn shown_of(busy: &BTreeSet<Cow<'static, str>>) -> Option<Cow<'static, str>> {
+    let kind = |which: &str| {
+        which
+            .split_once(':')
+            .map_or(which.to_owned(), |(kind, _)| kind.to_owned())
+    };
+    SHOWN
+        .iter()
+        .find_map(|shown| busy.iter().find(|which| kind(which) == *shown))
+        .cloned()
+}
 
 impl<'a> Face<'a> {
     fn model(&self) -> Rc<TaskModel> {
         self.shown.model.clone()
     }
 
+    /// This press is the one under way.
+    fn at(&self, which: &str) -> bool {
+        self.doing.as_deref() == Some(which)
+    }
+
+    /// What went wrong, in the card it went wrong in.
+    fn failure(&self) -> Option<Failure> {
+        let error = self.error.clone()?;
+        Some(Failure::new("failure", error, self.git_said.clone()))
+    }
+
+    /// Another press is under way, which this one waits for.
+    fn waits(&self, which: &str) -> bool {
+        self.doing.as_deref().is_some_and(|doing| doing != which)
+    }
+
     /// A press on its outputs: only the one pressed shows as working; while it does, the others wait.
     fn button(
         &self,
         id: impl Into<ElementId>,
-        which: &'static str,
+        which: &str,
         label: impl Into<SharedString>,
         variant: ButtonVariant,
         act: impl Fn(&TaskModel) + 'static,
@@ -254,8 +289,8 @@ impl<'a> Face<'a> {
         let model = self.model();
         Button::new(id, label)
             .variant(variant)
-            .busy(self.doing == Some(which))
-            .disabled(self.doing.is_some_and(|doing| doing != which))
+            .busy(self.at(which))
+            .disabled(self.waits(which))
             .on_click(move |_, _, _| act(&model))
     }
 
@@ -487,9 +522,7 @@ impl<'a> Face<'a> {
         }
         match &head.host {
             Some(host) if commits > 0. && !host.connected => Some(self.connect_button(&host.name)),
-            _ => {
-                Some(self.ship_control(self.doing.is_some_and(|doing| doing != doing::SHIP), false))
-            }
+            _ => Some(self.ship_control(self.waits(doing::SHIP), false)),
         }
     }
 
@@ -522,7 +555,7 @@ impl<'a> Face<'a> {
                 let (head, url) = (one.local_head.clone().unwrap_or_default(), one.url.clone());
                 self.button(
                     id_of("push", &one.url),
-                    doing::PUSH,
+                    &doing::push(&one.url),
                     label(one),
                     ButtonVariant::Signal,
                     move |model| model.push(&head, &url),
@@ -538,7 +571,7 @@ impl<'a> Face<'a> {
             return None;
         }
         let t = &words().app.task.outputs;
-        let asking = self.doing == Some(doing::BRING_IN);
+        let asking = self.at(&doing::bring_in(&change.url));
         let (outputs, url, tell) = (
             self.outputs.clone(),
             change.url.clone(),
@@ -566,9 +599,13 @@ impl<'a> Face<'a> {
     }
 
     fn mark_ready(&self, id: &str, label: String, urls: Vec<String>) -> Button {
+        let which = match urls.as_slice() {
+            [url] => doing::mark_ready(url),
+            _ => doing::MARK_ALL_READY.to_owned(),
+        };
         self.button(
             id_of("mark-ready", id),
-            doing::MARK_READY,
+            &which,
             label,
             ButtonVariant::Default,
             move |model| model.mark_ready(&urls),
@@ -658,8 +695,8 @@ impl<'a> Face<'a> {
                 let accept = self.accepts(&self.open, false);
                 button = button
                     .words(t.accept(count as f64))
-                    .busy(self.doing == Some(doing::ACCEPT))
-                    .disabled(self.doing.is_some_and(|doing| doing != doing::ACCEPT))
+                    .busy(self.at(doing::ACCEPT))
+                    .disabled(self.waits(doing::ACCEPT))
                     .on_merge(move |window, cx| accept(window, cx));
                 if first.can_bypass_queue == Some(true) {
                     let bypass = self.accepts(&[first], true);
@@ -748,8 +785,10 @@ impl<'a> Face<'a> {
         if let Some(ask) = ask {
             card = card.need_action("pushed", ask);
         }
-        if let Some(error) = self.error.clone().or(sent_back) {
-            card = card.error(SharedString::from(error));
+        if let Some(failure) = self.failure() {
+            card = card.error(failure);
+        } else if let Some(back) = sent_back {
+            card = card.error(SharedString::from(back));
         }
         Some(self.dressed(card, actions).into_any_element())
     }
@@ -772,8 +811,8 @@ impl<'a> Face<'a> {
         let bypass = self.accepts(&[change], true);
         let mut button = MergeButton::new("queued")
             .queued(true)
-            .busy(self.doing == Some(doing::ACCEPT))
-            .disabled(self.doing.is_some_and(|doing| doing != doing::ACCEPT))
+            .busy(self.at(doing::ACCEPT))
+            .disabled(self.waits(doing::ACCEPT))
             .on_bypass_queue(move |window, cx| bypass(window, cx));
         if let Some(words) = words {
             button = button.words(words);
@@ -854,7 +893,7 @@ impl<'a> Face<'a> {
                 TrackStanding::Queued
             } else if merging.as_ref() == Some(&one.url) || now == Some(MergeStanding::Merging) {
                 TrackStanding::Merging
-            } else if (at.is_some_and(|at| i > at) && self.doing == Some(doing::ACCEPT))
+            } else if (at.is_some_and(|at| i > at) && self.at(doing::ACCEPT))
                 || self.outputs.awaits(self.task, &one.url)
                 || waits_after(one, i)
             {
@@ -936,10 +975,7 @@ impl<'a> Face<'a> {
                     t.accept_left(&names)
                 };
                 let all = self.accepts(&left, false);
-                let (busy, disabled) = (
-                    self.doing == Some(doing::ACCEPT),
-                    self.doing.is_some_and(|doing| doing != doing::ACCEPT),
-                );
+                let (busy, disabled) = (self.at(doing::ACCEPT), self.waits(doing::ACCEPT));
                 let bypass =
                     (next.can_bypass_queue == Some(true)).then(|| self.accepts(&[next], true));
                 if left.len() == 1 {
@@ -1011,8 +1047,8 @@ impl<'a> Face<'a> {
                         t.mark_all_ready(many.len() as f64, many.len() == left.len()),
                         t.each_alone,
                     )
-                    .busy(self.doing == Some(doing::MARK_READY))
-                    .disabled(self.doing.is_some_and(|doing| doing != doing::MARK_READY))
+                    .busy(self.at(doing::MARK_ALL_READY))
+                    .disabled(self.waits(doing::MARK_ALL_READY))
                     .on_click(move |_, _, _| model.mark_ready(&urls))
                     .menu(move |trigger| {
                         let mut menu =
@@ -1061,8 +1097,8 @@ impl<'a> Face<'a> {
                 .on_open_file(move |path, window, cx| on(Some(path), window, cx));
         }
         // A merge refused is said on its own repository's stop.
-        if let Some(error) = self.error.clone().filter(|_| !said_there) {
-            track = track.error(SharedString::from(error));
+        if let Some(failure) = self.failure().filter(|_| !said_there) {
+            track = track.error(failure);
         }
         track.into_any_element()
     }
@@ -1099,8 +1135,9 @@ impl<'a> Face<'a> {
         };
         let mut card = ChangeSet::new("merged-here", props)
             .note(SharedString::from(t.merged(&merged, self.shown.place)));
-        if let Some(error) = self.error.clone() {
-            card = card.error(SharedString::from(error));
+        if let Some(failure) = self.failure() {
+            let outputs = self.outputs.clone();
+            card = card.error(failure.on_retry(move || outputs.push_here()));
         }
         let mut actions = Vec::new();
         if behind {
@@ -1124,7 +1161,7 @@ impl<'a> Face<'a> {
         let t = &words().app.task.outputs;
         let trigger = Button::new("put-on", t.put_on)
             .trailing_icon(IconName::ChevronD)
-            .disabled(self.doing == Some(doing::MERGE_HERE));
+            .disabled(self.at(doing::MERGE_HERE));
         let mut menu = Menu::new("put-on-hosts", trigger, t.put_on_label);
         for one in &put.hosts {
             let label = if one.connected {
@@ -1295,8 +1332,9 @@ impl<'a> Face<'a> {
         if no_change {
             if let Some(conflict) = self.outputs.conflict() {
                 card = card.error(self.conflicted(&conflict));
-            } else if let Some(error) = self.error.clone() {
-                card = card.error(SharedString::from(error));
+            } else if let Some(failure) = self.failure() {
+                let outputs = self.outputs.clone();
+                card = card.error(failure.on_retry(move || outputs.push_branch()));
             }
         }
         Some(self.dressed(card, actions).into_any_element())
@@ -1567,8 +1605,9 @@ pub fn outputs(shown: &Shown<'_>) -> AnyElement {
         shown,
         task,
         outputs,
-        doing: SHOWN.into_iter().find(|which| busy.contains(which)),
-        error: shown.model.conversation().error(),
+        doing: shown_of(&busy),
+        error: shown.model.error(),
+        git_said: shown.model.git_said(),
         review,
         ship: outputs.ship(task, shown.model.ship_pressed()),
         several: open.len() + task.here.len() + task.merged.len() > 1,

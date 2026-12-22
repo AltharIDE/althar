@@ -14,6 +14,7 @@ use std::{
 use althar_kit::{
     control::focus_handle,
     css::{El, Module, el},
+    fonts::Family,
     foundations::{Icon, IconName},
     primitives::{
         Button, ButtonSize, ButtonVariant, Field, FieldError, Heading, HeadingLevel, IconButton,
@@ -24,8 +25,8 @@ use althar_kit_reads::markdown::Markdown;
 use althar_words::words;
 use gpui_kit::{
     AnyElement, App, ElementId, FocusHandle, InteractiveElement as _, IntoElement, RenderOnce,
-    Role, SharedString, StatefulInteractiveElement as _, StyleRefinement, Styled, Window, canvas,
-    div, prelude::FluentBuilder as _,
+    Role, SharedString, StatefulInteractiveElement as _, StyleRefinement, Styled, TextRun, Window,
+    black, canvas, div, font, prelude::FluentBuilder as _, px,
 };
 use serde::Deserialize;
 
@@ -60,8 +61,37 @@ pub struct ProjectNotesProps {
     pub heading_level: Option<u8>,
 }
 
+/// How tall the editor's field is for `words` in a box `width` wide, as the web's `scrollHeight + 2`: its lines
+/// wrapped, two at least, in the field's line and padding.
+fn field_height(words: &str, width: f32, window: &mut Window) -> f32 {
+    let size = px(FIELD_FONT);
+    let run = TextRun {
+        len: words.len(),
+        font: font(Family::Sans.name()),
+        color: black(),
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+    let lines = window
+        .text_system()
+        .shape_text(words.to_owned().into(), size, &[run], Some(px(width)), None)
+        .map_or(0, |lines| {
+            lines
+                .iter()
+                .map(|line| line.wrap_boundaries().len() + 1)
+                .sum()
+        });
+    (lines.max(2) as f32 * FIELD_FONT * 1.5 + FIELD_PAD).round() + 2.
+}
+
 /// How near the limit a note is before it says how much is left.
 const NEAR: i64 = 40;
+/// `.field`'s type and, over and under its lines, its padding.
+const FIELD_FONT: f32 = 13.5;
+const FIELD_PAD: f32 = 14.;
+/// What a card and its field's padding and border take off a column's width, and leave to the words.
+const FIELD_SIDES: f32 = 50.;
 
 /// A note as it is kept: the room round it cut, and each run of room inside it one space.
 pub fn said(draft: &str) -> String {
@@ -153,7 +183,7 @@ fn empty(
         .child(
             el(&EMPTY, "glyph")
                 .tag("span")
-                .element(Icon::new(icon).size(17.)),
+                .glyph(Icon::new(icon).size(17.)),
         )
         .child(
             el(&EMPTY, "words")
@@ -288,10 +318,13 @@ impl RenderOnce for ProjectNotes {
                 .read(cx)
                 .clone();
             laid.borrow_mut().heights.resize(props.notes.len(), None);
-            let (count, places) = {
+            let (count, places, width) = {
                 let laid = laid.borrow();
                 let count = laid.width.map_or(1, columns_in);
-                (count, balanced(&laid.heights, count))
+                let width = laid
+                    .width
+                    .map(|width| (width - GAP * (count - 1) as f32) / count as f32);
+                (count, balanced(&laid.heights, count), width)
             };
             let rows: Vec<El> = props
                 .notes
@@ -384,6 +417,11 @@ impl RenderOnce for ProjectNotes {
                                     }
                                     window.refresh();
                                 });
+                            let tall = field_height(
+                                &draft,
+                                width.map_or(302., |width| width - FIELD_SIDES),
+                                window,
+                            );
                             let escape = done.clone();
                             let (cancel, keep) = (done, save);
                             row.child(
@@ -395,7 +433,11 @@ impl RenderOnce for ProjectNotes {
                                             escape(window, cx);
                                         }
                                     }))
-                                    .child(el(&STYLES, "field").styling(field))
+                                    .child(
+                                        el(&STYLES, "field")
+                                            .style("height", format!("{tall}px"))
+                                            .styling(field),
+                                    )
                                     .child(
                                         el(&STYLES, "editorFoot")
                                             .when_some(
@@ -507,9 +549,10 @@ impl RenderOnce for ProjectNotes {
             for (row, at) in rows.into_iter().zip(places) {
                 columns[at].push(row);
             }
-            // A card's margin where a column breaks after it is truncated, as CSS fragments it.
-            let filled = columns.iter().filter(|column| !column.is_empty()).count();
-            for column in columns.iter_mut().take(filled.saturating_sub(1)) {
+            // A card's margin where a column breaks after it is truncated, as CSS fragments it, and, where there are
+            // several, the last column's as well: balanced, the list is as tall as the tallest one's cards. One column
+            // keeps its last card's.
+            for column in columns.iter_mut().take(if count > 1 { count } else { 0 }) {
                 if let Some(last) = column.pop() {
                     column.push(last.style("margin-bottom", "0"));
                 }

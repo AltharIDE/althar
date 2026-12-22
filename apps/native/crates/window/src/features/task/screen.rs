@@ -471,9 +471,14 @@ impl TaskScreen {
         let me = cx.entity().downgrade();
         blocks
             .list()
-            .set_scroll_handler(move |event: &ListScrollEvent, _, cx| {
-                let at_top = event.visible_range.start == 0;
-                let _ = me.update(cx, |this: &mut TaskScreen, cx| this.scrolled(at_top, cx));
+            .set_scroll_handler(move |_: &ListScrollEvent, _, cx| {
+                // The list is borrowed while it says so: where it is now is read once it lets go.
+                let me = me.clone();
+                cx.defer(move |cx| {
+                    let _ = me.update(cx, |this: &mut TaskScreen, cx| {
+                        this.scrolled(this.blocks.near_start(), cx)
+                    });
+                });
             });
         let observing = [
             cx.observe(&live, |this: &mut TaskScreen, _, cx| {
@@ -714,7 +719,7 @@ impl TaskScreen {
             .thread
             .as_ref()
             .is_some_and(|thread| thread.held.read || thread.held.failed || thread.held.missing);
-        held && (self.model.head().is_some() || self.conversation().error().is_some())
+        held && (self.model.head().is_some() || self.model.error().is_some())
     }
 
     /// Whether all of the thread is held.
@@ -797,7 +802,7 @@ impl TaskScreen {
         }
     }
 
-    /// The person scrolled: at the top, the next earlier page is read, where there is one. A page that failed is read
+    /// The person scrolled: within a view of the top, the next earlier page is read, where there is one. A page that failed is read
     /// again only once they scroll back to the top.
     fn scrolled(&mut self, at_top: bool, cx: &mut Context<TaskScreen>) {
         let arrived = at_top && !self.at_top;
@@ -1325,7 +1330,9 @@ impl TaskScreen {
             pushing: self
                 .conversation()
                 .busy()
-                .contains(super::model::doing::PUSH),
+                .iter()
+                .filter_map(|which| super::model::doing::pushed(which).map(str::to_owned))
+                .collect(),
             opens_comments: !head.task.files.is_empty(),
             found: None,
             here: None,
@@ -1846,7 +1853,7 @@ impl TaskScreen {
             on: Rc::new(move |act, _, cx| {
                 let _ = acts.update(cx, |this, cx| this.act(act, cx));
             }),
-            error: self.conversation().error(),
+            error: self.model.error(),
             on_dismiss: Rc::new(move |_, _| dismisses.conversation().dismiss_error()),
         });
         face.class(&STYLES, "graphFace").into_any_element()
@@ -1957,7 +1964,7 @@ impl TaskScreen {
                 .map(|_| shared.after_merge.leave_hint.into()),
             busy: under
                 .into_iter()
-                .find(|(key, _)| busy.contains(key))
+                .find(|(key, _)| busy.contains(*key))
                 .map(|(_, way)| way),
             place: WaysPlace::Header,
         };
@@ -2814,7 +2821,7 @@ impl TaskScreen {
                     .map_or(0, |unshipped| unshipped.commits as u32),
             }),
             busy: self.conversation().busy().contains(presses::ABANDON),
-            error: self.conversation().error().map(Into::into),
+            error: self.model.error().map(Into::into),
             final_: false,
         };
         let named: Vec<(String, String)> = open
@@ -2848,10 +2855,8 @@ impl TaskScreen {
                                 return;
                             }
                             // One its host wouldn't close stays offered, with why.
-                            this.abandoning = this
-                                .conversation()
-                                .error()
-                                .map(|_| Abandoning { abandoned: true });
+                            this.abandoning =
+                                this.model.error().map(|_| Abandoning { abandoned: true });
                             cx.notify();
                         });
                     })
@@ -2895,7 +2900,7 @@ impl TaskScreen {
                     start,
                     default_value: value.into(),
                     busy: self.conversation().busy().contains(presses::ATTACH),
-                    error: self.conversation().error().map(Into::into),
+                    error: self.model.error().map(Into::into),
                 },
             )
             .on_attach(move |pull_request, start, _, cx| {
@@ -3148,7 +3153,7 @@ impl Render for TaskScreen {
         let now = Timestamp::now();
         let Some(head) = self.model.head() else {
             // Its thread's shape while it is read, where it will be; or why it couldn't be.
-            let reading = match self.conversation().error() {
+            let reading = match self.model.error() {
                 None => el(&STYLES, "reading").element(ThreadMeasure::new().child(
                     ThreadSkeleton::new("task-reading", words().app.shared.pending.thread),
                 )),

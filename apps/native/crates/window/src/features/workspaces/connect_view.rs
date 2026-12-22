@@ -8,23 +8,21 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use althar_client::elsewhere::model::{SETUP_STEPS, WslDistro};
+use althar_client::elsewhere::model::WslDistro;
 use althar_kit::css::{El, Module, el};
 use althar_kit::forced::{self, Kind};
 use althar_kit::foundations::keys::{chord, keys};
 use althar_kit::foundations::{Icon, IconName, ProjectInk, ProjectMark};
 use althar_kit::observe::Observe as _;
 use althar_kit::primitives::{
-    AskCard, Button, ButtonVariant, Caret, Code, CopyButton, CopyTone, Dialog, Disclosure,
+    Button, ButtonVariant, Caret, Code, CopyButton, CopyTone, Dialog, Disclosure,
     DisclosureTrigger, Field, Fold, LinkButton, LiveDot, OpenWith, Opening, Pressable, Problem,
     ProblemSize, SegmentedOption, Spinner, SpinnerSize,
 };
 use althar_kit::slot::Slotted;
 use althar_kit_setup::setup_walk::{
-    SetupBoard, SetupBoardHere, SetupBoardThere, SetupCommand, SetupFailed, SetupField,
-    SetupHostKey, SetupMethod, SetupProgress, SetupStage, SetupStep, SetupStepState, SetupSteps,
+    SetupBoard, SetupBoardHere, SetupBoardThere, SetupField, SetupMethod, SetupStage,
 };
-use althar_kit_thread::snippet::Snippet;
 use althar_words::{Part, words};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -35,7 +33,8 @@ use gpui_kit::{
 use super::connect::{Connect, Method, Stage, View};
 use super::edit::OptionField;
 use super::experimental::Experimental;
-use super::setup::{BY_HAND, Failure, Other, Piece, Secondary, SetupView, StepState, Trouble};
+use super::setup::{BY_HAND, Other, Secondary, SetupView};
+use super::steps_view::{Steps, left_to_do};
 use crate::shared::words::device;
 
 static CONNECT: Module = Module::new("renderer/features/workspaces/Connect.module.css");
@@ -524,7 +523,7 @@ impl ConnectWorkspace {
             Method::Pair => form.child(self.code_field(focus)),
         };
         if installing {
-            form = form.child(self.steps(setup));
+            form = form.child(Steps::new(self.opens.clone()).draw(setup));
         }
         if method == Method::Ssh && !found && stage != Stage::Checking && setup.phase.is_none() {
             form = form.element(self.options());
@@ -607,124 +606,6 @@ impl ConnectWorkspace {
         .child(Fold::new().bleed(false).child(fields))
     }
 
-    /// The run, step by step: what each did, where it stopped and what to do, and what it ran, to show.
-    fn steps(&self, setup: &SetupView) -> El {
-        let t = &words().app.connections.set_up;
-        let steps = (0..SETUP_STEPS.len())
-            .map(|index| {
-                let state = setup.step_state(index);
-                let label = setup.step_label(index).unwrap_or_default();
-                let mut step = SetupStep::new(
-                    El::new().tag("span").text(label),
-                    match state {
-                        StepState::Done => SetupStepState::Done,
-                        StepState::Now => SetupStepState::Now,
-                        StepState::Later => SetupStepState::Later,
-                        StepState::Failed => SetupStepState::Failed,
-                    },
-                );
-                step.asks = setup.asks();
-                step.detail = (setup.step_detail(index, state))
-                    .map(|says| El::new().tag("span").text(says).into_any_element());
-                step.progress = (setup.step_progress(index, state)).map(|progress| SetupProgress {
-                    fraction: progress.fraction as f32,
-                    paused: progress.paused,
-                });
-                step.children = if setup.shows_host_key(state) {
-                    self.host_key(setup)
-                } else {
-                    (setup.failure_under(index, state)).map(|failure| self.failed(failure))
-                };
-                step
-            })
-            .collect();
-        let log = &setup.log;
-        el(&SET_UP, "install")
-            .when_some(setup.stopped_note(), |install, note| {
-                install.child(
-                    el(&SET_UP, "resumeNote")
-                        .tag("p")
-                        .element(Icon::new(IconName::Info).size(12.))
-                        .text(note),
-                )
-            })
-            .element(SetupSteps::new("setup-steps", setup.steps_label(), steps))
-            .when_some(setup.leaves_to_do(), |install, command| {
-                install.element(left_to_do(command))
-            })
-            .when(!log.is_empty(), |install| {
-                let lines = log.iter().fold(
-                    el(&SET_UP, "log").child(
-                        el(&SET_UP, "logCopy").element(
-                            CopyButton::new("copy-log", log.join("\n"))
-                                .ghost(true)
-                                .tone(CopyTone::OnDark),
-                        ),
-                    ),
-                    |lines, line| lines.child(El::new().tag("code").text(line.clone())),
-                );
-                install.element(
-                    more("setup-log", &SET_UP, t.ran).child(Fold::new().bleed(false).child(lines)),
-                )
-            })
-    }
-
-    /// The server's key, the first time: the person's to trust.
-    fn host_key(&self, setup: &SetupView) -> Option<AnyElement> {
-        let t = &words().app.connections.set_up;
-        let key = setup.setup.as_ref()?.host_key.as_ref()?;
-        let note = self.pieces(El::new().tag("span"), setup.print_host_key());
-        Some(
-            SetupHostKey::new(
-                "setup-host-key",
-                t.first_time,
-                t.is_key(&setup.host),
-                key.fingerprint.clone(),
-            )
-            .note(note)
-            .into_any_element(),
-        )
-    }
-
-    fn pieces(&self, line: El, pieces: Vec<Piece>) -> El {
-        pieces.into_iter().fold(line, |line, piece| match piece {
-            Piece::Text(says) => line.text(says),
-            Piece::Code(command) => line.inline(Code::new().child(command)),
-            Piece::Link { label, href } => {
-                let opens = self.opens.clone();
-                line.inline(
-                    LinkButton::new("setup-link", label).on_click(move |_, _, cx| opens(href, cx)),
-                )
-            }
-        })
-    }
-
-    /// Where a step failed, under it: what happened, what to do, and the command that does it.
-    fn failed(&self, failure: Failure) -> AnyElement {
-        let Trouble {
-            title,
-            body,
-            command,
-            ..
-        } = match failure {
-            Failure::Trouble(trouble) => trouble,
-            Failure::Unread(says) => {
-                return SetupFailed::new("setup-failed", says).into_any_element();
-            }
-        };
-        let note = self.pieces(el(&SET_UP, "note").tag("span"), body);
-        El::new()
-            .tag("span")
-            .style("display", "grid")
-            .style("gap", "8px")
-            .element(SetupFailed::new("setup-failed", title))
-            .child(note)
-            .when_some(command, |failed, command| {
-                failed.element(SetupCommand::new("setup-command", command))
-            })
-            .into_any_element()
-    }
-
     /// Set up and found: what it is now, and anything still to do on the server, kept in view as it's named.
     fn installed(&self, setup: &SetupView) -> El {
         let wsl = &words().app.connections.wsl.form;
@@ -735,7 +616,7 @@ impl ConnectWorkspace {
                     .child(
                         el(&SET_UP, "doneTick")
                             .tag("span")
-                            .element(Icon::new(IconName::Check).size(10.)),
+                            .glyph(Icon::new(IconName::Check).size(10.)),
                     )
                     .text(setup.done_note()),
             )
@@ -851,7 +732,7 @@ fn route_card(card: RouteCard, on_pick: impl Fn(&mut Window, &mut App) + 'static
         .child(
             el(&CONNECT, "glyph")
                 .tag("span")
-                .element(Icon::new(card.icon).size(14.)),
+                .glyph(Icon::new(card.icon).size(14.)),
         )
         .child(
             el(&CONNECT, "words")
@@ -862,7 +743,7 @@ fn route_card(card: RouteCard, on_pick: impl Fn(&mut Window, &mut App) + 'static
 }
 
 /// A command to run in a terminal, with Copy.
-fn term(prompt: &'static str, command: String) -> El {
+pub(super) fn term(prompt: &'static str, command: String) -> El {
     el(&CONNECT, "term")
         .child(el(&CONNECT, "prompt").tag("span").text(prompt))
         .child(el(&CONNECT, "command").tag("code").text(command.clone()))
@@ -870,6 +751,8 @@ fn term(prompt: &'static str, command: String) -> El {
             el(&CONNECT, "termCopy")
                 .element(CopyButton::new("copy-command", command).tone(CopyTone::OnDark)),
         )
+        // The web's button is followed by where it says Copied aloud, empty here, which the row keeps a gap for.
+        .child(El::new().tag("span"))
 }
 
 /// An identity in groups of four, for comparing by eye with what the host prints, with Copy.
@@ -924,16 +807,6 @@ fn working(says: &'static str) -> El {
 /// A refused check, connection or setup, where no field has it.
 fn refusal(id: &'static str, problem: String) -> Problem {
     Problem::new(id, problem).size(ProblemSize::Small)
-}
-
-/// What's still to do on the server once it runs: offered, not waited on, so a quiet ask in ink.
-fn left_to_do(command: &str) -> AskCard {
-    let t = &words().app.connections.set_up.logout;
-    AskCard::new("left-to-do", IconName::Info, t.kicker)
-        .what(t.what)
-        .quiet(true)
-        .child(el(&SET_UP, "note").tag("span").text(t.note))
-        .child(Snippet::new("left-command", command.to_owned()))
 }
 
 /// What opens more under it: a button of the module's own look, `<button className={s.more}>`, never a link's underline.

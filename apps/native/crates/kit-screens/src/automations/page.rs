@@ -18,15 +18,15 @@ use althar_kit::{
     foundations::{Icon, IconName, vocabulary::AutomationRunState},
     observe::Observe as _,
     primitives::{
-        Align, Button, ButtonSize, ButtonVariant, Dialog, Field, FieldError, FieldSize, Form,
-        Heading, HeadingLevel, IconButton, Menu, MenuItem, MenuTone, Pressable, Problem, Provide,
-        Select, SelectOption, SelectVariant, Switch, VisuallyHidden,
+        Align, Button, ButtonSize, ButtonVariant, Dialog, Field, FieldError, FieldSize,
+        FirstInvalid, Form, Heading, HeadingLevel, IconButton, Menu, MenuItem, MenuTone, Pressable,
+        Problem, Provide, Select, SelectOption, SelectVariant, Switch, VisuallyHidden,
     },
 };
 use althar_words::words;
 use gpui_kit::{
-    AnyElement, App, ElementId, Entity, Focusable as _, InteractiveElement as _, IntoElement,
-    KeyDownEvent, ParentElement as _, RenderOnce, Role, ScrollHandle, SharedString,
+    AnyElement, App, ElementId, Entity, FocusHandle, Focusable as _, InteractiveElement as _,
+    IntoElement, KeyDownEvent, ParentElement as _, RenderOnce, Role, ScrollHandle, SharedString,
     StatefulInteractiveElement as _, Window, div, prelude::FluentBuilder as _, px,
 };
 
@@ -114,6 +114,9 @@ pub struct AutomationPageProps {
     pub busy: bool,
 }
 
+/// Whether what a new one needs beside its name is there.
+type Checks = Rc<dyn Fn(&mut App) -> bool>;
+
 #[derive(Clone, Default)]
 struct Handlers {
     name: Option<Says>,
@@ -126,7 +129,7 @@ struct Handlers {
     delete: Option<Then>,
     back: Option<Then>,
     run: Option<Says>,
-    check: Option<Rc<dyn Fn() -> bool>>,
+    check: Option<Checks>,
 }
 
 /// An automation's own page.
@@ -197,7 +200,7 @@ impl AutomationPage {
 
     /// Whether the rest of a new one is ready to be made, beside its name: where it isn't, the consumer marks what is
     /// missing under its own field.
-    pub fn check(mut self, check: impl Fn() -> bool + 'static) -> AutomationPage {
+    pub fn check(mut self, check: impl Fn(&mut App) -> bool + 'static) -> AutomationPage {
         self.on.check = Some(Rc::new(check));
         self
     }
@@ -262,7 +265,9 @@ impl RenderOnce for Naming {
             });
         let naming = el(&STYLES, "naming").state(State::Focus, focused);
         if self.missing {
-            naming.attr("aria-invalid", "true").styling(field)
+            naming
+                .attr("aria-invalid", "true")
+                .styling(field.description(t.name_missing))
         } else {
             naming.styling(field)
         }
@@ -277,14 +282,42 @@ enum Asked {
 }
 
 /// What the page keeps while it is drawn.
-#[derive(Default)]
 struct Kept {
     renaming: Option<SharedString>,
     deleting: bool,
     missing: bool,
     asked: Option<Asked>,
     focus: Rc<Cell<bool>>,
+    /// Focus goes to the first of its fields that lacks something.
+    lacks: FirstInvalid,
+    /// Its title, which takes focus back once it is renamed.
+    title: FocusHandle,
     scroll: ScrollHandle,
+}
+
+impl Kept {
+    fn new(cx: &mut App) -> Kept {
+        Kept {
+            renaming: None,
+            deleting: false,
+            missing: false,
+            asked: None,
+            focus: Rc::default(),
+            lacks: FirstInvalid::default(),
+            title: cx.focus_handle(),
+            scroll: ScrollHandle::default(),
+        }
+    }
+
+    /// Its name is no longer being changed, kept or not: focus comes back to it.
+    fn renamed(kept: &Entity<Kept>, window: &mut Window, cx: &mut App) {
+        let title = kept.update(cx, |kept, cx| {
+            kept.renaming = None;
+            cx.notify();
+            kept.title.clone()
+        });
+        window.focus(&title, cx);
+    }
 }
 
 fn section(
@@ -385,21 +418,17 @@ impl AutomationPage {
                 });
         }
         let Some(draft) = renaming else {
-            return el(&STYLES, "title").styling(Heading::new(
-                self.sub("title"),
-                HeadingLevel::H2,
-                props.name.clone(),
-            ));
+            return el(&STYLES, "title").styling(
+                Heading::new(self.sub("title"), HeadingLevel::H2, props.name.clone())
+                    .focus(&kept.read(cx).title.clone()),
+            );
         };
         let (typing, leaving, ending) = (kept.clone(), kept.clone(), kept.clone());
         let (on, name) = (self.on.rename.clone(), props.name.clone());
         let typed = draft.clone();
         // Enter keeps it.
         let end: Then = Rc::new(move |window, cx| {
-            ending.update(cx, |kept, cx| {
-                kept.renaming = None;
-                cx.notify();
-            });
+            Kept::renamed(&ending, window, cx);
             let renamed = typed.trim();
             if !renamed.is_empty()
                 && renamed != name.as_ref()
@@ -426,13 +455,10 @@ impl AutomationPage {
             .tag("form")
             .on(div()
                 .id(self.sub("renaming"))
-                .capture_key_down(move |event: &KeyDownEvent, _, cx| {
+                .capture_key_down(move |event: &KeyDownEvent, window, cx| {
                     if event.keystroke.key == "escape" {
                         cx.stop_propagation();
-                        leaving.update(cx, |kept, cx| {
-                            kept.renaming = None;
-                            cx.notify();
-                        });
+                        Kept::renamed(&leaving, window, cx);
                     }
                 })
                 .on_mouse_down_out(move |_, window, cx| left(window, cx)))
@@ -452,12 +478,10 @@ impl AutomationPage {
         let (kept, check) = (kept.clone(), self.on.check.clone());
         let named = !self.props.making || !self.props.name.trim().is_empty();
         move |_, window, cx| {
-            let rest = check.as_ref().is_none_or(|check| check());
+            let rest = check.as_ref().is_none_or(|check| check(cx));
             kept.update(cx, |kept, cx| {
                 kept.missing = !named;
-                if !named {
-                    kept.focus.set(true);
-                }
+                kept.lacks.0.set(!named || !rest);
                 if named && rest {
                     kept.asked = Some(action);
                 }
@@ -710,7 +734,7 @@ impl AutomationPage {
 impl RenderOnce for AutomationPage {
     fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = &words().kit.screens.automation_page;
-        let kept = window.use_keyed_state((self.id.clone(), "kept"), cx, |_, _| Kept::default());
+        let kept = window.use_keyed_state((self.id.clone(), "kept"), cx, |_, cx| Kept::new(cx));
         let card = std::mem::replace(&mut self.card, div().into_any_element());
         let (scroll, deleting) = {
             let kept = kept.read(cx);
@@ -744,6 +768,8 @@ impl RenderOnce for AutomationPage {
         };
         let head = el(&STYLES, "head")
             .tag("header")
+            .on(div().id(self.sub("head")).role(Role::Banner))
+            .observed()
             .child(chip(
                 self.sub("chip"),
                 props.tone,
@@ -802,7 +828,8 @@ impl RenderOnce for AutomationPage {
             })
             .child(body);
         let dialog = deleting.then(|| self.deleting(&kept)).flatten();
-        el(&STYLES, "view")
+        let lacks = kept.read(cx).lacks.clone();
+        let view = el(&STYLES, "view")
             .style("display", "flex")
             .style("flex-direction", "column")
             .style("overflow", "hidden")
@@ -818,6 +845,7 @@ impl RenderOnce for AutomationPage {
                         .track_scroll(&scroll))
                     .child(column),
             )
-            .when_some(dialog, |view, dialog| view.element(dialog))
+            .when_some(dialog, |view, dialog| view.element(dialog));
+        Provide::new(Rc::new(lacks), view)
     }
 }

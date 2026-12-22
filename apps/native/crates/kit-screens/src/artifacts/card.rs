@@ -74,7 +74,7 @@ pub(super) fn card(
         let _ = waits;
     }
 
-    let picture = row.picture.as_ref().and_then(|src| addressed(src));
+    let picture = (row.picture.as_ref()).and_then(|src| Some((src.clone(), addressed(src)?)));
     let mut top = el(
         &STYLES,
         if row.drawing && !row.stalled {
@@ -86,9 +86,10 @@ pub(super) fn card(
     .tag("span")
     .attr("aria-hidden", "true");
     top = match picture {
-        Some(picture) => top.child(
+        Some((src, picture)) => top.child(
             El::new()
                 .tag("img")
+                .attr("src", src)
                 .element(picture.size_full().object_fit(ObjectFit::Cover)),
         ),
         None => top.child(
@@ -113,7 +114,7 @@ pub(super) fn card(
             .child(
                 el(&STYLES, "cardKind")
                     .tag("span")
-                    .element(Icon::new(glyph_of(row.kind)).size(12.))
+                    .glyph(Icon::new(glyph_of(row.kind)).size(12.))
                     .text(kind_name(row.kind)),
             )
             // Its versions, or which is new to you: the two in one place, one showing.
@@ -159,7 +160,7 @@ pub(super) fn card(
                     .role(Role::GenericContainer)
                     .aria_label(t.open_comments(row.open_comments)))
                 .observed()
-                .element(Icon::new(IconName::Comment).size(12.))
+                .glyph(Icon::new(IconName::Comment).size(12.))
                 .text(row.open_comments.to_string()),
         );
     }
@@ -175,7 +176,7 @@ pub(super) fn card(
             el(&STYLES, class)
                 .tag("span")
                 .attr("title", says.clone())
-                .element(Icon::new(IconName::Commit).size(12.))
+                .glyph(Icon::new(IconName::Commit).size(12.))
                 .element(VisuallyHidden::new(says.clone())),
         );
         git_says = Some(says);

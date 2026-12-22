@@ -59,6 +59,7 @@ use crate::features::canvases::view::{CanvasDraft, CanvasScreen};
 use crate::features::elsewhere::unsent::UnsentBringIns;
 use crate::features::elsewhere::unsent_bring_in::UnsentBringIn;
 use crate::features::finder::reveal_search::{Hears as HearsWanted, on_wanted, take_for};
+use crate::features::project::flight::Flights;
 use crate::features::task::changes::ran_last;
 use crate::features::task::composer_view::{AsideParts, RUNS, merging_back, merging_pills};
 use crate::features::task::screen::{TaskScreen, opens_artifact};
@@ -96,6 +97,7 @@ use crate::shared::thread::host_view::ThreadHost;
 use crate::shared::thread::view::{
     Answering, DrawAutomation, Draws, PartReads, ThreadAct, althar_mark, earlier_turns, ending_of,
 };
+use crate::shared::thread::r#virtual::{said_in, stop_in};
 use crate::shared::thread::workbench_view::{Benches, OverBoard};
 use crate::shared::ticks::Ticks;
 use crate::shared::window::preferences::{PreferenceStore, PreferencesModel};
@@ -153,6 +155,8 @@ pub struct TalkScreen {
     benches: Benches,
     board_place: OverBoard,
     arrivals: Arrivals,
+    /// The open aside's pill, for one that leaves for the board to fly from.
+    flights: Flights,
     project_id: String,
     live: Entity<Live>,
     goes: Goes,
@@ -293,9 +297,14 @@ impl TalkScreen {
         let me = cx.entity().downgrade();
         blocks
             .list()
-            .set_scroll_handler(move |event: &ListScrollEvent, _, cx| {
-                let at_top = event.visible_range.start == 0;
-                let _ = me.update(cx, |this: &mut TalkScreen, cx| this.scrolled(at_top, cx));
+            .set_scroll_handler(move |_: &ListScrollEvent, _, cx| {
+                // The list is borrowed while it says so: where it is now is read once it lets go.
+                let me = me.clone();
+                cx.defer(move |cx| {
+                    let _ = me.update(cx, |this: &mut TalkScreen, cx| {
+                        this.scrolled(this.blocks.near_start(), cx)
+                    });
+                });
             });
         let observing = [
             cx.observe(&live, |this: &mut TalkScreen, _, cx| this.refresh(cx)),
@@ -330,6 +339,7 @@ impl TalkScreen {
             benches,
             board_place,
             arrivals: Arrivals::default(),
+            flights: Flights::default(),
             project_id: project_id.to_owned(),
             preferences: preferences.clone(),
             holds: Holds::new(workspace.clone()),
@@ -519,6 +529,7 @@ impl TalkScreen {
                 .and_then(|all| all.get(&id.map(str::to_owned)));
             (said.into_iter().flatten()).map(Into::into).collect()
         };
+        let live = self.live.read(cx);
         let dated = |one: &Aside| -> KitAside {
             let task = scratch.iter().find(|task| task.task_id == one.id);
             let at = task.map(|task| {
@@ -528,13 +539,27 @@ impl TalkScreen {
             KitAside {
                 id: one.id.clone().into(),
                 title: one.title.clone().into(),
-                by_agent: None,
+                by_agent: live.agent_rename(&one.id).map(Into::into),
                 said: one.said.clone().map(Into::into),
                 words: words_of(Some(&one.id)),
                 ago: at.filter(|at| !at.is_empty()).map(Into::into),
                 running: one.running,
             }
         };
+        let drawn = |all: &[Aside]| all.iter().map(dated).collect::<Vec<_>>();
+        let (recent, older) = (drawn(&asides.recent), drawn(&asides.older));
+        let shows = (recent.iter().chain(&older))
+            .find(|one| open.task_id() == Some(&*one.id))
+            .cloned();
+        self.flights.open(shows, |id| {
+            // The person's own move takes them to the task, and one cleared just goes.
+            !self.asides.moves().moving().contains(id)
+                && (boarded.tasks.iter()).any(|task| {
+                    task.task_id == id
+                        && task.scratch != Some(true)
+                        && task.phase != TaskPhase::Settled
+                })
+        });
         let me = cx.entity().downgrade();
         let (picks, news) = (self.asides.clone(), self.asides.clone());
         let (clears, clears_older) = (self.asides.clone(), self.asides.clone());
@@ -542,12 +567,13 @@ impl TalkScreen {
         let mut pill = AsidePill::new(
             "conversations",
             |_, _| althar_mark("pill-mark"),
-            asides.recent.iter().map(dated).collect(),
+            recent,
             open.task_id().map(|id| id.to_owned().into()),
             move |id, _, _| picks.pick(id.as_deref()),
             move |_, _| news.begin(None),
         )
-        .older(asides.older.iter().map(dated).collect())
+        .older(older)
+        .placed(self.flights.pill())
         .on_clear(move |id, _, _| clears.clear(&[id.to_string()]))
         .on_clear_older(move |ids, _, _| {
             let ids: Vec<String> = ids.iter().map(ToString::to_string).collect();
@@ -720,7 +746,7 @@ impl TalkScreen {
         }
     }
 
-    /// The person scrolled: at the top, the next earlier page is read, where there is one.
+    /// The person scrolled: within a view of the top, the next earlier page is read, where there is one.
     fn scrolled(&mut self, at_top: bool, cx: &mut Context<TalkScreen>) {
         let arrived = at_top && !self.at_top;
         self.at_top = at_top;
@@ -820,6 +846,11 @@ impl TalkScreen {
         self.beside = view;
         self.canvas = None;
         cx.notify();
+    }
+
+    /// The asides on their way to the board, which the project draws.
+    pub fn flights(&self) -> &Flights {
+        &self.flights
     }
 
     /// The place over the project's board, for whichever of its conversations shows.
@@ -1144,7 +1175,7 @@ impl TalkScreen {
                 editor: false,
                 reads: self.parts.clone(),
                 previews: self.model.composing().previews.clone(),
-                pushing: false,
+                pushing: HashSet::new(),
                 opens_comments: false,
                 found: self.found.clone(),
                 here: None,
@@ -1161,13 +1192,15 @@ impl TalkScreen {
             key: "opening".into(),
             ..KitBlock::default()
         }];
-        keys.extend(made.blocks.iter().map(|block| KitBlock {
-            key: block.id().to_owned().into(),
-            stop: match block {
-                Block::You(you) => Some((you.text.clone().into(), SharedString::default())),
-                _ => None,
-            },
-            items: vec![block.id().to_owned().into()],
+        keys.extend((made.blocks.iter().enumerate()).map(|(at, block)| {
+            KitBlock {
+                key: block.id().to_owned().into(),
+                stop: stop_in(block, || {
+                    made.blocks.get(at + 1).map(said_in).unwrap_or_default()
+                })
+                .map(|stop| (stop.prompt.into(), stop.reply.into())),
+                items: vec![block.id().to_owned().into()],
+            }
         }));
         keys.push(KitBlock {
             key: "closing".into(),
@@ -1215,6 +1248,9 @@ impl Render for TalkScreen {
         let open = self.asides.open();
         let now = Timestamp::now();
         let pill = self.pill(&open, now, cx);
+        if self.flights.landing().is_some() {
+            window.request_animation_frame();
+        }
         let every = self.browsing.over("plan-models");
         let under = |face: AnyElement| {
             let pane = div().relative().size_full().flex().flex_col().child(face);
@@ -1454,7 +1490,7 @@ pub fn move_failed(moves: &AsideMoves) -> Option<AnyElement> {
 fn quoted(asides: &AsidesModel, quote: &str) -> impl IntoElement + use<> {
     let drops = asides.clone();
     el(&ASIDES, "quote")
-        .element(Icon::new(IconName::Quote).size(12.))
+        .glyph(Icon::new(IconName::Quote).size(12.))
         .child(el(&ASIDES, "quoteText").text(glimpse_of(quote)))
         .element(
             IconButton::new("drop-quote", IconName::Close, asides_text().drop_quote)
@@ -1681,7 +1717,7 @@ impl TalkComposer {
         commands_of(vec![
             Some(aside_command_of(asides)),
             // A goal is said to it, for a task, where its home takes goals: one of an older release takes none.
-            (self.model.workspace().calls().can_call("SetThreadGoal")).then(|| {
+            (self.model.workspace().calls().sets_goals()).then(|| {
                 let (me, later) = (me.clone(), cx.to_async());
                 coordinator_goal_of(Rc::new(move |body: &str| {
                     let (me, body) = (me.clone(), body.to_owned());
