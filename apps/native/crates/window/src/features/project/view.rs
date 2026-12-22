@@ -17,7 +17,7 @@ use althar_kit_chrome::pane_layout::{
 use althar_kit_chrome::project_header::{
     ProjectHeader, ProjectHeaderProps, ProjectPart as KitPart,
 };
-use althar_kit_chrome::room_switch::ArtifactsNews as KitNews;
+use althar_kit_chrome::room_switch::ArtifactsNews;
 use althar_kit_chrome::work_status::WorkNeed as KitNeed;
 use althar_words::words;
 use gpui_kit::{
@@ -26,7 +26,6 @@ use gpui_kit::{
 };
 
 use super::front::ProjectPart;
-use super::header_reads::ArtifactsNews;
 use super::rooms::{Pane, Room, Shown};
 use crate::features::board::needs::WorkNeed;
 use crate::styles;
@@ -54,8 +53,10 @@ pub struct ProjectShown<'a> {
     pub parts: Vec<ProjectPart>,
     /// Something its work goes to waits on the person: a dot on its settings.
     pub settings_need_you: bool,
-    /// What its artifacts have that is new; none while they show.
+    /// What its artifacts have to say, by their room: one finished that you haven't opened, or one being drawn.
     pub artifacts: Option<ArtifactsNews>,
+    /// An artifact is open in their room: its own row stands in place of the header.
+    pub bare: bool,
     /// One of its automations paused itself: a violet dot by their room.
     pub automations_need_you: bool,
     /// Which of the conversation and the board show on the home (`shown_of(room)`).
@@ -169,10 +170,7 @@ fn header(shown: &mut ProjectShown<'_>, on: &On) -> ProjectHeader {
             room: room_of(shown.room),
             settings_need_you: Some(shown.settings_need_you),
             automations_need_you: Some(shown.automations_need_you),
-            artifacts: shown.artifacts.map(|news| match news {
-                ArtifactsNews::New => KitNews::New,
-                ArtifactsNews::Drawing => KitNews::Drawing,
-            }),
+            artifacts: shown.artifacts,
             ..ProjectHeaderProps::default()
         },
     )
@@ -312,14 +310,16 @@ pub fn project(mut shown: ProjectShown<'_>, on: On) -> AnyElement {
         }
         rooms = rooms.child(board);
     }
-    let mut window = el(&STYLES, "window")
-        .on(div().id(id_of("window")).size_full())
-        .element(bar);
+    let mut window = el(&STYLES, "window").on(div().id(id_of("window")).size_full());
+    if !shown.bare {
+        window = window.element(bar);
+    }
     if let Some(error) = shown.error {
         window = window.element(failure(error, &on));
     }
     window = match shown.instead {
-        Some(instead) => window.element(instead),
+        // No taller than its room: a long page scrolls in it, and the foot stays under it.
+        Some(instead) => window.element(div().flex_1().min_h_0().overflow_hidden().child(instead)),
         None => window.child(rooms),
     };
     window = window.element(shown.foot);

@@ -510,6 +510,32 @@ mod tests {
         );
     }
 
+    /// Read whole, as a screen reader or a driver reads it, the blocks near the view are on the page with their words,
+    /// as a browser's are: what the person scrolled past, and what is still to come.
+    #[test]
+    fn read_whole_it_has_what_is_near_the_view_and_its_words() {
+        let mut app = app();
+        let (thread, _) = long_thread(400);
+        let cx = show(&thread, &mut app);
+        thread.scroll_by(-4000.);
+        cx.update(|window, _| window.keep_painted_text(true));
+        frame(cx);
+        let said: Vec<(String, f32)> = cx
+            .update(|window, _| althar_kit::observe::painted_text(window))
+            .iter()
+            .filter(|line| line.text.starts_with("Refunds should rate-limit"))
+            .map(|line| (line.text.to_string(), f32::from(line.bounds.center().y)))
+            .collect();
+        let (above, below) = (
+            said.iter().filter(|(_, y)| *y < 16.).count(),
+            said.iter().filter(|(_, y)| *y > 816.).count(),
+        );
+        assert!(above > 0 && below > 0, "{said:?}");
+        let mut order = said.clone();
+        order.sort_by(|(_, one), (_, other)| one.total_cmp(other));
+        assert_eq!(said, order, "read from the top down");
+    }
+
     #[test]
     fn it_draws_what_scrolls_into_view_and_stops_following_once_the_person_scrolls_up() {
         let mut app = app();
