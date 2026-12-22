@@ -63,6 +63,16 @@ pub struct TaskCardProps {
     /// Found by a search: its edge flashes.
     #[serde(default)]
     pub found: bool,
+    /// Words given in place of the kit's.
+    #[serde(default)]
+    pub text: TaskCardWords,
+}
+
+/// What a consumer says in place of the kit's words: here, a status's.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+pub struct TaskCardWords {
+    #[serde(default)]
+    pub status: std::collections::BTreeMap<String, SharedString>,
 }
 
 type OnOpen = Rc<dyn Fn(&str, &mut Window, &mut App)>;
@@ -124,10 +134,18 @@ impl RenderOnce for TaskCard {
         let status = props.status;
         let yours = status == TaskStatus::Yours;
         let answers = props.asks.unwrap_or(yours);
-        let label = match status {
-            TaskStatus::Stopped => words().kit.foundations.stopped_by_you,
-            _ => task_status_text(status),
-        };
+        let label: SharedString = props
+            .text
+            .status
+            .get(status_class(status))
+            .cloned()
+            .unwrap_or_else(|| {
+                match status {
+                    TaskStatus::Stopped => words().kit.foundations.stopped_by_you,
+                    _ => task_status_text(status),
+                }
+                .into()
+            });
         let why = props.why.filter(|why| !why.is_empty());
         let now = props.now.filter(|now| !now.is_empty());
         let top = el(&STYLES, "top")
@@ -143,7 +161,12 @@ impl RenderOnce for TaskCard {
                     .text(label),
             )
             .when_some(now, |top, now| {
-                top.child(el(&STYLES, "nowText").tag("span").text(now))
+                top.child(
+                    el(&STYLES, "nowText")
+                        .tag("span")
+                        .attr("title", now.clone())
+                        .text(now),
+                )
             })
             .when(!props.started.is_empty(), |top| {
                 top.child(el(&STYLES, "at").tag("span").text(props.started.clone()))
@@ -237,14 +260,19 @@ impl RenderOnce for TaskCard {
             .child(top)
             .child(el(&STYLES, "title").tag("p").text(props.title.clone()))
             .when_some(why, |card, why| {
-                card.child(el(&STYLES, "why").tag("p").text(why))
+                card.child(
+                    el(&STYLES, "why")
+                        .tag("p")
+                        .attr("title", why.clone())
+                        .text(why),
+                )
             })
-            .children(
-                props
-                    .errands
-                    .into_iter()
-                    .map(|line| el(&STYLES, "errand").tag("p").text(line)),
-            )
+            .children(props.errands.into_iter().map(|line| {
+                el(&STYLES, "errand")
+                    .tag("p")
+                    .attr("title", line.clone())
+                    .text(line)
+            }))
             .when_some(track, |card, track| card.child(track))
             .child(
                 el(&STYLES, "foot")
