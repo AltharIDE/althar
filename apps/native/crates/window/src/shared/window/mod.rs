@@ -12,6 +12,8 @@ pub mod accent;
 pub mod frames;
 pub mod language;
 pub mod pending;
+#[cfg(feature = "views")]
+pub mod pending_view;
 pub mod preferences;
 pub mod scheme;
 pub mod update;

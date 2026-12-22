@@ -1326,6 +1326,7 @@ impl TaskScreen {
                 .busy()
                 .contains(super::model::doing::PUSH),
             opens_comments: !head.task.files.is_empty(),
+            found: None,
             here: None,
             now,
             newest_artifacts: newest_in_rounds(&blocks),

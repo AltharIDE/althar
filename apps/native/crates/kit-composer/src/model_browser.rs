@@ -79,6 +79,8 @@ pub struct ModelBrowserWords {
     pub connected: Option<SharedString>,
     pub connect: Option<SharedString>,
     pub no_context: Option<SharedString>,
+    /// The heading over whose each model is.
+    pub runtime_column: Option<SharedString>,
     pub r#move: Option<SharedString>,
     pub choose: Option<SharedString>,
     pub pin_verb: Option<SharedString>,
@@ -546,7 +548,7 @@ impl RenderOnce for ModelBrowser {
             .child(
                 el(&STYLES, "colAgent")
                     .tag("span")
-                    .text(base.columns.runtime.clone()),
+                    .text(text(&p.text.runtime_column, &base.columns.runtime)),
             )
             .when(has_context, |cols| {
                 cols.child(
