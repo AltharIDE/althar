@@ -260,7 +260,14 @@ impl RenderOnce for StepTrack {
                 TrackStep::Seen => words.state.seen,
                 TrackStep::Next => words.state.next,
             };
-            let item = el(&STYLES, step.state.as_str())
+            // A step still to come has a class of its own only where the module gives it one.
+            let name = step.state.as_str();
+            let name = if STYLES.sheet().has_class(name) {
+                name
+            } else {
+                ""
+            };
+            let item = el(&STYLES, name)
                 .tag("li")
                 .id(step_id.clone())
                 .style("--i", i.to_string())

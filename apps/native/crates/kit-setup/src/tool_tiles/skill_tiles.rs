@@ -6,14 +6,13 @@
 //! for one it loads without what its frontmatter sets. Those sort first. Add from GitHub is the dashed tile, and
 //! Same skills everywhere sits beside it: it only links each skill into the agents' folders, so it turns on at once,
 //! and asks on the way off whether its links stay.
-//!
-//! Not done here yet: the list moving as a whole when the tiles change order (`ListMotion`).
 
 use std::rc::Rc;
 
 use althar_kit::{
     css::el,
     foundations::{Icon, IconName},
+    motion::list_motion::{Lists, Options as MotionOptions, list_motion},
     primitives::{Button, ButtonVariant, Dialog, HeadingLevel, Problem, Provide},
 };
 use althar_words::words;
@@ -197,7 +196,7 @@ impl RenderOnce for SkillTiles {
 }
 
 impl SkillTiles {
-    fn drawn(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn drawn(self, window: &mut Window, cx: &mut App) -> AnyElement {
         let (t, tw) = (
             &words().kit.setup.skill_tiles,
             &words().kit.setup.tool_words,
@@ -240,56 +239,69 @@ impl SkillTiles {
                 let set_open = set_open.clone();
                 Rc::new(move |window, cx| set_open(None, window, cx))
             };
-            return root.element(sheet(skill, back));
+            return root.element(sheet(skill, back)).into_any_element();
         }
         if self.loading {
-            return root.element(TilesLoading::new((id, "loading"), tw.loading));
+            return root
+                .element(TilesLoading::new((id, "loading"), tw.loading))
+                .into_any_element();
         }
         if let Some(error) = self.error.clone() {
             let mut failed = TilesFailed::new((id, "failed"), error, tw.retry);
             if let Some(on_retry) = self.on_retry.clone() {
                 failed = failed.on_retry(move |window, cx| on_retry(window, cx));
             }
-            return root.element(failed);
+            return root.element(failed).into_any_element();
         }
 
-        let tile = |skill: &SkillTileModel| -> AnyElement {
-            let mut tile = ToolTile::new(
-                (id.clone(), SharedString::from(format!("tile-{}", skill.id))),
-                skill.id.clone(),
-                skill.name.clone(),
-                !skill.roles.is_empty(),
-            );
-            match &skill.failed {
-                Some(failed) => {
-                    let words = if failed.loads == Some(true) {
-                        t.front_ignored
-                    } else {
-                        t.didnt_load
-                    };
-                    tile = tile
-                        .opens_name(format!("{} {words}", skill.name))
-                        .line(TileLine::new(Some(TileTone::Failed), words));
-                }
-                None if skill.update => {
-                    tile = tile
-                        .opens_name(format!(
-                            "{} {} , {}",
-                            skill.name,
-                            t.update_ready,
-                            words().kit.setup.control_line.yours
-                        ))
-                        .line(TileLine::new(Some(TileTone::Yours), t.update_ready));
-                }
-                None => {
-                    let line = reach_of(skill, &self.projects, tw);
-                    if !line.is_empty() {
+        // A tile as it stands: what fades once its skill is gone, too.
+        let still = {
+            let (id, projects) = (id.clone(), self.projects.clone());
+            Rc::new(move |skill: &SkillTileModel| -> ToolTile {
+                let mut tile = ToolTile::new(
+                    (id.clone(), SharedString::from(format!("tile-{}", skill.id))),
+                    skill.id.clone(),
+                    skill.name.clone(),
+                    !skill.roles.is_empty(),
+                );
+                match &skill.failed {
+                    Some(failed) => {
+                        let words = if failed.loads == Some(true) {
+                            t.front_ignored
+                        } else {
+                            t.didnt_load
+                        };
                         tile = tile
-                            .opens_name(format!("{} {line}", skill.name))
-                            .line(SharedString::from(line));
+                            .opens_name(format!("{} {words}", skill.name))
+                            .line(TileLine::new(Some(TileTone::Failed), words));
+                    }
+                    None if skill.update => {
+                        tile = tile
+                            .opens_name(format!(
+                                "{} {} , {}",
+                                skill.name,
+                                t.update_ready,
+                                words().kit.setup.control_line.yours
+                            ))
+                            .line(TileLine::new(Some(TileTone::Yours), t.update_ready));
+                    }
+                    None => {
+                        let line = reach_of(skill, &projects, tw);
+                        if !line.is_empty() {
+                            tile = tile
+                                .opens_name(format!("{} {line}", skill.name))
+                                .line(SharedString::from(line));
+                        }
                     }
                 }
-            }
+                tile
+            })
+        };
+        let tile = |lists: &Lists, skill: &SkillTileModel| -> AnyElement {
+            let mut tile = still(skill).moving(lists, {
+                let (still, skill) = (still.clone(), skill.clone());
+                move || still(&skill)
+            });
             if let Some(on_roles) = self.on_roles.clone() {
                 let model = skill.clone();
                 tile = tile.on_change(move |on, window, cx| {
@@ -303,7 +315,7 @@ impl SkillTiles {
             }
             tile.into_any_element()
         };
-        let sorted = |list: Vec<&SkillTileModel>| -> Vec<AnyElement> {
+        let sorted = |list: Vec<&SkillTileModel>| -> Vec<SkillTileModel> {
             let mut list = list;
             list.sort_by(|a, b| {
                 is_failed(b)
@@ -311,7 +323,7 @@ impl SkillTiles {
                     .then_with(|| b.update.cmp(&a.update))
                     .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
             });
-            list.into_iter().map(&tile).collect()
+            list.into_iter().cloned().collect()
         };
 
         let names: Vec<&str> = self
@@ -372,6 +384,30 @@ impl SkillTiles {
                 repositories.push(repository.clone());
             }
         }
+        let repositories: Vec<(SharedString, Vec<SkillTileModel>)> = (repositories.into_iter())
+            .map(|project| {
+                let theirs = (self.skills.iter())
+                    .filter(|one| one.repository.as_ref() == Some(&project))
+                    .collect();
+                let theirs = sorted(theirs);
+                (project, theirs)
+            })
+            .collect();
+        // The tiles move as one, in their own grid and each repository's.
+        let keys =
+            |list: &[SkillTileModel]| list.iter().map(|one| one.id.clone()).collect::<Vec<_>>();
+        let version = std::iter::once((SharedString::from("yours"), keys(&yours)))
+            .chain(repositories.iter().map(|(project, theirs)| {
+                (SharedString::from(format!("repo-{project}")), keys(theirs))
+            }))
+            .collect();
+        let lists = list_motion(
+            (id.clone(), "motion"),
+            version,
+            MotionOptions::default(),
+            window,
+            cx,
+        );
         let mut body = root;
         if yours.is_empty() {
             let places = self
@@ -401,8 +437,8 @@ impl SkillTiles {
             );
         } else {
             let mut grid = TileGrid::new((id.clone(), "yours"));
-            for tile in yours {
-                grid = grid.child(tile);
+            for one in &yours {
+                grid = grid.child(tile(&lists, one));
             }
             if let Some(add) = add {
                 grid = grid.child(add);
@@ -415,16 +451,11 @@ impl SkillTiles {
             let joined: Vec<&str> = errors.iter().map(|one| one.as_ref()).collect();
             body = body.element(Problem::new((id.clone(), "errors"), joined.join(" ")));
         }
-        for project in repositories {
+        for (project, theirs) in repositories {
             let mut grid =
                 TileGrid::new((id.clone(), SharedString::from(format!("repo-{project}"))));
-            for tile in sorted(
-                self.skills
-                    .iter()
-                    .filter(|one| one.repository.as_ref() == Some(&project))
-                    .collect(),
-            ) {
-                grid = grid.child(tile);
+            for one in &theirs {
+                grid = grid.child(tile(&lists, one));
             }
             body = body.element(
                 ToolGroup::new(
@@ -483,6 +514,6 @@ impl SkillTiles {
                 ]),
             );
         }
-        body
+        lists.root(body).into_any_element()
     }
 }
