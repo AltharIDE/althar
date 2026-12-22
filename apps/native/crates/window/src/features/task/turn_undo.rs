@@ -43,6 +43,8 @@ pub struct Asked {
 #[derive(Default)]
 struct Now {
     asked: Option<Asked>,
+    /// The files its refusal was about, being looked at.
+    review: Vec<String>,
     /// The thread went back: what was said waits in the composer.
     restored: bool,
 }
@@ -86,6 +88,24 @@ impl TurnUndo {
         self.now.read(|now| now.restored)
     }
 
+    /// The files a refusal is about, looked at in what the task changed while the question waits.
+    pub fn review_files(&self) -> Vec<String> {
+        self.now.read(|now| match now.asked {
+            Some(_) => now.review.clone(),
+            None => Vec::new(),
+        })
+    }
+
+    /// Looks at the files a refusal is about, the first of them first: the message asked about is kept, and coming back asks
+    /// afresh.
+    pub fn review_edits(&self) -> Option<String> {
+        self.now.update(|now| {
+            let refused = now.asked.as_mut().and_then(|asked| asked.refused.take());
+            now.review = refused.map(|refused| refused.files).unwrap_or_default();
+        });
+        self.now.read(|now| now.review.first().cloned())
+    }
+
     pub fn dismiss(&self) {
         self.now.update_if(|now| std::mem::take(&mut now.restored));
     }
@@ -122,6 +142,7 @@ impl TurnUndo {
             return;
         };
         self.now.update(|now| {
+            now.review.clear();
             now.asked = Some(Asked {
                 item_id: item_id.to_owned(),
                 prompt,

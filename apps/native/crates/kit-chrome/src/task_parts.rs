@@ -29,7 +29,7 @@ use althar_kit::{
 use althar_words::words;
 use gpui_kit::{
     AnyElement, App, ElementId, InteractiveElement, IntoElement, ParentElement as _, RenderOnce,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Task, Window, div,
     prelude::FluentBuilder as _, px,
 };
 use serde::Deserialize;
@@ -1005,8 +1005,8 @@ pub struct WorktreeBodyProps {
     pub toward_note: Option<SharedString>,
 }
 
-/// Points it at another branch, and answers why it was refused, if it was.
-pub type OnToward = Rc<dyn Fn(&str, &mut Window, &mut App) -> Option<SharedString>>;
+/// Points it at another branch, and answers, once it is known, why it was refused, if it was.
+pub type OnToward = Rc<dyn Fn(&str, &mut Window, &mut App) -> Task<Option<SharedString>>>;
 
 /// What the form keeps while it is open.
 struct Toward {
@@ -1085,7 +1085,7 @@ impl WorktreeBody {
 
     pub fn on_toward(
         mut self,
-        on: impl Fn(&str, &mut Window, &mut App) -> Option<SharedString> + 'static,
+        on: impl Fn(&str, &mut Window, &mut App) -> Task<Option<SharedString>> + 'static,
     ) -> WorktreeBody {
         self.on_toward = Some(Rc::new(on));
         self
@@ -1396,18 +1396,26 @@ fn toward_form(
             });
             target.focus(window, cx);
             window.refresh();
-            match on_toward(&name, window, cx) {
-                None => state.update(cx, |kept, _| {
-                    if kept.typed.trim() == name {
-                        kept.typed = SharedString::default();
-                    }
-                }),
-                Some(why) => state.update(cx, |kept, _| {
-                    kept.refused = Some(why);
-                    kept.open = true;
-                    kept.asked.set(true);
-                }),
-            }
+            let (answer, state) = (on_toward(&name, window, cx), state.downgrade());
+            window
+                .spawn(cx, async move |cx| {
+                    let refused = answer.await;
+                    let _ = state.update_in(cx, |kept, window, _| {
+                        match refused {
+                            None if kept.typed.trim() == name => {
+                                kept.typed = SharedString::default();
+                            }
+                            None => {}
+                            Some(why) => {
+                                kept.refused = Some(why);
+                                kept.open = true;
+                                kept.asked.set(true);
+                            }
+                        }
+                        window.refresh();
+                    });
+                })
+                .detach();
             window.refresh();
         }
     });
@@ -1723,7 +1731,7 @@ mod tests {
         let seen = calls.clone();
         let on: OnToward = Rc::new(move |branch, _, _| {
             seen.push(branch);
-            None
+            Task::ready(None)
         });
         let cx = harness::open(
             &mut app,
@@ -1790,7 +1798,7 @@ mod tests {
                                 ..WorktreeBodyProps::default()
                             },
                         )
-                        .on_toward(|_, _, _| None)
+                        .on_toward(|_, _, _| Task::ready(None))
                         .into_any_element(),
                     );
                     vec![worktree]

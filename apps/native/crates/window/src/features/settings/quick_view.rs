@@ -4,6 +4,7 @@
 //! its own. In the foot, which Althar this is, and All settings, which opens the Settings tab; a card's name opens it at
 //! that card's section.
 
+use std::cell::Cell;
 use std::rc::Rc;
 
 use althar_contract::calls;
@@ -11,7 +12,7 @@ use althar_kit::css::{El, Module, el};
 use althar_kit::foundations::keys::{chord, keys, mod_key};
 use althar_kit::foundations::{Icon, IconName};
 use althar_kit::primitives::{
-    AgentsWhy, Button, ButtonSize, IconButton, IconButtonSize, Problem, ProblemSize,
+    AgentsWhy, Button, ButtonSize, IconButton, IconButtonSize, LinkButton, Problem, ProblemSize,
 };
 use althar_kit_setup::control_center::{
     ControlCenter, ControlGrid, ControlPart, ControlPlace, ControlToggle,
@@ -25,6 +26,7 @@ use gpui_kit::{App, ElementId, ParentElement, SharedString};
 use super::cards::{Quick, cards_of, turn};
 use super::choices::{Choices, alike};
 use super::sections_view::MOST_AT_ONCE;
+use crate::features::report::words::About;
 use crate::host::Hosted;
 use crate::model::State;
 use crate::shared::computers::places::PlacesModel;
@@ -39,6 +41,8 @@ const CHANGELOG: &str = "https://althar.ai/changelog";
 /// What the quick settings are drawn from.
 pub struct QuickSettings {
     pub open: State<bool>,
+    /// It was left for the Settings tab or a dialog, which has the focus then: the gear doesn't take it back.
+    pub left: Rc<Cell<bool>>,
     pub preferences: PreferencesModel,
     pub choices: Rc<Choices>,
     pub places: Rc<PlacesModel>,
@@ -100,8 +104,9 @@ fn failed(id: &'static str) -> El {
 pub fn quick_settings(quick: &QuickSettings, version: Option<String>) -> ControlCenter {
     let t = &words().app.settings.setting;
     // Leaving for the Settings tab closes the panel.
-    let (opened, goes) = (quick.open.clone(), quick.goes.clone());
+    let (opened, goes, left) = (quick.open.clone(), quick.goes.clone(), quick.left.clone());
     let settings: OnSection<Option<&'static str>> = Rc::new(move |section, cx| {
+        left.set(true);
         opened.set(false);
         goes.tell(Going::OpenSettings(section.map(str::to_owned)), cx);
     });
@@ -162,7 +167,16 @@ pub fn quick_settings(quick: &QuickSettings, version: Option<String>) -> Control
             },
         ));
     }
-    let opens = quick.open.clone();
+    let (closes, reports, away) = (quick.open.clone(), quick.goes.clone(), quick.left.clone());
+    start = start.child(
+        LinkButton::new("report", t.report).on_click(move |_, _, cx| {
+            // The panel closes, and the dialog opens over the window.
+            away.set(true);
+            closes.set(false);
+            reports.tell(Going::Report(About::Asked), cx);
+        }),
+    );
+    let (opens, left, leaving) = (quick.open.clone(), quick.left.clone(), quick.left.clone());
     ControlCenter::new(
         "quick-settings",
         IconButton::new("gear", IconName::Gear, t.gear)
@@ -171,7 +185,12 @@ pub fn quick_settings(quick: &QuickSettings, version: Option<String>) -> Control
     )
     .label(t.quick)
     .open(*quick.open.get())
-    .on_open_change(move |open, _, _| opens.set(open))
+    .label(t.quick)
+    .return_focus(move |_| !leaving.get())
+    .on_open_change(move |open, _, _| {
+        left.set(false);
+        opens.set(open);
+    })
     .child(sheet)
     .child(
         ControlPart::foot().child(start).child(

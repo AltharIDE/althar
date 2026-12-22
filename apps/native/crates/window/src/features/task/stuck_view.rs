@@ -16,7 +16,7 @@ use gpui_kit::{AnyElement, IntoElement, ParentElement, SharedString, Styled, div
 use jiff::Timestamp;
 use serde_json::{Value, json};
 
-use super::calls_view::{CallAct, OnCall};
+use super::calls_view::{CallAct, OnCall, Take};
 use super::stuck::{
     Fix, HandOn, LimitOption, Way, Ways, handed_to, held_limit, limit_options, limited_of, said_of,
     step_word, ways_for,
@@ -32,6 +32,8 @@ pub struct StuckBy {
     pub known: Rc<Vec<AgentModels>>,
     pub names: ModelNames,
     pub pins: Option<Vec<String>>,
+    /// The worker its lead runs on, by its id and name.
+    pub worker: Option<(String, String)>,
     /// The computer the agents run on, by the window's name for it.
     pub place: String,
     /// The local causes asked of the coordinator here, before the workspace says so.
@@ -39,6 +41,13 @@ pub struct StuckBy {
 }
 
 impl StuckBy {
+    /// The worker a step ran on: a lead runs on its worker; a review and the pull request, always on the workspace.
+    fn worker_of(&self, stuck: &StuckStep) -> Option<&(String, String)> {
+        self.worker
+            .as_ref()
+            .filter(|_| !matches!(stuck.step, Step::Review | Step::Publish))
+    }
+
     /// An agent by its name; its id where it isn't told, and nothing where the step has none.
     fn agent_name(&self, id: Option<&str>) -> String {
         let Some(id) = id else { return String::new() };
@@ -103,7 +112,8 @@ fn what_of(stuck: &StuckStep, agent: &str, by: &StuckBy, now: Timestamp) -> AnyE
                 .as_ref()
                 .and_then(|limit| limit.resets_at.as_deref())
                 .map(|at| clock(at, now));
-            text.what(&said_of(stuck), agent, &by.place, resets.as_deref())
+            let place = by.worker_of(stuck).map_or(&by.place, |(_, name)| name);
+            text.what(&said_of(stuck), agent, place, resets.as_deref())
         }
     };
     SharedString::from(said).into_any_element()
@@ -221,6 +231,14 @@ fn fix_of(
 ) -> Option<(String, CallAct)> {
     let text = &words().app.task.stuck;
     let settings = |section: &'static str| CallAct::Settings(section);
+    // On a worker, what stops it is put right on that computer.
+    let on_the_computer = matches!(
+        stuck.why,
+        Why::FailedToStart | Why::SignedOut | Why::SignInEnded | Why::NotInstalled
+    );
+    if let Some((id, name)) = by.worker_of(stuck).filter(|_| on_the_computer) {
+        return Some((text.fix.worker(name), CallAct::Computer(id.clone())));
+    }
     match ways.fix? {
         Fix::SignIn => stuck.agent_id.as_ref().map(|agent| {
             let label = match (&stuck.provider, &stuck.model) {
@@ -229,14 +247,14 @@ fn fix_of(
                     .provider(&by.names.provider(Some(agent), Some(model), provider)),
                 _ => text.fix.sign_in.to_owned(),
             };
-            (label, settings("agents"))
+            (label, CallAct::SignIn(agent.clone()))
         }),
         Fix::Install => stuck
             .agent_id
             .as_ref()
-            .map(|_| (text.fix.install.to_owned(), settings("agents"))),
-        Fix::Connect => Some((text.fix.connect.to_owned(), settings("code"))),
-        Fix::Hosts => Some((text.fix.hosts.to_owned(), settings("code"))),
+            .map(|agent| (text.fix.install.to_owned(), CallAct::Install(agent.clone()))),
+        Fix::Connect => Some((text.fix.connect.to_owned(), settings("code-hosts"))),
+        Fix::Hosts => Some((text.fix.hosts.to_owned(), settings("code-hosts"))),
         Fix::Coordinator => (!asked_of(call, stuck, by)).then(|| {
             (
                 text.coordinator.fix.to_owned(),
@@ -324,7 +342,7 @@ pub fn stuck_card(
             hand_on.models.iter().map(kit::model).collect(),
             hand_on.count,
         );
-        // kit: composer/ModelBrowser over the window for every model, once the window hosts it.
+        let (browses, without) = (on.clone(), hand_on.without.clone());
         card = card.hand_on(StuckHandOn {
             models,
             on_hand_on: Rc::new(move |model, window, cx| {
@@ -337,7 +355,10 @@ pub fn stuck_card(
                     cx,
                 )
             }),
-            on_browse: None,
+            on_browse: Some(Rc::new(move |take, window, cx| {
+                let (without, take) = (without.clone(), Take(take));
+                browses(CallAct::Browse { without, take }, window, cx)
+            })),
             count: Some(count as f64),
         });
     }
@@ -365,6 +386,8 @@ pub fn stuck_card(
     if ways.offers(Way::Abandon) {
         card = card.on_abandon(act(json!({ "kind": "abandon" })));
     }
+    let (reports, step) = (on.clone(), step_word(stuck.step).to_owned());
+    card = card.on_report(move |window, cx| reports(CallAct::Report(step.clone()), window, cx));
     if let Some((label, fix)) = fix_of(call, stuck, &ways, by) {
         let on = on.clone();
         card = card.fix(label, move |window, cx| on(fix.clone(), window, cx));

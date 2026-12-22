@@ -39,4 +39,19 @@ const draw = async (source: string, colours: Omit<DiagramColours, 'font'>): Prom
   }
 }
 
-Object.assign(window, { altharDiagrams: { prepare, draw } })
+/** The drawing itself, whole, as a diagram downloads: its words in the page's own markup, as the window's panel has them. */
+const whole = async (source: string, colours: Omit<DiagramColours, 'font'>): Promise<{ svg: string } | { error: string }> => {
+  try {
+    const { svg } = await drawDiagram(source, { ...colours, font: `'${FAMILY}', sans-serif` })
+    // Read as the panel reads it, and written as XML, which a file of its own has to be.
+    const held = document.createElement('template')
+    held.innerHTML = svg
+    const drawn = held.content.querySelector('svg')
+    if (drawn === null) throw new Error('Nothing was drawn.')
+    return { svg: new XMLSerializer().serializeToString(drawn) }
+  } catch (error) {
+    return { error: (error instanceof Error ? error.message : String(error)).trim() }
+  }
+}
+
+Object.assign(window, { altharDiagrams: { prepare, draw, whole } })
