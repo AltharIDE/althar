@@ -456,6 +456,19 @@ pub fn is_item() -> bool {
     })
 }
 
+/// The colour the custom property `name` (`--signal`) has where a component is drawn: an element's above it that sets
+/// one of its own (`--signal: var(--signal-on-ink)`), or `plain`, the theme's.
+pub fn colour_here(name: &str, plain: Hsla, window: &Window, cx: &App) -> Hsla {
+    let set = ABOVE.with_borrow(|above| {
+        let above = above.last()?;
+        let node = above.tree.node(above.slot);
+        let around = node.parent.map(|parent| above.tree.node(parent));
+        (node.vars.get(name)).or_else(|| around.and_then(|around| around.vars.get(name)))
+    });
+    set.and_then(|value| value::colour_in(&value, media(window, cx).theme))
+        .map_or(plain, crate::theme::colour)
+}
+
 /// An element drawn as it is, with what the engine keeps around it: a foreign element with the elements above it
 /// (`above`) in reach of any `El` made inside it; and an element whose focus the engine follows, with the handle
 /// (`focus`) that says whether the focus is in it.
@@ -1685,6 +1698,12 @@ impl Build {
                 node.container = Some((css.extra.container_name.clone(), size));
                 node.container_block = block;
             }
+            // A browser's own sheet sets code in its monospace, where the module names no family.
+            if css.fonts.is_none()
+                && matches!(&*self.tree.node(node).tag, "pre" | "code" | "kbd" | "samp")
+            {
+                Rc::make_mut(&mut css).fonts = Some(Rc::new([value::MONOSPACE.into()]));
+            }
             if css.extra.radius_inherited {
                 let parent = self.tree.node(node).parent;
                 Rc::make_mut(&mut css).radius =
@@ -2179,11 +2198,15 @@ impl Build {
     /// browser's own sheet sets anew on it.
     fn passed_to(&self, at: usize, inherited: Type) -> Type {
         match &*self.tree.node(self.parts[at].node).tag {
-            "button" | "input" | "select" | "textarea" => Type {
+            tag @ ("button" | "input" | "select" | "textarea") => Type {
                 case: None,
                 run: Run {
                     indent: 0.,
-                    selects: Some(false),
+                    // A button's words are selected with those around them, though a press on it selects none.
+                    selects: match tag {
+                        "button" => inherited.run.selects,
+                        _ => Some(false),
+                    },
                     ..inherited.run
                 },
                 ..inherited
@@ -3048,7 +3071,10 @@ impl Build {
                 }
                 let padding =
                     |side: usize| css.padding[side].and_then(|len| len.px(font)).unwrap_or(0.);
-                Marker::new(list, ordinal, (padding(3), padding(0)))
+                let vars = &self.tree.node(node).vars;
+                let (own, _) =
+                    resolve::resolve(&self.tree, node, Some("marker"), vars, &self.media, false);
+                Marker::new(list, ordinal, (padding(3), padding(0)), own.colour)
             })
         {
             held.insert(0, marker.into_any_element());
@@ -4057,6 +4083,43 @@ mod tests {
             .bounds
     }
 
+    /// A custom property set above a component is what the component reads (`--signal: var(--signal-on-ink)`), and the
+    /// theme's own where nothing sets it.
+    #[test]
+    fn a_component_reads_the_colours_set_above_it() {
+        #[derive(IntoElement)]
+        struct Reads(Rc<Cell<Option<Hsla>>>);
+        impl gpui_kit::RenderOnce for Reads {
+            fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+                let plain = gpui_kit::black();
+                self.0.set(Some(colour_here("--signal", plain, window, cx)));
+                div()
+            }
+        }
+
+        let ink = crate::theme::colour(tokens::SIGNAL_ON_INK);
+        for (set, found) in [(true, ink), (false, gpui_kit::black())] {
+            let read = Rc::new(Cell::new(None));
+            let kept = read.clone();
+            let mut app = app();
+            open(&mut app, move |_, _| {
+                El::new()
+                    .style(
+                        if set { "--signal" } else { "--other" },
+                        "var(--signal-on-ink)",
+                    )
+                    .child(El::new().element(Reads(kept.clone())))
+                    .into_any_element()
+            });
+            let near = |a: f32, b: f32| (a - b).abs() < 0.01;
+            let read = read.get().expect("drawn");
+            assert!(
+                near(read.l, found.l) && near(read.s, found.s),
+                "{set}: {read:?}"
+            );
+        }
+    }
+
     /// Words alone in a block collapse their white space as `white-space: normal` does: `a  or  b` is set as `a or b`.
     #[test]
     fn words_alone_collapse_their_white_space() {
@@ -4350,7 +4413,13 @@ mod tests {
                         .text(" before."),
                 )
                 .child(block("div").style("user-select", "none").text("Copy"))
-                .child(block("p").attr("data-turn", "").text("Then push it."));
+                .child(block("p").attr("data-turn", "").text("Then push it."))
+                .child(
+                    block("p")
+                        .text("In ")
+                        .child(El::new().tag("button").text("checkout.ts"))
+                        .text(", once."),
+                );
             selectable(&held, page).into_any_element()
         });
         let at = |x: f32, y: f32| point(px(x), px(y));
@@ -4380,6 +4449,12 @@ mod tests {
             drag(cx, at(300., 50.), at(0., 8.), 1),
             "Run npm test before.\nThen push it."
         );
+        // A button's words go with those around them, but a drag that starts on it selects nothing.
+        assert_eq!(
+            drag(cx, at(0., 70.), at(300., 70.), 1),
+            "In checkout.ts, once."
+        );
+        assert_eq!(drag(cx, at(40., 70.), at(300., 70.), 1), "");
         assert_eq!(drag(cx, at(2., 50.), at(2., 50.), 2), "Then");
         assert_eq!(drag(cx, at(2., 50.), at(2., 50.), 3), "Then push it.");
         // Words painted in parts, those selected in their own ink, are one line's still.
@@ -4389,7 +4464,17 @@ mod tests {
             let painted = crate::observe::painted_text(window);
             painted.iter().map(|line| line.text.to_string()).collect()
         });
-        assert_eq!(lines, ["Run npm test before.", "Copy", "Then push it."]);
+        // The button's own words are painted by it, out of the line they stand in.
+        assert_eq!(
+            lines,
+            [
+                "Run npm test before.",
+                "Copy",
+                "Then push it.",
+                "In , once.",
+                "checkout.ts"
+            ]
+        );
         cx.update(|_, cx| {
             fn walk(all: &[Said], under: &str, found: &mut Vec<String>) {
                 for said in all {
@@ -4413,6 +4498,9 @@ mod tests {
                     "/div/div/p/code: npm test",
                     "/div/div/p:  before.",
                     "/div/div/p: Then push it. *",
+                    "/div/div/p: In ",
+                    "/div/div/p/button: checkout.ts",
+                    "/div/div/p: , once.",
                 ]
             );
         });
@@ -6837,6 +6925,37 @@ mod tests {
         assert_eq!(top(cx), rest - 200.);
         wheel(-500., cx);
         assert_eq!(top(cx), rest);
+    }
+
+    /// What scrolls has its scrollbar beside its content where the windows show them, but where its CSS says
+    /// `scrollbar-width: none`; `scrollbar-gutter: stable both-edges` keeps the room of one either side of what fits.
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn what_scrolls_has_a_scrollbar_beside_its_content() {
+        let mut app = app();
+        app.update(|cx| crate::show_scrollbars(Some(gpui_kit::ScrollbarLook::Classic), cx));
+        let cx = open(&mut app, |_, _| {
+            let scroller = |id: &'static str, role: Role, tall: &'static str| {
+                El::new()
+                    .id(id)
+                    .style("height", "100px")
+                    .style("width", "200px")
+                    .style("overflow-y", "auto")
+                    .child(El::new().child(seen(id, role, tall)))
+            };
+            El::new()
+                .child(scroller("overflows", Role::Heading, "300px"))
+                .child(scroller("fits", Role::Image, "50px"))
+                .child(scroller("bare", Role::Note, "300px").style("scrollbar-width", "none"))
+                .child(
+                    scroller("stable", Role::Article, "50px")
+                        .style("scrollbar-gutter", "stable both-edges"),
+                )
+                .into_any_element()
+        });
+        let wide = [Role::Heading, Role::Image, Role::Note, Role::Article]
+            .map(|role| f32::from(bounds_of(cx, role).size.width));
+        assert_eq!(wide, [190., 200., 200., 180.]);
     }
 
     /// The container units are shares of the nearest container's content box: `50cqw` of a container 400px wide

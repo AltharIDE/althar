@@ -701,22 +701,29 @@ impl RenderOnce for BoardColumn {
                             )
                     })
                     .collect();
-                // The lane keeps its name in the page's outline, out of sight as `VisuallyHidden` puts it.
+                // The lane keeps its name in the page's outline, out of sight as `VisuallyHidden` puts it: a span of
+                // 1px round the heading, which keeps the browser's own size and margins.
                 let hidden = El::new()
-                    .tag("h2")
+                    .tag("span")
                     .style("position", "absolute")
                     .style("width", "1px")
                     .style("height", "1px")
                     .style("margin", "-1px")
                     .style("overflow", "hidden")
                     .style("white-space", "nowrap")
-                    .on(div()
-                        .id((id.clone(), "name"))
-                        .role(Role::Heading)
-                        .aria_level(self.heading_level)
-                        .aria_label(name.clone()))
-                    .observed()
-                    .text(name.clone());
+                    .child(
+                        El::new()
+                            .tag("h2")
+                            .style("font-size", "1.5em")
+                            .style("margin", "0.83em 0")
+                            .on(div()
+                                .id((id.clone(), "name"))
+                                .role(Role::Heading)
+                                .aria_level(self.heading_level)
+                                .aria_label(name.clone()))
+                            .observed()
+                            .text(name.clone()),
+                    );
                 head = head.child(hidden).child(
                     el(&BOARD, "shelves")
                         .tag("fieldset")

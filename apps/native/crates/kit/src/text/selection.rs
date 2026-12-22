@@ -3,7 +3,8 @@
 //!
 //! What holds a conversation keeps a [`Selection`] and draws the conversation in [`selectable`]. Each run of inline
 //! content the engine sets inside ([`super::inline::Inline`]) then says where it is in the document ([`Pick`]), is hit
-//! by the pointer and paints what of it is selected. Left out are what `user-select: none` is said of, and buttons.
+//! by the pointer and paints what of it is selected. Left out is what `user-select: none` is said of. A
+//! button's words go with those around them, and a press on it selects nothing.
 //!
 //! The selection is kept by the runs' own identities, so it stays on its words as the conversation is drawn again and
 //! scrolls. A run selected and then scrolled out of what a list draws is kept as it last was.
@@ -11,13 +12,13 @@
 //! [`Selection::page`] is the document as far as it has been drawn, each stretch of words with what of it is selected:
 //! what reads a selection as something richer than text (an agent's words, quoted as Markdown) reads it there.
 
-use std::{cell::RefCell, ops::Range, rc::Rc};
+use std::{cell::RefCell, collections::HashSet, ops::Range, rc::Rc};
 
 use gpui_kit::{
     AnyElement, App, AppContext as _, Bounds, ClipboardItem, Context, Element, ElementId, Entity,
-    GlobalElementId, Hitbox, HitboxBehavior, InspectorElementId, IntoElement, KeyDownEvent,
-    LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput,
-    Point, ScrollDelta, ScrollEvent, SharedString, Window, point, px,
+    FocusHandle, GlobalElementId, Hitbox, HitboxBehavior, InspectorElementId, IntoElement,
+    KeyDownEvent, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
+    PlatformInput, Point, ScrollDelta, ScrollEvent, SharedString, Window, point, px,
 };
 
 use super::inline::InlineLayout;
@@ -104,6 +105,37 @@ struct Run {
     bounds: Bounds<Pixels>,
     /// Whether it is on the page still, and not only kept for what is selected of it.
     drawn: bool,
+}
+
+impl Run {
+    /// Whether what is at `at` is a button's: the run's own, or one among its words.
+    fn pressed_a_button(&self, at: Point<Pixels>) -> bool {
+        let button = |stand: &Stand| stand.tree.node(stand.node).tag.as_ref() == "button";
+        if !self.bounds.contains(&at) {
+            return false;
+        }
+        if (self.pick.of.path().iter()).any(|up| up.tag.as_ref() == "button") {
+            return true;
+        }
+        let mut open = Vec::new();
+        for (piece, range) in self.pick.pieces.iter().zip(self.layout.items()) {
+            match piece {
+                PickPiece::Open(stand) => open.push(button(stand)),
+                PickPiece::Close => {
+                    open.pop();
+                }
+                PickPiece::Words
+                    if open.contains(&true)
+                        && (self.layout.bounds_of(range).iter())
+                            .any(|bounds| bounds.contains(&at)) =>
+                {
+                    return true;
+                }
+                _ => {}
+            }
+        }
+        false
+    }
 }
 
 /// A place in a run's text.
@@ -236,9 +268,16 @@ impl Selection {
     pub fn text(&self) -> String {
         let mut text = String::new();
         let mut last: Option<usize> = None;
+        // Those with a box in a line: a long diff has thousands of runs, and none.
+        let holds: Vec<usize> = (0..self.runs.len())
+            .filter(|&run| {
+                (self.runs[run].pick.pieces.iter()).any(|piece| matches!(piece, PickPiece::Box(_)))
+            })
+            .collect();
         for leaf in &self.marked {
             // A box's words are in its line; another paragraph's are a line apart.
-            let apart = last.is_some_and(|last| last != leaf.run && !self.in_line(last, leaf.run));
+            let apart =
+                last.is_some_and(|last| last != leaf.run && !self.in_line(last, leaf.run, &holds));
             if apart {
                 text.push('\n');
             }
@@ -271,6 +310,19 @@ impl Selection {
         }
     }
 
+    /// Copies the words selected where `event` is the key that does, for whoever hears the keys: whether it did.
+    pub fn copied(selection: &Entity<Selection>, event: &KeyDownEvent, cx: &mut App) -> bool {
+        let stroke = &event.keystroke;
+        let copies = stroke.key == "c"
+            && stroke.modifiers.secondary(cx)
+            && stroke.modifiers.number_of_modifiers() == 1
+            && !selection.read(cx).is_empty();
+        if copies {
+            selection.update(cx, |selection, cx| selection.copy(cx));
+        }
+        copies
+    }
+
     /// What of the run `key` is selected: where to paint it.
     fn ranges_of(&self, key: &ElementId) -> Vec<Range<usize>> {
         (self.marked.iter())
@@ -280,8 +332,12 @@ impl Selection {
     }
 
     /// Whether one of two runs is set in a line of the other's, or both are in one line of a third's.
-    fn in_line(&self, one: usize, two: usize) -> bool {
+    /// `holds` are the runs with a box in a line.
+    fn in_line(&self, one: usize, two: usize, holds: &[usize]) -> bool {
         let boxed = |outer: usize, inner: usize| {
+            if !holds.contains(&outer) {
+                return false;
+            }
             let path = self.runs[inner].pick.of.path();
             (self.runs[outer].pick.pieces.iter()).any(|piece| match piece {
                 PickPiece::Box(stand) => {
@@ -293,7 +349,7 @@ impl Selection {
         };
         boxed(one, two)
             || boxed(two, one)
-            || (0..self.runs.len()).any(|run| boxed(run, one) && boxed(run, two))
+            || (holds.iter()).any(|&run| boxed(run, one) && boxed(run, two))
     }
 
     /// Builds the document out of the runs; `selected` says what of a run's words, by their range, is selected.
@@ -486,6 +542,11 @@ impl Selection {
         let Some(place) = self.nearest(at) else {
             return;
         };
+        // On a button's words, the press is the button's.
+        if (self.runs.iter()).any(|run| run.drawn && run.pressed_a_button(at)) {
+            self.clear(cx);
+            return;
+        }
         self.by = match clicks {
             0 | 1 => By::Letter,
             2 => By::Word,
@@ -527,14 +588,13 @@ impl Selection {
     fn take_frame(&mut self) {
         let mut next = std::mem::take(&mut self.next);
         if self.anchor.is_some() {
-            let drawn = |run: &Run, next: &[Run]| {
-                next.iter().position(|other| other.pick.key == run.pick.key)
-            };
-            let first = self.runs.iter().position(|run| drawn(run, &next).is_some());
+            let keys: HashSet<ElementId> = next.iter().map(|run| run.pick.key.clone()).collect();
+            let drawn = |run: &Run| keys.contains(&run.pick.key);
+            let first = self.runs.iter().position(drawn);
             let mut before = Vec::new();
             let mut after = Vec::new();
             for (at, run) in self.runs.iter().enumerate() {
-                if drawn(run, &next).is_some() {
+                if drawn(run) {
                     continue;
                 }
                 let kept = Run {
@@ -638,6 +698,7 @@ pub fn selectable(selection: &Entity<Selection>, child: impl IntoElement) -> Sel
     Selectable {
         selection: selection.clone(),
         child: child.into_any_element(),
+        focus: None,
     }
 }
 
@@ -645,9 +706,17 @@ pub fn selectable(selection: &Entity<Selection>, child: impl IntoElement) -> Sel
 pub struct Selectable {
     selection: Entity<Selection>,
     child: AnyElement,
+    focus: Option<FocusHandle>,
 }
 
 impl Selectable {
+    /// The focus the child itself takes as it is pressed, as a dialog does. Taking it prevents the press's default, as
+    /// what is done with the words selected does, and the words are selected all the same.
+    pub fn focus(mut self, focus: &FocusHandle) -> Selectable {
+        self.focus = Some(focus.clone());
+        self
+    }
+
     fn within<R>(&mut self, draw: impl FnOnce(&mut AnyElement) -> R) -> R {
         WITHIN.with_borrow_mut(|within| within.push(self.selection.clone()));
         let drawn = draw(&mut self.child);
@@ -763,13 +832,14 @@ impl Element for Selectable {
         let view = window.current_view();
         let selection = self.selection.clone();
         window.on_mouse_event({
-            let hitbox = hitbox.clone();
+            let (hitbox, focus) = (hitbox.clone(), self.focus.clone());
             move |event: &MouseDownEvent, phase, window, cx| {
                 if !phase.bubble() || event.button != MouseButton::Left {
                     return;
                 }
                 // Pressed on what is done with the words selected, they stay (`preventDefault`).
-                if window.default_prevented() {
+                let focused = (focus.as_ref()).is_some_and(|focus| focus.is_focused(window));
+                if window.default_prevented() && !focused {
                     return;
                 }
                 let ours = hitbox.is_hovered(window);

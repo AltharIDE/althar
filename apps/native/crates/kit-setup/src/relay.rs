@@ -6,9 +6,8 @@
 //! the line say nothing more once it's on, but where.
 //!
 //! [`RelayWire`] is the drawing: this computer, Althar's relay and your phone (a worker, at Add a worker's foot) on a
-//! dotted board, joined by lines drawn as the link stands. The board's dots (a `radial-gradient` tiled every 14px)
-//! and the lines (the web's `<svg>` lines, dashed in screen pixels) are painted here, beside their `El`s, as the
-//! engine draws neither; what travels along a line (`march`, `travel`) stands still, as an infinite animation does
+//! dotted board, joined by lines drawn as the link stands. The lines (the web's `<svg>` lines, dashed in
+//! screen pixels) are painted here, beside their `El`s, as the engine doesn't draw them; what travels along a line (`march`, `travel`) stands still, as an infinite animation does
 //! where it starts.
 
 use std::rc::Rc;
@@ -25,9 +24,9 @@ use althar_kit::{
 };
 use althar_words::words;
 use gpui_kit::{
-    AnyElement, App, Bounds, ElementId, Hsla, InteractiveElement as _, IntoElement,
-    ParentElement as _, Pixels, RenderOnce, Role, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Window, canvas, div, fill, point, prelude::FluentBuilder as _, px, size,
+    AnyElement, App, Bounds, ElementId, Hsla, InteractiveElement as _, IntoElement, Pixels,
+    RenderOnce, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Window, canvas,
+    div, fill, point, prelude::FluentBuilder as _, px, size,
 };
 use serde::Deserialize;
 
@@ -197,15 +196,29 @@ pub(crate) fn stroke(
 ) {
     let width = f32::from(bounds.size.width);
     let (start, end) = (width * from, width * to);
-    let top = bounds.origin.y + px(6. - 1.25 / 2.);
+    // As a browser fills it: each row of device pixels it covers as strong as the share of it covered.
+    let scale = window.scale_factor();
+    let top = (f32::from(bounds.origin.y) + 6. - 1.25 / 2.) * scale;
+    let foot = top + 1.25 * scale;
+    let rows: Vec<(f32, f32)> = (top.floor() as i32..foot.ceil() as i32)
+        .map(|row| row as f32)
+        .map(|row| {
+            (
+                row / scale,
+                (foot.min(row + 1.) - top.max(row)).clamp(0., 1.),
+            )
+        })
+        .collect();
     let mut piece = |from: f32, to: f32| {
-        window.paint_quad(fill(
-            Bounds::new(
-                point(bounds.origin.x + px(from), top),
-                size(px(to - from), px(1.25)),
-            ),
-            ink,
-        ));
+        for (row, share) in &rows {
+            window.paint_quad(fill(
+                Bounds::new(
+                    point(bounds.origin.x + px(from), px(*row)),
+                    size(px(to - from), px(1. / scale)),
+                ),
+                ink.opacity(*share),
+            ));
+        }
     };
     if solid {
         piece(start, end);
@@ -258,48 +271,6 @@ fn line(stage: LineStage, broken: bool, copied: bool, cx: &App) -> El {
             )
             .size_full(),
         )
-}
-
-/// The board's dots: `radial-gradient(circle, var(--line-2) 0.8px, transparent 1.2px)` every 14px, from its corner.
-pub(crate) fn dots(cx: &App) -> AnyElement {
-    let ink = colour(cx.theme().tokens.line_2);
-    div()
-        .absolute()
-        .top_0()
-        .left_0()
-        .size_full()
-        .child(
-            canvas(
-                |_, _, _| {},
-                move |bounds, _, window, _| {
-                    let (width, height) =
-                        (f32::from(bounds.size.width), f32::from(bounds.size.height));
-                    let mut y = 7.;
-                    while y - 1. < height {
-                        let mut x = 7.;
-                        while x - 1. < width {
-                            window.paint_quad(
-                                fill(
-                                    Bounds::new(
-                                        point(
-                                            bounds.origin.x + px(x - 1.),
-                                            bounds.origin.y + px(y - 1.),
-                                        ),
-                                        size(px(2.), px(2.)),
-                                    ),
-                                    ink,
-                                )
-                                .corner_radii(px(1.)),
-                            );
-                            x += 14.;
-                        }
-                        y += 14.;
-                    }
-                },
-            )
-            .size_full(),
-        )
-        .into_any_element()
 }
 
 /// The relay, drawn as Connect a workspace draws a connection. Decoration: the words beside it say what it shows.
@@ -461,8 +432,7 @@ impl RenderOnce for RelayWire {
                     .child(
                         card(far_icon, far_name, far_where.into())
                             .when(!on, |card| card.attr("data-pencil", "")),
-                    )
-                    .element(dots(cx)),
+                    ),
             )
     }
 }

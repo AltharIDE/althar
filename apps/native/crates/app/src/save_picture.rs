@@ -3,13 +3,16 @@
 //! picture's own name with the extension its bytes say. The window names no path, and nothing but a picture is written.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use althar_shell::places::pictures::{Asked, Kind};
 use althar_web::canvases::download_files::safe_name;
 use althar_window::host::PictureKept;
 use althar_words::words;
+use base64::Engine as _;
 use futures_lite::AsyncReadExt as _;
 use gpui_kit::AsyncApp;
+use gpui_kit::http_client::HttpClient;
 
 fn extension_of(kind: Kind) -> &'static str {
     match kind {
@@ -38,9 +41,22 @@ fn file_name(name: &str, kind: Kind) -> String {
     format!("{}.{}", safe_name(named), extension_of(kind))
 }
 
-/// The original's bytes; none where it can't be had.
-async fn original(address: &str, cx: &AsyncApp) -> Option<Vec<u8>> {
-    let client = cx.update(|cx| cx.http_client());
+/// The most a picture may take, its own bytes given in its address.
+const LARGEST: usize = 64 * 1024 * 1024;
+
+/// The bytes a data address of a picture's type gives; none for anything else.
+fn given(address: &str) -> Option<Vec<u8>> {
+    let (kind, bytes) = address
+        .strip_prefix("data:image/")?
+        .split_once(";base64,")?;
+    if !["png", "jpeg", "gif", "webp"].contains(&kind) || address.len() > LARGEST / 3 * 4 + 64 {
+        return None;
+    }
+    base64::engine::general_purpose::STANDARD.decode(bytes).ok()
+}
+
+/// The original's bytes, by the client its window draws it with; none where it can't be had.
+pub(crate) async fn original(address: &str, client: Arc<dyn HttpClient>) -> Option<Vec<u8>> {
     let answered = client.get(address, Default::default(), false).await.ok()?;
     if !answered.status().is_success() {
         return None;
@@ -74,13 +90,26 @@ fn write(bytes: &[u8], to: &Path) -> std::io::Result<()> {
     written
 }
 
-pub async fn save(address: String, name: String, cx: AsyncApp) -> PictureKept {
+pub async fn save(
+    address: String,
+    name: String,
+    client: Arc<dyn HttpClient>,
+    cx: AsyncApp,
+) -> PictureKept {
     let said = &words().main.app.save_picture;
-    // The whole picture, by Althar's own address for it: never a smaller copy, nor anywhere else.
-    if !Asked::of(&address).is_some_and(|asked| !asked.smaller) {
-        return PictureKept::Failed(said.cannot.to_owned());
-    }
-    let read = original(&address, &cx).await;
+    // The whole picture, by Althar's own address for it or as its own bytes: never a smaller copy, nor anywhere else.
+    let read = match Asked::of(&address) {
+        Some(asked) if !asked.smaller => original(&address, client).await,
+        Some(_) => return PictureKept::Failed(said.cannot.to_owned()),
+        None => match cx
+            .background_executor()
+            .spawn(async move { given(&address) })
+            .await
+        {
+            Some(bytes) => Some(bytes),
+            None => return PictureKept::Failed(said.cannot.to_owned()),
+        },
+    };
     let Some((kind, bytes)) = read.and_then(|bytes| Some((Kind::of(&bytes)?, bytes))) else {
         return PictureKept::Failed(said.not_found.to_owned());
     };
@@ -106,6 +135,17 @@ mod tests {
         assert_eq!(file_name("Before.JPEG", Kind::Webp), "Before.webp");
         assert_eq!(file_name("v1.2 report", Kind::Jpeg), "v1.2 report.jpg");
         assert_eq!(file_name(" ", Kind::Gif), "Picture.gif");
+    }
+
+    #[test]
+    fn a_picture_given_as_its_own_bytes_is_read_and_nothing_else_is() {
+        assert_eq!(
+            given("data:image/png;base64,aGVsbG8="),
+            Some(b"hello".to_vec())
+        );
+        assert_eq!(given("data:image/svg+xml;base64,aGVsbG8="), None);
+        assert_eq!(given("data:text/html;base64,aGVsbG8="), None);
+        assert_eq!(given("https://althar.ai/one.png"), None);
     }
 
     #[test]

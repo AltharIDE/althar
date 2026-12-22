@@ -3,9 +3,9 @@
 //! `InlineMarginsForOutside`), and a number as words ending where the item's content starts.
 
 use gpui_kit::{
-    App, BorderStyle, Bounds, Element, ElementId, GlobalElementId, InspectorElementId, LayoutId,
-    Pixels, Position, SharedString, Style, TextAlign, Window, baseline_in_line, point, px, quad,
-    size, transparent_black,
+    App, BorderStyle, Bounds, Element, ElementId, GlobalElementId, Hsla, InspectorElementId,
+    LayoutId, Pixels, Position, SharedString, Style, TextAlign, Window, baseline_in_line, point,
+    px, quad, size, transparent_black,
 };
 
 use super::value::ListType;
@@ -16,15 +16,23 @@ pub struct Marker {
     ordinal: usize,
     /// The item's padding before its content: its left and its top.
     padding: (f32, f32),
+    /// What `::marker` says its `color` is, over the item's.
+    ink: Option<Hsla>,
 }
 
 impl Marker {
     /// The marker of the `ordinal`th item (from 1) of a list of `list`, `None` for none.
-    pub fn new(list: ListType, ordinal: usize, padding: (f32, f32)) -> Option<Marker> {
+    pub fn new(
+        list: ListType,
+        ordinal: usize,
+        padding: (f32, f32),
+        ink: Option<Hsla>,
+    ) -> Option<Marker> {
         (list != ListType::None).then_some(Marker {
             list,
             ordinal,
             padding,
+            ink,
         })
     }
 }
@@ -80,7 +88,8 @@ impl Element for Marker {
         cx: &mut App,
     ) {
         // In the item's type, as the item's text has it here: its words, or for a shape the bullet it stands for.
-        let text = window.text_style();
+        let mut text = window.text_style();
+        text.color = self.ink.unwrap_or(text.color);
         let rem = window.rem_size();
         let font_size = text.font_size.to_pixels(rem);
         let scale = window.scale_factor();

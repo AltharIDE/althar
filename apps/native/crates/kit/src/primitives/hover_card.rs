@@ -809,15 +809,16 @@ impl Tipped for IconButton {
     fn tipped(self, id: impl Into<ElementId>, window: &mut Window, cx: &mut App) -> IconButton {
         let id: ElementId = id.into();
         let focus = focus_handle(&(id.clone(), "button").into(), window, cx);
-        self.track_focus(&focus)
-            .with_tooltip(move |button, props| named_by_tooltip(id, button, props, &focus))
+        let mut button = self.track_focus(&focus);
+        button.tip = Some(id);
+        button
     }
 }
 
 /// An icon button's own tooltip round it, `focus` its button's.
 pub(super) fn named_by_tooltip(
     id: ElementId,
-    button: AnyElement,
+    button: impl Opener,
     props: &IconButtonProps,
     focus: &FocusHandle,
 ) -> AnyElement {

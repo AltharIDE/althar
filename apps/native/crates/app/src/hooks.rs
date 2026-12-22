@@ -20,6 +20,7 @@
 //! - `canvas room <id>`: a canvas drawn as in its artifact's own room, its head's actions over it, answered once drawn;
 //! - `idle [ms]`: how many frames the window draws in `ms` (5000) with nothing asked of it, and the CPU they take;
 //! - `minimise` and `activate`: puts the window away, and brings it back before the others;
+//! - `served …`: a picture as the windows read it, and a screenshot as an agent asks for one (served.rs);
 //! - `running`: what moves for as long as work runs, beside the conversation on show;
 //! - `dictate [ms]`: hears the microphone for `ms` (500) and writes down what was said, as the window's dictation would:
 //!   how many moments it heard, how loud the loudest was, and the words;
@@ -114,6 +115,7 @@ mod app;
 mod back;
 mod hand;
 mod hold;
+mod served;
 mod timed;
 mod watch;
 
@@ -362,7 +364,8 @@ async fn heard_line(
     };
     if let Some(asked) = line.trim().strip_prefix("save picture ") {
         let (address, name) = asked.split_once(' ').unwrap_or((asked, "picture"));
-        let kept = crate::save_picture::save(address.into(), name.into(), cx.clone()).await;
+        let client = cx.update(|cx| cx.http_client());
+        let kept = crate::save_picture::save(address.into(), name.into(), client, cx.clone()).await;
         return said(match kept {
             PictureKept::Failed(why) => Err(why),
             kept => Ok(json!({ "kept": kept == PictureKept::Kept })),
@@ -850,6 +853,7 @@ async fn run(
         ["page", "link", url] => page_link(view, url, cx).await,
         ["page", "state"] => Ok(cx.update(page_state)),
         ["page", "eval", ..] => page_eval(line.splitn(3, ' ').nth(2).unwrap_or(""), cx).await,
+        ["served", ..] => served::answer(line, cx).await,
         ["inside", what, ..] => {
             let rest = line.splitn(3, ' ').nth(2).unwrap_or("");
             crate::page_hooks::answer(what, rest, view, window, cx).await
