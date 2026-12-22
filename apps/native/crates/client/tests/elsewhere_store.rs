@@ -301,13 +301,18 @@ fn keeps_a_paired_workspaces_relay_names_as_it_says_them() {
     }))
     .unwrap();
     store.save(&paired).unwrap();
-    store
-        .relayed(&paired.id, &["one".into(), "two".into()])
-        .unwrap();
+    let names = ["1", "2"].map(|of| format!("h-{}.eu.relay.example.com", of.repeat(32)));
+    store.relayed(&paired.id, &names).unwrap();
     assert_eq!(
         file(root.path())["homes"][0]["https"]["relays"],
-        json!(["one", "two"])
+        json!(names)
     );
+    // The file with a name no relay has isn't taken, as Electron takes none of it.
+    let mut wrong = paired.clone();
+    if let Reach::Https { https } = &mut wrong.reach {
+        https.relays = Some(vec!["one".into()]);
+    }
+    assert!(store.save(&wrong).is_err());
     store.relayed(&paired.id, &[]).unwrap();
     assert!(
         file(root.path())["homes"][0]["https"]
