@@ -10,6 +10,7 @@
 //! keeps the row the keys are on in sight as they move on the web (`scrollIntoView`); here the list scrolls by the
 //! wheel alone.
 
+use std::cell::Cell;
 use std::rc::Rc;
 
 use althar_kit::{
@@ -27,11 +28,11 @@ use althar_kit::{
 };
 use althar_words::words;
 use gpui_kit::{
-    AnyElement, App, ElementId, Focusable as _, InteractiveElement as _, IntoElement, MouseButton,
-    ParentElement as _, RenderOnce, Role, SharedString, StatefulInteractiveElement as _,
-    StyleRefinement, Styled, Subscription, Window,
+    AnyElement, App, Bounds, ElementId, Focusable as _, InteractiveElement as _, IntoElement,
+    MouseButton, ParentElement as _, Pixels, RenderOnce, Role, SharedString,
+    StatefulInteractiveElement as _, StyleRefinement, Styled, Subscription, Window,
     base::input::{Input, InputEditorStyle, InputEvent, InputState},
-    div,
+    canvas, div,
     prelude::FluentBuilder as _,
 };
 use serde::Deserialize;
@@ -299,10 +300,50 @@ pub struct AsidePill {
     searching: Option<bool>,
     on_searching_change: Option<OnShown>,
     on_search: Option<OnText>,
+    placed: Option<Placed>,
     style: StyleRefinement,
 }
 
+/// Where a part was last drawn, for who asks.
+type Placed = Rc<Cell<Option<Bounds<Pixels>>>>;
+
+/// The open aside's name as its pill had it, for a copy of it to go elsewhere: as wide and as high as its room.
+#[derive(IntoElement)]
+pub struct AsideGhost {
+    aside: Aside,
+}
+
+impl AsideGhost {
+    pub fn new(aside: Aside) -> AsideGhost {
+        AsideGhost { aside }
+    }
+}
+
+impl RenderOnce for AsideGhost {
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        // `.ghost`, over its own look (the renderer's Asides.module.css).
+        el(&STYLES, "heading")
+            .attr("aria-hidden", "true")
+            .style("width", "100%")
+            .style("max-width", "none")
+            .style("background", "var(--n-0)")
+            .style("box-shadow", "0 12px 30px rgb(0 0 0 / 0.2)")
+            .child(el(&STYLES, "name").tag("span").text(self.aside.title))
+            .child(
+                el(&STYLES, "chev")
+                    .tag("svg")
+                    .styling(Icon::new(IconName::ChevronD).size(12.)),
+            )
+    }
+}
+
 impl AsidePill {
+    /// Where its name is drawn, told each time it is.
+    pub fn placed(mut self, placed: Rc<Cell<Option<Bounds<Pixels>>>>) -> AsidePill {
+        self.placed = Some(placed);
+        self
+    }
+
     /// The coordinator's mark (made as often as it is drawn), the asides, the latest first, the one open by its id
     /// (`None` for the coordinator's conversation), and what picks one and starts one.
     pub fn new(
@@ -329,6 +370,7 @@ impl AsidePill {
             searching: None,
             on_searching_change: None,
             on_search: None,
+            placed: None,
             style: StyleRefinement::default(),
         }
     }
@@ -475,6 +517,7 @@ impl IntoEl for AsidePill {
             at_work,
             on_clear: self.on_clear.clone(),
             expanded: shown,
+            placed: self.placed.clone(),
         };
         let search = Search {
             id: (id.clone(), "search").into(),
@@ -577,6 +620,7 @@ struct Heading {
     at_work: bool,
     on_clear: Option<OnClear>,
     expanded: bool,
+    placed: Option<Placed>,
 }
 
 impl althar_kit::primitives::Opener for Heading {
@@ -610,6 +654,7 @@ impl RenderOnce for HeadingButton {
             at_work,
             on_clear,
             expanded,
+            placed,
         } = self.heading;
         let forced = forced::take(Kind::new("button"));
         let mut pressable = Pressable::new(id.clone(), name.clone(), forced);
@@ -649,6 +694,16 @@ impl RenderOnce for HeadingButton {
         }
         if new {
             heading = heading.attr("data-new", "true");
+        }
+        if let Some(placed) = placed {
+            heading = heading.element(
+                canvas(
+                    move |bounds, _, _| placed.set(Some(bounds)),
+                    |_, (), _, _| {},
+                )
+                .absolute()
+                .inset_0(),
+            );
         }
         match &open {
             None => heading = heading.element(mark(window, cx)),
