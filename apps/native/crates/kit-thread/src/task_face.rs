@@ -10,12 +10,13 @@ use althar_kit::{
     dom::{
         floats::{floats_host, hosting},
         stick::{SLACK, stick_to_bottom},
+        virtual_thread::VirtualThread as _,
     },
 };
 use gpui_kit::{
     AnyElement, App, ElementId, InteractiveElement as _, IntoElement, ParentElement as _,
-    RenderOnce, ScrollHandle, StatefulInteractiveElement as _, Styled as _, Window, div,
-    prelude::FluentBuilder as _, px,
+    RenderOnce, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
+    canvas, div, prelude::FluentBuilder as _, px,
 };
 
 use crate::{
@@ -23,7 +24,10 @@ use crate::{
     part::{Held, IntoEl},
     selecting::Selecting,
     thread::ThreadMeasure,
-    thread_navigator::ThreadNavigator,
+    thread_navigator::{
+        ThreadNavigator,
+        navigation::{self, ThreadStop},
+    },
     virtual_blocks::{Blocks, VirtualBlocks},
 };
 
@@ -125,11 +129,49 @@ impl TaskFace {
         self
     }
 
-    /// The thread's navigator, over the scroller's edge: the host gives it the scroller it walks.
+    /// The thread's navigator, over the scroller's edge, where it isn't the one its blocks give (`blocks`).
     pub fn navigator(mut self, navigator: ThreadNavigator) -> TaskFace {
         self.navigator = Some(navigator);
         self
     }
+}
+
+/// What the navigator reads of where the thread is: the stop being read, and whether there is any other place to go.
+fn place_of(blocks: &Blocks, stops: &[ThreadStop], cx: &App) -> (Option<SharedString>, bool) {
+    let active = navigation::active(stops, |key| blocks.message_top(key, cx));
+    (active, blocks.overflows())
+}
+
+/// The navigator of a thread drawn in part: a stop for each message of the person's, which takes them to it.
+fn navigator_of(id: impl Into<ElementId>, blocks: &Blocks, cx: &App) -> ThreadNavigator {
+    let stops = navigation::index(blocks.stops(cx));
+    let (active, overflow) = place_of(blocks, &stops, cx);
+    let blocks = blocks.clone();
+    ThreadNavigator::new(id, stops)
+        .active(active)
+        .overflow(overflow)
+        .on_go(move |stop, window, cx| {
+            blocks.bring_message(&stop.key, navigation::GO_OFFSET, cx);
+            window.refresh();
+        })
+}
+
+/// Draws the navigator again where the thread, laid out after it, turns out to be elsewhere than it was read to be, as it
+/// is when it first shows.
+fn reads_again(blocks: &Blocks, cx: &App) -> impl IntoElement {
+    let blocks = blocks.clone();
+    let stops = navigation::index(blocks.stops(cx));
+    let was = place_of(&blocks, &stops, cx);
+    canvas(
+        move |_, window, cx| {
+            if place_of(&blocks, &stops, cx) != was {
+                window.on_next_frame(|window, _| window.refresh());
+            }
+        },
+        |_, (), _, _| {},
+    )
+    .absolute()
+    .size_0()
 }
 
 impl RenderOnce for TaskFace {
@@ -184,7 +226,15 @@ impl IntoEl for TaskFace {
                 // like the thread growing.
                 .child(clear()),
         });
-        if let Some(navigator) = self.navigator {
+        let navigator = match (self.navigator, &blocks) {
+            (Some(navigator), _) => Some(navigator),
+            (None, Some(blocks)) => {
+                area = area.element(reads_again(blocks, cx));
+                Some(navigator_of((id.clone(), "navigator"), blocks, cx))
+            }
+            (None, None) => None,
+        };
+        if let Some(navigator) = navigator {
             area = area.child(navigator.into_el(window, cx));
         }
         if !at_bottom {

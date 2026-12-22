@@ -10,6 +10,7 @@ import { assert, it } from '@effect/vitest'
 import { Effect, Exit, Scope } from 'effect'
 
 import { workerExecution, type WorkerLedger } from '../../../src/api/workerWorkspace/execution'
+import { holdOn } from '../../../src/store/plans/workerWait'
 import type { WorkerOpening } from '../../../src/store/plans/workerExecution'
 import { repository, until } from '../../support/support'
 
@@ -642,8 +643,11 @@ const askable = (worker: ReturnType<typeof fakeWorker>) => {
   const tell = () => {
     if (state === 'asked' && worker.asked.runs.length === worker.asked.stopped + worker.asked.released) state = 'started'
   }
+  const list = () => worker.pool.list(projectId).map((one) => ({ ...one, sideBySide: true, busy: state !== undefined }))
   const pool: AgentWorkerPool = {
     ...worker.pool,
+    connected: list,
+    list,
     update: () => {
       state ??= 'asked'
       tell()
@@ -691,12 +695,8 @@ it.live('never stops a folder whose work isn’t pushed for an update: it lets i
     assert.isFalse(update.told())
     assert.strictEqual(worker.asked.released, 0)
     assert.deepInclude(service.enrolled?.()?.[0], { update: { state: 'waiting' }, updateWaitsFor: [{ worktree, why: 'commands' }] })
-    // What ran there ends, its work not pushed: the folder stays open, the worker's copy with it.
+    // Nothing else needs to ask for the update when the last use ends.
     yield* Scope.close(run, Exit.void)
-    assert.strictEqual(worker.asked.stopped, 0)
-    assert.isTrue(service.holds?.({ workerId, projectId, worktree }))
-    // Asked again, idle: its stream let go, never stopped, and the worker told to update, keeping the folder through it.
-    yield* service.update!(workerId)
     assert.strictEqual(worker.asked.released, 1)
     assert.strictEqual(worker.asked.stopped, 0)
     assert.isTrue(update.told())
@@ -704,6 +704,63 @@ it.live('never stops a folder whose work isn’t pushed for an update: it lets i
     assert.isTrue(service.holds?.({ workerId, projectId, worktree }))
   }),
 )
+
+it.live('lets the lead rejoin the folder holding an update even if its command ends during the start', () =>
+  Effect.gen(function* () {
+    const worktree = repository()
+    const worker = fakeWorker({ shares: true })
+    const update = askable(worker)
+    const service = workerExecution(
+      () => update.pool,
+      () => update.ledger,
+    )
+    const run = yield* Scope.make()
+    yield* service.startCommand!(command(worktree, opening(worktree))).pipe(Scope.provide(run))
+    yield* service.update!(workerId)
+    assert.isUndefined(holdOn(service, projectId, workerId, folderId))
+    assert.deepStrictEqual(holdOn(service, projectId, workerId, 'another'), { kind: 'updating' })
+    const reserved = service.reserve!(workerId, folderId)
+    assert.isDefined(reserved)
+    yield* Scope.close(run, Exit.void)
+    assert.strictEqual(worker.asked.released, 0)
+    const turn = yield* Scope.make()
+    const running = yield* service.open(lead(worktree)).pipe(Scope.provide(turn))
+    reserved!()
+    assert.isTrue(running.joined)
+    assert.lengthOf(worker.asked.runs, 1)
+    assert.isFalse(update.told())
+    yield* Scope.close(turn, Exit.void)
+    assert.isTrue(update.told())
+    assert.strictEqual(worker.asked.stopped, 0)
+    assert.deepStrictEqual(holdOn(service, projectId, workerId, folderId), { kind: 'updating' })
+  }),
+)
+
+for (const reserved of [false, true]) {
+  it.live(`releases an idle folder for an update ${reserved ? 'once a pending start is cancelled' : 'at once'}`, () =>
+    Effect.gen(function* () {
+      const worktree = repository()
+      const worker = fakeWorker({ shares: true })
+      const update = askable(worker)
+      const service = workerExecution(
+        () => update.pool,
+        () => update.ledger,
+      )
+      yield* Effect.scoped(service.open(lead(worktree)))
+      assert.strictEqual(worker.asked.released, 0)
+      const cancel = reserved ? service.reserve!(workerId, folderId) : undefined
+      yield* service.update!(workerId)
+      if (reserved) {
+        assert.isFalse(update.told())
+        assert.strictEqual(worker.asked.released, 0)
+        cancel!()
+      }
+      assert.isTrue(update.told())
+      assert.strictEqual(worker.asked.released, 1)
+      assert.strictEqual(worker.asked.stopped, 0)
+    }),
+  )
+}
 
 it.live('closes a task’s folder as the task moves off its worker, its work pushed first, and opens nothing there until it is done', () =>
   Effect.gen(function* () {

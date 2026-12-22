@@ -3,7 +3,7 @@
 //! `main/canvases/views.ts`), a WebSocket's among them; CEF's request handler never hears of a WebSocket, nor of WebRTC over
 //! TCP. This stands under the page's scripts, its frames and its workers alike, and judges an address as it resolves.
 //!
-//! What it joins goes on through the person's own proxy where the app says one (`Upstream`).
+//! What it joins goes on through the person's own proxies where the app says any (`Upstream`).
 
 use std::collections::HashSet;
 use std::io::{self, Read, Write};
@@ -26,8 +26,9 @@ const NOT_ALLOWED: u8 = 2;
 const UNREACHABLE: u8 = 4;
 const UNSUPPORTED: u8 = 7;
 
-/// The proxy a request to an address goes through, as the person's system says it; none for direct.
-pub type Upstream = Arc<dyn Fn(&str) -> Option<String> + Send + Sync>;
+/// The proxies a request to an address goes through, tried in turn, as the person's system says them: `http://`,
+/// `socks5://`, or `direct://` for none; an empty list is direct.
+pub type Upstream = Arc<dyn Fn(&str) -> Vec<String> + Send + Sync>;
 
 /// The ports of Althar's own listeners said so far. One is kept from canvases from then on, those open already too.
 #[derive(Clone, Default)]
@@ -165,19 +166,37 @@ fn reach(host: &str, port: u16, kept: &Kept, upstream: &Upstream) -> Result<TcpS
         host.to_owned()
     };
     let scheme = if port == 80 { "http" } else { "https" };
-    let through = (!is_loopback(host))
-        .then(|| upstream(&format!("{scheme}://{shown}:{port}/")))
-        .flatten();
-    if let Some(proxy) = through.and_then(|proxy| Url::parse(&proxy).ok())
-        && proxy.scheme() == "http"
-    {
-        match tunnelled(&proxy, &shown, port) {
+    let ways = if is_loopback(host) {
+        Vec::new()
+    } else {
+        upstream(&format!("{scheme}://{shown}:{port}/"))
+    };
+    if ways.is_empty() {
+        return directly(host, port, kept);
+    }
+    let mut refused = UNREACHABLE;
+    for way in &ways {
+        let Ok(proxy) = Url::parse(way) else { continue };
+        let there = match proxy.scheme() {
+            "direct" => directly(host, port, kept),
+            "http" => tunnelled(&proxy, &shown, port).map_err(|_| UNREACHABLE),
+            "socks5" => socksed(&proxy, host, port).map_err(|_| UNREACHABLE),
+            // One spoken to over TLS isn't yet.
+            _ => continue,
+        };
+        match there {
             Ok(there) => return Ok(there),
-            // One that tunnels to no plain HTTP: gone to directly.
-            Err(_) if port == 80 => {}
-            Err(_) => return Err(UNREACHABLE),
+            Err(why) => refused = why,
         }
     }
+    // Many a proxy tunnels to no plain HTTP: gone to directly.
+    if port == 80 && refused != NOT_ALLOWED {
+        return directly(host, port, kept);
+    }
+    Err(refused)
+}
+
+fn directly(host: &str, port: u16, kept: &Kept) -> Result<TcpStream, u8> {
     // A browser's own names for this computer, which the system may not know.
     let named = if host.to_ascii_lowercase().ends_with(".localhost") {
         "localhost"
@@ -202,13 +221,61 @@ fn connect(address: &SocketAddr) -> io::Result<TcpStream> {
     TcpStream::connect_timeout(address, CONNECTS)
 }
 
+/// A connection to a proxy.
+fn to_proxy(proxy: &Url, port: u16) -> io::Result<TcpStream> {
+    let mut at = proxy.socket_addrs(|| Some(port))?.into_iter();
+    let there = (at.find_map(|address| connect(&address).ok()))
+        .ok_or_else(|| io::Error::other("the proxy can't be reached"))?;
+    there.set_read_timeout(Some(CONNECTS))?;
+    Ok(there)
+}
+
+/// A way to `host` through the person's own SOCKS proxy, which looks its name up.
+fn socksed(proxy: &Url, host: &str, port: u16) -> io::Result<TcpStream> {
+    let failed = || io::Error::other("the proxy refused it");
+    let mut there = to_proxy(proxy, 1080)?;
+    there.write_all(&[5, 1, 0])?;
+    if read(&mut there)? != [5, 0] {
+        return Err(failed());
+    }
+    let mut asks = vec![5, 1, 0];
+    match host.parse::<IpAddr>() {
+        Ok(IpAddr::V4(address)) => {
+            asks.push(1);
+            asks.extend(address.octets());
+        }
+        Ok(IpAddr::V6(address)) => {
+            asks.push(4);
+            asks.extend(address.octets());
+        }
+        Err(_) => {
+            asks.push(3);
+            asks.push(u8::try_from(host.len()).map_err(|_| failed())?);
+            asks.extend(host.as_bytes());
+        }
+    }
+    asks.extend(port.to_be_bytes());
+    there.write_all(&asks)?;
+    let [_, answer, _, kind] = read(&mut there)?;
+    if answer != JOINED {
+        return Err(failed());
+    }
+    // Where it is joined from, which nothing here needs.
+    let long = match kind {
+        1 => 4,
+        4 => 16,
+        3 => usize::from(read::<1>(&mut there)?[0]),
+        _ => return Err(failed()),
+    };
+    there.read_exact(&mut vec![0; long + 2])?;
+    there.set_read_timeout(None)?;
+    Ok(there)
+}
+
 /// A way to `host` through the person's own proxy.
 fn tunnelled(proxy: &Url, host: &str, port: u16) -> io::Result<TcpStream> {
     let failed = |why: &str| io::Error::other(why.to_owned());
-    let mut at = proxy.socket_addrs(|| Some(80))?.into_iter();
-    let mut there = (at.find_map(|address| connect(&address).ok()))
-        .ok_or_else(|| failed("the proxy can't be reached"))?;
-    there.set_read_timeout(Some(CONNECTS))?;
+    let mut there = to_proxy(proxy, 80)?;
     let signed = if proxy.username().is_empty() {
         String::new()
     } else {
@@ -251,7 +318,7 @@ mod tests {
     use super::*;
 
     fn direct() -> Upstream {
-        Arc::new(|_: &str| None)
+        Arc::new(|_: &str| Vec::new())
     }
 
     /// Answers each connection with a word.
@@ -320,6 +387,24 @@ mod tests {
     }
 
     #[test]
+    fn it_goes_on_through_a_socks_proxy_or_directly_as_the_system_says() {
+        let far = server("far");
+        // Another gate stands in for the person's SOCKS proxy.
+        let socks = open(Kept::default(), direct()).unwrap();
+        let ways: Upstream = Arc::new(move |to: &str| {
+            if to.contains("inside") {
+                return vec!["direct://".to_owned()];
+            }
+            vec![format!("socks5://127.0.0.1:{socks}")]
+        });
+        let gate = open(Kept::default(), ways).unwrap();
+        // An address of this computer's own that no name says is, so it goes by the proxy.
+        assert_eq!(ask(gate, 3, b"0", far).1, "far");
+        assert_ne!(ask(gate, 3, b"inside.invalid", far).0, JOINED);
+        assert_ne!(ask(gate, 3, b"nowhere.invalid", far).0, JOINED);
+    }
+
+    #[test]
     fn it_goes_on_through_the_persons_own_proxy() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
@@ -334,7 +419,11 @@ mod tests {
         });
         let proxy: Upstream = Arc::new(move |to: &str| {
             assert_eq!(to, "https://cdn.example:443/");
-            Some(format!("http://me:p%40ss@127.0.0.1:{port}"))
+            vec![
+                // Nothing listens there: the next is tried.
+                "http://127.0.0.1:9".to_owned(),
+                format!("http://me:p%40ss@127.0.0.1:{port}"),
+            ]
         });
         let gate = open(Kept::default(), proxy).unwrap();
         let (answer, said) = ask(gate, 3, b"cdn.example", 443);

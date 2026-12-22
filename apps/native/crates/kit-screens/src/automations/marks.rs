@@ -2,13 +2,14 @@
 //! its runs as marks, each in the colour of what came of it.
 
 use althar_kit::{
+    control::focus_handle,
     css::{El, Module, el},
     foundations::{Icon, IconName, vocabulary::AutomationRunState},
     primitives::{LiveDot, LiveDotProps, Tooltip},
 };
 use gpui_kit::{
-    ElementId, InteractiveElement as _, IntoElement as _, Role, SharedString,
-    StatefulInteractiveElement as _, div, prelude::FluentBuilder as _,
+    App, ElementId, InteractiveElement as _, IntoElement as _, Role, SharedString,
+    StatefulInteractiveElement as _, Window, div, prelude::FluentBuilder as _,
 };
 
 use serde::Deserialize;
@@ -126,6 +127,8 @@ pub(super) fn run_marks(
     runs: &[AutomationRunMark],
     label: String,
     mark: impl Fn(&str, &str) -> String,
+    window: &mut Window,
+    cx: &mut App,
 ) -> El {
     let shown = runs.len().min(SHOWN);
     let mut marks = el(&STYLES, "marks")
@@ -145,7 +148,12 @@ pub(super) fn run_marks(
             (own.clone(), "tip"),
             el(&STYLES, mark_class(run.state))
                 .tag("i")
-                .on(div().id(own).role(Role::ListItem).aria_label(words.clone()))
+                .on(div()
+                    .id(own.clone())
+                    // Tab stops at each, which says what it was.
+                    .track_focus(&focus_handle(&own, window, cx).tab_stop(true))
+                    .role(Role::ListItem)
+                    .aria_label(words.clone()))
                 .observed()
                 .into_any_element(),
             words,

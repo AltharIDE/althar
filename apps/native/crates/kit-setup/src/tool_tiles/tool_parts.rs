@@ -7,6 +7,7 @@ use althar_kit::{
     css::{El, el},
     forced::{self, Kind},
     foundations::{Brand, BrandChip, BrandMark, Icon, IconName, ProjectMark},
+    motion::list_motion::Lists,
     observe::Observe as _,
     primitives::{
         Button, ButtonSize, ButtonVariant, Heading, HeadingLevel, Pressable, Problem, Skeleton,
@@ -106,6 +107,8 @@ pub struct ToolTile {
     on: bool,
     on_change: Option<Turn>,
     on_open: Option<Do>,
+    /// The lists it moves among, and what draws it again, still, as it fades once it is gone.
+    moves: Option<(Lists, Rc<dyn Fn() -> ToolTile>)>,
 }
 
 impl ToolTile {
@@ -125,7 +128,15 @@ impl ToolTile {
             on,
             on_change: None,
             on_open: None,
+            moves: None,
         }
+    }
+
+    /// Moves with its lists (`data-move`, the web's `ListMotion`): slides where they change order, rises in, and fades as
+    /// `still` draws it once it is gone.
+    pub fn moving(mut self, lists: &Lists, still: impl Fn() -> ToolTile + 'static) -> ToolTile {
+        self.moves = Some((lists.clone(), Rc::new(still)));
+        self
     }
 
     /// The name its words open the sheet by, where it isn't just its name: its name and its line's words.
@@ -177,11 +188,20 @@ impl RenderOnce for ToolTile {
         if let Some(on_open) = self.on_open {
             toggle = toggle.on_open(move |_, window, cx| on_open(window, cx));
         }
-        el(&STYLES, "cell")
+        let key = self.key.clone();
+        let cell = el(&STYLES, "cell")
             .attr("data-move", self.key.clone())
             .attr("data-tile", self.key)
-            .id((self.id, "cell"))
-            .element(toggle)
+            .id((self.id.clone(), "cell"));
+        match self.moves {
+            Some((lists, still)) => cell.on(div().id((self.id, "cell"))).finish(move |cell| {
+                (lists.item(key, cell))
+                    .copy(move |_, _| still().into_any_element())
+                    .into_any_element()
+            }),
+            None => cell,
+        }
+        .element(toggle)
     }
 }
 

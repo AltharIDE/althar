@@ -134,6 +134,8 @@ pub enum NewStart {
     Way(crate::features::new_project::draft::Way),
     /// A repository's address, chosen to clone.
     Pasted(String),
+    /// A folder of its workspace's computer, by its path: a WSL one picked on this PC, in its distro's window.
+    Folder(String),
 }
 
 /// The window's way, as its screens have it: asked from inside a screen's own update, it moves once that is over.
