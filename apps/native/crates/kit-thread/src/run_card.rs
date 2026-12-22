@@ -11,6 +11,7 @@
 //! (`useTailPosition` measures the rows the DOM drew); it follows the end while the reader is there, and stays put
 //! otherwise. A name's and a line's `title` have no counterpart.
 
+use std::cell::RefCell;
 use std::rc::Rc;
 
 use althar_kit::{
@@ -29,9 +30,9 @@ use althar_kit::{
 };
 use althar_words::{types::RunCardText, words};
 use gpui_kit::{
-    App, ElementId, InteractiveElement as _, IntoElement, ParentElement as _, RenderOnce, Role,
-    ScrollHandle, SharedString, StatefulInteractiveElement as _, Window, div,
-    prelude::FluentBuilder as _, px,
+    App, ElementId, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, RenderOnce,
+    Role, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, Window, canvas,
+    div, point, prelude::FluentBuilder as _, px,
 };
 use serde::Deserialize;
 
@@ -558,6 +559,39 @@ fn read(id: &ElementId, command: &str) -> El {
         .child(typed)
 }
 
+/// What a console had as it was last drawn, so a reader's place is kept as its oldest lines go, as a browser keeps it (its
+/// scroll anchoring).
+#[derive(Default)]
+struct Rows {
+    lines: Vec<String>,
+    /// Where each was laid, from the window's top.
+    tops: Rc<RefCell<Vec<Pixels>>>,
+}
+
+impl Rows {
+    /// The lines now: scrolled as far back as what went over them was tall, where the reader has left its end.
+    fn now(&mut self, lines: &[String], scroll: &ScrollHandle, at_bottom: bool) {
+        if self.lines == lines {
+            return;
+        }
+        let mut tops = self.tops.borrow_mut();
+        if !at_bottom
+            && let Some(gone) = gone_from(&self.lines, lines)
+            && let (Some(first), Some(kept)) = (tops.first(), tops.get(gone))
+        {
+            let offset = scroll.offset();
+            scroll.set_offset(point(offset.x, (offset.y + (*kept - *first)).min(px(0.))));
+        }
+        *tops = vec![px(0.); lines.len()];
+        self.lines = lines.to_vec();
+    }
+}
+
+/// How many of a console's oldest lines went, those after them still there; none where nothing of it is.
+fn gone_from(before: &[String], now: &[String]) -> Option<usize> {
+    (0..before.len()).find(|gone| now.starts_with(&before[*gone..]))
+}
+
 /// A line of what it printed, ended.
 fn line(class: Option<&'static str>, text: &str) -> El {
     let line = el(&TERMINAL, "line").tag("span");
@@ -598,9 +632,27 @@ impl RenderOnce for RunConsole {
         let writing = live.then(|| plain.pop().unwrap_or_default());
         let terminal = words().kit.thread.terminal;
 
+        let rows = window.use_keyed_state(child("rows"), cx, |_, _| Rows::default());
+        rows.update(cx, |rows, _| rows.now(&plain, &scroll, stick.at_bottom));
+        let tops = rows.read(cx).tops.clone();
+
         let mut out = el(&TERMINAL, "out").tag("pre");
-        for each in &plain {
-            out = out.child(line(is_terminal_error(each).then_some("err"), each));
+        for (at, each) in plain.iter().enumerate() {
+            let tops = tops.clone();
+            // Where it is laid, for when lines over it go.
+            let place = canvas(
+                move |bounds, _, _| {
+                    if let Some(top) = tops.borrow_mut().get_mut(at) {
+                        *top = bounds.top();
+                    }
+                },
+                |_, _, _, _| {},
+            );
+            out = out.child(
+                line(is_terminal_error(each).then_some("err"), each)
+                    .on(div().id(child(&format!("line-{at}"))))
+                    .finish(|line| line.child(place.absolute().inset_0()).into_any_element()),
+            );
         }
         if let Some(writing) = writing {
             out = out.child(
@@ -715,6 +767,15 @@ mod tests {
             stopped,
             last: None,
         }
+    }
+
+    #[test]
+    fn its_oldest_lines_go_and_the_rest_are_known_again() {
+        let lines = |of: &[&str]| of.iter().map(|line| (*line).to_owned()).collect::<Vec<_>>();
+        let before = lines(&["a", "b", "c"]);
+        assert_eq!(gone_from(&before, &lines(&["b", "c", "d", "e"])), Some(1));
+        assert_eq!(gone_from(&before, &lines(&["a", "b", "c", "d"])), Some(0));
+        assert_eq!(gone_from(&before, &lines(&["x", "y"])), None);
     }
 
     #[test]
