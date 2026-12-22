@@ -563,11 +563,7 @@ impl RenderOnce for SetupCommand {
         let shown = as_code_shows(&self.command);
         el(&STYLES, "command")
             .tag("span")
-            .child(
-                el(&STYLES, "commandText")
-                    .tag("code")
-                    .styling(Code::new().child(shown)),
-            )
+            .child(Code::el(shown).class(&STYLES, "commandText"))
             .element(CopyButton::new(sub(&self.id, "copy"), self.command).ghost(true))
             .child(said_copied())
     }

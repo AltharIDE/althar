@@ -112,6 +112,8 @@ const CARET_RESTS: std::time::Duration = std::time::Duration::from_secs(10);
 
 fn main() {
     let started = Instant::now();
+    #[cfg(feature = "test-hooks")]
+    hooks::fix_clock();
     let places = Places::here();
     // One Althar for each profile: a second launch hands its arguments to the first, which comes forward, and goes.
     let launches = match instance::claim(
