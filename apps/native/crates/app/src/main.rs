@@ -852,6 +852,8 @@ impl Shell {
                     reconnect: Rc::new(move |_, _| reconnecting.elsewhere.reconnect(&window)),
                     connect: Rc::new(move |_, cx| connecting.connect_dialog(cx)),
                     manage: Rc::new(move |_, cx| managing.manage(true, cx)),
+                    // The window's own to say.
+                    pair: None,
                 },
             )
         }
