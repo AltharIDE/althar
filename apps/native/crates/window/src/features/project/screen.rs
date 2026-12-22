@@ -21,6 +21,7 @@ use super::rooms::{HomeRoom, Pane, Room, home_of, shown_of, toggled};
 use super::talk_view::{Said, TalkScreen};
 use super::view::{On, ProjectIntent, ProjectShown, project};
 use crate::features::automations::view::AutomationsScreen;
+use crate::features::board::folds::BoardPlace;
 use crate::features::board::lanes::{lanes_of, yours_of};
 use crate::features::board::needs::{first_need_of, needs_of};
 use crate::features::board::screen::{BoardScreen, ChangesTeam, OpensArtifact, Talk};
@@ -226,8 +227,14 @@ impl ProjectScreen {
         // Settings read what trackers the project is on from its board.
         let settles = self.room == Room::Settings;
         let shows = self.shown && (panes.board || settles);
-        self.board
-            .update(cx, |board, cx| board.set_shown(shows, cx));
+        let place = match panes.talk && panes.board {
+            true => BoardPlace::Beside,
+            false => BoardPlace::Alone,
+        };
+        self.board.update(cx, |board, cx| {
+            board.set_place(place, cx);
+            board.set_shown(shows, cx);
+        });
         if settles && self.settings.is_none() {
             let make = self.makes_settings.clone();
             let settings = make(self.model.project_id(), self.board.clone(), cx);

@@ -52,6 +52,8 @@ pub struct BoardScreen {
     goes: Goes,
     /// What the window keeps: the lanes the person collapsed and Running's order, for every project alike.
     saved: Saved,
+    /// Whether it stands alone or beside the conversation: each keeps its own folds, and beside it the lanes are narrower.
+    place: BoardPlace,
     /// Which of Settled's shelves shows: what settled, or what was kept for later.
     shelf: Shelf,
     /// The project's own presses, which start and hold its plans.
@@ -105,6 +107,7 @@ impl BoardScreen {
             goes,
             saved,
             shelf: Shelf::default(),
+            place: BoardPlace::Alone,
             room,
             starting: State::new(HashSet::new(), &scope),
             asking: None,
@@ -132,6 +135,14 @@ impl BoardScreen {
 
     pub fn model(&self) -> &BoardModel {
         &self.model
+    }
+
+    /// Where it stands on its project's screen.
+    pub fn set_place(&mut self, place: BoardPlace, cx: &mut Context<BoardScreen>) {
+        if self.place != place {
+            self.place = place;
+            cx.notify();
+        }
     }
 
     /// It shows, or no longer does: what it holds of the store goes as it hides.
@@ -285,7 +296,7 @@ impl BoardScreen {
                 attention_id,
                 allow,
             } => self.run(actions.answer(&attention_id, allow, None, None)),
-            BoardIntent::Fold(next) => keep_folds(&self.saved, BoardPlace::Alone, next),
+            BoardIntent::Fold(next) => keep_folds(&self.saved, self.place, next),
             BoardIntent::Order(order) => keep_running_order(&self.saved, order),
             BoardIntent::Shelf(shelf) => self.shelf = shelf,
             BoardIntent::ShowOlder => self.model.show_older(),
@@ -434,7 +445,8 @@ impl Render for BoardScreen {
                     acting: &acting,
                     agent_name: &agent_name,
                     now: &self.now(),
-                    folds: &folds(&self.saved, BoardPlace::Alone),
+                    beside: self.place == BoardPlace::Beside,
+                    folds: &folds(&self.saved, self.place),
                     order: running_order(&self.saved),
                     arrived: self.model.arrived(),
                     more_settled: self.model.more_settled(),

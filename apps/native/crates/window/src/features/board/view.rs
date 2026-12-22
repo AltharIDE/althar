@@ -59,6 +59,9 @@ use crate::shared::tasks::waiting::ReadyTask;
 use crate::shared::tasks::{Waiting as Blocked, abandoned_blocker, blocker_words, is_folded};
 use crate::shared::words::{Brand, ago, clock};
 
+/// A lane's narrowest beside the conversation, in px (Project.module.css's `--lane-min`).
+const BESIDE: f32 = 186.;
+
 /// Which of Settled's tabs shows, while something is kept for later.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Shelf {
@@ -83,6 +86,8 @@ pub struct BoardShown<'a> {
     pub agent_name: &'a dyn Fn(Option<&str>) -> String,
     /// The time now, ISO, for countdowns and how long work has run.
     pub now: &'a str,
+    /// Beside the conversation, where its lanes may be narrower.
+    pub beside: bool,
     pub folds: &'a BoardFolds,
     pub order: RunningOrder,
     pub arrived: &'a Arrived,
@@ -1810,8 +1815,11 @@ pub fn board(shown: &BoardShown<'_>, on: On, on_move: OnMove) -> AnyElement {
         settled_lane(shown, &draw).into_any_element(),
     ];
     let on_folds = draw.on.clone();
-    Board::new("board", text().label, counts, columns)
-        .folds(kit_folds(shown.folds))
+    let mut kit = Board::new("board", text().label, counts, columns);
+    if shown.beside {
+        kit = kit.narrowest(BESIDE);
+    }
+    kit.folds(kit_folds(shown.folds))
         .on_folds_change(move |folds, window, cx| {
             on_folds(BoardIntent::Fold(window_folds(folds)), window, cx)
         })

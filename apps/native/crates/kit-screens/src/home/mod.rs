@@ -356,6 +356,9 @@ impl RenderOnce for Home {
                     cx,
                 );
                 let mut page = el(&STYLES, "page")
+                    // As tall as what it is laid in, which `.middle`'s share of it is worked out of: GPUI's layout takes no
+                    // height from a part's insets for what is inside it.
+                    .style("height", "100%")
                     .on(div().id((id.clone(), "page")).overflow_y_scroll())
                     .children(
                         self.elsewhere
