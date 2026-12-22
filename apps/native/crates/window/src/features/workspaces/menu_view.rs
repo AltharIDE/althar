@@ -5,7 +5,7 @@
 //! The chip that opens it is the renderer's own leading chip, by its `Workspaces.module.css`: the workspace's glyph,
 //! name and how its connection stands. Stood in for until they're ported: the chip's spinner while a workspace opens in
 //! its place and its dot where another needs the person, the violet dot before what waits on the person (the number
-//! alone), opening one apart, and the workers' and phones' items.
+//! alone), opening one apart, and the workers' items.
 
 use std::rc::Rc;
 
@@ -15,6 +15,7 @@ use althar_kit::foundations::{Icon, IconName};
 use althar_kit::primitives::{
     Align, Button, ButtonSize, Menu, MenuGroup, MenuItem, MenuSeparator, Spinner, SpinnerSize,
 };
+use althar_kit_chrome::chrome_button::ChromeButton;
 use althar_words::words;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -48,6 +49,8 @@ pub struct WorkspacesMenu {
     pub reconnect: Then,
     pub connect: Then,
     pub manage: Then,
+    /// Pairs a phone with the window's workspace, where the window may.
+    pub pair: Option<Then>,
 }
 
 fn glyph_of(workspace: &RemoteWorkspace) -> IconName {
@@ -114,6 +117,15 @@ pub fn workspaces_menu(given: WorkspacesMenu) -> El {
                 .styling(Icon::new(IconName::ChevronD).size(12.)),
         )
         .into_any_element();
+    // With no other workspace yet, the plug at the bar's end, for its first. Not wired: its ⇧⌘H, so it isn't said.
+    let leads = goes_elsewhere(&own, overview);
+    let chip = if leads {
+        chip
+    } else {
+        ChromeButton::new("workspaces-plug", IconName::Plug, text.label)
+            .compact(true)
+            .into_any_element()
+    };
     let saved = overview
         .map(|overview| overview.workspaces.clone())
         .unwrap_or_default();
@@ -155,11 +167,7 @@ pub fn workspaces_menu(given: WorkspacesMenu) -> El {
     }
     let mut menu = Menu::new("workspaces-menu", chip, text.label)
         .width(300.)
-        .align(if goes_elsewhere(&own, overview) {
-            Align::Start
-        } else {
-            Align::End
-        });
+        .align(if leads { Align::Start } else { Align::End });
     if let (Some(_), Some(problem)) = (&given.remote, &given.dropped) {
         let reconnect = given.reconnect.clone();
         let mut again = MenuItem::new(text.reconnect)
@@ -182,6 +190,13 @@ pub fn workspaces_menu(given: WorkspacesMenu) -> El {
             MenuItem::new(text.manage_workspaces)
                 .icon(IconName::Gear)
                 .on_select(move |_, window, cx| manage(window, cx)),
+        );
+    }
+    if let Some(pair) = given.pair.clone() {
+        menu = menu.child(MenuSeparator::new()).child(
+            MenuItem::new(text.pair_phone)
+                .icon(IconName::Phone)
+                .on_select(move |_, window, cx| pair(window, cx)),
         );
     }
     // Where the window's connection dropped, Reconnect beside the chip.

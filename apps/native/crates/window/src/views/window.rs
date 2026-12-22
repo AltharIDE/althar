@@ -20,6 +20,7 @@ use althar_kit::foundations::keys::primary_down;
 use althar_kit::text::Typed as _;
 use althar_kit::theme::ActiveTheme as _;
 use althar_store::store::{CollectionView, ShownById};
+use althar_store::sync::Runtime;
 use althar_store::wire::CollectionKey;
 use althar_words::words;
 use futures_lite::future::{BoxedLocal, FutureExt};
@@ -42,8 +43,11 @@ use crate::features::automations::view::AutomationsScreen;
 use crate::features::browser::pages::Pages;
 use crate::features::browser::tab_view::PageTabScreen;
 use crate::features::finder::screen::FinderOverlay;
+use crate::features::phones::view::PhonesDialog;
 use crate::features::project::screen::{MakesSettings, Rooms};
 use crate::features::project_settings::page::ProjectSettingsScreen;
+use crate::features::quit::{QuitAsked, QuitSaid};
+use crate::features::report::words::About;
 use crate::features::start::screen::StartScreen;
 use crate::features::tabs::bar_end::BarEnd;
 use crate::host::Hosted;
@@ -52,7 +56,9 @@ use crate::navigation::tabs::{self, TabPlace, Tabs};
 use crate::navigation::{At, Navigator, Place, REST, Resting, Shows, key_of};
 use crate::shared::composer::open_coordinator::Coordinators;
 use crate::shared::window::preferences::PreferenceStore;
+use crate::shared::words::workspace_name;
 use crate::state::Saved;
+use crate::views::around::Around;
 
 /// What the person asks of a workspace that couldn't open or stopped, which the app does.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -163,6 +169,10 @@ pub struct WindowView {
     /// Which project's coordinator is asked for, in each workspace: Home says words to one, its project's screen takes
     /// them.
     coordinators: HashMap<String, Coordinators>,
+    /// What is drawn round the whole window: Quit's question, Report a problem, the Feature flags menu.
+    around: Entity<Around>,
+    /// Pair a phone, while it is open.
+    phones: Option<Entity<PhonesDialog>>,
     /// The app's own preferences, one store for every screen.
     preferences: Rc<PreferenceStore>,
     /// What the settings hold from one section to another, in each workspace, while their tab is open.
@@ -209,6 +219,7 @@ impl WindowView {
         workspaces: Rc<Workspaces>,
         saved: Saved,
         host: Hosted,
+        runtime: Runtime,
         cx: &mut Context<WindowView>,
     ) -> WindowView {
         super::keep_host(host.clone(), cx);
@@ -239,6 +250,8 @@ impl WindowView {
             tabs: Tabs::new(saved.clone()),
             projects_read: RefCell::default(),
             saved,
+            phones: None,
+            around: cx.new(|cx| Around::new(runtime, host.clone(), cx)),
             preferences: PreferenceStore::new(host.clone()),
             settings: HashMap::new(),
             new_project: None,
@@ -468,7 +481,58 @@ impl WindowView {
                     end.read(cx).open_usage();
                 }
             }
+            Going::Report(about) => self.report(about, cx),
+            Going::PairPhone => self.pair_phone(cx),
         }
+    }
+
+    /// Asks Quit's question, over whatever the window shows; a window gone before it is answered is a cancel.
+    pub fn ask_quit(&self, asked: QuitAsked, answered: impl FnOnce(QuitSaid) + 'static, cx: &App) {
+        self.around.read(cx).quit.ask(asked, answered);
+    }
+
+    /// Whether the window may pair a phone with the workspace it is on.
+    pub(crate) fn pairs_phones(&self, cx: &App) -> bool {
+        self.live().is_some_and(|live| {
+            live.read(cx)
+                .workspace()
+                .calls()
+                .can_call("CreatePairingCode")
+        })
+    }
+
+    /// Pair a phone, with the workspace the window is on.
+    fn pair_phone(&mut self, cx: &mut Context<WindowView>) {
+        let Some(workspace) = self.live().map(|live| live.read(cx).workspace().clone()) else {
+            return;
+        };
+        let name = if workspace.id == HERE {
+            words().app.connections.workspace_menu.this_mac.to_owned()
+        } else {
+            let elsewhere = self.name_of(&workspace.id);
+            workspace_name(true, elsewhere.as_deref()).title
+        };
+        let me = cx.entity().downgrade();
+        self.phones = Some(cx.new(|cx| {
+            PhonesDialog::new(
+                workspace,
+                name,
+                move |_, cx| {
+                    let _ = me.update(cx, |this, cx| {
+                        this.phones = None;
+                        cx.notify();
+                    });
+                },
+                cx,
+            )
+        }));
+        cx.notify();
+    }
+
+    /// Reports a problem, from where the window is.
+    pub fn report(&self, about: About, cx: &App) {
+        let place = self.navigator.asked();
+        self.around.read(cx).report.ask(about, place);
     }
 
     /// A project's tab closes: kept closed, its screens let go, and where it was on show, the tab after it takes the
@@ -1243,6 +1307,14 @@ impl WindowView {
             }
             return true;
         }
+        // ⌘⌥⇧F, Ctrl+Alt+Shift+F off a Mac: the Feature flags menu, in a build from source.
+        if keystroke.key.eq_ignore_ascii_case("f")
+            && (modifiers.platform || modifiers.control)
+            && modifiers.alt
+            && modifiers.shift
+        {
+            return self.around.read(cx).flags.toggle();
+        }
         if self.bar_key(keystroke, cx) {
             return true;
         }
@@ -1314,9 +1386,10 @@ impl Render for WindowView {
             // The kit's root type, its face among it, which each part of the kit inherits.
             .root_type(cx.theme())
             .on_key_down(cx.listener(Self::key_down));
+        let around = self.around.clone();
         let workspace = self.navigator.asked().workspace.clone();
         if let Some(opening) = self.opening(&workspace) {
-            return root.child(opening).children(
+            return root.child(opening).child(around).children(
                 self.chrome
                     .bare_bar(window)
                     .map(|bar| div().absolute().top_0().left_0().w_full().child(bar)),
@@ -1324,7 +1397,7 @@ impl Render for WindowView {
         }
         // Before there is a project the window is all page.
         if let Some(start) = self.starting() {
-            return root.child(start.clone());
+            return root.child(start.clone()).child(around);
         }
         // Where the bar has the workspaces' chip, it says these itself, with Reconnect beside it.
         let standing = self
@@ -1396,6 +1469,8 @@ impl Render for WindowView {
                 self.finder_over(&workspace)
                     .map(|finder| div().absolute().top_0().left_0().size_full().child(finder)),
             )
+            .children(self.phones.clone())
+            .child(around)
     }
 }
 
