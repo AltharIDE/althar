@@ -3,7 +3,8 @@
 //!
 //! What holds a conversation keeps a [`Selection`] and draws the conversation in [`selectable`]. Each run of inline
 //! content the engine sets inside ([`super::inline::Inline`]) then says where it is in the document ([`Pick`]), is hit
-//! by the pointer and paints what of it is selected. Left out are what `user-select: none` is said of, and buttons.
+//! by the pointer and paints what of it is selected. Left out is what `user-select: none` is said of. A
+//! button's words go with those around them, and a press on it selects nothing.
 //!
 //! The selection is kept by the runs' own identities, so it stays on its words as the conversation is drawn again and
 //! scrolls. A run selected and then scrolled out of what a list draws is kept as it last was.
@@ -104,6 +105,35 @@ struct Run {
     bounds: Bounds<Pixels>,
     /// Whether it is on the page still, and not only kept for what is selected of it.
     drawn: bool,
+}
+
+impl Run {
+    /// Whether what is at `at` is a button's: the run's own, or one among its words.
+    fn pressed_a_button(&self, at: Point<Pixels>) -> bool {
+        let button = |stand: &Stand| stand.tree.node(stand.node).tag.as_ref() == "button";
+        if !self.bounds.contains(&at) {
+            return false;
+        }
+        if (self.pick.of.path().iter()).any(|up| up.tag.as_ref() == "button") {
+            return true;
+        }
+        let mut open = Vec::new();
+        for (piece, range) in self.pick.pieces.iter().zip(self.layout.items()) {
+            match piece {
+                PickPiece::Open(stand) => open.push(button(stand)),
+                PickPiece::Close => {
+                    open.pop();
+                }
+                PickPiece::Words if open.contains(&true) => {
+                    if (self.layout.bounds_of(range).iter()).any(|bounds| bounds.contains(&at)) {
+                        return true;
+                    }
+                }
+                _ => {}
+            }
+        }
+        false
+    }
 }
 
 /// A place in a run's text.
@@ -495,6 +525,11 @@ impl Selection {
         let Some(place) = self.nearest(at) else {
             return;
         };
+        // On a button's words, the press is the button's.
+        if (self.runs.iter()).any(|run| run.drawn && run.pressed_a_button(at)) {
+            self.clear(cx);
+            return;
+        }
         self.by = match clicks {
             0 | 1 => By::Letter,
             2 => By::Word,
