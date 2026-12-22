@@ -9,7 +9,9 @@ use gpui_kit::{
     ParentElement, Pixels, Refineable, RenderOnce, Role, SharedString, Size,
     StatefulInteractiveElement, Style, StyleRefinement, Styled, Subscription, TextStyleRefinement,
     Window,
-    base::input::{Input, InputEditorStyle, InputEvent, InputState, Textarea, TextareaState},
+    base::input::{
+        Input, InputEditorStyle, InputEvent, InputState, SelectAll, Textarea, TextareaState,
+    },
     baseline_in_line, div,
     prelude::FluentBuilder as _,
     px,
@@ -101,6 +103,8 @@ pub struct Field {
     focus_when: Option<Rc<Cell<bool>>>,
     forced: Forced,
     attrs: Vec<(SharedString, SharedString)>,
+    given_on: Option<SharedString>,
+    selects: bool,
     /// What the consumer sets on the root, as a `className` or a `style` does.
     style: StyleRefinement,
 }
@@ -134,6 +138,8 @@ impl Field {
             on_secondary_enter: None,
             focus_when: None,
             attrs: Vec::new(),
+            given_on: None,
+            selects: false,
             forced: forced::take(Kind::new(if area { "textarea" } else { "input" })),
             style: StyleRefinement::default(),
         }
@@ -212,6 +218,19 @@ impl Field {
     /// The words that describe it, as `aria-describedby` points at them: why what's in it will not do.
     pub fn description(mut self, description: impl Into<SharedString>) -> Field {
         self.description = Some(description.into());
+        self
+    }
+
+    /// What it holds chosen whole when [`focus_when`](Field::focus_when) gives it the focus, so typing replaces it.
+    pub fn selects_on_focus(mut self) -> Field {
+        self.selects = true;
+        self
+    }
+
+    /// Its value given again, as [`default_value`](Field::default_value) says it now, each time `key` changes: what a
+    /// controlled `<input>`'s owner does by setting `value`, in the one line the field keeps.
+    pub fn given_again_on(mut self, key: impl Into<SharedString>) -> Field {
+        self.given_on = Some(key.into());
         self
     }
 
@@ -411,6 +430,16 @@ impl RenderOnce for Field {
             // Given once what the field says it starts with, whoever made its line (`Field::state`), and whatever was put
             // in it before it was drawn stays.
             let given = window.use_keyed_state((self.id.clone(), "given"), cx, |_, _| false);
+            let key = window.use_keyed_state((self.id.clone(), "given-on"), cx, {
+                let key = self.given_on.clone();
+                move |_, _| key
+            });
+            if *key.read(cx) != self.given_on {
+                key.update(cx, |key, _| *key = self.given_on.clone());
+                let value = default.clone().unwrap_or_default();
+                line.update(cx, |input, cx| input.set_value(value, window, cx));
+                window.request_animation_frame();
+            }
             if !*given.read(cx) {
                 given.update(cx, |given, _| *given = true);
                 line.update(cx, |input, cx| {
@@ -517,6 +546,12 @@ impl RenderOnce for Field {
             && !disabled
         {
             kept.focus(cx).focus(window, cx);
+            if self.selects {
+                // Once the line is drawn and has the focus, as `field.select()` follows `focus()`.
+                window.on_next_frame(|window, cx| {
+                    window.dispatch_action(Box::new(SelectAll), cx);
+                });
+            }
         }
         let hovered = window.use_keyed_state((self.id.clone(), "hovered"), cx, |_, _| false);
         let hover = (*hovered.read(cx) || self.forced.hover) && !disabled;
