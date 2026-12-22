@@ -141,6 +141,12 @@ impl ControlCenter {
         }
     }
 
+    /// Its panel's name for a screen reader, in place of "Settings".
+    pub fn label(mut self, label: impl Into<SharedString>) -> ControlCenter {
+        self.popover = self.popover.label(label);
+        self
+    }
+
     pub fn width(mut self, width: f32) -> ControlCenter {
         self.popover = self.popover.width(width);
         self
