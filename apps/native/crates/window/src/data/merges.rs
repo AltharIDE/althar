@@ -215,11 +215,14 @@ fn press_of(one: &Pressed) -> String {
     format!("{} {}", one.task_id, one.at)
 }
 
+/// How a screen that shows them is told, while it is there.
+type Telling = Weak<dyn Fn()>;
+
 /// A workspace's merges, and the screens that show them.
 struct Shared {
     workspace: Weak<Workspace>,
     inner: Rc<RefCell<Inner>>,
-    screens: Rc<RefCell<Vec<Weak<dyn Fn()>>>>,
+    screens: Rc<RefCell<Vec<Telling>>>,
 }
 
 thread_local! {

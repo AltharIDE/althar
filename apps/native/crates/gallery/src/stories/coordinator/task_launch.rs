@@ -29,6 +29,7 @@ struct Kept {
     toward: Option<SharedString>,
     preset: Option<SharedString>,
     runs_on: Option<SharedString>,
+    held: Option<bool>,
 }
 
 fn task_launch(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
@@ -49,6 +50,18 @@ fn task_launch(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
     }
     if let (Some(value), Some(runs_on)) = (&now.runs_on, &mut data.runs_on) {
         runs_on.value = value.clone();
+        // `WorkerTaken`: back on this Mac, there is nothing wrong and it can start.
+        if value.as_ref() == "workspace" {
+            runs_on.problem = None;
+            data.start_disabled = false;
+        }
+    }
+    // `HeldWhileQueued`: held, it no longer says it is queued.
+    if let Some(held) = now.held {
+        data.held = Some(held);
+        if held {
+            data.queued = None;
+        }
     }
     let steps = data.steps.clone();
     let waits_for = data.waits_for.clone();
@@ -60,9 +73,13 @@ fn task_launch(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
     if let Some(on) = props.handler("onStart") {
         launch = launch.on_start(move |_, _, _, _| on.call(()));
     }
-    let held = props.handler("onHeldChange");
-    if let Some(on) = held {
-        launch = launch.on_held_change(move |next, _, _| on.call(next));
+    if let Some(on) = props.handler("onHeldChange") {
+        let held = kept.clone();
+        launch = launch.on_held_change(move |next, window, cx| {
+            on.call(next);
+            held.update(cx, |kept, _| kept.held = Some(next));
+            window.refresh();
+        });
     }
     let planned = kept.clone();
     launch = launch.on_steps_change(move |next, window, cx| {
