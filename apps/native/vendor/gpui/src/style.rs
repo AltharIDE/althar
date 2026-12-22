@@ -1089,6 +1089,9 @@ pub struct UnderlineStyle {
     /// Whether the underline should be wavy, like in a spell checker.
     pub wavy: bool,
 
+    /// How it is broken up, where it isn't wavy.
+    pub line: BorderStyle,
+
     /// How far below the baseline its top is, where its text is set by CSS
     /// (`text-underline-offset`, with the gap Chromium leaves under the baseline): a whole
     /// number of the device's pixels, worked out by who sets it. `None` puts it where the
@@ -1641,6 +1644,7 @@ mod tests {
                 thickness: px(2.),
                 color: Some(red()),
                 wavy: true,
+                line: Default::default(),
                 offset: None,
             }),
         };
@@ -1674,6 +1678,7 @@ mod tests {
                 thickness: px(4.),
                 color: None,
                 wavy: false,
+                line: Default::default(),
                 offset: None,
             }),
         };
@@ -1693,6 +1698,7 @@ mod tests {
                 thickness: px(4.),
                 color: None,
                 wavy: false,
+                line: Default::default(),
                 offset: None,
             }),
         };
