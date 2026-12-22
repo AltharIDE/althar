@@ -1840,6 +1840,23 @@ pub fn px_of(value: &str, reading: &Reading) -> Option<f32> {
     }
 }
 
+/// A CSS colour (`#5b4bd6`, `rgba(…)`, `color-mix(in oklab, …, var(--n-1))`) as `theme` has its tokens, where it is
+/// one that asks nothing of an element.
+pub fn colour_in(value: &str, theme: &'static tokens::Theme) -> Option<tokens::Rgba> {
+    let reading = Reading {
+        theme,
+        var: &|_| None,
+        viewport: (0., 0.),
+    };
+    match expand(terms(value), &reading, 0)?.as_slice() {
+        [one] => {
+            let read = gpui_kit::Rgba::from(colour_of(one, &reading)?);
+            Some(tokens::Rgba::new(read.r, read.g, read.b, read.a))
+        }
+        _ => None,
+    }
+}
+
 /// React's style key as CSS names it: `paddingTop` is `padding-top`, `WebkitLineClamp` `-webkit-line-clamp`.
 pub fn kebab(key: &str) -> String {
     if key.starts_with("--") {

@@ -70,10 +70,10 @@ use althar_shell::links::{
     DRAFT_LINK_TEXT, DraftLink, HeldLinks, LinkApp, LinkDoes, Refusal, link_among,
 };
 use althar_shell::places::task_folders::Starts;
-use althar_shell::preferences::Appearance;
 use althar_shell::preferences::flags::HeldFlags;
 use althar_shell::preferences::language::{put_language_in_use, saved_language, system_languages};
 use althar_shell::preferences::read_app_preferences;
+use althar_shell::preferences::{AccentSource, Appearance};
 use althar_shell::quit::{QuitAnswer, QuitTesting, Quitting};
 use althar_shell::runtime::{Runtime, RuntimeOptions, ToRuntime};
 use althar_shell::services::{Services, ServicesOptions, packaged};
@@ -119,7 +119,7 @@ fn main() {
     };
     let locale = language(&places);
     // How the desktop dresses a window, read while the rest starts.
-    let chrome = chrome::Chrome::start(&places.profile);
+    let chrome = Rc::new(chrome::Chrome::start(&places.profile));
     let preferences = read_app_preferences(&places.profile);
     // What Electron's main starts before its runtime: main.log, crash reports, usage data, attention, updates and Report
     // a problem (`althar_shell::services`).
@@ -291,6 +291,7 @@ fn main() {
             Appearance::System => "system",
         };
         window_host::show_appearance(chosen, cx);
+        window_host::show_accent(accent_source(&services), chrome.accent(), cx);
         let kept = Places::here();
         let data = window_host::DataPlaces {
             profile: kept.profile,
@@ -327,6 +328,7 @@ fn main() {
             window_host::Reaches {
                 flags,
                 runtime: runtime.clone(),
+                chrome: chrome.clone(),
                 updates: update_asks,
                 update_changes,
             },
@@ -484,7 +486,7 @@ fn main() {
 /// The app's own state: the workspaces, this computer's among them and those elsewhere, and the window.
 pub(crate) struct Shell {
     /// How the desktop dresses a window.
-    chrome: chrome::Chrome,
+    chrome: Rc<chrome::Chrome>,
     here: Rc<Here>,
     workspaces: Rc<Workspaces>,
     pub(crate) elsewhere: Rc<Elsewhere>,
@@ -661,6 +663,10 @@ impl Shell {
             while changes.recv().await.is_ok() {
                 cx.update(|cx| {
                     cx.set_global(shell.chrome.double_click());
+                    let source = accent_source(&shell.services);
+                    window_host::show_accent(source, shell.chrome.accent(), cx);
+                    // Settings says at its row where the accent can't be used.
+                    cx.refresh_windows();
                     let bar = chrome::window_chrome(&shell.chrome.now());
                     let windows: Vec<_> = (shell.os_windows().iter())
                         .flat_map(|window| window.views(cx))
@@ -1175,6 +1181,14 @@ fn ask_quit_in(
 
 /// This computer's workspace, as attention names it.
 const ATTENTION_HERE: &str = "local";
+
+/// Whose accent Settings › Appearance says: `system`, or Althar's own.
+fn accent_source(services: &Services) -> &'static str {
+    match services.preferences().now().accent {
+        AccentSource::System => "system",
+        AccentSource::Althar => "althar",
+    }
+}
 
 fn language(places: &Places) -> &'static str {
     let setting = saved_language(&places.profile);

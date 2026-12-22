@@ -23,6 +23,7 @@ use crate::shared::account::cloud_account::Picture;
 use crate::shared::computers::worker_host::WorkersHost;
 use crate::shared::items::files::Attached;
 use crate::shared::items::images::{PictureType, ReadImage, picture_url};
+use crate::shared::window::accent::Rgb;
 use crate::shared::window::preferences::Preferences;
 
 /// A repository found where people keep code: known by the shell's id and where it is, never by its path.
@@ -339,6 +340,17 @@ pub trait Host {
     /// Keeps one, by its key, and acts on it (`host.setPreference`): all of them as kept; none where it wasn't.
     fn set_preference(&self, _key: &str, _value: Value) -> BoxedLocal<Option<Preferences>> {
         async { None }.boxed_local()
+    }
+
+    /// Clears what every page beside a conversation kept (`host.pages.clearAll`), and whether it did; nothing where the
+    /// window has no pages.
+    fn clear_pages(&self) -> Option<BoxedLocal<bool>> {
+        None
+    }
+
+    /// The system's accent colour (`desktopChrome.accent`); none where it says none.
+    fn system_accent(&self) -> Option<Rgb> {
+        None
     }
 
     /// The languages Althar's words can be in, by tag (`host.languages`).

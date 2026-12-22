@@ -7,10 +7,12 @@
 //! don't grow in.
 
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use althar_client::elsewhere::model::{RemoteWorkspace, WorkspaceProjects};
-use althar_kit::css::{El, Module, el};
+use althar_kit::control::{focus_handle, focus_shows};
+use althar_kit::css::{El, Module, State, el};
 use althar_kit::foundations::{Icon, IconName, ProjectInk, ProjectMark};
 use althar_kit::primitives::{
     Align, Button, ButtonSize, ButtonVariant, Dialog, EscapeKey, Field, IconButton, IconButtonSize,
@@ -18,10 +20,11 @@ use althar_kit::primitives::{
     SpinnerSize,
 };
 use althar_words::{Part, words};
+use gpui_kit::Styled as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    App, ClipboardItem, Context, InteractiveElement, IntoElement, ParentElement, Render, Role,
-    StatefulInteractiveElement as _, Task, Window, div,
+    App, ClipboardItem, Context, Div, ElementId, FocusHandle, InteractiveElement, IntoElement,
+    ParentElement, Render, Role, Stateful, StatefulInteractiveElement as _, Task, Window, div,
 };
 
 use super::connect_view::identity;
@@ -57,6 +60,11 @@ pub struct ManageWorkspaces {
     key: Option<(String, KeySetup)>,
     /// What opens a workspace's window on New project, by its id (`local` this computer's), where the app gives it.
     new_project: Option<OnNew>,
+    /// Whose ⋯ menu is open.
+    more: HashMap<String, bool>,
+    /// What takes focus as it opens: the dialog itself, not its first project, so opening it puts none under Enter
+    /// (`useQuietFocus`).
+    quiet: Option<FocusHandle>,
 }
 
 /// How setting a security key up is going, in the browser.
@@ -92,6 +100,8 @@ impl ManageWorkspaces {
             copied: None,
             key: None,
             new_project: None,
+            more: HashMap::new(),
+            quiet: None,
         }
     }
 
@@ -130,18 +140,42 @@ fn ink_of(name: &str) -> ProjectInk {
     serde_json::from_value(serde_json::Value::String(name.to_owned())).unwrap_or(ProjectInk::Clay)
 }
 
+/// A button the engine draws on `host`, reached by Tab, with the kit's ring while the keyboard has it.
+pub(super) fn reached(
+    button: El,
+    id: impl Into<ElementId>,
+    window: &mut Window,
+    cx: &mut App,
+) -> (El, Stateful<Div>) {
+    let id = id.into();
+    let focus = focus_handle(&id, window, cx);
+    let shows = focus.is_focused(window) && focus_shows(window);
+    let host = div()
+        .id(id)
+        .role(Role::Button)
+        .track_focus(&focus.clone().tab_index(0).tab_stop(true));
+    (
+        button
+            .tag("button")
+            .state(State::Focus, shows)
+            .state(State::FocusVisible, shows),
+        host,
+    )
+}
+
 /// A workspace's projects, as marks; or why there are none to show.
 fn shelf(
     key: &str,
     projects: Option<WorkspaceProjects>,
     live: bool,
-    local: bool,
     open: Rc<dyn Fn(Option<String>)>,
     new: Option<Close>,
+    window: &mut Window,
+    cx: &mut App,
 ) -> El {
     let text = words().app.connections.manage_workspaces;
     let Some(projects) = projects else {
-        return el(&STYLES, "empty").tag("p").text(if local {
+        return el(&STYLES, "empty").tag("p").text(if key == "local" {
             text.unread_local
         } else {
             text.unread
@@ -168,14 +202,16 @@ fn shelf(
     for project in projects.list {
         let opening = open.clone();
         let id = project.id.clone();
+        let (button, host) = reached(
+            el(&STYLES, "project"),
+            format!("project-{key}-{}", project.id),
+            window,
+            cx,
+        );
         shelf = shelf.child(
             El::new().tag("li").child(
-                el(&STYLES, "project")
-                    .tag("button")
-                    .on(div()
-                        .id(format!("project-{key}-{}", project.id))
-                        .role(Role::Button)
-                        .on_click(move |_, _, _| opening(Some(id.clone()))))
+                button
+                    .on(host.on_click(move |_, _, _| opening(Some(id.clone()))))
                     .observed()
                     .child(
                         el(&STYLES, "mark").styling(
@@ -207,14 +243,16 @@ fn shelf(
     }
     let text = words().app.connections.manage_workspaces;
     shelf.when_some(new, |shelf, new| {
+        let (button, host) = reached(
+            el(&STYLES, "project").class(&STYLES, "adding"),
+            format!("project-{key}-new"),
+            window,
+            cx,
+        );
         shelf.child(
             El::new().tag("li").child(
-                el(&STYLES, "project")
-                    .class(&STYLES, "adding")
-                    .tag("button")
-                    .on(div()
-                        .id(format!("project-{key}-new"))
-                        .role(Role::Button)
+                button
+                    .on(host
                         .aria_label(text.new_project)
                         .on_click(move |_, window, cx| new(window, cx)))
                     .observed()
@@ -236,7 +274,7 @@ fn shelf(
 }
 
 impl ManageWorkspaces {
-    fn row(&self, row: Row, cx: &mut Context<ManageWorkspaces>) -> El {
+    fn row(&self, row: Row, window: &mut Window, cx: &mut Context<ManageWorkspaces>) -> El {
         let text = words().app.connections.manage_workspaces;
         let workspace = row.workspace.clone();
         let id = workspace.id.clone();
@@ -262,7 +300,17 @@ impl ManageWorkspaces {
             .size(IconButtonSize::Small),
             workspace.name.clone(),
         )
-        .align(Align::End);
+        .align(Align::End)
+        .on_open_change({
+            let (entity, id) = (cx.entity().downgrade(), id.clone());
+            move |open, _, cx| {
+                let id = id.clone();
+                let _ = entity.update(cx, |this, cx| {
+                    this.more.insert(id, open);
+                    cx.notify();
+                });
+            }
+        });
         if !row.own {
             let apart: Rc<dyn Fn()> = {
                 let (model, id) = (model.clone(), id.clone());
@@ -380,6 +428,7 @@ impl ManageWorkspaces {
         );
         el(&STYLES, "workspace")
             .tag("li")
+            .id(format!("workspace-{id}"))
             .child(
                 el(&STYLES, "head")
                     .child(
@@ -451,7 +500,14 @@ impl ManageWorkspaces {
                             })
                             .text(row.status.clone()),
                     )
-                    .element(menu.into_any_element()),
+                    // The ⋯ shows as the workspace is pointed at, holds the focus or has its menu open.
+                    .child(
+                        el(&STYLES, "more")
+                            .when(self.more.get(&id).copied() == Some(true), |more| {
+                                more.attr("data-state", "open")
+                            })
+                            .element(menu.into_any_element()),
+                    ),
             )
             .when_some(self.key_line(&id, cx), El::child)
             .child(if self.pairing.as_deref() == Some(id.as_str()) {
@@ -482,7 +538,6 @@ impl ManageWorkspaces {
                         &id,
                         row.projects,
                         row.live == Liveness::Live,
-                        false,
                         {
                             let close = close.clone();
                             Rc::new(move |project| {
@@ -491,6 +546,8 @@ impl ManageWorkspaces {
                             })
                         },
                         self.new_on(&id),
+                        window,
+                        cx,
                     ),
                 }
             })
@@ -603,7 +660,7 @@ impl ManageWorkspaces {
 impl Render for ManageWorkspaces {
     fn render(
         &mut self,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<ManageWorkspaces>,
     ) -> impl IntoElement {
         let text = words().app.connections.manage_workspaces;
@@ -641,30 +698,29 @@ impl Render for ManageWorkspaces {
                     "local",
                     model.local_projects(),
                     true,
-                    true,
                     {
                         let model = model.clone();
                         Rc::new(move |project| model.open("local", project.as_deref()))
                     },
                     self.new_on("local"),
+                    window,
+                    cx,
                 )),
         );
         for row in rows {
-            list = list.child(self.row(row, cx));
+            list = list.child(self.row(row, window, cx));
         }
+        let (button, host) = reached(el(&STYLES, "add"), "connect-workspace", window, cx);
         list = list.child(
             el(&STYLES, "workspace").tag("li").child(
-                el(&STYLES, "add")
-                    .tag("button")
+                button
                     .on({
                         let connect = self.connect.clone();
-                        div().id("connect-workspace").role(Role::Button).on_click(
-                            move |_, window, cx| {
-                                if let Some(connect) = &connect {
-                                    connect(window, cx);
-                                }
-                            },
-                        )
+                        host.on_click(move |_, window, cx| {
+                            if let Some(connect) = &connect {
+                                connect(window, cx);
+                            }
+                        })
                     })
                     .observed()
                     .child(
@@ -748,6 +804,9 @@ impl Render for ManageWorkspaces {
             }
         });
         let problem = model.problem();
+        let quiet = (self.quiet)
+            .get_or_insert_with(|| cx.focus_handle().tab_stop(false))
+            .clone();
         Dialog::new("manage-workspaces", text.title, move |window, cx| {
             close(window, cx)
         })
@@ -759,7 +818,8 @@ impl Render for ManageWorkspaces {
         .when_some(self.experimental.notice(&STYLES), |dialog, notice| {
             dialog.child(notice.into_any_element())
         })
-        .child(list.into_any_element())
+        .auto_focus(&quiet)
+        .child(div().w_full().track_focus(&quiet).child(list))
         .when_some(problem, |dialog, problem| {
             dialog.child(Problem::new("manage-problem", problem).into_any_element())
         })

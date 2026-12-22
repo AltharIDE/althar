@@ -8,7 +8,7 @@ use std::rc::{Rc, Weak};
 use std::sync::Arc;
 use std::time::Duration;
 
-use althar_kit::theme::{Appearance, Theme};
+use althar_kit::theme::{Appearance, Laid, Theme};
 use althar_shell::attention::notify::Allowed;
 use althar_shell::edge;
 use althar_shell::places::attachments::{Refused, measure};
@@ -40,6 +40,7 @@ use althar_window::shared::account::cloud_account::{
 use althar_window::shared::computers::worker_host::WorkersHost;
 use althar_window::shared::items::files::{Attached, Why};
 use althar_window::shared::items::images::{PictureType, ReadImage, picture_url};
+use althar_window::shared::window::accent::{Rgb, laid_accent};
 use althar_window::shared::window::preferences::Preferences;
 use althar_words::words;
 use base64::Engine as _;
@@ -47,6 +48,7 @@ use futures_lite::future::{BoxedLocal, FutureExt};
 use gpui_kit::{App, AsyncApp, PathPromptOptions, SharedString, Task};
 use serde_json::Value;
 
+use crate::chrome::Chrome;
 use crate::pictures::Sent as SentPictures;
 use crate::task_folders::AppTaskFolders;
 use crate::updating::{Done, UpdateAsk};
@@ -78,12 +80,27 @@ pub fn show_appearance(chosen: &str, cx: &mut App) {
     Theme::set(shows, cx);
 }
 
+/// Lays the system's accent over Althar's while Settings › Appearance says so and it keeps contrast (`SystemAccent.tsx`):
+/// `system`, or Althar's own.
+pub fn show_accent(source: &str, accent: Option<Rgb>, cx: &mut App) {
+    let laid = laid_accent(source, accent).map(|tokens| Laid {
+        light: tokens.light.into_iter().collect(),
+        dark: tokens.dark.into_iter().collect(),
+    });
+    Theme::lay(laid, cx);
+}
+
+/// Shows a preference's value in every window.
+type Shows = Rc<dyn Fn(&str, &mut App)>;
+
 /// Who hears something move, while they stand.
 type Hearers = Rc<RefCell<Vec<Weak<dyn Fn()>>>>;
 /// What of the app the window's asks reach, beside its services.
 pub struct Reaches {
     pub flags: Arc<HeldFlags>,
     pub runtime: Arc<Runtime>,
+    /// The desktop's word on Althar's windows, the system's accent among it.
+    pub chrome: Rc<Chrome>,
     pub updates: async_channel::Sender<UpdateAsk>,
     /// Each time what a window shows of Althar's update changed.
     pub update_changes: async_channel::Receiver<()>,
@@ -536,17 +553,28 @@ impl Host for AppHost {
     }
 
     fn set_preference(&self, key: &str, value: Value) -> BoxedLocal<Option<Preferences>> {
-        // Light or dark shows at once, as every change does; where it isn't kept, what was is put back below.
-        if key == "appearance" {
+        // Light or dark, and whose accent, show at once, as every change does; where it isn't kept, what was is put back
+        // below.
+        let shows: Option<Shows> = match key {
+            "appearance" => Some(Rc::new(show_appearance)),
+            "accent" => {
+                let chrome = self.reaches.chrome.clone();
+                Some(Rc::new(move |source, cx| {
+                    show_accent(source, chrome.accent(), cx)
+                }))
+            }
+            _ => None,
+        };
+        if let Some(shows) = shows.clone() {
             // A press holds the app while it is heard: shown as soon as it lets go, before the next frame.
             let wanted = value.as_str().unwrap_or_default().to_owned();
             let cx = self.cx.clone();
             (self.cx.foreground_executor())
-                .spawn(async move { cx.update(|cx| show_appearance(&wanted, cx)) })
+                .spawn(async move { cx.update(|cx| shows(&wanted, cx)) })
                 .detach();
         }
         let (services, key) = (self.services.clone(), key.to_owned());
-        let appearance = key == "appearance";
+        let accent = key == "accent";
         let keeping = self.behind(move || {
             let kept = services.preferences().set(&key, value);
             match kept {
@@ -563,13 +591,20 @@ impl Host for AppHost {
         let (services, cx) = (self.services.clone(), self.cx.clone());
         async move {
             let kept = keeping.await;
-            if appearance && kept.is_none() {
-                let was = as_the_window_reads(&services.preferences().now()).appearance;
-                cx.update(|cx| show_appearance(&was, cx));
+            if let Some(shows) = shows
+                && kept.is_none()
+            {
+                let was = as_the_window_reads(&services.preferences().now());
+                let was = if accent { was.accent } else { was.appearance };
+                cx.update(|cx| shows(&was, cx));
             }
             kept
         }
         .boxed_local()
+    }
+
+    fn system_accent(&self) -> Option<Rgb> {
+        self.reaches.chrome.accent()
     }
 
     fn languages(&self) -> Vec<String> {

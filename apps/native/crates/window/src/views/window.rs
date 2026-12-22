@@ -499,6 +499,13 @@ impl WindowView {
         {
             start.clone().update(cx, |start, cx| start.left(cx));
         }
+        // One settings page, whichever section it is on: another opens where the last stood.
+        if matches!(place.at, At::Settings { .. })
+            && !(matches!(from.at, At::Settings { .. }) && from.workspace == place.workspace)
+            && let Some(settings) = self.settings.get(&place.workspace)
+        {
+            settings.read(cx).at_top();
+        }
         if let At::Settings { worker, .. } = &place.at
             && let Some(Screen::Settings(settings)) = self.screens.get(&screen_key)
         {

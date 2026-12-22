@@ -527,6 +527,10 @@ impl RenderOnce for Dialog {
                     .min_h(px(0.))
                     .overflow_y_scroll()
                     .mb(px(-UNDER))
+                    // Out to the dialog's own edges, which are what cuts what scrolls: a control's focus ring at the
+                    // end of a row stays whole.
+                    .mx(px(-22.))
+                    .px(px(22.))
                     .pt(px(20.))
                     .child(head)
                     .children(description)

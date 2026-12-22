@@ -38,6 +38,7 @@ use super::task_folder_place::TaskFolderPlaceModel;
 use crate::features::report::words::About;
 use crate::host::{Hosted, NotificationsShown, PlaceTrouble, PlacedBy, Platform, StoragePlace};
 use crate::shared::code::open_in::EditorList;
+use crate::shared::window::accent::{SystemAccentState, system_accent_state};
 use crate::shared::window::preferences::PreferencesModel;
 use crate::shared::window::update::UpdateModel;
 use crate::shared::words::{device, short_folder};
@@ -51,6 +52,15 @@ const COMMUNITY: &str = "https://discord.gg/QA2g8MwKda";
 
 /// The most agents the person can have work at once (the contract's `MOST_AT_ONCE`).
 pub(super) const MOST_AT_ONCE: u32 = 16;
+
+/// Whether what every page beside a conversation kept is being cleared, or was, from here.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Clearing {
+    #[default]
+    No,
+    Clearing,
+    Cleared,
+}
 
 fn glyph(name: IconName) -> Icon {
     Icon::new(name).size(15.)
@@ -102,6 +112,24 @@ pub fn appearance(model: &PreferencesModel, host: &Hosted) -> Vec<AnyElement> {
     let own = &words().app.settings.appearance;
     let now = model.now();
     let (theme, accent, language) = (model.clone(), model.clone(), model.clone());
+    // Whose accent, saying where the system's can't be used.
+    let mut whose = choosing(
+        "accent",
+        t.accent.to_owned(),
+        vec![
+            ("althar", t.accent_althar.to_owned()),
+            ("system", t.accent_system(device().the)),
+        ],
+        now.accent.clone(),
+        move |value, _, _| accent.set("accent", value.to_string()),
+    );
+    if now.accent == "system" {
+        whose = match system_accent_state(host.system_accent()) {
+            SystemAccentState::Used => whose,
+            SystemAccentState::None => whose.note(t.accent_none(device().the)),
+            SystemAccentState::Illegible => whose.note(t.accent_illegible(device().the)),
+        };
+    }
     let mut list = SettingList::new()
         .rows(choosing(
             "theme",
@@ -114,16 +142,7 @@ pub fn appearance(model: &PreferencesModel, host: &Hosted) -> Vec<AnyElement> {
             now.appearance.clone(),
             move |value, _, _| theme.set("appearance", value.to_string()),
         ))
-        .rows(choosing(
-            "accent",
-            t.accent.to_owned(),
-            vec![
-                ("althar", t.accent_althar.to_owned()),
-                ("system", t.accent_system(device().the)),
-            ],
-            now.accent.clone(),
-            move |value, _, _| accent.set("accent", value.to_string()),
-        ));
+        .rows(whose);
     let offered = host.languages();
     if offered.len() > 1 {
         let mut options = vec![(SharedString::from("system"), own.language_system.to_owned())];
@@ -244,7 +263,12 @@ pub fn notifications(
 
 /* ---- the editor, and the pages beside conversations ---- */
 
-pub fn editor_and_browser(model: &PreferencesModel, editors: &Rc<EditorList>) -> Vec<AnyElement> {
+pub fn editor_and_browser(
+    model: &PreferencesModel,
+    editors: &Rc<EditorList>,
+    clearing: Clearing,
+    on_clear: impl Fn(&mut Window, &mut App) + 'static,
+) -> Vec<AnyElement> {
     let t = &words().app.settings.setting;
     let now = model.now();
     let mut parts = Vec::new();
@@ -283,7 +307,10 @@ pub fn editor_and_browser(model: &PreferencesModel, editors: &Rc<EditorList>) ->
         alike(&now.browser_cookies).unwrap_or(CookieKeep::Task),
     )
     .on_links(move |value, _, _| links.set("browserLinks", value.name()))
-    .on_keep(move |value, _, _| keep.set("browserCookies", value.name()));
+    .on_keep(move |value, _, _| keep.set("browserCookies", value.name()))
+    .clearing(clearing == Clearing::Clearing)
+    .cleared(clearing == Clearing::Cleared)
+    .on_clear(on_clear);
     parts.push(
         SettingGroup::new("browser-group", t.page_beside_conversations)
             .child(browser)
