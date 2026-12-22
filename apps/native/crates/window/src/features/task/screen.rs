@@ -1277,7 +1277,9 @@ impl TaskScreen {
         let undoing = busy
             || self.conversation().pending()
             || self.conversation().busy().contains(presses::UNDO);
+        self.opened.set_away(head.task.worker_id.is_some());
         let draws = Rc::new(Draws {
+            own_app: self.opened.own_app(),
             thread_id: self.thread_id.clone(),
             task_id: Some(head.task.id.clone()),
             project: head.project.name.clone(),

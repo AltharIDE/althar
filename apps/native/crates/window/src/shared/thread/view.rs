@@ -84,8 +84,10 @@ use crate::shared::cards::run_of::RunOpen;
 use crate::shared::cards::run_of::run_failed;
 use crate::shared::code::view::SaidIn;
 use crate::shared::composer::kit::commented_lines;
+use crate::shared::files::own_app::OwnApp;
+use crate::shared::files::shown::shows_file;
 use crate::shared::items::files::file_attachments;
-use crate::shared::items::handed::{Handed, HandedFile, Ran, bytes_text, lines_of};
+use crate::shared::items::handed::{Handed, HandedFile, Ran, bytes_text, is_table, lines_of};
 use crate::shared::items::images::Previews;
 use crate::shared::models::catalog::ModelInfo;
 use crate::shared::models::model_names::ModelNames;
@@ -261,6 +263,8 @@ pub type DrawAutomation = Rc<dyn Fn(&str, &althar_contract::HeardAutomationCard)
 
 /// What every block of a thread is drawn with.
 pub struct Draws {
+    /// Opens a file handed back in the app its kind has, where it is on this computer.
+    pub own_app: Option<Rc<OwnApp>>,
     pub thread_id: String,
     /// The task whose thread it is: its own run there doesn't say where it runs.
     pub task_id: Option<String>,
@@ -1088,15 +1092,29 @@ impl Draws {
         }
         for file in &handed.files {
             // kit: a table's own first rows, once the window reads tables (`ReadTable`).
+            // One Althar shows, a PDF, a workbook, a film, opens beside the thread as what it is.
+            let shows = file.local.is_some() && !is_table(&file.shown) && shows_file(&file.shown);
+            let own_app = (self.own_app.as_ref()).filter(|app| shows && app.opens(&file.whole));
+            let text = &words().kit.files.file_panel;
             let props = FileArtifactProps {
                 path: file.shown.clone().into(),
+                source: shows.then(|| file.whole.clone().into()),
                 kind: file.kind.clone().into(),
                 size: file.size.clone().map(Into::into),
+                error: own_app
+                    .filter(|app| app.unopened(&file.whole))
+                    .map(|_| text.unopened.into()),
+                shows,
                 ..FileArtifactProps::default()
             };
-            held.push(Held::any(
-                self.opens(FileArtifact::new(id_of("file", &file.id), props), file),
-            ));
+            let artifact = FileArtifact::new(id_of("file", &file.id), props);
+            held.push(Held::any(match own_app {
+                Some(app) => {
+                    let (app, whole) = (app.clone(), file.whole.clone());
+                    (artifact.opens_in(text.open_app)).on_open(move |_, _| app.open(&whole))
+                }
+                None => self.opens(artifact, file),
+            }));
         }
         held
     }
