@@ -777,7 +777,8 @@ fn moves_itself(recorder: &Recorder, key: &Key) -> bool {
     // What the kit's CSS engine draws, it says itself, as the web's capture reads an element's own style: its own opacity
     // and transform changed, or its size or its colours did where an animation or a transition of its own ran.
     if let Some(own) = moves_as_styled(&pairs) {
-        let styled = pairs.iter().all(|(row, _)| row.styled);
+        let sure = |row: &Row| row.styled || row.moves.is_some_and(|moves| moves.sure);
+        let styled = pairs.iter().all(|(row, _)| sure(row));
         if own || styled {
             return own;
         }

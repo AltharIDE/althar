@@ -69,6 +69,9 @@ pub struct Moves {
     /// Whether what moves it is the `translate` and `scale` of an animation that takes it away, which the web's
     /// capture doesn't undo where it reads a gone element's box.
     pub kept: bool,
+    /// Whether `ran` is the whole of it: its component knows when a transition of its size ran, which the engine
+    /// doesn't ease, so a size that changed otherwise is its content's.
+    pub sure: bool,
 }
 
 impl Moves {
@@ -86,6 +89,7 @@ impl Moves {
             turns: self.turns + by.turns,
             ran: self.ran || by.ran,
             kept: self.kept || by.kept,
+            sure: self.sure || by.sure,
         }
     }
 }
@@ -116,6 +120,7 @@ impl Default for Moves {
             turns: 0.,
             ran: false,
             kept: false,
+            sure: false,
         }
     }
 }
@@ -151,6 +156,23 @@ pub fn say_focus(focus: gpui_kit::FocusHandle) {
     }
     #[cfg(not(feature = "test-support"))]
     let _ = focus;
+}
+
+/// Says of the part observed next whether a transition of its size ran since it was first drawn, one the engine
+/// doesn't ease (a fold's `grid-template-rows`, which goes at once).
+pub fn say_ran(ran: bool) {
+    #[cfg(feature = "test-support")]
+    {
+        let mut said = recording::SAID.take().unwrap_or_default();
+        said.moves = Some(Moves {
+            ran,
+            sure: true,
+            ..said.moves.unwrap_or_default()
+        });
+        recording::SAID.set(Some(said));
+    }
+    #[cfg(not(feature = "test-support"))]
+    let _ = ran;
 }
 
 /// Forgets what was said for a part that wasn't observed after all.
