@@ -202,8 +202,9 @@ fn turns_off_and_on_at_once_naming_the_revision_it_showed() {
     model.run_now();
     opened.runtime.run();
     let seen = json!({ "automationId": "auto1", "revision": 4 });
-    assert_eq!(asked(&opened, "TurnOnAutomation"), [seen.clone()]);
-    assert_eq!(asked(&opened, "RunAutomationNow"), [seen]);
+    for tag in ["TurnOnAutomation", "RunAutomationNow"] {
+        assert_eq!(asked(&opened, tag), std::slice::from_ref(&seen));
+    }
     assert_eq!(
         asked(&opened, "PauseAutomation"),
         [json!({ "automationId": "auto1" })]
@@ -315,7 +316,7 @@ fn a_new_one_says_what_it_needs_and_is_made_off_or_on() {
     let opened = opened();
     opened
         .calls
-        .answer("MakeAutomation", |_| Ok(json!("auto9")));
+        .answer("MakeAutomation", |_| Ok(json!({ "automationId": "auto9" })));
     let new = NewAutomationModel::new(opened.workspace.clone(), "p1", lead(), None, &opened.scope);
     assert!(!new.check());
     assert!(new.missing());

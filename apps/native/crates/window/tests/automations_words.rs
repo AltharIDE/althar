@@ -8,22 +8,22 @@ use althar_window::features::automations::lead::usual_lead;
 use althar_window::features::automations::model::blank_definition;
 use althar_window::features::automations::words::*;
 use althar_window::shared::words::device;
-use jiff::Zoned;
+use jiff::ZonedDateTime;
 use jiff::civil::date;
 use jiff::tz::TimeZone;
 use serde_json::{Value, json};
 
 /// On this computer's clock, here Budapest's: a day of September 2026.
-fn local(day: i64, hours: i8, minutes: i8) -> Zoned {
+fn local(day: i64, hours: i8, minutes: i8) -> ZonedDateTime {
     date(2026, 9, 1)
         .at(hours, minutes, 0, 0)
         .checked_add(jiff::Span::new().days(day - 1))
         .expect("a day")
-        .to_zoned(TimeZone::get("Europe/Budapest").expect("a zone"))
+        .to_zoned_datetime(TimeZone::get("Europe/Budapest").expect("a zone"))
         .expect("a time")
 }
 
-fn iso(at: &Zoned) -> String {
+fn iso(at: &ZonedDateTime) -> String {
     at.timestamp().to_string()
 }
 
@@ -267,21 +267,21 @@ fn works_out_when_a_schedule_comes_next() {
 
 #[test]
 fn says_when_it_runs_next_as_a_sentence_reads_it() {
-    let next = |at: Zoned| next_words(&at, &noon());
+    let next = |at: ZonedDateTime| next_words(&at, &noon());
     assert_eq!(next(local(29, 14, 0)), "today at 14:00");
     assert_eq!(next(local(29, 22, 5)), "tonight at 22:05");
     assert_eq!(next(local(30, 2, 0)), "tonight at 2:00");
     assert_eq!(next(local(30, 9, 0)), "tomorrow at 9:00");
     assert_eq!(next(local(32, 16, 0)), "on Friday at 16:00");
     assert_eq!(next(local(40, 9, 0)), "on 10 Oct at 9:00");
-    let short = |at: Zoned| next_short(&iso(&at), &noon());
+    let short = |at: ZonedDateTime| next_short(&iso(&at), &noon());
     assert_eq!(short(local(30, 9, 0)), "Next tomorrow 9:00");
     assert_eq!(short(local(32, 16, 0)), "Next on Friday 16:00");
 }
 
 #[test]
 fn says_when_a_run_was() {
-    let was = |at: Zoned| run_at(&iso(&at), &noon());
+    let was = |at: ZonedDateTime| run_at(&iso(&at), &noon());
     assert_eq!(was(local(29, 9, 2)), "Today 9:02");
     assert_eq!(was(local(28, 9, 0)), "Yesterday 9:00");
     assert_eq!(was(local(25, 16, 0)), "Fri 16:00");
@@ -401,7 +401,7 @@ fn is_off_paused_running_or_on_with_when_it_runs_next() {
             Dot::Off
         )
     );
-    let running = |state: &str, at: Zoned| json!({ "latest": [run_wire(json!({ "state": state, "at": iso(&at) }))] });
+    let running = |state: &str, at: ZonedDateTime| json!({ "latest": [run_wire(json!({ "state": state, "at": iso(&at) }))] });
     assert_eq!(
         stands(running("running", local(29, 9, 21)), false),
         same(Tone::Live, "Running since 9:21", Dot::On)

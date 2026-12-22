@@ -2,7 +2,7 @@
 //! their latest planned task's work went to, while its agent can work; else the first agent that can, on its own model.
 //! They change it on the card, as on a plan's.
 
-use althar_contract::{AgentStatus, AutomationStep, PlanStepKey, TaskPlan, ThreadItem};
+use althar_contract::{AgentStatus, AutomationStep, BoardTaskPlan, PlanStepKey, ThreadItem};
 
 fn step(agent_id: &str, model: Option<String>, effort: Option<String>) -> AutomationStep {
     AutomationStep {
@@ -14,7 +14,7 @@ fn step(agent_id: &str, model: Option<String>, effort: Option<String>) -> Automa
 }
 
 /// The lead of a plan, where its agent can work.
-fn lead_of(plan: &TaskPlan, agents: &[AgentStatus]) -> Option<AutomationStep> {
+fn lead_of(plan: &BoardTaskPlan, agents: &[AgentStatus]) -> Option<AutomationStep> {
     let lead = plan
         .steps
         .iter()

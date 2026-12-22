@@ -140,7 +140,7 @@ impl AutomationsModel {
         });
         reads.set::<AppSettings>(&settings, |was| {
             Some(AppSettings {
-                automations_paused: Some(paused),
+                automations_paused: paused,
                 ..was?.clone()
             })
         });
@@ -600,8 +600,8 @@ impl NewAutomationModel {
                 inner.error = answer.as_ref().err().map(Failed::words);
             });
             read_again(&reads, &project_id, None);
-            if let Ok(id) = answer {
-                made(id);
+            if let Ok(answer) = answer {
+                made(answer.automation_id);
             }
         });
     }
