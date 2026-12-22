@@ -11,6 +11,7 @@ pub mod not_open;
 pub mod project_repositories;
 pub mod project_task_rules;
 pub mod welcome;
+pub mod whats_new;
 
 pub use automations::{AutomationPage, AutomationPageProps, Automations, AutomationsProps};
 pub use home::{ChatBar, ChatBarProject, Home, HomeEvent, HomeNeed, HomeOpenChat};
@@ -22,3 +23,7 @@ pub use not_open::{ApiVersionMismatch, DataNotMoved, OpenFailed, ProfileInUse, S
 pub use project_repositories::ProjectRepositories;
 pub use project_task_rules::{Naming, ProjectTaskRules};
 pub use welcome::{Welcome, WelcomeBring, WelcomeError, WelcomeProps, WelcomeStep, welcome_text};
+pub use whats_new::{
+    FeatureArt, FeatureWay, FollowKind, FollowLink, ReleaseNotes, WhatsNew, WhatsNewFeature,
+    WhatsNewLead, YourWorkers,
+};

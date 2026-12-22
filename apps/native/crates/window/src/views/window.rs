@@ -517,6 +517,11 @@ impl WindowView {
     fn going(&mut self, going: Going, cx: &mut Context<WindowView>) {
         match going {
             Going::To(place) => self.go(place, cx),
+            Going::Back { from, to } => {
+                if self.navigator.asked().at == from.at {
+                    self.go(to, cx);
+                }
+            }
             Going::Rests(place) => self.rests(Reach::Pointer, place, cx),
             Going::Pressed(place) => self.pressed(place, cx),
             Going::Focused(place) => self.rests(Reach::Focus, Some(place), cx),
@@ -1002,6 +1007,7 @@ impl WindowView {
                     settings,
                     automations,
                     tabs: self.tabs.clone(),
+                    preferences: self.preferences.clone(),
                 };
                 Screen::Board(cx.new(|cx| {
                     ProjectScreen::new(project_id, live, goes, saved, coordinators, rooms, cx)
@@ -1029,11 +1035,10 @@ impl WindowView {
                 Screen::Page(cx.new(|_| page))
             }
             _ => {
-                let (preferences, host) = (self.preferences.clone(), self.host.clone());
                 let (saved, coordinators) =
                     (self.saved.clone(), self.coordinators_of(place, &live, cx));
                 Screen::Home(cx.new(|cx| {
-                    HomeScreen::new(live, goes, saved, coordinators, preferences, host, cx)
+                    HomeScreen::new(live, goes, saved, &self.preferences, coordinators, cx)
                 }))
             }
         };

@@ -56,7 +56,6 @@ use crate::data::models::{Models, Watching};
 use crate::features::board::work_actions::{Action, ActionFailure};
 use crate::features::task::calls_view::{answer_of, request_of};
 use crate::features::task::screen::TaskScreen;
-use crate::host::Hosted;
 use crate::model::State;
 use crate::navigation::{At, Place, place::ProjectSearch};
 use crate::shared::calls::{Glance, Reply, reply_of};
@@ -132,12 +131,10 @@ struct Removing {
 }
 
 pub struct HomeScreen {
-    /// The app's own preferences and its host, for the chat open here.
-    preferences: Rc<PreferenceStore>,
-    host: Hosted,
     workspace: String,
     live: Entity<Live>,
     saved: Saved,
+    preferences: Rc<PreferenceStore>,
     model: HomeModel,
     /// This computer, which says where the person's chats on no project go.
     machine: Option<Watch<Machine>>,
@@ -178,9 +175,8 @@ impl HomeScreen {
         live: Entity<Live>,
         goes: Goes,
         saved: Saved,
+        preferences: &Rc<PreferenceStore>,
         coordinators: Coordinators,
-        preferences: Rc<PreferenceStore>,
-        host: Hosted,
         cx: &mut Context<HomeScreen>,
     ) -> HomeScreen {
         let workspace = live.read(cx).workspace().clone();
@@ -218,12 +214,11 @@ impl HomeScreen {
         };
         HomeScreen {
             live: live.clone(),
-            preferences,
-            host,
             saved: saved.clone(),
             machine,
             chats: None,
             coordinators,
+            preferences: preferences.clone(),
             opens,
             chat: None,
             conversation: None,
@@ -1055,10 +1050,9 @@ impl HomeScreen {
                     let (live, goes, saved) =
                         (self.live.clone(), self.goes.clone(), self.saved.clone());
                     let (id, shows) = (thread_id.clone(), self.model.shown());
-                    let (preferences, host) = (self.preferences.clone(), self.host.clone());
+                    let preferences = self.preferences.clone();
                     let chat = cx.new(|cx| {
-                        let mut chat =
-                            TaskScreen::aside(id, live, goes, saved, &preferences, host, cx);
+                        let mut chat = TaskScreen::aside(id, live, goes, saved, &preferences, cx);
                         chat.set_shown(shows, cx);
                         chat.take_keys(cx);
                         chat
