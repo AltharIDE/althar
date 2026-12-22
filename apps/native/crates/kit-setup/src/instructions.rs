@@ -33,7 +33,7 @@ const NEAR: i64 = 200;
 type Then = Rc<dyn Fn(&mut Window, &mut App)>;
 type Changed = Rc<dyn Fn(SharedString, &mut Window, &mut App)>;
 
-/// What the field last said, and how many times it was drawn afresh.
+/// What the field last said, and how many times it was given another value.
 #[derive(Default)]
 struct Typed {
     said: SharedString,
@@ -135,7 +135,7 @@ impl RenderOnce for Instructions {
             said: SharedString::default(),
             generation: 0,
         });
-        // A value that is not what the field last said is drawn in it afresh.
+        // A value that is not what the field last said is given to it.
         if typed.read(cx).said != self.value {
             let value = self.value.clone();
             typed.update(cx, |typed, _| {
@@ -162,25 +162,24 @@ impl RenderOnce for Instructions {
             None => length.clone(),
             Some(error) => format!("{length} {error}"),
         };
-        let mut area = Field::area((
-            id.clone(),
-            SharedString::from(format!("field-{generation}")),
-        ))
-        .aria_label(text.field)
-        .description(describe)
-        .invalid(self.error.is_some())
-        .default_value(self.value.to_string())
-        .placeholder(text.placeholder)
-        .rows(5)
-        .on_change({
-            let (typed, on_change) = (typed.clone(), self.on_change.clone());
-            move |value, window, cx| {
-                typed.update(cx, |typed, _| typed.said = value.clone());
-                if let Some(on_change) = &on_change {
-                    on_change(value.clone(), window, cx);
+        let mut area = Field::area((id.clone(), "field"))
+            // The same field, so focus stays in it as Escape takes back what was typed.
+            .given_again_on(generation.to_string())
+            .aria_label(text.field)
+            .description(describe)
+            .invalid(self.error.is_some())
+            .default_value(self.value.to_string())
+            .placeholder(text.placeholder)
+            .rows(5)
+            .on_change({
+                let (typed, on_change) = (typed.clone(), self.on_change.clone());
+                move |value, window, cx| {
+                    typed.update(cx, |typed, _| typed.said = value.clone());
+                    if let Some(on_change) = &on_change {
+                        on_change(value.clone(), window, cx);
+                    }
                 }
-            }
-        });
+            });
         if self.changed
             && let Some(save) = self.on_save.clone()
         {
