@@ -266,3 +266,38 @@ fn reads_only_while_it_is_on_and_every_three_seconds_then() {
     on.runtime.adjust(9_000);
     assert_eq!(on.calls.made_of("GetLoad").len(), 2);
 }
+
+#[test]
+fn closed_it_draws_again_only_as_what_it_shows_moves() {
+    let on = opened();
+    let reading = Rc::new(std::cell::Cell::new(0.42));
+    let says = reading.clone();
+    on.calls.answer("GetLoad", move |_| {
+        let mut load = raw();
+        load["cpu"] = json!(says.get());
+        Ok(load)
+    });
+    on.calls.answer("GetWorkers", |_| {
+        Ok(json!({ "enabled": false, "workers": [] }))
+    });
+    on.calls.answer("GetPlaces", |_| {
+        Ok(json!({ "busy": 1, "configured": 4, "atOnce": 4, "why": null, "waiting": 0 }))
+    });
+    let model = Rc::new(LoadModel::new(on.workspace.clone(), &on.scope));
+    model.set_shown(true);
+    on.runtime.run();
+    let told = on.told.get();
+    reading.set(0.43);
+    on.runtime.adjust(3_000);
+    assert_eq!(on.told.get(), told);
+    reading.set(0.8);
+    on.runtime.adjust(3_000);
+    assert_eq!(on.told.get(), told + 1);
+    assert_eq!(model.glance().unwrap().cpu, 0.8);
+    // Open, its peek says each reading as it is.
+    model.open.update(|open| *open = true);
+    let told = on.told.get();
+    reading.set(0.81);
+    on.runtime.adjust(3_000);
+    assert_eq!(on.told.get(), told + 1);
+}

@@ -931,7 +931,7 @@ fn reads_everything_again_and_says_each_screen_missed_something_as_the_workspace
 }
 
 #[test]
-fn a_polled_read_tells_only_of_an_answer_that_says_something_else() {
+fn a_read_tells_only_of_an_answer_that_says_something_else() {
     let bed = bed();
     let answers = Rc::new(Cell::new(1));
     let read = {
@@ -940,7 +940,7 @@ fn a_polled_read_tells_only_of_an_answer_that_says_something_else() {
             let answer = answers.get();
             async move { Ok(answer) }.boxed_local()
         })
-        .polled()
+        .compared()
     };
     let told = Rc::new(Cell::new(0));
     let into = told.clone();

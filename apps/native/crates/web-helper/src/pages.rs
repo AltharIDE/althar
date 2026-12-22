@@ -25,6 +25,8 @@ struct Page {
 thread_local! {
     static PAGES: RefCell<HashMap<PageId, Page>> = RefCell::new(HashMap::new());
     static QUITTING: Cell<bool> = const { Cell::new(false) };
+    /// Profiles whose cookies are being written to disk.
+    static KEEPING: Cell<u32> = const { Cell::new(0) };
     /// Pages whose context is being made, and what they were told meanwhile.
     static PENDING: RefCell<HashMap<PageId, Vec<ToHelper>>> = RefCell::new(HashMap::new());
 }
@@ -70,8 +72,40 @@ pub fn closed(page: PageId) {
         pages.len()
     });
     say(&FromHelper::Closed { page });
-    if left == 0 && QUITTING.with(Cell::get) {
+    if left == 0 {
+        quit_if_done();
+    }
+}
+
+/// Told to, the helper ends once its last page has closed and what their cookies say is on disk: Chromium writes them half
+/// a minute after they change, and a sign-in made just before the app quits is one the person made.
+fn quit_if_done() {
+    let open = PAGES.with(|pages| !pages.borrow().is_empty());
+    if QUITTING.with(Cell::get) && !open && KEEPING.with(Cell::get) == 0 {
         quit_message_loop();
+    }
+}
+
+wrap_completion_callback! {
+    struct Kept;
+
+    impl CompletionCallback {
+        fn on_complete(&self) {
+            KEEPING.with(|keeping| keeping.set(keeping.get().saturating_sub(1)));
+            quit_if_done();
+        }
+    }
+}
+
+/// Writes the cookies of a page's profile to disk, as the page closes.
+fn keep_cookies(host: &BrowserHost) {
+    let cookies = (host.request_context()).and_then(|context| context.cookie_manager(None));
+    let Some(cookies) = cookies else { return };
+    KEEPING.with(|keeping| keeping.set(keeping.get() + 1));
+    let mut kept = Kept::new();
+    // Not asked, it is never told.
+    if cookies.flush_store(Some(&mut kept)) == 0 {
+        KEEPING.with(|keeping| keeping.set(keeping.get().saturating_sub(1)));
     }
 }
 
@@ -577,7 +611,10 @@ fn handle(message: ToHelper) {
             }
             callback.cont(Some(&mut chosen));
         }),
-        ToHelper::Close { page } => host(page, |host| host.close_browser(1)),
+        ToHelper::Close { page } => host(page, |host| {
+            keep_cookies(host);
+            host.close_browser(1);
+        }),
         ToHelper::Quit => {
             QUITTING.with(|quitting| quitting.set(true));
             let hosts: Vec<BrowserHost> = PAGES.with(|pages| {
@@ -588,9 +625,10 @@ fn handle(message: ToHelper) {
                     .collect()
             });
             if hosts.is_empty() {
-                quit_message_loop();
+                quit_if_done();
             }
             for host in hosts {
+                keep_cookies(&host);
                 host.close_browser(1);
             }
         }

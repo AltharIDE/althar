@@ -44,6 +44,15 @@ pub const TALK_BENCH: Bench = Bench {
     start: Some(560.0),
 };
 
+/// An artifact's chat beside it (`ArtifactRoom.tsx`): the artifact keeps the most of the window.
+pub const ARTIFACT_CHAT: Bench = Bench {
+    key: "althar.artifactChat",
+    min: 300.0,
+    talk: 420.0,
+    page: false,
+    start: Some(380.0),
+};
+
 /// A third of the window, between 400 and 520: room for a file's lines without taking the conversation's; for a page, half
 /// of it.
 fn start_of(bench: Bench, window: f64) -> f64 {
