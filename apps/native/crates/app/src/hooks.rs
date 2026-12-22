@@ -590,6 +590,7 @@ fn text(line: &PaintedText, viewport: Bounds<Pixels>) -> Value {
     json!({
         "runs": runs,
         "text": line.text.as_ref(),
+        "whole": observe::whole_of(line),
         "bounds": bounds(drawn),
         "visible": line.opacity > 0. && shows(drawn, line.content_mask, viewport),
     })

@@ -2,13 +2,11 @@
 //! person's whole account on one page (who they are, how they sign in, where they're signed in, and deleting it); signed
 //! out, the way in, in the same shape, or why they were signed out and that their projects here still work. And what every
 //! section has of it: the card on top of the side, and the banner while the account waits to be deleted.
-//!
-//! Not ported yet: `AccountRelay`, whose relay this window has no model of.
 
 use std::cell::Cell;
 use std::rc::Rc;
 
-use althar_client::reads::{Again, Watch, keys};
+use althar_client::reads::{Again, keys};
 use althar_client::{Pressed, Presses, Workspace, command_id};
 use althar_contract::{
     CancelCloudDeletionPayload, CloudAccount, CloudEnded, CloudEndedWhy, CloudPerson, Lane, calls,
@@ -16,15 +14,16 @@ use althar_contract::{
 use althar_kit::css::{El, Module, el};
 use althar_kit::foundations::IconName;
 use althar_kit::primitives::{Button, ButtonSize, ButtonVariant, LinkButton, Problem, ProblemSize};
-use althar_kit_screens::account_door::sign_in_code_compact;
 use althar_kit_screens::your_account::{
     self as kit, AccountCard, AccountPerson, AccountPlace, AccountRows, AccountWay, DeleteAccount,
     DeletionBanner, ProfileHead, ProfilePerson, SignInHero, SignInWays, SignedInPlaces, text,
 };
 use althar_words::words;
-use gpui_kit::{AnyElement, App, ElementId, IntoElement, SharedString, Window};
+use gpui_kit::{AnyElement, App, IntoElement, SharedString, Window};
 use jiff::Timestamp;
 
+use crate::data::while_shown::WhileShown;
+use crate::features::phones::model::PairedPhones;
 use crate::host::Hosted;
 use crate::model::{Scope, State};
 use crate::shared::account::cloud_account::{
@@ -32,7 +31,8 @@ use crate::shared::account::cloud_account::{
 };
 use crate::shared::account::cloud_sign_in::{AccountDoorStep, CloudSignIn};
 use crate::shared::account::signed_out::known_why;
-use crate::shared::account::view::{door_step, open_code_page};
+use crate::shared::account::view::sign_in_code;
+use crate::shared::relay::view::RelayPlace;
 use crate::shared::words::device;
 
 static STYLES: Module = Module::new("renderer/features/settings/account/AccountSection.module.css");
@@ -51,7 +51,7 @@ fn said_under(id: &'static str, said: String) -> Problem {
 /// The account as every section of Settings has it.
 pub struct OwnAccount {
     workspace: Rc<Workspace>,
-    account: Watch<CloudAccount>,
+    account: WhileShown<CloudAccount>,
     /// Why the deletion wasn't cancelled.
     said: State<Option<String>>,
     presses: Presses,
@@ -61,13 +61,9 @@ pub struct OwnAccount {
 
 impl OwnAccount {
     pub fn new(workspace: Rc<Workspace>, scope: &Scope) -> Rc<OwnAccount> {
-        let told = scope.clone();
-        let account = workspace
-            .reads()
-            .watch(&keys::cloud_account(), false, move || told.changed());
         Rc::new(OwnAccount {
+            account: WhileShown::new(workspace.clone(), keys::cloud_account, scope),
             workspace,
-            account,
             said: State::new(None, scope),
             presses: Presses::new(),
             asked: Cell::new(false),
@@ -169,6 +165,9 @@ impl OwnAccount {
 pub struct AccountSection {
     sign_in: Rc<CloudSignIn>,
     model: Rc<CloudAccountModel>,
+    /// Reaching this computer from anywhere, and the phones that would.
+    relay: Option<RelayPlace>,
+    phones: Rc<PairedPhones>,
     host: Hosted,
     scope: Scope,
     /// Signed out from here: the way in says so.
@@ -179,6 +178,8 @@ impl AccountSection {
     pub fn new(workspace: Rc<Workspace>, host: Hosted, scope: &Scope) -> Rc<AccountSection> {
         let sign_in = CloudSignIn::new(workspace.clone(), scope, true);
         Rc::new(AccountSection {
+            relay: RelayPlace::new(&workspace, host.clone(), scope),
+            phones: PairedPhones::new(workspace.clone(), scope),
             model: CloudAccountModel::new(
                 workspace,
                 scope,
@@ -213,11 +214,15 @@ impl AccountSection {
     }
 
     fn signed_in(self: &Rc<AccountSection>, person: &CloudPerson) -> Vec<AnyElement> {
-        let mut drawn = vec![
-            self.profile(person).into_any_element(),
-            self.ways().into_any_element(),
-            self.places().into_any_element(),
-        ];
+        let mut drawn = vec![self.profile(person).into_any_element()];
+        let phone = self.phones.first_name();
+        drawn.extend(
+            self.relay
+                .iter()
+                .flat_map(|relay| relay.card(phone.clone())),
+        );
+        drawn.push(self.ways().into_any_element());
+        drawn.push(self.places().into_any_element());
         let deleting = self.model.deleting();
         if person.deletion.is_none() {
             let asks = self.model.clone();
@@ -412,15 +417,8 @@ impl AccountSection {
         small: bool,
         sign_in: impl Fn() + Clone + 'static,
     ) -> El {
-        let step = self.sign_in.step();
-        let (opens, cancels, again) = (self.clone(), self.sign_in.clone(), sign_in.clone());
-        let code = sign_in_code_compact(
-            &ElementId::from(SharedString::from(format!("{id}-code"))),
-            &door_step(step.clone()),
-            move |_, _| open_code_page(&opens.sign_in, &opens.host),
-            move |_, _| cancels.cancel(),
-            move |_, _| again(),
-        );
+        let (step, again) = (self.sign_in.step(), sign_in.clone());
+        let code = sign_in_code(id, &self.sign_in, &self.host, again);
         if let Some(code) = code {
             return code;
         }
