@@ -31,6 +31,7 @@ use crate::preferences::{AppPreferences, Preferences};
 use crate::quit::{Work, work_in};
 use crate::report::bundle::ReportApp;
 use crate::report::facts::facts_in;
+use crate::report::store::store_facts;
 use crate::report::{Reports, ReportsOptions, WAIT_RUNTIME};
 use crate::runtime::{
     AfterExit, FromRuntime, RESTARTS_PER_MINUTE, Runtime, RuntimeEvent, ToRuntime,
@@ -174,11 +175,20 @@ impl AttentionHooks for Told {
 /// The system and its version, as a report names it: `Linux 6.8.0`.
 pub fn system_name() -> String {
     match platform() {
-        "darwin" => format!("macOS {}", os_release()),
+        "darwin" => format!("macOS {}", mac_version().unwrap_or_else(os_release)),
         "win32" => format!("Windows {}", os_release()),
         "linux" => format!("Linux {}", os_release()),
         other => format!("{other} {}", os_release()),
     }
+}
+
+/// A Mac's version as people say it, `26.5`, from the system's own list; none elsewhere.
+fn mac_version() -> Option<String> {
+    let list = "/System/Library/CoreServices/SystemVersion.plist";
+    let said = std::fs::read_to_string(list).ok()?;
+    let after = said.split_once("<key>ProductVersion</key>")?.1;
+    let version = after.split_once("<string>")?.1.split_once("</string>")?.0;
+    Some(version.trim().to_owned())
 }
 
 /// Where a report goes, and its mail: the environment's, else the build's (`ALTHAR_REPORT_URL`, `ALTHAR_REPORT_EMAIL`),
@@ -257,10 +267,12 @@ impl Services {
             app: app.clone(),
             preferences: preferences.clone(),
             names: {
-                let ask = ask.clone();
+                let (ask, preferences) = (ask.clone(), preferences.clone());
                 Arc::new(move || {
-                    let said = ask(&|request_id| ToRuntime::Names { request_id }, WAIT_NAMES)?;
-                    facts_in(&said).map(|facts| facts.names())
+                    let said = ask(&|request_id| ToRuntime::Names { request_id }, WAIT_NAMES);
+                    said.and_then(|said| facts_in(&said))
+                        .or_else(|| store_facts(&preferences.profile()))
+                        .map(|facts| facts.names())
                 })
             },
             mask: mask.clone(),
