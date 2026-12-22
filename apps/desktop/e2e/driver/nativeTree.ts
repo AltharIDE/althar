@@ -28,6 +28,8 @@ export interface Element {
   readonly placeholder: string | null
   readonly bounds: Box
   readonly visible: boolean
+  /** Under a modal dialog: a browser hides it from what finds parts by their role. */
+  readonly under?: boolean
   /** The first line painted since it began: those before it are of what it is over, as a dialog is over a page. */
   readonly from?: number
   /** The first line painted after it ended. */
@@ -79,6 +81,7 @@ export type Step =
   | { readonly by: 'text'; readonly text: string | RegExp; readonly options: TextOptions }
   | { readonly by: 'label'; readonly text: string | RegExp; readonly options: TextOptions }
   | { readonly by: 'placeholder'; readonly text: string | RegExp; readonly options: TextOptions }
+  | { readonly by: 'inked' }
   | { readonly by: 'first' }
   | { readonly by: 'last' }
   | { readonly by: 'nth'; readonly index: number }
@@ -265,6 +268,7 @@ const byRole = (tree: Tree, role: Role, options: RoleOptions) => {
   return tree.elements.filter(
     (element) =>
       element.role !== null &&
+      element.under !== true &&
       roles.includes(element.role) &&
       (options.name === undefined || matches(nameOf(tree, element), options.name, options.exact)) &&
       // One that says no level is still a heading: a screen not on the kit's engine says none.
@@ -362,7 +366,8 @@ export const resolve = (tree: Tree, steps: ReadonlyArray<Step>, from?: Found): A
       found = ordered(candidates.filter((candidate) => scopes.some((scope) => inside(scope, candidate))))
     } else {
       const some = found.filter((one): one is Found => one !== undefined)
-      if (step.by === 'first') found = some.slice(0, 1)
+      if (step.by === 'inked') found = some.filter((one) => 'element' in one && one.element.attrs?.['data-inked'] !== undefined)
+      else if (step.by === 'first') found = some.slice(0, 1)
       else if (step.by === 'last') found = some.slice(-1)
       else if (step.by === 'nth') found = some.slice(step.index, step.index + 1)
       else if (step.by === 'or') found = ordered([...some, ...resolve(tree, step.other)])

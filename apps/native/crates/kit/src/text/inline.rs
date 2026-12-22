@@ -853,7 +853,9 @@ impl Reader<'_> {
         };
         let margin = |margin: gpui_kit::Length| match margin {
             gpui_kit::Length::Definite(margin) => length(margin),
-            gpui_kit::Length::Auto => px(0.),
+            // A share of what isn't known here is none of it, and a size's keyword is no margin.
+            gpui_kit::Length::Calc(by, _) => by,
+            _ => px(0.),
         };
         let margin = (margin(own.margin.left), margin(own.margin.right));
         let raised = self.raised(parent)

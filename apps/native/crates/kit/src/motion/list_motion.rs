@@ -44,7 +44,7 @@ use gpui_kit::{
     Styled, Window, div, point, px,
 };
 
-use super::{ENTER, EXIT, FADE, MOVE, Timing, Transform, moved, reduced_motion, scale_pop};
+use super::{ENTER, EXIT, FADE, MOVE, Moved, Timing, Transform, moved, reduced_motion, scale_pop};
 
 /// More than this many items coming, or going, at once is a list drawn afresh: they show, or go, at once.
 pub const FRESH: usize = 6;
@@ -524,6 +524,8 @@ pub struct ItemElement {
 
 pub struct Drawn {
     scale: f32,
+    /// What of its move is less than a pixel, painted.
+    rest: Point<Pixels>,
     origin: Point<Pixels>,
     above: bool,
 }
@@ -571,7 +573,8 @@ impl Element for ItemElement {
             window.request_animation_frame();
         }
         let offset = point(px(self.enter.dx), px(self.enter.dy)) + by;
-        let origin = bounds.center() + offset;
+        let (whole, rest) = Moved::whole(offset, window.scale_factor());
+        let origin = bounds.center() + whole;
         let scale = self.enter.scale;
         let mut child = self.child.take().expect("drawn once");
         if journey.is_some_and(|it| it.travel) {
@@ -579,17 +582,20 @@ impl Element for ItemElement {
             window.defer_draw(child, window.element_offset() + offset, 0, None);
             return Drawn {
                 scale,
+                rest,
                 origin,
                 above: false,
             };
         }
-        window.with_element_offset(offset, |window| match scale {
-            1. => child.prepaint(window, cx),
-            _ => window.with_paint_scale(scale, origin, |window| child.prepaint(window, cx)),
+        window.with_element_offset(whole, |window| {
+            Moved::painted(scale, rest, origin, window, |window| {
+                child.prepaint(window, cx)
+            })
         });
         self.child = Some(child);
         Drawn {
             scale,
+            rest,
             origin,
             above: false,
         }
@@ -610,9 +616,10 @@ impl Element for ItemElement {
         };
         // Read as it paints, once every item of the update has said how far it goes.
         drawn.above = self.state.read(cx).above(&self.key);
-        let mut paint = |window: &mut Window, cx: &mut App| match drawn.scale {
-            1. => child.paint(window, cx),
-            scale => window.with_paint_scale(scale, drawn.origin, |window| child.paint(window, cx)),
+        let mut paint = |window: &mut Window, cx: &mut App| {
+            Moved::painted(drawn.scale, drawn.rest, drawn.origin, window, |window| {
+                child.paint(window, cx)
+            })
         };
         // The one going furthest rides above the rest.
         match drawn.above {

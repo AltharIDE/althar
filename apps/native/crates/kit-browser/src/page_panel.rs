@@ -894,6 +894,7 @@ mod tests {
         docked: Option<Docked>,
         host_gives: bool,
         stop: bool,
+        asks: Rc<std::cell::Cell<bool>>,
     }
 
     impl Default for Setting {
@@ -907,6 +908,7 @@ mod tests {
                 docked: None,
                 host_gives: false,
                 stop: false,
+                asks: Rc::default(),
             }
         }
     }
@@ -949,6 +951,7 @@ mod tests {
                 docked: setting.docked,
             },
         )
+        .asks_address(setting.asks.clone())
         .on_back(on("back"))
         .on_forward(on("forward"))
         .on_reload(on("reload"))
@@ -1043,6 +1046,20 @@ mod tests {
             *log.borrow(),
             vec!["navigate file:///etc/hosts".to_string()]
         );
+    }
+
+    #[test]
+    fn its_address_has_the_keys_once_asked_for_and_is_not_asked_for_again() {
+        let (setting, log) = (Rc::new(RefCell::new(Setting::default())), Log::default());
+        let mut app = app();
+        let cx = shown(&setting, &log, &mut app);
+        setting.borrow().asks.set(true);
+        frame(cx);
+        assert_eq!(value(cx), "http://localhost:5173/refunds");
+        type_in("localhost:3000", cx);
+        assert_eq!(value(cx), "localhost:3000");
+        blur(cx);
+        assert_eq!(value(cx), "localhost:5173/refunds");
     }
 
     #[test]

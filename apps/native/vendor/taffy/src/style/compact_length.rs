@@ -25,6 +25,16 @@ pub struct CalcHandle(
     #[cfg(target_pointer_width = "32")] u32,
 );
 
+impl CalcHandle {
+    /// What GPUI's `calc_handle` holds comes to: 64ths of a pixel in the bits over 2^24ths of `basis`, over the tag.
+    pub fn resolve(self, basis: f32) -> f32 {
+        let bits = (self.to_bits() as i64) >> 3;
+        let length = (bits >> 33) as f32 / 64.0;
+        let fraction = ((bits << 31) >> 31) as f64 / f64::from(1 << 24);
+        length + (f64::from(basis) * fraction) as f32
+    }
+}
+
 #[cfg(target_pointer_width = "64")]
 impl CalcHandle {
     /// Create a handle from a pointer

@@ -1,7 +1,7 @@
 //! A script run as `data/README.md`'s "Running a script" says, as the web runner (`conformance/web/plays.ts`) runs
 //! it: the steps in order, stopping at the first that fails; a frame and a task after each action; a target looked
 //! for, and a check given, up to 1000 ms on the gallery's stepped clock; inside a `waitFor`, each tried once and the
-//! `waitFor` trying again every 50 ms. After the last step, what the preview's `afterEach` does ([`Driver::finish`]).
+//! `waitFor` trying again every 50 ms and whenever the page changes. After the last step, what the preview's `afterEach` does ([`Driver::finish`]).
 
 use std::{cell::Cell, collections::HashMap, rc::Rc, time::Duration};
 
@@ -149,7 +149,9 @@ impl<'a, H: Host> Driver<'a, H> {
     pub fn finish(mut self) -> Result<(Played, Vec<Op>)> {
         let run = (|| -> Run<()> {
             self.let_go()?;
-            if self.moved {
+            // Where nothing shows the pointer over it already, it stays: the clock runs on after the play, and GPUI
+            // finds, as it next paints, that it has left what pointing at opened.
+            if self.moved && !althar_kit::control::unfelt() {
                 self.op(Op::Deaf(true))?;
                 self.pointer_to(point(px(-1.), px(-1.)))?;
                 self.after_action()?;
@@ -246,7 +248,7 @@ impl<'a, H: Host> Driver<'a, H> {
                     match tried {
                         Ok(()) => break,
                         Err(Stop::Play(why)) if self.elapsed >= until => return fails(why),
-                        Err(Stop::Play(_)) => self.advance(INTERVAL)?,
+                        Err(Stop::Play(_)) => self.wait_for_change()?,
                         Err(capture) => return Err(capture),
                     }
                 }
@@ -324,7 +326,7 @@ impl<'a, H: Host> Driver<'a, H> {
         Ok(())
     }
 
-    /// A check given up to a second to hold, tried again every 50 ms, where the step is patient; else tried once.
+    /// A check given up to a second to hold, tried again every 50 ms and whenever the page changes, where the step is patient; else tried once.
     /// `None` where it holds, else why not.
     fn holds(
         &mut self,
@@ -337,7 +339,7 @@ impl<'a, H: Host> Driver<'a, H> {
             if why.is_none() || !patient || self.elapsed >= until {
                 return Ok(why);
             }
-            self.advance(INTERVAL)?;
+            self.wait_for_change()?;
         }
     }
 
@@ -363,7 +365,7 @@ impl<'a, H: Host> Driver<'a, H> {
             if self.elapsed >= until {
                 return self.query(target, optional)?.map_err(Stop::Play);
             }
-            self.advance(INTERVAL)?;
+            self.wait_for_change()?;
         }
     }
 
@@ -446,6 +448,30 @@ impl<'a, H: Host> Driver<'a, H> {
             let step = left.min(self.window.next_frame());
             self.frame_after(step)?;
             left -= step;
+        }
+        Ok(())
+    }
+
+    /// Time passing until a check is tried again: 50 ms on, or as soon as what the page shows changes, as Testing
+    /// Library watches the page for it (a tip that opens 180 ms after it is pointed at is found then).
+    fn wait_for_change(&mut self) -> Run<()> {
+        let mut left = INTERVAL;
+        while !left.is_zero() {
+            let mut step = left.min(self.window.next_frame());
+            left -= step;
+            while !step.is_zero() {
+                // To each whole millisecond, which timers are set by.
+                let past = Duration::from_nanos(u64::from(self.elapsed.subsec_nanos()) % 1_000_000);
+                let by = step.min(Duration::from_millis(1) - past);
+                step -= by;
+                if self.op(Op::Tick(by))?.changed && !step.is_zero() {
+                    // What opens is measured as it is first drawn, and stands where it is placed from the next.
+                    self.frame()?;
+                    self.frame()?;
+                    return Ok(());
+                }
+            }
+            self.frame()?;
         }
         Ok(())
     }

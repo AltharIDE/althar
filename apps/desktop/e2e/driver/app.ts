@@ -27,7 +27,7 @@ export interface TextOptions {
 }
 
 /** The ARIA states and properties a spec reads of a part. */
-export type AriaAttribute = `aria-${string}`
+export type AriaAttribute = `aria-${string}` | 'src'
 
 export interface Wait {
   /** How long it may take, in ms: the medium budget unless said. */
@@ -69,6 +69,8 @@ export interface Box {
 export interface Loc extends Scope {
   first(): Loc
   last(): Loc
+  /** Its words set in a syntax ink, or, in the native app, itself once some of its words are. */
+  inked(): Loc
   nth(index: number): Loc
   filter(options: { readonly hasText?: string | RegExp; readonly has?: Loc; readonly visible?: boolean }): Loc
   /** These or those, in the order the window has them. */
@@ -186,6 +188,14 @@ export interface App {
   savesOffered(): Promise<ReadonlyArray<string>>
   /** Hands it a link while it runs, as the system hands one to an app already open. */
   openLink(link: string): Promise<void>
+  /** The features the window is handed on, and whether it may change them, as in a build from source. */
+  features(): Promise<{ readonly accounts: boolean; readonly changes: boolean }>
+  /** The files shown in the file manager since this was first asked: nothing opens for them. */
+  shownFiles(): Promise<ReadonlyArray<string>>
+  /** Leaves an error in the window's page that nothing catches; only Electron's window is a page. */
+  readonly leaveError?: (message: string) => Promise<void>
+  /** Presses an item of the app's menu, by its id: a Mac's Help › Report a problem. */
+  pressMenu(id: 'report'): Promise<void>
   /** Kills Althar's runtime as a crash would, and waits until another runs and the window has come back on it. */
   crashRuntime(): Promise<void>
   close(): Promise<void>
