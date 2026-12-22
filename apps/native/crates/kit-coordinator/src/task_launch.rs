@@ -23,7 +23,7 @@ use althar_kit::{
         vocabulary_text::{blocker_stands_text, task_end_text},
     },
     motion::now,
-    observe::{Observe as _, press_x},
+    observe::{Observe as _, ObservePart as _, press_x},
     primitives::{
         Align, BranchSelect, BranchSelectProps, BranchVariant, Button, ButtonVariant, ClickHandler,
         CountdownRing, LinkButton, LiveDot, Menu, MenuItem, MenuRadioGroup, MenuRadioItem,
@@ -625,6 +625,8 @@ fn row(id: &ElementId, arrivals: &mut Arrivals, key: String, row: Row, cx: &App)
             let at = pressed.read(cx).x.filter(|_| pressed.read(cx).placed);
             let edge = left.clone();
             let kept = pressed.read(cx).kept.clone();
+            let open = pressed.read(cx).open;
+            let cover_id = named(id, format!("cover-{key}"));
             // Its menu keeps within the row: shifted, and narrowed where the row is narrower than it.
             let pick = OverlayBoundary::new(kept.clone(), pick);
             body.element(
@@ -641,38 +643,41 @@ fn row(id: &ElementId, arrivals: &mut Arrivals, key: String, row: Row, cx: &App)
             .child(
                 el(&STYLES, "cover")
                     .tag("span")
+                    // `.row:has([aria-expanded='true'])` asks it of the button in here, which draws itself.
+                    .when(open, |cover| cover.attr("aria-expanded", "true"))
                     .when_some(at, |cover, x| {
                         cover
                             .style("left", format!("{}px", x - 8.))
                             .style("right", "auto")
                             .style("width", "16px")
                     })
-                    .on_div(
-                        div()
-                            .capture_any_mouse_down({
-                                let pressed = pressed.clone();
-                                move |event, _, cx| {
-                                    // A menu open keeps its anchor where it is.
-                                    if pressed.read(cx).open {
-                                        return;
-                                    }
-                                    let x = press_x(f32::from(event.position.x)) - left.get();
-                                    pressed.update(cx, |pressed, _| pressed.x = Some(x));
+                    .on(div()
+                        .id(cover_id)
+                        .capture_any_mouse_down({
+                            let pressed = pressed.clone();
+                            move |event, _, cx| {
+                                // A menu open keeps its anchor where it is.
+                                if pressed.read(cx).open {
+                                    return;
                                 }
-                            })
-                            // A menu opens on the press's click, as it lets go: none by then, it's back over the whole row.
-                            .capture_any_mouse_up({
-                                let pressed = pressed.clone();
-                                move |_, window, cx| {
-                                    pressed.update(cx, |pressed, _| pressed.placed = true);
-                                    back(&pressed, Duration::ZERO, window, cx);
-                                    window.refresh();
-                                }
-                            })
-                            .on_mouse_up_out(MouseButton::Left, move |_, window, cx| {
-                                back(&pressed, Duration::ZERO, window, cx)
-                            }),
-                    )
+                                let x = press_x(f32::from(event.position.x)) - left.get();
+                                pressed.update(cx, |pressed, _| pressed.x = Some(x));
+                            }
+                        })
+                        // A menu opens on the press's click, as it lets go: none by then, it's back over the whole row.
+                        .capture_any_mouse_up({
+                            let pressed = pressed.clone();
+                            move |_, window, cx| {
+                                pressed.update(cx, |pressed, _| pressed.placed = true);
+                                back(&pressed, Duration::ZERO, window, cx);
+                                window.refresh();
+                            }
+                        })
+                        .on_mouse_up_out(MouseButton::Left, move |_, window, cx| {
+                            back(&pressed, Duration::ZERO, window, cx)
+                        }))
+                    // `.cover`, which a press moves under the pointer and lets go again.
+                    .finish(|cover| cover.sized_part("cover").into_any_element())
                     .element(pick),
             )
         });
