@@ -588,7 +588,7 @@ pub fn capture(
     recorder.now += due;
     if tree.apply(&Op::Frame)?.asked > 0 {
         let until = recorder.now - due + Duration::from_millis(CAP + 980);
-        let frame = Duration::from_nanos(FRAME_NS);
+        let frame = frame_time(1);
         recorder.ran_on = true;
         while recorder.now < until {
             recorder.tick(frame, &mut tree)?;
