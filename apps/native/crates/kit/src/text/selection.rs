@@ -11,7 +11,7 @@
 //! [`Selection::page`] is the document as far as it has been drawn, each stretch of words with what of it is selected:
 //! what reads a selection as something richer than text (an agent's words, quoted as Markdown) reads it there.
 
-use std::{cell::RefCell, ops::Range, rc::Rc};
+use std::{cell::RefCell, collections::HashSet, ops::Range, rc::Rc};
 
 use gpui_kit::{
     AnyElement, App, Bounds, ClipboardItem, Context, Element, ElementId, Entity, GlobalElementId,
@@ -228,9 +228,16 @@ impl Selection {
     pub fn text(&self) -> String {
         let mut text = String::new();
         let mut last: Option<usize> = None;
+        // Those with a box in a line: a long diff has thousands of runs, and none.
+        let holds: Vec<usize> = (0..self.runs.len())
+            .filter(|&run| {
+                (self.runs[run].pick.pieces.iter()).any(|piece| matches!(piece, PickPiece::Box(_)))
+            })
+            .collect();
         for leaf in &self.marked {
             // A box's words are in its line; another paragraph's are a line apart.
-            let apart = last.is_some_and(|last| last != leaf.run && !self.in_line(last, leaf.run));
+            let apart =
+                last.is_some_and(|last| last != leaf.run && !self.in_line(last, leaf.run, &holds));
             if apart {
                 text.push('\n');
             }
@@ -257,6 +264,19 @@ impl Selection {
         }
     }
 
+    /// Copies the words selected where `event` is the key that does, for whoever hears the keys: whether it did.
+    pub fn copied(selection: &Entity<Selection>, event: &KeyDownEvent, cx: &mut App) -> bool {
+        let stroke = &event.keystroke;
+        let copies = stroke.key == "c"
+            && stroke.modifiers.secondary(cx)
+            && stroke.modifiers.number_of_modifiers() == 1
+            && !selection.read(cx).is_empty();
+        if copies {
+            selection.update(cx, |selection, cx| selection.copy(cx));
+        }
+        copies
+    }
+
     /// What of the run `key` is selected: where to paint it.
     fn ranges_of(&self, key: &ElementId) -> Vec<Range<usize>> {
         (self.marked.iter())
@@ -266,8 +286,12 @@ impl Selection {
     }
 
     /// Whether one of two runs is set in a line of the other's, or both are in one line of a third's.
-    fn in_line(&self, one: usize, two: usize) -> bool {
+    /// `holds` are the runs with a box in a line.
+    fn in_line(&self, one: usize, two: usize, holds: &[usize]) -> bool {
         let boxed = |outer: usize, inner: usize| {
+            if !holds.contains(&outer) {
+                return false;
+            }
             let path = self.runs[inner].pick.of.path();
             (self.runs[outer].pick.pieces.iter()).any(|piece| match piece {
                 PickPiece::Box(stand) => {
@@ -279,7 +303,7 @@ impl Selection {
         };
         boxed(one, two)
             || boxed(two, one)
-            || (0..self.runs.len()).any(|run| boxed(run, one) && boxed(run, two))
+            || (holds.iter()).any(|&run| boxed(run, one) && boxed(run, two))
     }
 
     /// Builds the document out of the runs; `selected` says what of a run's words, by their range, is selected.
@@ -511,14 +535,13 @@ impl Selection {
     fn take_frame(&mut self) {
         let mut next = std::mem::take(&mut self.next);
         if self.anchor.is_some() {
-            let drawn = |run: &Run, next: &[Run]| {
-                next.iter().position(|other| other.pick.key == run.pick.key)
-            };
-            let first = self.runs.iter().position(|run| drawn(run, &next).is_some());
+            let keys: HashSet<ElementId> = next.iter().map(|run| run.pick.key.clone()).collect();
+            let drawn = |run: &Run| keys.contains(&run.pick.key);
+            let first = self.runs.iter().position(drawn);
             let mut before = Vec::new();
             let mut after = Vec::new();
             for (at, run) in self.runs.iter().enumerate() {
-                if drawn(run, &next).is_some() {
+                if drawn(run) {
                     continue;
                 }
                 let kept = Run {
