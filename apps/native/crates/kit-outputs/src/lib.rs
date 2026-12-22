@@ -7,6 +7,7 @@
 
 mod change_set;
 mod change_track;
+mod change_view;
 mod checks_wait;
 #[cfg(test)]
 mod harness;
@@ -20,6 +21,7 @@ mod what_it_made;
 
 pub use change_set::*;
 pub use change_track::*;
+pub use change_view::*;
 pub use checks_wait::*;
 pub use line_comments::*;
 pub use merge_needs::*;

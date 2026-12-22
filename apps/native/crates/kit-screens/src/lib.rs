@@ -10,6 +10,7 @@ pub mod project_repositories;
 pub mod project_task_rules;
 pub mod welcome;
 
+pub use automations::{AutomationPage, AutomationPageProps, Automations, AutomationsProps};
 pub use new_project::{
     NewProject, NewProjectFinding, NewProjectFound, NewProjectProps, NewProjectRepository,
     NewProjectSuggestion, new_project_text,

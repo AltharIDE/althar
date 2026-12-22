@@ -8,6 +8,7 @@
 //! opens shows beside its conversation whenever that conversation is on show.
 
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -19,6 +20,7 @@ use althar_shell::runtime::{Answer, Runtime, ToRuntime};
 use althar_shell::services::packaged;
 use althar_shell::windows::external::thread_link_address;
 use althar_tokens::Rgba;
+use althar_web::addresses::shown_address;
 use althar_web::beside::Beside;
 use althar_web::canvases::boards::{GroundDownload, GroundPart, GroundPin, boards_at};
 use althar_web::canvases::drawn::{Download, Saves};
@@ -34,13 +36,15 @@ use althar_web::process::Launch;
 use althar_web::protocol::PageId;
 use althar_web::shots;
 use althar_web::web::Web;
-use althar_web_view::{CanvasPage, PagePane};
+use althar_web_view::{CanvasPage, Docked, PagePane};
 use althar_window::features::browser::host::{
     CanvasAt, CanvasHand, CanvasNews, CanvasPlace, CanvasPointed, HearsCanvas, PageHost,
     set_page_host,
 };
-use althar_window::features::browser::opener::Links;
+use althar_window::features::browser::opener::{Links, PageRun};
+use althar_window::features::browser::pages::{Pages as ShownPages, Where};
 use althar_window::features::canvases::model::{BoardPart, Pin};
+use althar_window::navigation::{At, Place};
 use althar_window::shared::cards::run_of::RunOpen;
 use althar_window::shared::composer::picked::{Picked, Rect};
 use althar_window::shared::items::images::{PictureType, ReadImage};
@@ -48,11 +52,14 @@ use althar_window::views::{TaskScreen, WindowView};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use gpui_kit::{
-    App, AppContext, AsyncApp, Entity, Global, PathPromptOptions, SharedString, Task, WeakEntity,
+    AnyView, App, AppContext, AsyncApp, Entity, Global, PathPromptOptions, SharedString, Task,
+    WeakEntity,
 };
 use sha2::{Digest as _, Sha256};
 
 use crate::control::PagesAsk;
+use crate::conversation::Conversation;
+use crate::page_runs::PageRuns;
 
 /// Althar's tokens, which a canvas may read at `/.althar/tokens.css`.
 const TOKENS: &str = include_str!("../../../../../packages/ui/src/styles/tokens.css");
@@ -318,6 +325,14 @@ fn fetch_cef(core: &Core, told: &mut dyn FnMut(State)) -> Result<(), String> {
 /// Shows an agent's page beside its conversation whenever that conversation is on show, for the window's life.
 pub fn show_beside(view: Entity<WindowView>, cx: &mut App) {
     let Some(core) = CORE.get() else { return };
+    // Where each page showed is kept past the app: those it no longer has are forgotten.
+    let beside = core.beside.clone();
+    (view.read(cx).pages())
+        .keep_only(|owner| (beside.as_ref()).is_some_and(|beside| beside.page_of(owner).is_some()));
+    cx.set_global(PageTabs {
+        view: view.downgrade(),
+        panes: HashMap::new(),
+    });
     let (tell, told) = async_channel::unbounded();
     *core
         .shown
@@ -342,13 +357,8 @@ pub fn show_beside(view: Entity<WindowView>, cx: &mut App) {
                 .await;
             let view = shown.upgrade();
             let closed = view.is_none();
-            let now = view.and_then(|view| {
-                cx.update(|cx| {
-                    let thread = view.read(cx).shown_thread()?;
-                    let thread = thread.read(cx);
-                    Some(thread.task().unwrap_or(thread.thread_id()).to_owned())
-                })
-            });
+            let now = view
+                .and_then(|view| cx.update(|cx| Some(Conversation::shown(&view, cx)?.owner(cx))));
             // Its window closed with none beside it on show.
             if closed && was.is_none() {
                 return;
@@ -376,10 +386,8 @@ pub fn show_beside(view: Entity<WindowView>, cx: &mut App) {
                 .await;
             if let (Some((owner, page)), Some(shown)) = (woke, shown.upgrade()) {
                 cx.update(|cx| {
-                    let bare = shown
-                        .read(cx)
-                        .shown_thread()
-                        .is_some_and(|thread| thread.read(cx).beside().is_none());
+                    let bare = Conversation::shown(&shown, cx)
+                        .is_some_and(|shown| shown.beside(cx).is_none());
                     if bare {
                         attach(&shown, &owner, Some(page), cx);
                     }
@@ -390,54 +398,130 @@ pub fn show_beside(view: Entity<WindowView>, cx: &mut App) {
     .detach();
 }
 
-/// The pane beside a conversation, where it is a page's.
+/// The pane beside a task's conversation, where it is a page's.
 pub fn pane_of(thread: &Entity<TaskScreen>, cx: &App) -> Option<Entity<PagePane>> {
-    thread
-        .read(cx)
-        .beside()
-        .and_then(|beside| beside.clone().downcast::<PagePane>().ok())
+    Conversation::Task(thread.clone()).pane(cx)
 }
 
-/// The pane for `owner`'s page beside `thread`: the one there already, else a new one put there.
-fn pane_beside(thread: &Entity<TaskScreen>, owner: &str, cx: &mut App) -> Option<Entity<PagePane>> {
-    if let Some(pane) = pane_of(thread, cx).filter(|pane| pane.read(cx).owner() == owner) {
+/// The pane for `owner`'s page beside its conversation: the one there already, else a new one put there.
+fn pane_beside(shown: &Conversation, owner: &str, cx: &mut App) -> Option<Entity<PagePane>> {
+    if let Some(pane) = (shown.pane(cx)).filter(|pane| pane.read(cx).owner() == owner) {
         return Some(pane);
     }
     let beside = CORE.get()?.beside.clone()?;
     let kind = owner_of_str(owner)?.kind;
-    let closed = thread.downgrade();
+    let (clears, leaves) = (shown.clears(), shown.clears());
+    let runs = PageRuns::made(shown, owner, cx);
+    let (closed, tabbed) = (owner.to_owned(), owner.to_owned());
     let pane = cx.new(|cx| {
-        PagePane::new(beside, owner.to_owned(), kind, cx).on_close(move |_, cx| {
-            let _ = closed.update(cx, |thread, cx| thread.set_beside(None, cx));
-        })
+        let pane = PagePane::new(beside, owner.to_owned(), kind, cx)
+            .on_close(move |_, cx| {
+                clears(cx);
+                if let Some(tabs) = PageTabs::of(cx) {
+                    tabs.pages(cx).forget(&closed);
+                }
+            })
+            // Its history and its session go with it: the page is the app's, wherever it shows.
+            .docked(Docked::Beside, move |_, cx| {
+                if let Some(tabs) = PageTabs::of(cx) {
+                    leaves(cx);
+                    tabs.pages(cx).place(&tabbed, Where::Tab, None);
+                    tabs.shows(&tabbed, cx);
+                }
+            });
+        runs.on(pane, cx)
     });
-    let shown = pane.clone().into();
-    thread.update(cx, |thread, cx| thread.set_beside(Some(shown), cx));
+    if !shown.set_beside(Some(pane.clone().into()), cx) {
+        return None;
+    }
+    if let Some(tabs) = PageTabs::of(cx) {
+        let origin = shown.origin(cx);
+        tabs.pages(cx).place(owner, Where::Beside, Some(origin));
+        cx.global_mut::<PageTabs>().panes.remove(owner);
+    }
     Some(pane)
+}
+
+/// The pages in tabs of their own, each with its pane.
+struct PageTabs {
+    view: WeakEntity<WindowView>,
+    panes: HashMap<String, Entity<PagePane>>,
+}
+
+impl Global for PageTabs {}
+
+/// The window its tabs are in.
+struct Tabbed(Entity<WindowView>);
+
+impl PageTabs {
+    fn of(cx: &App) -> Option<Tabbed> {
+        cx.try_global::<PageTabs>()?.view.upgrade().map(Tabbed)
+    }
+
+    /// The pane that draws `owner`'s page in its tab.
+    fn pane(owner: &str, cx: &mut App) -> Option<Entity<PagePane>> {
+        let tabs = PageTabs::of(cx)?;
+        if let Some(pane) = cx.global::<PageTabs>().panes.get(owner) {
+            return Some(pane.clone());
+        }
+        let beside = CORE.get()?.beside.clone()?;
+        beside.page_of(owner)?;
+        let kind = owner_of_str(owner)?.kind;
+        let pages = tabs.pages(cx);
+        let (closes, docks) = (pages.clone(), pages);
+        let (closed, docked) = (owner.to_owned(), owner.to_owned());
+        let pane = cx.new(|cx| {
+            PagePane::new(beside, owner.to_owned(), kind, cx)
+                .on_close(move |_, _| closes.forget(&closed))
+                .docked(Docked::Tab, move |_, _| {
+                    docks.place(&docked, Where::Beside, None)
+                })
+        });
+        // Its tab says its title as it comes.
+        let view = tabs.0.downgrade();
+        cx.observe(&pane, move |_, cx| {
+            let _ = view.update(cx, |_, cx| cx.notify());
+        })
+        .detach();
+        let panes = &mut cx.global_mut::<PageTabs>().panes;
+        panes.insert(owner.to_owned(), pane.clone());
+        Some(pane)
+    }
+}
+
+impl Tabbed {
+    fn pages(&self, cx: &App) -> ShownPages {
+        self.0.read(cx).pages()
+    }
+
+    /// Goes to the page's tab.
+    fn shows(&self, owner: &str, cx: &mut App) {
+        let owner = owner.to_owned();
+        self.0.update(cx, |view, cx| {
+            let workspace = view.navigator().asked().workspace.clone();
+            view.go(Place::on(workspace, At::Page { owner }), cx);
+        });
+    }
 }
 
 /// Puts the owner's page beside the conversation on show, where that conversation is the owner's; a page gone takes
 /// its pane with it.
 fn attach(view: &Entity<WindowView>, owner: &str, page: Option<PageId>, cx: &mut App) {
-    let Some(thread) = view.read(cx).shown_thread() else {
+    let Some(shown) = Conversation::shown(view, cx).filter(|shown| shown.is_of(owner, cx)) else {
         return;
     };
-    let ours = {
-        let thread = thread.read(cx);
-        thread.task() == Some(owner) || thread.thread_id() == owner
-    };
-    if !ours {
-        return;
-    }
+    // One in a tab of its own is left there.
+    let tabbed = PageTabs::of(cx).and_then(|tabs| tabs.pages(cx).place_of(owner));
     match page {
+        Some(_) if tabbed == Some(Where::Tab) => {}
         Some(_) => {
-            if let Some(pane) = pane_beside(&thread, owner, cx) {
+            if let Some(pane) = pane_beside(&shown, owner, cx) {
                 pane.update(cx, |pane, cx| pane.watch(cx));
             }
         }
         None => {
-            if pane_of(&thread, cx).is_some_and(|pane| pane.read(cx).owner() == owner) {
-                thread.update(cx, |thread, cx| thread.set_beside(None, cx));
+            if (shown.pane(cx)).is_some_and(|pane| pane.read(cx).owner() == owner) {
+                shown.set_beside(None, cx);
             }
         }
     }
@@ -452,8 +536,17 @@ pub fn open_beside(
     owner: &str,
     cx: &mut App,
 ) -> Option<Entity<PagePane>> {
+    open_on(&Conversation::Task(thread.clone()), url, owner, cx)
+}
+
+fn open_on(
+    shown: &Conversation,
+    url: String,
+    owner: &str,
+    cx: &mut App,
+) -> Option<Entity<PagePane>> {
     let core = CORE.get()?;
-    let pane = pane_beside(thread, owner, cx)?;
+    let pane = pane_beside(shown, owner, cx)?;
     let (shown, owner) = (pane.downgrade(), owner.to_owned());
     cx.spawn(async move |cx: &mut AsyncApp| {
         // The engine's download, said as it comes: off the window's thread, its progress heard on it.
@@ -505,7 +598,39 @@ impl PageHost for Opening {
         }
     }
 
-    fn beside(&self, owner: &str, address: &str, _: Option<&RunOpen>, cx: &mut App) -> bool {
+    fn tab(&self, owner: &str, cx: &mut App) -> Option<AnyView> {
+        PageTabs::pane(owner, cx).map(Into::into)
+    }
+
+    fn title(&self, owner: &str) -> Option<String> {
+        let state = CORE.get()?.beside.as_ref()?.state(owner)?;
+        let title = state.title.trim();
+        let said = if title.is_empty() {
+            shown_address(&state.address)
+        } else {
+            title.to_owned()
+        };
+        Some(said).filter(|said| !said.is_empty())
+    }
+
+    fn close(&self, owner: &str, cx: &mut App) {
+        if let Some(beside) = CORE.get().and_then(|core| core.beside.as_ref()) {
+            beside.close(owner);
+        }
+        if cx.has_global::<PageTabs>() {
+            cx.global_mut::<PageTabs>().panes.remove(owner);
+        }
+    }
+
+    fn again(&self, owner: &str, run: &PageRun, address: &str, cx: &mut App) -> bool {
+        let Some(runs) = PageRuns::of(owner, cx) else {
+            return false;
+        };
+        runs.runs_again(run.clone(), address, cx);
+        true
+    }
+
+    fn beside(&self, owner: &str, address: &str, run: Option<&RunOpen>, cx: &mut App) -> bool {
         // This build has no in-page driver, or no engine is made for this computer: the person's browser has it.
         let draws = CORE.get().is_some_and(|core| {
             core.beside.is_some() && (core.web.has_cef() || this_pin().is_some())
@@ -513,11 +638,15 @@ impl PageHost for Opening {
         if !draws {
             return false;
         }
-        let Some(thread) = (self.view.upgrade()).and_then(|view| view.read(cx).shown_thread())
-        else {
+        let shown = (self.view.upgrade()).and_then(|view| Conversation::shown(&view, cx));
+        let Some(shown) = shown.filter(|shown| shown.is_of(owner, cx)) else {
             return false;
         };
-        open_beside(&thread, address.to_owned(), owner, cx).is_some()
+        let opened = open_on(&shown, address.to_owned(), owner, cx).is_some();
+        if let Some(runs) = PageRuns::of(owner, cx) {
+            runs.again.opened(run);
+        }
+        opened
     }
 
     fn outside(&self, address: &str, cx: &mut App) {

@@ -152,6 +152,13 @@ impl Markdown {
         }
     }
 
+    /// `className`: a class of what holds it, whose CSS reads the text's own blocks (`.words > *`). What it sets of the
+    /// type is what the words inherit.
+    pub fn class(mut self, module: &'static Module, class: &'static str) -> Markdown {
+        self.class = Some((module, class));
+        self
+    }
+
     /// Only the top-level blocks from `from` up to `to`.
     pub fn range(mut self, from: Option<usize>, to: Option<usize>) -> Markdown {
         self.props.from = from;
@@ -171,13 +178,6 @@ impl Markdown {
 
     pub fn streaming(mut self, streaming: bool) -> Markdown {
         self.props.streaming = streaming;
-        self
-    }
-
-    /// `className`: a class of what holds it, whose CSS reads the text's own blocks (`.words > *`). What it sets of the
-    /// type is what the words inherit.
-    pub fn class(mut self, module: &'static Module, class: &'static str) -> Markdown {
-        self.class = Some((module, class));
         self
     }
 
@@ -274,14 +274,11 @@ impl RenderOnce for Markdown {
         let mut root = el(&STYLES, "md")
             .attr("data-thread-preview", "")
             .when(props.size == MarkdownSize::Panel, |root| {
-                root.class(&STYLES, "panel")
+                root.maybe_class(&STYLES, "panel")
             })
             .when(self.file.is_some(), |root| root.class(&STYLES, "file"))
             .when(props.streaming, |root| root.attr("aria-busy", "true"))
             .refine(&self.style);
-        if let Some((module, class)) = self.class {
-            root = root.class(module, class);
-        }
         match &self.marks {
             None if !is_long(to - from, props.streaming) => {
                 for (at, block) in blocks[from..to].iter().enumerate() {

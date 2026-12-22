@@ -4,6 +4,7 @@
 //! draws a story").
 
 pub mod aside_card;
+pub mod automation_card;
 pub mod issue;
 pub mod issue_changes;
 pub mod issue_draft;
@@ -18,6 +19,7 @@ use crate::tree::Registry;
 
 pub fn register(registry: &mut Registry) {
     aside_card::register(registry);
+    automation_card::register(registry);
     task_launch::register(registry);
     team_dialog::register(registry);
     issue_draft::register(registry);

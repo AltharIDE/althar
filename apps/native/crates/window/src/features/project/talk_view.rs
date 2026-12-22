@@ -22,8 +22,8 @@ use althar_store::screens::Thread;
 use althar_store::wire::CollectionKey;
 use althar_words::words;
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Context, Entity, IntoElement, ListScrollEvent, ParentElement,
-    Render, SharedString, Styled, Subscription, Task, WeakEntity, Window, div,
+    AnyElement, AnyView, App, AppContext as _, Context, Entity, IntoElement, ListScrollEvent,
+    ParentElement, Render, SharedString, Styled, Subscription, Task, WeakEntity, Window, div,
 };
 use jiff::Timestamp;
 
@@ -31,8 +31,12 @@ use super::card_view::{CardAct, Cards, card, drafting};
 use super::clear_chat::{ClearKind, cleared_line_shown, command};
 use super::drafting_card::Placed;
 use super::talk::TalkModel;
+use crate::features::browser::host::opens;
+use crate::features::browser::opener::{ConversationRuns, PageRun, run_cards_of};
+use crate::features::team::ChangesTeam;
 use crate::models::Earlier;
 use crate::navigation::{At, Place, place::ProjectSearch};
+use crate::shared::cards::run_of::RunOpen;
 use crate::shared::code::view::CodeBeside;
 use crate::shared::composer::attachments::{Receiver, takes_images};
 use crate::shared::composer::composer_commands::{
@@ -42,6 +46,8 @@ use crate::shared::composer::kit;
 use crate::shared::composer::plan_it::{AskSession, PlansAsked, plan_it};
 use crate::shared::conversation::composer::Sending;
 use crate::shared::conversation::{Composing, Hears};
+use crate::shared::dictation::view::dictating;
+use crate::shared::dictation::{Destination, Voice, voice_of};
 use crate::shared::models::view::model_choice;
 use crate::shared::thread::blocks::Block;
 use crate::shared::thread::kit as thread_kit;
@@ -53,7 +59,7 @@ use crate::shared::words::{MINUTE, SECOND};
 use crate::state::Saved;
 use crate::styles;
 use crate::views::live::{Holds, Live, scope};
-use crate::views::{Goes, host};
+use crate::views::{Goes, Going, host};
 
 static STYLES: Module = styles::module("renderer/features/project/Project.module.css");
 
@@ -79,8 +85,12 @@ pub struct Said;
 
 impl gpui_kit::EventEmitter<Said> for TalkScreen {}
 
+impl gpui_kit::EventEmitter<ChangesTeam> for TalkScreen {}
+
 /// The coordinator's conversation: its thread over its composer.
 pub struct TalkScreen {
+    /// What is open beside the conversation: a page of the project's.
+    beside: Option<AnyView>,
     project_id: String,
     live: Entity<Live>,
     goes: Goes,
@@ -127,7 +137,7 @@ impl TalkScreen {
                 thread_id.to_owned(),
             );
             let me = cx.entity().downgrade();
-            let scope = scope.clone();
+            let (scope, going) = (scope.clone(), goes.clone());
             cx.new(|cx| {
                 let (own, telling) = self::scope(&workspace, cx);
                 let composing = Composing::of(&saved, &own);
@@ -141,6 +151,8 @@ impl TalkScreen {
                 ));
                 TalkComposer {
                     _hears: composing.hear(model.draft(), &own),
+                    voice: voice_of(&saved, model.draft(), &own, cx),
+                    goes: going,
                     model,
                     saved: saved.clone(),
                     asking: None,
@@ -175,6 +187,7 @@ impl TalkScreen {
             }),
         ];
         let mut screen = TalkScreen {
+            beside: None,
             project_id: project_id.to_owned(),
             holds: Holds::new(workspace.clone()),
             parts: PartReads::new(workspace.clone(), &scope),
@@ -300,15 +313,45 @@ impl TalkScreen {
         self.goes.go(Place::on(workspace, at), cx);
     }
 
+    pub fn beside(&self) -> Option<&AnyView> {
+        self.beside.as_ref()
+    }
+
+    /// Shows `view` beside the conversation, or nothing.
+    pub fn set_beside(&mut self, view: Option<AnyView>, cx: &mut Context<TalkScreen>) {
+        self.beside = view;
+        cx.notify();
+    }
+
+    /// Opens an address of the conversation's: a run's beside it, a link where the person has links open. The run to
+    /// start again, where the link is to one of the project's that has stopped.
+    fn opens_address(&self, url: &str, run: Option<RunOpen>, cx: &mut App) -> Option<PageRun> {
+        self.with_runs(|runs| opens(Some(&self.project_id), url, run, runs, cx))
+    }
+
+    /// What the conversation has of runs, for the page beside it; none before it is read.
+    pub fn with_runs<R>(&self, of: impl FnOnce(Option<&ConversationRuns<'_>>) -> R) -> R {
+        let Some(head) = self.model.head() else {
+            return of(None);
+        };
+        of(Some(&ConversationRuns {
+            launches: &head.launches,
+            project_id: Some(&self.project_id),
+            cards: &run_cards_of(&self.model.items()),
+            again: true,
+        }))
+    }
+
     /// Does what is pressed in the thread.
     fn act(&mut self, act: ThreadAct, cx: &mut Context<TalkScreen>) {
         let model = self.model.clone();
         match act {
             ThreadAct::TryAgain => model.conversation().try_again(),
             ThreadAct::Compact => model.conversation().compact(),
-            ThreadAct::SignIn(_) => self.go(
-                At::Settings {
-                    section: "agents".into(),
+            ThreadAct::SignIn(agent) => self.goes.tell(
+                Going::SignIn {
+                    agent,
+                    account: None,
                 },
                 cx,
             ),
@@ -361,7 +404,14 @@ impl TalkScreen {
             }
             ThreadAct::StopRun(id) => model.conversation().stop_launch(&id),
             ThreadAct::RunAgain(runnable) => model.run_project(runnable.as_deref()),
-            ThreadAct::OpenUrl(url) => cx.open_url(&url),
+            ThreadAct::OpenUrl(url) => {
+                if let Some(again) = self.opens_address(&url, None, cx) {
+                    model.run_project(again.opened.runnable_id.as_deref());
+                }
+            }
+            ThreadAct::OpenRun(url, run) => {
+                self.opens_address(&url, Some(run), cx);
+            }
             // A task's own: none of these is in the coordinator's thread.
             ThreadAct::TrustBot(_)
             | ThreadAct::UndoFrom(_)
@@ -409,6 +459,7 @@ impl TalkScreen {
 
     fn on_card(&mut self, act: CardAct, cx: &mut Context<TalkScreen>) {
         match act {
+            CardAct::ChangeTeam(task_id) => cx.emit(ChangesTeam { task_id }),
             CardAct::Open(thread) => self.goes.go(
                 Place::thread(thread).in_workspace(self.model.workspace().id.clone()),
                 cx,
@@ -480,6 +531,7 @@ impl TalkScreen {
                     let cards = cards.clone();
                     Rc::new(move |id, task, _, _| Some(card(id, task, &cards)))
                 }),
+                small: None,
                 cards: self.model.cards().clone(),
                 retryable: head.retryable == Some(true),
                 ways_out: !busy,
@@ -589,10 +641,13 @@ impl Render for TalkScreen {
             }
         })
         .label(words().app.projects.project_view.conversation);
-        let face = TaskFace::new("coordinator-face")
+        let mut face = TaskFace::new("coordinator-face")
             .under(true)
             .blocks(&self.blocks, list)
             .composer(self.composer.clone());
+        if let Some(beside) = &self.beside {
+            face = face.panel(div().size_full().child(beside.clone()).into_any_element());
+        }
         el(&STYLES, "coordinatorFace")
             .element(ThreadShellProvider::new(self.code.shell(), face))
             .into_any_element()
@@ -618,6 +673,8 @@ type OnMessage = Rc<dyn Fn(&TalkModel, &str)>;
 pub struct TalkComposer {
     model: Rc<TalkModel>,
     saved: Saved,
+    voice: Option<Voice>,
+    goes: Goes,
     /// What the question about clearing the chat is open on.
     asking: Option<ClearKind>,
     sent: Rc<dyn Fn(&mut App)>,
@@ -626,6 +683,22 @@ pub struct TalkComposer {
 }
 
 impl TalkComposer {
+    /// Whose what is dictated here is, for the pill that carries it, and the project whose names it spells.
+    fn says_whose(&self, head: &CoordinatorSnapshot) {
+        let Some(voice) = &self.voice else { return };
+        let text = &words().app.projects.project_view;
+        let workspace = self.model.workspace();
+        let to = Destination {
+            to: text.carried_to(&head.project.name),
+            back: Some(Place::project(&head.project.id).in_workspace(&workspace.id)),
+            // What the person says to the coordinator starts it if it isn't running, so it goes from anywhere.
+            thread: Some((workspace.clone(), head.thread_id.clone())),
+            send: text.carried_send.to_owned(),
+            take: text.carried_take.to_owned(),
+        };
+        voice.about(Some(to), Some((workspace, &head.project.id)));
+    }
+
     fn receiver(&self, head: &CoordinatorSnapshot) -> Receiver {
         let receiving = self.model.receiving(head);
         let models = self.model.models();
@@ -806,12 +879,13 @@ fn thousands(tokens: f64) -> f64 {
 }
 
 impl Render for TalkComposer {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<TalkComposer>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<TalkComposer>) -> impl IntoElement {
         let text = &words().app.projects.project_view;
         let me = cx.entity().downgrade();
         let Some(head) = self.model.head() else {
             return div().into_any_element();
         };
+        self.says_whose(&head);
         let items = self.model.items();
         let model = self.model.clone();
         let session = head.session.as_ref();
@@ -948,6 +1022,7 @@ impl Render for TalkComposer {
                 }),
             ));
         }
+        let composer = dictating(composer, self.voice.as_ref(), &self.goes, window, cx);
         let mut drawn = el(&STYLES, "composer").element(composer);
         if let Some(dialog) = self.clear_dialog(&head, &me) {
             drawn = drawn.element(dialog);

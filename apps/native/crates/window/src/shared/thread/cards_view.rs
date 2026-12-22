@@ -1,8 +1,8 @@
 //! The cards an agent leaves in its thread, drawn with the kit's (`cards` holds them).
 
 use althar_contract::{
-    IssueChangesCard, IssueDraftCard, ModelMoveItemContent, Product, ReviewDraftCard,
-    SettingChangeCard, TaskAskItemContent,
+    IssueChangesCard, IssueDraftCard, ModelMoveItemContent, NoticeItemContentOfferReview, Product,
+    ReviewDraftCard, SettingChangeCard, TaskAskItemContent,
 };
 use althar_kit::css::El;
 use althar_kit::foundations::{Outside, ReviewDraftState, ReviewVerdict as KitVerdict};
@@ -19,6 +19,7 @@ use althar_kit_thread::part::Held;
 use althar_kit_thread::review_draft::{
     PostedReview, ReviewDraft, ReviewDraftComment, ReviewDraftEdit, ReviewDraftProps,
 };
+use althar_kit_thread::review_offer::{ReviewOffer, ReviewOfferProps};
 use althar_words::types::{Cut, Instructed};
 use althar_words::{Part, words};
 use gpui_kit::{App, SharedString, Window};
@@ -29,6 +30,7 @@ use serde::de::DeserializeOwned;
 use super::cards::Cards;
 use super::kit;
 use super::view::{OnAct, ThreadAct, id_of};
+use crate::features::team::offer::OfferStands;
 use crate::shared::cards::draft_card::DraftEdit;
 use crate::shared::models::model_names::ModelNames;
 use crate::shared::words::{Brand, product_brand, product_name};
@@ -227,6 +229,53 @@ pub fn model_move(
         .error
         .map(|error| words().app.task.model_move.failed(&error));
     with_error(id, line, error)
+}
+
+/// A review offered a task with none, in a quiet line; none until the task is read.
+pub fn review_offer(
+    id: &str,
+    ask: &str,
+    offer: &NoticeItemContentOfferReview,
+    cards: &Cards,
+    names: &ModelNames,
+) -> Option<Held> {
+    let task = cards.offers().task(&offer.task_id)?;
+    let named = |agent: &str, model: Option<&str>| names.model(Some(agent), model, None).name;
+    let ask = Some(SharedString::from(ask.to_owned())).filter(|ask| !ask.is_empty());
+    let stands = cards.offers().stands(id, &task)?;
+    let line = id_of("offer", id);
+    Some(Held::any(match stands {
+        OfferStands::Answered(who) => ReviewOffer::new(
+            line,
+            ReviewOfferProps {
+                ask,
+                answered: Some(who.map(|who| named(&who.agent_id, who.model.as_deref()).into())),
+                ..Default::default()
+            },
+        ),
+        OfferStands::Open { step, error } => {
+            let (adds, declines) = (cards.clone(), cards.clone());
+            let (added, declined) = (
+                (id.to_owned(), task.task_id.clone(), step.clone()),
+                (id.to_owned(), task.task_id.clone(), step.clone()),
+            );
+            ReviewOffer::new(
+                line,
+                ReviewOfferProps {
+                    who: named(&step.agent_id, step.model.as_deref()).into(),
+                    ask,
+                    error: error.map(Into::into),
+                    ..Default::default()
+                },
+            )
+            .on_add(move |_, _| adds.offers().add(&added.0, &added.1, &added.2))
+            .on_decline(move |_, _| {
+                declines
+                    .offers()
+                    .decline(&declined.0, &declined.1, &declined.2)
+            })
+        }
+    }))
 }
 
 /// What a review was given of the repository's own instructions: each file, by its repository where it read several, and

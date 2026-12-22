@@ -22,7 +22,7 @@ fn read(iso: &str) -> Option<Timestamp> {
 }
 
 /// A day and its month (12 Oct).
-fn day_and_month(at: Timestamp, zone: &TimeZone) -> String {
+pub fn day_and_month(at: Timestamp, zone: &TimeZone) -> String {
     at.to_zoned_datetime(zone.clone())
         .strftime("%-d %b")
         .to_string()

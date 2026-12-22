@@ -58,6 +58,7 @@ pub struct TeamDialog {
     busy: Option<TeamBusy>,
     error: Option<SharedString>,
     settled: Option<SharedString>,
+    save_text: Option<SharedString>,
 }
 
 impl TeamDialog {
@@ -78,6 +79,7 @@ impl TeamDialog {
             busy: None,
             error: None,
             settled: None,
+            save_text: None,
         }
     }
 
@@ -113,6 +115,12 @@ impl TeamDialog {
         self
     }
 
+    /// Save's own words, where it does something else first (`text={{ save }}`).
+    pub fn save_text(mut self, words: impl Into<SharedString>) -> TeamDialog {
+        self.save_text = Some(words.into());
+        self
+    }
+
     /// Why its team can't change any more, said quietly under the steps.
     pub fn settled(mut self, settled: Option<SharedString>) -> TeamDialog {
         self.settled = settled;
@@ -137,7 +145,7 @@ fn end_value(end: TaskEnd) -> &'static str {
 }
 
 impl RenderOnce for TeamDialog {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(mut self, _: &mut Window, _: &mut App) -> impl IntoElement {
         let text = &words().kit.coordinator.team_dialog;
         let id = self.id;
         let named =
@@ -245,16 +253,19 @@ impl RenderOnce for TeamDialog {
         let starts = self.on_start.is_some();
         if let Some(save) = self.on_save {
             actions.push(
-                Button::new(named("save"), text.save)
-                    .variant(if starts {
-                        ButtonVariant::Default
-                    } else {
-                        ButtonVariant::Ink
-                    })
-                    .busy(busy == Some(TeamBusy::Save))
-                    .disabled(busy == Some(TeamBusy::Start))
-                    .on_click(move |_, window, cx| save(window, cx))
-                    .into_any_element(),
+                Button::new(
+                    named("save"),
+                    self.save_text.take().unwrap_or(text.save.into()),
+                )
+                .variant(if starts {
+                    ButtonVariant::Default
+                } else {
+                    ButtonVariant::Ink
+                })
+                .busy(busy == Some(TeamBusy::Save))
+                .disabled(busy == Some(TeamBusy::Start))
+                .on_click(move |_, window, cx| save(window, cx))
+                .into_any_element(),
             );
         }
         if let Some(start) = self.on_start {

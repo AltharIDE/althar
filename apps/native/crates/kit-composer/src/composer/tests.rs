@@ -705,7 +705,7 @@ mod dictation {
         frame(cx);
         set(&log, |l| {
             l.dictation = Some(Dictation {
-                failed: Some(serde::de::IgnoredAny),
+                failed: Some(FailedRecording(1)),
                 ..Dictation::default()
             })
         });
@@ -730,7 +730,7 @@ mod dictation {
         let log = log();
         shot(&log);
         said(&log, "Typed.");
-        let kept = || Some(serde::de::IgnoredAny);
+        let kept = || Some(FailedRecording(1));
         set(&log, |l| {
             l.dictation = Some(Dictation {
                 failed: kept(),
@@ -751,6 +751,31 @@ mod dictation {
         frame(cx);
         frame(cx);
         assert_eq!(log.borrow().submitted, ["Typed. Said."]);
+    }
+
+    #[test]
+    fn holds_back_what_failed_while_an_earlier_failure_was_still_kept() {
+        let log = log();
+        said(&log, "Typed.");
+        let failed = |which| Dictation {
+            failed: Some(FailedRecording(which)),
+            ..Dictation::default()
+        };
+        set(&log, |l| {
+            l.dictation = Some(Dictation {
+                failed: Some(FailedRecording(1)),
+                ..listening()
+            })
+        });
+        let mut app = app();
+        let cx = open(&mut app, host(&log, |_, _| {}, |c, _| c));
+        focus(cx);
+        keys("enter", cx);
+        set(&log, |l| l.dictation = Some(failed(2)));
+        frame(cx);
+        frame(cx);
+        assert!(log.borrow().submitted.is_empty());
+        assert!(painted(cx).contains("Not sent"), "{}", painted(cx));
     }
 
     #[test]

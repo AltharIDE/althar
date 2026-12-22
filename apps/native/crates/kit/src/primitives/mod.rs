@@ -128,5 +128,6 @@ pub use spinner::{Spinner, SpinnerProps, SpinnerSize, SpinnerTone};
 pub use split_button::{SplitButton, SplitButtonProps};
 pub use step_track::{StepTrack, TrackItem, track_of};
 pub use switch::{Switch, SwitchProps};
+pub use tabbing::Tabbing;
 pub use task_glyph::TaskGlyph;
 pub use visually_hidden::VisuallyHidden;
