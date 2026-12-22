@@ -228,7 +228,7 @@ impl Field {
     }
 
     /// Its value given again, as [`default_value`](Field::default_value) says it now, each time `key` changes: what a
-    /// controlled `<input>`'s owner does by setting `value`, in the one line the field keeps.
+    /// controlled `<input>`'s owner does by setting `value`, in the one line, or area, the field keeps.
     pub fn given_again_on(mut self, key: impl Into<SharedString>) -> Field {
         self.given_on = Some(key.into());
         self
@@ -285,6 +285,11 @@ impl Field {
         self
     }
 }
+
+/// Provided around a form: set, focus goes to the first field in it that says it lacks something as it is next drawn, as
+/// the web's forms focus their first `[aria-invalid="true"]`; that field puts it back.
+#[derive(Clone, Default)]
+pub struct FirstInvalid(pub Rc<Cell<bool>>);
 
 impl Styled for Field {
     fn style(&mut self) -> &mut StyleRefinement {
@@ -548,7 +553,18 @@ impl RenderOnce for Field {
                 }
                 Kept::Lines(state) => {
                     window.subscribe(state, cx, move |state, event, window, cx| match event {
-                        InputEvent::Change => on_change(state.read(cx).value(), window, cx),
+                        InputEvent::Change => {
+                            let mut value = state.read(cx).value();
+                            let over = handler.upgrade().and_then(|listening| {
+                                let listening = listening.read(cx);
+                                within_length(listening.longest?, &listening.last, &value)
+                            });
+                            if let Some(held) = over {
+                                value = held.clone();
+                                state.update(cx, |input, cx| input.set_value(held, window, cx));
+                            }
+                            on_change(value, window, cx)
+                        }
                         InputEvent::PressEnter {
                             secondary: true, ..
                         } => {
@@ -568,10 +584,14 @@ impl RenderOnce for Field {
             });
         }
 
-        if let Some(asked) = &self.focus_when
-            && asked.replace(false)
-            && !disabled
-        {
+        // Both are put back, whichever asked.
+        let asked = self
+            .focus_when
+            .as_ref()
+            .is_some_and(|asked| asked.replace(false));
+        let first = self.props.invalid
+            && provided::<FirstInvalid>().is_some_and(|first| first.0.replace(false));
+        if (asked || first) && !disabled {
             kept.focus(cx).focus(window, cx);
             if self.selects {
                 // Once the line is drawn and has the focus, as `field.select()` follows `focus()`.
@@ -1050,6 +1070,26 @@ mod tests {
         }
     }
 
+    /// An area holds to its longest as a line does, as a browser's `maxLength` on a `<textarea>` does.
+    #[test]
+    fn an_area_stops_at_its_longest() {
+        let mut app = app();
+        let held = Rc::new(RefCell::new(SharedString::default()));
+        let typed = held.clone();
+        let cx = open(&mut app, move |_, _| {
+            let typed = typed.clone();
+            Field::area("notes")
+                .aria_label("Notes")
+                .max_length(3)
+                .on_change(move |value, _, _| *typed.borrow_mut() = value.clone())
+                .into_any_element()
+        });
+        keys("tab", cx);
+        cx.simulate_input("abcde");
+        frame(cx);
+        assert_eq!(held.borrow().as_ref(), "abc");
+    }
+
     /// The line a parent asks for is the one the field draws: what it puts there shows, first drawn or later, and the
     /// placeholder the field says shows where it holds nothing.
     #[test]
@@ -1156,5 +1196,51 @@ mod tests {
                 "{words:?} stands at {beside}, the field's {typed:?} at {text}: {painted:?}"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod first_invalid_tests {
+    use gpui_kit::{Context, IntoElement, Render, TestAppContext, Window, div};
+
+    use super::*;
+    use crate::{Appearance, Theme, primitives::Provide};
+
+    struct Two {
+        first: FirstInvalid,
+    }
+
+    impl Render for Two {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Two>) -> impl IntoElement {
+            Provide::new(
+                Rc::new(self.first.clone()),
+                div()
+                    .child(Field::new("name"))
+                    .child(Field::new("prompt").invalid(true))
+                    .child(Field::new("where").invalid(true)),
+            )
+        }
+    }
+
+    #[gpui_kit::test]
+    fn focus_goes_to_the_first_field_that_lacks_something_and_only_as_asked(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(|cx| {
+            gpui_kit::base::init(cx);
+            Theme::set(Appearance::Light, cx);
+        });
+        let first = FirstInvalid::default();
+        let asks = first.clone();
+        let (_, cx) = cx.add_window_view(|_, _| Two { first });
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            assert!(window.focused(cx).is_none());
+            asks.0.set(true);
+            window.refresh();
+            window.draw(cx).clear(cx);
+            assert!(window.focused(cx).is_some());
+            assert!(!asks.0.get());
+        });
     }
 }

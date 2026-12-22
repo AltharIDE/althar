@@ -5,6 +5,9 @@
 
 use serde_json::Value;
 
+use super::blocks::{Block, Delivery};
+use super::parts::Part;
+
 /// How deep into a block an item's id is looked for: a round's work, its steps and their parts.
 const DEPTH: usize = 8;
 
@@ -30,7 +33,8 @@ pub fn holds_item(value: &Value, item_id: &str, depth: usize) -> bool {
 /// A preview's length, as the navigator shows it.
 const PREVIEW: usize = 280;
 
-fn words(text: &str) -> String {
+/// A text as a preview holds it.
+pub fn preview_of(text: &str) -> String {
     text.split_whitespace()
         .collect::<Vec<_>>()
         .join(" ")
@@ -49,7 +53,7 @@ fn reply_of(block: Option<&Value>) -> String {
         return String::new();
     };
     match block.get("kind").and_then(Value::as_str) {
-        Some("turn") => words(
+        Some("turn") => preview_of(
             &block
                 .get("said")
                 .and_then(Value::as_array)
@@ -64,7 +68,7 @@ fn reply_of(block: Option<&Value>) -> String {
             let said = ["result", "ack", "writing"]
                 .iter()
                 .find_map(|field| text_of(block.get(*field)));
-            words(said.unwrap_or_default())
+            preview_of(said.unwrap_or_default())
         }
         _ => String::new(),
     }
@@ -87,7 +91,34 @@ pub fn stop_of(blocks: &[Value], index: usize) -> Option<Stop> {
         return None;
     }
     Some(Stop {
-        prompt: words(text_of(Some(block)).unwrap_or_default()),
+        prompt: preview_of(text_of(Some(block)).unwrap_or_default()),
         reply: reply_of(blocks.get(index + 1)),
     })
+}
+
+/// What answered a message in the conversation as it is drawn: a turn's words.
+pub fn said_in(block: &Block) -> String {
+    match block {
+        Block::Turn(turn) => {
+            let said: Vec<&str> = (turn.said.iter())
+                .filter_map(|part| match part {
+                    Part::Message(message) => Some(message.text.as_str()),
+                    _ => None,
+                })
+                .collect();
+            preview_of(&said.join(" "))
+        }
+        _ => String::new(),
+    }
+}
+
+/// The same stop as [`stop_of`]'s, of a block as it is drawn and what `reply` it had.
+pub fn stop_in(block: &Block, reply: impl FnOnce() -> String) -> Option<Stop> {
+    match block {
+        Block::You(you) if you.delivery != Delivery::Queued => Some(Stop {
+            prompt: preview_of(&you.text),
+            reply: reply(),
+        }),
+        _ => None,
+    }
 }
