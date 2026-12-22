@@ -3,6 +3,7 @@
 //! the kit (`features::home::view`, `features::project::screen` with `features::board::screen` in it); the rest are on plain GPUI elements, the tokens'
 //! colours and the words' words, until the kit's components take their place (`thread`, `settings`).
 
+pub mod brands;
 pub mod frame;
 pub mod live;
 pub mod settings;
