@@ -11,6 +11,7 @@ use althar_contract::{
     BoardTask, BoardTaskPlan, CanvasSummary, Lane, Status, TaskPhase, WorkspaceWorkers,
 };
 use althar_kit::css::{Module, el};
+use althar_kit::motion::typed_title::typed_title;
 use althar_kit::primitives::Problem;
 use althar_kit_board::MoveAnswer;
 use althar_kit_chrome::abandon_task::{AbandonTask, AbandonTaskProps};
@@ -29,7 +30,7 @@ use super::lanes::lanes_of;
 use super::model::BoardModel;
 use super::running_order::{keep_running_order, running_order};
 use super::runs_on::runs_on_of;
-use super::view::{BoardIntent, BoardShown, Closing, On, OnMove, Shelf, Teams, board};
+use super::view::{BoardIntent, BoardShown, Closing, On, OnMove, Shelf, Teams, Titles, board};
 use crate::data::merges::Merges;
 use crate::data::models::{Models, Watching};
 use crate::features::project::room::ProjectRoom;
@@ -365,7 +366,7 @@ pub struct OpensArtifact(pub String);
 impl EventEmitter<OpensArtifact> for BoardScreen {}
 
 impl Render for BoardScreen {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<BoardScreen>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<BoardScreen>) -> impl IntoElement {
         self.pace();
         let mut page = div().size_full().flex().flex_col();
         let error = self.model.error();
@@ -392,6 +393,26 @@ impl Render for BoardScreen {
                 format!("{} {error}", text.older_failed),
             ));
         }
+        // Each title is followed from frame to frame, so one an agent changes types itself in from what it was.
+        let titles: Vec<(String, SharedString, Option<String>)> = {
+            let live = self.live.read(cx);
+            (snapshot.tasks.iter())
+                .map(|task| {
+                    let by_agent = live.agent_rename(&task.task_id);
+                    (task.task_id.clone(), task.title.clone().into(), by_agent)
+                })
+                .collect()
+        };
+        let titles: Titles = Rc::new(
+            titles
+                .into_iter()
+                .filter_map(|(id, title, by_agent)| {
+                    let named = SharedString::from(format!("board-title:{id}"));
+                    let typed = typed_title(named, &title, by_agent.as_deref(), window, cx);
+                    (typed != title).then_some((id, typed))
+                })
+                .collect(),
+        );
         let actions = self.model.actions();
         let (marks, merging, queuing, failed) = (
             actions.marks(),
@@ -499,6 +520,7 @@ impl Render for BoardScreen {
                     order: running_order(&self.saved),
                     arrived: self.model.arrived(),
                     more_settled: self.model.more_settled(),
+                    titles,
                     line_failed: line_failed.as_deref(),
                     current: None,
                     can_sign_in: true,

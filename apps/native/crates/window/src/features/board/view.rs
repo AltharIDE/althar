@@ -94,6 +94,8 @@ pub struct BoardShown<'a> {
     pub order: RunningOrder,
     pub arrived: &'a Arrived,
     pub more_settled: bool,
+    /// Titles as they are drawn now, where an agent renames a task.
+    pub titles: Titles,
     pub line_failed: Option<&'a str>,
     /// The thread open beside the board.
     pub current: Option<&'a str>,
@@ -220,9 +222,22 @@ struct Draw {
     current: Option<String>,
     /// The worker each task runs on, by the task's id, where it isn't the workspace.
     runs_on: Rc<HashMap<String, RunsOn>>,
+    titles: Titles,
 }
 
+/// Titles an agent's rename is typing itself into, by the task's id.
+pub type Titles = Rc<HashMap<String, SharedString>>;
+
 impl Draw {
+    /// A task's title as it is drawn now: typed in where an agent renames it, and shown at once where the person did.
+    fn titled(&self, task_id: &str, title: &str) -> SharedString {
+        (self.titles.get(task_id).cloned()).unwrap_or_else(|| title.to_owned().into())
+    }
+
+    fn title(&self, work: &BoardTask) -> SharedString {
+        self.titled(&work.task_id, &work.title)
+    }
+
     /// A handler that asks the screen for `intent`.
     fn tell(&self, intent: BoardIntent) -> impl Fn(&mut Window, &mut App) + 'static {
         let on = self.on.clone();
@@ -513,7 +528,7 @@ fn card_kit(draw: &Draw, key: &str, task_id: &str, thread_id: &str, card: &Card)
         local: card.local,
         artifact: card.artifact,
         at: card.at.clone().map(SharedString::from),
-        title: card.title.clone().into(),
+        title: draw.titled(task_id, &card.title),
         why: card.why.clone().map(SharedString::from),
         why_one_line: card.why_one_line,
         command: card.command.clone().map(SharedString::from),
@@ -731,7 +746,7 @@ impl Rows {
                         SharedString::default()
                     }
                 }),
-                title: work.title.clone().into(),
+                title: self.draw.title(work),
                 wait,
                 reason: after.unwrap_or(reason).into(),
                 current: self.draw.is_current(&work.thread_id),
@@ -1051,7 +1066,7 @@ fn next_line(
             .iter()
             .map(|work| NextLineRow {
                 id: work.task_id.clone().into(),
-                title: work.title.clone().into(),
+                title: draw.title(work),
                 group: Some(
                     if plan_ids.contains(work.task_id.as_str()) {
                         "planned"
@@ -1146,7 +1161,7 @@ fn scratch(shown: &BoardShown<'_>, draw: &Draw) -> AnyElement {
         .iter()
         .map(|chat| ScratchChat {
             id: chat.task_id.clone().into(),
-            title: chat.title.clone().into(),
+            title: draw.title(chat),
             said: chat.latest.as_ref().map(|latest| althar_kit_board::Said {
                 by: match latest.by {
                     althar_contract::BoardTaskLatestBy::Person => SaidBy::Person,
@@ -1214,7 +1229,7 @@ fn folded_row(shown: &BoardShown<'_>, draw: &Draw, work: &BoardTask) -> AnyEleme
     let mut row = FoldedRow::new(
         id_of("folded", &work.task_id),
         FoldedRowProps {
-            title: work.title.clone().into(),
+            title: draw.title(work),
             into: into
                 .map(|into| into.title.clone())
                 .unwrap_or_default()
@@ -1355,7 +1370,7 @@ fn artifact(
             status: Some(KitStatus::Running),
             word: words().app.projects.artifact_on_board.drawing.into(),
             artifact: true,
-            title: work.title.clone().into(),
+            title: draw.title(work),
             ..BoardCardProps::default()
         };
         return BoardCard::new(id_of("artifact", &work.task_id), props)
@@ -1529,7 +1544,7 @@ fn kept_row(shown: &BoardShown<'_>, draw: &Draw, work: &BoardTask) -> AnyElement
     let mut row = KeptRow::new(
         id_of("kept", &work.task_id),
         KeptRowProps {
-            title: work.title.clone().into(),
+            title: draw.title(work),
             at: work
                 .kept_at
                 .as_deref()
@@ -1598,7 +1613,7 @@ fn settled_row(shown: &BoardShown<'_>, draw: &Draw, work: &BoardTask) -> AnyElem
             outcome,
             task: work.slug.clone().into(),
             kind: kind_word_of(work).map(SharedString::from),
-            title: work.title.clone().into(),
+            title: draw.title(work),
             meta: meta.map(SharedString::from),
             at: work
                 .settled_at
@@ -1727,6 +1742,7 @@ pub fn board(shown: &BoardShown<'_>, on: On, on_move: OnMove) -> AnyElement {
         on,
         on_move,
         current: shown.current.map(str::to_owned),
+        titles: shown.titles.clone(),
         runs_on: Rc::new(
             tasks_of(shown.lanes)
                 .filter_map(|work| {
