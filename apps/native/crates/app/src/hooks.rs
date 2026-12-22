@@ -547,8 +547,12 @@ fn tree(window: AnyWindowHandle, cx: &mut AsyncApp) -> Result<Value, String> {
             let nodes = observe::nodes(window);
             let viewport = window.viewport_size();
             // Read before the frame is forgotten, and a line's runs with it.
-            let texts: Vec<Value> = (lines.iter())
-                .map(|line| text(line, Bounds::new(Default::default(), viewport)))
+            let texts: Vec<Value> = (lines.iter().enumerate())
+                .map(|(at, line)| {
+                    let mut said = text(line, Bounds::new(Default::default(), viewport));
+                    said["at"] = at.into();
+                    said
+                })
                 .collect();
             observe::begin_frame(window);
             observe::record(false);
@@ -611,6 +615,9 @@ fn element(element: &ElementSnapshot, node: Option<&observe::Node>) -> Value {
         said["number"] = number.into();
     }
     if let Some(node) = node {
+        // The lines painted before it are of what is under it; and what it is seen through.
+        said["from"] = node.lines.start.into();
+        said["clip"] = bounds(node.clip);
         if let Some(level) = node.node.level() {
             said["level"] = level.into();
         }

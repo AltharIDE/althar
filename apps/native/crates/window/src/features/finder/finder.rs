@@ -807,7 +807,11 @@ impl FinderModel {
             if core.acting.is_some() {
                 core.filter = value.to_owned();
             } else if !take(&mut core, value) {
-                core.typed = value.to_owned();
+                // Typed fast, the field still holds the character its chip took until it is drawn again: it says the
+                // same words, narrowed already.
+                let taken = core.narrowed.as_ref().map(|(narrow, _)| narrow.prefix());
+                let words = taken.and_then(|prefix| value.strip_prefix(prefix));
+                core.typed = words.map_or(value, str::trim_start).to_owned();
             }
         }
         self.inner.refresh();
