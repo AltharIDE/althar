@@ -7,6 +7,7 @@
 //! - [`report`]: what this window tells the app of its projects, for every window's Manage workspaces.
 //! - [`holds`]: how a part of a screen holds on another computer's workspace; `holds_view` draws it.
 //! - [`setup`]: Setting a workspace up over SSH or in WSL, its troubles, steps, buttons and chip as words and states; `connect_view` draws it.
+//! - [`window_workspace`]: the workspace a window is on, by name, and what the window may do of its computers there.
 //! - `opening_view`: a workspace's window before it first connects, or why it didn't (`WorkspaceOpening`).
 
 pub mod connect;
@@ -28,3 +29,4 @@ pub mod menu_view;
 pub mod opening_view;
 pub mod report;
 pub mod setup;
+pub mod window_workspace;

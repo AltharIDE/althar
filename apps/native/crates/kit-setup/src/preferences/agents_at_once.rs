@@ -99,6 +99,8 @@ struct Kept {
 pub struct AgentsAtOnce {
     id: ElementId,
     props: AgentsAtOnceProps,
+    /// The machine it is about, as its lines name it: this computer, or the workspace's.
+    machine: SharedString,
     on_change: Option<Change>,
 }
 
@@ -107,8 +109,15 @@ impl AgentsAtOnce {
         AgentsAtOnce {
             id: id.into(),
             props,
+            machine: device().this.into(),
             on_change: None,
         }
+    }
+
+    /// About another machine than this computer: a workspace's, by its name.
+    pub fn about(mut self, machine: impl Into<SharedString>) -> AgentsAtOnce {
+        self.machine = machine.into();
+        self
     }
 
     /// A number of their own; `None` goes back to the default, as does the default's own number.
@@ -134,7 +143,7 @@ fn js(number: f64) -> String {
 
 impl AgentsAtOnce {
     fn row(self, window: &mut Window, cx: &mut App) -> SettingRow {
-        let t = words().kit.setup.agents_at_once(device().this);
+        let t = words().kit.setup.agents_at_once(&self.machine);
         let id = self.id;
         let AgentsAtOnceProps {
             count,

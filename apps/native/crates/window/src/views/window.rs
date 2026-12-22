@@ -50,6 +50,7 @@ use crate::features::quit::{QuitAsked, QuitSaid};
 use crate::features::report::words::About;
 use crate::features::start::screen::StartScreen;
 use crate::features::tabs::bar_end::BarEnd;
+use crate::features::workspaces::window_workspace::Away;
 use crate::host::Hosted;
 use crate::model::Scope;
 use crate::navigation::tabs::{self, TabPlace, Tabs};
@@ -391,6 +392,7 @@ impl WindowView {
             // A page and Althar's own tab are later screens.
             return;
         };
+        let screen_key = key.clone();
         let ready = match self.screen(&key, &place, cx) {
             Some(screen) => {
                 screen.set_shown(true, cx);
@@ -404,6 +406,12 @@ impl WindowView {
             && let Some((start, _)) = &self.start
         {
             start.clone().update(cx, |start, cx| start.left(cx));
+        }
+        if let At::Settings { worker, .. } = &place.at
+            && let Some(Screen::Settings(settings)) = self.screens.get(&screen_key)
+        {
+            let worker = worker.clone();
+            settings.update(cx, |settings, cx| settings.set_computer(worker, cx));
         }
         let now = self.now(cx);
         self.keep_tab(&place, cx);
@@ -489,6 +497,10 @@ impl WindowView {
             Going::CloseTab(tab) => self.close_tab(tab, cx),
             Going::Bar(bar) => self.on_bar(bar, cx),
             Going::OpenSettings(section) => self.open_settings(section, cx),
+            Going::OpenComputer(worker) => {
+                self.open_settings_on(Some("computers".to_owned()), worker, cx);
+            }
+            Going::AddWorker => self.add_worker(cx),
             Going::SignIn { agent, account } => self.sign_in(agent, account, cx),
             Going::Dictate => {
                 if let Some(over) = &self.dictation {
@@ -513,12 +525,8 @@ impl WindowView {
 
     /// Whether the window may pair a phone with the workspace it is on.
     pub(crate) fn pairs_phones(&self, cx: &App) -> bool {
-        self.live().is_some_and(|live| {
-            live.read(cx)
-                .workspace()
-                .calls()
-                .can_call("CreatePairingCode")
-        })
+        self.live()
+            .is_some_and(|live| live.read(cx).workspace().calls().can_call("GetPhoneAccess"))
     }
 
     /// Pair a phone, with the workspace the window is on.
@@ -768,7 +776,9 @@ impl WindowView {
                     });
                 }
             }
-            At::Settings { section } => self.tabs.change(|kept| tabs::settings_on(kept, section)),
+            At::Settings { section, .. } => {
+                self.tabs.change(|kept| tabs::settings_on(kept, section))
+            }
             _ => {}
         }
     }
@@ -902,7 +912,9 @@ impl WindowView {
         if let Some(state) = self.settings.get(workspace) {
             return state.clone();
         }
-        let elsewhere = self.name_of(workspace);
+        let elsewhere = (self.elsewhere.as_ref())
+            .and_then(|elsewhere| elsewhere(workspace))
+            .map(|one| Away::of(&one));
         let (host, preferences) = (self.host.clone(), self.preferences.clone());
         let saved = self.saved.clone();
         let state = cx.new(|cx| SettingsState::new(live, host, &preferences, saved, elsewhere, cx));
@@ -949,7 +961,7 @@ impl WindowView {
                 let (thread_id, saved) = (thread_id.clone(), self.saved.clone());
                 Screen::Thread(cx.new(|cx| TaskScreen::new(thread_id, live, goes, saved, cx)))
             }
-            At::Settings { section } => {
+            At::Settings { section, .. } => {
                 let state = self.settings_state(&place.workspace, &live, cx);
                 Screen::Settings(cx.new(|cx| SettingsScreen::new(section, state, goes, cx)))
             }
@@ -1063,6 +1075,17 @@ impl WindowView {
         let settings = self.settings_state(&workspace, &live, cx);
         settings.read(cx).sign_in(agent, account);
         self.open_settings(Some("agents".to_owned()), cx);
+    }
+
+    /// Settings › Computers with Add a worker open.
+    fn add_worker(&mut self, cx: &mut Context<WindowView>) {
+        let workspace = self.navigator.asked().workspace.clone();
+        let Some(live) = self.live_of(&workspace).cloned() else {
+            return;
+        };
+        let settings = self.settings_state(&workspace, &live, cx);
+        settings.update(cx, |settings, cx| settings.add_worker(cx));
+        self.open_settings(Some("computers".to_owned()), cx);
     }
 
     /// The outline of the place opening, from 150 ms: what a screen reader hears it is reading.

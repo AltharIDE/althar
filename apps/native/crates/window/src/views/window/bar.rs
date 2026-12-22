@@ -187,11 +187,21 @@ impl WindowView {
 
     /// Althar's settings, on `section` or the one their tab was last on.
     pub(super) fn open_settings(&mut self, section: Option<String>, cx: &mut Context<WindowView>) {
+        self.open_settings_on(section, None, cx);
+    }
+
+    /// [`WindowView::open_settings`], with a computer opened out in Computers.
+    pub(super) fn open_settings_on(
+        &mut self,
+        section: Option<String>,
+        worker: Option<String>,
+        cx: &mut Context<WindowView>,
+    ) {
         let section = section
             .or_else(|| self.tabs.kept()?.settings)
             .unwrap_or_else(|| tabs::FIRST_SECTION.to_owned());
         let workspace = self.navigator.asked().workspace.clone();
-        self.go(Place::on(workspace, At::Settings { section }), cx);
+        self.go(Place::on(workspace, At::Settings { section, worker }), cx);
     }
 
     /// Where Home is dismissed, the window never rests on it while a project has a tab: a launch starts there, and so
@@ -392,6 +402,16 @@ impl WindowView {
                     .as_ref()
                     .and_then(|menu| menu(&workspace, cx)),
                 |bar, mut menu| {
+                    menu.add_worker = Some(std::rc::Rc::new(says(Going::AddWorker)));
+                    if let Some(end) = self.bar_end().cloned() {
+                        if end.read(cx).has_workers() {
+                            let manage = Going::OpenComputer(None);
+                            menu.manage_workers = Some(std::rc::Rc::new(says(manage)));
+                        }
+                        menu.on_open = Some(std::rc::Rc::new(move |open, _, cx| {
+                            end.read(cx).menu_opened(open);
+                        }));
+                    }
                     if self.pairs_phones(cx) {
                         menu.pair = Some(std::rc::Rc::new(says(Going::PairPhone)));
                     }

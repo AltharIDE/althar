@@ -9,7 +9,12 @@ use althar_kit::foundations::{Icon, IconName};
 use althar_kit::primitives::{Problem, Segmented, SegmentedOption};
 use althar_kit::seal::SealFacts;
 use althar_kit_chrome::update_ready::UpdateReady;
-use althar_kit_setup::new_project_defaults::NewProjectDefaults;
+use althar_kit_setup::new_project_defaults::{NewProjectDefaults, account_strategies};
+use althar_kit_setup::task_folder_place::{
+    Earlier, PlaceFrom, PlaceProblem, TaskFolderPlace, TaskFolderPlaceProps,
+};
+use althar_kit_setup::task_folders::TaskFolders;
+use althar_kit_setup::task_previews::{DifferingProject, DiffersLine, DiffersLineProps};
 use althar_kit_setup::{
     AboutHeader, AgentsAtOnce, AgentsAtOnceProps, AtOnceMachine, BrowserPreferences, CoAuthor,
     CoAuthorCommit, CoAuthorFace, CookieKeep, EditorOption, HelpImprove, KeepAwake, LinksOpen,
@@ -24,9 +29,11 @@ use serde_json::Value;
 
 use super::cards::SYSTEM_SOUND;
 use super::choices::{Choices, alike};
+use super::differing::DifferingProjects;
 use super::storage::StorageModel;
+use super::task_folder_place::TaskFolderPlaceModel;
 use crate::features::report::words::About;
-use crate::host::{Hosted, NotificationsShown, Platform, StoragePlace};
+use crate::host::{Hosted, NotificationsShown, PlaceTrouble, PlacedBy, Platform, StoragePlace};
 use crate::shared::code::open_in::EditorList;
 use crate::shared::window::preferences::PreferencesModel;
 use crate::shared::window::update::UpdateModel;
@@ -290,6 +297,8 @@ pub fn this_mac(
     host: &Hosted,
     remote: bool,
     workspace: &str,
+    place: Option<&Rc<TaskFolderPlaceModel>>,
+    folders: Option<TaskFolders>,
 ) -> Vec<AnyElement> {
     let t = &words().app.settings.setting;
     let now = model.now();
@@ -378,10 +387,65 @@ pub fn this_mac(
                 .into_any_element(),
         );
     }
+    // Where new tasks' folders go on this computer (DEV-145), then when finished ones go, and what of its disk they take
+    // (ADR-056).
+    let place = place.and_then(folder_place);
+    if place.is_some() || folders.is_some() {
+        let mut list = SettingList::new();
+        if let Some(place) = place {
+            list = list.child(place);
+        }
+        if let Some(folders) = folders {
+            list = list.child(folders);
+        }
+        parts.push(
+            SettingGroup::new("task-folders-group", t.task_folders)
+                .child(list)
+                .into_any_element(),
+        );
+    }
     let unkept =
         model.failed() || (!remote && (choices.at_once.failed() || choices.paused.failed()));
     parts.extend(failed("computer-failed", unkept, t.failed));
     parts
+}
+
+/// Where new tasks' folders go; none until it is read.
+fn folder_place(model: &Rc<TaskFolderPlaceModel>) -> Option<TaskFolderPlace> {
+    let now = model.now()?;
+    let (chooses, resets, shows) = (model.clone(), model.clone(), model.clone());
+    Some(
+        TaskFolderPlace::new(
+            "task-folder-place",
+            TaskFolderPlaceProps {
+                crumbs: now.crumbs,
+                path: now.shown,
+                default_path: now.default_folder,
+                in_use: now.in_use,
+                from: match now.from {
+                    PlacedBy::Environment => PlaceFrom::Environment,
+                    PlacedBy::Setting => PlaceFrom::Setting,
+                    PlacedBy::Default => PlaceFrom::Default,
+                    PlacedBy::Sandboxed => PlaceFrom::Sandboxed,
+                },
+                problem: now.trouble.map(|trouble| match trouble {
+                    PlaceTrouble::Missing => PlaceProblem::Missing,
+                    PlaceTrouble::Unwritable => PlaceProblem::Unwritable,
+                }),
+                free: now.free.map(|free| free as f64),
+                earlier: (now.earlier.into_iter())
+                    .map(|(folder, count)| Earlier {
+                        folder,
+                        count: count as f64,
+                    })
+                    .collect(),
+                error: model.error(),
+            },
+        )
+        .on_choose(move |_, _| chooses.choose())
+        .on_default(move |_, _| resets.use_default())
+        .on_show(move |_, _| shows.show()),
+    )
 }
 
 /// Whether every automation is paused.
@@ -398,7 +462,13 @@ fn pausing(choices: &Rc<Choices>, paused: bool) -> SettingSwitch {
 /* ---- tasks ---- */
 
 /// How every task goes, and what a new project starts with. `chord` is the keys that send the other way.
-pub fn tasks(choices: &Rc<Choices>, remote: bool, chord: &str) -> Vec<AnyElement> {
+/// `differing` says the projects whose own rules are another than the template's.
+pub fn tasks(
+    choices: &Rc<Choices>,
+    differing: Option<&Rc<DifferingProjects>>,
+    remote: bool,
+    chord: &str,
+) -> Vec<AnyElement> {
     let t = &words().app.settings.setting;
     let Some(settings) = choices.settings() else {
         return Vec::new();
@@ -450,9 +520,13 @@ pub fn tasks(choices: &Rc<Choices>, remote: bool, chord: &str) -> Vec<AnyElement
         SettingGroup::new("new-projects", t.new_projects)
             .note(t.new_projects_note)
             .child(
-                NewProjectDefaults::new(
-                    "defaults",
-                    alike(&settings.new_projects).unwrap_or_default(),
+                with_differing(
+                    NewProjectDefaults::new(
+                        "defaults",
+                        alike(&settings.new_projects).unwrap_or_default(),
+                    ),
+                    differing,
+                    &settings.new_projects,
                 )
                 .on_change(move |change, _, _| starting.set_defaults(&change)),
             )
@@ -470,6 +544,71 @@ pub fn tasks(choices: &Rc<Choices>, remote: bool, chord: &str) -> Vec<AnyElement
         parts.extend(failed("paused-failed", choices.paused.failed(), t.failed));
     }
     parts
+}
+
+/// A project's value for a row, in the words the row's choices use.
+fn worded(key: &str, value: &Value) -> String {
+    let t = &words().app.settings.setting;
+    let kit = words().kit.setup.new_project_defaults(device().this);
+    let value = match value {
+        Value::Bool(on) => return if *on { t.on } else { t.off }.to_owned(),
+        value => value.as_str().unwrap_or_default(),
+    };
+    let (end, review, usage) = (
+        &kit.end.options,
+        &kit.after_merge_review.options,
+        &kit.usage_limit.options,
+    );
+    match (key, value) {
+        ("end", "draft") => end.draft.label.clone(),
+        ("end", "ready") => end.ready.label.clone(),
+        ("end", "none") => end.none.label.clone(),
+        ("end", "here") => end.here.label.clone(),
+        ("afterMergeReview", "major") => review.major.label.clone(),
+        ("afterMergeReview", "all") => review.all.label.clone(),
+        ("afterMergeReview", "none") => review.none.label.clone(),
+        ("usageLimit", "move") => usage.r#move.label.clone(),
+        ("usageLimit", "wait") => usage.wait.label.clone(),
+        ("usageLimit", "ask") => usage.ask.label.clone(),
+        ("accountStrategy", value) => (account_strategies().into_iter())
+            .find(|(strategy, _, _)| alike::<_, String>(strategy).as_deref() == Some(value))
+            .map_or(value, |(_, label, _)| label)
+            .to_owned(),
+        // A choice a newer workspace has that this window doesn't know.
+        (_, value) => value.to_owned(),
+    }
+}
+
+/// The template, each row saying which projects have another value, with the way to bring them in line.
+fn with_differing(
+    defaults: NewProjectDefaults,
+    differing: Option<&Rc<DifferingProjects>>,
+    value: &althar_contract::NewProjectDefaults,
+) -> NewProjectDefaults {
+    let Some(model) = differing else {
+        return defaults;
+    };
+    let failed = model.failed();
+    (model.differing(value).into_iter()).fold(defaults, |defaults, (key, projects)| {
+        let (brings, to) = (model.clone(), value.clone());
+        let line = DiffersLine::new(
+            (ElementId::from("differs"), key),
+            DiffersLineProps {
+                projects: (projects.into_iter())
+                    .map(|one| DifferingProject {
+                        value: worded(key, &one.value).into(),
+                        id: one.id.into(),
+                        name: one.name.into(),
+                    })
+                    .collect(),
+                busy: model.busy() == Some(key),
+                error: failed.clone().map(Into::into),
+            },
+        )
+        .on_use_everywhere(move |_, _, _| brings.in_every_project(key, &to));
+        let said = line.said();
+        defaults.differs(key, line).differs_said(key, said)
+    })
 }
 
 /* ---- reviews and pull requests ---- */

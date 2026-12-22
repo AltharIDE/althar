@@ -49,6 +49,13 @@ const SYNCED: [(&str, &str, &str, Brand); 3] = [
     ("opencode", "opencode", "OpenCode", Brand::OpenCode),
 ];
 
+/// What the tools call an agent, by its id; none for one whose setup isn't kept in step.
+pub(super) fn synced_as(agent_id: &str) -> Option<&'static str> {
+    (SYNCED.into_iter())
+        .find(|(_, agent, _, _)| *agent == agent_id)
+        .map(|(id, _, _, _)| id)
+}
+
 /// What is open in place of the page.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Open {

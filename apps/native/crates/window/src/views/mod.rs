@@ -60,6 +60,10 @@ pub enum Going {
     Bar(Bar),
     /// Althar's settings, on a section or the one their tab was last on.
     OpenSettings(Option<String>),
+    /// Settings › Computers with one opened out: the workspace, or a worker by its id; none for all of them.
+    OpenComputer(Option<String>),
+    /// Settings › Computers with Add a worker open.
+    AddWorker,
     /// An agent's page in Settings with its sign-in started: the account's, where one is named.
     SignIn {
         agent: String,

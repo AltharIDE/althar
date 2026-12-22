@@ -166,7 +166,12 @@ impl RenderOnce for WorkerSheet {
         let working = worker.state == WorkerState::Working || worker.in_use == Some(true);
         let stranded = !working && worker.stranded == Some(true);
         let why: Option<String> = if !self.can_remove {
-            Some(t.remove_elsewhere(&workspace))
+            Some(
+                calls
+                    .kept
+                    .clone()
+                    .unwrap_or_else(|| t.remove_elsewhere(&workspace)),
+            )
         } else if working {
             Some(t.remove_later.to_string())
         } else if stranded {

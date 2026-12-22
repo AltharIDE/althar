@@ -247,6 +247,21 @@ pub fn worker_update_of(
     })
 }
 
+/// Where a worker's update stands, with what was pressed and not yet confirmed laid over what the read says.
+pub fn updated_of(
+    worker: &WorkspaceWorker,
+    newest: Option<&str>,
+    said: &Said,
+) -> Option<UpdateView> {
+    let id = &worker.worker_id;
+    worker_update_of(
+        &with_intent(worker, said.intents.get(id).copied()),
+        newest,
+        said.refused.get(id).map(String::as_str),
+        said.cancel_refused.get(id).map(String::as_str),
+    )
+}
+
 /// The workspace's workers as their updates need them.
 pub fn updating_workers_of(
     workers: Option<&WorkspaceWorkers>,
@@ -259,20 +274,14 @@ pub fn updating_workers_of(
         .flatten()
         .map(|worker| {
             let id = &worker.worker_id;
-            let worker = with_intent(worker, said.intents.get(id).copied());
             UpdatingWorker {
-                name: name_of(&worker),
-                tasks: tasks_of(&worker)
+                name: name_of(worker),
+                tasks: tasks_of(worker)
                     .iter()
                     .map(|task| task.title.clone())
                     .collect(),
-                update: worker_update_of(
-                    &worker,
-                    newest,
-                    said.refused.get(id).map(String::as_str),
-                    said.cancel_refused.get(id).map(String::as_str),
-                ),
-                id: worker.worker_id,
+                update: updated_of(worker, newest, said),
+                id: id.clone(),
             }
         })
         .collect()
