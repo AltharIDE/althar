@@ -11,12 +11,18 @@
 //!   nearest compound before it, is the part's place among the parts it picks in the cell, in the order they are
 //!   made: `li:first-child button` is the first button. The last is the last made in the frame before.
 //! - The compounds between are not matched: `nav li > button` is any button.
+//!
+//! That is for a part the kit's CSS engine didn't draw. Of what it did, the selector is matched whole against the
+//! elements the frame before drew, and those it finds are forced, whatever else is made ([`Counts::picked`]).
 
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
-use althar_kit::forced::{Forced, Forcer, Kind};
+use althar_kit::{
+    forced::{Forced, Forcer, Kind},
+    observe::Dom,
+};
 
-use crate::data::Value;
+use crate::{data::Value, plays::selectors::Selector};
 
 /// The states `parameters.pseudo` names, as their fields of [`Forced`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -82,6 +88,28 @@ pub struct Pick {
 }
 
 impl Pick {
+    /// Whether it picks an element the engine drew, wherever it is.
+    fn takes_element(&self, element: &Dom) -> bool {
+        let attr = |name: &str| match name {
+            "class" => Some(
+                (element.classes.iter().map(|class| class.as_ref()))
+                    .collect::<Vec<_>>()
+                    .join(" "),
+            ),
+            _ => (element.attrs.iter())
+                .find(|(own, _)| own.as_ref() == name)
+                .map(|(_, value)| value.to_string()),
+        };
+        self.tags
+            .as_ref()
+            .is_none_or(|tags| tags.iter().any(|tag| tag == element.tag.as_ref()))
+            && self.tests.iter().all(|test| match test {
+                Test::Has(name) => attr(name).is_some(),
+                Test::Is(name, value) => attr(name).as_ref() == Some(value),
+                Test::Contains(name, value) => attr(name).is_some_and(|own| own.contains(value)),
+            })
+    }
+
     /// Whether it picks `kind`, wherever the part is.
     fn takes(&self, kind: &Kind) -> bool {
         self.tags
@@ -104,6 +132,8 @@ pub struct Rule {
     /// The forced state of the cells it is for (`[data-force='hover']`), or none for the whole story.
     pub cell: Option<String>,
     pub pick: Pick,
+    /// The selector whole, as it is matched against the elements the kit's CSS engine drew.
+    pub whole: Option<Selector>,
 }
 
 /// Every rule of a story's `parameters.pseudo`.
@@ -160,7 +190,51 @@ pub struct Counts {
     /// The frame before's, by where the forcing was and the rule.
     before: HashMap<(Rc<str>, usize), usize>,
     now: HashMap<(Rc<str>, usize), usize>,
+    /// The elements the kit's CSS engine drew in the frame before, which the selectors are read against.
+    pub dom: Vec<Dom>,
 }
+
+/// What a rule picks among the elements of the frame before.
+#[derive(Default)]
+struct Picked {
+    /// Each element, by what it is from one frame to the next.
+    kept: Vec<u64>,
+    /// Which of the parts of their kind they are, in the order they stand in the page, from 1; and how many there are.
+    ordinals: Vec<usize>,
+    of: usize,
+}
+
+impl Counts {
+    /// The elements `rule` picks where the forcing is `at`: a cell's stage, which its element is named for
+    /// ([`CELL`]), or the whole story. None where the engine drew nothing the selector finds.
+    fn picked(&self, at: &str, rule: &Rule) -> Option<Picked> {
+        let whole = rule.whole.as_ref()?;
+        let stage = |mut one: usize| loop {
+            let named = (self.dom[one].attrs.iter()).find(|(name, _)| name.as_ref() == CELL);
+            match (named, self.dom[one].parent) {
+                (Some((_, cell)), _) => return cell.as_ref() == at,
+                (None, Some(above)) => one = above,
+                (None, None) => return false,
+            }
+        };
+        let mut picked = Picked::default();
+        for one in 0..self.dom.len() {
+            let element = &self.dom[one];
+            if (rule.cell.is_some() && !stage(one)) || !rule.pick.takes_element(element) {
+                continue;
+            }
+            picked.of += 1;
+            if whole.matches(&self.dom, one) {
+                picked.ordinals.push(picked.of);
+                picked.kept.extend(element.kept);
+            }
+        }
+        (!picked.ordinals.is_empty()).then_some(picked)
+    }
+}
+
+/// The attribute a cell's stage is named by, as what forces its states knows it.
+pub const CELL: &str = "data-cell";
 
 impl Counts {
     /// A new frame: what this one counted is the one before's.
@@ -180,6 +254,8 @@ pub struct CellForcer {
     /// Not yet: the rules pick their parts and count them, so the last is known the frame they first force, and
     /// force nothing.
     held: bool,
+    /// What each rule picks among the elements of the frame before, where it finds any.
+    picked: Vec<Option<Picked>>,
 }
 
 impl CellForcer {
@@ -187,12 +263,17 @@ impl CellForcer {
     /// story names no `pseudo` (and so, as on the web, a cell named hover shows its part at rest).
     pub fn new(at: Rc<str>, rules: Vec<(usize, Rule)>, counts: Rc<RefCell<Counts>>) -> CellForcer {
         let taken = RefCell::new(vec![0; rules.len()]);
+        let picked = {
+            let counts = counts.borrow();
+            (rules.iter().map(|(_, rule)| counts.picked(&at, rule))).collect()
+        };
         CellForcer {
             at,
             rules,
             counts,
             taken,
             held: false,
+            picked,
         }
     }
 
@@ -216,7 +297,14 @@ impl Forcer for CellForcer {
             let ordinal = taken[slot];
             let key = (self.at.clone(), *index);
             counts.now.insert(key.clone(), ordinal);
+            // The parts made are the elements of their kind the frame before drew, in their order; where there are
+            // fewer or more, the elements alone are forced ([`Forcer::on`]).
+            let known = self.picked[slot].as_ref();
             let here = match rule.pick.place {
+                _ if known.is_some() => known.is_some_and(|picked| {
+                    counts.before.get(&key) == Some(&picked.of)
+                        && picked.ordinals.contains(&ordinal)
+                }),
                 None => true,
                 Some(Place::Nth(nth)) => ordinal == nth,
                 Some(Place::Last) => counts.before.get(&key) == Some(&ordinal),
@@ -226,6 +314,17 @@ impl Forcer for CellForcer {
             }
         }
         forced
+    }
+
+    fn on(&self, kept: u64) -> Forced {
+        if self.held {
+            return Forced::NONE;
+        }
+        (self.rules.iter().zip(&self.picked))
+            .filter(|(_, picked)| (picked.as_ref()).is_some_and(|one| one.kept.contains(&kept)))
+            .fold(Forced::NONE, |forced, ((_, rule), _)| {
+                forced.or(rule.state.forced())
+            })
     }
 }
 
@@ -300,7 +399,12 @@ fn rule(state: State, selector: &str) -> Option<Rule> {
             .rev()
             .find_map(|before| compound(before).and_then(|before| before.place));
     }
-    Some(Rule { state, cell, pick })
+    Some(Rule {
+        state,
+        cell,
+        pick,
+        whole: Selector::read(selector).ok(),
+    })
 }
 
 /// One compound: `button:first-child`, `[role="radio"]:nth-child(2)`, `:is(button, a)`.

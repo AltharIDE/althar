@@ -2,20 +2,21 @@
 //! (`althar_kit::observe::dom_element`), by their tags, their module classes (by name, as `[class*="floats"]` reads
 //! the web's hashed ones) and their attributes, their inline style among them. A selector list, descendant (` `), child
 //! (`>`) and sibling (`+`, `~`) combinators, and compounds of a tag or `*`, `.class`, `[attr]`, `[attr=v]`,
-//! `[attr*=v]`, `[attr^=v]`, `[attr$=v]`, `[attr~=v]`, `:scope` and `:not(…)` of one. Anything else (another
+//! `[attr*=v]`, `[attr^=v]`, `[attr$=v]`, `[attr~=v]`, `:scope`, `:checked`, a place among its siblings
+//! (`:first-child`, `:nth-child(3)`, `:last-of-type`), and `:not(…)` and `:is(…)` of compounds. Anything else (another
 //! pseudo-class) is said, not guessed.
 
 use althar_kit::observe::Dom;
 
 /// A selector list, read.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Selector(Vec<Complex>);
 
 /// One selector of a list: its compounds, the last the element's own, each joined to the one before by `child`.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct Complex(Vec<(Compound, Join)>);
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Join {
     /// The first compound: joined to nothing.
     Start,
@@ -26,13 +27,13 @@ enum Join {
     After,
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct Compound {
     tag: Option<String>,
     tests: Vec<Test>,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 enum Test {
     Class(String),
     Attr {
@@ -40,6 +41,15 @@ enum Test {
         op: Option<(char, String)>,
     },
     Not(Box<Compound>),
+    Is(Vec<Compound>),
+    /// `:checked`.
+    Checked,
+    /// Its place among what its parent holds, from 1: from the end or the start, of its own tag alone or of all.
+    Place {
+        nth: usize,
+        back: bool,
+        typed: bool,
+    },
     /// The element the query was asked of.
     Scope,
 }
@@ -156,6 +166,21 @@ impl Test {
                 }
             }
             Test::Not(compound) => !compound.matches(dom, at, scope),
+            Test::Is(any) => any.iter().any(|compound| compound.matches(dom, at, scope)),
+            Test::Checked => element.attrs.iter().any(|(name, value)| {
+                (name.as_ref() == "checked" && value.as_ref() != "false")
+                    || (name.as_ref() == "aria-checked" && value.as_ref() == "true")
+            }),
+            Test::Place { nth, back, typed } => {
+                let sibling = |one: &usize| {
+                    dom[*one].parent == element.parent && (!typed || dom[*one].tag == element.tag)
+                };
+                let before = match back {
+                    false => (0..at).filter(sibling).count(),
+                    true => (at + 1..dom.len()).filter(sibling).count(),
+                };
+                before + 1 == *nth
+            }
             Test::Scope => scope == Some(at),
         }
     }
@@ -263,10 +288,58 @@ fn compound(text: &str) -> Result<Compound, String> {
                 found.tests.push(Test::Scope);
                 rest = &rest[":scope".len()..];
             }
+            ':' if rest.starts_with(":is(") => {
+                let end = rest
+                    .find(')')
+                    .ok_or_else(|| format!(":is unclosed: {text}"))?;
+                let any = split(&rest[4..end], ',');
+                let any = any.into_iter().map(|one| compound(one.trim()));
+                found.tests.push(Test::Is(any.collect::<Result<_, _>>()?));
+                rest = &rest[end + 1..];
+            }
+            ':' => {
+                let end = rest[1..]
+                    .find([':', '[', '.'])
+                    .map_or(rest.len(), |at| at + 1);
+                found.tests.push(
+                    position(&rest[1..end]).ok_or_else(|| {
+                        format!("a part of a selector native doesn't read: {rest}")
+                    })?,
+                );
+                rest = &rest[end..];
+            }
             _ => return Err(format!("a part of a selector native doesn't read: {rest}")),
         }
     }
     Ok(found)
+}
+
+/// `checked`, and an element's place among its siblings: `first-child`, `nth-child(3)`, `last-of-type`.
+fn position(name: &str) -> Option<Test> {
+    if name == "checked" {
+        return Some(Test::Checked);
+    }
+    let (name, nth) = match name.split_once('(') {
+        Some((name, nth)) => (name, nth.strip_suffix(')')?.trim().parse().ok()?),
+        None => (name, 1),
+    };
+    let (which, of) = name
+        .rsplit_once('-')
+        .and_then(|(before, last)| match last {
+            "child" => Some((before, false)),
+            "type" => Some((before.strip_suffix("-of")?, true)),
+            _ => None,
+        })?;
+    let back = match which {
+        "first" | "nth" => false,
+        "last" | "nth-last" => true,
+        _ => return None,
+    };
+    Some(Test::Place {
+        nth,
+        back,
+        typed: of,
+    })
 }
 
 fn attribute(text: &str) -> Test {
@@ -321,12 +394,42 @@ mod tests {
             says: Vec::new(),
             place: (0, 0),
             within: None,
+            kept: None,
             node: None,
             interactive: None,
             spans: Vec::new(),
             style: Vec::new(),
             computed: Vec::new(),
         }
+    }
+
+    /// `<nav><ul><li><button/></li></ul><ul><li><button/></li><li><button/></li></ul></nav>`, as storybook's
+    /// `parameters.pseudo` picks in it.
+    #[test]
+    fn reads_a_place_among_siblings() {
+        let plain = |tag: &str, parent: Option<usize>| element(tag, &[], &[], parent);
+        let dom = vec![
+            plain("nav", None),
+            plain("ul", Some(0)),
+            plain("li", Some(1)),
+            plain("button", Some(2)),
+            plain("ul", Some(0)),
+            plain("li", Some(4)),
+            plain("button", Some(5)),
+            plain("li", Some(4)),
+            plain("button", Some(7)),
+        ];
+        let found = |text: &str| -> Vec<usize> {
+            let selector = Selector::read(text).unwrap();
+            (0..dom.len())
+                .filter(|at| selector.matches(&dom, *at))
+                .collect()
+        };
+        assert_eq!(found("nav ul:nth-child(2) li:first-child button"), [6]);
+        assert_eq!(found("li:first-child button"), [3, 6]);
+        assert_eq!(found("nav > ul:last-of-type li:last-child"), [7]);
+        assert_eq!(found("ul:first-of-type > :is(li, a)"), [2]);
+        assert!(Selector::read("li:hover").is_err());
     }
 
     /// `<button class="button signal" aria-expanded="false"><svg class="ring" aria-hidden="true"><circle/></svg>
