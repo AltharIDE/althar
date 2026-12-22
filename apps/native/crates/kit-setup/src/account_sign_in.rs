@@ -401,10 +401,17 @@ impl RenderOnce for AccountSignIn {
                                 // The web's is a bare `<input>` under `.nameField`, not the kit's field: no frame of
                                 // its own, as tall as its line, and as wide as its `size` makes it.
                                 let style = field.style();
-                                style.size.height = Some(gpui_kit::Length::Auto);
+                                // Its box is the input's own, with the padding and the line under it that
+                                // `.nameField` draws round it.
+                                let line = NAME_FONT * 1.45;
+                                style.size.height = Some(gpui_kit::px(line + 3.).into());
+                                style.margin.top = Some(gpui_kit::px(-1.).into());
+                                style.margin.bottom = Some(gpui_kit::px(-2.).into());
+                                style.padding.top = Some(gpui_kit::px(1.).into());
+                                style.padding.bottom = Some(gpui_kit::px(2.).into());
                                 style.size.width = Some(gpui_kit::px(name_width(&now.name)).into());
                                 style.box_shadow = Some(Vec::new());
-                                field.line_height(gpui_kit::px(NAME_FONT * 1.45))
+                                field.line_height(gpui_kit::px(line))
                             }),
                     )
             }
@@ -454,11 +461,15 @@ impl RenderOnce for AccountSignIn {
             )
             .child(el(&ACCOUNTS, "menu").tag("span").element(cancel));
 
-        // Named as the web's motion names it, by its class: it comes in under the line as the step changes.
+        // It comes in under the line as the step changes: where the web's turns from a `div` into a `form`, it is
+        // another element, which comes in anew.
+        let is_form = naming.is_some()
+            || matches!(&step, AccountSignInStep::Choose { enterprise, .. } if ways.enterprise
+                && now.enterprise.unwrap_or(enterprise.is_some()));
+        let under_id: ElementId = (id.clone(), if is_form { "form" } else { "under" }).into();
         let under = el(&STYLES, "under")
-            .id((id.clone(), "under"))
-            .on(div().id((id.clone(), "under")))
-            .finish(|under| under.part("under").into_any_element());
+            .id(under_id.clone())
+            .on(div().id(under_id));
         // The web's `CopyButton` is its button and, after it, the span that says what became of the copy: empty,
         // it still stands in the row, a gap after the button.
         let said_copy = || El::new().tag("span").attr("aria-live", "polite");

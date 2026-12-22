@@ -43,8 +43,8 @@
 //!   ([`crate::motion::Moved`]).
 //!
 //! What isn't drawn yet, or GPUI can't draw: a transition of a margin or of a size to or from `auto`,
-//! `@starting-style`, a `transform` that rotates by other than quarter turns (a quarter turn is drawn, and a transition
-//! between two turns at once, half way), a `clip-path` other than a square `inset()`, `z-index` (elements paint in tree order), `pointer-events`, a border
+//! `@starting-style`, a box turned by other than quarters (its icons and letters are; the box is drawn at the nearest
+//! quarter), a `clip-path` other than a square `inset()`, `z-index` (elements paint in tree order), `pointer-events`, a border
 //! of more than one colour, and `calc()` of a percentage and px in a size, a margin or a padding, which isn't read, so
 //! what was declared before it stands (an inset of what is placed absolutely takes it whole). A part that needs one is
 //! written in Rust beside its `El`.
@@ -785,9 +785,8 @@ impl Look {
                 transform.map(|transform| transform.y),
                 alone.map(|(_, y)| y),
             ),
-            turns: f32::from(
-                transform.map_or(0, |transform| transform.turns) + css.extra.rotate.unwrap_or(0),
-            ),
+            turns: transform.map_or(0., |transform| transform.turns)
+                + css.extra.rotate.unwrap_or(0.),
             width: css.width.and_then(|width| width.px(em)),
             height: css.height.and_then(|height| height.px(em)),
             round: None,
@@ -798,8 +797,6 @@ impl Look {
     /// What of it the web's motion capture reads a move by.
     fn moves(&self) -> crate::observe::Moves {
         crate::observe::Moves {
-            kept: false,
-            sure: false,
             opacity: self.opacity,
             scale: self.scale,
             shift: [self.dx, self.dy, self.sx, self.sy],
@@ -852,11 +849,7 @@ impl Look {
             dy: motion::mix(self.dy, to.dy, progress),
             sx: motion::mix(self.sx, to.sx, progress),
             sy: motion::mix(self.sy, to.sy, progress),
-            // Only quarter turns are drawn: it turns at once, half way.
-            turns: match progress < 0.5 {
-                true => self.turns,
-                false => to.turns,
-            },
+            turns: motion::mix(self.turns, to.turns, progress),
             width: to.width,
             height: to.height,
             round: self.round,
@@ -1345,7 +1338,7 @@ impl Build {
             let holds = handle.contains_focused(window, cx);
             (handle, holds)
         };
-        let keyboard = window.last_input_was_keyboard();
+        let keyboard = crate::control::focus_shows(window);
         let tree =
             Rc::get_mut(&mut self.tree).expect("a part's tree changes only before it is drawn");
         for part in &mut self.parts {
@@ -1467,7 +1460,7 @@ impl Build {
                 Some((
                     ElementId::from((key.clone(), name)),
                     Policy::new(extra.transition_duration.unwrap_or(spec.duration))
-                        .delay(spec.delay)
+                        .delay(extra.transition_delay.unwrap_or(spec.delay))
                         .ease(move |progress| easing.sample(progress)),
                 ))
             };
@@ -1520,9 +1513,8 @@ impl Build {
                     ease(&mut ran, id, Offset(look.dx, look.dy), policy, window, cx);
                 (look.dx, look.dy) = (dx, dy);
             }
-            // A turn is drawn by quarters: eased as an angle, it turns to the nearest, and ends where CSS has it.
             if let Some((id, policy)) = eased("css-turn", &["transform", "rotate"]) {
-                look.turns = ease(&mut ran, id, look.turns, policy, window, cx).round();
+                look.turns = ease(&mut ran, id, look.turns, policy, window, cx);
             }
             // A size from one length to another; to or from `auto` or a share, at once, as CSS has it.
             if let Some(width) = look.width
@@ -2319,8 +2311,10 @@ impl Build {
         };
         let followed = part.followed.take();
         // Whether it is a node of the tree (it says so, or it is finished as a part with a role makes itself).
+        // An icon a component draws is none: `<Icon className={s.chevron} />` is the `svg` itself.
+        let icon = &*self.tree.node(part.node).tag == "svg";
         let observed =
-            part.observed || part.finish.is_some() || matches!(part.host, Host::Styled(_));
+            part.observed || part.finish.is_some() || matches!(part.host, Host::Styled(_)) && !icon;
         let scrolls = css.overflows().is_some_and(|(x, y)| {
             x == gpui_kit::Overflow::Scroll || y == gpui_kit::Overflow::Scroll
         });
@@ -2524,6 +2518,16 @@ impl Build {
             .into_any_element(),
             _ => element,
         };
+        // `mask-image`: what it paints fades along its box.
+        let element = match &css.extra.fade {
+            Some(Some(fade)) => Masked {
+                child: element,
+                fade: fade.clone(),
+                em: font,
+            }
+            .into_any_element(),
+            _ => element,
+        };
         Some(placed(element, &css, &look))
     }
 }
@@ -2531,10 +2535,9 @@ impl Build {
 /// `element` drawn turned, moved and scaled as `look` has it, about its origin, and laid out where it is.
 fn placed(element: AnyElement, css: &Css, look: &Look) -> AnyElement {
     let (x, y) = css.extra.origin.unwrap_or((0.5, 0.5));
-    // `transform: rotate()` by quarter turns.
-    let element = match look.turns.rem_euclid(4.) as u8 {
-        0 => element,
-        turns => Rotated::new(element, turns, point(x, y)).into_any_element(),
+    let element = match look.turns.rem_euclid(4.) == 0. {
+        true => element,
+        false => Rotated::new(element, look.turns, point(x, y)).into_any_element(),
     };
     if look.scale == 1. && look.dx == 0. && look.dy == 0. && look.sx == 0. && look.sy == 0. {
         return element;
@@ -2567,6 +2570,70 @@ fn part_name(tree: &Tree, node: u32) -> Option<&'static str> {
     Some(crate::observe::intern(
         own.attr("role").unwrap_or(&own.tag).to_string(),
     ))
+}
+
+/// `child` with what it paints cut to its box and faded along it, as `mask-image: linear-gradient()` fades it.
+struct Masked {
+    child: AnyElement,
+    fade: super::value::Fade,
+    em: f32,
+}
+
+impl Element for Masked {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        (self.child.request_layout(window, cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.child.prepaint(window, cx);
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _: &mut (),
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let side = match self.fade.down {
+            true => bounds.size.height,
+            false => bounds.size.width,
+        };
+        let stops = self.fade.along(f32::from(side), self.em);
+        window.with_content_mask(Some(gpui_kit::ContentMask { bounds }), |window| {
+            window.with_paint_fade(bounds, self.fade.down, stops, |window| {
+                self.child.paint(window, cx)
+            })
+        });
+    }
 }
 
 /// `child` with what it paints cut to its box less `inset` (top, right, bottom, left), as `clip-path: inset()` cuts
@@ -5211,8 +5278,8 @@ mod tests {
 
     /// `transform: rotate()` by quarter turns draws an element turned about its middle, laid out where it is: a
     /// box 30px across and 10px down stands 10px across and 30px down about the same middle at a quarter turn
-    /// either way, and its corner rounded at the top left goes round with it. Any other angle isn't read, and the
-    /// element is drawn as it is laid out.
+    /// either way, and its corner rounded at the top left goes round with it. At an angle between, its box is drawn
+    /// at the nearest quarter: at 45 degrees, as it is laid out.
     #[cfg(feature = "test-support")]
     #[test]
     fn a_quarter_turn_is_drawn_turned() {
@@ -5290,7 +5357,7 @@ mod tests {
     }
 
     /// A transition between two turns lands where CSS has it: a chevron that turns from pointing down to pointing
-    /// up is drawn at a half turn once its transition is over, at the nearest quarter on the way.
+    /// up is drawn at a half turn once its transition is over.
     #[cfg(feature = "test-support")]
     #[test]
     fn a_transition_between_turns_lands_on_its_end() {

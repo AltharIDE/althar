@@ -7,6 +7,7 @@ use crate::profiler;
 use crate::subscription::SingleSubscriberSet;
 use crate::taffy::TaffyLayoutEngine;
 use crate::{
+    scene::Fade,
     Action, AnyDrag, AnyElement, AnyImageCache, AnyTooltip, AnyView, App, AppContext, Arena, Asset,
     AsyncWindowContext, AtlasKey, AtlasTextureId, AtlasTile, AvailableSpace, Background,
     BorderStyle, Bounds, BoxShadow, Capslock, Context, Corners, CursorHideMode, CursorStyle,
@@ -17,7 +18,7 @@ use crate::{
     LineLayoutIndex, Modifiers, ModifiersChangedEvent, MonochromeSprite, MouseButton, MouseEvent,
     MouseMoveEvent, MouseUpEvent, PaintedPath, Path, PathHash, Pixels, PlatformAtlas,
     PlatformDisplay, PlatformInput, PlatformInputHandler, PlatformWindow, Point, PolychromeSprite,
-    Priority, PromptButton, PromptLevel, Quad, Render, RenderGlyphParams, RenderImage,
+    Priority, PromptButton, PromptLevel, Quad, Radians, Render, RenderGlyphParams, RenderImage,
     RenderImageParams, RenderSvgParams, Replay, ResizeEdge, SMOOTH_SVG_SCALE_FACTOR,
     SUBPIXEL_VARIANTS_X, SUBPIXEL_VARIANTS_Y, ScaledPixels, Scene, Shadow, SharedString, Size,
     SpriteAnimation, SpriteAnimationId, StrikethroughStyle, Style, SubpixelSprite, Subscription,
@@ -1555,6 +1556,8 @@ pub struct Window {
     pub(crate) element_offset_stack: Vec<Point<Pixels>>,
     pub(crate) element_opacity: f32,
     pub(crate) paint_scale: PaintScale,
+    /// How the glyphs and SVGs painted now are rotated ([`Self::with_paint_rotation`]).
+    sprite_rotation: TransformationMatrix,
     /// The first baseline the leaf being measured reported ([`Window::report_first_baseline`]),
     /// until layout takes it.
     pub(crate) reported_first_baseline: Option<Pixels>,
@@ -2944,6 +2947,7 @@ impl Window {
             content_mask_stack: Vec::new(),
             element_opacity: 1.0,
             paint_scale: PaintScale::default(),
+            sprite_rotation: TransformationMatrix::unit(),
             reported_first_baseline: None,
             #[cfg(any(test, feature = "test-support"))]
             painted_text: None,
@@ -5334,6 +5338,57 @@ impl Window {
         result
     }
 
+    /// Fades what `f` paints along `bounds` (in the current element space), down it or across it, as CSS's
+    /// `mask-image: linear-gradient()` does: `stops` are shares of that side, in order, each with how opaque what is
+    /// painted there is. Each thing painted fades on its own, so where two overlap in a part half faded, the lower
+    /// shows through the upper. A sprite [`Self::paint_svg`]'s animations move isn't faded as it moves.
+    pub fn with_paint_fade<R>(
+        &mut self,
+        bounds: Bounds<Pixels>,
+        down: bool,
+        stops: impl IntoIterator<Item = (f32, f32)>,
+        f: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        self.invalidator.debug_assert_paint();
+        let drawn = self.paint_scale.map_bounds(bounds).scale(self.scale_factor());
+        let (start, length) = match down {
+            true => (drawn.origin.y.0, drawn.size.height.0),
+            false => (drawn.origin.x.0, drawn.size.width.0),
+        };
+        let stops = stops
+            .into_iter()
+            .map(|(share, opacity)| (start + length * share, opacity))
+            .collect();
+        self.next_frame.scene.fades.push(Fade { down, stops });
+        let result = f(self);
+        self.next_frame.scene.fades.pop();
+        result
+    }
+
+    /// Rotates the glyphs and SVGs `f` paints by `angle`, clockwise about `pivot` (in the current element space), as
+    /// CSS's `transform: rotate()` does by any angle: an icon as it turns. A box has no such turn, nor an image or a
+    /// path: turned by quarters ([`Self::with_paint_turn`]), they are drawn at the nearest.
+    ///
+    /// Call it around an element's paint alone: hitboxes aren't rotated.
+    pub fn with_paint_rotation<R>(
+        &mut self,
+        angle: Radians,
+        pivot: Point<Pixels>,
+        f: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        self.invalidator.debug_assert_paint();
+        let pivot = self.paint_scale.map_point(pivot).scale(self.scale_factor());
+        let about = TransformationMatrix::unit()
+            .translate(pivot)
+            .rotate(angle)
+            .translate(point(-pivot.x, -pivot.y));
+        let outer = self.sprite_rotation;
+        self.sprite_rotation = outer.compose(about);
+        let result = f(self);
+        self.sprite_rotation = outer;
+        result
+    }
+
     /// Bounds as they're drawn, in device pixels: snapped to them as Chromium snaps a box it
     /// paints ([`Self::snap_bounds`]), unless they're scaled, when they're drawn where the
     /// scale puts them, edges antialiased, as Chromium draws a transformed layer.
@@ -6196,7 +6251,7 @@ impl Window {
                     content_mask,
                     color: color.opacity(element_opacity),
                     tile,
-                    transformation: TransformationMatrix::unit(),
+                    transformation: self.sprite_rotation,
                 });
             } else {
                 self.next_frame.scene.insert_primitive(MonochromeSprite {
@@ -6206,7 +6261,7 @@ impl Window {
                     content_mask,
                     color: color.opacity(element_opacity),
                     tile,
-                    transformation: TransformationMatrix::unit(),
+                    transformation: self.sprite_rotation,
                 });
             }
         }
@@ -6365,7 +6420,7 @@ impl Window {
             content_mask,
             color: color.opacity(element_opacity),
             tile,
-            transformation,
+            transformation: self.sprite_rotation.compose(transformation),
         };
         match animation {
             Some(animation) => self

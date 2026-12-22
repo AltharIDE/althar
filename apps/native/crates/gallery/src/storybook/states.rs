@@ -85,6 +85,8 @@ pub fn build(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
         .grid()
         .grid_cols(columns(size, f32::from(width)))
         .gap(px(GAP))
+        // One column at least, as wide as its least, whatever holds the grid (a story in the middle of its page).
+        .when(!thread, |grid| grid.min_w(px(least(size, 0.))))
         // `.thread { align-items: start }`; the others stretch a row's cells to its tallest.
         .when(thread, |grid| grid.items_start())
         .children(props.list("cells").into_iter().map(|cell| {
@@ -277,15 +279,11 @@ fn sized(node: Option<&Value>) -> bool {
     let Some(Value::Element(element)) = node else {
         return false;
     };
-    let width = if element.is_html() {
-        element
-            .props
-            .get("style")
-            .and_then(|style| style.get("width"))
-    } else {
-        element.props.get("width")
-    };
-    matches!(width, Some(Value::Number(_)))
+    let own = (element.props.get("style")).and_then(|style| style.get("width"));
+    let prop = (element.props.get("width")).filter(|_| !element.is_html());
+    [own, prop]
+        .into_iter()
+        .any(|width| matches!(width, Some(Value::Number(_))))
 }
 
 /// Whether a cell's part grows in its stage: its own `style` sets `flex` (`flex: 1`), as a part as wide as its cell's.

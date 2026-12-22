@@ -9,7 +9,7 @@
 //! frames sampled are drawn at the sample's time whatever the play does between them.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     hash::{DefaultHasher, Hash, Hasher},
     rc::Rc,
     time::{Duration, Instant},
@@ -19,7 +19,7 @@ use althar_kit::Appearance;
 use anyhow::Result;
 use gpui_kit::{
     AppContext as _, BackgroundExecutor, Bounds, DrawnAt, Hsla, Pixels, PlatformInput, Size,
-    TestAppContext,
+    TestAppContext, point, px,
 };
 use serde_json::{Value, json};
 
@@ -106,8 +106,13 @@ struct Recorder {
     began: Instant,
     /// Each sample's time, in ms, and what it read.
     samples: Vec<(u64, HashMap<Key, Row>)>,
+    /// What a frame drew once everything had settled, each loop held where its round starts, as the web has them: what a
+    /// thing's moves are against.
+    rest: HashMap<Key, Row>,
     /// The order things were first drawn in.
     seen: Vec<Key>,
+    /// How far the window's clock is behind [`Self::now`].
+    behind: Duration,
     /// The play's presses, releases and keys, and when.
     interactions: Vec<Value>,
     /// Whether the last frame drawn asked for another.
@@ -267,7 +272,10 @@ impl Recorder {
                 self.now += left;
                 return Ok(());
             }
-            self.tick(until, tree)?;
+            // A timer due just then rings once the sample is taken, as the web's clock draws a frame before it.
+            let short = Duration::from_nanos(1).min(until);
+            self.tick(until - short, tree)?;
+            self.behind = short;
             self.now += until;
             left -= until;
             self.sample(tree)?;
@@ -276,6 +284,7 @@ impl Recorder {
 
     /// The window's clock moved on. What a timer changes on the way shows from the first frame drawn after.
     fn tick(&mut self, by: Duration, tree: &mut Tree) -> Result<()> {
+        let by = by + std::mem::take(&mut self.behind);
         self.showing(Some(false), || tree.apply(&Op::Tick(by)))?;
         Ok(())
     }
@@ -397,6 +406,8 @@ struct Sampled<'a, 'b> {
     recorder: &'b mut Recorder,
     /// Whether nothing was done to the window since the clock last moved.
     ticked: bool,
+    /// Whether the play is over ([`Host::over`]).
+    over: bool,
 }
 
 impl Host for Sampled<'_, '_> {
@@ -409,17 +420,31 @@ impl Host for Sampled<'_, '_> {
             self.recorder.advance(*by, self.tree)?;
             return Ok(plays::Done::default());
         }
+        // Focus a play puts somewhere before anything else is there in the story's first frame: a script runs on until it
+        // first waits, as each act of user-event's does.
+        if self.recorder.samples.is_empty() {
+            match op {
+                Op::Focus(_) | Op::Frame | Op::Park => return self.tree.apply(op),
+                _ => self.recorder.sample(self.tree)?,
+            }
+        }
         let now = self.recorder.now;
         let due = matches!(op, Op::Frame) && self.ticked && frame_from(now, false) == now;
         self.ticked &= matches!(op, Op::Frame);
         let tree = &mut *self.tree;
-        let done = (self.recorder).showing((!due).then_some(true), || tree.apply(op))?;
+        // A step of the play is taken once its time's frame has been drawn; what follows the play, before it.
+        let after = (!due).then_some(!self.over);
+        let done = self.recorder.showing(after, || tree.apply(op))?;
         self.note(op);
         Ok(done)
     }
 
     fn published(&self) -> &Published {
         self.tree.published()
+    }
+
+    fn over(&mut self) {
+        self.over = true;
     }
 
     fn next_frame(&self) -> Duration {
@@ -473,7 +498,9 @@ pub fn capture(
         now: Duration::ZERO,
         began: cx.executor().now(),
         samples: Vec::new(),
+        rest: HashMap::new(),
         seen: Vec::new(),
+        behind: Duration::ZERO,
         interactions: Vec::new(),
         asked: 0,
         parents: HashMap::new(),
@@ -483,19 +510,23 @@ pub fn capture(
         places: HashMap::new(),
         inks: HashMap::new(),
     };
-    // The trigger: the story's first frame.
+    // The trigger: the story's first frame, sampled once its play has done what it does before it waits.
     let mut tree = Tree::new(cx, window);
-    recorder.sample(&mut tree)?;
+    tree.apply(&Op::Frame)?;
     let played = plays::has_play(story)?;
-    if played {
+    {
         // The tree stays the play's, with what it last published: a new one has published nothing, and a story
         // that settles during its play, with all the samples taken, would then have no nodes to write.
         let host = Sampled {
             tree: &mut tree,
             recorder: &mut recorder,
             ticked: false,
+            over: false,
         };
         plays::play_in(story, &drawing, story_root, host, viewport)?;
+    }
+    if recorder.samples.is_empty() {
+        recorder.sample(&mut tree)?;
     }
     // Then a frame every 1/60 s, and the samples due, until nothing moves.
     let mut frames = recorder.now.as_nanos() as u64 / FRAME_NS;
@@ -526,6 +557,9 @@ pub fn capture(
             frames += 1;
         }
     };
+    althar_kit::foundations::loops::hold(true);
+    tree.apply(&Op::Frame)?;
+    recorder.rest = read(tree.published()).into_iter().collect();
     // The ids of the nodes in this window: the tree where the story settled, read as the case's was, node for node.
     let last = tree.published();
     let here = match &last.tree {
@@ -578,11 +612,6 @@ fn file(
                 Some(name) => (*name).to_owned(),
                 None => continue,
             },
-            // A node gone by the end goes by its class.
-            Key::Node(id) if !index.contains_key(id) => match alias(key) {
-                Some(name) => name.to_owned(),
-                None => continue,
-            },
             Key::Node(_) => continue,
         };
         if moves_itself(recorder, key) {
@@ -617,10 +646,7 @@ fn file(
                 }
                 // A node gone by the end isn't one of the case's: the web names it as a part, by its class, where
                 // the kit says it (an overlay's panel).
-                (None, Some(_)) => {
-                    let name = &renamed[key];
-                    json!({ "part": name, "what": name, "gone": true })
-                }
+                (None, Some(name)) => json!({ "part": name, "what": name, "gone": true }),
                 (None, None) => continue,
             },
             Key::Part(_) | Key::Kept(_) => {
@@ -633,23 +659,18 @@ fn file(
             }
         };
         items.push(item);
-        // Where it rests: as last drawn, or, gone by the end, its box as laid out, which the web reads a gone
-        // element's own transform against.
-        let mut rest = **drawn.last()?;
-        // One a list takes away stays as its animation left it: the web undoes a transform alone.
-        if !stays && !rest.moves.is_some_and(|moves| moves.kept) {
-            // Its own scale is undone; one of what holds it (a card that shrinks away) isn't its own to undo.
-            if rest
-                .moves
-                .is_none_or(|moves| (moves.scale - 1.).abs() > 0.0005)
-            {
-                rest.bounds = rest.laid;
-            }
-            // Its laid box is where its own move had taken it: undone too.
+        // Where it rests: once everything has settled, each loop held at its start; or, gone by the end, as last drawn,
+        // its box as laid out, which the web reads a gone element's own transform against.
+        let mut rest = (recorder.rest.get(key).copied()).unwrap_or(**drawn.last()?);
+        if !stays {
+            rest.bounds = rest.laid;
+            // Its own move is laid out by the whole pixels of it, and painted by the rest (`motion::Moved`).
             if let Some(moves) = rest.moves {
                 let size = rest.laid.size;
-                rest.bounds.origin.x -= gpui_kit::px(moves.shift[0]) + size.width * moves.shift[2];
-                rest.bounds.origin.y -= gpui_kit::px(moves.shift[1]) + size.height * moves.shift[3];
+                let whole = |at: usize, side: Pixels| {
+                    px((moves.shift[at] + moves.shift[at + 2] * f32::from(side)).trunc())
+                };
+                rest.bounds.origin -= point(whole(0, size.width), whole(1, size.height));
             }
         }
         moving.push((key, rest));
@@ -660,10 +681,23 @@ fn file(
     let keyed = |key: &Key| match key {
         Key::Node(id) => match index.get(id) {
             Some(at) => json!({ "index": at }),
-            None => json!({ "part": renamed.get(key) }),
+            None => json!({ "part": alias(key) }),
         },
         Key::Part(_) | Key::Kept(_) => json!({ "part": renamed[key] }),
     };
+    // What turns, as its own style has it: the web gives the angle of those alone, and their scale by their own transform.
+    let turns: HashSet<&Key> = moving
+        .iter()
+        .map(|(key, _)| *key)
+        .filter(|key| {
+            let mut all = recorder
+                .samples
+                .iter()
+                .filter_map(|(_, read)| Some(read.get(*key)?.moves?.turns));
+            all.next()
+                .is_some_and(|first| all.any(|turned| (turned - first).abs() > 0.0001))
+        })
+        .collect();
     let samples: Vec<Value> = recorder
         .samples
         .iter()
@@ -671,15 +705,7 @@ fn file(
             let drawn: Vec<Value> = moving
                 .iter()
                 .filter_map(|(key, rest)| {
-                    // What a list takes away is a copy here, and on the web a clone that goes by what it was cloned
-                    // from: drawn before it was let go, where it stood.
-                    let before = || {
-                        let copied = played && *t == 0 && rest.moves.is_some_and(|it| it.kept);
-                        copied
-                            .then(|| recorder.samples.get(1)?.1.get(key))
-                            .flatten()
-                    };
-                    let row = read.get(key).or_else(before)?;
+                    let row = read.get(key)?;
                     let mut entry = keyed(key);
                     let (here, there) = (centre(row.bounds), centre(rest.bounds));
                     let scale = if f32::from(rest.bounds.size.width) > 0. {
@@ -690,41 +716,36 @@ fn file(
                         1.
                     };
                     let looped = row.looped.unwrap_or_default();
+                    let turned_by = row.moves.map_or(0., |moves| moves.turns);
                     // A loop's own scale and opacity are its keyframes', as the web reads a transform's own.
                     // A pseudo-element's are its own transform's alone, as the web reads them: what scales or moves
                     // the part it is in (a panel's entrance) isn't its move.
-                    // One that loops is drawn at its scale, and settles at the size its round starts at; one that
-                    // turns has no box to read a scale from, so its own is said.
                     let (scale, opacity) = (
-                        match (
-                            looped.scale,
-                            looped.pseudo || looped.settles || looped.rotate.is_some(),
-                        ) {
-                            (Some(own), true) => own,
-                            (None, _) if looped.pseudo => 1.,
-                            _ => scale * rest.looped.and_then(|looped| looped.scale).unwrap_or(1.),
+                        match looped.scale {
+                            Some(own) => own,
+                            None if looped.pseudo => 1.,
+                            None => scale,
                         },
                         row.opacity * looped.opacity.unwrap_or(1.),
                     );
-                    // A pseudo-element has no box on the web, which reads only its own transform: how far its
-                    // keyframes have moved it since its round began. Here, where it is in what holds it, against
-                    // where it first was there, whatever moves and scales what holds it meanwhile.
-                    let (dx, dy) = match looped.pseudo {
-                        // Where a transition moves it: from where it rests.
-                        true if looped.settles
-                            && let (Some(now), Some(then)) = (row.moves, rest.moves) =>
-                        {
-                            let size = row.laid.size;
-                            let by = |at: usize, of: Pixels| {
-                                now.shift[at] - then.shift[at]
-                                    + (now.shift[at + 2] - then.shift[at + 2]) * f32::from(of)
-                            };
-                            (by(0, size.width), by(1, size.height))
+                    // What an own transform moves by, across and down.
+                    let by = |moves: Moves, size: Size<Pixels>| {
+                        let along = |at: usize, side: Pixels| {
+                            moves.shift[at] + moves.shift[at + 2] * f32::from(side)
+                        };
+                        (along(0, size.width), along(1, size.height))
+                    };
+                    let (dx, dy) = match (looped.pseudo, row.moves, rest.moves) {
+                        // A pseudo-element has no box on the web, which reads only its own transform.
+                        (true, Some(now), Some(then)) => {
+                            let (to, from) = (by(now, row.laid.size), by(then, rest.laid.size));
+                            (to.0 - from.0, to.1 - from.1)
                         }
                         // A loop that says where its round starts says its own move from there: what a change of its
                         // size moves it by too.
-                        true if looped.from != (0., 0.)
-                            && let Some((across, down)) = looped.shift =>
+                        (true, ..)
+                            if looped.from != (0., 0.)
+                                && let Some((across, down)) = looped.shift =>
                         {
                             let (now, then) = (row.laid.size, rest.laid.size);
                             (
@@ -734,14 +755,13 @@ fn file(
                                     + looped.from.1 * f32::from(now.height - then.height),
                             )
                         }
-                        true => {
+                        // One a component draws: where it is in what holds it, against where it rests there, whatever
+                        // moves and scales what holds it meanwhile.
+                        (true, ..) => {
                             let within = |row: &Row, read: &HashMap<Key, Row>| {
                                 let at = centre(row.bounds);
-                                match recorder
-                                    .parents
-                                    .get(key)
-                                    .and_then(|parent| read.get(parent))
-                                {
+                                let parent = recorder.parents.get(key);
+                                match parent.and_then(|parent| read.get(parent)) {
                                     Some(parent) if f32::from(parent.laid.size.width) > 0. => {
                                         let scale =
                                             parent.bounds.size.width / parent.laid.size.width;
@@ -753,26 +773,17 @@ fn file(
                                     _ => at,
                                 }
                             };
-                            let now = within(row, read);
-                            let first = recorder
-                                .samples
-                                .iter()
-                                .find_map(|(_, read)| read.get(key).map(|row| within(row, read)))
-                                .unwrap_or(now);
-                            (now.0 - first.0, now.1 - first.1)
+                            let (now, then) = (within(row, read), within(rest, &recorder.rest));
+                            (now.0 - then.0, now.1 - then.1)
                         }
-                        // A loop settles where its round starts, paused there: where it was last drawn, less how far
-                        // its keyframes had moved it since.
-                        false => {
-                            let (across, down) = rest
-                                .looped
-                                .and_then(|looped| looped.shift)
-                                .unwrap_or_default();
-                            (
-                                here.0 - there.0 + across * f32::from(rest.bounds.size.width),
-                                here.1 - there.1 + down * f32::from(rest.bounds.size.height),
-                            )
+                        _ => (here.0 - there.0, here.1 - there.1),
+                    };
+                    // What turns, and a pseudo-element, are scaled as their own transforms say.
+                    let scale = match (row.moves, rest.moves) {
+                        (Some(now), Some(then)) if turns.contains(key) || looped.pseudo => {
+                            now.scale / then.scale.max(f32::EPSILON)
                         }
+                        _ => scale,
                     };
                     entry["opacity"] = json!(round(opacity, 1000.));
                     entry["dx"] = json!(round(dx, 100.));
@@ -784,14 +795,22 @@ fn file(
                             entry["color"] = json!(hex(Some(color)));
                         }
                     }
-                    if let Some(degrees) = looped.rotate {
+                    // As the web reads a turn from its matrix: within half a turn either way.
+                    let degrees = looped
+                        .rotate
+                        .or_else(|| turns.contains(key).then_some(turned_by * 90.));
+                    if let Some(degrees) = degrees {
+                        let degrees = match looped.rotate {
+                            Some(degrees) => degrees,
+                            None => 180. - (180. - degrees).rem_euclid(360.),
+                        };
                         entry["rotate"] = json!(round(degrees, 100.));
                     }
                     // A pseudo-element has no box the web can read; a part turned is boxed as a browser boxes it,
                     // round its turned corners, and one a transition scales, scaled: one that loops says the box
                     // it is drawn in.
                     if !looped.pseudo {
-                        let drawn = turned(row.bounds, looped.rotate.unwrap_or(0.));
+                        let drawn = turned(row.bounds, degrees.unwrap_or(turned_by * 90.));
                         let drawn = match looped.scale.filter(|_| looped.settles) {
                             Some(scale) => Bounds::centered_at(
                                 drawn.center(),
@@ -832,6 +851,13 @@ fn file(
 /// Whether a thing moved by its own opacity or transform, not only with a node around it, as the web lists what moves:
 /// its opacity against its parent's changed, or its box did, other than where its parent's move and scale took it.
 fn moves_itself(recorder: &Recorder, key: &Key) -> bool {
+    // Nothing to see move: out of sight the whole while, as what a shut fold holds.
+    if (recorder.samples.iter())
+        .filter_map(|(_, read)| read.get(key))
+        .all(|row| row.opacity * row.looped.and_then(|looped| looped.opacity).unwrap_or(1.) == 0.)
+    {
+        return false;
+    }
     let pairs: Vec<(&Row, Option<&Row>)> = recorder
         .samples
         .iter()
@@ -847,9 +873,16 @@ fn moves_itself(recorder: &Recorder, key: &Key) -> bool {
     // What the kit's CSS engine draws, it says itself, as the web's capture reads an element's own style: its own opacity
     // and transform changed, or its size or its colours did where an animation or a transition of its own ran.
     if let Some(own) = moves_as_styled(&pairs) {
-        let sure = |row: &Row| row.styled || row.moves.is_some_and(|moves| moves.sure);
-        let styled = pairs.iter().all(|(row, _)| sure(row));
-        if own || styled {
+        let styled = pairs.iter().all(|(row, _)| row.styled);
+        // One a component names, that the engine draws and eases nothing of, was laid out anew: a card that grew by
+        // what a choice in it opened. What a component sizes or moves itself says so (`sized_part`).
+        let still = pairs
+            .iter()
+            .all(|(row, _)| row.looped.is_none() && row.moves.is_some_and(|moves| !moves.ran))
+            && pairs
+                .windows(2)
+                .all(|two| two[0].0.opacity == two[1].0.opacity);
+        if own || styled || still {
             return own;
         }
     }
@@ -937,7 +970,7 @@ fn moves_itself(recorder: &Recorder, key: &Key) -> bool {
     // named for what its own CSS moves, which the web lists however it moves (a fold that opens at once).
     let laid_anew = match key {
         Key::Node(_) => !between || once,
-        Key::Kept(_) => once,
+        Key::Kept(_) => once && pairs.iter().all(|(row, _)| row.styled),
         Key::Part(_) => false,
     };
     if laid_anew {
@@ -1233,7 +1266,9 @@ mod tests {
                 .enumerate()
                 .map(|(at, height)| (at as u64 * 16, HashMap::from([(key.clone(), row(*height))])))
                 .collect(),
+            rest: Default::default(),
             seen: vec![key.clone()],
+            behind: Default::default(),
             interactions: Vec::new(),
             asked: 0,
             parents: HashMap::new(),
@@ -1279,7 +1314,9 @@ mod tests {
                 sample(16, 112.25, 20.),
                 sample(33, 112.25, 40.),
             ],
+            rest: Default::default(),
             seen: vec![fold.clone(), under.clone(), slid.clone()],
+            behind: Default::default(),
             interactions: Vec::new(),
             asked: 0,
             parents: Default::default(),

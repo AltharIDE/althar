@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Mon, 21 Dec 2026 22:38:09 +0000
-Subject: [PATCH 34/36] A drop shadow is cut out of its box, and its corners
+Subject: [PATCH 34/40] A drop shadow is cut out of its box, and its corners
  grow with its spread
 
 GPUI painted a drop shadow whole, so a translucent box was darkened by its own. CSS paints none of it inside the
