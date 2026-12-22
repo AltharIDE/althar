@@ -156,12 +156,6 @@ impl Popover {
         self
     }
 
-    /// What its panel is, for assistive technology, in place of the name it was made with.
-    pub fn label(mut self, label: impl Into<SharedString>) -> Popover {
-        self.props.label = label.into();
-        self
-    }
-
     pub fn placement(mut self, placement: Placement) -> Popover {
         self.props.placement = placement;
         self
