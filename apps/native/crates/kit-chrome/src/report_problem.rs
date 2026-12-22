@@ -355,7 +355,7 @@ impl RenderOnce for ReportProblem {
                 .then(|| cover_document(address))
                 .flatten()
                 .map(|document| {
-                    el(&STYLES, "img")
+                    El::new()
                         .tag("img")
                         .on(div()
                             .id((id.clone(), "picture"))
