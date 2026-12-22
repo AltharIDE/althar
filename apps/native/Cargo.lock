@@ -520,7 +520,6 @@ dependencies = [
  "althar-kit",
  "althar-kit-board",
  "althar-kit-chrome",
- "althar-kit-composer",
  "althar-kit-coordinator",
  "althar-kit-dock",
  "althar-kit-files",

@@ -202,7 +202,14 @@ fn launching_on(
     // Said either way.
     set(
         "ALTHAR_DEVELOPMENT",
-        Some(if crate::services::packaged() { "0" } else { "1" }.into()),
+        Some(
+            if crate::services::packaged() {
+                "0"
+            } else {
+                "1"
+            }
+            .into(),
+        ),
     );
     // Said either way, so nothing inherited turns the person's account on.
     set(
