@@ -279,6 +279,9 @@ impl RenderOnce for Markdown {
             .when(self.file.is_some(), |root| root.class(&STYLES, "file"))
             .when(props.streaming, |root| root.attr("aria-busy", "true"))
             .refine(&self.style);
+        if let Some((module, class)) = self.class {
+            root = root.class(module, class);
+        }
         match &self.marks {
             None if !is_long(to - from, props.streaming) => {
                 for (at, block) in blocks[from..to].iter().enumerate() {
