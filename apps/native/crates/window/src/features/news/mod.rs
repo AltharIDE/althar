@@ -13,6 +13,8 @@ use serde_json::Value;
 use crate::state::Saved;
 
 pub mod notes;
+#[cfg(feature = "views")]
+pub mod view;
 
 use notes::{Release, compare_versions, release_for};
 

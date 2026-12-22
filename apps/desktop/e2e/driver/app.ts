@@ -153,6 +153,9 @@ export interface Win extends Scope {
   /** Once nothing moves: the launch has played over it, and every animation that ends has ended. */
   still(): Promise<void>
   screenshot(options: WindowShotOptions): Promise<void>
+  /** What the window keeps under a key between launches (Electron's `localStorage`): what a spec puts there, a reload reads. */
+  kept(key: string): Promise<string | null>
+  keep(key: string, value: string): Promise<void>
   /** The window made again from what it kept, as a page's reload. */
   reload(): Promise<void>
 }
