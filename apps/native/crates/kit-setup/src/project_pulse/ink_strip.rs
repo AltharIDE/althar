@@ -25,8 +25,8 @@ use althar_kit::{
 use althar_words::words;
 use gpui_kit::{
     AnyElement, App, ClickEvent, ElementId, Entity, InteractiveElement as _, IntoElement,
-    RenderOnce, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
-    accesskit, div,
+    KeyUpEvent, RenderOnce, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
+    Window, accesskit, div,
 };
 
 use super::pulse::INK_WHEEL;
@@ -383,12 +383,12 @@ impl RenderOnce for InkStrip {
                 let focus = focuses[index].clone();
                 let checked = ink == self.value;
                 let stop = checked;
-                let (click, keys) = (group.choose.clone(), group.clone());
+                let (click, space, keys) =
+                    (group.choose.clone(), group.choose.clone(), group.clone());
                 let tip = {
                     let (name, focus, dot_id) = (name.clone(), focus.clone(), dot_id.clone());
                     OpenWith(Box::new(move |opening| {
                         let make = Made(Box::new(move |window, cx| {
-                            let handle = focus.clone().tab_stop(stop);
                             let (root, pointer) = Pressable {
                                 on_click: Some(Rc::new(move |event, window, cx| {
                                     if !matches!(event, ClickEvent::Keyboard(_)) {
@@ -419,7 +419,16 @@ impl RenderOnce for InkStrip {
                                 )
                             }
                             .build(window, cx);
+                            // One stop for the wheel, the chosen ink: said after the button's own, which is one always.
+                            let handle = focus.clone().tab_stop(stop);
                             let root = root
+                                .on_key_up(move |event: &KeyUpEvent, window, cx| {
+                                    let key = &event.keystroke;
+                                    if key.key == "space" && !key.modifiers.modified() {
+                                        space(index, window, cx);
+                                        window.prevent_default();
+                                    }
+                                })
                                 .role(Role::RadioButton)
                                 .aria_toggled(if checked {
                                     accesskit::Toggled::True

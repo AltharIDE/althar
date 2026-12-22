@@ -817,6 +817,26 @@ mod recording {
         static CUT: RefCell<Vec<(PaintedText, String)>> = const { RefCell::new(Vec::new()) };
         /// The lines with a box set among their words, and those words run by run ([`runs_of`]).
         static AMONG: RefCell<Vec<(PaintedText, Vec<PaintedText>)>> = const { RefCell::new(Vec::new()) };
+        /// The lines set in more than one style, and what is set in each ([`pieces_of`]).
+        static PIECES: RefCell<Vec<(PaintedText, Vec<PaintedText>)>> = const { RefCell::new(Vec::new()) };
+    }
+
+    /// Keeps the pieces of a line set in more than one style: a word of code among its words, a word in bold.
+    pub(crate) fn set_pieces(line: &PaintedText, pieces: Vec<PaintedText>) {
+        if RECORDS.get() {
+            PIECES.with(|kept| kept.borrow_mut().push((line.clone(), pieces)));
+        }
+    }
+
+    /// The pieces of a line painted since [`begin_frame`], one a style, as the web has an element for each: none for a
+    /// line all in one.
+    pub fn pieces_of(line: &PaintedText) -> Vec<PaintedText> {
+        PIECES.with(|kept| {
+            (kept.borrow().iter())
+                .find(|(whole, _)| whole.bounds == line.bounds && whole.text == line.text)
+                .map(|(_, pieces)| pieces.clone())
+                .unwrap_or_default()
+        })
     }
 
     /// Keeps the runs of words of a line with a box (a picker, a chip) set among them.
@@ -866,6 +886,7 @@ mod recording {
         DOM_STACK.with(|stack| stack.borrow_mut().clear());
         ABOVE.with(|stack| stack.borrow_mut().clear());
         AMONG.with(|among| among.borrow_mut().clear());
+        PIECES.with(|kept| kept.borrow_mut().clear());
         CUT.with(|cut| cut.borrow_mut().clear());
         let gone = FRAMES.with(|frames| frames.borrow_mut().remove(&key(window)));
         if let Some(mut gone) = gone {

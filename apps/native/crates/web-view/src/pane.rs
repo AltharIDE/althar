@@ -10,11 +10,12 @@
 //! shows (stopped, run again, ask the lead), a tab of its own (`docked`), and a picture of the page while something of
 //! the window's is over it (the page is drawn in the window here, so the window's own menus draw over it).
 
+use std::cell::Cell;
 use std::rc::Rc;
 
 use althar_kit::ActiveTheme as _;
 use althar_kit::foundations::IconName;
-use althar_kit::foundations::keys::{chord, keys};
+use althar_kit::foundations::keys::{chord, keys, primary_down};
 use althar_kit::theme::colour;
 use althar_kit_browser::{
     CommentBox, CommentBoxProps, Docked, PageBox, PageEmpty, PageFrame, PageFrameProps, PageLine,
@@ -22,13 +23,14 @@ use althar_kit_browser::{
 };
 use althar_web::addresses::{Refusal, is_local_host, shown_address};
 use althar_web::beside::{Beside, Line, PageMove, PageState};
-use althar_web::commenting::{PagePin, Pinned, Pointed};
+use althar_web::commenting::{PagePin, Pinned, Pointed, Pointing};
 use althar_web::cookies::{CookieKeep, OwnerKind};
 use althar_web::devices::{Rect, VIEWPORTS, Viewport, device_of, placed};
 use althar_words::words;
 use gpui_kit::{
-    App, AppContext, Bounds, Context, Entity, IntoElement, ParentElement, Pixels, Render,
-    SharedString, Styled, Subscription, Task, Window, canvas, div, px,
+    App, AppContext, Bounds, Context, Entity, Focusable as _, InteractiveElement as _, IntoElement,
+    KeyDownEvent, Keystroke, ParentElement, Pixels, Render, SharedString, Styled, Subscription,
+    Task, Window, canvas, div, px,
 };
 
 use crate::PageView;
@@ -92,6 +94,49 @@ struct Writing {
     n: u32,
 }
 
+/// What a key does over the page rather than in it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PageKey {
+    Pointing(Pointing),
+    /// The address, to type another.
+    Address,
+    Move(PageMove),
+}
+
+/// What `stroke` does over a page (pages.ts's `keys`); the page's own, or the window's, where none.
+fn page_key(stroke: &Keystroke, pointing: bool) -> Option<PageKey> {
+    let key = stroke.key.as_str();
+    if pointing {
+        let says = match key {
+            "escape" => Some(Pointing::Stop),
+            "up" => Some(Pointing::Widen),
+            "down" => Some(Pointing::Narrow),
+            "enter" => Some(Pointing::Take),
+            _ => None,
+        };
+        if let Some(says) = says {
+            return Some(PageKey::Pointing(says));
+        }
+    }
+    let modifiers = &stroke.modifiers;
+    let primary = primary_down(modifiers);
+    let plain = primary && !modifiers.shift;
+    let alt = modifiers.alt && !modifiers.platform && !modifiers.control;
+    if plain && key.eq_ignore_ascii_case("l") {
+        return Some(PageKey::Address);
+    }
+    let to = match key {
+        "f5" => PageMove::Reload,
+        "r" | "R" if plain => PageMove::Reload,
+        "[" if primary => PageMove::Back,
+        "left" if alt => PageMove::Back,
+        "]" if primary => PageMove::Forward,
+        "right" if alt => PageMove::Forward,
+        _ => return None,
+    };
+    Some(PageKey::Move(to))
+}
+
 /// A page beside a conversation, with its bar.
 pub struct PagePane {
     beside: Beside,
@@ -115,6 +160,8 @@ pub struct PagePane {
     dock: Option<(Docked, Act)>,
     comments: Option<Rc<dyn PageComments>>,
     writing: Option<Writing>,
+    /// Whether the address has the keys as it is next drawn.
+    asks_address: Rc<Cell<bool>>,
     /// The pins last drawn: the page they are on, once loaded, and each by its number and element.
     drawn: Option<(String, Vec<PagePin>)>,
     _heard: Option<(Box<dyn std::any::Any>, Task<()>)>,
@@ -249,6 +296,7 @@ impl PagePane {
             dock: None,
             comments: None,
             writing: None,
+            asks_address: Rc::default(),
             drawn: None,
             _heard: None,
         };
@@ -280,8 +328,9 @@ impl PagePane {
         self
     }
 
-    /// Points at the page to comment on what the person presses; stops, where they are pointing at it.
-    pub fn point(&mut self, cx: &mut Context<Self>) {
+    /// Points at the page to comment on what the person presses, its keys the page's from there; stops, where they are
+    /// pointing at it.
+    pub fn point(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(state) = self.state().filter(|state| !state.address.is_empty()) else {
             return;
         };
@@ -293,6 +342,9 @@ impl PagePane {
             let stopping = async move { beside.person_stop_pointing(&owner) };
             cx.background_executor().spawn(stopping).detach();
             return;
+        }
+        if let Some(page) = &self.page {
+            window.focus(&page.focus_handle(cx), cx);
         }
         let pointing = cx
             .background_executor()
@@ -519,6 +571,26 @@ impl PagePane {
             .detach();
     }
 
+    /// A key pressed while the page has the keys: whether it is the pane's, and not the page's.
+    fn key(&mut self, stroke: &Keystroke, cx: &mut Context<Self>) -> bool {
+        let pointing = self.state().is_some_and(|state| state.pointing);
+        match page_key(stroke, pointing) {
+            Some(PageKey::Pointing(says)) => {
+                let (beside, owner) = (self.beside.clone(), self.owner.clone());
+                cx.background_executor()
+                    .spawn(async move { beside.person_points(&owner, says) })
+                    .detach();
+            }
+            Some(PageKey::Address) => {
+                self.asks_address.set(true);
+                cx.notify();
+            }
+            Some(PageKey::Move(to)) => self.go(to),
+            None => return false,
+        }
+        true
+    }
+
     fn go(&self, to: PageMove) {
         self.beside.person_move(&self.owner, to);
     }
@@ -685,6 +757,7 @@ impl Render for PagePane {
                 docked: self.dock.as_ref().map(|(at, _)| *at),
             },
         )
+        .asks_address(self.asks_address.clone())
         .on_back(act(|this, _| this.go(PageMove::Back)))
         .on_forward(act(|this, _| this.go(PageMove::Forward)))
         .on_reload(act(|this, _| this.go(PageMove::Reload)))
@@ -724,7 +797,10 @@ impl Render for PagePane {
         if loaded {
             panel = panel.on_outside(act(|this, cx| this.outside(false, cx)));
             if self.comments.is_some() {
-                panel = panel.on_comment(act(|this, cx| this.point(cx)));
+                let this = this.clone();
+                panel = panel.on_comment(move |window, cx| {
+                    let _ = this.update(cx, |this, cx| this.point(window, cx));
+                });
             }
         }
         if let Some(line) = self.line(state.as_ref(), cx) {
@@ -759,6 +835,11 @@ impl Render for PagePane {
                     .h(px(at.height)),
                 None => place.inset_0(),
             }
+            .capture_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                if this.key(&event.keystroke, cx) {
+                    cx.stop_propagation();
+                }
+            }))
             .child(page)
         });
         let writing = self.writing(device.map_or((0., 0.), |(at, _)| (at.x, at.y)), cx);
@@ -791,6 +872,8 @@ impl Render for PagePane {
 #[cfg(test)]
 mod tests {
     use althar_web::addresses::SignInService;
+
+    use gpui_kit::OperatingSystem;
 
     use super::*;
 
@@ -933,5 +1016,41 @@ mod tests {
             )
         );
         assert_eq!(said(Line::Gone), ("The page stopped.".into(), false));
+    }
+
+    #[test]
+    fn over_a_page_the_keys_steer_the_pointing_and_the_page_and_the_rest_are_the_page_s() {
+        let on = |typed: &str, pointing| {
+            let stroke = Keystroke::parse_with_os(typed, OperatingSystem::Linux).unwrap();
+            page_key(&stroke, pointing)
+        };
+        let said = |says| Some(PageKey::Pointing(says));
+        assert_eq!(on("escape", true), said(Pointing::Stop));
+        assert_eq!(on("up", true), said(Pointing::Widen));
+        assert_eq!(on("down", true), said(Pointing::Narrow));
+        assert_eq!(on("enter", true), said(Pointing::Take));
+        for key in ["escape", "up", "down", "enter", "l", "r", "[", "left"] {
+            assert_eq!(on(key, false), None, "{key}");
+        }
+        let with = |typed: &'static str| {
+            let mut stroke = Keystroke::parse(typed).unwrap();
+            let mac = cfg!(target_os = "macos");
+            stroke.modifiers.platform = mac;
+            stroke.modifiers.control = !mac;
+            page_key(&stroke, false)
+        };
+        let to = |to| Some(PageKey::Move(to));
+        assert_eq!(with("l"), Some(PageKey::Address));
+        assert_eq!(with("shift-l"), None);
+        assert_eq!(with("r"), to(PageMove::Reload));
+        assert_eq!(with("shift-r"), None);
+        assert_eq!(on("f5", false), to(PageMove::Reload));
+        assert_eq!(with("["), to(PageMove::Back));
+        assert_eq!(on("alt-left", false), to(PageMove::Back));
+        assert_eq!(with("]"), to(PageMove::Forward));
+        assert_eq!(on("alt-right", false), to(PageMove::Forward));
+        // The window's own, left to it.
+        assert_eq!(with("shift-c"), None);
+        assert_eq!(with("shift-d"), None);
     }
 }

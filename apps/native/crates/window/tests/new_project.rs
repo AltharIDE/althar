@@ -9,6 +9,7 @@ use std::rc::Rc;
 
 use althar_client::Failed;
 use althar_contract::{ApiError, ProjectInk, ProjectSummary};
+use althar_store::testing::FakeWorkspace;
 use althar_window::features::new_project::draft::{DraftFix, DraftIssues, Way};
 use althar_window::features::new_project::model::{Finding, NewProjectModel};
 use althar_window::features::new_project::setup::Home;
@@ -16,7 +17,7 @@ use althar_window::host::{ClonePlace, FakeHost, FoundRepositories, FoundReposito
 use althar_window::shared::words::{device, ink_for};
 use serde_json::{Value, json};
 
-use support::{Opened, opened};
+use support::{Opened, opened, opened_as};
 
 fn repo(path: &str, remote: Option<&str>) -> Value {
     json!({
@@ -157,7 +158,16 @@ fn refused(value: Value) -> Failed {
 
 /// The tab, open on a draft of its own, with every call it may make answered.
 fn tab(host: FakeHost, connections: Vec<Value>) -> (Opened, Rc<NewProjectModel>) {
-    let opened = opened();
+    tab_on(opened(), None, host, connections)
+}
+
+/// The tab on `opened`'s workspace, `away` its name where it is another computer's.
+fn tab_on(
+    opened: Opened,
+    away: Option<&str>,
+    host: FakeHost,
+    connections: Vec<Value>,
+) -> (Opened, Rc<NewProjectModel>) {
     let calls = &opened.calls;
     calls.answer("ListProjects", |_| {
         Ok(json!({ "cursor": 0, "projects": [summary("p1", "halyard")] }))
@@ -224,7 +234,7 @@ fn tab(host: FakeHost, connections: Vec<Value>) -> (Opened, Rc<NewProjectModel>)
         Ok(summary(asked["projectId"].as_str().unwrap(), "made"))
     });
     calls.accept("SetProjectTracker");
-    let model = NewProjectModel::new(opened.workspace.clone(), Rc::new(host), &opened.scope);
+    let model = NewProjectModel::new(opened.workspace.clone(), Rc::new(host), away, &opened.scope);
     settled(&opened, &model);
     (opened, model)
 }
@@ -781,4 +791,66 @@ fn waits_for_a_folder_still_being_read() {
         "pressed too soon, it makes nothing"
     );
     assert!(create(&opened, &model).is_some());
+}
+
+#[test]
+fn on_another_computers_workspace_is_made_of_what_is_found_there_and_never_of_this_computers() {
+    // What this computer would say, were it asked.
+    let host = FakeHost {
+        found: Some(FoundRepositories {
+            looked_in: vec!["~/code".into()],
+            repositories: vec![FoundRepository {
+                id: "f-app".into(),
+                name: "app".into(),
+                place: "~/code/northwind/app".into(),
+                branch: None,
+                worked: 0,
+            }],
+        }),
+        clone_place: Some(ClonePlace {
+            grant: "mine".into(),
+            place: "~/code".into(),
+        }),
+        ..FakeHost::default()
+    };
+    let there = opened_as("home_studio", FakeWorkspace::new());
+    there.calls.answer("FindWorkspaceFolders", |_| {
+        Ok(json!({
+            "lookedIn": ["~"], "place": { "grant": "there", "where": "/srv/code" },
+            "repositories": [{ "grant": "local", "name": "tidepool", "where": "~/tidepool", "branch": "main", "worked": 0 }],
+        }))
+    });
+    let (opened, model) = tab_on(there, Some("studio"), host, Vec::new());
+    assert_eq!(model.place().name, "studio");
+    assert!(!model.older());
+    // Where a clone goes is the workspace's to say.
+    assert_eq!(
+        model.shown().usual.map(|place| place.place).as_deref(),
+        Some("/srv/code")
+    );
+
+    model.on_way(Way::Folder);
+    let found = model.there();
+    let names: Vec<String> = (found.repositories.unwrap().into_iter())
+        .map(|one| one.name)
+        .collect();
+    assert_eq!(names, ["tidepool"]);
+    // Its list is the way in itself: nothing of this computer's is offered beside it.
+    assert_eq!(model.shown().found, None);
+
+    model.pick("local");
+    assert_eq!(model.there().picked, ["local"], "at once");
+    settled(&opened, &model);
+    assert_eq!(asked(&opened, "ReadFolder"), [json!({ "grant": "local" })]);
+    assert_eq!(model.draft().folders.len(), 1);
+    model.pick("local");
+    assert!(model.there().picked.is_empty());
+    assert!(model.draft().folders.is_empty());
+
+    // A new repository goes to the place there, no picker asked.
+    model.on_way(Way::New);
+    model.rename("Northwind ops");
+    model.start_fresh();
+    settled(&opened, &model);
+    assert_eq!(asked(&opened, "PlaceRepository")[0]["grant"], "there");
 }

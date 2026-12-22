@@ -7,7 +7,8 @@
 //!
 //! What the native side does differently from the web: the row's one-off glow when the person is sent here (`lit`:
 //! a well behind the row that fades back within two seconds) is not drawn (`SettingRow` takes no class from a
-//! consumer's module, and the web's has faded before the story is read); the row's scroll into view is the page's.
+//! consumer's module, and the web's has faded before the story is read). The row brings itself into view on the
+//! settings page, since GPUI's focus scrolls nothing.
 //! The shimmer on a pending total (`background-clip: text`) is the engine's to draw.
 
 use std::rc::Rc;
@@ -16,6 +17,7 @@ use althar_kit::{
     aria::AriaExt as _,
     control::focus_handle,
     css::{El, Module, State, el},
+    dom::{Block, reveal_in_scroller},
     forced::{self, Kind},
     foundations::{
         Icon, IconName,
@@ -32,12 +34,12 @@ use althar_words::{types::TaskFoldersText, words};
 use gpui_kit::{
     AnyElement, App, Bounds, Element, ElementId, Entity, GlobalElementId, InspectorElementId,
     InteractiveElement as _, IntoElement, LayoutId, ParentElement as _, Pixels, RenderOnce, Role,
-    SharedString, StatefulInteractiveElement as _, Style, Window, div, prelude::FluentBuilder as _,
-    relative,
+    SharedString, StatefulInteractiveElement as _, Style, Styled as _, Window, canvas, div,
+    prelude::FluentBuilder as _, relative,
 };
 use serde::Deserialize;
 
-use crate::SettingRow;
+use crate::{SettingRow, setting_parts::page_scroll};
 
 static STYLES: Module = Module::new("setup/TaskFolders/TaskFolders.module.css");
 
@@ -543,12 +545,35 @@ impl RenderOnce for TaskFolders {
                             .on_click(move |_, window, cx| clean(window, cx)),
                     );
                 }
-                el(&STYLES, "space").children(bar).child(legend).when_some(
-                    p.error.clone(),
-                    |space, error| {
+                // Sent here: what's under the row comes into view on the page, and again where what loads above moves it.
+                // The person's own scrolling moves nothing on the page, so it is theirs.
+                let lands = p.lit.then(page_scroll).flatten().map(|scroll| {
+                    let at = window.use_keyed_state((id.clone(), "shown"), cx, |_, _| None);
+                    canvas(
+                        move |bounds, window, cx| {
+                            let on_page = bounds.origin.y - scroll.offset().y;
+                            if *at.read(cx) != Some(on_page) {
+                                at.update(cx, |at, _| *at = Some(on_page));
+                                window.defer(cx, move |window, _| {
+                                    reveal_in_scroller(&scroll, bounds, Block::Nearest);
+                                    window.refresh();
+                                });
+                            }
+                        },
+                        |_, _, _, _| {},
+                    )
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full()
+                });
+                el(&STYLES, "space")
+                    .children(bar)
+                    .child(legend)
+                    .when_some(p.error.clone(), |space, error| {
                         space.element(Problem::new(sub("error"), error).size(ProblemSize::Small))
-                    },
-                )
+                    })
+                    .when_some(lands, |space, lands| space.element(lands))
             });
 
         let select_id = sub("wait");
@@ -892,11 +917,12 @@ impl Element for Hatch {
 
 #[cfg(test)]
 mod tests {
-    use gpui_kit::{Role, Styled as _, div, px};
+    use gpui_kit::{Role, ScrollHandle, div, px};
     use serde_json::json;
 
     use super::*;
     use crate::harness::{app, named, open, painted};
+    use crate::setting_parts::InSettingsPage;
 
     #[test]
     fn lists_held_folders_with_nothing_to_press_and_shows_only_when_they_go_where_not_listed() {
@@ -926,5 +952,35 @@ mod tests {
         let (_, said) = shown(json!({ "wait": "week", "disk": null, "listed": false }));
         assert!(!said.contains("No finished tasks’ folders yet"), "{said}");
         assert!(said.contains("Remove finished tasks’ folders"), "{said}");
+    }
+
+    #[test]
+    fn comes_into_view_on_its_settings_page_when_the_person_is_sent_to_it() {
+        let scroll = ScrollHandle::new();
+        let mut app = app();
+        app.update(gpui_kit::base::init);
+        let props: TaskFoldersProps = serde_json::from_value(json!({
+            "wait": "smart",
+            "disk": { "total": 100, "used": 50 },
+            "goes": [{ "id": "t2", "title": "Old change", "kind": "merged", "when": "5d", "bytes": 20 }],
+            "held": [],
+            "lit": true,
+        }))
+        .expect("props");
+        let tracked = scroll.clone();
+        let cx = open(&mut app, move |_, _| {
+            let row = TaskFolders::new("folders", props.clone()).on_clean_up(|_, _| {});
+            div()
+                .id("page")
+                .w(px(600.))
+                .h(px(120.))
+                .overflow_y_scroll()
+                .track_scroll(&tracked)
+                .child(div().h(px(600.)))
+                .child(InSettingsPage::scrolled(tracked.clone(), row))
+                .into_any_element()
+        });
+        painted(cx);
+        assert!(scroll.offset().y < px(0.), "{:?}", scroll.offset());
     }
 }

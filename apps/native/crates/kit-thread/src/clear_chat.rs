@@ -494,7 +494,6 @@ mod dialog_tests {
     }
 
     #[test]
-    #[ignore = "ClearChatDialog is never drawn with `open` false, so its Dialog never runs the return of focus: neither the control that opened it nor `return_focus` is given it back"]
     fn it_gives_focus_back_to_its_control() {
         let (mut app, cleared) = (app(), Cleared::default());
         let cx = asked(&mut app, Some(ClearKind::Forget), true, &cleared);
@@ -517,7 +516,6 @@ mod dialog_tests {
     }
 
     #[test]
-    #[ignore = "ClearChatDialog is never drawn with `open` false, so its Dialog never runs the return of focus: `return_focus` is not called"]
     fn it_gives_focus_to_where_it_says_when_the_control_that_opened_it_has_gone() {
         let mut app = app();
         let stage = Rc::new(Cell::new(false));

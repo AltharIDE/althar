@@ -7,7 +7,7 @@ import { test } from '@playwright/test'
 
 import { author, repository } from '../tests/repository'
 import { expect, launch, type Win } from './driver/driver'
-import { connectGitHub, openFirstProject, pushByHand, SHIP_ON_CARD, shown, startTask } from './driver/flows'
+import { connectGitHub, openFirstProject, pushByHand, SHIP_ON_CARD, showPanes, shown, startTask } from './driver/flows'
 
 /*
  * A task's outputs in a real window, with the fake agent and the fake GitHub,
@@ -211,11 +211,12 @@ test('a stopped branch with no pull request opens its draft one; a pull request 
     await expect(shown(page, 'Merged', { exact: true }).first()).toBeVisible()
     await shoot(page, 'merged')
 
-    // Stopped, the check's branch still opens its draft pull request, at what it has.
+    // Stopped, the check's branch still opens its draft pull request, at what it has. From the board, as its card may be far back.
     await page.getByRole('button', { name: 'Back to kestrel' }).click()
+    await showPanes(page, { conversation: false, board: true })
     await page
-      .getByRole('button', { name: /Open task/ })
-      .first()
+      .getByRole('region', { name: 'The project’s work' })
+      .getByRole('button', { name: 'Nightly dependency check, 27 Oct', exact: true })
       .click()
     await toOutputs(page)
     await branch.getByRole('button', { name: SHIP_ON_CARD }).click()
