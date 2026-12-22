@@ -8,6 +8,7 @@
 use std::rc::Rc;
 use std::sync::Arc;
 
+use althar_client::HERE;
 use althar_contract::{CanvasKind, CanvasSummary, CanvasVersionFacts};
 use althar_kit::observe::Observe as _;
 use althar_kit::text::{Selection, selectable};
@@ -36,6 +37,8 @@ use crate::features::browser::host::{
 };
 use crate::shared::composer::comments::{CommentOn, Comments, GatheredComment, Hearing};
 use crate::shared::composer::picked::sized;
+use crate::shared::files::shown::name_of;
+use crate::shared::files::viewing::{Kept, Read, Source, kept_at, read};
 use crate::views::live::{Live, scope};
 
 /// The conversation's draft, where comments on the canvas wait for the person's message.
@@ -70,6 +73,11 @@ struct Filed {
     version: u32,
     /// None where this computer can't draw it.
     view: Option<AnyView>,
+    /// It is still read, from a workspace elsewhere.
+    reading: bool,
+    _read: Task<()>,
+    /// What was read of it, for as long as its page shows it.
+    _kept: Option<Kept>,
 }
 
 /// A comment being written on a part of a board.
@@ -549,6 +557,16 @@ impl CanvasScreen {
         self.placed.as_ref()?.place.clone()
     }
 
+    /// Where a version's file is read from where its workspace is another computer's, which has it: none for this one's,
+    /// whose artifact store is here.
+    fn away(&self, version: &CanvasVersionFacts) -> Option<Source> {
+        (self.model.workspace().id != HERE).then(|| Source::Canvas {
+            canvas_id: self.model.open().canvas_id.clone(),
+            number: number_of(version),
+            entry: version.entry.clone(),
+        })
+    }
+
     /// The version shown's file in the viewer, made as it first shows and let go with it.
     fn file(&mut self, cx: &mut Context<CanvasScreen>) -> Option<AnyView> {
         let version = self.model.version()?;
@@ -567,14 +585,47 @@ impl CanvasScreen {
                     }
                 });
             });
-            let at = FileAt::Artifact {
-                manifest: version.manifest.clone(),
-                path: version.entry.clone(),
-            };
-            let view = host::host(cx).and_then(|host| host.viewer(at, drawn, cx));
-            self.filed = Some(Filed {
-                version: number,
-                view,
+            self.filed = Some(match self.away(&version) {
+                None => {
+                    let at = FileAt::Artifact {
+                        manifest: version.manifest.clone(),
+                        path: version.entry.clone(),
+                    };
+                    Filed {
+                        version: number,
+                        view: host::host(cx).and_then(|host| host.viewer(at, drawn, cx)),
+                        reading: false,
+                        _read: Task::ready(()),
+                        _kept: None,
+                    }
+                }
+                Some(source) => {
+                    let (workspace, entry) =
+                        (self.model.workspace().clone(), version.entry.clone());
+                    let reading = cx.spawn(async move |this, cx| {
+                        let read = read(workspace, source, false, cx).await;
+                        let _ = this.update(cx, |this, cx| {
+                            let filed = this.filed.as_mut().filter(|it| it.version == number);
+                            if let Some(filed) = filed {
+                                filed.reading = false;
+                                if let Ok(Read::Kept(kept)) = read {
+                                    let at = kept_at(&kept, name_of(&entry));
+                                    filed.view =
+                                        host::host(cx).and_then(|host| host.viewer(at, drawn, cx));
+                                    filed._kept = Some(kept);
+                                }
+                                cx.notify();
+                            }
+                        });
+                    });
+                    Filed {
+                        version: number,
+                        view: None,
+                        reading: true,
+                        _read: reading,
+                        _kept: None,
+                    }
+                }
             });
         }
         self.filed.as_ref()?.view.clone()
@@ -599,12 +650,20 @@ impl CanvasScreen {
                     Task::ready(()),
                 ),
                 (_, Some(format)) => {
-                    let read = host::host(cx)
+                    let away = self.away(&version);
+                    let here = (away.is_none())
+                        .then(|| host::host(cx))
+                        .flatten()
                         .map(|host| host.canvas_file(&version.manifest, &version.entry, cx));
+                    let workspace = self.model.workspace().clone();
                     let reading = cx.spawn(async move |this, cx| {
-                        let bytes = match read {
-                            Some(read) => read.await,
-                            None => None,
+                        let bytes = match (here, away) {
+                            (Some(here), _) => here.await,
+                            (None, Some(away)) => match read(workspace, away, true, cx).await {
+                                Ok(Read::Bytes(bytes)) => Some(bytes),
+                                _ => None,
+                            },
+                            (None, None) => None,
                         };
                         let image = bytes
                             .map(|bytes| Arc::new(Image::from_bytes(format, bytes)))
@@ -805,7 +864,8 @@ impl CanvasScreen {
         let words = words().kit.thread.canvas_panel;
         let failed = self.model.failed().or_else(|| {
             let web = matches!(drawn, Some(Drawn::Page | Drawn::Boards(_))) && placed.is_none();
-            let unshown = drawn == Some(Drawn::File) && file.is_none();
+            let reading = self.filed.as_ref().is_some_and(|it| it.reading);
+            let unshown = drawn == Some(Drawn::File) && file.is_none() && !reading;
             (web || self.unreadable() || unshown).then(|| words.failed.to_owned())
         });
         let unshown = failed.is_some();
@@ -838,7 +898,8 @@ impl CanvasScreen {
                 drawn,
                 Some(Drawn::Page | Drawn::Boards(_) | Drawn::File | Drawn::Picture | Drawn::Svg(_))
             ),
-            loading: failed.is_none() && self.model.loading(),
+            loading: failed.is_none()
+                && (self.model.loading() || self.filed.as_ref().is_some_and(|it| it.reading)),
             error: failed.map(Into::into),
             ..CanvasPanelProps::default()
         };

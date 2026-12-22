@@ -251,6 +251,10 @@ impl CanvasModel {
         model
     }
 
+    pub fn workspace(&self) -> &Rc<Workspace> {
+        &self.workspace
+    }
+
     /// Reads the words of the version that shows now; called as it is drawn, whatever moved.
     pub fn refresh(&mut self) {
         let wanted = self.detail.data().and_then(|detail| {
