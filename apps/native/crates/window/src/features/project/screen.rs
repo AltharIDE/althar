@@ -515,7 +515,10 @@ impl ProjectScreen {
         }
         if let Some(automation) = &search.automation {
             self.automations
-                .update(cx, |all, cx| all.open(automation, cx));
+                .update(cx, |all, cx| match automation.as_str() {
+                    "new" => all.open_new(None, cx),
+                    one => all.open(one, cx),
+                });
         }
     }
 

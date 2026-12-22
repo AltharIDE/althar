@@ -14,19 +14,21 @@ use std::rc::Rc;
 
 use althar_kit::ActiveTheme as _;
 use althar_kit::foundations::IconName;
+use althar_kit::foundations::keys::{chord, keys};
 use althar_kit::theme::colour;
 use althar_kit_browser::{
-    Docked, PageBox, PageEmpty, PageFrame, PageFrameProps, PageLine, PagePanel, PagePanelProps,
-    PageViewportOption,
+    CommentBox, CommentBoxProps, Docked, PageBox, PageEmpty, PageFrame, PageFrameProps, PageLine,
+    PagePanel, PagePanelProps, PageViewportOption, Room,
 };
 use althar_web::addresses::{Refusal, is_local_host, shown_address};
 use althar_web::beside::{Beside, Line, PageMove, PageState};
+use althar_web::commenting::{PagePin, Pinned, Pointed};
 use althar_web::cookies::{CookieKeep, OwnerKind};
 use althar_web::devices::{Rect, VIEWPORTS, Viewport, device_of, placed};
 use althar_words::words;
 use gpui_kit::{
     App, AppContext, Bounds, Context, Entity, IntoElement, ParentElement, Pixels, Render,
-    SharedString, Styled, Subscription, Window, canvas, div, px,
+    SharedString, Styled, Subscription, Task, Window, canvas, div, px,
 };
 
 use crate::PageView;
@@ -60,6 +62,36 @@ pub struct AskLead {
     pub asks: AsksOf,
 }
 
+/// A comment made on the page, where it waits.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PageComment {
+    pub id: String,
+    pub note: String,
+    pub pin: PagePin,
+}
+
+/// The comments the person makes on the page, as they wait to be sent.
+pub trait PageComments {
+    /// The number the next one has.
+    fn next(&self) -> u32;
+    /// Those on pages, by their numbers.
+    fn all(&self) -> Vec<PageComment>;
+    /// Keeps one: a new one, or one made before, written again.
+    fn save(&self, id: Option<&str>, note: &str, pointed: &Pointed, cx: &mut App);
+    fn remove(&self, id: &str);
+    /// Which of them the page has as it is now.
+    fn pinned(&self, pinned: &Pinned, viewport: &str);
+    /// Tells `changed` each time they change, as long as what it gives is held.
+    fn hears(&self, changed: Rc<dyn Fn()>) -> Box<dyn std::any::Any>;
+}
+
+/// What is being written over the page: a comment on an element pointed at.
+struct Writing {
+    pointed: Pointed,
+    existing: Option<PageComment>,
+    n: u32,
+}
+
 /// A page beside a conversation, with its bar.
 pub struct PagePane {
     beside: Beside,
@@ -81,6 +113,11 @@ pub struct PagePane {
     overs: Option<Overs>,
     ask_lead: Option<AskLead>,
     dock: Option<(Docked, Act)>,
+    comments: Option<Rc<dyn PageComments>>,
+    writing: Option<Writing>,
+    /// The pins last drawn: the page they are on, once loaded, and each by its number and element.
+    drawn: Option<(String, Vec<PagePin>)>,
+    _heard: Option<(Box<dyn std::any::Any>, Task<()>)>,
 }
 
 /// Where the page is in its frame at a device's size, and how much smaller it is drawn; `None` for the frame's own.
@@ -210,6 +247,10 @@ impl PagePane {
             overs: None,
             ask_lead: None,
             dock: None,
+            comments: None,
+            writing: None,
+            drawn: None,
+            _heard: None,
         };
         pane.watch(cx);
         pane
@@ -219,6 +260,171 @@ impl PagePane {
     pub fn on_close(mut self, on: impl Fn(&mut Window, &mut App) + 'static) -> Self {
         self.on_close = Some(Rc::new(on));
         self
+    }
+
+    /// The comments made on it, and where they wait.
+    pub fn commented(mut self, comments: Rc<dyn PageComments>, cx: &mut Context<Self>) -> Self {
+        let (tell, told) = async_channel::unbounded();
+        let hearing = comments.hears(Rc::new(move || {
+            let _ = tell.try_send(());
+        }));
+        let heard = cx.spawn(async move |this, cx| {
+            while told.recv().await.is_ok() {
+                if this.update(cx, |_, cx| cx.notify()).is_err() {
+                    return;
+                }
+            }
+        });
+        self._heard = Some((hearing, heard));
+        self.comments = Some(comments);
+        self
+    }
+
+    /// Points at the page to comment on what the person presses; stops, where they are pointing at it.
+    pub fn point(&mut self, cx: &mut Context<Self>) {
+        let Some(state) = self.state().filter(|state| !state.address.is_empty()) else {
+            return;
+        };
+        if self.comments.is_none() {
+            return;
+        }
+        let (beside, owner) = (self.beside.clone(), self.owner.clone());
+        if state.pointing {
+            let stopping = async move { beside.person_stop_pointing(&owner) };
+            cx.background_executor().spawn(stopping).detach();
+            return;
+        }
+        let pointing = cx
+            .background_executor()
+            .spawn(async move { beside.person_point(&owner) });
+        cx.spawn(async move |this, cx| {
+            let pointed = pointing.await;
+            let _ = this.update(cx, |this, cx| {
+                if let (Some(pointed), Some(comments)) = (pointed, &this.comments) {
+                    this.writing = Some(Writing {
+                        n: comments.next(),
+                        existing: None,
+                        pointed,
+                    });
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Opens a comment made before again, on its element; nothing where the page no longer has it.
+    pub fn reopen(&mut self, id: &str, cx: &mut Context<Self>) {
+        let all = self.comments.as_ref().map(|comments| comments.all());
+        let Some(comment) = all.into_iter().flatten().find(|one| one.id == id) else {
+            return;
+        };
+        let (beside, owner, pin) = (self.beside.clone(), self.owner.clone(), comment.pin.clone());
+        let finding = cx
+            .background_executor()
+            .spawn(async move { beside.person_find(&owner, &pin.selector, &pin.address) });
+        cx.spawn(async move |this, cx| {
+            let found = finding.await;
+            let _ = this.update(cx, |this, cx| {
+                if let Some(pointed) = found {
+                    this.writing = Some(Writing {
+                        n: comment.pin.n,
+                        existing: Some(comment),
+                        pointed,
+                    });
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Draws the comments' pins on the page as it is once loaded, and hears which it no longer has.
+    fn pin(&mut self, state: Option<&PageState>, cx: &mut Context<Self>) {
+        let (Some(comments), Some(state)) = (&self.comments, state) else {
+            return;
+        };
+        if state.loading {
+            self.drawn = None;
+            return;
+        }
+        let pins: Vec<PagePin> = comments.all().into_iter().map(|one| one.pin).collect();
+        let now = (state.address.clone(), pins);
+        if self.drawn.as_ref() == Some(&now) {
+            return;
+        }
+        let pins = now.1.clone();
+        self.drawn = Some(now);
+        let (beside, owner, viewport) = (self.beside.clone(), self.owner.clone(), state.viewport);
+        let pinning = cx
+            .background_executor()
+            .spawn(async move { beside.person_pins(&owner, &pins) });
+        cx.spawn(async move |this, cx| {
+            let pinned = pinning.await;
+            let _ = this.update(cx, |this, _| {
+                if let (Some(pinned), Some(comments)) = (pinned, &this.comments) {
+                    comments.pinned(&pinned, viewport.as_str());
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// The box the comment is written in, over the page beside its element.
+    fn writing(&self, offset: (f32, f32), cx: &mut Context<Self>) -> Option<CommentBox> {
+        let writing = self.writing.as_ref()?;
+        let (width, height) = self.room?;
+        let (at, picked) = (writing.pointed.at, &writing.pointed.picked);
+        let this = cx.entity().downgrade();
+        let (cancels, submits) = (this.clone(), this.clone());
+        let mut written = CommentBox::new(
+            SharedString::from(format!("page-comment-{}", writing.n)),
+            CommentBoxProps {
+                at: PageBox {
+                    x: offset.0 + at.x as f32,
+                    y: offset.1 + at.y as f32,
+                    width: at.width as f32,
+                    height: at.height as f32,
+                },
+                room: Room { width, height },
+                n: writing.n,
+                element: picked.label.clone().into(),
+                size: (words().app.projects.page_view)
+                    .sized(picked.rect.width, picked.rect.height)
+                    .into(),
+                default_value: (writing.existing.as_ref())
+                    .map(|one| one.note.clone())
+                    .unwrap_or_default(),
+                existing: writing.existing.is_some(),
+            },
+        )
+        .on_submit(move |note, _, cx| {
+            let _ = submits.update(cx, |this, cx| {
+                if let (Some(done), Some(comments)) = (this.writing.take(), &this.comments) {
+                    let id = done.existing.as_ref().map(|one| one.id.as_str());
+                    comments.save(id, &note, &done.pointed, cx);
+                }
+                cx.notify();
+            });
+        })
+        .on_cancel(move |_, cx| {
+            let _ = cancels.update(cx, |this, cx| {
+                this.writing = None;
+                cx.notify();
+            });
+        });
+        if writing.existing.is_some() {
+            written = written.on_remove(move |_, cx| {
+                let _ = this.update(cx, |this, cx| {
+                    let gone = this.writing.take().and_then(|done| done.existing);
+                    if let (Some(gone), Some(comments)) = (gone, &this.comments) {
+                        comments.remove(&gone.id);
+                    }
+                    cx.notify();
+                });
+            });
+        }
+        Some(written)
     }
 
     /// Where it is, and moving it to a tab of its own, or back beside the conversation.
@@ -443,6 +649,7 @@ impl Render for PagePane {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let said = &words().app.projects.page_view;
         let state = self.state();
+        self.pin(state.as_ref(), cx);
         let (address, full) = bar_address(state.as_ref());
         let viewport = state.as_ref().map_or(Viewport::Fit, |state| state.viewport);
         let loaded = state
@@ -473,8 +680,8 @@ impl Render for PagePane {
                 keep: keep_words(self.keep, self.kind).into(),
                 viewport: viewport.as_str().into(),
                 viewports: viewport_options(),
-                pointing: false,
-                comment_key: None,
+                pointing: state.as_ref().is_some_and(|state| state.pointing),
+                comment_key: Some(chord(&[keys().r#mod, keys().shift, "C"]).into()),
                 docked: self.dock.as_ref().map(|(at, _)| *at),
             },
         )
@@ -516,6 +723,9 @@ impl Render for PagePane {
         }
         if loaded {
             panel = panel.on_outside(act(|this, cx| this.outside(false, cx)));
+            if self.comments.is_some() {
+                panel = panel.on_comment(act(|this, cx| this.point(cx)));
+            }
         }
         if let Some(line) = self.line(state.as_ref(), cx) {
             panel = panel.line(line);
@@ -551,6 +761,7 @@ impl Render for PagePane {
             }
             .child(page)
         });
+        let writing = self.writing(device.map_or((0., 0.), |(at, _)| (at.x, at.y)), cx);
         // The browser engine on its way, the first time a page opens: how much of it has come.
         let tone = colour(cx.theme().tokens.t_2);
         let fetching = self.fetching.map(|fraction| {
@@ -563,14 +774,16 @@ impl Render for PagePane {
                 .bg(tone)
         });
         panel.child(
-            frame.child(
-                div()
-                    .absolute()
-                    .inset_0()
-                    .child(measure)
-                    .children(page)
-                    .children(fetching),
-            ),
+            frame
+                .child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .child(measure)
+                        .children(page)
+                        .children(fetching),
+                )
+                .children(writing),
         )
     }
 }
@@ -607,6 +820,7 @@ mod tests {
             viewport: Viewport::Fit,
             line: None,
             working: false,
+            pointing: false,
             preview_files: None,
         };
         let (shown, full) = bar_address(Some(&state));
