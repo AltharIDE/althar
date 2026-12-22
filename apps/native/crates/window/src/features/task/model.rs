@@ -26,6 +26,8 @@ use serde_json::{Value, json};
 
 use super::goal::{GoalChange, next_goal};
 use super::outputs::Outputs;
+use super::small_change::SmallChanges;
+use super::turn_undo::TurnUndo;
 use crate::data::boards::task_of;
 use crate::data::models::{Models, Watching};
 use crate::features::team::ChangeTeam;
@@ -106,6 +108,8 @@ pub struct TaskModel {
     watching: RefCell<Option<Watching>>,
     live: LiveThread,
     cards: Cards,
+    small: SmallChanges,
+    turn_undo: TurnUndo,
     outputs: Outputs,
     shows: State<Vec<Showing>>,
     pressed: Cell<u64>,
@@ -156,6 +160,15 @@ impl TaskModel {
         let status = workspace.reads().watch(&keys::status(), false, told(scope));
         let models = Models::of(&workspace);
         TaskModel {
+            small: SmallChanges::new(workspace.clone(), scope),
+            turn_undo: TurnUndo::new(
+                workspace.clone(),
+                thread_id,
+                images.clone(),
+                &composing.drafts,
+                &draft,
+                scope,
+            ),
             cards: Cards::new(workspace.clone(), &conversation, scope),
             outputs: Outputs::new(workspace.clone(), thread_id, conversation.clone(), scope),
             conversation,
@@ -308,9 +321,24 @@ impl TaskModel {
         cards.first()?.as_ref().and_then(task_of)
     }
 
+    /// Taking its thread back to before a message.
+    pub fn turn_undo(&self) -> &TurnUndo {
+        &self.turn_undo
+    }
+
+    /// What the person pressed on its small changes' cards.
+    pub fn small_changes(&self) -> &SmallChanges {
+        &self.small
+    }
+
     /// Its team, to change: none where it can't be, or the board isn't read.
-    pub fn change_team(&self, task_id: &str) -> Option<ChangeTeam> {
-        ChangeTeam::open(&self.workspace, &self.on_board(task_id)?, &self.scope)
+    pub fn change_team(&self, task_id: &str, lead_only: bool) -> Option<ChangeTeam> {
+        ChangeTeam::open(
+            &self.workspace,
+            &self.on_board(task_id)?,
+            lead_only,
+            &self.scope,
+        )
     }
 
     pub fn models(&self) -> Option<Rc<Vec<AgentModels>>> {
@@ -880,8 +908,13 @@ impl TaskModel {
 
     /// Runs one of the project's runnables in its worktree, its default without one.
     pub fn run_project(&self, runnable_id: Option<&str>) {
+        self.go(self.runs_project(runnable_id));
+    }
+
+    /// The same, saying whether it went: false where the runtime refused it, which the task's line says.
+    pub fn runs_project(&self, runnable_id: Option<&str>) -> BoxedLocal<bool> {
         let Some(head) = self.conversation.head() else {
-            return;
+            return Box::pin(async { false });
         };
         let mut payload = json!({
             "projectId": head.project.id, "taskId": head.task.id, "threadId": self.thread_id,
@@ -890,7 +923,7 @@ impl TaskModel {
             payload["runnableId"] = json!(id);
         }
         let call = self.conversation.call::<calls::RunProject>(payload);
-        self.go(self.press(presses::ACT, None, call));
+        self.press(presses::ACT, None, call)
     }
 
     pub fn join_changes(&self, change: &str) {

@@ -344,7 +344,7 @@ impl RenderOnce for ActionButton {
             })
             .refine(&self.style)
             .when_some(props.icon, |action, icon| {
-                action.element(Icon::new(icon).size(12.))
+                action.child(El::new().tag("svg").styling(Icon::new(icon).size(12.)))
             })
             .map(|action| match (self.words, self.label) {
                 (Some(words), _) => action.child(words),
@@ -352,7 +352,7 @@ impl RenderOnce for ActionButton {
                 (None, None) => action,
             })
             .when_some(props.trailing_icon, |action, icon| {
-                action.element(Icon::new(icon).size(10.))
+                action.child(El::new().tag("svg").styling(Icon::new(icon).size(10.)))
             })
             .when_some(props.kbd, |action, kbd| {
                 action.element(Kbd::new(kbd).on_fill(on_dark))

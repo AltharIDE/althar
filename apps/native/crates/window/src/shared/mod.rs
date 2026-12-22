@@ -9,6 +9,8 @@ pub mod calls;
 pub mod cards;
 pub mod code;
 pub mod composer;
+#[cfg(feature = "views")]
+pub mod computer;
 pub mod computers;
 pub mod conversation;
 #[cfg(feature = "views")]
