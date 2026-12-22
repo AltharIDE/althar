@@ -81,8 +81,10 @@ test('refuses a file with nothing on disk behind it, and sends a wide picture dr
     ])
     await expect(page.getByText('Althar couldn’t read notes.txt.')).toBeVisible()
     await expect(page.getByRole('list', { name: '1 attachment to send' }).getByRole('img', { name: 'refunds.png' })).toBeVisible()
+    await say(page, 'A picture as it is.')
+    await expect(page.getByRole('list', { name: /to send/ })).toHaveCount(0)
     await drop(page, composer(page), [{ name: 'wide.png', type: 'image/png', bytes: png(3000, 1500) }])
-    await expect(page.getByRole('list', { name: '2 attachments to send' }).getByRole('img', { name: 'wide.png' })).toBeVisible()
+    await expect(page.getByRole('list', { name: '1 attachment to send' }).getByRole('img', { name: 'wide.png' })).toBeVisible()
     await say(page, 'What is off here?')
     // What the lead was sent: the picture as drawn smaller, in its thread alone. The coordinator's, kept hidden, has its own.
     await expect(shown(page, /saw images: image\/png \d+ B/).last()).toBeVisible()
