@@ -11,7 +11,7 @@ use althar_kit::css::{El, Module, el};
 use althar_kit::foundations::keys::{chord, keys, mod_key};
 use althar_kit::foundations::{Icon, IconName};
 use althar_kit::primitives::{
-    AgentsWhy, Button, ButtonSize, IconButton, IconButtonSize, Problem, ProblemSize,
+    AgentsWhy, Button, ButtonSize, IconButton, IconButtonSize, LinkButton, Problem, ProblemSize,
 };
 use althar_kit_setup::control_center::{
     ControlCenter, ControlGrid, ControlPart, ControlPlace, ControlToggle,
@@ -25,6 +25,7 @@ use gpui_kit::{App, ElementId, ParentElement, SharedString};
 use super::cards::{Quick, cards_of, turn};
 use super::choices::{Choices, alike};
 use super::sections_view::MOST_AT_ONCE;
+use crate::features::report::report_words::ProblemAbout;
 use crate::host::Hosted;
 use crate::model::State;
 use crate::shared::computers::places::PlacesModel;
@@ -162,6 +163,19 @@ pub fn quick_settings(quick: &QuickSettings, version: Option<String>) -> Control
             },
         ));
     }
+    let (closes, reports) = (quick.open.clone(), quick.goes.clone());
+    start = start.child(
+        LinkButton::new("report", t.report).on_click(move |_, _, cx| {
+            // The panel closes, and the dialog opens over the window.
+            closes.set(false);
+            reports.tell(
+                Going::Report(ProblemAbout::Asked {
+                    from_settings: true,
+                }),
+                cx,
+            );
+        }),
+    );
     let opens = quick.open.clone();
     ControlCenter::new(
         "quick-settings",

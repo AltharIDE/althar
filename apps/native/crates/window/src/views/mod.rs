@@ -18,6 +18,7 @@ use gpui_kit::{
     StatefulInteractiveElement, Subscription, Window, div,
 };
 
+use crate::features::report::report_words::ProblemAbout;
 use crate::host::Hosted;
 use crate::navigation::Place;
 
@@ -66,6 +67,8 @@ pub enum Going {
     },
     /// The plans' peek, from the finder.
     Usage,
+    /// Report a problem, about where the window is, or what is said.
+    Report(ProblemAbout),
 }
 
 /// What is pressed on the window's bar, of its tabs.

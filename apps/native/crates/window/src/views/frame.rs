@@ -13,6 +13,15 @@ pub struct Frame {
     shown: usize,
     /// What shows over the window shown, as a dialog of the app's does: Manage workspaces.
     over: Option<AnyView>,
+    /// What shows over that too, whatever the window is on.
+    above: Vec<(Above, AnyView)>,
+}
+
+/// What may show over everything, one of each.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Above {
+    Report,
+    Quit,
 }
 
 impl Frame {
@@ -22,6 +31,7 @@ impl Frame {
             windows: vec![(id.into(), first)],
             shown: 0,
             over: None,
+            above: Vec::new(),
         }
     }
 
@@ -86,6 +96,14 @@ impl Frame {
         cx.notify();
     }
 
+    /// Shows `view` over everything the window shows, whatever is open there: Report a problem and Quit's question. None
+    /// takes it away.
+    pub fn show_above(&mut self, above: Above, view: Option<AnyView>, cx: &mut Context<Frame>) {
+        self.above.retain(|(one, _)| *one != above);
+        self.above.extend(view.map(|view| (above, view)));
+        cx.notify();
+    }
+
     /// Whether something shows over the window.
     pub fn is_over(&self) -> bool {
         self.over.is_some()
@@ -110,5 +128,6 @@ impl Render for Frame {
             .size_full()
             .child(self.shown().clone())
             .children(self.over.clone())
+            .children(self.above.iter().map(|(_, view)| view.clone()))
     }
 }
