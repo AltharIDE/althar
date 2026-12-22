@@ -22,6 +22,7 @@ use super::code_host::{
 };
 use super::open_in::{EditorChoice, text_in};
 use crate::model::Scope;
+use crate::shared::files::viewing::{Versions, file_viewer, shows};
 
 /// The item a message is, around what it says: its names are read as they were when it was said.
 pub struct SaidIn(pub String);
@@ -99,6 +100,7 @@ struct Asked {
 }
 
 struct Beside {
+    workspace: Rc<Workspace>,
     host: CodeHost,
     choice: Rc<dyn EditorChoice>,
     asked: RefCell<IndexMap<Names, Asked>>,
@@ -125,6 +127,7 @@ impl CodeBeside {
     ) -> CodeBeside {
         let away = workspace.id != HERE;
         CodeBeside(Rc::new(Beside {
+            workspace: workspace.clone(),
             host: CodeHost::new(workspace, None, choice.clone(), thread_id, away, scope),
             choice,
             asked: RefCell::default(),
@@ -311,7 +314,15 @@ impl CodeBeside {
     }
 
     /// The panel for the file open, at the workbench's `width`.
-    pub fn panel(&self, width: f32, now: Timestamp) -> Option<AnyElement> {
+    /// `version` is what its file was last changed by, which the viewer reads it again for.
+    pub fn panel(
+        &self,
+        width: f32,
+        now: Timestamp,
+        version: &str,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<AnyElement> {
         let panel = self.0.open.borrow().clone()?;
         let shown: kit::FoundCode = as_kit(panel.found())?;
         let (modes, goes, closes) = (panel.clone(), self.clone(), self.clone());
@@ -337,7 +348,19 @@ impl CodeBeside {
                 change.lines.iter().filter_map(as_kit::<DiffLine>).collect(),
             ));
         }
-        // kit: files/FileViewer for what isn't text, once the window reads its files for the viewer.
+        // A picture, a PDF, a workbook: as what it is, for one this computer shows.
+        if let Some((file, before, unopened)) = panel
+            .asks(version)
+            .filter(|(file, ..)| shows(&file.path, cx))
+        {
+            let id = SharedString::from(format!("code-file:{}", file.path));
+            let versions = Versions {
+                file: Some(file),
+                before,
+                unopened,
+            };
+            drawn = drawn.viewer(file_viewer(id, &self.0.workspace, versions, window, cx));
+        }
         if let PanelAction::Editor { compact } = panel.action(f64::from(width))
             && let Some(main) = panel.editors().list().main()
         {

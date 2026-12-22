@@ -15,7 +15,7 @@ use althar_contract::{
     ArrivalItemContentKind, ArrivalItemContentVerdict, BoardTask, CanvasItemContentAction,
     CanvasSummary, CheckLogShown, ClientIdentity, DocumentText, FieldAnswer,
     NoticeItemContentSeverity, OutputText, QuestionItemContent, QuestionItemContentState,
-    SessionSummary, TaskCard, ToolCallItemContentWeb, Unfurl, UnfurlChangeState,
+    SessionSummary, TaskCard, ToolCallItemContentWeb,
 };
 use althar_kit::css::{El, Module, el};
 use althar_kit::dom::Rhythm;
@@ -59,7 +59,7 @@ use althar_words::args::{
     AppConversationThreadBlocksSetupFailedSetup, SetupShown, WorkerCantFetchItem,
 };
 use althar_words::words;
-use gpui_kit::{AnyElement, App, IntoElement, SharedString, Window};
+use gpui_kit::{App, IntoElement, SharedString, Window};
 use indexmap::IndexMap;
 
 use super::blocks::{ArrivalBlock, Block, Delivery, TurnBlock, YouBlock};
@@ -79,6 +79,7 @@ use crate::shared::calls::server_brand;
 use crate::shared::calls::{
     QuestionAnswer, QuestionPick as Pick, answers_of, parts_of, picked_of, question_text,
 };
+use crate::shared::cards::issue_view::unfurled;
 use crate::shared::cards::run_of::RunOpen;
 use crate::shared::code::view::SaidIn;
 use crate::shared::composer::kit::commented_lines;
@@ -88,7 +89,7 @@ use crate::shared::items::images::Previews;
 use crate::shared::models::catalog::ModelInfo;
 use crate::shared::models::model_names::ModelNames;
 use crate::shared::words::clock;
-use crate::shared::words::{product_brand, product_name};
+use crate::shared::words::product_brand;
 use crate::styles;
 
 static STYLES: Module = styles::module("renderer/shared/thread/ThreadBlocks.module.css");
@@ -1239,11 +1240,9 @@ impl Draws {
             you = you.attach(attached.into_iter().map(kit::attachment).collect());
         }
         if !block.links.is_empty() {
-            let links = block
-                .links
-                .iter()
-                .enumerate()
-                .map(|(at, link)| self.unfurl(&format!("{}:{at}", block.id), link));
+            let links = (block.links.iter().enumerate()).filter_map(|(at, link)| {
+                unfurled(id_of("link", &format!("{}:{at}", block.id)), link)
+            });
             you = you.unfurl(
                 links
                     .fold(El::new(), |row, link| row.element(link))
@@ -1279,43 +1278,6 @@ impl Draws {
             you = you.comments(said.into_any_element());
         }
         Held::part(you, window, cx)
-    }
-
-    /// A link the person pasted, unfurled: an issue as its tracker shows it, or a pull request.
-    // kit: coordinator/Issue once ported: until then, its key and title, which open it.
-    fn unfurl(&self, id: &str, link: &Unfurl) -> AnyElement {
-        let text = &words().app.conversation.thread_blocks;
-        let (source, key, title, url, meta) = match link {
-            Unfurl::Issue(issue) => (
-                product_name(issue.product),
-                &issue.key,
-                &issue.title,
-                &issue.url,
-                Some(issue.status.name.clone()),
-            ),
-            Unfurl::Change(change) => (
-                product_name(change.product),
-                &change.key,
-                &change.title,
-                &change.url,
-                Some(format!(
-                    "{} · {}",
-                    change.repository,
-                    match change.state {
-                        UnfurlChangeState::Draft => text.change.draft,
-                        UnfurlChangeState::Open => text.change.open,
-                        UnfurlChangeState::Merged => text.change.merged,
-                        UnfurlChangeState::Closed => text.change.closed,
-                    }
-                )),
-            ),
-        };
-        let said = [Some(format!("{source} {key}")), Some(title.clone()), meta]
-            .into_iter()
-            .flatten()
-            .collect::<Vec<_>>()
-            .join(" · ");
-        external(id_of("unfurl", id), &said, url, &self.on).into_any_element()
     }
 
     /// Something heard from outside, as a quoted note: who, what they did, where, and what they said.

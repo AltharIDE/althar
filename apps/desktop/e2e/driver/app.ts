@@ -168,5 +168,7 @@ export interface App {
   readonly window: Win
   /** Answers the folder picker with `path`, or several, as if the person chose them. */
   chooseFolder(path: string | ReadonlyArray<string>): Promise<void>
+  /** Kills Althar's runtime as a crash would, and waits until another runs and the window has come back on it. */
+  crashRuntime(): Promise<void>
   close(): Promise<void>
 }

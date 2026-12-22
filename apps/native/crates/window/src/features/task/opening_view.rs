@@ -5,19 +5,16 @@ use std::rc::Rc;
 
 use althar_contract::{ReviewBrief, ReviewBriefTrust, TaskPhase, ThreadSnapshot};
 use althar_kit::css::{El, Module, el};
-use althar_kit::foundations::vocabulary::IssueStatus as KitStatus;
 use althar_kit::primitives::{Button, ButtonSize, ButtonVariant};
 use althar_kit_chrome::reach_line::{ReachLine, ReachPhrase};
-use althar_kit_coordinator::{Issue, IssuePart, IssueProps, IssueRank, IssueState, IssueTone};
+use althar_kit_coordinator::{Issue, IssuePart, IssueProps};
 use althar_words::words;
 use gpui_kit::{IntoElement, SharedString};
 
 use super::issues::{issues_of, merges};
 use super::model::TaskModel;
-use crate::shared::thread::kit;
-use crate::shared::words::{
-    IssueStatus, issue_priority, issue_status, product_brand, product_name,
-};
+use crate::shared::cards::issue_view::{issue_props, rank_of, state_of};
+use crate::shared::words::product_name;
 use crate::styles;
 
 static STYLES: Module = styles::module("renderer/features/task/Task.module.css");
@@ -37,43 +34,15 @@ pub fn issues(head: &ThreadSnapshot, model: &Rc<TaskModel>) -> Option<El> {
             .clone()
             .unwrap_or_else(|| format!("{}:{}", issue.product.as_str(), issue.r#ref));
         let id = |part: &str| SharedString::from(format!("issue-{part}-{tie}"));
-        let level =
-            |level: &str| kit::named(&format!("{:?}", issue_priority(level)).to_lowercase());
-        let card = kit::brand(&format!("{:?}", product_brand(issue.product))).map(|mark| {
+        let card = issue_props(issue.product, &issue.key, &issue.title, &issue.url).map(|props| {
             Issue::new(
                 id("card"),
                 IssueProps {
-                    mark,
-                    source: product_name(issue.product).into(),
-                    id: issue.key.clone().into(),
-                    tone: if issue.product == althar_contract::Product::Linear {
-                        IssueTone::Linear
-                    } else {
-                        IssueTone::Plain
-                    },
-                    title: issue.title.clone().into(),
-                    href: issue.url.clone(),
-                    status: issue_status(issue.status.category.as_str()).map(|status| IssueState {
-                        state: match status {
-                            IssueStatus::Backlog => KitStatus::Backlog,
-                            IssueStatus::Todo => KitStatus::Todo,
-                            IssueStatus::InProgress => KitStatus::InProgress,
-                            IssueStatus::Done => KitStatus::Done,
-                            IssueStatus::Cancelled => KitStatus::Cancelled,
-                        },
-                        label: issue.status.name.clone().into(),
-                    }),
-                    priority: issue
-                        .priority
-                        .as_ref()
-                        .filter(|priority| priority.level != "none")
-                        .and_then(|priority| {
-                            Some(IssueRank {
-                                level: level(&priority.level)?,
-                                label: priority.name.clone().into(),
-                            })
-                        }),
+                    status: state_of(issue.status.category.as_str(), &issue.status.name),
+                    priority: (issue.priority.as_ref())
+                        .and_then(|priority| rank_of(&priority.level, &priority.name)),
                     meta: issue.container.clone().map(Into::into),
+                    ..props
                 },
             )
         });
