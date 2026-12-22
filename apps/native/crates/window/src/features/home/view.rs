@@ -1193,7 +1193,7 @@ impl HomeScreen {
 
     /// Every project, with what waits in it and a tick for each task in progress in it.
     fn project_list(&self, shown: &Shown, me: &WeakEntity<HomeScreen>, cx: &App) -> ProjectList {
-        let working = &shown.glance.working;
+        let working = shown.glance.working.clone();
         let projects: Vec<ProjectListItem> = shown
             .rows
             .iter()
@@ -1203,17 +1203,6 @@ impl HomeScreen {
                     .iter()
                     .filter(|run| run.project.seed == row.project.seed)
                     .collect();
-                let waiting: Vec<String> = tasks
-                    .iter()
-                    .filter(|run| run.status == TaskStatus::Queued)
-                    .map(|run| run.id.clone())
-                    .collect();
-                // What its waiting tasks wait for, with how many, where some do; else when work last ran in it.
-                let note = if waiting.is_empty() {
-                    row.note.clone()
-                } else {
-                    queued_words_of(waiting.len() as f64, &waiting, working)
-                };
                 Some(ProjectListItem {
                     id: row.id.clone().into(),
                     project: kit_project(&row.project)?,
@@ -1225,7 +1214,7 @@ impl HomeScreen {
                             status: Some(kit_status(run.status)),
                         })
                         .collect(),
-                    note: Some(note.into()),
+                    note: Some(row.note.clone().into()),
                 })
             })
             .collect();
@@ -1238,6 +1227,8 @@ impl HomeScreen {
         };
         let (opens, ws) = (self.goes.clone(), self.workspace.clone());
         let mut list = ProjectList::new("home-projects", ProjectListProps { projects })
+            // What a project's waiting tasks wait for, with how many.
+            .queued(move |n, ids| queued_words_of(n as f64, ids, &working))
             .on_open_project(move |id, _, cx| {
                 opens.go(Place::project(id.to_string()).in_workspace(ws.clone()), cx)
             })
