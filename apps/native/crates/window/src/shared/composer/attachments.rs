@@ -20,6 +20,7 @@ use althar_words::words;
 
 use super::drafts::Drafts;
 use super::history::{Step, put_back};
+use crate::host::{AddedFrom, Hosted, ImageRefused};
 use crate::model::{Scope, State};
 use crate::shared::items::files::{self, Attached, MESSAGE_FILES_COUNT, meta_of, refused_text};
 use crate::shared::items::images::{
@@ -137,7 +138,8 @@ pub fn outgoing_of(said: &Said) -> Outgoing {
 /// An image read: ready to go, with the bytes it goes by (none for one the store keeps already) and how it is drawn.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ReadyImage {
-    pub data: Option<String>,
+    /// In base64, shared: a draft is cloned each time it is read.
+    pub data: Option<Rc<str>>,
     pub picture: Picture,
     pub digest: String,
     pub src: String,
@@ -245,6 +247,35 @@ fn ready_of(grant: &str, name: &str, folder: bool, bytes: f64, entries: Option<f
     }
 }
 
+/// Something the person dropped on the composer, pasted into it or picked.
+#[derive(Clone, Debug)]
+pub struct Added {
+    pub name: String,
+    pub from: AddedFrom,
+    /// It is one of the kinds the window sends as images: PNG, JPEG, GIF or WebP.
+    pub picture: bool,
+}
+
+impl Added {
+    fn name_or_pasted(&self) -> String {
+        if self.name.trim().is_empty() {
+            words().app.conversation.images.pasted.to_owned()
+        } else {
+            self.name.clone()
+        }
+    }
+}
+
+/// Why the host couldn't read an image, in a line over the field.
+fn image_refused(name: &str, why: ImageRefused) -> String {
+    let text = &words().app.conversation.images;
+    match why {
+        ImageRefused::TooLarge => text.too_large(name),
+        ImageRefused::Unreadable => text.unreadable(name),
+        ImageRefused::Unsupported => text.unsupported(name),
+    }
+}
+
 /// How a change to a draft's list is made.
 type Change<T> = Box<dyn FnOnce(&[T]) -> Vec<T>>;
 
@@ -346,6 +377,48 @@ impl Attachments {
         self.set_note(None);
     }
 
+    /// Adds what the person dropped, pasted or picked, for the agent the message would go to: each shows at once, and is
+    /// read behind it. A picture is an image where that agent takes them, or hasn't said; anything else, and a picture
+    /// for one that doesn't, is a file. A picture with nothing behind it, as a pasted screenshot, can't go as a file.
+    pub fn add(&self, added: Vec<Added>, receiver: &Receiver, host: &Hosted) {
+        self.adding();
+        let (images, files): (Vec<Added>, Vec<Added>) = added
+            .into_iter()
+            .partition(|one| one.picture && receiver.takes != Some(false));
+        if !images.is_empty() {
+            let names: Vec<String> = images.iter().map(|one| one.name.clone()).collect();
+            for (id, one) in self.begin_images(&names).into_iter().zip(images) {
+                let name = one.name_or_pasted();
+                let (attachments, reading) = (self.clone(), host.read_image(&name, one.from));
+                self.note.scope().detach(async move {
+                    let read = reading.await.map_err(|why| image_refused(&name, why));
+                    attachments.image_read(&id, read);
+                });
+            }
+        }
+        if !files.is_empty() {
+            let names: Vec<String> = files.iter().map(Added::name_or_pasted).collect();
+            let asked = self.begin_files(&names).into_iter().zip(names).zip(files);
+            for ((id, name), one) in asked {
+                let unread = one
+                    .picture
+                    .then(|| words().app.conversation.images.refused(&receiver.name));
+                let reading = match one.from {
+                    AddedFrom::Path(path) => Some(host.attach(path)),
+                    AddedFrom::Bytes(_) => None,
+                };
+                let attachments = self.clone();
+                self.note.scope().detach(async move {
+                    let attached = match reading {
+                        Some(reading) => reading.await,
+                        None => None,
+                    };
+                    attachments.file_read(&id, &name, attached, unread);
+                });
+            }
+        }
+    }
+
     /// Images are being added, named `names`: each shows at once as one being read, up to the room the message has, and
     /// the line says where there was not room. Gives the id of each chip made, in order.
     pub fn begin_images(&self, names: &[String]) -> Vec<String> {
@@ -387,7 +460,7 @@ impl Attachments {
                 id: id.to_owned(),
                 name: image.name.clone(),
                 ready: Some(ReadyImage {
-                    data: Some(image.data.clone()),
+                    data: Some(image.data.as_str().into()),
                     picture: Picture {
                         digest: Some(image.digest.clone()),
                         ..picture_of(&image)
@@ -621,7 +694,7 @@ impl Attachments {
                         .clone()
                         .unwrap_or_else(|| words().app.conversation.images.pasted.to_owned()),
                     ready: Some(ReadyImage {
-                        data,
+                        data: data.map(Into::into),
                         picture: picture.clone(),
                         digest,
                         src,

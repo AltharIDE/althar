@@ -5,10 +5,12 @@
 //! says how one is ported and shown to match.
 
 pub mod new_project;
+pub mod project_repositories;
 pub mod welcome;
 
 pub use new_project::{
     NewProject, NewProjectFinding, NewProjectFound, NewProjectProps, NewProjectRepository,
     NewProjectSuggestion, new_project_text,
 };
+pub use project_repositories::ProjectRepositories;
 pub use welcome::{Welcome, WelcomeBring, WelcomeError, WelcomeProps, WelcomeStep, welcome_text};

@@ -8,6 +8,8 @@ use std::time::Duration;
 
 use althar_kit::theme::{Appearance, Theme};
 use althar_shell::attention::notify::Allowed;
+use althar_shell::places::attachments::{Refused, measure};
+use althar_shell::places::pictures;
 use althar_shell::places::repositories::{
     FoundIds, clone_place_for, code_home, find_repositories, places_for, shown_at, still_found,
 };
@@ -19,8 +21,11 @@ use althar_shell::system::clipboard::token_in;
 use althar_shell::system::open::open_external;
 use althar_shell::system::sounds::{SOUNDS, alert_sounds, play_sound};
 use althar_window::host::{
-    ClonePlace, FoundRepositories, FoundRepository, Host, NotificationsShown, PickFor, StoragePlace,
+    AddedFrom, ClonePlace, FoundRepositories, FoundRepository, Host, ImageRefused,
+    NotificationsShown, PickFor, StoragePlace,
 };
+use althar_window::shared::items::files::{Attached, Why};
+use althar_window::shared::items::images::{PictureType, ReadImage, picture_url};
 use althar_window::shared::window::preferences::Preferences;
 use althar_words::words;
 use futures_lite::future::{BoxedLocal, FutureExt};
@@ -221,6 +226,74 @@ impl Host for AppHost {
             path.is_dir()
                 .then(|| services.allow_folder(&path, GRANT_WAIT))
                 .flatten()
+        })
+    }
+
+    fn read_image(
+        &self,
+        name: &str,
+        from: AddedFrom,
+    ) -> BoxedLocal<Result<ReadImage, ImageRefused>> {
+        let name = name.to_owned();
+        self.behind(move || {
+            let bytes = match from {
+                AddedFrom::Bytes(bytes) => bytes.to_vec(),
+                AddedFrom::Path(path) => {
+                    let found = std::fs::metadata(&path).map_err(|_| ImageRefused::Unreadable)?;
+                    if found.len() > pictures::INPUT_LIMIT {
+                        return Err(ImageRefused::TooLarge);
+                    }
+                    std::fs::read(&path).map_err(|_| ImageRefused::Unreadable)?
+                }
+            };
+            let read = pictures::read(bytes).map_err(|why| match why {
+                pictures::Refused::TooLarge => ImageRefused::TooLarge,
+                pictures::Refused::Unsupported => ImageRefused::Unsupported,
+            })?;
+            Ok(ReadImage {
+                name,
+                media_type: match read.kind {
+                    pictures::Kind::Png => PictureType::Png,
+                    pictures::Kind::Jpeg => PictureType::Jpeg,
+                    pictures::Kind::Gif => PictureType::Gif,
+                    pictures::Kind::Webp => PictureType::Webp,
+                },
+                src: picture_url(&read.digest, true),
+                data: read.data,
+                digest: read.digest,
+                bytes: read.bytes,
+                width: read.size.map(|(width, _)| f64::from(width)),
+                height: read.size.map(|(_, height)| f64::from(height)),
+            })
+        })
+    }
+
+    fn attach(&self, path: PathBuf) -> BoxedLocal<Option<Attached>> {
+        let services = self.services.clone();
+        self.behind(move || {
+            let name = path.file_name()?.to_string_lossy().into_owned();
+            let refused = |why| {
+                Some(Attached::Refused {
+                    name: name.clone(),
+                    why,
+                })
+            };
+            let measured = match measure(&path) {
+                Ok(measured) => measured,
+                Err(Refused::TooLarge) => return refused(Why::TooLarge),
+                Err(Refused::TooManyFiles) => return refused(Why::TooManyFiles),
+                Err(Refused::Unreadable) => return refused(Why::Unreadable),
+            };
+            let Some(grant) = services.allow_folder(&path, GRANT_WAIT) else {
+                return refused(Why::Unreadable);
+            };
+            Some(Attached::Ok {
+                grant,
+                folder: measured.entries.is_some(),
+                bytes: measured.bytes as f64,
+                entries: measured.entries.map(|entries| entries as f64),
+                name,
+            })
         })
     }
 

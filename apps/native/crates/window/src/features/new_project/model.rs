@@ -5,29 +5,24 @@
 //! its setup, what it needs read of the hosts and trackers watched as it is chosen ([`NewProjectModel::settle`]).
 
 use std::cell::{Cell, RefCell};
-use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::rc::Rc;
 
 use althar_client::Workspace;
 use althar_client::reads::{Read, Watch, keys};
 use althar_contract::{
-    ConnectionList, ConnectionSummaryState, HostReach, HostRepository, Lane, ProjectInk,
-    ProjectList, ProjectRepository, ProjectSummary, RepositoryOwner, Service, TrackerContainer,
+    ConnectionList, Lane, Product, ProjectInk, ProjectList, ProjectRepository, ProjectSummary,
+    RepositoryOwner, Service, TrackerContainer,
 };
 use futures_lite::future::BoxedLocal;
-use jiff::Timestamp;
 
 use super::draft::{Draft, DraftFolder, DraftHome, DraftIssues, DraftPlan, Drafting, Named, Way};
 use super::setup::{Choices, Setup, SetupReads, choices, setup, words_of};
 use crate::features::connections::walk::{Connect, Opens};
-use crate::host::{ClonePlace, FoundRepositories, FoundRepository, Hosted};
+use crate::host::{ClonePlace, FoundRepository, Hosted};
 use crate::model::{Scope, State};
-use crate::shared::repositories::host_repositories::{
-    Found, HostRepositories, Listed, Reads, SetupLimited, host_repositories, ready_hosts,
-    same_repository, service_of_product,
-};
-use crate::shared::repositories::projects_here::connections_of;
+use crate::shared::repositories::host_lists::{HostLists, Look};
+use crate::shared::repositories::host_repositories::{HostRepositories, same_repository};
 use crate::shared::repositories::remotes::{changes_on, code_host_of, remote_of};
 use crate::shared::words::{Brand, ink_for, product_brand, workspace_name};
 
@@ -83,7 +78,7 @@ pub enum Finding {
     Unconnected {
         id: String,
         host: CodeHost,
-        service: Service,
+        product: Product,
         remote: String,
         /// What its tasks would open there, connected.
         changes: &'static str,
@@ -114,31 +109,14 @@ pub struct Shown {
     pub setup: Setup,
 }
 
-/// The look for repositories: under way, done, or failed, which offers none but still a folder of the person's.
-enum Look {
-    Looking,
-    Found(FoundRepositories),
-    Failed,
-}
-
-/// The reads one connection is watched by.
-struct HostReads {
-    id: String,
-    listed: Watch<Vec<HostRepository>>,
-    reach: Watch<HostReach>,
-}
-
 /// What is watched as the draft calls for it.
 #[derive(Default)]
 struct Watching {
     repositories: Vec<(String, Watch<Vec<ProjectRepository>>)>,
-    hosts: Vec<HostReads>,
     owners: Option<(String, Watch<Vec<RepositoryOwner>>)>,
     containers: Option<(String, Watch<Vec<TrackerContainer>>)>,
     /// The usual place for a clone was asked for.
     asked_place: bool,
-    /// Hosts opened to be let reach more, by service, read again once the window is back.
-    widened: BTreeSet<String>,
 }
 
 pub struct NewProjectModel {
@@ -148,21 +126,13 @@ pub struct NewProjectModel {
     drafting: Drafting,
     projects: Watch<ProjectList>,
     list: Watch<ConnectionList>,
-    look: State<Look>,
+    lists: HostLists,
     usual: State<Option<ClonePlace>>,
     watching: RefCell<Watching>,
     /// A host or tracker being connected.
-    connecting: Rc<State<Option<Connecting>>>,
+    connecting: Rc<State<Option<Rc<Connect>>>>,
     /// A walk in ended where it was asked for, and focus with it: the way chosen takes it, so the keys still have the page.
     pub refocus: Rc<Cell<bool>>,
-}
-
-/// A walk in to a service, and where it shows.
-#[derive(Clone)]
-pub struct Connecting {
-    pub walk: Rc<Connect>,
-    /// Over the page, for a folder's host; else in the place it was asked for.
-    pub over: bool,
 }
 
 /// A repository named like the project: by its own name, or the folder it is in, as ~/code/northwind/app is.
@@ -222,7 +192,7 @@ fn findings_of(
                 None => Finding::Unconnected {
                     id,
                     host,
-                    service: service_of_product(product),
+                    product,
                     remote: remotes[0].path.clone(),
                     changes: changes_on(Some(&product)),
                 },
@@ -270,19 +240,11 @@ impl NewProjectModel {
             let scope = scope.clone();
             move || scope.changed()
         };
-        let look = State::new(Look::Looking, scope);
-        let (looking, found) = (look.downgrade(), host.find_repositories());
-        scope.detach(async move {
-            let found = found.await;
-            if let Some(look) = looking.upgrade() {
-                look.set(found.map_or(Look::Failed, Look::Found));
-            }
-        });
         Rc::new(NewProjectModel {
             drafting: Drafting::new(workspace.clone(), host.clone(), draft, scope),
             projects: workspace.reads().watch(&keys::projects(), true, told()),
             list: workspace.reads().watch(&keys::connections(), true, told()),
-            look,
+            lists: HostLists::new(workspace.clone(), host.clone(), scope),
             usual: State::new(None, scope),
             watching: RefCell::new(Watching::default()),
             connecting: Rc::new(State::new(None, scope)),
@@ -331,49 +293,9 @@ impl NewProjectModel {
             .watch(read, true, move || scope.changed())
     }
 
-    fn found(&self) -> Vec<Found> {
-        self.look.read(|look| match look {
-            Look::Found(found) => found
-                .repositories
-                .iter()
-                .map(|one| Found {
-                    id: one.id.clone(),
-                    name: one.name.clone(),
-                    r#where: one.place.clone(),
-                })
-                .collect(),
-            _ => Vec::new(),
-        })
-    }
-
     /// The repositories on the hosts connected, as read so far, found by what is typed.
     fn hosts(&self, draft: &Draft, list: Option<&ConnectionList>) -> HostRepositories {
-        let watching = self.watching.borrow();
-        let listed: Vec<Listed> = watching
-            .hosts
-            .iter()
-            .map(|one| Listed {
-                data: one.listed.data().map(|data| (*data).clone()),
-                failed: one.listed.failed().is_some(),
-            })
-            .collect();
-        let reach: Vec<Option<HostReach>> = watching
-            .hosts
-            .iter()
-            .map(|one| one.reach.data().map(|reach| (*reach).clone()))
-            .collect();
-        host_repositories(
-            &Reads {
-                list,
-                listed: &listed,
-                reach: &reach,
-                found: &self.found(),
-                projects_here: &[],
-                now: Timestamp::now(),
-            },
-            &draft.query,
-            &words_of(&draft.name),
-        )
+        self.lists.shown(list, &draft.query, &words_of(&draft.name))
     }
 
     /// Watches what the draft calls for now, and lets go of what it no longer does: each project's repositories, each
@@ -382,10 +304,7 @@ impl NewProjectModel {
         let draft = self.draft();
         let list = self.list.data();
         let projects = self.projects();
-        let ready: Vec<String> = ready_hosts(list.as_deref())
-            .into_iter()
-            .map(|one| one.id.clone())
-            .collect();
+        self.lists.settle(list.as_deref());
         {
             let mut watching = self.watching.borrow_mut();
             watching
@@ -401,20 +320,6 @@ impl NewProjectModel {
                     watching.repositories.push((project.id.clone(), watch));
                 }
             }
-            watching.hosts.retain(|one| ready.contains(&one.id));
-            for id in &ready {
-                if !watching.hosts.iter().any(|one| one.id == *id) {
-                    watching.hosts.push(HostReads {
-                        id: id.clone(),
-                        listed: self.watch(&keys::host_repositories(id)),
-                        reach: self.watch(&keys::host_reach(id)),
-                    });
-                }
-            }
-            // In the list's order, as the hosts are read by it.
-            watching
-                .hosts
-                .sort_by_key(|one| ready.iter().position(|id| *id == one.id));
         }
         let hosts = self.hosts(&draft, list.as_deref());
         let chosen = choices(&draft, list.as_deref(), hosts.code_hosts());
@@ -563,7 +468,7 @@ impl NewProjectModel {
     /// What was found here to add: what is added, or being read, isn't offered again, by its id, or by where it is for
     /// one chosen by the picker.
     fn offered(&self, draft: &Draft, roots: &[(String, String)]) -> Option<Offered> {
-        let look = self.look.get();
+        let look = self.lists.look().get();
         let found = match &*look {
             Look::Looking => return None,
             Look::Failed => return Some(Offered::default()),
@@ -664,7 +569,7 @@ impl NewProjectModel {
 
     /// Adds a repository found, by its id.
     pub fn add(&self, id: &str) {
-        let one = self.look.read(|look| match look {
+        let one = self.lists.look().read(|look| match look {
             Look::Found(found) => found.repositories.iter().find(|one| one.id == id).cloned(),
             _ => None,
         });
@@ -724,64 +629,33 @@ impl NewProjectModel {
         });
     }
 
-    /// Reads the hosts' repositories again, those that couldn't be.
-    pub fn retry(&self) {
-        for one in &self.watching.borrow().hosts {
-            if one.listed.failed().is_some() {
-                self.workspace
-                    .reads()
-                    .refetch(one.listed.key(), Lane::Immediate);
-            }
-        }
-    }
-
-    /// Opens where a host is let reach more, and reads its repositories again once the window is back.
-    pub fn widen(&self, limited: &SetupLimited) {
-        if let Some(url) = &limited.url {
-            self.watching
-                .borrow_mut()
-                .widened
-                .insert(limited.host.clone());
-            self.host.open_page(url);
-        }
+    pub fn lists(&self) -> &HostLists {
+        &self.lists
     }
 
     /// The window came back to the front: hosts let reach more are read again, and a walk in looks at what was brought.
     pub fn came_forward(&self) {
-        if !std::mem::take(&mut self.watching.borrow_mut().widened).is_empty() {
-            let reads = self.workspace.reads();
-            for one in &self.watching.borrow().hosts {
-                reads.refetch(one.listed.key(), Lane::Immediate);
-                reads.refetch(one.reach.key(), Lane::Immediate);
-            }
-        }
+        self.lists.came_forward();
         if let Some(connecting) = self.connecting() {
-            connecting.walk.came_forward();
+            connecting.came_forward();
         }
     }
 
     /// The walk in to a service open now.
-    pub fn connecting(&self) -> Option<Connecting> {
+    pub fn connecting(&self) -> Option<Rc<Connect>> {
         self.connecting.cloned()
     }
 
-    /// Connects a service where it was asked for, or over the page: there, one connected before is signed in again.
-    pub fn connect(&self, service: Service, over: bool) {
+    /// Connects a service where it was asked for.
+    pub fn connect(&self, service: Service) {
         self.end_connect();
         let (ends, refocus) = (Rc::downgrade(&self.connecting), self.refocus.clone());
-        let list = self.list.data();
-        let again = connections_of(list.as_deref())
-            .find(|one| {
-                service_of_product(one.product) == service
-                    && one.state != ConnectionSummaryState::Ready
-            })
-            .map(|one| one.id.clone());
         let walk = Connect::new(
             self.workspace.clone(),
             self.host.clone(),
             Opens {
                 service,
-                again: again.filter(|_| over),
+                again: None,
                 server: false,
             },
             &self.scope,
@@ -791,7 +665,7 @@ impl NewProjectModel {
                 }
             },
         );
-        self.connecting.set(Some(Connecting { walk, over }));
+        self.connecting.set(Some(walk));
     }
 
     pub fn end_connect(&self) {
@@ -909,11 +783,11 @@ impl NewProjectModel {
 }
 
 /// Leaves a walk in for what was there before it, stopping what it left under way.
-fn leave(connecting: &State<Option<Connecting>>, refocus: &Cell<bool>) {
+fn leave(connecting: &State<Option<Rc<Connect>>>, refocus: &Cell<bool>) {
     // Taken out before it closes, as closing it says it changed.
     let left = connecting.update(Option::take);
     if let Some(left) = left {
-        refocus.set(!left.over);
-        left.walk.close();
+        refocus.set(true);
+        left.close();
     }
 }

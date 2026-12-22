@@ -40,8 +40,12 @@ use althar_window::features::browser::opener::Links;
 use althar_window::features::canvases::model::{BoardPart, Pin};
 use althar_window::shared::cards::run_of::RunOpen;
 use althar_window::shared::composer::picked::{Picked, Rect};
+use althar_window::shared::items::images::{PictureType, ReadImage};
 use althar_window::views::{TaskScreen, WindowView};
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
 use gpui_kit::{App, AppContext, AsyncApp, Entity, Global, PathPromptOptions, Task, WeakEntity};
+use sha2::{Digest as _, Sha256};
 
 use crate::control::PagesAsk;
 
@@ -589,40 +593,66 @@ async fn save_download(
 
 /// What a canvas's view says, as the window hears it; a board's download is the app's own ([`download_board`]).
 fn said_of(news: ground::News) -> Option<CanvasNews> {
+    Some(match news {
+        ground::News::Drawn => CanvasNews::Drawn,
+        ground::News::Pin(n) => CanvasNews::Pin(n),
+        ground::News::Key(key) => CanvasNews::Key(key),
+        ground::News::Pointed(pointed) => CanvasNews::Pointed(Box::new(pointed_of(*pointed))),
+        ground::News::State(_) | ground::News::Download(_) => return None,
+    })
+}
+
+/// A part of a board pointed at, as the window has it.
+fn pointed_of(pointed: ground::Pointed) -> CanvasPointed {
     let rect = |at: althar_web::picked::BoxRect| Rect {
         x: at.x,
         y: at.y,
         width: at.width,
         height: at.height,
     };
-    Some(match news {
-        ground::News::Drawn => CanvasNews::Drawn,
-        ground::News::Pin(n) => CanvasNews::Pin(n),
-        ground::News::Key(key) => CanvasNews::Key(key),
-        ground::News::Pointed(pointed) => {
-            let picked = pointed.picked;
-            CanvasNews::Pointed(Box::new(CanvasPointed {
-                part: BoardPart {
-                    page: pointed.page,
-                    board: pointed.board,
-                    selector: picked.selector.clone(),
-                },
-                at: rect(pointed.at),
-                crop: pointed.crop,
-                picked: Picked {
-                    selector: picked.selector,
-                    label: picked.label,
-                    text: picked.text,
-                    rect: rect(picked.rect),
-                    font: picked.font,
-                    colour: picked.colour,
-                    background: picked.background,
-                    page: (picked.page.width, picked.page.height),
-                },
-            }))
-        }
-        ground::News::State(_) | ground::News::Download(_) => return None,
-    })
+    let picked = pointed.picked;
+    CanvasPointed {
+        part: BoardPart {
+            page: pointed.page,
+            board: pointed.board,
+            selector: picked.selector.clone(),
+        },
+        at: rect(pointed.at),
+        crop: pointed.crop.as_deref().map(crop_of),
+        picked: Picked {
+            selector: picked.selector,
+            label: picked.label,
+            text: picked.text,
+            rect: rect(picked.rect),
+            font: picked.font,
+            colour: picked.colour,
+            background: picked.background,
+            page: (picked.page.width, picked.page.height),
+        },
+    }
+}
+
+/// A picture of what a comment is on, a PNG, as an image waiting to be sent.
+fn crop_of(png: &[u8]) -> ReadImage {
+    let data = STANDARD.encode(png);
+    // Its size is in its head, after the signature and the chunk's length and name.
+    let side = |at: usize| {
+        let bytes: Option<[u8; 4]> = png.get(at..at + 4).and_then(|side| side.try_into().ok());
+        bytes.map(|side| f64::from(u32::from_be_bytes(side)))
+    };
+    ReadImage {
+        name: "comment.png".into(),
+        media_type: PictureType::Png,
+        digest: Sha256::digest(png)
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect(),
+        bytes: png.len(),
+        width: side(16),
+        height: side(20),
+        src: format!("data:image/png;base64,{data}"),
+        data,
+    }
 }
 
 /// What the window does to a canvas drawn here.
@@ -651,15 +681,21 @@ impl CanvasHand for Hand {
         );
     }
 
-    fn find(&self, part: &BoardPart, cx: &mut App) {
-        if let Some(ground) = self.0.read(cx).ground() {
-            let part = GroundPart {
-                page: part.page.clone(),
-                board: part.board.clone(),
-                selector: part.selector.clone(),
-            };
-            ground.find(part, |_| ());
-        }
+    fn find(&self, part: &BoardPart, cx: &mut App) -> Task<Option<Box<CanvasPointed>>> {
+        let Some(ground) = self.0.read(cx).ground() else {
+            return Task::ready(None);
+        };
+        let part = GroundPart {
+            page: part.page.clone(),
+            board: part.board.clone(),
+            selector: part.selector.clone(),
+        };
+        let (tell, told) = async_channel::bounded(1);
+        ground.find(part, move |found| {
+            let _ = tell.send_blocking(found.map(|found| Box::new(pointed_of(found))));
+        });
+        cx.background_executor()
+            .spawn(async move { told.recv().await.ok().flatten() })
     }
 
     fn clear(&self, cx: &mut App) {
