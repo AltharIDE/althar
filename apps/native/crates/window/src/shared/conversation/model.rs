@@ -944,7 +944,7 @@ pub fn start_of(thread_id: &str, choice: &Choice, body: Option<&str>) -> Value {
 
 /// A send's payload with what goes with it: its images, files, comments and its being dictated, each only where it has
 /// any.
-fn with_outgoing(mut payload: Value, outgoing: &Outgoing) -> Value {
+pub fn with_outgoing(mut payload: Value, outgoing: &Outgoing) -> Value {
     let with = sent_with(Some(outgoing));
     if !with.images.is_empty() {
         payload["images"] = json!(with.images);

@@ -244,7 +244,6 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
    kit's `tests/looped.rs` and `tests/looped_same.rs` hold it to what drawing anew shows.
 44. **Where the pointer is now** (`gpui`). A window that lets the pointer through hears none, and the one call that asked
    the system afresh, `bounds_changed`, also asked for a frame. `Window::pointer_now` only asks.
-
 45. **A list draws its overdraw where the page is read whole** (`gpui`). A list only measured the rows beyond its view, so
    a screen reader and a driver found nothing a person had scrolled past, which a browser still has on the page.
    `Window::is_read_whole` says whether assistive technology, or a test that keeps the painted text, reads the
@@ -259,6 +258,8 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
    `max-width` first, so a long line with a `max-width` gave up too large a share of the room missing.
 48. **A line cut short is kept with all it says** (`gpui`, `test-support` only). `PaintedText::whole` is a line's words
    from its start, where an ellipsis stands for the rest: a browser's `textContent`, which an end-to-end spec reads.
+49. **What a Mac's window shows, read back in a release too** (`gpui`, `gpui_platform_apple`, `gpui_platform_macos`).
+   `Window::render_to_image` was a test build's alone; a report's picture of the window is one (crates/app/src/picture.rs).
 
 ### What the patches don't do yet
 

@@ -7,14 +7,14 @@ use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
-use althar_client::reads::{Again, Watch};
-use althar_client::{Press, Read, ReadKey, Workspace};
+use althar_client::reads::Watch;
+use althar_client::{Read, ReadKey, Workspace};
 use althar_contract::{
     CanvasAnchor, CanvasAnchorElement, CanvasAnchorWhole, CanvasDetail, CanvasKind, CanvasSummary,
-    CanvasText, CanvasVersionFacts, GetCanvasPayload, Lane, ReadCanvasTextPayload,
-    SeeCanvasPayload, calls,
+    CanvasText, CanvasVersionFacts, GetCanvasPayload, ReadCanvasTextPayload, calls,
 };
 
+use super::artifacts::see_canvas;
 use super::save::SaveModel;
 use crate::model::{Scope, State};
 use crate::shared::composer::comments::{CanvasSpot, CommentOn, GatheredComment, canvas_place};
@@ -277,6 +277,14 @@ impl CanvasModel {
         self.changes.update(|count| *count += 1);
     }
 
+    /// Shows the latest, and each that comes after it.
+    pub fn follow(&mut self) {
+        self.open.version = None;
+        self.open.follow = true;
+        self.refresh();
+        self.changes.update(|count| *count += 1);
+    }
+
     /// Steps to the version before or after the one shown, where there is one.
     pub fn step(&mut self, by: i32) {
         let Some(at) = self.version().map(|version| number_of(&version)) else {
@@ -353,54 +361,10 @@ impl CanvasModel {
             return;
         };
         let number = number_of(&version);
-        // A runtime that says nothing of what was seen leaves it out: the same, here, as never seen.
-        if summary
-            .seen
-            .is_some_and(|seen| seen.get() >= f64::from(number))
-            || self.saw.replace(number) == number
-        {
+        if self.saw.replace(number) == number {
             return;
         }
-        let (one, list) = (
-            canvas(&summary.id).key,
-            ReadKey::new("canvases").and(&summary.project_id),
-        );
-        let reads = self.workspace.reads().clone();
-        let id = summary.id.clone();
-        let seen = move |canvas: &CanvasSummary| {
-            let mut canvas = canvas.clone();
-            if canvas.id == id {
-                canvas.seen = Some(f64::from(number).into());
-            }
-            canvas
-        };
-        reads.set::<CanvasDetail>(&one, |detail| {
-            detail.map(|detail| CanvasDetail {
-                summary: seen(&detail.summary),
-                ..detail.clone()
-            })
-        });
-        if reads.has(&list) {
-            reads.set::<Vec<CanvasSummary>>(&list, |all| {
-                all.map(|all| all.iter().map(&seen).collect())
-            });
-        }
-        let told = (self.workspace).press(Press::<calls::SeeCanvas>::new(
-            |command_id| SeeCanvasPayload {
-                canvas_id: summary.id.clone(),
-                command_id: command_id.to_owned(),
-                version: f64::from(number).into(),
-                ..Default::default()
-            },
-            |_| Vec::new(),
-        ));
-        self.changes.scope().detach(async move {
-            if told.await.is_err() {
-                for key in [one, list] {
-                    reads.invalidate(&key, Again::Shown, Lane::Background);
-                }
-            }
-        });
+        see_canvas(&self.workspace, self.changes.scope(), &summary, number);
     }
 
     /// The spot of a comment on the version shown: on all of it, or on a part.
