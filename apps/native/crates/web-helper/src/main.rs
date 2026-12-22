@@ -8,9 +8,8 @@
 //! It is given, in its environment: `ALTHAR_CEF_DIR`, where CEF was unpacked ([`althar_web::install`]), and
 //! `ALTHAR_WEB_CACHE`, the root every page's profile goes under.
 //!
-//! Not here yet, as the gate found (docs/research/native-gates.md): `<select>` popups are drawn by Chromium in a
-//! widget of their own (`PET_POPUP`), which this helper doesn't composite; dialogs, file choosers, drag and drop,
-//! context menus and accessibility through the helper; and the Linux sandbox (`no_sandbox`, as the gate ran).
+//! Not here yet: a drag out of the page into another app, the cursor's custom images, accessibility through the helper,
+//! and the sandbox on macOS and Windows ([`sandbox`]).
 
 // On Windows the helper has no console, nor have the subprocesses Chromium starts from it: started by a window, a
 // console program would open one of its own. Its lines still go through the pipes it is started with.
@@ -19,7 +18,9 @@
 #[cfg(target_os = "macos")]
 mod application;
 mod cef_page;
+mod dragging;
 mod pages;
+mod sandbox;
 mod schemes;
 
 use std::io::{BufRead, Write};
@@ -153,10 +154,16 @@ fn main() {
         .unwrap_or_else(|| std::env::temp_dir().join("althar-web-cache"));
     let _ = std::fs::create_dir_all(&cache);
     let exe = std::env::current_exe().unwrap_or_default();
+    let sandboxed = sandbox::usable();
+    if cfg!(target_os = "linux") && !sandboxed {
+        eprintln!(
+            "althar-web-helper: this system gives Chromium no sandbox: pages run without one"
+        );
+    }
     let path = |p: &std::path::Path| CefString::from(p.to_string_lossy().as_ref());
     let settings = Settings {
         windowless_rendering_enabled: 1,
-        no_sandbox: 1,
+        no_sandbox: i32::from(!sandboxed),
         multi_threaded_message_loop: 0,
         external_message_pump: 0,
         command_line_args_disabled: 0,

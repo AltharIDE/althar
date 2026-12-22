@@ -4,6 +4,7 @@
 //! tests.
 
 pub mod board;
+pub mod browser;
 pub mod edge;
 pub mod elsewhere;
 pub mod finder;
