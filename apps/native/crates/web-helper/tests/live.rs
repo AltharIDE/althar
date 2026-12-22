@@ -2353,6 +2353,28 @@ fn a_canvas_version_is_drawn_from_the_artifact_store_and_exported_as_a_pdf() {
         missing["result"]["value"], 404,
         "anything not in the manifest is a 404"
     );
+    // What it keeps is there when it opens again, and goes with it once it is deleted.
+    let keeps = |script: &str| {
+        let said = devtools.call(
+            "Runtime.evaluate",
+            json!({ "expression": script, "returnByValue": true }),
+            WAIT,
+        );
+        said.unwrap()["result"]["value"].clone()
+    };
+    keeps("localStorage.setItem('draft', 'mine')");
+    canvases
+        .forget(&target.project_id, "cnv_ffffffffffffffffffffffffffffffff")
+        .unwrap();
+    assert_eq!(keeps("localStorage.getItem('draft')"), "mine");
+    canvases
+        .forget(&target.project_id, &target.canvas_id)
+        .unwrap();
+    let deadline = Instant::now() + WAIT;
+    while !keeps("localStorage.getItem('draft')").is_null() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(keeps("localStorage.getItem('draft')").is_null());
     // Its navigations are steered as canvasNavigation steers them: another version nowhere, the web to the browser.
     let go = |to: &str| {
         devtools

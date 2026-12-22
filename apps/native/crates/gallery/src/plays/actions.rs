@@ -289,6 +289,22 @@ impl<H: Host> Driver<'_, H> {
         }
         let shown = self.show(element)?;
         let raised = self.raise(element)?;
+        // What is moved out of what clips it, with nothing to scroll it back by (a wheel's strip), has no place for a
+        // pointer either.
+        let page = self.page()?;
+        let clipped = targets::dom_of(page, element).is_some_and(|at| !page.dom[at].visible);
+        let role = match element {
+            Element::Node(id) => page.node(*id).and_then(|node| node.role),
+            _ => None,
+        };
+        if clipped && self.held(element)?.is_some() {
+            let key = match role {
+                Some("radio" | "checkbox") => "space",
+                _ => "enter",
+            };
+            self.focus(element)?;
+            return (0..count.max(1)).try_for_each(|_| self.press_with(key, Modifiers::none()));
+        }
         let at = self.spot(element)?;
         self.pointer_to(at)?;
         self.op(Op::PressX(Some(0.)))?;

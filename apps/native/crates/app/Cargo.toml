@@ -16,6 +16,8 @@ althar-kit = { path = "../kit" }
 althar-kit-chrome = { path = "../kit-chrome" }
 # The island round a Mac's notch (island.rs) draws the kit's `Island`.
 althar-kit-home = { path = "../kit-home" }
+# The test driver grows a finished task's card (hooks.rs).
+althar-kit-coordinator = { path = "../kit-coordinator", optional = true }
 # The thread's Markdown asks the web helper for its diagrams (pages.rs), in the kit's colours.
 althar-kit-reads = { path = "../kit-reads" }
 althar-kit-thread = { path = "../kit-thread", optional = true }
@@ -116,6 +118,8 @@ image = { version = "=0.25.10", default-features = false, features = ["ico", "pn
 # or stdin, speaking gpui-kit's protocol with the app's own commands besides. A release never has it.
 test-hooks = [
   "dep:althar-kit-thread",
+  "dep:althar-kit-coordinator",
+  "althar-kit-coordinator/test-hooks",
   "gpui-kit/driver",
   "althar-kit/test-support",
   "althar-shell/test-hooks",

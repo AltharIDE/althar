@@ -57,6 +57,8 @@ pub trait PageHost {
     fn viewer(&self, _: FileAt, _: Rc<dyn Fn(&mut App)>, _: &mut App) -> Option<AnyView> {
         None
     }
+    /// Clears what a deleted canvas's pages kept, by its project's id and its own.
+    fn forget_canvas(&self, _: &str, _: &str, _: &mut App) {}
     /// Whether a version of a canvas can be downloaded here.
     fn downloads(&self) -> bool {
         false
