@@ -52,12 +52,14 @@ use crate::features::phones::approvals::{Approval, Approvals};
 use crate::features::phones::model::PairedPhones;
 use crate::features::phones::view::{PhonesDialog, listed};
 use crate::features::start::model::StartModel;
+use crate::features::tabs::load::{SLOTS, glance_of};
+use crate::features::tabs::load_view::{agents_of, drawn_glance};
 use crate::features::updates::view::update_of;
 use crate::features::workspaces::window_workspace::{Away, WindowWorkspace, workspace_of};
 use crate::host::Hosted;
 use crate::model::{Scope, State};
 use crate::navigation::place::Place;
-use crate::shared::computers::load::{SLOTS, agents_of, glance_of, load};
+use crate::shared::computers::computer_workers::{computer_worker_of, with_check, workers};
 use crate::shared::computers::places::PlacesModel;
 use crate::shared::computers::polled::Polled;
 use crate::shared::computers::worker_check::{WorkerChecks, WorkerReaches, checked_worker};
@@ -65,7 +67,6 @@ use crate::shared::computers::worker_presses::WorkerPresses;
 use crate::shared::computers::worker_reach::{Between, away_facts_of, away_line_of, away_view_of};
 use crate::shared::computers::worker_sign_in::{Step as SignStep, WorkerSignIns};
 use crate::shared::computers::worker_updates::{WorkerUpdates, updated_of};
-use crate::shared::computers::workers::{computer_worker_of, with_check, workers};
 use crate::shared::words::device;
 use crate::views::{Goes, Going};
 
@@ -147,7 +148,7 @@ impl ComputersSection {
             scope,
         );
         ComputersSection {
-            load: load(&workspace, scope),
+            load: Polled::new(workspace.clone(), keys::load, scope),
             places: PlacesModel::new(workspace.clone(), scope),
             workers: workers(&workspace, scope),
             projects,
@@ -425,7 +426,7 @@ impl ComputersSection {
             "computers",
             ComputerWorkspace {
                 name: here.name.clone(),
-                load: self.load.data().map(|load| glance_of(&load)),
+                load: self.load.data().map(|load| drawn_glance(glance_of(&load))),
                 agents: self.places.places().map(|places| agents_of(&places)),
             },
             shown.as_ref().map(|workers| ComputerWorkers {

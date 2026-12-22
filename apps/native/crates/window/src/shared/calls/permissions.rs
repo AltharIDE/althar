@@ -4,8 +4,8 @@
 //! the scope: the runtime keeps the rule it offered.
 
 use althar_contract::{
-    AllowedBy, AllowedByPatternMatch, AlwaysScope, AttentionRequest,
-    IrreversibleThrough as Through, RuleKind,
+    AllowedBy, AllowedByPatternMatch, AlwaysScope, AttentionRequest, AttentionRequestAlways,
+    BoardCall, Irreversible, IrreversibleThrough as Through, RuleKind,
 };
 use althar_words::words;
 
@@ -138,19 +138,57 @@ pub struct PermissionRequest {
     pub irreversible: Option<IrreversibleCard>,
 }
 
-pub fn permission_of(
-    call: &AttentionRequest,
+/// A call as its answers are made of it: a task's own, or one a board or the home lists.
+#[derive(Clone, Copy)]
+pub struct Asks<'a> {
+    id: &'a str,
+    title: &'a str,
+    command: Option<&'a str>,
+    reason: &'a str,
+    always: Option<&'a AttentionRequestAlways>,
+    irreversible: Option<&'a Irreversible>,
+}
+
+impl<'a> From<&'a AttentionRequest> for Asks<'a> {
+    fn from(call: &'a AttentionRequest) -> Asks<'a> {
+        Asks {
+            id: &call.id,
+            title: &call.title,
+            command: call.command.as_deref(),
+            reason: &call.reason,
+            always: call.always.as_ref(),
+            irreversible: call.irreversible.as_ref(),
+        }
+    }
+}
+
+impl<'a> From<&'a BoardCall> for Asks<'a> {
+    fn from(call: &'a BoardCall) -> Asks<'a> {
+        Asks {
+            id: &call.id,
+            title: &call.title,
+            command: call.command.as_deref(),
+            reason: &call.reason,
+            always: call.always.as_ref(),
+            irreversible: call.irreversible.as_ref(),
+        }
+    }
+}
+
+pub fn permission_of<'a>(
+    call: impl Into<Asks<'a>>,
     glance: &dyn Fn(&str) -> Glance,
 ) -> PermissionRequest {
-    let always = call.always.as_ref();
+    let call = call.into();
+    let always = call.always;
     let allow: Vec<AlwaysScope> = always.map(|one| one.allow.clone()).unwrap_or_default();
     let deny: Vec<AlwaysScope> = always.map(|one| one.deny.clone()).unwrap_or_default();
     let prefix = always.and_then(|one| one.prefix.clone());
     let kind = always.and_then(|one| one.kind);
-    let what = title_of(&call.title, call.command.as_deref(), glance).to_string();
-    let cmd = call.command.clone().unwrap_or_else(|| call.title.clone());
+    let what = title_of(call.title, call.command, glance).to_string();
+    let cmd = call.command.unwrap_or(call.title).to_owned();
     // What can't be undone has its own card: the action, what stays, the words, where it goes; Not now or the action.
-    if let Some(lasting) = &call.irreversible {
+    if let Some(lasting) = call.irreversible {
         let through = match &lasting.through {
             Through::Command(through) => IrreversibleThrough::Command {
                 command: through.command.clone(),
@@ -162,7 +200,7 @@ pub fn permission_of(
             },
         };
         return PermissionRequest {
-            id: call.id.clone(),
+            id: call.id.to_owned(),
             what,
             cmd,
             why: None,
@@ -188,10 +226,10 @@ pub fn permission_of(
         offers.push(Decision::DenyAlways);
     }
     PermissionRequest {
-        id: call.id.clone(),
+        id: call.id.to_owned(),
         what,
         cmd,
-        why: Some(call.reason.clone()),
+        why: Some(call.reason.to_owned()),
         prefix,
         kind: kind.map(|kind| rule_kind_words(kind).to_string()),
         offers: Some(offers),

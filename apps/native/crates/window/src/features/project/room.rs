@@ -236,6 +236,17 @@ impl ProjectRoom {
         self.act(self.call::<calls::StartPlan>(payload))
     }
 
+    /// Something of the coordinator's thread moves by itself: a turn, a run, or what the person sent on its way.
+    pub fn moves(&self) -> bool {
+        let conversation = &self.0.conversation;
+        conversation.pending()
+            || conversation.head().is_some_and(|head| {
+                head.session.as_ref().is_some_and(|session| {
+                    session.turn_running || session.state.as_str() == "starting"
+                }) || head.launches.iter().any(|launch| launch.ended.is_none())
+            })
+    }
+
     /// Holds a plan: it starts when the person says.
     pub fn hold_plan(&self, plan_id: &str) -> BoxedLocal<bool> {
         self.act(self.call::<calls::HoldPlan>(json!({ "planId": plan_id })))

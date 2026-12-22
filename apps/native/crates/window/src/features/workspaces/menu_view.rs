@@ -2,17 +2,17 @@
 //! workspace first, then every other with how it stands, Reconnect where the window's connection dropped, and Connect a
 //! workspace and Manage workspaces under them.
 //!
-//! The chip that opens it is the renderer's own leading chip, by its `Workspaces.module.css`: the workspace's glyph,
-//! name and how its connection stands, with a dot where another needs the person. A workspace opens in the window's place
-//! at once, so the chip has no spinner for one on its way. A setup going on with its dialog closed has a chip beside it.
+//! What opens it is a plug at the bar's end while there is no other workspace to go to, else the renderer's own chip
+//! leading the bar, by its `Workspaces.module.css`: the workspace's glyph, name and how its connection stands, with a dot
+//! where another needs the person. A workspace opens in the window's place at once, so the chip has no spinner for one on
+//! its way. A setup going on with its dialog closed has a chip beside it.
 //! Not ported: opening one apart, in a window of its own.
 
 use std::rc::Rc;
 
 use althar_client::elsewhere::model::{Reach, RemoteWorkspace, WorkspaceSetup, WorkspacesOverview};
 use althar_kit::css::{El, Module, el};
-use althar_kit::foundations::keys::{chord, keys};
-use althar_kit::foundations::{Icon, IconName};
+use althar_kit::foundations::{Icon, IconName, chord, keys};
 use althar_kit::primitives::{
     Align, Button, ButtonSize, Menu, MenuGroup, MenuItem, MenuSeparator, Spinner, SpinnerSize,
 };
@@ -33,8 +33,6 @@ static SET_UP: Module = Module::new("renderer/features/workspaces/SetUp.module.c
 
 /// What a press in it does.
 pub type Then = Rc<dyn Fn(&mut Window, &mut App)>;
-/// Hears the menu open and close.
-pub type Opens = Rc<dyn Fn(bool, &mut Window, &mut App)>;
 /// Goes to a workspace by what the app opens it by; why it couldn't, where it can't be gone to.
 pub type Go = Rc<dyn Fn(&str, &mut Window, &mut App) -> Result<(), String>>;
 
@@ -52,7 +50,7 @@ pub struct WorkspacesMenu {
     /// Goes to a workspace (`local`, or a saved one's id) in this window's place.
     pub go: Go,
     /// Hears why it couldn't.
-    pub on_problem: Option<Rc<dyn Fn(String)>>,
+    pub on_problem: Option<Says>,
     pub reconnect: Then,
     pub connect: Then,
     pub manage: Then,
@@ -62,14 +60,21 @@ pub struct WorkspacesMenu {
     pub manage_workers: Option<Then>,
     /// Pairs a phone with the window's workspace, where the window may.
     pub pair: Option<Then>,
-    /// The menu opened, or closed.
-    pub on_open: Option<Opens>,
     /// A setup going on, and what brings its dialog back.
     pub setup: Option<(WorkspaceSetup, Then)>,
-    /// Whether it is open.
-    pub open: bool,
     /// Why the window couldn't go to a workspace, at its top.
     pub problem: Option<String>,
+}
+
+/// Hears why something couldn't be done.
+pub type Says = Rc<dyn Fn(String, &mut App)>;
+/// Hears the menu opened or shut.
+pub type Opens = Rc<dyn Fn(bool, &mut Window, &mut App)>;
+
+/// The menu with what opens it, and whether that leads the bar, before the tabs, or stands at its end.
+pub struct Placed {
+    pub leads: bool,
+    pub drawn: El,
 }
 
 fn glyph_of(workspace: &RemoteWorkspace) -> IconName {
@@ -79,8 +84,8 @@ fn glyph_of(workspace: &RemoteWorkspace) -> IconName {
     }
 }
 
-/// The menu, from its stand-in chip.
-pub fn workspaces_menu(given: WorkspacesMenu) -> El {
+/// The menu, from its chip or its plug; `open`, as the window holds it, since ⌘⇧H opens it too.
+pub fn workspaces_menu(given: WorkspacesMenu, open: bool, opens: Opens) -> Placed {
     let text = words().app.connections.workspace_menu;
     let this = words().app.connections.manage_workspaces.this_computer;
     let own = given
@@ -88,6 +93,9 @@ pub fn workspaces_menu(given: WorkspacesMenu) -> El {
         .as_ref()
         .map_or_else(|| "local".to_owned(), |remote| remote.workspace_id.clone());
     let overview = given.overview.as_ref();
+    let leads = goes_elsewhere(&own, overview);
+    let others = others_of(&own, overview);
+    let elsewhere = others.iter().any(|one| one.yours > 0);
     let name = given
         .remote
         .as_ref()
@@ -106,8 +114,6 @@ pub fn workspaces_menu(given: WorkspacesMenu) -> El {
         Some(remote) => glyph_of(remote),
     };
     let connecting = given.connecting && !down;
-    let others = others_of(&own, overview);
-    let elsewhere = others.iter().any(|one| one.yours > 0);
     let chip = el(&STYLES, "chip leading")
         .tag("button")
         .on(div()
@@ -140,18 +146,7 @@ pub fn workspaces_menu(given: WorkspacesMenu) -> El {
         )
         .when(elsewhere, |chip| {
             chip.child(el(&STYLES, "elsewhere").tag("span"))
-        })
-        .into_any_element();
-    // With no other workspace yet, the plug at the bar's end, for its first.
-    let leads = goes_elsewhere(&own, overview);
-    let chip = if leads {
-        chip
-    } else {
-        ChromeButton::new("workspaces-plug", IconName::Plug, text.label)
-            .compact(true)
-            .kbd(chord(&[keys().r#mod, keys().shift, "H"]))
-            .into_any_element()
-    };
+        });
     let saved = overview
         .map(|overview| overview.workspaces.clone())
         .unwrap_or_default();
@@ -170,7 +165,7 @@ pub fn workspaces_menu(given: WorkspacesMenu) -> El {
             .lead(Icon::new(lead))
             .on_select(move |_, window, cx| {
                 if let (Err(why), Some(says)) = (go(&id, window, cx), &problem) {
-                    says(why);
+                    says(why, cx);
                 }
             });
         item = match standing {
@@ -201,10 +196,21 @@ pub fn workspaces_menu(given: WorkspacesMenu) -> El {
     for one in others {
         group = group.child(item(one));
     }
-    let mut menu = Menu::new("workspaces-menu", chip, text.label)
-        .width(300.)
-        .open(given.open)
-        .align(if leads { Align::Start } else { Align::End });
+    let menu = match leads {
+        true => {
+            Menu::new("workspaces-menu", chip.into_any_element(), text.label).align(Align::Start)
+        }
+        false => Menu::new(
+            "workspaces-menu",
+            ChromeButton::new("workspaces-plug", IconName::Plug, text.label)
+                .kbd(chord(&[keys().r#mod, keys().shift, "H"]))
+                .compact(true),
+            text.label,
+        )
+        .align(Align::End),
+    };
+    let mut menu = (menu.width(300.).open(open))
+        .on_open_change(move |open, window, cx| opens(open, window, cx));
     if let Some(problem) = &given.problem {
         let said = el(&STYLES, "menuProblem")
             .tag("p")
@@ -250,9 +256,6 @@ pub fn workspaces_menu(given: WorkspacesMenu) -> El {
             );
         }
     }
-    if let Some(on_open) = given.on_open.clone() {
-        menu = menu.on_open_change(move |open, window, cx| on_open(open, window, cx));
-    }
     if let Some(pair) = given.pair.clone() {
         menu = menu.child(MenuSeparator::new()).child(
             MenuItem::new(text.pair_phone)
@@ -275,14 +278,15 @@ pub fn workspaces_menu(given: WorkspacesMenu) -> El {
                 .into_any_element()
         });
     let row = el(&STYLES, "chipRow").tag("span");
-    if leads {
+    let drawn = if leads {
         row.element(menu.into_any_element())
             .when_some(again, |row, again| row.element(again))
             .when_some(setting, El::child)
     } else {
         row.when_some(setting, El::child)
             .element(menu.into_any_element())
-    }
+    };
+    Placed { leads, drawn }
 }
 
 /// A setup going on with its dialog closed: where it's got to, and a press brings the dialog back as it is. It's the

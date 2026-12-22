@@ -330,7 +330,12 @@ pub trait Host {
         None
     }
 
-    /// Tells `told`, while it is held, as what [`Host::update`] says changes (`host.update.onChange`).
+    /// Whether the computer is online, as the runtime is told it (`shared/window/useOnline.ts`).
+    fn online(&self) -> bool {
+        true
+    }
+
+    /// Tells `told`, while it is held, as what [`Host::update`] or [`Host::online`] says changes (`host.update.onChange`).
     fn hear_update(&self, _told: Weak<dyn Fn()>) {}
 
     /// Whether the person's Althar account is on, a feature not released yet (`useFeature('accounts')`).
@@ -354,8 +359,8 @@ pub trait Host {
     }
 
     /// Opens a report, with where in the window it was asked from; none where the app sends none.
-    fn open_report(&self, _context: Value) -> Option<OpenedReport> {
-        None
+    fn open_report(&self, _context: Value) -> BoxedLocal<Option<OpenedReport>> {
+        async { None }.boxed_local()
     }
 
     /// What goes with a report open, once gathered.
@@ -444,6 +449,8 @@ pub struct OpenedReport {
     pub email: Option<String>,
     /// It is saved, for the person's mail app, rather than sent.
     pub by_mail: bool,
+    /// The window as it was, as a `data:` address, where the app can read what it drew: on a Mac so far.
+    pub screenshot: Option<String>,
 }
 
 /// What the person wrote and chose.
@@ -586,8 +593,9 @@ impl Host for FakeHost {
         async move { kept }.boxed_local()
     }
 
-    fn open_report(&self, _context: Value) -> Option<OpenedReport> {
-        self.report.clone()
+    fn open_report(&self, _context: Value) -> BoxedLocal<Option<OpenedReport>> {
+        let opened = self.report.clone();
+        async { opened }.boxed_local()
     }
 
     fn report_preview(&self, _report_id: &str) -> BoxedLocal<Option<Value>> {

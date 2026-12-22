@@ -120,6 +120,11 @@ impl Terminal {
         self.pane.update(cx, |pane, cx| pane.act(action, cx));
     }
 
+    /// Whether the keys are its shell's now.
+    pub fn focused(&self, window: &Window, cx: &App) -> bool {
+        self.pane.read(cx).focus.is_focused(window)
+    }
+
     /// Its size in characters, as it was last fitted.
     pub fn size(&self) -> (usize, usize) {
         let size = self.shared.emulator.borrow().size();
@@ -1016,6 +1021,12 @@ impl Render for Pane {
             .overflow_hidden()
             .track_focus(&self.focus)
             .cursor(cursor)
+            // A press anywhere else takes the keys from its shell, as the web's page does.
+            .on_mouse_down_out(cx.listener(|this, _, window, cx| {
+                if this.focus.is_focused(window) {
+                    window.blur(cx);
+                }
+            }))
             .on_mouse_down(left.0, left.1)
             .on_mouse_down(middle.0, middle.1)
             .on_mouse_down(right.0, right.1)

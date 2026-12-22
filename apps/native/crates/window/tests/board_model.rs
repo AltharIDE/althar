@@ -116,7 +116,7 @@ fn says_why_a_change_to_the_line_failed_on_the_line_until_the_next_is_pressed() 
         "MoveInLine",
         ErrorCode::NotFound(ErrorCodeNotFound::default()),
     );
-    let went = view.run(view.model.move_in_line(&view.task, 0));
+    let went = view.run(view.model.move_in_line(vec![(view.task.clone(), 0)]));
     assert_eq!(went.get(), Some(false));
     assert!(view.model.line_failed().is_some_and(|why| !why.is_empty()));
     assert_eq!(view.opened.calls.made_of("MoveInLine")[0]["to"], json!(0));
@@ -124,6 +124,33 @@ fn says_why_a_change_to_the_line_failed_on_the_line_until_the_next_is_pressed() 
     view.opened.calls.accept("LineOldestFirst");
     let _next = view.model.oldest_first();
     assert_eq!(view.model.line_failed(), None);
+}
+
+#[test]
+fn moves_tasks_in_the_line_one_after_the_other_and_none_past_one_refused() {
+    let mut view = view();
+    view.model.set_shown(true);
+    idle(&view.opened);
+    let moves = || vec![("first".to_owned(), 1), ("second".to_owned(), 2)];
+    view.opened.calls.accept("MoveInLine");
+    let went = view.run(view.model.move_in_line(moves()));
+    assert_eq!(went.get(), Some(true));
+    let made: Vec<(serde_json::Value, serde_json::Value)> =
+        (view.opened.calls.made_of("MoveInLine").iter())
+            .map(|call| (call["taskId"].clone(), call["to"].clone()))
+            .collect();
+    assert_eq!(
+        made,
+        [(json!("first"), json!(1)), (json!("second"), json!(2))]
+    );
+    // The first refused, the second is never sent.
+    view.opened.calls.refuse(
+        "MoveInLine",
+        ErrorCode::NotFound(ErrorCodeNotFound::default()),
+    );
+    let went = view.run(view.model.move_in_line(moves()));
+    assert_eq!(went.get(), Some(false));
+    assert_eq!(view.opened.calls.made_of("MoveInLine").len(), 3);
 }
 
 #[test]
