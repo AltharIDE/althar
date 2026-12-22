@@ -392,7 +392,6 @@ dependencies = [
  "althar-words",
  "gpui-kit",
  "serde",
- "serde_json",
 ]
 
 [[package]]
@@ -517,6 +516,7 @@ dependencies = [
  "althar-client",
  "althar-contract",
  "althar-kit",
+ "althar-kit-chrome",
  "althar-kit-home",
  "althar-shell",
  "althar-store",
@@ -526,6 +526,7 @@ dependencies = [
  "althar-words",
  "async-channel",
  "async-io",
+ "embed-resource",
  "futures-lite",
  "global-hotkey",
  "gpui-kit",
@@ -537,9 +538,11 @@ dependencies = [
  "objc2-app-kit 0.3.2",
  "objc2-foundation 0.3.2",
  "png",
+ "raw-window-handle",
  "serde_json",
  "tray-icon",
  "windows-sys 0.61.2",
+ "x11rb",
 ]
 
 [[package]]
@@ -554,11 +557,15 @@ dependencies = [
  "async-io",
  "async-process",
  "base64 0.22.1",
+ "block2 0.6.2",
  "crc32fast",
  "flate2",
  "futures-lite",
  "jiff 1.1.1",
  "libc",
+ "objc2 0.6.5",
+ "objc2-foundation 0.3.2",
+ "objc2-user-notifications",
  "oo7",
  "regex",
  "ring",
@@ -573,6 +580,7 @@ dependencies = [
  "ureq",
  "url",
  "uuid",
+ "windows 0.62.2",
  "windows-registry 0.6.1",
  "windows-sys 0.61.2",
  "zbus 6.8.0",

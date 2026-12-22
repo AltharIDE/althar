@@ -852,7 +852,7 @@ impl TaskScreen {
         let here = |act: fn(&mut TaskScreen, &mut Context<TaskScreen>)| -> Option<Act> {
             let me = me.clone();
             Some(Rc::new(move |_: &mut Window, cx: &mut App| {
-                let _ = me.update(cx, |this, cx| act(this, cx));
+                let _ = me.update(cx, act);
             }))
         };
         let drafts: Vec<String> = task
@@ -869,7 +869,7 @@ impl TaskScreen {
         let props = TaskMenuProps {
             toward: task.toward.clone().map(Into::into),
             merged: can(TaskAction::LeaveOut),
-            conflicts: (!settled).then(|| ConflictsProps {
+            conflicts: (!settled).then_some(ConflictsProps {
                 choice: match task.resolve_conflicts.task {
                     None => TaskConflicts::Project,
                     Some(true) => TaskConflicts::On,
@@ -877,11 +877,11 @@ impl TaskScreen {
                 },
                 project: task.resolve_conflicts.project,
             }),
-            allow_everything: (!settled).then(|| AllowEverythingProps {
+            allow_everything: (!settled).then_some(AllowEverythingProps {
                 on: task.allow_everything.task,
                 project: task.allow_everything.project,
             }),
-            shelf: shelves.then(|| ShelfProps {
+            shelf: shelves.then_some(ShelfProps {
                 to: if scratch {
                     ShelfTo::Board
                 } else {
@@ -994,7 +994,7 @@ impl TaskScreen {
                         .find(|agent| agent.id == id)
                         .map_or_else(|| id.to_owned(), |agent| agent.name.clone())
                 },
-                place: &crate::shared::words::device().this,
+                place: crate::shared::words::device().this,
                 merge_waits: &waits_as_read,
                 clock: &|iso| clock(iso, now),
             },
