@@ -754,8 +754,9 @@ impl Outputs {
             .0
             .conversation
             .call::<calls::Push>(json!({ "taskId": snapshot.task.id, "head": head, "url": url }));
-        let (outputs, url) = (self.clone(), url.to_owned());
-        self.go(self.0.conversation.act(doing::PUSH, async move {
+        let (outputs, which) = (self.clone(), doing::push(url));
+        let url = url.to_owned();
+        self.go(self.0.conversation.act(which, async move {
             match call.await {
                 Err(failed) if refused_as(&failed, "PushRefused", "behind") => {
                     outputs
@@ -787,7 +788,7 @@ impl Outputs {
                 ..MergeNotePayload::default()
             });
         let (outputs, said) = (self.clone(), note.clone());
-        let press = self.0.conversation.act(doing::BRING_IN, async move {
+        let press = self.0.conversation.act(doing::bring_in(url), async move {
             *said.borrow_mut() = Some(call.await?.note);
             outputs.0.pressed.update(|pressed| pressed.refused = None);
             Ok(())
