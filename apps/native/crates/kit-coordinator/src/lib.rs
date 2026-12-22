@@ -11,3 +11,7 @@ mod task_ask;
 pub use task_ask::*;
 mod setting_change;
 pub use setting_change::*;
+mod issue;
+mod task_card;
+pub use issue::*;
+pub use task_card::*;
