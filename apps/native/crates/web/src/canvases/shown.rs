@@ -9,15 +9,20 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, mpsc};
+use std::time::{Duration, Instant};
 
 use base64::Engine;
+use serde_json::json;
 
 use super::address::{canvas_address, canvas_host};
 use super::serve::serve_canvas;
 use super::views::{CanvasTarget, load_address};
 use crate::protocol::{FromHelper, PageId, Purpose, ToHelper};
 use crate::web::{OpenError, Opening, PageEvent, Web};
+
+/// How long clearing a canvas's storage may take, its helper's start included, and then the clearing.
+const FORGETS: Duration = Duration::from_secs(20);
 
 /// The canvases the app draws.
 #[derive(Clone)]
@@ -146,5 +151,58 @@ impl Canvases {
                 hear(event);
             },
         )
+    }
+
+    /// Clears what a deleted canvas's pages kept, its storage and no other's of its project (views.ts's `forget`): asked in
+    /// an empty page of their profile, since Chromium says so only inside one. Blocking. Nothing is there to clear where
+    /// the project's canvases never drew a page.
+    pub fn forget(&self, project_id: &str, canvas_id: &str) -> Result<(), String> {
+        let profile = profile_of(project_id);
+        let kept = (self.web.profile_dir(&profile)).is_some_and(|dir| Path::new(&dir).is_dir());
+        if !kept || !self.web.has_cef() {
+            return Ok(());
+        }
+        let (tell, heard) = mpsc::channel();
+        let page = self
+            .web
+            .open(
+                Opening {
+                    url: "about:blank".to_owned(),
+                    width: 1,
+                    height: 1,
+                    scale: 1.0,
+                    purpose: Purpose::Canvas,
+                    profile: Some(profile),
+                    listening: vec![],
+                    allowed: vec![],
+                },
+                move |event| {
+                    let _ = tell.send(event);
+                },
+            )
+            .map_err(|why| format!("{why:?}"))?;
+        let cleared = (|| {
+            let by = Instant::now() + FORGETS;
+            loop {
+                match heard.recv_timeout(by.saturating_duration_since(Instant::now())) {
+                    Ok(PageEvent::Said(FromHelper::Address { loading: false, .. })) => break,
+                    Ok(PageEvent::Gone) | Err(_) => return Err("no page opened".to_owned()),
+                    Ok(_) => {}
+                }
+            }
+            let devtools = self.web.devtools(page).ok_or("the page closed")?;
+            let address = canvas_address(canvas_id, 0, "");
+            let host = canvas_host(canvas_id);
+            let origin = &address[..address.find(host).unwrap_or_default() + host.len()];
+            devtools
+                .call(
+                    "Storage.clearDataForOrigin",
+                    json!({ "origin": origin, "storageTypes": "all" }),
+                    FORGETS,
+                )
+                .map(|_| ())
+        })();
+        self.web.close(page);
+        cleared
     }
 }

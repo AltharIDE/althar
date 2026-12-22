@@ -13,7 +13,7 @@ use indexmap::IndexMap;
 use althar_contract::ThreadItem;
 use althar_window::shared::items::model::{Accepting, Message, Sendings, Session};
 use althar_window::shared::thread::blocks::{
-    Block, Delivery, Streaming, ThreadSource, TurnBlock, blocks_of,
+    Block, Delivery, Streaming, ThreadSource, TurnBlock, blocks_of, held_by_failed,
 };
 use althar_window::shared::thread::model::{
     PlanState, Streamed, StreamedKind, ToolKind, ToolState, declined_words, plan_state_of,
@@ -2027,4 +2027,25 @@ fn merges_on_their_way_pinned_on_the_composers_edge_says_a_notice_by_the_sentenc
             "Switched to Codex",
         ]
     );
+}
+
+// The coordinator's chat drew a second Try again under what the person said, beside the failed turn's own.
+#[test]
+fn what_the_failed_last_turn_took_is_its_own_to_try_again_and_no_more_once_a_turn_came_since() {
+    let failed = || {
+        notice(
+            json!({ "severity": "error", "title": "Claude Code couldn't answer." }),
+            Some("claude-code"),
+        )
+    };
+    let held = |thread: &[ThreadItem]| held_by_failed(&blocks(&source(thread, false)));
+    let asked = || you_with("What is left?", queued(false));
+    assert_eq!(held(&[asked(), failed()]), 0..1);
+    assert_eq!(
+        held(&[you("hello"), says("Hi."), asked(), failed()]),
+        2..3,
+        "only what was said since the turn before it"
+    );
+    assert!(held(&[asked(), failed(), you("and now?"), says("Two tasks.")]).is_empty());
+    assert!(held(&[asked(), says("Two tasks.")]).is_empty());
 }

@@ -36,6 +36,8 @@ pub(crate) type PlatformScreenCaptureFrame = ();
 pub(crate) type PlatformScreenCaptureFrame =
     objc2_core_foundation::CFRetained<objc2_core_video::CVImageBuffer>;
 
+use crate::animated_image::{AnimatedFormat, AnimatedImage};
+use crate::fitted_image::FittedImage;
 use crate::{
     Action, AnyWindowHandle, App, AsyncWindowContext, BackgroundExecutor, Bounds, Corners,
     DEFAULT_WINDOW_SIZE, DevicePixels, DispatchEventResult, Edges, ExternalDragPayload, Font,
@@ -53,10 +55,14 @@ use futures::channel::oneshot;
 use gpui_scheduler::Instant;
 pub use gpui_scheduler::RunnableMeta;
 use gpui_util::collections::FxHashMap;
-#[cfg(any(test, feature = "test-support", feature = "bench-support", target_os = "macos"))]
+#[cfg(any(
+    test,
+    feature = "test-support",
+    feature = "bench-support",
+    target_os = "macos"
+))]
 use image::RgbaImage;
-use image::codecs::{gif::GifDecoder, webp::WebPDecoder};
-use image::{DynamicImage, Frame, Rgba};
+use image::{DynamicImage, Frame};
 use raw_window_handle::{HasDisplayHandle, HasWindowHandle};
 use schemars::JsonSchema;
 use seahash::SeaHasher;
@@ -3636,48 +3642,26 @@ pub(crate) fn decode_static_image_from_decoder(
     Ok(SmallVec::from_elem(Frame::new(data), 1))
 }
 
-fn decode_animated_frames<'a>(
-    decoder: impl image::AnimationDecoder<'a>,
-    format_name: &str,
-) -> Result<SmallVec<[Frame; 1]>> {
-    let mut frames = SmallVec::new();
-
-    for frame in decoder.into_frames() {
-        match frame {
-            Ok(mut frame) => {
-                // Convert from RGBA to BGRA.
-                for pixel in frame.buffer_mut().chunks_exact_mut(4) {
-                    pixel.swap(0, 2);
-                }
-                frames.push(frame);
-            }
-            Err(err) => {
-                log::debug!("Skipping {format_name} frame due to decode error: {err}");
-            }
+/// The picture of these bytes: one that moves decodes its frames as it shows them.
+pub(crate) fn decode_image(bytes: &[u8], format: image::ImageFormat) -> Result<RenderImage> {
+    let animated = match format {
+        image::ImageFormat::Gif => Some(AnimatedFormat::Gif),
+        image::ImageFormat::WebP => Some(AnimatedFormat::WebP),
+        image::ImageFormat::Png => Some(AnimatedFormat::Png),
+        _ => None,
+    };
+    if let Some(animated) = animated {
+        match AnimatedImage::new(bytes, animated) {
+            Ok(Some(image)) => return Ok(RenderImage::animated(image)),
+            Ok(None) => {}
+            // Its first picture may be read where its animation can't.
+            Err(error) => log::debug!("an image that can't be animated: {error}"),
         }
     }
-
-    if frames.is_empty() {
-        anyhow::bail!("{format_name} could not be decoded: all frames failed");
+    if let Some(image) = FittedImage::new(bytes, format)? {
+        return Ok(RenderImage::fitted(image));
     }
-
-    Ok(frames)
-}
-
-pub(crate) fn decode_gif_image(bytes: &[u8]) -> Result<SmallVec<[Frame; 1]>> {
-    let decoder = GifDecoder::new(Cursor::new(bytes))?;
-    decode_animated_frames(decoder, "GIF")
-}
-
-pub(crate) fn decode_webp_image(bytes: &[u8]) -> Result<SmallVec<[Frame; 1]>> {
-    let mut decoder = WebPDecoder::new(Cursor::new(bytes))?;
-
-    if decoder.has_animation() {
-        let _ = decoder.set_background_color(Rgba([0, 0, 0, 0]));
-        decode_animated_frames(decoder, "WebP")
-    } else {
-        decode_static_image_from_decoder(decoder)
-    }
+    decode_static_image(bytes, format).map(RenderImage::new)
 }
 
 #[derive(Default)]
@@ -3769,23 +3753,23 @@ impl Image {
 
     /// Convert the clipboard image to an `ImageData` object.
     pub fn to_image_data(&self, svg_renderer: SvgRenderer) -> Result<Arc<RenderImage>> {
-        let frames = match self.format {
-            ImageFormat::Gif => decode_gif_image(&self.bytes)?,
-            ImageFormat::Png => decode_static_image(&self.bytes, image::ImageFormat::Png)?,
-            ImageFormat::Jpeg => decode_static_image(&self.bytes, image::ImageFormat::Jpeg)?,
-            ImageFormat::Webp => decode_webp_image(&self.bytes)?,
-            ImageFormat::Bmp => decode_static_image(&self.bytes, image::ImageFormat::Bmp)?,
-            ImageFormat::Tiff => decode_static_image(&self.bytes, image::ImageFormat::Tiff)?,
-            ImageFormat::Ico => decode_static_image(&self.bytes, image::ImageFormat::Ico)?,
+        let format = match self.format {
+            ImageFormat::Gif => image::ImageFormat::Gif,
+            ImageFormat::Png => image::ImageFormat::Png,
+            ImageFormat::Jpeg => image::ImageFormat::Jpeg,
+            ImageFormat::Webp => image::ImageFormat::WebP,
+            ImageFormat::Bmp => image::ImageFormat::Bmp,
+            ImageFormat::Tiff => image::ImageFormat::Tiff,
+            ImageFormat::Ico => image::ImageFormat::Ico,
+            ImageFormat::Pnm => image::ImageFormat::Pnm,
             ImageFormat::Svg => {
                 return svg_renderer
                     .render_single_frame(&self.bytes, 1.0)
                     .map_err(Into::into);
             }
-            ImageFormat::Pnm => decode_static_image(&self.bytes, image::ImageFormat::Pnm)?,
         };
 
-        Ok(Arc::new(RenderImage::new(frames)))
+        decode_image(&self.bytes, format).map(Arc::new)
     }
 
     /// Get the format of the clipboard image
@@ -3902,7 +3886,7 @@ mod image_tests {
     }
 
     #[test]
-    fn test_animated_webp_image_to_image_data_decodes_frames() {
+    fn test_animated_webp_image_to_image_data_plays_its_frames() {
         // 1x1 2-frame animated WebP (frame 0: red, frame 1: blue, 100ms delay each).
         const ANIMATED_WEBP: &[u8] = &[
             82, 73, 70, 70, 192, 0, 0, 0, 87, 69, 66, 80, 86, 80, 56, 88, 10, 0, 0, 0, 2, 0, 0, 0,
@@ -3919,14 +3903,12 @@ mod image_tests {
         let image = Image::from_bytes(ImageFormat::Webp, ANIMATED_WEBP.to_vec());
         let render_image = image.to_image_data(SvgRenderer::new(Arc::new(()))).unwrap();
 
-        assert_eq!(render_image.frame_count(), 2);
+        // Its frames are decoded as they are shown, not all kept.
+        assert!(render_image.is_made());
+        assert_eq!(render_image.frame_count(), 1);
         assert_eq!(render_image.size(0), size(1.into(), 1.into()));
         assert_eq!(
             Duration::from(render_image.delay(0)),
-            Duration::from_millis(100)
-        );
-        assert_eq!(
-            Duration::from(render_image.delay(1)),
             Duration::from_millis(100)
         );
     }

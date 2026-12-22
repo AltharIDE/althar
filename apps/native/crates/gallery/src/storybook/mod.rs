@@ -2,6 +2,7 @@
 //! of. `lane.tsx`'s decorators need nothing here: the export writes what each returns (a div 340px wide, or
 //! `BoardList`, the board's own).
 
+pub mod pictures;
 pub mod states;
 pub mod thread_frame;
 

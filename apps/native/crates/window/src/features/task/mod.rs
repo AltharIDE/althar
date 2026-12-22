@@ -17,6 +17,8 @@ pub mod composer_view;
 pub mod computer;
 #[cfg(feature = "views")]
 pub mod computer_view;
+#[cfg(feature = "views")]
+pub mod failure_view;
 pub mod goal;
 pub mod graph;
 #[cfg(feature = "views")]
