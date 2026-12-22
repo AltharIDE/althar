@@ -157,8 +157,15 @@ fn sets_a_workspace_up_step_by_step_downloading_the_verified_release_on_the_serv
             .contains(&format!("althar-host status: ready, {HOME}"))
     );
     // Kept until it's connected or dismissed, so a restart of Althar opens on it.
-    let kept: serde_json::Value = serde_json::from_str(&at.fake.file(SAVED).unwrap()).unwrap();
-    assert_eq!(kept["at"], 5);
+    // Its file is written after it says it's done, on a thread of its own.
+    let kept = || -> serde_json::Value {
+        at.fake
+            .file(SAVED)
+            .map(|text| serde_json::from_str(&text).unwrap())
+            .unwrap_or_default()
+    };
+    wait_for(|| kept()["at"] == 5);
+    let kept = kept();
     assert_eq!(kept["target"]["target"], "deploy@vps.test");
     at.setups.act(SetupAction::Dismiss);
     assert_eq!(at.told().last().unwrap(), &None);
