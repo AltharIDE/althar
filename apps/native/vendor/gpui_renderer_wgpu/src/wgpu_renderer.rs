@@ -110,7 +110,9 @@ struct GammaParams {
     grayscale_enhanced_contrast: f32,
     subpixel_enhanced_contrast: f32,
     is_bgr: u32,
-    _pad: u32,
+    text_gamma: f32,
+    text_contrast: f32,
+    _pad: [u32; 3],
 }
 
 pub struct WgpuSurfaceConfig {
@@ -1358,7 +1360,9 @@ impl WgpuRendererCore {
             grayscale_enhanced_contrast: self.rendering_params.grayscale_enhanced_contrast,
             subpixel_enhanced_contrast: self.rendering_params.subpixel_enhanced_contrast,
             is_bgr: self.is_bgr as u32,
-            _pad: 0,
+            text_gamma: self.rendering_params.text_gamma,
+            text_contrast: self.rendering_params.text_contrast,
+            _pad: [0; 3],
         };
         self.resources.queue.write_buffer(
             &self.resources.globals_buffer,
@@ -2903,6 +2907,9 @@ struct RenderingParameters {
     gamma_ratios: [f32; 4],
     grayscale_enhanced_contrast: f32,
     subpixel_enhanced_contrast: f32,
+    /// Over 0 where text is corrected as Skia does.
+    text_gamma: f32,
+    text_contrast: f32,
 }
 
 impl RenderingParameters {
@@ -2928,10 +2935,23 @@ impl RenderingParameters {
             .unwrap_or(0.5_f32)
             .max(0.0);
 
+        // Chromium's text on Linux is Skia's, with this gamma and contrast; asked for another, it's corrected as it was.
+        let asked = [
+            "GPUI_FONTS_GAMMA",
+            "GPUI_FONTS_GRAYSCALE_ENHANCED_CONTRAST",
+            "GPUI_FONTS_SUBPIXEL_ENHANCED_CONTRAST",
+        ]
+        .iter()
+        .any(|name| env::var_os(name).is_some());
+        let as_skia = cfg!(any(target_os = "linux", target_os = "freebsd")) && !asked;
+        let (text_gamma, text_contrast) = if as_skia { (1.2, 0.2) } else { (0., 0.) };
+
         Self {
             gamma_ratios,
             grayscale_enhanced_contrast,
             subpixel_enhanced_contrast,
+            text_gamma,
+            text_contrast,
         }
     }
 }
@@ -3247,6 +3267,47 @@ mod tests {
         // Rejection must leave the renderer usable.
         let image = renderer.render_scene_to_image(&Scene::default(), device_size(4, 4))?;
         assert_eq!(image.dimensions(), (4, 4));
+        Ok(())
+    }
+
+    /// A glyph's coverage is corrected for its colour as Skia corrects it, whose table this checks two values of, and an
+    /// icon's is drawn as it is.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_glyph_is_corrected_as_skia_does_and_an_icon_is_not() -> anyhow::Result<()> {
+        let mut renderer = WgpuHeadlessRenderer::new()?;
+        let size = device_size(8, 8);
+        let key = gpui::AtlasKey::Svg(gpui::RenderSvgParams {
+            path: "half".into(),
+            size,
+        });
+        let tile = PlatformHeadlessRenderer::sprite_atlas(&renderer)
+            .get_or_insert_with(key, &mut || Ok(Some((size, vec![128_u8; 64].into()))))?
+            .context("the tile")?;
+        let glyph = gpui::SpriteAnimationId::NONE;
+        for (ink, paper, animation, drawn) in [
+            (gpui::white(), gpui::black(), glyph, 143),
+            (gpui::black(), gpui::white(), glyph, 131),
+            (gpui::white(), gpui::black(), glyph.of_a_shape(), 128),
+            (gpui::black(), gpui::white(), glyph.of_a_shape(), 127),
+        ] {
+            let mut scene = Scene::default();
+            let quad = solid_quad(0., 0., 8., 8., paper);
+            scene.insert_primitive(quad);
+            scene.insert_primitive(gpui::MonochromeSprite {
+                order: 0,
+                animation,
+                tile,
+                bounds: quad.bounds,
+                content_mask: quad.content_mask,
+                color: ink,
+                transformation: gpui::TransformationMatrix::unit(),
+                rounding: Rounding::default(),
+            });
+            scene.finish();
+            let image = renderer.render_scene_to_image(&scene, size)?;
+            assert_pixel(&image, 4, 4, [drawn, drawn, drawn, 255]);
+        }
         Ok(())
     }
 

@@ -6650,7 +6650,7 @@ impl Window {
 
         let sprite = MonochromeSprite {
             order: 0,
-            animation: SpriteAnimationId::NONE,
+            animation: SpriteAnimationId::NONE.of_a_shape(),
             bounds: final_bounds,
             content_mask,
             color: color.opacity(element_opacity),
