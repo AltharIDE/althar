@@ -39,6 +39,7 @@ use crate::navigation::tabs::{FIRST_SECTION, settings_section_of};
 use crate::shared::code::open_in::{EditorChoice, EditorList};
 use crate::shared::instructions::view::InstructionsSection;
 use crate::shared::window::preferences::{PreferenceStore, PreferencesModel};
+use crate::shared::window::update::UpdateModel;
 use crate::shared::words::workspace_name;
 use crate::views::live::{Live, scope};
 use crate::views::{Goes, Going};
@@ -49,6 +50,7 @@ pub struct SettingsState {
     workspace: Rc<Workspace>,
     host: Hosted,
     preferences: PreferencesModel,
+    update: Rc<UpdateModel>,
     choices: Rc<Choices>,
     connections: Rc<ConnectionsModel>,
     start: Rc<StartModel>,
@@ -86,6 +88,7 @@ impl SettingsState {
         let workspace = live.read(cx).workspace().clone();
         let (scope, _telling) = scope(&workspace, cx);
         let preferences = PreferencesModel::new(store, &scope);
+        let update = UpdateModel::new(host.clone(), &scope);
         let writing = workspace.clone();
         let start = StartModel::new(workspace.clone(), &scope, true, false);
         let models = Models::new(&workspace);
@@ -105,6 +108,7 @@ impl SettingsState {
             )),
             instructions: cx.new(|cx| InstructionsSection::new(writing, None, cx)),
             preferences,
+            update,
             workspace,
             host,
             elsewhere,
@@ -421,9 +425,16 @@ impl SettingsScreen {
             "editor-and-browser" => draws::editor_and_browser(model, &state.editors),
             "about" => {
                 let goes = self.goes.clone();
-                draws::about(model, &state.host, self.storage.as_ref(), move |_, cx| {
-                    goes.tell(Going::OpenSettings(Some("this-mac".into())), cx);
-                })
+                draws::about(
+                    model,
+                    &state.update,
+                    &self.goes,
+                    &state.host,
+                    self.storage.as_ref(),
+                    move |_, cx| {
+                        goes.tell(Going::OpenSettings(Some("this-mac".into())), cx);
+                    },
+                )
             }
             "mcp-servers" | "skills" => self
                 .tools

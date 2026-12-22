@@ -20,6 +20,7 @@ use serde_json::Value;
 use crate::shared::items::files::Attached;
 use crate::shared::items::images::{PictureType, ReadImage, picture_url};
 use crate::shared::window::preferences::Preferences;
+use crate::shared::window::update::UpdateGlance;
 
 /// A repository found where people keep code: known by the shell's id and where it is, never by its path.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -278,8 +279,99 @@ pub trait Host {
 
     /// Whether the person's Althar account is on, a feature not released yet (`useFeature('accounts')`).
     fn accounts(&self) -> bool {
+        self.feature(Feature::Accounts)
+    }
+
+    /// Whether a feature not released yet is on: off in a packaged app, always.
+    fn feature(&self, _feature: Feature) -> bool {
         false
     }
+
+    /// Whether its flags can be changed: in a build from source only.
+    fn changes_features(&self) -> bool {
+        false
+    }
+
+    /// Changes one, kept for the next launch and acted on at once: whether it was kept.
+    fn set_feature(&self, _feature: Feature, _on: bool) -> BoxedLocal<bool> {
+        async { false }.boxed_local()
+    }
+
+    /// Opens a report, with where in the window it was asked from; none where the app sends none.
+    fn open_report(&self, _context: Value) -> Option<OpenedReport> {
+        None
+    }
+
+    /// What goes with a report open, once gathered.
+    fn report_preview(&self, _report_id: &str) -> BoxedLocal<Option<Value>> {
+        async { None }.boxed_local()
+    }
+
+    fn send_report(&self, _report_id: &str, _choices: ReportChoices) -> BoxedLocal<SentReport> {
+        async { SentReport::Failed(None) }.boxed_local()
+    }
+
+    fn close_report(&self, _report_id: &str) {}
+
+    /// Where Althar's own update stands; none where the app doesn't update.
+    fn update(&self) -> Option<UpdateGlance> {
+        None
+    }
+
+    /// Looks for an update now, and says what it found; done once it was looked for.
+    fn check_update(&self) -> BoxedLocal<()> {
+        async {}.boxed_local()
+    }
+
+    /// Restarts into the update ready; done where it didn't.
+    fn restart_into_update(&self) -> BoxedLocal<()> {
+        async {}.boxed_local()
+    }
+}
+
+/// Work already on main that isn't released yet, behind its flag.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Feature {
+    /// The person's Althar account, in Althar Cloud.
+    Accounts,
+}
+
+impl Feature {
+    pub const ALL: [Feature; 1] = [Feature::Accounts];
+
+    /// As the app keeps it.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Feature::Accounts => "accounts",
+        }
+    }
+}
+
+/// A report the app opened.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct OpenedReport {
+    pub report_id: String,
+    /// The email the person gave last time.
+    pub email: Option<String>,
+    /// It is saved, for the person's mail app, rather than sent.
+    pub by_mail: bool,
+}
+
+/// What the person wrote and chose.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize)]
+pub struct ReportChoices {
+    pub text: String,
+    pub email: Option<String>,
+    pub screenshot: bool,
+    pub logs: bool,
+}
+
+/// How sending went: sent, saved for the mail app by the file's name, or not, and why where the app says.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SentReport {
+    Sent,
+    Saved(String),
+    Failed(Option<String>),
 }
 
 /// A host for a test: what it says, and the rest on their defaults.
@@ -307,6 +399,18 @@ pub struct FakeHost {
     pub set: Rc<RefCell<Vec<(String, Value)>>>,
     /// No change is kept, as with a disk that is full.
     pub keeps_nothing: Rc<Cell<bool>>,
+    /// The flags can be changed, and whether accounts are on.
+    pub dev: bool,
+    pub features: Rc<Cell<bool>>,
+    /// What a report opens as, what goes with it, how each send goes, and what was sent or closed.
+    pub report: Option<OpenedReport>,
+    pub report_preview: Option<Value>,
+    pub sends: Rc<RefCell<Vec<SentReport>>>,
+    pub sent: Rc<RefCell<Vec<ReportChoices>>>,
+    pub closed: Rc<RefCell<Vec<String>>>,
+    /// Where the update stands, and the checks and restarts asked for.
+    pub update: Rc<RefCell<Option<UpdateGlance>>>,
+    pub update_asked: Rc<RefCell<Vec<&'static str>>>,
 }
 
 impl Host for FakeHost {
@@ -316,6 +420,55 @@ impl Host for FakeHost {
 
     fn app_version(&self) -> Option<String> {
         self.app_version.clone()
+    }
+
+    fn feature(&self, _feature: Feature) -> bool {
+        self.features.get()
+    }
+
+    fn changes_features(&self) -> bool {
+        self.dev
+    }
+
+    fn set_feature(&self, _feature: Feature, on: bool) -> BoxedLocal<bool> {
+        let kept = !self.keeps_nothing.get();
+        if kept {
+            self.features.set(on);
+        }
+        async move { kept }.boxed_local()
+    }
+
+    fn open_report(&self, _context: Value) -> Option<OpenedReport> {
+        self.report.clone()
+    }
+
+    fn report_preview(&self, _report_id: &str) -> BoxedLocal<Option<Value>> {
+        let preview = self.report_preview.clone();
+        async { preview }.boxed_local()
+    }
+
+    fn send_report(&self, _report_id: &str, choices: ReportChoices) -> BoxedLocal<SentReport> {
+        self.sent.borrow_mut().push(choices);
+        let sent = self.sends.borrow_mut().pop();
+        async move { sent.unwrap_or(SentReport::Failed(None)) }.boxed_local()
+    }
+
+    fn close_report(&self, report_id: &str) {
+        self.closed.borrow_mut().push(report_id.to_owned());
+    }
+
+    fn update(&self) -> Option<UpdateGlance> {
+        self.update.borrow().clone()
+    }
+
+    fn check_update(&self) -> BoxedLocal<()> {
+        self.update_asked.borrow_mut().push("check");
+        async {}.boxed_local()
+    }
+
+    fn restart_into_update(&self) -> BoxedLocal<()> {
+        self.update_asked.borrow_mut().push("restart");
+        async {}.boxed_local()
     }
 
     fn pick_folder(&self, _purpose: PickFor) -> BoxedLocal<Option<String>> {

@@ -50,12 +50,14 @@ use althar_client::elsewhere::controller::Opening;
 use althar_client::{HERE, Workspaces};
 use althar_shell::links::{DraftLink, HeldLinks, LinkApp, LinkDoes, link_among};
 use althar_shell::preferences::Appearance;
+use althar_shell::preferences::flags::HeldFlags;
 use althar_shell::preferences::language::{put_language_in_use, saved_language, system_languages};
 use althar_shell::preferences::read_app_preferences;
 use althar_shell::quit::{LastClosed, QuitAnswer, QuitTesting, Quitting, last_closed_does};
 use althar_shell::runtime::{Runtime, RuntimeOptions, ToRuntime};
 use althar_shell::services::{Services, ServicesOptions, packaged};
 use althar_shell::windows::{OPENS_AT, SMALLEST};
+use althar_window::features::report::words::About;
 use althar_window::features::workspaces::connect::{Connect, Method};
 use althar_window::features::workspaces::connect_view::ConnectWorkspace;
 use althar_window::features::workspaces::manage::Manage;
@@ -78,6 +80,7 @@ use here::Here;
 use menus::MenuDoes;
 use places::Places;
 use quitting::{AppQuit, QuitTold};
+use updating::UpdateAsk;
 
 fn main() {
     let started = Instant::now();
@@ -103,8 +106,13 @@ fn main() {
     // What the services need of the window: what is in front, a notification clicked, what waits.
     let (told, telling) = async_channel::unbounded();
     let window_hooks = Arc::new(WindowHooks::new(told));
+    // An update that changes how it stands is drawn as it does.
+    let (update_changed, update_changes) = async_channel::unbounded();
     let services = Services::start(ServicesOptions {
         hooks: Some(window_hooks.clone()),
+        update_changed: Some(Arc::new(move |_| {
+            let _ = update_changed.try_send(());
+        })),
         ..ServicesOptions::here(
             started,
             althar_shell::VERSION,
@@ -122,6 +130,14 @@ fn main() {
         &argv,
         althar_shell::attention::notify::platform(),
     )));
+    // Off in a packaged app, always, and in the tests that run it as one.
+    let as_packaged = cfg!(feature = "test-hooks")
+        && std::env::var("ALTHAR_AS_PACKAGED").is_ok_and(|asked| asked == "1");
+    let flags = Arc::new(HeldFlags::read(
+        cfg!(any(feature = "test-hooks", debug_assertions)) && !packaged() && !as_packaged,
+        || Places::here().profile,
+    ));
+    let accounts = flags.clone();
     // Read again for each launch, as Electron's main reads the folder chosen for tasks again each time it starts one.
     let options = move || {
         let places = Places::here();
@@ -136,8 +152,8 @@ fn main() {
             app_version: althar_shell::VERSION.to_owned(),
             // The runtime's words are in the window's language.
             locale: locale.to_owned(),
-            // The person's Althar account comes with its feature flag (wave 4).
-            accounts: false,
+            // The person's Althar account, behind its feature flag.
+            accounts: accounts.now().accounts,
             env: Vec::new(),
         }
     };
@@ -228,6 +244,7 @@ fn main() {
             workspaces.clone(),
             stores.clone(),
             services.clone(),
+            flags.clone(),
         );
         // Light or dark from the first frame, as Settings › Appearance says.
         let chosen = match services.preferences().now().appearance {
@@ -242,7 +259,17 @@ fn main() {
             logs: kept.logs,
             worktrees: kept.worktrees,
         };
-        let host: Hosted = Rc::new(window_host::AppHost::new(services.clone(), data, cx));
+        let (update_asks, update_asked) = async_channel::unbounded();
+        let host: Hosted = Rc::new(window_host::AppHost::new(
+            services.clone(),
+            data,
+            window_host::Reaches {
+                flags,
+                runtime: runtime.clone(),
+                updates: update_asks,
+            },
+            cx,
+        ));
         cx.set_global(chrome.double_click());
         let shell = Rc::new(Shell {
             chrome,
@@ -278,6 +305,25 @@ fn main() {
             })
             .detach();
         }
+        {
+            let shell = shell.clone();
+            cx.spawn(async move |cx: &mut AsyncApp| {
+                while let Ok(asked) = update_asked.recv().await {
+                    cx.update(|cx| match asked {
+                        UpdateAsk::Check(done) => shell.check_for_updates(Some(done), cx),
+                        UpdateAsk::Restart(done) => shell.restart_into_update(Some(done), cx),
+                    });
+                }
+            })
+            .detach();
+        }
+        // The update as it stands is drawn anew as it changes.
+        cx.spawn(async move |cx: &mut AsyncApp| {
+            while update_changes.recv().await.is_ok() {
+                cx.update(|cx| cx.refresh_windows());
+            }
+        })
+        .detach();
         shell.follow_chrome(cx);
         shell.hold_stop_key(cx);
         shell.show_dock_icon(cx);
@@ -452,7 +498,13 @@ impl MenuDoes for Act {
         self.0.ask_quit(cx);
     }
     fn check_for_updates(&self, cx: &mut App) {
-        self.0.check_for_updates(cx);
+        self.0.check_for_updates(None, cx);
+    }
+    fn report(&self, cx: &mut App) {
+        self.0.forward(cx);
+        if let Some((_, view)) = self.0.shown(cx) {
+            view.read(cx).report(About::Asked, cx);
+        }
     }
     fn bring_forward(&self, cx: &mut App) {
         self.0.forward(cx);
@@ -514,9 +566,8 @@ impl Shell {
         match told {
             QuitTold::Ask(asked, answered) => {
                 self.forward(cx);
-                let window = self.window.borrow().as_ref().map(|(window, _)| *window);
-                match window {
-                    Some(window) => ask_quit_in(window, &asked, answered, cx),
+                match self.shown(cx) {
+                    Some((_, view)) => ask_quit_in(&view, &asked, answered, cx),
                     // The window comes forward opened anew: the question waits for it.
                     None => *self.waiting_ask.borrow_mut() = Some((asked, answered)),
                 }
@@ -567,7 +618,15 @@ impl Shell {
             let workspaces = shell.workspaces.clone();
             let saved = shell.saved.clone();
             let zoom = shell.zoom.clone();
-            let view = cx.new(|cx| WindowView::new(workspaces, saved, shell.host.clone(), cx));
+            let view = cx.new(|cx| {
+                WindowView::new(
+                    workspaces,
+                    saved,
+                    shell.host.clone(),
+                    shell.stores.clone(),
+                    cx,
+                )
+            });
             let services = shell.services.clone();
             let asked = shell.clone();
             // Which workspace is in front, for attention: this computer's while the window is active.
@@ -627,7 +686,7 @@ impl Shell {
                 // Quit's question, if it waited for this window, is asked in it now.
                 let waiting = shell.waiting_ask.borrow_mut().take();
                 if let Some((asked, answered)) = waiting {
-                    cx.update(|cx| ask_quit_in(window, &asked, answered, cx));
+                    cx.update(|cx| ask_quit_in(&view, &asked, answered, cx));
                 }
                 // Links held until there was a window go to it now.
                 let held = shell.links.borrow_mut().windows_open();
@@ -900,7 +959,15 @@ impl Shell {
             }
             let workspaces = self.workspaces.clone();
             let saved = self.saved.clone();
-            let view = cx.new(|cx| WindowView::new(workspaces, saved, self.host.clone(), cx));
+            let view = cx.new(|cx| {
+                WindowView::new(
+                    workspaces,
+                    saved,
+                    self.host.clone(),
+                    self.stores.clone(),
+                    cx,
+                )
+            });
             let asked = self.clone();
             let home = Place::on(id.clone(), At::Home { chat: None });
             let elsewhere = self.elsewhere.clone();
@@ -1198,44 +1265,18 @@ type WaitingAsk = (
     Box<dyn FnOnce(QuitAnswer) + Send>,
 );
 
-/// Asks Quit's question in `window`, its answer to `answered` once; a window that can't ask is a Cancel.
+/// Asks Quit's question in Althar's window, its answer to `answered` once; a window gone before it is a Cancel.
 fn ask_quit_in(
-    window: AnyWindowHandle,
+    view: &Entity<WindowView>,
     asked: &althar_shell::quit::QuitQuestion,
     answered: Box<dyn FnOnce(QuitAnswer) + Send>,
-    cx: &mut App,
+    cx: &App,
 ) {
-    let (title, detail, answers) = quitting::question(asked);
-    // Cancel is the prompt's cancel, which Escape takes, as the kit's dialog closes on it.
-    let labels = answers
-        .iter()
-        .map(|(label, answer)| match answer {
-            QuitAnswer::Cancel => gpui_kit::PromptButton::cancel(label.clone()),
-            _ => gpui_kit::PromptButton::new(label.clone()),
-        })
-        .collect::<Vec<_>>();
-    let prompt = window.update(cx, |_, window, cx| {
-        window.prompt(
-            gpui_kit::PromptLevel::Warning,
-            &title,
-            Some(&detail),
-            &labels,
-            cx,
-        )
-    });
-    let Ok(prompt) = prompt else {
-        answered(QuitAnswer::Cancel);
-        return;
-    };
-    cx.spawn(async move |_: &mut AsyncApp| {
-        let answer = prompt
-            .await
-            .ok()
-            .and_then(|index| answers.get(index).map(|(_, answer)| *answer))
-            .unwrap_or(QuitAnswer::Cancel);
-        answered(answer);
-    })
-    .detach();
+    view.read(cx).ask_quit(
+        quitting::asked_of(asked),
+        move |said| answered(quitting::answer_of(said)),
+        cx,
+    );
 }
 
 /// This computer's workspace, as attention names it.
