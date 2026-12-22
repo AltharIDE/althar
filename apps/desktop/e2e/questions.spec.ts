@@ -2,10 +2,11 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { expect, test } from '@playwright/test'
+import { test } from '@playwright/test'
 
 import { repository } from '../tests/repository'
-import { launch, openFirstProject, shown, startTask, still } from './support'
+import { expect, launch } from './driver/driver'
+import { openFirstProject, shown, startTask } from './driver/flows'
 
 /*
  * An agent's question (DEV-13), as the person meets it: a task's lead asks
@@ -23,9 +24,10 @@ const shots = process.env.ALTHAR_SHOTS
 test('asks the person a question on the home, keeps it across a restart, and carries on with the answer', async () => {
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
   const repo = repository(home)
-  const { electronApp, page } = await launch(home)
+  const app = await launch(home)
+  const page = app.window
   try {
-    await openFirstProject(electronApp, page, repo)
+    await openFirstProject(app, repo)
     await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
 
     // A task whose lead asks first, and commits something, so that it is ready to accept and not a change that built nothing.
@@ -41,21 +43,12 @@ test('asks the person a question on the home, keeps it across a restart, and car
     // Under it, why it asks: what the lead said just before.
     await expect(asked.getByText('The rates change hourly, so a cache would save most of the calls to the provider.')).toBeVisible()
     if (shots) {
-      await still(page)
+      await page.still()
       await page.screenshot({ path: join(shots, 'app-home-question.png') })
     }
 
     // The runtime goes down in the middle, and comes back: the question still waits.
-    const runtimePid = () =>
-      electronApp.evaluate(
-        ({ app }) => app.getAppMetrics().find((metric) => metric.type === 'Utility' && metric.name === 'Althar runtime')?.pid ?? null,
-      )
-    const killed = await runtimePid()
-    expect(killed).not.toBeNull()
-    await page.evaluate(() => Object.assign(window, { beforeCrash: true }))
-    await electronApp.evaluate((_electron, pid) => process.kill(pid, 'SIGKILL'), killed ?? 0)
-    await expect.poll(runtimePid).not.toBe(killed)
-    await expect.poll(() => page.evaluate(() => 'beforeCrash' in window).catch(() => true)).toBe(false)
+    await app.crashRuntime()
     await expect(asked).toBeVisible()
     await expect(needs.getByText('Stuck', { exact: true })).toHaveCount(0)
 
@@ -82,6 +75,6 @@ test('asks the person a question on the home, keeps it across a restart, and car
     // said after them, and the same words may show in more than one line there.
     await expect(page.getByText(/^told=Which database should the cache use\? SQLite/).first()).toBeVisible()
   } finally {
-    await electronApp.close()
+    await app.close()
   }
 })

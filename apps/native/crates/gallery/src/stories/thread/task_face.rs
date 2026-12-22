@@ -10,7 +10,7 @@ use althar_kit::foundations::vocabulary::Delivery;
 use althar_kit_composer::composer::{Composer, ComposerHandlers, ComposerProps};
 #[cfg(feature = "composer")]
 use althar_kit_reads::shell::DocRef;
-use althar_kit_reads::shell::{ThreadShell, ThreadShellProvider};
+use althar_kit_reads::shell::{ImageRef, ThreadShell, ThreadShellProvider};
 #[cfg(feature = "composer")]
 use althar_kit_thread::{
     doc_panel::{DocPanel, DocPanelProps},
@@ -34,7 +34,10 @@ use gpui_kit::{
 };
 
 use super::flow::{held, says};
-use crate::tree::{Node, Props, Registry};
+use crate::{
+    data::Value,
+    tree::{Node, Props, Registry},
+};
 
 pub fn register(registry: &mut Registry) {
     registry.component(
@@ -50,8 +53,23 @@ pub fn register(registry: &mut Registry) {
             let mut shell = ThreadShell::default();
             if let Some(value) = props.at("value") {
                 if let Some(open) = value.handler("openImage") {
-                    shell.open_image = Some(Rc::new(move |image, _, _, _| {
-                        open.call(image.name.to_string())
+                    // With the pictures as the story gives them, which hold more than the kit reads of one.
+                    let mut given = Vec::new();
+                    pictures(&props.scope().drawing().args, &mut given);
+                    pictures(props.value(), &mut given);
+                    shell.open_image = Some(Rc::new(move |image, set, _, _| {
+                        let of = |image: &ImageRef| {
+                            (given.iter())
+                                .find(|one| matches!(one.get("name"), Some(Value::String(name)) if **name == *image.name))
+                                .cloned()
+                                .unwrap_or_else(|| Value::String(Rc::from(&*image.name)))
+                        };
+                        match set {
+                            Some(set) => {
+                                open.call((of(&image), set.iter().map(of).collect::<Vec<_>>()))
+                            }
+                            None => open.call((of(&image),)),
+                        }
                     }));
                 }
                 if let Some(open) = value.handler("openDoc") {
@@ -86,6 +104,23 @@ pub fn register(registry: &mut Registry) {
     );
     #[cfg(feature = "composer")]
     registry.local(STORIES, "Face", face);
+}
+
+/// The pictures among what a story gives its parts: what has a name and a `src`.
+fn pictures(value: &Value, found: &mut Vec<Value>) {
+    match value {
+        Value::Array(items) => items.iter().for_each(|item| pictures(item, found)),
+        Value::Element(element) => pictures(&element.props, found),
+        Value::Object(entries) => {
+            if value.get("name").is_some() && value.get("src").is_some() {
+                found.push(value.clone());
+            }
+            for (_, inside) in entries.iter() {
+                pictures(inside, found);
+            }
+        }
+        _ => {}
+    }
 }
 
 #[cfg(feature = "composer")]

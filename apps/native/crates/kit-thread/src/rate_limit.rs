@@ -84,6 +84,14 @@ type Then = Rc<dyn Fn(&mut Window, &mut App)>;
 type OnSwap = Rc<dyn Fn(SharedString, &mut Window, &mut App)>;
 type Give = Rc<dyn Fn(RateLimitResult, &mut Window, &mut App)>;
 
+/// A model as its menu names it: with how it is reached, which its drawn name keeps for its tooltip.
+fn said_of(model: &ModelInfo) -> SharedString {
+    match &model.via {
+        None => model.name.clone(),
+        Some(via) => format!("{}, {via}", model.name).into(),
+    }
+}
+
 /// An agent's account reached its usage limit.
 #[derive(IntoElement)]
 pub struct RateLimit {
@@ -461,7 +469,11 @@ impl RenderOnce for RateLimit {
                     );
                     for option in options {
                         group = group.child(
-                            MenuRadioItem::new(option.key(), option.model.name.clone())
+                            MenuRadioItem::new(option.key(), said_of(&option.model))
+                                .content(Model::new(
+                                    (ElementId::from(menu_id.clone()), option.key()),
+                                    option.model.clone(),
+                                ))
                                 .description(option.note.clone())
                                 .disabled(option.busy),
                         );

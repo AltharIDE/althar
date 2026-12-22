@@ -21,6 +21,7 @@ althar-kit-chrome = { path = "../kit-chrome", optional = true }
 althar-terminal = { path = "../terminal", optional = true }
 althar-kit-browser = { path = "../kit-browser", optional = true }
 althar-kit-composer = { path = "../kit-composer", optional = true }
+althar-kit-files = { path = "../kit-files", optional = true }
 althar-kit-home = { path = "../kit-home", optional = true }
 althar-kit-reads = { path = "../kit-reads", optional = true }
 althar-kit-screens = { path = "../kit-screens", optional = true }
@@ -34,6 +35,8 @@ althar-words = { path = "../words" }
 # How a store's moves, and the workspaces' changes, reach the window: said from where they change, heard on the
 # window's thread after.
 async-channel = "=2.5.0"
+# A file's bytes as its workspace sends them.
+base64 = { version = "=0.22.1", optional = true }
 # A task read ahead is the store's hold, waited on the window's thread.
 futures-lite.workspace = true
 gpui-kit = { workspace = true, optional = true }
@@ -73,6 +76,7 @@ default = ["views"]
 # models) builds and is tested without it: `cargo test -p althar-window --no-default-features`, which also checks that
 # no view model reaches for GPUI.
 views = [
+  "dep:base64",
   "dep:gpui-kit",
   "dep:althar-tokens",
   "dep:althar-kit",
@@ -81,6 +85,7 @@ views = [
   "dep:althar-kit-chrome",
   "dep:althar-terminal",
   "dep:althar-kit-composer",
+  "dep:althar-kit-files",
   "dep:althar-kit-home",
   "dep:althar-kit-reads",
   "dep:althar-kit-screens",

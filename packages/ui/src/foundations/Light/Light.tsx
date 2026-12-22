@@ -171,7 +171,8 @@ export function Light({ height = 0.62, motion = 'drift', sink = false, onSunk, c
       // The middle first, the edges after.
       const delay = quick ? 0 : LIGHT.rise.start + column.d * LIGHT.rise.spread
       runs.push(
-        element.animate([{ transform: 'scaleY(0)' }, { transform: `translateX(0px) scaleY(${to})` }], {
+        // Both ends say the same functions: a browser can't go between a flat matrix and another, and jumps halfway.
+        element.animate([{ transform: 'translateX(0px) scaleY(0)' }, { transform: `translateX(0px) scaleY(${to})` }], {
           duration: quick ? 1 : spring.duration,
           delay,
           easing: spring.easing,
