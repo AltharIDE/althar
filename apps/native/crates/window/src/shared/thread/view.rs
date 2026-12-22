@@ -362,7 +362,7 @@ fn logs_of(logs: &[CheckLogShown]) -> Vec<FailedLog> {
 }
 
 /// What happened, in the words between who and where: commented on, Checks passed on (`heardVerb`).
-fn heard_verb(arrival: &althar_contract::ArrivalItemContent) -> String {
+pub fn heard_verb(arrival: &althar_contract::ArrivalItemContent) -> String {
     let heard = &words().app.conversation.thread_blocks.heard;
     match arrival.kind {
         ArrivalItemContentKind::Comment => heard.comment.to_owned(),

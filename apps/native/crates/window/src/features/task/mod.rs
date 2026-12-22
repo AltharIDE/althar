@@ -2,6 +2,10 @@
 //! one header.
 
 #[cfg(feature = "views")]
+pub mod background_output;
+#[cfg(feature = "views")]
+pub mod behind;
+#[cfg(feature = "views")]
 pub mod calls_view;
 #[cfg(feature = "views")]
 pub mod composer_view;
