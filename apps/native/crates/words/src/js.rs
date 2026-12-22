@@ -185,7 +185,7 @@ pub(crate) trait Whole {
 
 impl Whole for String {
     fn whole(self) -> Self {
-        whole(self)
+        crate::pseudo::said(whole(self))
     }
 }
 
@@ -211,7 +211,13 @@ impl<A: Whole, B: Whole> Whole for (A, B) {
 impl<T> Whole for Part<T> {
     fn whole(self) -> Self {
         match self {
-            Part::Words(Cow::Owned(words)) => Part::Words(Cow::Owned(whole(words))),
+            Part::Words(Cow::Owned(words)) => {
+                Part::Words(Cow::Owned(crate::pseudo::said(whole(words))))
+            }
+            #[cfg(feature = "pseudo")]
+            Part::Words(Cow::Borrowed(words)) => {
+                Part::Words(Cow::Owned(crate::pseudo::said(words.to_owned())))
+            }
             other => other,
         }
     }

@@ -749,13 +749,13 @@ impl MetalRenderer {
 
         if scene.backdrops.is_empty() {
             if let Some(backdrops) = &mut self.backdrops {
-                backdrops.begin(0);
+                backdrops.begin(0, 0);
             }
         } else if let Some(backdrops) = &mut self.backdrops {
-            backdrops.begin(scene.backdrops.len());
+            backdrops.begin(scene.backdrops.len(), scene.kept);
         } else {
             let mut backdrops = Backdrops::new(&self.device, &self.library)?;
-            backdrops.begin(scene.backdrops.len());
+            backdrops.begin(scene.backdrops.len(), scene.kept);
             self.backdrops = Some(backdrops);
         }
 
@@ -809,13 +809,20 @@ impl MetalRenderer {
             if let PrimitiveBatch::Backdrop(index) = batch {
                 command_encoder.endEncoding();
                 let backdrops = self.backdrops.as_mut().context("backdrops missing")?;
-                let blurred = backdrops.blur(
-                    &command_buffer,
-                    texture,
-                    index,
-                    &scene.backdrops[index],
-                    viewport_size,
-                )?;
+                let backdrop = &scene.backdrops[index];
+                let blurred = match backdrop.kind {
+                    gpui::BackdropKind::Blur => {
+                        backdrops.blur(&command_buffer, texture, index, backdrop, viewport_size)?
+                    }
+                    gpui::BackdropKind::Keep(group) => {
+                        backdrops.keep(&command_buffer, texture, backdrop, group, viewport_size)?;
+                        None
+                    }
+                    gpui::BackdropKind::LayBack { group, .. } => {
+                        let strips = scene.strips_of(backdrop);
+                        backdrops.lay_back(backdrop, group, strips, viewport_size)
+                    }
+                };
                 command_encoder = begin_pass(None)?;
                 if let Some(blurred) = &blurred {
                     backdrops.draw(blurred, &command_encoder);

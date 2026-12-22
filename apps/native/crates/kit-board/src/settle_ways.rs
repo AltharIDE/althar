@@ -227,7 +227,7 @@ impl SettleWays {
                             .size(SpinnerSize::Small),
                     )
                 },
-                |part| part.element(Icon::new(icon).size(GLYPH)),
+                |part| part.glyph(Icon::new(icon).size(GLYPH)),
             )
             .when_some(words, |part, words| part.text(words))
     }

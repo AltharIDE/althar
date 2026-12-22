@@ -1,5 +1,6 @@
 //! The presses on the end row, as a person makes them in a window.
 
+use althar_kit::theme::ActiveTheme as _;
 use std::time::Duration;
 
 use althar_kit::{Appearance, Theme, observe::Node, text::Typed as _};
