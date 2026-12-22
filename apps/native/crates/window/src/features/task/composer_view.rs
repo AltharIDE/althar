@@ -42,6 +42,7 @@ use crate::shared::composer::composer_commands::{
     ComposerCommand, GoalCommand, commands_of, compact_command_of, goal_command, goal_command_of,
     interrupt_command_of, model_command_of, press_of, rename_command_of, run_command_of,
 };
+use crate::shared::composer::help_me_fix::{Fix, HelpMeFix};
 use crate::shared::composer::kit;
 use crate::shared::conversation::Hears;
 use crate::shared::conversation::composer::Sending;
@@ -90,6 +91,8 @@ pub struct AsideParts {
 }
 
 pub struct ComposerPane {
+    /// The help asked for with a run that failed, until it is taken.
+    helping: HelpMeFix,
     pub(super) aside: Option<AsideParts>,
     /// It is of a task shown inside another screen.
     pub(super) within: bool,
@@ -121,6 +124,14 @@ pub struct ComposerPane {
 }
 
 impl ComposerPane {
+    /// Puts a prompt about a failed run in it, unsent, with the end of what it printed.
+    pub fn help(&self, run: &Fix, output: Option<String>) {
+        let busy = (self.model.head())
+            .and_then(|head| Some(head.session.as_ref()?.turn_running))
+            .unwrap_or_default();
+        self.helping.help(run, output.ok_or(()).map(Some), busy);
+    }
+
     /// The composer of `thread_id`'s task, with the view model its screen draws the rest from: made together, so what is
     /// written is the composer's to show.
     pub fn new(
@@ -140,6 +151,7 @@ impl ComposerPane {
                 aside: None,
                 within: false,
                 _hears: composing.hear(model.draft(), &scope),
+                helping: HelpMeFix::new(model.draft(), &composing.drafts, &scope),
                 voice: voice_of(&saved, model.draft(), &scope, cx),
                 goes,
                 model,
@@ -1054,7 +1066,8 @@ impl Render for ComposerPane {
             },
             busy,
             queued: queued.iter().map(kit::queued).collect(),
-            suggestion: (way.done && !self.within).then(|| text.suggest.into()),
+            suggestion: (self.helping.suggestion().map(Into::into))
+                .or_else(|| (way.done && !self.within).then(|| text.suggest.into())),
             images,
             files,
             file_note: note,
