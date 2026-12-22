@@ -247,6 +247,11 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
 45. **What a Mac's window shows, read back in a release too** (`gpui`, `gpui_platform_apple`, `gpui_platform_macos`).
    `Window::render_to_image` was a test build's alone; a report's picture of the window is one (crates/app/src/picture.rs).
 
+45. **A list draws its overdraw where the page is read whole** (`gpui`). A list only measured the rows beyond its view, so
+   a screen reader and a driver found nothing a person had scrolled past, which a browser still has on the page.
+   `Window::is_read_whole` says whether assistive technology, or a test that keeps the painted text, reads the
+   window; then those rows are drawn, clipped. Nothing more is drawn for anyone else.
+
 ### What the patches don't do yet
 
 - **DirectWrite varies a font on `wght` alone**: patch 27 draws the weight asked for; a font's other axes (`opsz`,
