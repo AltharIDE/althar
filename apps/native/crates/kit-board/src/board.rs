@@ -559,7 +559,8 @@ impl RenderOnce for BoardColumn {
                 .text(name.clone())
         };
         let section = |classes: &'static str| {
-            el(&BOARD, lane_class(lane))
+            el(&BOARD, "column")
+                .maybe_class(&BOARD, lane_class(lane))
                 .when(!classes.is_empty(), |column| column.class(&BOARD, classes))
                 .tag("section")
                 .attr("data-lane", lane.as_str())

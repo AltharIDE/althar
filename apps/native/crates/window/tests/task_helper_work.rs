@@ -15,20 +15,19 @@ use serde_json::{Value, json};
 use support::opened;
 
 fn head(items: Value) -> Value {
+    let task = json!({
+        "id": "t2", "title": "Look", "description": "", "request": null, "kind": "change",
+        "slug": "look", "state": "active", "branch": null, "worktree": null, "baseRef": null,
+        "phase": "running", "waits": null, "queued": null, "steps": [], "lead": null, "step": null,
+        "stepAt": null, "startedAt": null, "settledAt": null, "issue": null, "changes": [],
+        "files": [], "commits": 0, "here": [], "merged": [], "actions": [], "planId": null,
+        "runnables": [], "launches": [], "resolveConflicts": { "task": null, "project": false },
+        "allowEverything": { "task": false, "project": false },
+    });
     json!({
         "threadId": "helper", "cursor": 10, "project": { "id": "p1", "name": "kestrel" },
         "host": null, "session": null, "attention": [], "items": items, "earlier": false,
-        "reports": [],
-        "task": {
-            "id": "t2", "title": "Look", "description": "", "request": null, "kind": "change",
-            "slug": "look", "state": "active", "branch": null, "worktree": null, "baseRef": null,
-            "phase": "running", "waits": null, "queued": null, "steps": [], "lead": null,
-            "step": null, "stepAt": null, "startedAt": null, "settledAt": null, "issue": null,
-            "changes": [], "files": [], "commits": 0, "here": [], "merged": [], "actions": [],
-            "planId": null, "runnables": [], "launches": [],
-            "resolveConflicts": { "task": null, "project": false },
-            "allowEverything": { "task": false, "project": false },
-        },
+        "reports": [], "task": task,
     })
 }
 

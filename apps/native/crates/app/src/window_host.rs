@@ -17,14 +17,18 @@ use althar_shell::places::repositories::{
 };
 use althar_shell::preferences::AppPreferences;
 use althar_shell::preferences::consent::do_not_track;
+use althar_shell::preferences::flags::HeldFlags;
 use althar_shell::preferences::language::languages_offered;
+use althar_shell::report::{Sent, Via};
+use althar_shell::runtime::{Runtime, ToRuntime};
 use althar_shell::services::{Services, packaged};
 use althar_shell::system::clipboard::token_in;
 use althar_shell::system::open::open_external;
 use althar_shell::system::sounds::{SOUNDS, alert_sounds, play_sound};
 use althar_window::host::{
-    AddedFrom, ClonePlace, FoundRepositories, FoundRepository, Host, ImageRefused,
-    NotificationsShown, PickFor, StoragePlace, UpdateGlance,
+    AddedFrom, ClonePlace, Feature, FoundRepositories, FoundRepository, Host, ImageRefused,
+    NotificationsShown, OpenedReport, PickFor, ReportChoices, SentReport, StoragePlace,
+    UpdateGlance,
 };
 use althar_window::shared::items::files::{Attached, Why};
 use althar_window::shared::items::images::{PictureType, ReadImage, picture_url};
@@ -34,8 +38,8 @@ use futures_lite::future::{BoxedLocal, FutureExt};
 use gpui_kit::{App, AsyncApp, PathPromptOptions, SharedString, Task};
 use serde_json::Value;
 
-use crate::Shell;
-use crate::pictures::Sent;
+use crate::pictures::Sent as SentPictures;
+use crate::updating::{Done, UpdateAsk};
 
 /// How long the runtime may take to grant a folder: it only keeps it, unless it is still starting.
 const GRANT_WAIT: Duration = Duration::from_secs(30);
@@ -66,16 +70,26 @@ pub fn show_appearance(chosen: &str, cx: &mut App) {
 
 /// Who hears something move, while they stand.
 type Hearers = Rc<RefCell<Vec<Weak<dyn Fn()>>>>;
+/// What of the app the window's asks reach, beside its services.
+pub struct Reaches {
+    pub flags: Arc<HeldFlags>,
+    pub runtime: Arc<Runtime>,
+    pub updates: async_channel::Sender<UpdateAsk>,
+    /// Each time what a window shows of Althar's update changed.
+    pub update_changes: async_channel::Receiver<()>,
+}
+
+/// The window a report is open for: Althar has one.
+const REPORTS_FROM: u64 = 0;
 
 pub struct AppHost {
     services: Arc<Services>,
+    reaches: Reaches,
     places: DataPlaces,
     /// The repositories offered, by the id the window has for each: only these are granted by id.
     found: Arc<FoundIds>,
     /// What the window reads to send, which it draws from its own bytes until the store has them.
-    sent: Sent,
-    /// The app itself, once it is made: what quits it, for a restart into an update.
-    shell: RefCell<Weak<Shell>>,
+    sent: SentPictures,
     /// Who hears the update move, while they stand.
     update_heard: Hearers,
     _update: Task<()>,
@@ -83,18 +97,17 @@ pub struct AppHost {
 }
 
 impl AppHost {
-    /// The window's host; `update` says each time what a window shows of Althar's update changed.
     pub fn new(
         services: Arc<Services>,
         places: DataPlaces,
-        sent: Sent,
-        update: async_channel::Receiver<()>,
+        sent: SentPictures,
+        reaches: Reaches,
         cx: &App,
     ) -> AppHost {
         let update_heard = Hearers::default();
-        let hears = update_heard.clone();
-        let _update = cx.spawn(async move |_| {
-            while update.recv().await.is_ok() {
+        let (hears, moves) = (update_heard.clone(), reaches.update_changes.clone());
+        let _update = cx.spawn(async move |cx| {
+            while moves.recv().await.is_ok() {
                 let told: Vec<Rc<dyn Fn()>> = {
                     let mut hears = hears.borrow_mut();
                     hears.retain(|one| one.strong_count() > 0);
@@ -103,13 +116,15 @@ impl AppHost {
                 for one in told {
                     one();
                 }
+                // About, which reads it as it draws, says it as it stands now.
+                cx.update(|cx| cx.refresh_windows());
             }
         });
         AppHost {
-            shell: RefCell::default(),
             update_heard,
             _update,
             services,
+            reaches,
             places,
             found: Arc::new(FoundIds::default()),
             sent,
@@ -117,9 +132,14 @@ impl AppHost {
         }
     }
 
-    /// The app, once it is made.
-    pub(crate) fn meet(&self, shell: &Rc<Shell>) {
-        *self.shell.borrow_mut() = Rc::downgrade(shell);
+    /// Asks an update of the app, over once the app lets go of its end.
+    fn of_update(&self, ask: impl FnOnce(Done) -> UpdateAsk) -> BoxedLocal<()> {
+        let (done, over) = async_channel::bounded(1);
+        let _ = self.reaches.updates.try_send(ask(done));
+        async move {
+            let _ = over.recv().await;
+        }
+        .boxed_local()
     }
 
     /// Work that touches the disk or waits on the runtime, off the window's thread.
@@ -458,32 +478,6 @@ impl Host for AppHost {
         self.update_heard.borrow_mut().push(told);
     }
 
-    fn restart_into_update(&self) {
-        // Asked from inside a press: done once that is over.
-        let shell = self.shell.borrow().clone();
-        self.cx
-            .spawn(async move |cx| {
-                if let Some(shell) = shell.upgrade() {
-                    cx.update(|cx| shell.restart_into_update(cx));
-                }
-            })
-            .detach();
-    }
-
-    fn check_for_update(&self) -> BoxedLocal<()> {
-        let (shell, cx) = (self.shell.borrow().clone(), self.cx.clone());
-        async move {
-            let checking = shell
-                .upgrade()
-                .map(|shell| cx.update(|cx| shell.check_for_updates(cx)));
-            if let Some(checking) = checking {
-                // Closed, once what it found is said.
-                let _ = checking.recv().await;
-            }
-        }
-        .boxed_local()
-    }
-
     fn awake_refused(&self) -> bool {
         self.services.attention().awake_refused()
     }
@@ -522,6 +516,70 @@ impl Host for AppHost {
             StoragePlace::Worktrees => &self.places.worktrees,
         };
         open_external(&path.to_string_lossy()).map_err(|error| error.to_string())
+    }
+
+    fn feature(&self, feature: Feature) -> bool {
+        match feature {
+            Feature::Accounts => self.reaches.flags.now().accounts,
+        }
+    }
+
+    fn changes_features(&self) -> bool {
+        self.reaches.flags.handed().dev
+    }
+
+    fn set_feature(&self, feature: Feature, on: bool) -> BoxedLocal<bool> {
+        let (flags, runtime) = (self.reaches.flags.clone(), self.reaches.runtime.clone());
+        self.behind(move || match flags.set(feature.as_str(), &on.into()) {
+            Ok(now) => {
+                // Acted on at once, in the runtime.
+                runtime.post(ToRuntime::Accounts { on: now.accounts });
+                true
+            }
+            Err(error) => {
+                eprintln!("a feature flag wasn't kept: {error:?}");
+                false
+            }
+        })
+    }
+
+    /// With no picture of the window: GPUI takes one only in a test build.
+    fn open_report(&self, context: Value) -> Option<OpenedReport> {
+        let opened = self.services.reports().open(REPORTS_FROM, &context, None);
+        Some(OpenedReport {
+            report_id: opened.report_id,
+            email: opened.email,
+            by_mail: opened.via == Via::Mail,
+        })
+    }
+
+    fn report_preview(&self, report_id: &str) -> BoxedLocal<Option<Value>> {
+        let (services, id) = (self.services.clone(), report_id.to_owned());
+        self.behind(move || services.reports().preview(&id).ok())
+    }
+
+    fn send_report(&self, report_id: &str, choices: ReportChoices) -> BoxedLocal<SentReport> {
+        let (services, id) = (self.services.clone(), report_id.to_owned());
+        self.behind(move || {
+            let given = serde_json::to_value(choices).unwrap_or_default();
+            match services.reports().send(&id, &given) {
+                Sent::Sent => SentReport::Sent,
+                Sent::Saved { file } => SentReport::Saved(file),
+                Sent::Failed { reason } => SentReport::Failed(Some(reason)),
+            }
+        })
+    }
+
+    fn close_report(&self, report_id: &str) {
+        self.services.reports().close(report_id);
+    }
+
+    fn check_update(&self) -> BoxedLocal<()> {
+        self.of_update(UpdateAsk::Check)
+    }
+
+    fn restart_into_update(&self) -> BoxedLocal<()> {
+        self.of_update(UpdateAsk::Restart)
     }
 
     fn do_not_track(&self) -> bool {

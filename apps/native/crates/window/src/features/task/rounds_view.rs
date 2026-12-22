@@ -63,6 +63,8 @@ pub struct Rounds {
     pub shipped: HashSet<String>,
     /// The task is settled: no step of its work offers anything.
     pub over: bool,
+    /// The helpers whose work is open under their rows.
+    helpers: HelperWork,
     /// The names of its pictures an earlier round showed already, by round: a later report's retakes are shown small.
     retakes: HashMap<String, HashSet<String>>,
     /// The thread's last round, turn or wait.
@@ -110,8 +112,6 @@ impl Rounds {
         settled_steps: HashSet<String>,
         shipped: HashSet<String>,
         over: bool,
-        /// The helpers whose work is open under their rows.
-        helpers: HelperWork,
         helpers: HelperWork,
     ) -> Rounds {
         let last_at = blocks.iter().rposition(|block| {

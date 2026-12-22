@@ -1195,6 +1195,10 @@ struct StackKept {
 
 type OnEach = Rc<dyn Fn(&PermissionRequest, &PermissionAnswer, &mut Window, &mut App)>;
 
+/// What a request of a stack says under it, as [`Permission::held`] does for one alone.
+type WaitedOf = Rc<dyn Fn(&PermissionRequest) -> Option<SharedString>>;
+type HeldOf = Rc<dyn Fn(&PermissionRequest) -> Option<AnyElement>>;
+
 /// Several waiting at once, as a stack: one at a time, the rest showing underneath.
 #[derive(IntoElement)]
 pub struct Permissions {
@@ -1204,8 +1208,8 @@ pub struct Permissions {
     on_answer: Option<OnEach>,
     on_undo: Option<OnEach>,
     focus_on_mount: Option<FocusOnMount>,
-    /// What a request's card says beside it, by its id: how long it has waited, and why it has no "always allow".
-    notes: HashMap<SharedString, (Option<SharedString>, Option<AnyElement>)>,
+    held: Option<HeldOf>,
+    waited: Option<WaitedOf>,
     text: PermissionText,
 }
 
@@ -1222,7 +1226,8 @@ impl Permissions {
             on_answer: None,
             on_undo: None,
             focus_on_mount: None,
-            notes: HashMap::new(),
+            held: None,
+            waited: None,
             text: words().kit.thread.permission,
         }
     }
@@ -1234,15 +1239,21 @@ impl Permissions {
         self
     }
 
-    /// What a request's card says beside it, as a lone card's `waited` and `held`: how long it has waited, and why it has
-    /// no "always allow".
-    pub fn note(
+    /// How long a request has waited, beside the one in front.
+    pub fn waited(
         mut self,
-        request: impl Into<SharedString>,
-        waited: Option<SharedString>,
-        held: Option<AnyElement>,
+        waited: impl Fn(&PermissionRequest) -> Option<SharedString> + 'static,
     ) -> Permissions {
-        self.notes.insert(request.into(), (waited, held));
+        self.waited = Some(Rc::new(waited));
+        self
+    }
+
+    /// Why a request has no "always allow", under the one in front.
+    pub fn held(
+        mut self,
+        held: impl Fn(&PermissionRequest) -> Option<AnyElement> + 'static,
+    ) -> Permissions {
+        self.held = Some(Rc::new(held));
         self
     }
 
@@ -1272,7 +1283,8 @@ impl RenderOnce for Permissions {
             on_answer,
             on_undo,
             focus_on_mount,
-            mut notes,
+            held,
+            waited,
             text: t,
         } = self;
         let kept = window.use_keyed_state(named(&id, "stack"), cx, |_, _| StackKept::default());
@@ -1386,7 +1398,6 @@ impl RenderOnce for Permissions {
                 record(next, front.clone(), false, window, cx);
             })
         };
-        let (waited, held) = notes.remove(&current.id).unwrap_or_default();
         let card = Card {
             id: named(&id, format!("card-{}", current.id)),
             request: current,
@@ -1405,8 +1416,8 @@ impl RenderOnce for Permissions {
             } else {
                 focus_on_mount
             },
-            waited,
-            held,
+            waited: waited.and_then(|waited| waited(current)),
+            held: held.and_then(|held| held(current)),
             words: PermissionWords::default(),
             on_answer: on_one,
             on_all: Some(on_all),

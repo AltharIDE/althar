@@ -6,12 +6,14 @@ use std::rc::Rc;
 
 use althar_client::reads::Watch;
 use althar_client::{Read, ReadKey, Workspace};
-use althar_contract::{GetThreadPayload, Lane, ThreadItem, ThreadSnapshot, calls};
+use althar_contract::{
+    AgentTextItemKind, GetThreadPayload, Lane, ThreadItem, ThreadSnapshot, calls,
+};
 use althar_words::words;
 use indexmap::IndexMap;
 
 use crate::model::{Scope, Task};
-use crate::shared::thread::blocks::common;
+use crate::shared::items::model::id_of;
 use crate::shared::thread::parts::notice_words;
 
 /// How many of its latest items it shows.
@@ -39,7 +41,7 @@ pub fn lines_of(items: &[ThreadItem]) -> Vec<Line> {
         .iter()
         .filter_map(|item| {
             let (kind, words) = match item {
-                ThreadItem::AgentMessageItem(said) => {
+                ThreadItem::AgentTextItem(said) if said.kind == AgentTextItemKind::AgentMessage => {
                     let first: Vec<&str> = said.content.text.trim().split('\n').take(3).collect();
                     (LineKind::Spoke, first.join(" "))
                 }
@@ -51,7 +53,7 @@ pub fn lines_of(items: &[ThreadItem]) -> Vec<Line> {
                 _ => return None,
             };
             (!words.is_empty()).then(|| Line {
-                id: common(item).map_or_else(String::new, |common| common.id.to_owned()),
+                id: id_of(item).to_owned(),
                 kind,
                 words,
             })

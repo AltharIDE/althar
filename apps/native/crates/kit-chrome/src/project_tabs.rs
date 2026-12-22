@@ -758,7 +758,7 @@ impl RenderOnce for ProjectTabs {
                     cx,
                 ));
             }
-            pinned = pinned.child(forced_hover(li, forced_li));
+            pinned = pinned.child(heard_hover(li, over, forced_li));
         }
         if let Some(settings) = props.settings {
             let mut button = select(
@@ -852,7 +852,7 @@ impl RenderOnce for ProjectTabs {
                     cx,
                 ));
             }
-            pinned = pinned.child(forced_hover(li, forced_li));
+            pinned = pinned.child(heard_hover(li, over, forced_li));
         }
 
         // The projects' tabs, which scroll where more are open than fit.
@@ -1029,7 +1029,7 @@ impl RenderOnce for ProjectTabs {
             if at == 0 {
                 li = li.element(measure(state.clone(), Edge::First, &kept));
             }
-            tabs = tabs.child(forced_hover(li, tab_forces[at]));
+            tabs = tabs.child(heard_hover(li, over, tab_forces[at]));
         }
         tabs = tabs.element(measure(state.clone(), Edge::List, &kept));
         if let Some(on_reorder) = self.on_reorder.clone() {
@@ -1522,6 +1522,15 @@ fn pointed(
             }
         },
     )
+}
+
+/// A tab that hears the pointer itself ([`pointed`]): it says whether it is under it, so the engine doesn't follow it
+/// too, which would hear it twice on one element.
+fn heard_hover(tab: El, over: bool, forced: forced::Forced) -> El {
+    tab.pointer(althar_kit::control::Pointer {
+        hovered: over || forced.hover,
+        ..Default::default()
+    })
 }
 
 /// A tab as a `States` cell forces it: `.tab:hover`'s rules are what the pointer over it draws.

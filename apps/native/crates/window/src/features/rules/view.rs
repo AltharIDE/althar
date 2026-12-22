@@ -24,6 +24,7 @@ use althar_kit_setup::{
     SettingDrill, SettingFigure, SettingFigures, SettingGroup, SettingItem, SettingItems,
     SettingList, SettingRow, SettingSwitch,
 };
+use althar_store::screens::locale_compare;
 use althar_words::types::{KindWords, ProjectRulesText};
 use althar_words::words;
 use gpui_kit::{AnyElement, App, IntoElement as _, ParentElement as _, SharedString, Window};
@@ -166,7 +167,7 @@ fn in_order(commands: &[CommandRule]) -> Vec<CommandRule> {
     commands.sort_by(|a, b| {
         rank(a.decision)
             .cmp(&rank(b.decision))
-            .then_with(|| a.pattern.to_lowercase().cmp(&b.pattern.to_lowercase()))
+            .then_with(|| locale_compare(&a.pattern, &b.pattern))
     });
     commands
 }
