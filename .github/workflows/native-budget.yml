@@ -72,6 +72,9 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.5
+      # Its folder for what is temporary is said by a short name on Windows (`RUNNER~1`), which git's own paths don't match.
+      - if: runner.os == 'Windows'
+        run: echo "TEMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
       - name: Electron
         run: eval "$ROOT bun run budget ${{ matrix.scenario }} --settle 40 --samples 3 --shots"
       - name: The native app
@@ -92,5 +95,6 @@ jobs:
             apps/native/conformance/out/budget/${{ matrix.scenario }}/*.json
             apps/native/conformance/out/budget/${{ matrix.scenario }}/*.png
             apps/native/conformance/out/budget/${{ matrix.scenario }}/*.log
+            ${{ runner.temp }}/althar-budget/**/profile/logs/*.log
           if-no-files-found: ignore
           retention-days: 14
