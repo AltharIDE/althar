@@ -324,6 +324,12 @@ pub struct Style {
     pub overflow: Point<Overflow>,
     /// How much space (in points) should be reserved for the scrollbars of `Overflow::Scroll` and `Overflow::Auto` nodes.
     pub scrollbar_width: AbsoluteLength,
+    /// How thick its scrollbars are (`scrollbar-width`), where the app shows any; the app's where it says none.
+    pub scrollbar_size: Option<crate::ScrollbarSize>,
+    /// What its scrollbars are painted with (`scrollbar-color`); the app's where it says none.
+    pub scrollbar_color: Option<crate::ScrollbarColor>,
+    /// When its vertical scrollbar has its room (`scrollbar-gutter`): once the content overflows, where it says none.
+    pub scrollbar_gutter: Option<crate::ScrollbarGutter>,
     /// Whether both x and y axis should be scrollable at the same time.
     pub allow_concurrent_scroll: bool,
     /// Whether scrolling should be restricted to the input gesture's axis.
@@ -1065,6 +1071,9 @@ impl Default for Style {
             allow_concurrent_scroll: false,
             restrict_scroll_to_axis: false,
             scrollbar_width: AbsoluteLength::default(),
+            scrollbar_size: None,
+            scrollbar_color: None,
+            scrollbar_gutter: None,
             position: Position::Relative,
             box_sizing: BoxSizing::BorderBox,
             inset: Edges::auto(),

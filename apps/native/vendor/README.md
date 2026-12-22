@@ -367,7 +367,6 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     window's scale, each pixel the mean of those it covers, and made again where it is drawn larger, or at under half. Its
     size is known before. `RenderImage::play`, before `Window::paint_image`, says how large it is drawn and has it drawn
     again once it is there: what paints one without it paints nothing. `as_bytes` decodes all of it for whoever asks.
-
 71. **An element hears its hover by every handler bound to it** (`gpui`). A second `on_hover` took the first's place in a
     release, and stopped a debug build. Each is called now, in the order bound, so a component's own is heard beside the
     one the kit's CSS engine follows the pointer by.
@@ -376,7 +375,6 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     picture, that came to a round corner (patch 55) had every pixel read its record and measure the corners, and an
     opaque one hid nothing under it, which the software renderer pays for. `Scene` draws it as three now, and only the
     rows the corners are in are cut.
-
 73. **What a faded box holds fades as one** (`gpui`, `gpui_renderer_wgpu`, `gpui_platform_apple`,
     `gpui_renderer_d3d11`). Each thing in a box with an `opacity`, or under `with_paint_fade`, was drawn that faded on its
     own, so where two overlapped the lower showed through the upper. `Scene` notes where such a group starts and ends
@@ -385,7 +383,20 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     the group isn't (`LayBack`), in strips where it fades along its box. The rest is drawn as before, as is what fades in
     a layer or a loop. On Linux a frame with one is drawn in a texture of its own, as one with a backdrop is.
 
-74. **Files copied in a file manager are pasted as files on Linux** (`gpui_platform_linux`). The clipboard was read as a
+74. **Scrollbars for whatever scrolls** (`gpui`, `taffy`, `gpui-base`). GPUI scrolled and drew nothing for it. An app
+    that calls `App::set_scrollbars` has one on every scrolling div and list of every window (`elements/scrollbars.rs`),
+    as Chromium draws it and answers the pointer: on Windows and Linux with its arrows, beside the content; on a Mac the
+    system's, over it while it scrolls or beside it always, as the person has set. One beside the content takes its room
+    only where the content overflows, worked out in the same layout (`Style::auto_scrollbars` in Taffy). A list's rows
+    not measured yet stand as tall as the others are on average, so its thumb is true from the start. A text area wraps
+    beside its own, which was `gpui-base`'s (`scrollbars_over`). How far a box with a border scrolls had left the border
+    out, and stopped short of its end by it. What doesn't overflow costs a comparison.
+
+75. **A list scrolled to above an item draws what stands there** (`gpui`). `ListState::scroll_to` with an offset over its
+    item's top, as one brought in with room above it, left that room blank until the person scrolled. The items before it
+    are measured up to the view's top, and the list's place is in the one there.
+
+76. **Files copied in a file manager are pasted as files on Linux** (`gpui_platform_linux`). The clipboard was read as a
     picture or as text alone, so a file manager's files came as their paths' text. Their list (`text/uri-list`) is read
     first, on X11 and on Wayland, with the paths as text beside it for a field that takes no files, as on a Mac; one of
     links is read as text still. A long list dragged in on X11 was cut at 4 KB, and is read whole.

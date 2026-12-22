@@ -1039,6 +1039,8 @@ pub struct App {
     pub(crate) pending_global_notifications: TypeIdHashSet,
     pub(crate) restart_path: Option<PathBuf>,
     pub(crate) restart_arguments: Vec<OsString>,
+    /// The scrollbars every window shows, and whose they are now.
+    pub(crate) scrollbars: Option<(crate::Scrollbars, crate::ScrollbarLook)>,
     pub(crate) layout_id_buffer: Vec<LayoutId>, // We recycle this memory across layout requests.
     pub(crate) propagate_event: bool,
     pub(crate) prompt_builder: Option<PromptBuilder>,
@@ -1166,6 +1168,7 @@ impl App {
                 restart_path: None,
                 restart_arguments: Vec::new(),
                 window_closed_observers: SingleSubscriberSet::new(),
+                scrollbars: None,
                 layout_id_buffer: Default::default(),
                 propagate_event: true,
                 prompt_builder: Some(PromptBuilder::Default),
@@ -2333,6 +2336,28 @@ impl App {
     /// Returns whether the user has configured scrollbars to auto-hide at the platform level.
     pub fn should_auto_hide_scrollbars(&self) -> bool {
         self.platform.should_auto_hide_scrollbars()
+    }
+
+    /// Shows scrollbars in every box that scrolls, of every window; none are shown until an app asks.
+    pub fn set_scrollbars(&mut self, scrollbars: Option<crate::Scrollbars>) {
+        let scrollbars = scrollbars.map(|scrollbars| {
+            let look = crate::ScrollbarLook::of(&scrollbars, self);
+            (scrollbars, look)
+        });
+        if self.scrollbars != scrollbars {
+            self.scrollbars = scrollbars;
+            self.refresh_windows();
+        }
+    }
+
+    /// Whether the app has said which scrollbars its windows show.
+    pub fn shows_scrollbars(&self) -> bool {
+        self.scrollbars.is_some()
+    }
+
+    /// How wide a scrollbar beside content is, for what lays out its own: nothing where none is drawn, or over it.
+    pub fn scrollbar_room(&self) -> Pixels {
+        crate::elements::scrollbar_gutter(&crate::Style::default(), self).right(true)
     }
 
     /// Restarts the application.

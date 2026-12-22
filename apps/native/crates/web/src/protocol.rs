@@ -345,6 +345,9 @@ pub enum FromHelper {
         page: PageId,
         url: String,
         why: String,
+        /// Whether it was the page itself going there, not a request it made.
+        #[serde(default)]
+        going: bool,
     },
     /// A request of a page beside a conversation ended: said of each that failed, and of each to a run on a worker.
     Fetched {

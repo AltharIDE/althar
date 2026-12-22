@@ -17,7 +17,7 @@
 
 use crate::{
     Action, AnyDrag, AnyElement, AnyTooltip, AnyView, App, BackGestureEvent, Bounds, ClickEvent,
-    DispatchPhase, Display, Element, ElementId, Entity, EntityId, ExternalDragPayload,
+    ContentMask, DispatchPhase, Display, Element, ElementId, Entity, EntityId, ExternalDragPayload,
     ExternalDragPayloadSource, FileDropEvent, FocusHandle, Global, GlobalElementId, Hitbox,
     HitboxBehavior, HitboxId, InspectorElementId, IsZero, KeyContext, KeyDownEvent, KeyUpEvent,
     KeyboardButton, KeyboardClickEvent, LayoutId, LongPressEvent, ModifiersChangedEvent,
@@ -26,6 +26,7 @@ use crate::{
     Point, Render, ScrollEvent, SharedString, Size, Style, StyleRefinement, Styled, Task,
     TooltipId, TouchPhase, Visibility, Window, WindowControlArea, point, px, size,
 };
+use super::scrollbars::{self, Scrolling};
 use gpui_util::{ResultExt, collections::FxHashMap};
 use refineable::Refineable;
 use smallvec::SmallVec;
@@ -2242,10 +2243,27 @@ pub(crate) struct AriaProperties {
     pub(crate) column_count: Option<usize>,
 }
 
+/// What a box's own scrollbars move.
+struct ScrolledBox(Rc<RefCell<Point<Pixels>>>);
+
+impl scrollbars::Scrolls for ScrolledBox {
+    fn offset(&self) -> Point<Pixels> {
+        *self.0.borrow()
+    }
+
+    fn scroll_to(&self, offset: Point<Pixels>, _: &mut Window, _: &mut App) {
+        *self.0.borrow_mut() = offset;
+    }
+}
+
 /// The interactivity struct. Powers all of the general-purpose
 /// interactivity in the `Div` element.
 #[derive(Default)]
 pub struct Interactivity {
+    pub(crate) layout_id: Option<LayoutId>,
+    /// What its content shows in, where scrollbars take room beside it.
+    pub(crate) beside_scrollbars: Option<ContentMask<Pixels>>,
+    pub(crate) scrollbars: Option<scrollbars::DrawnScrollbars>,
     /// The element ID of the element. In id is required to support a stateful subset of the interactivity such as on_click.
     pub element_id: Option<ElementId>,
     /// Whether the element was clicked. This will only be present after layout.
@@ -2415,9 +2433,25 @@ impl Interactivity {
 
                 let style = self.compute_style_internal(None, element_state.as_mut(), window, cx);
                 let layout_id = f(style, window, cx);
+                self.layout_id = Some(layout_id);
                 (layout_id, element_state)
             },
         )
+    }
+
+    /// Where what it scrolls is, inside its borders and beside its scrollbars.
+    fn scrolling(&self, bounds: Bounds<Pixels>, style: &Style, window: &Window, cx: &App) -> Scrolling {
+        let border = style.border_widths.to_pixels(window.rem_size());
+        // An app that shows no scrollbars has asked the layout for no room for any.
+        let room = (self.layout_id)
+            .filter(|_| cx.scrollbars.is_some())
+            .map_or(Size::default(), |id| window.scrollbar_room(id));
+        Scrolling {
+            inside: bounds.extend(border.map(|width| -*width)),
+            room,
+            offset: Point::default(),
+            max: Point::default(),
+        }
     }
 
     /// Commit the bounds of this element according to this interactivity state's configured styles.
@@ -2542,10 +2576,33 @@ impl Interactivity {
                                     .set(hitbox.bounds.intersect(&hitbox.content_mask.bounds));
                             }
 
-                            let scroll_offset =
-                                self.clamp_scroll_position(bounds, &style, window, cx);
-                            let result = window.with_element_opacity(style.opacity, |window| {
-                                f(&style, scroll_offset, hitbox, window, cx)
+                            let mut scrolling = (self.scroll_offset.is_some())
+                                .then(|| self.scrolling(bounds, &style, window, cx));
+                            let scroll_offset = self.clamp_scroll_position(
+                                bounds,
+                                &style,
+                                scrolling.as_mut(),
+                                window,
+                                cx,
+                            );
+                            self.beside_scrollbars =
+                                scrolling.as_ref().and_then(Scrolling::beside_scrollbars);
+                            let result = window.with_content_mask(self.beside_scrollbars, |window| {
+                                window.with_element_opacity(style.opacity, |window| {
+                                    f(&style, scroll_offset, hitbox, window, cx)
+                                })
+                            });
+                            self.scrollbars = scrolling.and_then(|scrolling| {
+                                scrollbars::prepaint(
+                                    &style,
+                                    &scrolling,
+                                    || {
+                                        let kept = &mut element_state.as_mut()?.scrollbars;
+                                        Some(kept.get_or_insert_default().clone())
+                                    },
+                                    window,
+                                    cx,
+                                )
                             });
                             (result, element_state)
                         },
@@ -2587,6 +2644,7 @@ impl Interactivity {
         &self,
         bounds: Bounds<Pixels>,
         style: &Style,
+        scrolling: Option<&mut Scrolling>,
         window: &mut Window,
         _cx: &mut App,
     ) -> Point<Pixels> {
@@ -2630,7 +2688,11 @@ impl Interactivity {
             // 0.00000x pixels. As we generally don't benefit from a precision that
             // high for the maximum scroll, we round the scroll max to 2 decimal
             // places here.
-            let padded_content_size = self.content_size + padding_size;
+            let mut padded_content_size = self.content_size + padding_size;
+            if let Some(scrolling) = &scrolling {
+                let borders = bounds.size - scrolling.inside.size;
+                padded_content_size = padded_content_size + borders + scrolling.room;
+            }
             let scroll_max = Point::from(padded_content_size - bounds.size)
                 .map(round_to_two_decimals)
                 .max(&Default::default());
@@ -2648,6 +2710,10 @@ impl Interactivity {
             if let Some(mut scroll_handle_state) = tracked_scroll_handle {
                 scroll_handle_state.max_offset = scroll_max;
                 scroll_handle_state.bounds = bounds;
+            }
+            if let Some(scrolling) = scrolling {
+                scrolling.offset = *scroll_offset;
+                scrolling.max = scroll_max;
             }
 
             *scroll_offset
@@ -2774,7 +2840,14 @@ impl Interactivity {
                                         }
 
                                         window.stack_content();
-                                        f(&style, window, cx);
+                                        window.with_content_mask(self.beside_scrollbars, |window| {
+                                            f(&style, window, cx)
+                                        });
+                                        if let Some(drawn) = self.scrollbars.take()
+                                            && let Some(offset) = self.scroll_offset.clone()
+                                        {
+                                            drawn.paint(Rc::new(ScrolledBox(offset)), window, cx);
+                                        }
 
                                         if let Some(_hitbox) = hitbox {
                                             #[cfg(any(feature = "inspector", debug_assertions))]
@@ -3800,6 +3873,7 @@ pub struct InteractiveElementState {
     pub(crate) pending_keyboard_down: Option<Rc<RefCell<Option<u64>>>>,
     pub(crate) scroll_offset: Option<Rc<RefCell<Point<Pixels>>>>,
     ongoing_scroll: Option<Rc<RefCell<OngoingScroll>>>,
+    scrollbars: Option<scrollbars::KeptScrollbars>,
     pub(crate) active_tooltip: Option<Rc<RefCell<Option<ActiveTooltip>>>>,
     /// The bounds of the element's hitbox in the latest prepaint, used to check whether a pending
     /// or visible tooltip is still hovered after the element has moved.
