@@ -9,3 +9,5 @@ mod aside_card;
 pub use aside_card::*;
 mod task_ask;
 pub use task_ask::*;
+mod setting_change;
+pub use setting_change::*;
