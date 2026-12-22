@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use althar_client::{Failed, Workspace};
-use althar_contract::{Call, IssueChangesCard, IssueDraftCard, calls};
+use althar_contract::{Call, IssueChangesCard, IssueDraftCard, ReviewVerdict, calls};
 use futures_lite::future::{BoxedLocal, FutureExt};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -56,6 +56,46 @@ impl<T: Head> ChangesActions for Conversation<T> {
     }
 }
 
+/// What the person does to a review its lead drafted.
+trait ReviewActions {
+    fn change(&self, draft_id: &str, edit: Value) -> BoxedLocal<bool>;
+    fn post(&self, draft_id: &str, revision: Option<i64>, automation: Option<&str>);
+    fn discard(&self, draft_id: &str);
+}
+
+impl<T: Head> ReviewActions for Conversation<T> {
+    fn change(&self, draft_id: &str, edit: Value) -> BoxedLocal<bool> {
+        self.change_review_draft(draft_id, edit)
+    }
+
+    fn post(&self, draft_id: &str, revision: Option<i64>, automation: Option<&str>) {
+        self.post_review(draft_id, revision, automation);
+    }
+
+    fn discard(&self, draft_id: &str) {
+        self.discard_review(draft_id);
+    }
+}
+
+/// What the person chose of a review drafted, shown until the change is read back.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Reviewing {
+    pub verdict: Option<ReviewVerdict>,
+    /// The comments kept, or dropped, by their ids.
+    pub kept: HashMap<String, bool>,
+    /// Its words are being saved.
+    pub saving: bool,
+}
+
+/// Auto's move of a lead to a lighter model, as the person last pressed it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Moving {
+    /// Turned back for this task, or put again: until the thread says so.
+    pub kept: Option<bool>,
+    pub busy: bool,
+    pub error: Option<String>,
+}
+
 /// A press on a card, as it was then: over once it reads otherwise.
 #[derive(Clone, Debug, Default)]
 struct Pressed {
@@ -71,6 +111,9 @@ struct Inner {
     workspace: Rc<Workspace>,
     drafting: Rc<dyn DraftActions>,
     changing: Rc<dyn ChangesActions>,
+    reviewing: Rc<dyn ReviewActions>,
+    reviews: State<HashMap<String, Reviewing>>,
+    moves: State<HashMap<String, Moving>>,
     pressed: State<HashMap<String, Pressed>>,
     drafts: RefCell<HashMap<String, (IssueDraftCard, Rc<DraftCard>)>>,
     scope: Scope,
@@ -86,6 +129,9 @@ impl Cards {
             workspace,
             drafting: Rc::new(conversation.clone()),
             changing: Rc::new(conversation.clone()),
+            reviewing: Rc::new(conversation.clone()),
+            reviews: State::new(HashMap::new(), scope),
+            moves: State::new(HashMap::new(), scope),
             pressed: State::new(HashMap::new(), scope),
             drafts: RefCell::default(),
             scope: scope.clone(),
@@ -111,6 +157,138 @@ impl Cards {
 
     pub fn changes(&self, changes: &IssueChangesCard) -> ChangesCard {
         ChangesCard::new(changes.clone(), self.0.changing.clone())
+    }
+
+    /// A review drafted, as the person last chose of it.
+    pub fn reviewing(&self, draft_id: &str) -> Reviewing {
+        self.0
+            .reviews
+            .read(|reviews| reviews.get(draft_id).cloned().unwrap_or_default())
+    }
+
+    /// Changes a review: `show` from the press, let go of by `back` once it is read back.
+    fn change_review(
+        &self,
+        draft_id: &str,
+        edit: Value,
+        show: impl FnOnce(&mut Reviewing),
+        back: impl FnOnce(&mut Reviewing) + 'static,
+    ) {
+        self.0
+            .reviews
+            .update(|reviews| show(reviews.entry(draft_id.to_owned()).or_default()));
+        let sent = self.0.reviewing.change(draft_id, edit);
+        let (reviews, id) = (self.0.reviews.clone(), draft_id.to_owned());
+        self.0.scope.detach(async move {
+            sent.await;
+            reviews.update(|reviews| {
+                if let Some(one) = reviews.get_mut(&id) {
+                    back(one);
+                    if *one == Reviewing::default() {
+                        reviews.remove(&id);
+                    }
+                }
+            });
+        });
+    }
+
+    pub fn choose_verdict(&self, draft_id: &str, verdict: ReviewVerdict) {
+        self.change_review(
+            draft_id,
+            json!({ "verdict": verdict }),
+            |one| one.verdict = Some(verdict),
+            |one| one.verdict = None,
+        );
+    }
+
+    /// Keeps one of a review's comments, or drops it.
+    pub fn keep_comment(&self, draft_id: &str, comment: &str, kept: bool) {
+        let id = comment.to_owned();
+        self.change_review(
+            draft_id,
+            json!({ "comments": [{ "id": comment, "kept": kept }] }),
+            |one| {
+                one.kept.insert(comment.to_owned(), kept);
+            },
+            move |one| {
+                one.kept.remove(&id);
+            },
+        );
+    }
+
+    /// Rewords a review: its summary, and each comment changed, by its id.
+    pub fn reword_review(&self, draft_id: &str, summary: &str, comments: &[(String, String)]) {
+        let comments: Vec<Value> = comments
+            .iter()
+            .map(|(id, body)| json!({ "id": id, "body": body }))
+            .collect();
+        self.change_review(
+            draft_id,
+            json!({ "summary": summary, "comments": comments }),
+            |one| one.saving = true,
+            |one| one.saving = false,
+        );
+    }
+
+    /// Posts a review as its card shows it; `from_now`, by its automation's id, its next ones post themselves.
+    pub fn post_review(&self, draft_id: &str, revision: Option<i64>, from_now: Option<&str>) {
+        self.0.reviewing.post(draft_id, revision, from_now);
+    }
+
+    pub fn discard_review(&self, draft_id: &str) {
+        self.0.reviewing.discard(draft_id);
+    }
+
+    /// Auto's move of a lead, as the person last pressed it; `kept` is what the thread says.
+    pub fn moving(&self, id: &str, kept: bool) -> Moving {
+        let mut one = self
+            .0
+            .moves
+            .read(|moves| moves.get(id).cloned().unwrap_or_default());
+        one.kept = Some(one.kept.unwrap_or(kept));
+        one
+    }
+
+    /// Turns back Auto's move of the lead to a lighter model for this task (`keep`), or puts it again.
+    pub fn keep_model(&self, id: &str, keep: bool) {
+        self.0.moves.update(|moves| {
+            moves.insert(
+                id.to_owned(),
+                Moving {
+                    kept: Some(keep),
+                    busy: true,
+                    error: None,
+                },
+            );
+        });
+        let calls = self.0.workspace.calls().clone();
+        let (moves, item) = (self.0.moves.clone(), id.to_owned());
+        self.0.scope.detach(async move {
+            let asked = json!({ "itemId": item });
+            let sent: Result<(), Failed> = async {
+                if keep {
+                    let payload = command::<calls::KeepTheModel>(asked)?;
+                    calls.call::<calls::KeepTheModel>(payload).await.map(|_| ())
+                } else {
+                    let payload = command::<calls::UndoTheModelMove>(asked)?;
+                    calls
+                        .call::<calls::UndoTheModelMove>(payload)
+                        .await
+                        .map(|_| ())
+                }
+            }
+            .await;
+            moves.update(|moves| {
+                let Some(one) = moves.get_mut(&item) else {
+                    return;
+                };
+                one.busy = false;
+                if let Err(failed) = sent {
+                    one.kept = None;
+                    one.error = Some(failed.words());
+                }
+            });
+        });
     }
 
     /// Whether a card was pressed and hasn't come back changed since.
