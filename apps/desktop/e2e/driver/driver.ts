@@ -38,6 +38,7 @@ function check(value: unknown) {
 export const expect = Object.assign(check, {
   poll: playwrightExpect.poll,
   soft: playwrightExpect.soft,
+  arrayContaining: (held: ReadonlyArray<unknown>): unknown => playwrightExpect.arrayContaining([...held]),
   any: (made: unknown): unknown => playwrightExpect.any(made),
   stringMatching: (said: string | RegExp): unknown => playwrightExpect.stringMatching(said),
 })

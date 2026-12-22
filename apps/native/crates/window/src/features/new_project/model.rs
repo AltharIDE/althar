@@ -8,8 +8,8 @@ use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use althar_client::Workspace;
 use althar_client::reads::{Read, Watch, keys};
+use althar_client::{HERE, Workspace};
 use althar_contract::{
     ConnectionList, Lane, Product, ProjectInk, ProjectList, ProjectRepository, ProjectSummary,
     RepositoryOwner, Service, TrackerContainer,
@@ -21,10 +21,11 @@ use super::setup::{Choices, Setup, SetupReads, choices, setup, words_of};
 use crate::features::connections::walk::{Connect, Opens};
 use crate::host::{ClonePlace, FoundRepository, Hosted};
 use crate::model::{Scope, State};
+use crate::shared::repositories::folders::Folders;
 use crate::shared::repositories::host_lists::{HostLists, Look};
 use crate::shared::repositories::host_repositories::{HostRepositories, same_repository};
 use crate::shared::repositories::remotes::{changes_on, code_host_of, remote_of};
-use crate::shared::words::{Brand, ink_for, product_brand, workspace_name};
+use crate::shared::words::{Brand, WorkspaceName, ink_for, product_brand, workspace_name};
 
 /// How many found repositories show before the rest are asked for.
 const FIRST: usize = 4;
@@ -119,9 +120,21 @@ struct Watching {
     asked_place: bool,
 }
 
+/// What another computer's workspace found on its disk: none while it looks.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct There {
+    pub repositories: Option<Vec<FoundRepository>>,
+    /// It couldn't look just now.
+    pub failed: bool,
+    pub picked: Vec<String>,
+}
+
 pub struct NewProjectModel {
     workspace: Rc<Workspace>,
     host: Hosted,
+    folders: Folders,
+    /// The computer its workspace is on, as the page names it; `away`, another computer's workspace's name.
+    place: WorkspaceName,
     scope: Scope,
     drafting: Drafting,
     projects: Watch<ProjectList>,
@@ -225,14 +238,20 @@ fn findings_of(
 }
 
 impl NewProjectModel {
-    pub fn new(workspace: Rc<Workspace>, host: Hosted, scope: &Scope) -> Rc<NewProjectModel> {
-        NewProjectModel::with(workspace, host, Draft::new(), scope)
+    pub fn new(
+        workspace: Rc<Workspace>,
+        host: Hosted,
+        away: Option<&str>,
+        scope: &Scope,
+    ) -> Rc<NewProjectModel> {
+        NewProjectModel::with(workspace, host, away, Draft::new(), scope)
     }
 
     /// On a draft made already, for a test that says its id.
     pub fn with(
         workspace: Rc<Workspace>,
         host: Hosted,
+        away: Option<&str>,
         draft: Draft,
         scope: &Scope,
     ) -> Rc<NewProjectModel> {
@@ -249,6 +268,8 @@ impl NewProjectModel {
             watching: RefCell::new(Watching::default()),
             connecting: Rc::new(State::new(None, scope)),
             refocus: Rc::new(Cell::new(false)),
+            folders: Folders::of(&workspace, host.clone()),
+            place: workspace_name(workspace.id != HERE, away),
             workspace,
             host,
             scope: scope.clone(),
@@ -337,7 +358,7 @@ impl NewProjectModel {
         // Where a clone goes unless the person chooses: read once, as where people keep code changes seldom.
         if chosen.way == Way::Clone && !watching.asked_place {
             watching.asked_place = true;
-            let (usual, place) = (self.usual.clone(), self.host.clone_place());
+            let (usual, place) = (self.usual.clone(), self.folders.clone_place());
             self.scope.detach(async move {
                 let place = place.await;
                 if place.is_some() {
@@ -365,7 +386,7 @@ impl NewProjectModel {
                     .as_ref()
                     .is_some_and(|(_, watch)| watch.failed().is_some()),
                 containers: containers.as_ref().map(|all| all.as_slice()),
-                here: &workspace_name(false, None).name,
+                here: &self.place.name,
             },
         )
     }
@@ -452,7 +473,11 @@ impl NewProjectModel {
             taken,
             made_of,
             reading: chosen.way != Way::Clone && !draft.reading.is_empty(),
-            found: on_folders.then(|| self.offered(&draft, &roots)).flatten(),
+            // Beside the folders chosen, what this computer has named like it; on another computer's workspace, its list
+            // is the way in itself.
+            found: (on_folders && !self.place.remote)
+                .then(|| self.offered(&draft, &roots))
+                .flatten(),
             findings: if on_folders {
                 findings_of(&mine, list, in_project)
             } else {
@@ -565,6 +590,57 @@ impl NewProjectModel {
 
     pub fn choose_clone_into(&self) {
         self.drafting.choose_clone_into();
+    }
+
+    /// The computer its workspace is on, as the page names it.
+    pub fn place(&self) -> &WorkspaceName {
+        &self.place
+    }
+
+    /// Whether the workspace is from before windows made projects there: nothing on the page would work on it.
+    pub fn older(&self) -> bool {
+        !self.folders.can_say()
+    }
+
+    /// The repositories the workspace found on its own disk, with those picked: the way in from a folder there, where
+    /// there is no picker.
+    pub fn there(&self) -> There {
+        let mut there = self.lists.look().read(|look| match look {
+            Look::Looking => There::default(),
+            Look::Failed => There {
+                failed: true,
+                repositories: Some(Vec::new()),
+                ..There::default()
+            },
+            Look::Found(found) => There {
+                repositories: Some(found.repositories.clone()),
+                ..There::default()
+            },
+        });
+        let draft = self.drafting.draft.get();
+        there.picked = (draft.brought(Way::Folder))
+            .filter_map(|folder| folder.found.clone())
+            .chain(draft.reading.iter().filter_map(|one| one.found.clone()))
+            .collect();
+        drop(draft);
+        there
+    }
+
+    /// Ticks one found on the workspace, or leaves it out.
+    pub fn pick(&self, id: &str) {
+        let kept = self.drafting.draft.read(|draft| {
+            (draft.folders.iter())
+                .find(|folder| folder.found.as_deref() == Some(id))
+                .map(|folder| folder.path.clone())
+        });
+        match kept {
+            Some(path) => self.leave_out(&path),
+            None => self.add(id),
+        }
+    }
+
+    pub fn look_again(&self) {
+        self.lists.look_again();
     }
 
     /// Adds a repository found, by its id.

@@ -143,16 +143,14 @@ const UNSEEN = 2
 const startsIn = (box: Box, line: Box) =>
   holds({ x: box.x - UNSEEN, y: box.y - UNSEEN, width: box.width + UNSEEN * 2, height: box.height + UNSEEN * 2 }, line)
 
-/** The lines of text painted inside a part. */
-const linesIn = (tree: Tree, element: Element) =>
-  tree.texts.flatMap(runsOf).filter((line) => paintedIn(element, line) || (!line.visible && startsIn(element.bounds, line.bounds)))
+/** Whether a line is a part's to be read: over it, or kept in it for a screen reader. */
+const readIn = (element: Element, line: Line) => paintedIn(element, line) || (!line.visible && startsIn(element.bounds, line.bounds))
 
-/** The lines painted in a part that are scrolled or cut out of its sight, which the web's text content has too. */
-const outOfSight = (tree: Tree, element: Element) =>
-  tree.texts
-    .filter((line) => paintedAs(element, line) && !holds(element.bounds, centre(line.bounds)))
-    .filter((line) => line.visible || !startsIn(element.bounds, line.bounds))
-    .flatMap(runsOf)
+/** The lines of text painted inside a part. */
+const linesIn = (tree: Tree, element: Element) => tree.texts.flatMap(runsOf).filter((line) => readIn(element, line))
+
+/** Whether a line of a part is scrolled or cut out of its sight, which the web's text content has too. */
+const outOfSight = ({ bounds }: Element, line: Line) => !line.visible || !holds(bounds, centre(line.bounds))
 
 /** Whether two lines stand on one row. */
 const onOneRow = (one: Box, other: Box) => Math.abs(centre(one).y - centre(other).y) < Math.min(one.height, other.height) / 2
@@ -189,8 +187,9 @@ export const textOf = (tree: Tree, found: Found): string =>
  * scrolled away lies on the rows of what is over it.
  */
 const allIn = (tree: Tree, element: Element): ReadonlyArray<Line> => {
-  const [seen, unseen] = [linesIn(tree, element), outOfSight(tree, element)]
-  return unseen.length === 0 ? inReadingOrder(seen) : [...seen, ...unseen].toSorted((one, other) => (one.at ?? 0) - (other.at ?? 0))
+  const lines = tree.texts.flatMap(runsOf).filter((line) => readIn(element, line) || paintedAs(element, line))
+  if (!lines.some((line) => outOfSight(element, line))) return inReadingOrder(lines)
+  return lines.toSorted((one, other) => (one.at ?? 0) - (other.at ?? 0))
 }
 
 /**
@@ -234,6 +233,12 @@ export const boundsOf = (found: Found): Box => ('line' in found ? found.line.bou
 
 export const visibleOf = (found: Found): boolean => ('line' in found ? found.line.visible : found.element.visible)
 
+/** Whether a part is laid out past the window's top or bottom, to be scrolled to: visible, as Playwright has it. */
+export const past = (now: Tree, found: Found): boolean => {
+  const box = boundsOf(found)
+  return (box.y >= now.height || box.y + box.height <= 0) && box.width > 0 && box.height > 0
+}
+
 /** What Playwright's `getAttribute` reads of a part, for the ARIA states the tree has. */
 export const attributeOf = (found: Found, name: AriaAttribute): string | null => {
   if ('line' in found) return null
@@ -254,13 +259,19 @@ export const attributeOf = (found: Found, name: AriaAttribute): string | null =>
 }
 
 /** Whether `inner` is inside `outer`: `undefined` is the whole window. */
-const inside = (outer: Found | undefined, inner: Found): boolean => {
+const inside = (tree: Tree, outer: Found | undefined, inner: Found): boolean => {
   if (outer === undefined) return true
   if ('line' in outer) return false
-  if ('line' in inner) return paintedIn(outer.element, inner.line) || paintedAs(outer.element, inner.line)
-  const { path } = outer.element
-  return inner.element.path.length > path.length && path.every((id, index) => inner.element.path[index] === id)
+  const { element } = outer
+  if (!('line' in inner)) return under(element, inner.element)
+  const { line } = inner
+  if (paintedIn(element, line) || paintedAs(element, line)) return true
+  // Scrolled out of it, a line stands past its box: it is still inside where a part of it that scrolled out holds it.
+  return !line.visible && tree.elements.some((part) => !part.visible && under(element, part) && paintedIn(part, line))
 }
+
+/** Whether a part is under another in the window's elements. */
+const under = ({ path }: Element, part: Element) => part.path.length > path.length && path.every((id, index) => part.path[index] === id)
 
 /** In the window's order: top to bottom, then left to right, each once. */
 const ordered = (found: ReadonlyArray<Found>): Array<Found> => {
@@ -382,7 +393,7 @@ export const resolve = (tree: Tree, steps: ReadonlyArray<Step>, from?: Found): A
     const scopes = found
     if (step.by === 'role' || step.by === 'text' || step.by === 'label' || step.by === 'placeholder') {
       const candidates = candidatesOf(tree, step)
-      found = ordered(candidates.filter((candidate) => scopes.some((scope) => inside(scope, candidate))))
+      found = ordered(candidates.filter((candidate) => scopes.some((scope) => inside(tree, scope, candidate))))
     } else {
       const some = found.filter((one): one is Found => one !== undefined)
       if (step.by === 'inked') found = some.filter((one) => 'element' in one && one.element.attrs?.['data-inked'] !== undefined)
@@ -396,7 +407,7 @@ export const resolve = (tree: Tree, steps: ReadonlyArray<Step>, from?: Found): A
           (one) =>
             (hasText === undefined || matches(textOf(tree, one), hasText)) &&
             (has === undefined || resolve(tree, has, one).length > 0) &&
-            (visible === undefined || visibleOf(one) === visible),
+            (visible === undefined || (visibleOf(one) || past(tree, one)) === visible),
         )
       }
     }
