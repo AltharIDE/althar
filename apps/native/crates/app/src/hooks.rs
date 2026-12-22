@@ -57,7 +57,11 @@
 //!   the Dock's icon pressed as it goes, or once it is gone;
 //! - `reopen`: presses the Dock's icon, which brings the window forward, or opens it again where none is;
 //! - `choose folder ["<path>", …]`: what the folder picker answers from now on, as the specs answer Electron's
-//!   (`dialog.showOpenDialog` replaced), taken by [`chosen_folders`].
+//!   (`dialog.showOpenDialog` replaced), taken by [`chosen_folders`];
+//! - `drop <x> <y> ["<path>", …]`: files dragged over the window and dropped there, as from the desktop;
+//! - `save into <path>`: the folder what is saved goes in from now on, under the name its dialog offers
+//!   (`dialog.showSaveDialog` replaced);
+//! - `saves`: where each save was offered to go, in order.
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -82,8 +86,9 @@ use althar_window::views::{Screen, TaskScreen, WindowView};
 use gpui_kit::driver::Session;
 use gpui_kit::test::{ElementSnapshot, TestQueryExt, TestWindowExt};
 use gpui_kit::{
-    AnyWindowHandle, App, AppContext as _, AsyncApp, Bounds, Context, Entity, IntoElement,
-    PaintedText, ParentElement as _, Pixels, Render, Styled as _, Window, div, px,
+    AnyWindowHandle, App, AppContext as _, AsyncApp, Bounds, Context, Entity, ExternalPaths,
+    FileDropEvent, IntoElement, PaintedText, ParentElement as _, Pixels, PlatformInput, Render,
+    Styled as _, Window, div, px,
 };
 use serde_json::{Value, json};
 
@@ -115,6 +120,17 @@ pub fn keeps_shown(path: &std::path::Path) -> bool {
 
 /// The folders the folder picker answers with, once a spec has said (`choose folder`).
 static CHOSEN: Mutex<Option<Vec<PathBuf>>> = Mutex::new(None);
+
+/// The folder saves go in, once a spec has said (`save into`), and where each was offered to go.
+static SAVES: Mutex<Option<(PathBuf, Vec<PathBuf>)>> = Mutex::new(None);
+
+/// Where a save goes in a test build, where a spec has said: its dialog, which would open on `offered`, isn't.
+pub fn saved_into(offered: &std::path::Path) -> Option<PathBuf> {
+    let mut saves = SAVES.lock().ok()?;
+    let (into, all) = saves.as_mut()?;
+    all.push(offered.to_owned());
+    Some(into.clone())
+}
 
 /// What the folder picker answers in a test build, where a spec has said (`choose folder`): the shell's picker asks it
 /// before the system's, as Electron's main has its dialog replaced.
@@ -413,6 +429,22 @@ async fn run(
 ) -> String {
     let words: Vec<&str> = line.split_whitespace().collect();
     // Paths can hold spaces: the rest of the line is a JSON list of them, or one path.
+    if let Some(into) = line.trim().strip_prefix("save into ") {
+        if let Ok(mut saves) = SAVES.lock() {
+            *saves = Some((into.into(), Vec::new()));
+        }
+        return said(Ok(json!({ "into": into })));
+    }
+    if let Some(rest) = line.trim().strip_prefix("drop ") {
+        return said(dropped(rest, window, cx));
+    }
+    if line.trim() == "saves" {
+        let offered = SAVES
+            .lock()
+            .ok()
+            .and_then(|saves| Some(saves.as_ref()?.1.clone()));
+        return said(Ok(json!({ "offered": offered.unwrap_or_default() })));
+    }
     if let Some(rest) = line.trim().strip_prefix("choose folder") {
         let answer = chosen(rest).map(|folders| {
             let said = json!({ "folders": folders });
@@ -592,6 +624,36 @@ fn said(answer: Result<Value, String>) -> String {
     }
 }
 
+/// Files dragged over the window and dropped at a place of it: `<x> <y> ["<path>", …]`.
+fn dropped(rest: &str, window: AnyWindowHandle, cx: &mut AsyncApp) -> Result<Value, String> {
+    let mut parts = rest.splitn(3, ' ');
+    let mut at = || parts.next()?.parse::<f32>().ok();
+    let (Some(x), Some(y)) = (at(), at()) else {
+        return Err("drop names where, x then y".into());
+    };
+    let paths: Vec<PathBuf> = serde_json::from_str(parts.next().unwrap_or_default())
+        .map_err(|error| format!("drop's paths aren't a JSON list: {error}"))?;
+    let position = gpui_kit::point(px(x), px(y));
+    let events = [
+        FileDropEvent::Entered {
+            position,
+            paths: ExternalPaths(paths.into_iter().collect()),
+        },
+        FileDropEvent::Pending { position },
+        FileDropEvent::Submit { position },
+    ];
+    for event in events {
+        cx.update(|cx| {
+            window.update(cx, |_, window, cx| {
+                window.dispatch_event(PlatformInput::FileDrop(event), cx);
+                window.refresh();
+            })
+        })
+        .map_err(|_| "the window has closed".to_owned())?;
+    }
+    Ok(json!({}))
+}
+
 /// The folders `choose folder` names: a JSON list of paths, or one path, the rest of the line.
 fn chosen(rest: &str) -> Result<Vec<PathBuf>, String> {
     let rest = rest.trim();
@@ -701,6 +763,7 @@ fn element(element: &ElementSnapshot, node: Option<&observe::Node>) -> Value {
     if let Some(node) = node {
         // The lines painted before it are of what is under it; and what it is seen through.
         said["from"] = node.lines.start.into();
+        said["to"] = node.lines.end.into();
         said["clip"] = bounds(node.clip);
         if let Some(level) = node.node.level() {
             said["level"] = level.into();
