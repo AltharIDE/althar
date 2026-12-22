@@ -87,6 +87,8 @@ pub fn chosen_folders() -> Option<Vec<PathBuf>> {
 
 /// Starts the driver where `ALTHAR_DRIVER` asks for one.
 pub fn start(window: AnyWindowHandle, shell: Rc<Shell>, edge: Option<Rc<Edge>>, cx: &mut App) {
+    // Only the frame a `tree` is read from: what an app draws besides would be kept for ever.
+    observe::record(false);
     let Some(asked) = std::env::var("ALTHAR_DRIVER")
         .ok()
         .filter(|asked| !asked.is_empty())
@@ -109,8 +111,6 @@ pub fn start(window: AnyWindowHandle, shell: Rc<Shell>, edge: Option<Rc<Edge>>, 
         eprintln!("the driver can't listen: {error}");
         return;
     }
-    // Only the frame a `tree` is read from: what an app draws besides would be kept for ever.
-    observe::record(false);
     let mut session = Session::new();
     session.add_window(window);
     cx.spawn(async move |cx: &mut AsyncApp| {

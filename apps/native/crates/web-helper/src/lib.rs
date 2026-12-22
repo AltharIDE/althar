@@ -154,6 +154,10 @@ pub fn run(sandbox: *mut c_void) -> i32 {
     let _ = std::fs::create_dir_all(&cache);
     let exe = std::env::current_exe().unwrap_or_default();
     let sandboxed = sandbox::usable(&cef_dir, sandbox);
+    #[cfg(target_os = "macos")]
+    if sandboxed {
+        sandbox::let_in(&cef_dir);
+    }
     if !sandboxed {
         eprintln!(
             "althar-web-helper: this system gives Chromium no sandbox: pages run without one"
