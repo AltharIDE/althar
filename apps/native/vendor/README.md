@@ -311,6 +311,27 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
    waits until it quits (`App::quit`) or goes on (`App::stay`): `applicationShouldTerminate:` answers later, and
    `WM_QUERYENDSESSION` holds the session with a reason Windows shows.
 
+55. **A box can blur what is behind it** (`gpui`, `gpui_renderer_wgpu`, `gpui_platform_apple`): CSS's
+    `backdrop-filter: blur() saturate()`, as `Style::backdrop` or `Window::paint_backdrop`. The renderers drew a frame in
+    one pass, which can't read what it draws. A frame with such a box ends its pass there, halves what is under the box
+    until its blur is 4px of standard deviation or less, blurs that across and down, mirrored at the box's edges as
+    Chromium does, and goes on in a pass that starts with the box, cut to its corners. A frame with none is drawn as it
+    was, in one pass, and nothing is made for it.
+
+    What it costs while one shows: about a third of the box's own pixels in textures (4 bytes each: 1.2 MB for a panel
+    360 by 600 at 2x), let go with the frame that shows none. On Linux and Windows a window's own texture can't be read,
+    so the frame is drawn in one as large and copied: 4 bytes a pixel more, 5 MB for a window 1440 by 900 at 1x and
+    21 MB at 2x. On macOS the drawable is read, so there is no such texture, but the layer can't be compressed for the
+    display meanwhile (`framebufferOnly`). A paint fade doesn't cut one. This also gives a macOS test of the renderer's
+    own a field it has lacked since 54.
+
+56. **Text on Linux is corrected as Skia corrects it, and icons aren't** (`gpui`, `gpui_renderer_wgpu`). A glyph's
+    coverage went through DirectWrite's contrast and gamma, for every platform `gpui_renderer_wgpu` draws, which made
+    text on Linux 2% to 9% heavier than Chromium's, most where it is light on dark. There it goes through Skia's now, with
+    Chromium's gamma (1.2) and contrast (0.2) for Linux. `GPUI_FONTS_*` still asks for the other. An icon is a shape and
+    not text, so its coverage is drawn as it is, as a browser fills a path, on every platform
+    (`SpriteAnimationId::of_a_shape`). Windows' text keeps DirectWrite's.
+
 ### What the patches don't do yet
 
 - **DirectWrite varies a font on `wght` alone**: patch 27 draws the weight asked for; a font's other axes (`opsz`,

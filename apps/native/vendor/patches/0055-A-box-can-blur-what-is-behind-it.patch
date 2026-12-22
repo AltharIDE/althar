@@ -1,0 +1,2169 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 22 Dec 2026 14:55:50 +0000
+Subject: [PATCH 55/55] A box can blur what is behind it
+
+The renderers drew a frame in one pass, which can't read what it draws. A
+frame with a backdrop ends its pass there, halves what is under the box until
+its blur is a few pixels wide, blurs it across and down, and goes on in a pass
+that starts with the box. A frame with none is drawn in one pass, as it was,
+and nothing is made for it.
+---
+ gpui/src/bounds_tree.rs                       |   3 +-
+ gpui/src/scene.rs                             | 132 +++++-
+ gpui/src/style.rs                             |  17 +
+ gpui/src/window.rs                            |  55 ++-
+ gpui_platform_apple/src/backdrop.rs           | 345 ++++++++++++++
+ .../src/gpui_platform_apple.rs                |   1 +
+ gpui_platform_apple/src/metal_renderer.rs     | 200 ++++++--
+ gpui_platform_apple/src/shaders.metal         | 120 +++++
+ gpui_renderer_wgpu/src/backdrop.rs            | 448 ++++++++++++++++++
+ gpui_renderer_wgpu/src/gpui_renderer_wgpu.rs  |   1 +
+ gpui_renderer_wgpu/src/shaders_backdrop.wgsl  | 103 ++++
+ gpui_renderer_wgpu/src/wgpu_renderer.rs       | 223 ++++++++-
+ 12 files changed, 1573 insertions(+), 75 deletions(-)
+ create mode 100644 gpui_platform_apple/src/backdrop.rs
+ create mode 100644 gpui_renderer_wgpu/src/backdrop.rs
+ create mode 100644 gpui_renderer_wgpu/src/shaders_backdrop.wgsl
+
+diff --git a/gpui/src/bounds_tree.rs b/gpui/src/bounds_tree.rs
+index cdbc5ba..c634134 100644
+--- a/gpui/src/bounds_tree.rs
++++ b/gpui/src/bounds_tree.rs
+@@ -930,7 +930,8 @@ mod tests {
+     const ITEM_COUNT: usize = 2_500;
+     const INVARIANT_CHECK_INTERVAL: usize = 97;
+ 
+-    const ALL_KINDS: [PrimitiveKind; 9] = [
++    const ALL_KINDS: [PrimitiveKind; 10] = [
++        PrimitiveKind::Backdrop,
+         PrimitiveKind::Shadow,
+         PrimitiveKind::Quad,
+         PrimitiveKind::Path,
+diff --git a/gpui/src/scene.rs b/gpui/src/scene.rs
+index 42b5559..7233f31 100644
+--- a/gpui/src/scene.rs
++++ b/gpui/src/scene.rs
+@@ -66,6 +66,9 @@ pub struct Scene {
+     pub subpixel_sprites: Vec<SubpixelSprite>,
+     pub polychrome_sprites: Vec<PolychromeSprite>,
+     pub surfaces: Vec<PaintSurface>,
++    /// What blurs what is painted under it ([`crate::Window::paint_backdrop`]). Empty but where one shows, and then a
++    /// frame costs what it always did.
++    pub backdrops: Vec<Backdrop>,
+     pub native_views: Vec<PaintNativeView>,
+     animations: Vec<SpriteAnimation>,
+     /// What [`Self::advance_loops`] keeps moving ([`crate::Window::paint_looped`]), as it was painted.
+@@ -224,6 +227,7 @@ impl Scene {
+         self.subpixel_sprites.clear();
+         self.polychrome_sprites.clear();
+         self.surfaces.clear();
++        self.backdrops.clear();
+         self.native_views.clear();
+         self.animations.clear();
+         self.loops.clear();
+@@ -346,7 +350,10 @@ impl Scene {
+                 Primitive::PolychromeSprite(one) => {
+                     put(&mut self.polychrome_sprites, at, one, |it| &mut it.order)
+                 }
+-                Primitive::Path(_) | Primitive::Surface(_) | Primitive::NativeView(_) => {}
++                Primitive::Backdrop(_)
++                | Primitive::Path(_)
++                | Primitive::Surface(_)
++                | Primitive::NativeView(_) => {}
+             }
+         }
+     }
+@@ -423,7 +430,7 @@ impl Scene {
+                 }
+                 _ => continue,
+             };
+-            if primitive.kind() == PrimitiveKind::NativeView {
++            if primitive.kind().reads_what_is_under() {
+                 self.insert_layer_part(std::mem::take(&mut part));
+                 self.insert_layer_part(vec![primitive]);
+             } else {
+@@ -485,7 +492,8 @@ impl Scene {
+         if let Some(within) = self.loop_stack.last() {
+             return self.insert_in_loop(primitive, *within);
+         }
+-        if self.fades.is_empty() {
++        // A backdrop is drawn from all that is under it: cut in strips, it would be blurred for each.
++        if self.fades.is_empty() || primitive.kind() == PrimitiveKind::Backdrop {
+             return self.insert_drawn(primitive);
+         }
+         // Each strip of it as opaque as it is there: the same primitive, cut to the strip.
+@@ -604,7 +612,7 @@ impl Scene {
+             layer.bounds = layer.bounds.join(&clipped_bounds);
+             layer.max_kind = layer.max_kind.max(kind);
+             layer.max_shared_kind = layer.max_shared_kind.min(kind.max_shared_kind());
+-            layer.has_native_view |= kind == PrimitiveKind::NativeView;
++            layer.has_native_view |= kind.reads_what_is_under();
+             let index = self.paint_operations.len();
+             match layer.primitives.last_mut() {
+                 Some(range) if range.end == index => range.end += 1,
+@@ -627,7 +635,10 @@ impl Scene {
+             Primitive::MonochromeSprite(_) => self.monochrome_sprites.len(),
+             Primitive::SubpixelSprite(_) => self.subpixel_sprites.len(),
+             Primitive::PolychromeSprite(_) => self.polychrome_sprites.len(),
+-            Primitive::Path(_) | Primitive::Surface(_) | Primitive::NativeView(_) => return,
++            Primitive::Backdrop(_)
++            | Primitive::Path(_)
++            | Primitive::Surface(_)
++            | Primitive::NativeView(_) => return,
+         };
+         self.push_primitive(posed(&self.loops, &[], &looped), order);
+         let mut within = Some(looped.within);
+@@ -640,6 +651,7 @@ impl Scene {
+ 
+     fn push_primitive(&mut self, primitive: Primitive, order: DrawOrder) {
+         match primitive {
++            Primitive::Backdrop(backdrop) => self.backdrops.push(Backdrop { order, ..backdrop }),
+             Primitive::Shadow(shadow) => self.shadows.push(Shadow { order, ..shadow }),
+             Primitive::Quad(quad) => self.quads.push(Quad { order, ..quad }),
+             Primitive::Path(mut path) => {
+@@ -737,6 +749,7 @@ impl Scene {
+             (sprite.order, sprite.tile.texture_id.index)
+         });
+         self.surfaces.sort_by_key(|surface| surface.order);
++        self.backdrops.sort_by_key(|backdrop| backdrop.order);
+         self.native_views
+             .sort_by_key(|native_view| native_view.order);
+         self.keep_first_painted_native_views();
+@@ -826,8 +839,28 @@ impl Scene {
+         ),
+         allow(dead_code)
+     )]
++    /// How many quads are drawn before each backdrop, in order: a renderer that draws opaque quads ahead of the rest draws
++    /// those of each stretch alone, as a backdrop shows what is drawn before it.
++    pub fn quads_before_backdrops(&self) -> Vec<usize> {
++        let mut quads = 0;
++        let mut before = Vec::new();
++        if self.backdrops.is_empty() {
++            return before;
++        }
++        for batch in self.batches() {
++            match batch {
++                PrimitiveBatch::Quads(range) => quads = range.end,
++                PrimitiveBatch::Backdrop(_) => before.push(quads),
++                _ => {}
++            }
++        }
++        before
++    }
++
+     pub fn batches(&self) -> impl Iterator<Item = PrimitiveBatch> + '_ {
+         BatchIterator {
++            backdrops_start: 0,
++            backdrops_iter: self.backdrops.iter().peekable(),
+             shadows_start: 0,
+             shadows_iter: self.shadows.iter().peekable(),
+             quads_start: 0,
+@@ -910,6 +943,8 @@ pub fn quad_depth(quad_id: u32, scale: f32) -> f32 {
+     allow(dead_code)
+ )]
+ pub(crate) enum PrimitiveKind {
++    /// Below every other, so what is painted over it in its own place in the order is drawn after it.
++    Backdrop,
+     Shadow,
+     #[default]
+     Quad,
+@@ -923,6 +958,12 @@ pub(crate) enum PrimitiveKind {
+ }
+ 
+ impl PrimitiveKind {
++    /// Whether it is drawn from what is drawn before it, or erases it: in a layer, whose primitives share a place in the
++    /// order, what is painted before it and after are placed apart.
++    fn reads_what_is_under(self) -> bool {
++        matches!(self, Self::Backdrop | Self::NativeView)
++    }
++
+     /// We guarantee that overlapping primitives are drawn in paint order.
+     /// But, to improve GPU draw batching, the renderer sorts primitives that
+     /// share a draw order by kind, then by atlas texture, and only then in
+@@ -955,6 +996,7 @@ pub(crate) enum PaintOperation {
+ #[derive(Clone)]
+ #[expect(missing_docs)]
+ pub enum Primitive {
++    Backdrop(Backdrop),
+     Shadow(Shadow),
+     Quad(Quad),
+     Path(PaintedPath),
+@@ -970,6 +1012,7 @@ pub enum Primitive {
+ impl Primitive {
+     pub(crate) fn kind(&self) -> PrimitiveKind {
+         match self {
++            Primitive::Backdrop(_) => PrimitiveKind::Backdrop,
+             Primitive::Shadow(_) => PrimitiveKind::Shadow,
+             Primitive::Quad(_) => PrimitiveKind::Quad,
+             Primitive::Path(_) => PrimitiveKind::Path,
+@@ -984,6 +1027,7 @@ impl Primitive {
+ 
+     pub fn bounds(&self) -> &Bounds<ScaledPixels> {
+         match self {
++            Primitive::Backdrop(backdrop) => &backdrop.bounds,
+             Primitive::Shadow(shadow) => &shadow.bounds,
+             Primitive::Quad(quad) => &quad.bounds,
+             Primitive::Path(path) => &path.bounds,
+@@ -1104,6 +1148,7 @@ impl Primitive {
+     /// Cut to `bounds`, whatever it was cut to.
+     pub(crate) fn cut(mut self, bounds: Bounds<ScaledPixels>) -> Primitive {
+         let mask = match &mut self {
++            Primitive::Backdrop(backdrop) => &mut backdrop.content_mask,
+             Primitive::Shadow(shadow) => &mut shadow.content_mask,
+             Primitive::Quad(quad) => &mut quad.content_mask,
+             Primitive::Path(path) => &mut path.paint.content_mask,
+@@ -1126,6 +1171,7 @@ impl Primitive {
+ 
+     pub(crate) fn round(&mut self, rounding: Rounding) {
+         match self {
++            Primitive::Backdrop(backdrop) => backdrop.rounding = rounding,
+             Primitive::Shadow(shadow) => shadow.rounding = rounding,
+             Primitive::Quad(quad) => quad.rounding = rounding,
+             Primitive::Path(path) => path.paint.rounding = rounding,
+@@ -1141,6 +1187,7 @@ impl Primitive {
+     /// `opacity` as opaque as it was: not a surface or a native view.
+     pub(crate) fn dimmed(mut self, opacity: f32) -> Primitive {
+         match &mut self {
++            Primitive::Backdrop(backdrop) => backdrop.opacity *= opacity,
+             Primitive::Shadow(shadow) => shadow.color = shadow.color.opacity(opacity),
+             Primitive::Quad(quad) => {
+                 quad.background = quad.background.opacity(opacity);
+@@ -1158,6 +1205,7 @@ impl Primitive {
+ 
+     pub fn content_mask(&self) -> &ContentMask<ScaledPixels> {
+         match self {
++            Primitive::Backdrop(backdrop) => &backdrop.content_mask,
+             Primitive::Shadow(shadow) => &shadow.content_mask,
+             Primitive::Quad(quad) => &quad.content_mask,
+             Primitive::Path(path) => &path.paint.content_mask,
+@@ -1179,6 +1227,8 @@ impl Primitive {
+     allow(dead_code)
+ )]
+ struct BatchIterator<'a> {
++    backdrops_start: usize,
++    backdrops_iter: Peekable<slice::Iter<'a, Backdrop>>,
+     shadows_start: usize,
+     shadows_iter: Peekable<slice::Iter<'a, Shadow>>,
+     quads_start: usize,
+@@ -1204,6 +1254,10 @@ impl<'a> Iterator for BatchIterator<'a> {
+ 
+     fn next(&mut self) -> Option<Self::Item> {
+         let mut orders_and_kinds = [
++            (
++                self.backdrops_iter.peek().map(|backdrop| backdrop.order),
++                PrimitiveKind::Backdrop,
++            ),
+             (
+                 self.shadows_iter.peek().map(|s| s.order),
+                 PrimitiveKind::Shadow,
+@@ -1251,6 +1305,13 @@ impl<'a> Iterator for BatchIterator<'a> {
+         };
+ 
+         match batch_kind {
++            // Each on its own: one may be under another.
++            PrimitiveKind::Backdrop => {
++                let backdrop = self.backdrops_start;
++                self.backdrops_iter.next();
++                self.backdrops_start += 1;
++                Some(PrimitiveBatch::Backdrop(backdrop))
++            }
+             PrimitiveKind::Shadow => {
+                 let shadows_start = self.shadows_start;
+                 let mut shadows_end = shadows_start + 1;
+@@ -1414,6 +1475,8 @@ impl<'a> Iterator for BatchIterator<'a> {
+ )]
+ #[allow(missing_docs)]
+ pub enum PrimitiveBatch {
++    /// The backdrop at this index of the scene's.
++    Backdrop(usize),
+     Shadows(Range<usize>),
+     Quads(Range<usize>),
+     Paths(Range<usize>),
+@@ -1439,6 +1502,7 @@ impl PrimitiveBatch {
+     #[expect(missing_docs)]
+     pub fn label(&self) -> String {
+         match self {
++            Self::Backdrop(_) => "backdrop".to_owned(),
+             Self::Shadows(range) => format!("shadows ({})", range.len()),
+             Self::Quads(range) => format!("quads ({})", range.len()),
+             Self::Paths(range) => format!("paths ({})", range.len()),
+@@ -1570,6 +1634,30 @@ fn turned_corners(mut corners: Corners<ScaledPixels>, quarters: usize) -> Corner
+     corners
+ }
+ 
++/// A box that shows what is drawn under it blurred, as CSS's `backdrop-filter: blur() saturate()` does: what is painted
++/// in it after shows over that.
++#[derive(Default, Debug, Copy, Clone)]
++#[repr(C)]
++#[expect(missing_docs)]
++pub struct Backdrop {
++    pub order: DrawOrder,
++    /// The standard deviation of its blur, as CSS gives a `blur()`.
++    pub blur_radius: ScaledPixels,
++    pub bounds: Bounds<ScaledPixels>,
++    pub content_mask: ContentMask<ScaledPixels>,
++    pub corner_radii: Corners<ScaledPixels>,
++    pub rounding: Rounding,
++    /// How saturated what shows is: 1 as it was.
++    pub saturation: f32,
++    pub opacity: f32,
++}
++
++impl From<Backdrop> for Primitive {
++    fn from(backdrop: Backdrop) -> Self {
++        Primitive::Backdrop(backdrop)
++    }
++}
++
+ /// A [`Rounding`] over what is painted, in the innermost of the outermost `depth` loops.
+ #[derive(Clone, Copy, Debug)]
+ pub(crate) struct RoundedClip {
+@@ -2179,6 +2267,40 @@ mod tests {
+         );
+     }
+ 
++    /// A backdrop is drawn after all that is painted under it and before all that is painted on it, in a layer and across
++    /// two, and a renderer is told which quads are under each.
++    #[test]
++    fn a_backdrop_is_drawn_between_what_is_under_it_and_what_is_on_it() {
++        let backdrop = |x: f32| Backdrop {
++            bounds: square(x),
++            content_mask: ContentMask { bounds: square(x) },
++            ..Backdrop::default()
++        };
++        let mut scene = Scene::default();
++        scene.push_layer();
++        scene.insert_primitive(quad(0.));
++        scene.insert_primitive(quad(0.));
++        scene.insert_primitive(backdrop(0.));
++        scene.insert_primitive(quad(0.));
++        scene.pop_layer();
++        scene.push_layer();
++        scene.insert_primitive(backdrop(0.));
++        scene.insert_primitive(quad(0.));
++        scene.pop_layer();
++        assert_eq!(
++            batch_labels(&mut scene),
++            [
++                "quads (2)",
++                "backdrop",
++                "quads (1)",
++                "backdrop",
++                "quads (1)"
++            ]
++        );
++        assert_eq!(scene.quads_before_backdrops(), [2, 3]);
++        assert!(Scene::default().quads_before_backdrops().is_empty());
++    }
++
+     #[test]
+     fn a_native_view_painted_twice_is_kept_where_it_was_painted_first() {
+         let native_view = |hitbox_id: HitboxId, x: f32| PaintNativeView {
+diff --git a/gpui/src/style.rs b/gpui/src/style.rs
+index d3b2b22..7f3cd05 100644
+--- a/gpui/src/style.rs
++++ b/gpui/src/style.rs
+@@ -434,6 +434,9 @@ pub struct Style {
+     /// Box shadow of the element
+     pub box_shadow: Vec<BoxShadow>,
+ 
++    /// What is behind this element shown through it blurred, as CSS's `backdrop-filter`
++    pub backdrop: Option<BackdropFilter>,
++
+     /// The text style of this element
+     #[refineable]
+     pub text: TextStyleRefinement,
+@@ -843,6 +846,15 @@ impl Hash for HighlightStyle {
+     }
+ }
+ 
++/// What is behind an element, as it shows through it: CSS's `backdrop-filter: blur() saturate()`.
++#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
++pub struct BackdropFilter {
++    /// The standard deviation of the blur.
++    pub blur: Pixels,
++    /// How saturated it is: 1 as it was.
++    pub saturation: f32,
++}
++
+ impl Style {
+     /// Returns true if the style is visible and the background is opaque.
+     pub fn has_opaque_background(&self) -> bool {
+@@ -979,6 +991,10 @@ impl Style {
+             .is_some_and(|background| background.is_opaque());
+         window.paint_drop_shadows_under(bounds, corner_radii, &self.box_shadow, opaque);
+ 
++        if let Some(backdrop) = self.backdrop {
++            window.paint_backdrop(bounds, corner_radii, backdrop);
++        }
++
+         let background_color = self.background.as_ref().and_then(Fill::color);
+         if background_color.is_some_and(|color| !color.is_transparent()) {
+             let mut border_color = match background_color {
+@@ -1076,6 +1092,7 @@ impl Default for Style {
+             border_style: BorderStyle::default(),
+             corner_radii: Corners::default(),
+             corner_shares: Corners::default(),
++            backdrop: None,
+             box_shadow: Default::default(),
+             text: TextStyleRefinement::default(),
+             mouse_cursor: None,
+diff --git a/gpui/src/window.rs b/gpui/src/window.rs
+index ef905e4..94925d1 100644
+--- a/gpui/src/window.rs
++++ b/gpui/src/window.rs
+@@ -8,18 +8,18 @@ use crate::subscription::SingleSubscriberSet;
+ use crate::taffy::TaffyLayoutEngine;
+ use crate::{
+     Action, AnyDrag, AnyElement, AnyImageCache, AnyTooltip, AnyView, App, AppContext, Arena, Asset,
+-    AsyncWindowContext, AtlasKey, AtlasTextureId, AtlasTile, AvailableSpace, Background,
+-    BorderStyle, Bounds, BoxShadow, Capslock, Context, Corners, CursorHideMode, CursorStyle,
+-    Decorations, DevicePixels, DispatchActionListener, DispatchNodeId, DispatchTree, DisplayId,
+-    Edges, Effect, Entity, EntityId, EventEmitter, FileDropEvent, FontId, Global, GlobalElementId,
+-    GlyphId, GpuSpecs, Hsla, ImageId, InputHandler, InputPreference, IsZero, KeyBinding,
+-    KeyContext, KeyDownEvent, KeyEvent, Keystroke, KeystrokeEvent, LayoutId, LetterSpacing,
+-    LineLayoutIndex, LoopMotion, Modifiers, ModifiersChangedEvent, MonochromeSprite, MouseButton,
+-    MouseEvent, MouseMoveEvent, MouseUpEvent, PaintedLoop, PaintedPath, Path, PathHash, Pixels,
+-    PlatformAtlas, PlatformDisplay, PlatformInput, PlatformInputHandler, PlatformWindow, Point,
+-    PolychromeSprite, Priority, PromptButton, PromptLevel, Quad, Radians, Render,
+-    RenderGlyphParams, RenderImage, RenderImageParams, RenderSvgParams, Replay, ResizeEdge, Rgba,
+-    RoundedClip, Rounding, SMOOTH_SVG_SCALE_FACTOR, SUBPIXEL_VARIANTS_X, SUBPIXEL_VARIANTS_Y,
++    AsyncWindowContext, AtlasKey, AtlasTextureId, AtlasTile, AvailableSpace, Backdrop,
++    BackdropFilter, Background, BorderStyle, Bounds, BoxShadow, Capslock, Context, Corners,
++    CursorHideMode, CursorStyle, Decorations, DevicePixels, DispatchActionListener, DispatchNodeId,
++    DispatchTree, DisplayId, Edges, Effect, Entity, EntityId, EventEmitter, FileDropEvent, FontId,
++    Global, GlobalElementId, GlyphId, GpuSpecs, Hsla, ImageId, InputHandler, InputPreference,
++    IsZero, KeyBinding, KeyContext, KeyDownEvent, KeyEvent, Keystroke, KeystrokeEvent, LayoutId,
++    LetterSpacing, LineLayoutIndex, LoopMotion, Modifiers, ModifiersChangedEvent, MonochromeSprite,
++    MouseButton, MouseEvent, MouseMoveEvent, MouseUpEvent, PaintedLoop, PaintedPath, Path,
++    PathHash, Pixels, PlatformAtlas, PlatformDisplay, PlatformInput, PlatformInputHandler,
++    PlatformWindow, Point, PolychromeSprite, Priority, PromptButton, PromptLevel, Quad, Radians,
++    Render, RenderGlyphParams, RenderImage, RenderImageParams, RenderSvgParams, Replay, ResizeEdge,
++    Rgba, RoundedClip, Rounding, SMOOTH_SVG_SCALE_FACTOR, SUBPIXEL_VARIANTS_X, SUBPIXEL_VARIANTS_Y,
+     ScaledPixels, Scene, Shadow, SharedString, Size, SpriteAnimation, SpriteAnimationId,
+     StrikethroughStyle, Style, SubpixelSprite, Subscription, SystemWindowTab,
+     SystemWindowTabController, TabStopMap, Task, TextInputConfiguration, TextInputStateChange,
+@@ -6096,6 +6096,37 @@ impl Window {
+         }
+     }
+ 
++    /// Shows what is painted under `bounds` so far blurred, within `corner_radii`, as CSS's
++    /// `backdrop-filter: blur() saturate()` does. What is painted there after shows over it.
++    ///
++    /// Each one costs the frames that show it a pass over the box and a few smaller ones, and textures kept while it
++    /// shows; a frame with none costs nothing. As a paint fade ([`Self::with_paint_fade`]) can't cut one, it is whole
++    /// there.
++    pub fn paint_backdrop(
++        &mut self,
++        bounds: Bounds<Pixels>,
++        corner_radii: Corners<Pixels>,
++        backdrop: BackdropFilter,
++    ) {
++        self.invalidator.debug_assert_paint();
++        let scale = self.painted_scale_factor();
++        let opacity = self.element_opacity();
++        if opacity <= 0. || backdrop.blur <= Pixels::ZERO {
++            return;
++        }
++        let primitive = Backdrop {
++            order: 0,
++            blur_radius: backdrop.blur.scale(scale),
++            bounds: self.painted_bounds(bounds),
++            content_mask: self.snapped_content_mask(),
++            corner_radii: corner_radii.scale(scale),
++            rounding: Rounding::default(),
++            saturation: backdrop.saturation,
++            opacity,
++        };
++        self.next_frame.scene.insert_primitive(primitive);
++    }
++
+     /// Paint the inset shadows from `shadows` into the scene at the current z-index. Should
+     /// be called after the element's background so the shadow layers on top of the fill.
+     /// Drop shadows are skipped; paint those with [`Self::paint_drop_shadows`] before the background.
+diff --git a/gpui_platform_apple/src/backdrop.rs b/gpui_platform_apple/src/backdrop.rs
+new file mode 100644
+index 0000000..b31c9e0
+--- /dev/null
++++ b/gpui_platform_apple/src/backdrop.rs
+@@ -0,0 +1,345 @@
++//! What a box with a `backdrop-filter` shows: what is drawn under it, blurred.
++//!
++//! A frame that has one is drawn a stretch at a time: what is under the box, then the box from it, then the rest over it.
++//! What is under a box is read from the drawable itself, and halved until its blur is a few pixels wide, so the blur costs
++//! as little for a wide one as for a narrow one. All of it is made when a box first shows, and its textures are let go
++//! with the last.
++
++use anyhow::{Context as _, Result};
++use gpui::{Backdrop, Bounds, Corners, DevicePixels, ScaledPixels, Size};
++use objc2::{rc::Retained, runtime::ProtocolObject};
++use objc2_foundation::NSString;
++use objc2_metal::{
++    MTLBlendFactor, MTLCommandBuffer, MTLCommandEncoder, MTLCompareFunction,
++    MTLDepthStencilDescriptor, MTLDepthStencilState, MTLDevice, MTLLibrary, MTLLoadAction,
++    MTLPixelFormat, MTLPrimitiveType, MTLRenderCommandEncoder, MTLRenderPassDescriptor,
++    MTLRenderPipelineDescriptor, MTLRenderPipelineState, MTLStorageMode, MTLStoreAction,
++    MTLTexture, MTLTextureDescriptor, MTLTextureUsage, MTLViewport,
++};
++use std::ptr::NonNull;
++
++type Texture = Retained<ProtocolObject<dyn MTLTexture>>;
++type Pipeline = Retained<ProtocolObject<dyn MTLRenderPipelineState>>;
++
++/// The widest a blur is drawn, in the pixels it is drawn in: what is wider is drawn smaller.
++const WIDEST: f32 = 4.;
++
++/// Textures are made this many pixels larger than they need be at most, so a box that grows as it opens keeps them.
++const GRAIN: usize = 64;
++
++/// As `BackdropParams` in shaders.metal.
++#[repr(C)]
++#[derive(Clone, Copy, Default)]
++struct Params {
++    source: [f32; 4],
++    size: [f32; 2],
++    direction: [f32; 2],
++    bounds: [f32; 4],
++    content_mask: [f32; 4],
++    rounding: [f32; 4],
++    corner_radii: [f32; 4],
++    rounding_radii: [f32; 4],
++    viewport_size: [f32; 2],
++    sigma: f32,
++    saturation: f32,
++    opacity: f32,
++    pad: [f32; 3],
++}
++
++fn corners(corners: Corners<ScaledPixels>) -> [f32; 4] {
++    [
++        corners.top_left.as_f32(),
++        corners.top_right.as_f32(),
++        corners.bottom_right.as_f32(),
++        corners.bottom_left.as_f32(),
++    ]
++}
++
++fn rectangle(bounds: Bounds<ScaledPixels>) -> [f32; 4] {
++    [
++        bounds.origin.x.as_f32(),
++        bounds.origin.y.as_f32(),
++        bounds.size.width.as_f32(),
++        bounds.size.height.as_f32(),
++    ]
++}
++
++/// What a box's blur is drawn in: what is under it halved, once and again, and the last of them blurred one way.
++#[derive(Default)]
++struct Levels {
++    halved: Vec<Texture>,
++    across: Option<Texture>,
++}
++
++/// The passes, and the textures of the boxes that show now.
++pub(crate) struct Backdrops {
++    device: Retained<ProtocolObject<dyn MTLDevice>>,
++    halve: Pipeline,
++    blur: Pipeline,
++    draw: Pipeline,
++    /// The box is drawn before all its stretch draws, whatever its depth.
++    depth: Retained<ProtocolObject<dyn MTLDepthStencilState>>,
++    levels: Vec<Levels>,
++}
++
++/// A box's blur as it was drawn, ready to be laid in it.
++pub(crate) struct Blurred {
++    texture: Texture,
++    params: Params,
++}
++
++impl Backdrops {
++    pub(crate) fn new(
++        device: &Retained<ProtocolObject<dyn MTLDevice>>,
++        library: &ProtocolObject<dyn MTLLibrary>,
++    ) -> Result<Backdrops> {
++        let descriptor = MTLDepthStencilDescriptor::new();
++        descriptor.setDepthCompareFunction(MTLCompareFunction::Always);
++        descriptor.setDepthWriteEnabled(false);
++        let depth = device
++            .newDepthStencilStateWithDescriptor(&descriptor)
++            .context("creating backdrop depth state")?;
++        Ok(Backdrops {
++            halve: pipeline(
++                device,
++                library,
++                "backdrop_whole_vertex",
++                "backdrop_halve_fragment",
++                false,
++            )?,
++            blur: pipeline(
++                device,
++                library,
++                "backdrop_whole_vertex",
++                "backdrop_blur_fragment",
++                false,
++            )?,
++            draw: pipeline(
++                device,
++                library,
++                "backdrop_vertex",
++                "backdrop_fragment",
++                true,
++            )?,
++            depth,
++            device: device.clone(),
++            levels: Vec::new(),
++        })
++    }
++
++    /// Starts a frame with `count` boxes, letting go of the textures of any there were past them.
++    pub(crate) fn begin(&mut self, count: usize) {
++        self.levels.truncate(count);
++        self.levels.resize_with(count, Levels::default);
++    }
++
++    /// Blurs what `frame` has under `backdrop`, the frame's `index`th: `None` where none of it is in the window.
++    pub(crate) fn blur(
++        &mut self,
++        command_buffer: &ProtocolObject<dyn MTLCommandBuffer>,
++        frame: &ProtocolObject<dyn MTLTexture>,
++        index: usize,
++        backdrop: &Backdrop,
++        size: Size<DevicePixels>,
++    ) -> Result<Option<Blurred>> {
++        let viewport = [size.width.0 as f32, size.height.0 as f32];
++        let [x, y, width, height] = rectangle(backdrop.bounds);
++        let (left, top) = (x.max(0.).floor(), y.max(0.).floor());
++        let right = (x + width).min(viewport[0]).ceil();
++        let bottom = (y + height).min(viewport[1]).ceil();
++        if right <= left || bottom <= top {
++            return Ok(None);
++        }
++
++        let levels = self
++            .levels
++            .get_mut(index)
++            .context("a backdrop past its frame's")?;
++        let mut sigma = backdrop.blur_radius.as_f32();
++        let mut source = [left, top, right - left, bottom - top];
++        let mut from: Option<Texture> = None;
++        let mut level = 0;
++        // Halved once at least, so there is something of its own to blur.
++        while level == 0 || sigma > WIDEST {
++            let half = [(source[2] / 2.).ceil(), (source[3] / 2.).ceil()];
++            if let Some(texture) = fitting(&self.device, levels.halved.get(level), half)? {
++                levels.halved.truncate(level);
++                levels.halved.push(texture);
++            }
++            let to = levels
++                .halved
++                .get(level)
++                .context("a backdrop's level")?
++                .clone();
++            let params = Params {
++                source,
++                size: half,
++                ..Params::default()
++            };
++            pass(
++                command_buffer,
++                &self.halve,
++                &params,
++                from.as_deref().unwrap_or(frame),
++                &to,
++            )?;
++            (from, source) = (Some(to), [0., 0., half[0], half[1]]);
++            sigma /= 2.;
++            level += 1;
++        }
++        let texture = from.context("a backdrop's last level")?;
++        let size = [source[2], source[3]];
++        levels.halved.truncate(level);
++        if let Some(across) = fitting(&self.device, levels.across.as_ref(), size)? {
++            levels.across = Some(across);
++        }
++        let across = levels.across.as_ref().context("a backdrop's blur")?;
++        for (direction, from, to) in [([1., 0.], &texture, across), ([0., 1.], across, &texture)] {
++            let params = Params {
++                size,
++                direction,
++                sigma: sigma.max(0.1),
++                ..Params::default()
++            };
++            pass(command_buffer, &self.blur, &params, from, to)?;
++        }
++        // A half of an odd side covers half a pixel more than the side has.
++        let covers = (1_u32 << level) as f32;
++        Ok(Some(Blurred {
++            texture,
++            params: Params {
++                source: [left, top, size[0] * covers, size[1] * covers],
++                size,
++                bounds: rectangle(backdrop.bounds),
++                content_mask: rectangle(backdrop.content_mask.bounds),
++                rounding: rectangle(backdrop.rounding.bounds),
++                corner_radii: corners(backdrop.corner_radii),
++                rounding_radii: corners(backdrop.rounding.corner_radii),
++                viewport_size: viewport,
++                saturation: backdrop.saturation,
++                opacity: backdrop.opacity,
++                ..Params::default()
++            },
++        }))
++    }
++
++    /// Lays a box's blur in it.
++    pub(crate) fn draw(
++        &self,
++        blurred: &Blurred,
++        encoder: &ProtocolObject<dyn MTLRenderCommandEncoder>,
++    ) {
++        encoder.setDepthStencilState(Some(&self.depth));
++        encode(encoder, &self.draw, &blurred.params, &blurred.texture);
++    }
++}
++
++/// A texture for `size`, where `kept` isn't one that holds it without much to spare.
++fn fitting(
++    device: &ProtocolObject<dyn MTLDevice>,
++    kept: Option<&Texture>,
++    size: [f32; 2],
++) -> Result<Option<Texture>> {
++    let [width, height] = size.map(|side| (side as usize).max(1).next_multiple_of(GRAIN));
++    if kept.is_some_and(|kept| (kept.width(), kept.height()) == (width, height)) {
++        return Ok(None);
++    }
++    let descriptor = MTLTextureDescriptor::new();
++    // SAFETY: The size is positive, and at most half a render target's and `GRAIN` more, which the device supports.
++    unsafe {
++        descriptor.setWidth(width);
++        descriptor.setHeight(height);
++    }
++    descriptor.setPixelFormat(MTLPixelFormat::BGRA8Unorm);
++    descriptor.setUsage(MTLTextureUsage::RenderTarget | MTLTextureUsage::ShaderRead);
++    descriptor.setStorageMode(MTLStorageMode::Private);
++    device
++        .newTextureWithDescriptor(&descriptor)
++        .context("allocating backdrop texture")
++        .map(Some)
++}
++
++/// One pass over the first `params.size` pixels of `to`.
++fn pass(
++    command_buffer: &ProtocolObject<dyn MTLCommandBuffer>,
++    pipeline: &ProtocolObject<dyn MTLRenderPipelineState>,
++    params: &Params,
++    from: &ProtocolObject<dyn MTLTexture>,
++    to: &ProtocolObject<dyn MTLTexture>,
++) -> Result<()> {
++    let descriptor = MTLRenderPassDescriptor::new();
++    // SAFETY: Index zero is within the render pass's color attachment array.
++    let color = unsafe { descriptor.colorAttachments().objectAtIndexedSubscript(0) };
++    color.setTexture(Some(to));
++    color.setLoadAction(MTLLoadAction::DontCare);
++    color.setStoreAction(MTLStoreAction::Store);
++    let encoder = command_buffer
++        .renderCommandEncoderWithDescriptor(&descriptor)
++        .context("creating backdrop encoder")?;
++    encoder.setViewport(MTLViewport {
++        originX: 0.,
++        originY: 0.,
++        width: f64::from(params.size[0]),
++        height: f64::from(params.size[1]),
++        znear: 0.,
++        zfar: 1.,
++    });
++    encode(&encoder, pipeline, params, from);
++    encoder.endEncoding();
++    Ok(())
++}
++
++fn encode(
++    encoder: &ProtocolObject<dyn MTLRenderCommandEncoder>,
++    pipeline: &ProtocolObject<dyn MTLRenderPipelineState>,
++    params: &Params,
++    from: &ProtocolObject<dyn MTLTexture>,
++) {
++    encoder.setRenderPipelineState(pipeline);
++    // SAFETY: Metal copies the params, which match the shader's `BackdropParams` at both stages' slot, and retains the
++    // texture. The four vertices are made from their indices.
++    unsafe {
++        encoder.setVertexBytes_length_atIndex(NonNull::from(params).cast(), size_of::<Params>(), 0);
++        encoder.setFragmentBytes_length_atIndex(
++            NonNull::from(params).cast(),
++            size_of::<Params>(),
++            0,
++        );
++        encoder.setFragmentTexture_atIndex(Some(from), 0);
++        encoder.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::TriangleStrip, 0, 4);
++    }
++}
++
++/// `over`: drawn among the frame's own, over what is there, already multiplied by its alpha.
++fn pipeline(
++    device: &ProtocolObject<dyn MTLDevice>,
++    library: &ProtocolObject<dyn MTLLibrary>,
++    vertex: &str,
++    fragment: &str,
++    over: bool,
++) -> Result<Pipeline> {
++    let function = |name: &str| {
++        library
++            .newFunctionWithName(&NSString::from_str(name))
++            .with_context(|| format!("locating function {name}"))
++    };
++    let descriptor = MTLRenderPipelineDescriptor::new();
++    descriptor.setLabel(Some(&NSString::from_str(fragment)));
++    let (vertex, drawn) = (function(vertex)?, function(fragment)?);
++    descriptor.setVertexFunction(Some(vertex.as_ref()));
++    descriptor.setFragmentFunction(Some(drawn.as_ref()));
++    // SAFETY: Index zero is within the pipeline's color attachment array.
++    let color = unsafe { descriptor.colorAttachments().objectAtIndexedSubscript(0) };
++    color.setPixelFormat(MTLPixelFormat::BGRA8Unorm);
++    if over {
++        color.setBlendingEnabled(true);
++        color.setSourceRGBBlendFactor(MTLBlendFactor::One);
++        color.setSourceAlphaBlendFactor(MTLBlendFactor::One);
++        color.setDestinationRGBBlendFactor(MTLBlendFactor::OneMinusSourceAlpha);
++        color.setDestinationAlphaBlendFactor(MTLBlendFactor::OneMinusSourceAlpha);
++        descriptor.setDepthAttachmentPixelFormat(MTLPixelFormat::Depth32Float);
++    }
++    device
++        .newRenderPipelineStateWithDescriptor_error(&descriptor)
++        .with_context(|| format!("creating {fragment} pipeline"))
++}
+diff --git a/gpui_platform_apple/src/gpui_platform_apple.rs b/gpui_platform_apple/src/gpui_platform_apple.rs
+index 4ce5848..528cc81 100644
+--- a/gpui_platform_apple/src/gpui_platform_apple.rs
++++ b/gpui_platform_apple/src/gpui_platform_apple.rs
+@@ -5,6 +5,7 @@
+ //! owns GPU resources, text rendering, Keychain access, and thermal notifications
+ //! while leaving application lifecycle, windowing, and input to each platform backend.
+ 
++mod backdrop;
+ mod dispatcher;
+ pub mod display_link;
+ pub mod keychain;
+diff --git a/gpui_platform_apple/src/metal_renderer.rs b/gpui_platform_apple/src/metal_renderer.rs
+index aa41529..79ce3e9 100644
+--- a/gpui_platform_apple/src/metal_renderer.rs
++++ b/gpui_platform_apple/src/metal_renderer.rs
+@@ -1,3 +1,4 @@
++use crate::backdrop::Backdrops;
+ use crate::metal_atlas::MetalAtlas;
+ use anyhow::{Context as _, Result};
+ use block2::RcBlock;
+@@ -147,6 +148,10 @@ pub struct MetalRenderer {
+     polychrome_sprites_pipeline_state: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
+     surfaces_pipeline_state: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
+     native_views_pipeline_state: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
++    /// What `backdrops` is made from, when a box that blurs what is under it first shows.
++    library: Retained<ProtocolObject<dyn MTLLibrary>>,
++    /// Its textures are let go with the last such box.
++    backdrops: Option<Backdrops>,
+     depth_write_state: Retained<ProtocolObject<dyn MTLDepthStencilState>>,
+     depth_test_state: Retained<ProtocolObject<dyn MTLDepthStencilState>>,
+     depth_texture: Option<Retained<ProtocolObject<dyn MTLTexture>>>,
+@@ -414,6 +419,8 @@ impl MetalRenderer {
+             polychrome_sprites_pipeline_state,
+             surfaces_pipeline_state,
+             native_views_pipeline_state,
++            library,
++            backdrops: None,
+             depth_write_state,
+             depth_test_state,
+             depth_texture: None,
+@@ -485,6 +492,13 @@ impl MetalRenderer {
+             self.shows_native_views = shows_native_views;
+             layer.setOpaque(self.opaque && !shows_native_views);
+         }
++        // A backdrop reads what is drawn so far, which a drawable that only a pass may draw in doesn't let it. One that
++        // is read costs the display's own compression, so it is asked for only while one shows.
++        let reads_drawable =
++            !scene.backdrops.is_empty() || cfg!(all(feature = "test-support", debug_assertions));
++        if layer.framebufferOnly() == reads_drawable {
++            layer.setFramebufferOnly(!reads_drawable);
++        }
+         let Some(drawable) = layer.nextDrawable() else {
+             log::error!(
+                 "failed to retrieve next drawable, drawable size: {:?}",
+@@ -733,40 +747,99 @@ impl MetalRenderer {
+         let alpha = if self.opaque { 1. } else { 0. };
+         let depth_texture = self.depth_texture_matching(texture)?;
+ 
+-        let command_encoder = new_command_encoder_for_texture(
+-            &command_buffer,
+-            texture,
+-            &depth_texture,
+-            viewport_size,
+-            MTLClearColor {
+-                red: 0.,
+-                green: 0.,
+-                blue: 0.,
+-                alpha,
+-            },
+-        )?;
+-        let depth_scale = quad_depth_scale(scene.quads.len());
+-        // SAFETY: Metal copies both values, which match every vertex shader's
+-        // `GlobalInputIndex_ViewportSize` and `GlobalInputIndex_DepthScale` arguments.
+-        unsafe {
+-            command_encoder.setVertexBytes_length_atIndex(
+-                ptr::NonNull::from(&viewport_size).cast(),
+-                mem::size_of_val(&viewport_size),
+-                GlobalInputIndex::ViewportSize as usize,
+-            );
+-            command_encoder.setVertexBytes_length_atIndex(
+-                ptr::NonNull::from(&depth_scale).cast(),
+-                mem::size_of_val(&depth_scale),
+-                GlobalInputIndex::DepthScale as usize,
+-            );
++        if scene.backdrops.is_empty() {
++            if let Some(backdrops) = &mut self.backdrops {
++                backdrops.begin(0);
++            }
++        } else if let Some(backdrops) = &mut self.backdrops {
++            backdrops.begin(scene.backdrops.len());
++        } else {
++            let mut backdrops = Backdrops::new(&self.device, &self.library)?;
++            backdrops.begin(scene.backdrops.len());
++            self.backdrops = Some(backdrops);
+         }
+ 
+-        self.draw_opaque_quads(scene.quads.len(), instance_bindings, &command_encoder);
++        let depth_scale = quad_depth_scale(scene.quads.len());
++        let begin_pass = |clear_color| {
++            let command_encoder = new_command_encoder_for_texture(
++                &command_buffer,
++                texture,
++                &depth_texture,
++                viewport_size,
++                clear_color,
++            )?;
++            // SAFETY: Metal copies both values, which match every vertex shader's
++            // `GlobalInputIndex_ViewportSize` and `GlobalInputIndex_DepthScale` arguments.
++            unsafe {
++                command_encoder.setVertexBytes_length_atIndex(
++                    ptr::NonNull::from(&viewport_size).cast(),
++                    mem::size_of_val(&viewport_size),
++                    GlobalInputIndex::ViewportSize as usize,
++                );
++                command_encoder.setVertexBytes_length_atIndex(
++                    ptr::NonNull::from(&depth_scale).cast(),
++                    mem::size_of_val(&depth_scale),
++                    GlobalInputIndex::DepthScale as usize,
++                );
++            }
++            anyhow::Ok(command_encoder)
++        };
++        let mut command_encoder = begin_pass(Some(MTLClearColor {
++            red: 0.,
++            green: 0.,
++            blue: 0.,
++            alpha,
++        }))?;
++
++        // A frame is one pass, but where a backdrop shows what is drawn before it: that ends the pass it is met in, and
++        // starts the next.
++        let mut ends = scene.quads_before_backdrops().into_iter();
++        let mut drawn_quads = ends.next().unwrap_or(scene.quads.len());
++        self.draw_opaque_quads(
++            0..drawn_quads,
++            scene.quads.len(),
++            instance_bindings,
++            &command_encoder,
++        );
+         command_encoder.setDepthStencilState(Some(&self.depth_test_state));
+ 
+         let mut quad_cursor: u32 = 0;
+         let mut path_tile_cursor = 0;
+         for batch in scene.batches() {
++            if let PrimitiveBatch::Backdrop(index) = batch {
++                command_encoder.endEncoding();
++                let backdrops = self.backdrops.as_mut().context("backdrops missing")?;
++                let blurred = backdrops.blur(
++                    &command_buffer,
++                    texture,
++                    index,
++                    &scene.backdrops[index],
++                    viewport_size,
++                )?;
++                command_encoder = begin_pass(None)?;
++                if let Some(blurred) = &blurred {
++                    backdrops.draw(blurred, &command_encoder);
++                    // Its params took the slot of the viewport's size.
++                    // SAFETY: As in `begin_pass`.
++                    unsafe {
++                        command_encoder.setVertexBytes_length_atIndex(
++                            ptr::NonNull::from(&viewport_size).cast(),
++                            mem::size_of_val(&viewport_size),
++                            GlobalInputIndex::ViewportSize as usize,
++                        );
++                    }
++                }
++                let end = ends.next().unwrap_or(scene.quads.len());
++                self.draw_opaque_quads(
++                    drawn_quads..end,
++                    scene.quads.len(),
++                    instance_bindings,
++                    &command_encoder,
++                );
++                command_encoder.setDepthStencilState(Some(&self.depth_test_state));
++                drawn_quads = end;
++                continue;
++            }
+             // Quad shaders assign each quad its own depth.
+             // In every other batch type, the depth is fixed to the position of the quad cursor.
+             let (znear, zfar) = if matches!(&batch, PrimitiveBatch::Quads(_)) {
+@@ -836,7 +909,9 @@ impl MetalRenderer {
+                 PrimitiveBatch::NativeViews(range) => {
+                     self.draw_native_views(range, instance_bindings, &command_encoder)
+                 }
+-                PrimitiveBatch::SubpixelSprites { .. } => unreachable!(),
++                PrimitiveBatch::SubpixelSprites { .. } | PrimitiveBatch::Backdrop(_) => {
++                    unreachable!()
++                }
+             }
+         }
+ 
+@@ -880,11 +955,12 @@ impl MetalRenderer {
+ 
+     fn draw_opaque_quads(
+         &self,
++        quads: Range<usize>,
+         quad_count: usize,
+         instance_bindings: &InstanceBindings,
+         command_encoder: &ProtocolObject<dyn MTLRenderCommandEncoder>,
+     ) {
+-        if quad_count == 0 {
++        if quads.is_empty() {
+             return;
+         }
+         let quad_count_value = quad_count as u32;
+@@ -908,8 +984,9 @@ impl MetalRenderer {
+                 MTLPrimitiveType::TriangleStrip,
+                 0,
+                 4,
+-                quad_count,
+-                0,
++                quads.len(),
++                // The last quad is the first instance, as the nearest is drawn first.
++                quad_count - quads.end,
+             );
+         }
+     }
+@@ -1305,7 +1382,8 @@ fn new_command_encoder_for_texture(
+     texture: &ProtocolObject<dyn MTLTexture>,
+     depth_texture: &ProtocolObject<dyn MTLTexture>,
+     viewport_size: Size<DevicePixels>,
+-    clear_color: MTLClearColor,
++    // What the texture held is kept where there is none.
++    clear_color: Option<MTLClearColor>,
+ ) -> Result<Retained<ProtocolObject<dyn MTLRenderCommandEncoder>>> {
+     let render_pass_descriptor = MTLRenderPassDescriptor::new();
+     // SAFETY: Index zero is within the render pass's color attachment array.
+@@ -1316,8 +1394,13 @@ fn new_command_encoder_for_texture(
+     };
+     color_attachment.setTexture(Some(texture));
+     color_attachment.setStoreAction(MTLStoreAction::Store);
+-    color_attachment.setLoadAction(MTLLoadAction::Clear);
+-    color_attachment.setClearColor(clear_color);
++    match clear_color {
++        Some(clear_color) => {
++            color_attachment.setLoadAction(MTLLoadAction::Clear);
++            color_attachment.setClearColor(clear_color);
++        }
++        None => color_attachment.setLoadAction(MTLLoadAction::Load),
++    }
+ 
+     let depth_attachment = render_pass_descriptor.depthAttachment();
+     depth_attachment.setTexture(Some(depth_texture));
+@@ -1814,6 +1897,54 @@ mod tests {
+         Ok(())
+     }
+ 
++    /// A box shows what was drawn before it blurred, nothing drawn after it, and nothing of itself outside.
++    #[test]
++    fn a_backdrop_blurs_what_is_under_it_alone() -> Result<()> {
++        use gpui::PlatformHeadlessRenderer as _;
++
++        let bounds = |x, y, width, height| Bounds {
++            origin: Point {
++                x: ScaledPixels(x),
++                y: ScaledPixels(y),
++            },
++            size: size(ScaledPixels(width), ScaledPixels(height)),
++        };
++        let quad = |bounds, color: gpui::Hsla| gpui::Quad {
++            bounds,
++            content_mask: ContentMask { bounds },
++            background: color.into(),
++            ..Default::default()
++        };
++        for (sigma, away) in [(2., 197.), (6., 209.), (28., 213.)] {
++            let mut scene = Scene::default();
++            scene.insert_primitive(quad(bounds(0., 0., 64., 128.), gpui::red()));
++            scene.insert_primitive(quad(bounds(64., 0., 64., 128.), gpui::blue()));
++            let blurred = bounds(0., 32., 128., 64.);
++            scene.insert_primitive(gpui::Backdrop {
++                bounds: blurred,
++                content_mask: ContentMask { bounds: blurred },
++                blur_radius: ScaledPixels(sigma),
++                saturation: 1.,
++                opacity: 1.,
++                ..Default::default()
++            });
++            scene.insert_primitive(quad(bounds(100., 60., 8., 8.), gpui::red()));
++            scene.finish();
++            let image = MetalHeadlessRenderer::new()?
++                .render_scene_to_image(&scene, size(DevicePixels(128), DevicePixels(128)))?;
++            let at = |x: u32, y: u32| image.get_pixel(x, y).0;
++            for y in [8, 31, 96, 120] {
++                assert_eq!((at(63, y), at(64, y)), ([255, 0, 0, 255], [0, 0, 255, 255]));
++            }
++            assert!(at(63, 64)[0].abs_diff(at(64, 64)[2]) < 4 && at(63, 64)[3] == 255);
++            let red = f32::from(at(64 - sigma as u32, 64)[0]);
++            assert!((red - away).abs() < 6., "{sigma}: {red}");
++            assert_eq!(at(104, 64), [255, 0, 0, 255]);
++            assert_eq!(at(98, 64), at(98, 40));
++        }
++        Ok(())
++    }
++
+     #[test]
+     fn render_core_video_surface() {
+         let surface_properties_key = unsafe { kCVPixelBufferIOSurfacePropertiesKey };
+@@ -1864,6 +1995,7 @@ mod tests {
+             bounds,
+             content_mask: ContentMask { bounds },
+             image_buffer: image_buffer.clone(),
++            rounding: Rounding::default(),
+         });
+         drop(image_buffer);
+         scene.finish();
+diff --git a/gpui_platform_apple/src/shaders.metal b/gpui_platform_apple/src/shaders.metal
+index ddaff2b..84eb49a 100644
+--- a/gpui_platform_apple/src/shaders.metal
++++ b/gpui_platform_apple/src/shaders.metal
+@@ -1312,3 +1312,123 @@ bool has_border(Edges_ScaledPixels border_widths) {
+ bool is_shaped(Quad quad) {
+   return has_rounded_corners(quad.corner_radii) || has_border(quad.border_widths);
+ }
++
++// A box that shows what is drawn under it blurred. What is under it is halved until its blur is a few pixels wide,
++// blurred across and then down, and laid back in the box at its own size. As `Params` in backdrop.rs.
++struct BackdropParams {
++  // The part of the source read, in its texels: where it starts, then its size.
++  float4 source;
++  // The size of what is drawn, in its texels.
++  float2 size;
++  // Which way the blur goes: across or down.
++  float2 direction;
++  float4 bounds;
++  float4 content_mask;
++  float4 rounding;
++  float4 corner_radii;
++  float4 rounding_radii;
++  float2 viewport_size;
++  // The blur's standard deviation, in the texels it is drawn in.
++  float sigma;
++  float saturation;
++  float opacity;
++  float pad[3];
++};
++
++struct BackdropFragmentInput {
++  float4 position [[position]];
++};
++
++constexpr sampler backdrop_sampler(mag_filter::linear, min_filter::linear,
++                                   address::clamp_to_edge);
++
++Bounds_ScaledPixels backdrop_bounds(float4 rectangle) {
++  Bounds_ScaledPixels bounds;
++  bounds.origin.x = rectangle.x;
++  bounds.origin.y = rectangle.y;
++  bounds.size.width = rectangle.z;
++  bounds.size.height = rectangle.w;
++  return bounds;
++}
++
++Corners_ScaledPixels backdrop_corners(float4 radii) {
++  Corners_ScaledPixels corners;
++  corners.top_left = radii.x;
++  corners.top_right = radii.y;
++  corners.bottom_right = radii.z;
++  corners.bottom_left = radii.w;
++  return corners;
++}
++
++float2 backdrop_texel_position(texture2d<float> texture, float2 texel) {
++  return texel / float2(texture.get_width(), texture.get_height());
++}
++
++vertex BackdropFragmentInput backdrop_whole_vertex(uint vertex_id [[vertex_id]]) {
++  float2 unit_vertex = float2(float(vertex_id & 1u), 0.5 * float(vertex_id & 2u));
++  return BackdropFragmentInput{
++      float4(unit_vertex * float2(2., -2.) + float2(-1., 1.), 0., 1.)};
++}
++
++// Halves the source, each pixel the mean of four.
++fragment float4 backdrop_halve_fragment(BackdropFragmentInput input [[stage_in]],
++                                        constant BackdropParams &params [[buffer(0)]],
++                                        texture2d<float> source [[texture(0)]]) {
++  float2 least = params.source.xy + 0.5;
++  float2 most = params.source.xy + params.source.zw - 0.5;
++  float2 texel = clamp(params.source.xy + input.position.xy * 2., least, max(least, most));
++  return source.sample(backdrop_sampler, backdrop_texel_position(source, texel));
++}
++
++// The blur reads past the box as if the box were mirrored there, as Chromium's does: nothing outside it shows in it.
++fragment float4 backdrop_blur_fragment(BackdropFragmentInput input [[stage_in]],
++                                       constant BackdropParams &params [[buffer(0)]],
++                                       texture2d<float> source [[texture(0)]]) {
++  int2 size = int2(params.size);
++  int2 center = int2(input.position.xy);
++  int2 step = int2(params.direction);
++  int reach = int(ceil(params.sigma * 3.));
++  float4 color = float4(0.);
++  float total = 0.;
++  for (int i = -reach; i <= reach; i++) {
++    int2 texel = center + step * i;
++    texel = select(texel, -1 - texel, texel < 0);
++    texel = select(texel, 2 * size - 1 - texel, texel >= size);
++    texel = clamp(texel, int2(0), size - 1);
++    float weight = exp(-float(i * i) / (2. * params.sigma * params.sigma));
++    color += source.read(uint2(texel)) * weight;
++    total += weight;
++  }
++  return color / total;
++}
++
++vertex BackdropFragmentInput backdrop_vertex(uint vertex_id [[vertex_id]],
++                                             constant BackdropParams &params [[buffer(0)]]) {
++  float2 unit_vertex = float2(float(vertex_id & 1u), 0.5 * float(vertex_id & 2u));
++  ClippedVertex clipped = clip_to_mask(unit_vertex, backdrop_bounds(params.bounds),
++                                       backdrop_bounds(params.content_mask));
++  float2 position = clipped.position / params.viewport_size;
++  return BackdropFragmentInput{
++      float4(position * float2(2., -2.) + float2(-1., 1.), 0., 1.)};
++}
++
++// Lays the blurred source back in the box, `source` being where what was blurred is in the window.
++fragment float4 backdrop_fragment(BackdropFragmentInput input [[stage_in]],
++                                  constant BackdropParams &params [[buffer(0)]],
++                                  texture2d<float> blurred [[texture(0)]]) {
++  float2 position = input.position.xy;
++  float2 texel = (position - params.source.xy) / params.source.zw * params.size;
++  texel = clamp(texel, float2(0.5), max(float2(0.5), params.size - 0.5));
++  float4 color = blurred.sample(backdrop_sampler, backdrop_texel_position(blurred, texel));
++  // `saturate()` as Filter Effects has it.
++  float3 gray = float3(dot(color.rgb, float3(0.213, 0.715, 0.072)));
++  float3 saturated = saturate(mix(gray, color.rgb, params.saturation));
++  Rounding rounding;
++  rounding.bounds = backdrop_bounds(params.rounding);
++  rounding.corner_radii = backdrop_corners(params.rounding_radii);
++  float alpha = saturate(0.5 - quad_sdf(position, backdrop_bounds(params.bounds),
++                                        backdrop_corners(params.corner_radii))) *
++                rounding_alpha(position, rounding) * params.opacity;
++  // What a frame holds is premultiplied by its alpha, however what is drawn on it is blended.
++  return float4(saturated, color.a) * alpha;
++}
+diff --git a/gpui_renderer_wgpu/src/backdrop.rs b/gpui_renderer_wgpu/src/backdrop.rs
+new file mode 100644
+index 0000000..867a91f
+--- /dev/null
++++ b/gpui_renderer_wgpu/src/backdrop.rs
+@@ -0,0 +1,448 @@
++//! What a box with a `backdrop-filter` shows: what is drawn under it, blurred.
++//!
++//! A frame that has one is drawn into a texture of its own, as a window's can't be read, a stretch at a time: what is
++//! under the box, then the box from it, then the rest over it; then it is copied to the window. What is under a box is
++//! halved until its blur is a few pixels wide, so the blur costs as little for a wide one as for a narrow one. All of it
++//! is made when a box first shows, and its textures are let go with the last.
++
++use bytemuck::{Pod, Zeroable};
++use gpui::{Backdrop, Bounds, Corners, DevicePixels, ScaledPixels, Size};
++
++/// Written after either of the renderer's own shaders, whose functions it calls.
++pub(crate) const SHADERS: &str = include_str!("shaders_backdrop.wgsl");
++
++/// The widest a blur is drawn, in the pixels it is drawn in: what is wider is drawn smaller.
++const WIDEST: f32 = 4.;
++
++/// Textures are made this many pixels larger than they need be at most, so a box that grows as it opens keeps them.
++const GRAIN: u32 = 64;
++
++/// As `BackdropParams` in shaders_backdrop.wgsl.
++#[repr(C)]
++#[derive(Clone, Copy, Default, Pod, Zeroable)]
++struct Params {
++    source: [f32; 4],
++    size: [f32; 2],
++    direction: [f32; 2],
++    bounds: [f32; 4],
++    content_mask: [f32; 4],
++    rounding: [f32; 4],
++    corner_radii: [f32; 4],
++    rounding_radii: [f32; 4],
++    viewport_size: [f32; 2],
++    sigma: f32,
++    saturation: f32,
++    opacity: f32,
++    pad: [u32; 3],
++}
++
++fn corners(corners: Corners<ScaledPixels>) -> [f32; 4] {
++    [
++        corners.top_left.as_f32(),
++        corners.top_right.as_f32(),
++        corners.bottom_right.as_f32(),
++        corners.bottom_left.as_f32(),
++    ]
++}
++
++fn rectangle(bounds: Bounds<ScaledPixels>) -> [f32; 4] {
++    [
++        bounds.origin.x.as_f32(),
++        bounds.origin.y.as_f32(),
++        bounds.size.width.as_f32(),
++        bounds.size.height.as_f32(),
++    ]
++}
++
++struct Target {
++    texture: wgpu::Texture,
++    view: wgpu::TextureView,
++}
++
++/// What a box's blur is drawn in: what is under it halved, once and again, and the last of them blurred one way.
++#[derive(Default)]
++struct Levels {
++    halved: Vec<Target>,
++    across: Option<Target>,
++}
++
++/// The passes, and the textures of the boxes that show now.
++pub(crate) struct Backdrops {
++    layout: wgpu::BindGroupLayout,
++    sampler: wgpu::Sampler,
++    halve: wgpu::RenderPipeline,
++    blur: wgpu::RenderPipeline,
++    draw: wgpu::RenderPipeline,
++    present: wgpu::RenderPipeline,
++    format: wgpu::TextureFormat,
++    frame: Option<Target>,
++    levels: Vec<Levels>,
++    uniforms: Vec<wgpu::Buffer>,
++    /// How many of `uniforms` this frame has taken.
++    taken: usize,
++}
++
++/// A box's blur as it was drawn, ready to be laid in it.
++pub(crate) struct Blurred(wgpu::BindGroup);
++
++impl Backdrops {
++    pub(crate) fn new(
++        device: &wgpu::Device,
++        shaders: &str,
++        format: wgpu::TextureFormat,
++        depth: wgpu::TextureFormat,
++    ) -> Backdrops {
++        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
++            label: Some("backdrop_shaders"),
++            source: wgpu::ShaderSource::Wgsl(format!("{shaders}\n{SHADERS}").into()),
++        });
++        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
++            label: Some("backdrop_layout"),
++            entries: &[
++                wgpu::BindGroupLayoutEntry {
++                    binding: 0,
++                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
++                    ty: wgpu::BindingType::Buffer {
++                        ty: wgpu::BufferBindingType::Uniform,
++                        has_dynamic_offset: false,
++                        min_binding_size: None,
++                    },
++                    count: None,
++                },
++                wgpu::BindGroupLayoutEntry {
++                    binding: 1,
++                    visibility: wgpu::ShaderStages::FRAGMENT,
++                    ty: wgpu::BindingType::Texture {
++                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
++                        view_dimension: wgpu::TextureViewDimension::D2,
++                        multisampled: false,
++                    },
++                    count: None,
++                },
++                wgpu::BindGroupLayoutEntry {
++                    binding: 2,
++                    visibility: wgpu::ShaderStages::FRAGMENT,
++                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
++                    count: None,
++                },
++            ],
++        });
++        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
++            label: Some("backdrop_sampler"),
++            mag_filter: wgpu::FilterMode::Linear,
++            min_filter: wgpu::FilterMode::Linear,
++            ..Default::default()
++        });
++        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
++            label: Some("backdrop_pipeline_layout"),
++            bind_group_layouts: &[Some(&layout)],
++            immediate_size: 0,
++        });
++        let pipeline = |name: &str, vertex: &str, fragment: &str, over: bool| {
++            // The one drawn among the frame's own is under all that its stretch draws, which it is drawn before.
++            let depth_stencil = over.then_some(wgpu::DepthStencilState {
++                format: depth,
++                depth_write_enabled: Some(false),
++                depth_compare: Some(wgpu::CompareFunction::Always),
++                stencil: wgpu::StencilState::default(),
++                bias: wgpu::DepthBiasState::default(),
++            });
++            let blend = over.then_some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING);
++            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
++                label: Some(name),
++                layout: Some(&pipeline_layout),
++                vertex: wgpu::VertexState {
++                    module: &module,
++                    entry_point: Some(vertex),
++                    buffers: &[],
++                    compilation_options: wgpu::PipelineCompilationOptions::default(),
++                },
++                fragment: Some(wgpu::FragmentState {
++                    module: &module,
++                    entry_point: Some(fragment),
++                    targets: &[Some(wgpu::ColorTargetState {
++                        format,
++                        blend,
++                        write_mask: wgpu::ColorWrites::ALL,
++                    })],
++                    compilation_options: wgpu::PipelineCompilationOptions::default(),
++                }),
++                primitive: wgpu::PrimitiveState {
++                    topology: wgpu::PrimitiveTopology::TriangleStrip,
++                    ..Default::default()
++                },
++                depth_stencil,
++                multisample: wgpu::MultisampleState::default(),
++                multiview_mask: None,
++                cache: None,
++            })
++        };
++        Backdrops {
++            halve: pipeline(
++                "backdrop_halve",
++                "vs_backdrop_whole",
++                "fs_backdrop_halve",
++                false,
++            ),
++            blur: pipeline(
++                "backdrop_blur",
++                "vs_backdrop_whole",
++                "fs_backdrop_blur",
++                false,
++            ),
++            draw: pipeline("backdrop", "vs_backdrop", "fs_backdrop", true),
++            present: pipeline(
++                "backdrop_present",
++                "vs_backdrop_whole",
++                "fs_backdrop_present",
++                false,
++            ),
++            layout,
++            sampler,
++            format,
++            frame: None,
++            levels: Vec::new(),
++            uniforms: Vec::new(),
++            taken: 0,
++        }
++    }
++
++    /// Whether what it draws into is of this format still.
++    pub(crate) fn draws(&self, format: wgpu::TextureFormat) -> bool {
++        self.format == format
++    }
++
++    /// Lets go of the textures: no box shows.
++    pub(crate) fn release(&mut self) {
++        self.frame = None;
++        self.levels.clear();
++        self.uniforms.clear();
++    }
++
++    /// Starts a frame `size` large with `count` boxes: what it is drawn into.
++    pub(crate) fn begin(
++        &mut self,
++        device: &wgpu::Device,
++        size: Size<DevicePixels>,
++        count: usize,
++    ) -> wgpu::TextureView {
++        self.taken = 0;
++        self.levels.truncate(count);
++        self.levels.resize_with(count, Levels::default);
++        let (width, height) = (size.width.0 as u32, size.height.0 as u32);
++        let frame = self
++            .frame
++            .take()
++            .filter(|frame| (frame.texture.width(), frame.texture.height()) == (width, height))
++            .unwrap_or_else(|| texture(device, self.format, "backdrop_frame", width, height));
++        self.frame.insert(frame).view.clone()
++    }
++
++    /// Blurs what the frame has under `backdrop`, the frame's `index`th: `None` where none of it is in the window.
++    pub(crate) fn blur(
++        &mut self,
++        device: &wgpu::Device,
++        queue: &wgpu::Queue,
++        encoder: &mut wgpu::CommandEncoder,
++        index: usize,
++        backdrop: &Backdrop,
++        size: Size<DevicePixels>,
++    ) -> Option<Blurred> {
++        let frame = self.frame.as_ref()?.view.clone();
++        let viewport = [size.width.0 as f32, size.height.0 as f32];
++        let [x, y, width, height] = rectangle(backdrop.bounds);
++        let (left, top) = (x.max(0.).floor(), y.max(0.).floor());
++        let right = (x + width).min(viewport[0]).ceil();
++        let bottom = (y + height).min(viewport[1]).ceil();
++        if right <= left || bottom <= top {
++            return None;
++        }
++        let within = [left, top, right - left, bottom - top];
++
++        let mut sigma = backdrop.blur_radius.as_f32();
++        let mut source = within;
++        let mut from = frame;
++        let mut level = 0;
++        // Halved once at least, so there is something of its own to blur.
++        while level == 0 || sigma > WIDEST {
++            let half = [(source[2] / 2.).ceil(), (source[3] / 2.).ceil()];
++            let levels = self.levels.get_mut(index)?;
++            let target = fitting(device, self.format, levels.halved.get(level), half);
++            if let Some(target) = target {
++                levels.halved.truncate(level);
++                levels.halved.push(target);
++            }
++            let to = levels.halved.get(level)?.view.clone();
++            let params = Params {
++                source,
++                size: half,
++                ..Params::default()
++            };
++            let bound = self.bind(device, queue, params, &from);
++            pass(encoder, &self.halve, &bound, &to, half);
++            (from, source) = (to, [0., 0., half[0], half[1]]);
++            sigma /= 2.;
++            level += 1;
++        }
++        let size = [source[2], source[3]];
++        let levels = self.levels.get_mut(index)?;
++        levels.halved.truncate(level);
++        if let Some(target) = fitting(device, self.format, levels.across.as_ref(), size) {
++            levels.across = Some(target);
++        }
++        let across = levels.across.as_ref()?.view.clone();
++        for (direction, from, to) in [([1., 0.], &from, &across), ([0., 1.], &across, &from)] {
++            let params = Params {
++                size,
++                direction,
++                sigma: sigma.max(0.1),
++                ..Params::default()
++            };
++            let bound = self.bind(device, queue, params, from);
++            pass(encoder, &self.blur, &bound, to, size);
++        }
++        // A half of an odd side covers half a pixel more than the side has.
++        let covers = (1_u32 << level) as f32;
++        let params = Params {
++            source: [left, top, size[0] * covers, size[1] * covers],
++            size,
++            bounds: rectangle(backdrop.bounds),
++            content_mask: rectangle(backdrop.content_mask.bounds),
++            rounding: rectangle(backdrop.rounding.bounds),
++            corner_radii: corners(backdrop.corner_radii),
++            rounding_radii: corners(backdrop.rounding.corner_radii),
++            viewport_size: viewport,
++            saturation: backdrop.saturation,
++            opacity: backdrop.opacity,
++            ..Params::default()
++        };
++        Some(Blurred(self.bind(device, queue, params, &from)))
++    }
++
++    /// Lays a box's blur in it.
++    pub(crate) fn draw(&self, blurred: &Blurred, pass: &mut wgpu::RenderPass<'_>) {
++        pass.set_pipeline(&self.draw);
++        pass.set_bind_group(0, &blurred.0, &[]);
++        pass.draw(0..4, 0..1);
++    }
++
++    /// Copies the frame to the window.
++    pub(crate) fn present(
++        &mut self,
++        device: &wgpu::Device,
++        queue: &wgpu::Queue,
++        encoder: &mut wgpu::CommandEncoder,
++        window: &wgpu::TextureView,
++    ) {
++        let Some(frame) = &self.frame else { return };
++        let size = [frame.texture.width() as f32, frame.texture.height() as f32];
++        let view = frame.view.clone();
++        let bound = self.bind(device, queue, Params::default(), &view);
++        pass(encoder, &self.present, &bound, window, size);
++    }
++
++    fn bind(
++        &mut self,
++        device: &wgpu::Device,
++        queue: &wgpu::Queue,
++        params: Params,
++        source: &wgpu::TextureView,
++    ) -> wgpu::BindGroup {
++        if self.uniforms.len() <= self.taken {
++            self.uniforms
++                .push(device.create_buffer(&wgpu::BufferDescriptor {
++                    label: Some("backdrop_params"),
++                    size: size_of::<Params>() as u64,
++                    usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
++                    mapped_at_creation: false,
++                }));
++        }
++        let uniform = &self.uniforms[self.taken];
++        self.taken += 1;
++        queue.write_buffer(uniform, 0, bytemuck::bytes_of(&params));
++        device.create_bind_group(&wgpu::BindGroupDescriptor {
++            label: Some("backdrop_bind_group"),
++            layout: &self.layout,
++            entries: &[
++                wgpu::BindGroupEntry {
++                    binding: 0,
++                    resource: uniform.as_entire_binding(),
++                },
++                wgpu::BindGroupEntry {
++                    binding: 1,
++                    resource: wgpu::BindingResource::TextureView(source),
++                },
++                wgpu::BindGroupEntry {
++                    binding: 2,
++                    resource: wgpu::BindingResource::Sampler(&self.sampler),
++                },
++            ],
++        })
++    }
++}
++
++fn texture(
++    device: &wgpu::Device,
++    format: wgpu::TextureFormat,
++    label: &str,
++    width: u32,
++    height: u32,
++) -> Target {
++    let texture = device.create_texture(&wgpu::TextureDescriptor {
++        label: Some(label),
++        size: wgpu::Extent3d {
++            width,
++            height,
++            depth_or_array_layers: 1,
++        },
++        mip_level_count: 1,
++        sample_count: 1,
++        dimension: wgpu::TextureDimension::D2,
++        format,
++        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
++        view_formats: &[],
++        texture_binding_view_dimension: None,
++    });
++    let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
++    Target { texture, view }
++}
++
++/// A texture for `size`, where `kept` isn't one that holds it without much to spare.
++fn fitting(
++    device: &wgpu::Device,
++    format: wgpu::TextureFormat,
++    kept: Option<&Target>,
++    size: [f32; 2],
++) -> Option<Target> {
++    let [width, height] = size.map(|side| (side as u32).max(1).next_multiple_of(GRAIN));
++    let fits =
++        kept.is_some_and(|kept| (kept.texture.width(), kept.texture.height()) == (width, height));
++    (!fits).then(|| texture(device, format, "backdrop_level", width, height))
++}
++
++/// One pass over the first `size` pixels of `to`.
++fn pass(
++    encoder: &mut wgpu::CommandEncoder,
++    pipeline: &wgpu::RenderPipeline,
++    bound: &wgpu::BindGroup,
++    to: &wgpu::TextureView,
++    size: [f32; 2],
++) {
++    let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
++        label: Some("backdrop_pass"),
++        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
++            view: to,
++            resolve_target: None,
++            ops: wgpu::Operations {
++                load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
++                store: wgpu::StoreOp::Store,
++            },
++            depth_slice: None,
++        })],
++        ..Default::default()
++    });
++    pass.set_pipeline(pipeline);
++    pass.set_bind_group(0, bound, &[]);
++    pass.set_viewport(0., 0., size[0], size[1], 0., 1.);
++    pass.draw(0..4, 0..1);
++}
+diff --git a/gpui_renderer_wgpu/src/gpui_renderer_wgpu.rs b/gpui_renderer_wgpu/src/gpui_renderer_wgpu.rs
+index 29a79af..6af180c 100644
+--- a/gpui_renderer_wgpu/src/gpui_renderer_wgpu.rs
++++ b/gpui_renderer_wgpu/src/gpui_renderer_wgpu.rs
+@@ -1,3 +1,4 @@
++mod backdrop;
+ mod cosmic_text_system;
+ mod wgpu_atlas;
+ mod wgpu_context;
+diff --git a/gpui_renderer_wgpu/src/shaders_backdrop.wgsl b/gpui_renderer_wgpu/src/shaders_backdrop.wgsl
+new file mode 100644
+index 0000000..88b0199
+--- /dev/null
++++ b/gpui_renderer_wgpu/src/shaders_backdrop.wgsl
+@@ -0,0 +1,103 @@
++// --- backdrops --- //
++
++// A box that shows what is drawn under it blurred. What is under it is halved until its blur is a few pixels wide,
++// blurred across and then down, and laid back in the box at its own size. Concatenated after `shaders.wgsl`.
++
++struct BackdropParams {
++    // The part of the source read, in its texels.
++    source: Bounds,
++    // The size of what is drawn, in its texels.
++    size: vec2<f32>,
++    // Which way the blur goes: across or down.
++    direction: vec2<f32>,
++    bounds: Bounds,
++    content_mask: Bounds,
++    rounding: Bounds,
++    corner_radii: vec4<f32>,
++    rounding_radii: vec4<f32>,
++    viewport_size: vec2<f32>,
++    // The blur's standard deviation, in the texels it is drawn in.
++    sigma: f32,
++    saturation: f32,
++    opacity: f32,
++    pad_x: u32,
++    pad_y: u32,
++    pad_z: u32,
++}
++
++@group(0) @binding(0) var<uniform> backdrop: BackdropParams;
++@group(0) @binding(1) var t_backdrop: texture_2d<f32>;
++@group(0) @binding(2) var s_backdrop: sampler;
++
++@vertex
++fn vs_backdrop_whole(@builtin(vertex_index) vertex_id: u32) -> @builtin(position) vec4<f32> {
++    let unit_vertex = vec2<f32>(f32(vertex_id & 1u), 0.5 * f32(vertex_id & 2u));
++    return vec4<f32>(unit_vertex * vec2<f32>(2.0, -2.0) + vec2<f32>(-1.0, 1.0), 0.0, 1.0);
++}
++
++// Halves the source, each pixel the mean of four.
++@fragment
++fn fs_backdrop_halve(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
++    let least = backdrop.source.origin + 0.5;
++    let most = backdrop.source.origin + backdrop.source.size - 0.5;
++    let texel = clamp(backdrop.source.origin + position.xy * 2.0, least, max(least, most));
++    return textureSampleLevel(t_backdrop, s_backdrop,
++        texel / vec2<f32>(textureDimensions(t_backdrop)), 0.0);
++}
++
++// The blur reads past the box as if the box were mirrored there, as Chromium's does: nothing outside it shows in it.
++@fragment
++fn fs_backdrop_blur(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
++    let size = vec2<i32>(backdrop.size);
++    let center = vec2<i32>(position.xy);
++    let step = vec2<i32>(backdrop.direction);
++    let reach = i32(ceil(backdrop.sigma * 3.0));
++    var color = vec4<f32>(0.0);
++    var total = 0.0;
++    for (var i = -reach; i <= reach; i++) {
++        var texel = center + step * i;
++        texel = select(texel, -1 - texel, texel < vec2<i32>(0));
++        texel = select(texel, 2 * size - 1 - texel, texel >= size);
++        texel = clamp(texel, vec2<i32>(0), size - 1);
++        let weight = exp(-f32(i * i) / (2.0 * backdrop.sigma * backdrop.sigma));
++        color += textureLoad(t_backdrop, texel, 0) * weight;
++        total += weight;
++    }
++    return color / total;
++}
++
++@vertex
++fn vs_backdrop(@builtin(vertex_index) vertex_id: u32) -> @builtin(position) vec4<f32> {
++    let unit_vertex = vec2<f32>(f32(vertex_id & 1u), 0.5 * f32(vertex_id & 2u));
++    let clipped = clip_to_mask(unit_vertex, backdrop.bounds, backdrop.content_mask);
++    let position = clipped.position / backdrop.viewport_size;
++    return vec4<f32>(position * vec2<f32>(2.0, -2.0) + vec2<f32>(-1.0, 1.0), 0.0, 1.0);
++}
++
++fn backdrop_corners(radii: vec4<f32>) -> Corners {
++    return Corners(radii.x, radii.y, radii.z, radii.w);
++}
++
++// Lays the blurred source back in the box, `source` being where what was blurred is in the window.
++@fragment
++fn fs_backdrop(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
++    let texel = clamp((position.xy - backdrop.source.origin) / backdrop.source.size * backdrop.size,
++        vec2<f32>(0.5), max(vec2<f32>(0.5), backdrop.size - 0.5));
++    let color = textureSampleLevel(t_backdrop, s_backdrop,
++        texel / vec2<f32>(textureDimensions(t_backdrop)), 0.0);
++    // `saturate()` as Filter Effects has it.
++    let gray = vec3<f32>(dot(color.rgb, vec3<f32>(0.213, 0.715, 0.072)));
++    let saturated = clamp(mix(gray, color.rgb, backdrop.saturation), vec3<f32>(0.0), vec3<f32>(1.0));
++    let rounding = Rounding(backdrop.rounding, backdrop_corners(backdrop.rounding_radii));
++    let alpha = saturate(0.5 - quad_sdf(position.xy, backdrop.bounds,
++            backdrop_corners(backdrop.corner_radii)))
++        * rounding_alpha(position.xy, rounding) * backdrop.opacity;
++    // What a frame holds is premultiplied by its alpha, however what is drawn on it is blended.
++    return vec4<f32>(saturated, color.a) * alpha;
++}
++
++// The frame as it was drawn, onto the window's own texture.
++@fragment
++fn fs_backdrop_present(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
++    return textureLoad(t_backdrop, vec2<i32>(position.xy), 0);
++}
+diff --git a/gpui_renderer_wgpu/src/wgpu_renderer.rs b/gpui_renderer_wgpu/src/wgpu_renderer.rs
+index e327487..4a41d45 100644
+--- a/gpui_renderer_wgpu/src/wgpu_renderer.rs
++++ b/gpui_renderer_wgpu/src/wgpu_renderer.rs
+@@ -1,3 +1,4 @@
++use crate::backdrop::{Backdrops, Blurred};
+ use crate::{CompositorGpuHint, DeviceErrorState, WgpuAtlas, WgpuContext};
+ use anyhow::{Context as _, Result};
+ use bytemuck::{Pod, Zeroable};
+@@ -227,11 +228,9 @@ struct WgpuRendererCore {
+     transient_attachments: bool,
+     adapter_info: wgpu::AdapterInfo,
+     depth_texture: Option<DepthTexture>,
+-    /// Read by the headless renderer to create its render target.
+-    #[cfg(all(
+-        not(target_family = "wasm"),
+-        any(test, feature = "bench-support", feature = "test-support")
+-    ))]
++    /// Made when a box that blurs what is under it first shows, its textures let go with the last.
++    backdrops: Option<Backdrops>,
++    /// What frames are drawn in.
+     target_format: wgpu::TextureFormat,
+     max_texture_size: u32,
+ }
+@@ -1303,10 +1302,7 @@ impl WgpuRendererCore {
+             transient_attachments: context.supports_transient_attachments(),
+             adapter_info: context.adapter.get_info(),
+             depth_texture: None,
+-            #[cfg(all(
+-                not(target_family = "wasm"),
+-                any(test, feature = "bench-support", feature = "test-support")
+-            ))]
++            backdrops: None,
+             target_format,
+             max_texture_size,
+         }
+@@ -1321,6 +1317,7 @@ impl WgpuRendererCore {
+         surface_format: wgpu::TextureFormat,
+         alpha_mode: wgpu::CompositeAlphaMode,
+     ) {
++        self.target_format = surface_format;
+         self.resources.pipelines = Self::create_pipelines(
+             &self.resources.device,
+             &self.resources.bind_group_layouts,
+@@ -1416,11 +1413,6 @@ impl WgpuRendererCore {
+         );
+         self.prepare_texture_bind_groups(scene);
+         self.ensure_depth_texture(size);
+-        let depth_view = &self
+-            .depth_texture
+-            .as_ref()
+-            .context("depth texture missing")?
+-            .view;
+         // Quads are written first, so their instance indices are their
+         // indices in `scene.quads` on both transports, which the quad depths
+         // rely on.
+@@ -1433,7 +1425,30 @@ impl WgpuRendererCore {
+                     label: Some("main_encoder"),
+                 });
+ 
+-        {
++        let mut backdrops = self.backdrops_for(scene);
++        let window_view = frame_view;
++        let own_view = backdrops.as_mut().map(|backdrops| {
++            backdrops.begin(&self.resources().device, size, scene.backdrops.len())
++        });
++        let frame_view = own_view.as_ref().unwrap_or(window_view);
++        let depth_view = &self
++            .depth_texture
++            .as_ref()
++            .context("depth texture missing")?
++            .view;
++
++        let viewport_width = size.width.0 as f32;
++        let viewport_height = size.height.0 as f32;
++        let mut quad_cursor: u32 = 0;
++        let mut path_tile_cursor = 0;
++        let mut batches = scene.batches();
++        // A frame is one pass, but where a backdrop shows what is drawn before it: that ends the pass it is met in, and
++        // starts the next.
++        let mut ends = scene.quads_before_backdrops().into_iter();
++        let mut drawn_quads = 0;
++        let mut blurred: Option<Blurred> = None;
++        let mut load = wgpu::LoadOp::Clear(clear_color);
++        loop {
+             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                 label: Some("main_pass"),
+                 timestamp_writes: queries
+@@ -1443,7 +1458,7 @@ impl WgpuRendererCore {
+                     view: frame_view,
+                     resolve_target: None,
+                     ops: wgpu::Operations {
+-                        load: wgpu::LoadOp::Clear(clear_color),
++                        load: std::mem::replace(&mut load, wgpu::LoadOp::Load),
+                         store: wgpu::StoreOp::Store,
+                     },
+                     depth_slice: None,
+@@ -1461,20 +1476,24 @@ impl WgpuRendererCore {
+             if let Some(queries) = queries.as_deref_mut() {
+                 queries.pass_began(&mut pass);
+             }
++            if let Some((backdrops, blurred)) = backdrops.as_ref().zip(blurred.take()) {
++                backdrops.draw(&blurred, &mut pass);
++            }
+             pass.set_bind_group(0, &self.resources().globals_bind_group, &[]);
+ 
++            // The last quad is the first instance, as the nearest is drawn first.
++            let count = scene.quads.len();
++            let end = ends.next().unwrap_or(count);
+             self.draw_instances(
+                 &instance_bindings.quads,
+                 &self.resources().pipelines.opaque_quads,
+-                instance_range(0..scene.quads.len()),
++                instance_range(count - end..count - drawn_quads),
+                 &mut pass,
+             );
++            drawn_quads = end;
+ 
+-            let viewport_width = size.width.0 as f32;
+-            let viewport_height = size.height.0 as f32;
+-            let mut quad_cursor: u32 = 0;
+-            let mut path_tile_cursor = 0;
+-            for batch in scene.batches() {
++            let mut under = None;
++            for batch in batches.by_ref() {
+                 // Quad shaders assign each quad its own depth.
+                 // In every other batch type, the depth is fixed to the position of the quad cursor.
+                 let (minimum_depth, maximum_depth) = if matches!(&batch, PrimitiveBatch::Quads(_)) {
+@@ -1493,6 +1512,10 @@ impl WgpuRendererCore {
+                 );
+ 
+                 match batch {
++                    PrimitiveBatch::Backdrop(index) => {
++                        under = Some(index);
++                        break;
++                    }
+                     PrimitiveBatch::Quads(range) => {
+                         quad_cursor += range.len() as u32;
+                         self.draw_instances(
+@@ -1566,17 +1589,67 @@ impl WgpuRendererCore {
+                     PrimitiveBatch::NativeViews(_) => {}
+                 }
+             }
+-            if let Some(queries) = queries {
++            if let Some(queries) = queries.as_deref_mut() {
+                 queries.pass_ending(&mut pass);
+             }
++            drop(pass);
++            let Some((index, backdrops)) = under.zip(backdrops.as_mut()) else {
++                break;
++            };
++            let resources = self.resources();
++            blurred = backdrops.blur(
++                &resources.device,
++                &resources.queue,
++                &mut encoder,
++                index,
++                &scene.backdrops[index],
++                size,
++            );
++        }
++        if let Some(backdrops) = &mut backdrops {
++            let resources = self.resources();
++            backdrops.present(
++                &resources.device,
++                &resources.queue,
++                &mut encoder,
++                window_view,
++            );
+         }
+ 
+         self.resources()
+             .queue
+             .submit(std::iter::once(encoder.finish()));
++        if backdrops.is_some() {
++            self.backdrops = backdrops;
++        }
+         Ok(())
+     }
+ 
++    /// What blurs the scene's backdrops, taken for the frame: `None`, with the textures of the last let go, where it has
++    /// none.
++    fn backdrops_for(&mut self, scene: &Scene) -> Option<Backdrops> {
++        if scene.backdrops.is_empty() {
++            if let Some(backdrops) = &mut self.backdrops {
++                backdrops.release();
++            }
++            return None;
++        }
++        let kept = self.backdrops.take();
++        kept.filter(|backdrops| backdrops.draws(self.target_format))
++            .or_else(|| {
++                let shaders = match self.uses_texture_instance_data {
++                    true => WEBGL_SHADERS,
++                    false => STORAGE_BUFFER_SHADERS,
++                };
++                Some(Backdrops::new(
++                    &self.resources.device,
++                    shaders,
++                    self.target_format,
++                    DEPTH_FORMAT,
++                ))
++            })
++    }
++
+     fn ensure_depth_texture(&mut self, size: Size<DevicePixels>) {
+         let width = size.width.0 as u32;
+         let height = size.height.0 as u32;
+@@ -3177,6 +3250,100 @@ mod tests {
+         Ok(())
+     }
+ 
++    #[cfg(target_os = "linux")]
++    fn backdrop(x: f32, y: f32, width: f32, height: f32, blur_radius: f32) -> gpui::Backdrop {
++        let quad = solid_quad(x, y, width, height, gpui::red());
++        gpui::Backdrop {
++            bounds: quad.bounds,
++            content_mask: quad.content_mask,
++            blur_radius: blur_radius.into(),
++            saturation: 1.,
++            opacity: 1.,
++            ..gpui::Backdrop::default()
++        }
++    }
++
++    /// A box shows what was drawn before it blurred, nothing drawn after it, and nothing of itself outside.
++    #[cfg(target_os = "linux")]
++    #[test]
++    fn a_backdrop_blurs_what_is_under_it_alone() -> anyhow::Result<()> {
++        for (sigma, away) in [(2., 197.), (6., 209.), (28., 213.)] {
++            let mut renderer = WgpuHeadlessRenderer::new()?;
++            let mut scene = Scene::default();
++            scene.insert_primitive(solid_quad(0., 0., 64., 128., gpui::red()));
++            scene.insert_primitive(solid_quad(64., 0., 64., 128., gpui::blue()));
++            scene.insert_primitive(backdrop(0., 32., 128., 64., sigma));
++            scene.insert_primitive(solid_quad(100., 60., 8., 8., gpui::red()));
++            scene.finish();
++            let image = renderer.render_scene_to_image(&scene, device_size(128, 128))?;
++            // Above and below the box, the edge is as it was.
++            for y in [8, 31, 96, 120] {
++                assert_pixel(&image, 63, y, RED);
++                assert_pixel(&image, 64, y, BLUE);
++            }
++            // In it, the edge is a normal curve: as red on one side as blue on the other, and `away` a deviation off.
++            let row = |x: u32| image.get_pixel(x, 64).0;
++            assert!(row(63)[0].abs_diff(row(64)[2]) < 4 && row(63)[3] == 255);
++            let red = f32::from(row(64 - sigma as u32)[0]);
++            assert!((red - away).abs() < 6., "{sigma}: {red}");
++            // Not blurred itself, and not in what the box shows.
++            assert_pixel(&image, 104, 64, RED);
++            assert_eq!(row(98), image.get_pixel(98, 40).0);
++        }
++        Ok(())
++    }
++
++    /// Its corners and its opacity, and one over another, which shows the first's blur.
++    #[cfg(target_os = "linux")]
++    #[test]
++    fn a_backdrop_is_cut_to_its_corners_and_lies_on_another() -> anyhow::Result<()> {
++        let mut renderer = WgpuHeadlessRenderer::new()?;
++        let scene = |boxes: &[gpui::Backdrop]| {
++            let mut scene = Scene::default();
++            for stripe in 0..16 {
++                let color = if stripe % 2 == 0 {
++                    gpui::red()
++                } else {
++                    gpui::blue()
++                };
++                scene.insert_primitive(solid_quad(stripe as f32 * 4., 0., 4., 64., color));
++            }
++            for backdrop in boxes {
++                scene.insert_primitive(*backdrop);
++            }
++            scene.finish();
++            scene
++        };
++        let round = gpui::Backdrop {
++            corner_radii: Corners::all(24.0.into()),
++            ..backdrop(0., 0., 64., 64., 8.)
++        };
++        let image = renderer.render_scene_to_image(&scene(&[round]), device_size(64, 64))?;
++        assert_pixel(&image, 1, 1, RED);
++        assert_pixel(&image, 62, 62, BLUE);
++        assert_pixel(&image, 32, 32, [128, 0, 128, 255]);
++
++        let gone = gpui::Backdrop {
++            opacity: 0.,
++            ..round
++        };
++        let image = renderer.render_scene_to_image(&scene(&[gone]), device_size(64, 64))?;
++        assert_pixel(&image, 33, 32, RED);
++
++        let over = backdrop(16., 16., 32., 32., 2.);
++        let image = renderer.render_scene_to_image(&scene(&[round, over]), device_size(64, 64))?;
++        assert_pixel(&image, 32, 32, [128, 0, 128, 255]);
++        let outside = gpui::Backdrop {
++            bounds: solid_quad(80., 80., 9., 9., gpui::red()).bounds,
++            ..over
++        };
++        let image = renderer.render_scene_to_image(&scene(&[outside]), device_size(64, 64))?;
++        assert_pixel(&image, 33, 32, RED);
++        // Its textures go with the last box.
++        renderer.render_scene_to_image(&scene(&[]), device_size(64, 64))?;
++        Ok(())
++    }
++
+     #[test]
+     fn webgl_shader_is_valid_wgsl_without_storage_buffers() {
+         assert!(!WEBGL_SHADERS.contains("var<storage"));
+@@ -3205,6 +3372,16 @@ mod tests {
+         );
+     }
+ 
++    #[test]
++    fn backdrop_shader_is_valid_wgsl() {
++        for shaders in [STORAGE_BUFFER_SHADERS, WEBGL_SHADERS] {
++            validate_wgsl(
++                &format!("{shaders}\n{}", crate::backdrop::SHADERS),
++                naga::valid::Capabilities::empty(),
++            );
++        }
++    }
++
+     fn validate_wgsl(source: &str, capabilities: naga::valid::Capabilities) {
+         let module = naga::front::wgsl::parse_str(source).expect("shader should parse");
+         naga::valid::Validator::new(naga::valid::ValidationFlags::all(), capabilities)

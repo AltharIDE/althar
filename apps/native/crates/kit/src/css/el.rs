@@ -1036,6 +1036,7 @@ impl Look {
             shift: [self.dx, self.dy, self.sx, self.sy],
             turns: self.turns,
             ran: self.ran,
+            sized: false,
         }
     }
 
