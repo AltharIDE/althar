@@ -15,6 +15,7 @@ use althar_contract::{
     SeeCanvasPayload, calls,
 };
 
+use super::save::SaveModel;
 use crate::model::{Scope, State};
 use crate::shared::composer::comments::{CanvasSpot, CommentOn, GatheredComment, canvas_place};
 use crate::shared::composer::picked::Picked;
@@ -441,6 +442,17 @@ impl CanvasModel {
     }
 
     /// The title a version has.
+    /// The words of the version shown, once they are read.
+    pub fn text(&self) -> Option<String> {
+        let words = self.words.as_ref()?;
+        words.watch.data().map(|read| read.text.clone())
+    }
+
+    /// Its saving to a repository, open from the first where it was opened to be saved.
+    pub fn saving(&self, summary: &CanvasSummary, open: bool) -> SaveModel {
+        SaveModel::new(self.workspace.clone(), summary, open, self.changes.scope())
+    }
+
     pub fn title_of(&self, number: u32) -> Option<String> {
         let detail = self.detail()?;
         (detail.versions.iter())

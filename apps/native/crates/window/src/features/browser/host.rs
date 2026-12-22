@@ -6,6 +6,7 @@ use std::rc::Rc;
 use gpui_kit::{AnyView, App, Global, Task};
 
 use super::opener::{ConversationRuns, Goes, Links, PageRun, link_goes, run_goes};
+use crate::features::canvases::actions::DownloadFormat;
 use crate::features::canvases::model::{BoardPart, Pin};
 use crate::shared::cards::run_of::RunOpen;
 use crate::shared::composer::picked::{Picked, Rect};
@@ -44,10 +45,30 @@ pub trait PageHost {
     fn viewer(&self, _: FileAt, _: Rc<dyn Fn(&mut App)>, _: &mut App) -> Option<AnyView> {
         None
     }
+    /// Whether a version of a canvas can be downloaded here.
+    fn downloads(&self) -> bool {
+        false
+    }
+    /// Downloads a version of a canvas: asks where, at once, and makes it there; why it failed, where it did. Calling it
+    /// off isn't failing.
+    fn download(&self, _: CanvasDownload, _: &mut App) -> Task<Result<(), String>> {
+        Task::ready(Ok(()))
+    }
     /// A file of a version of a canvas, read from the artifact store where it is on this computer.
     fn canvas_file(&self, _: &str, _: &str, _: &mut App) -> Task<Option<Vec<u8>>> {
         Task::ready(None)
     }
+}
+
+/// A version of a canvas to download.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CanvasDownload {
+    pub at: CanvasAt,
+    /// What it is saved as.
+    pub name: String,
+    pub format: DownloadFormat,
+    /// What a diagram says, for its drawing to be made from.
+    pub diagram: Option<String>,
 }
 
 /// A file on this computer for the viewer.
