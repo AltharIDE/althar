@@ -195,12 +195,6 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
    right rounded up, as `ShapeResult::SnappedWidth` rounds a text's width.
 32. **An element's address** (`gpui`). A link's node had no URL: elements gain `aria_url`, AccessKit's `url`,
    which the kit gives a link from its `href`, as a browser's link says where it goes.
-35. **An observed element says it is transparent** (`gpui-base`, `test-support` only). One with an opacity of 0 read
-   as hidden, as `visibility: hidden` does; Playwright counts it as visible, since it is there and takes a press, as
-   a tab's × does before it is pointed at. `ElementSnapshot::transparent` says so, and the app's driver reads it.
-36. **An observed element says whether the focus it tracks is on it** (`gpui`, `gpui-base`, `test-support` only). One
-   that calls `track_focus` before it is observed read as not known, so a driver's `toBeFocused` never held for it.
-   `Interactivity::tracked_focus` gives the handle, and `ElementSnapshot::focused` reads it where it was given none.
 
 33. **A row that shrinks to fit is no wider than what there is** (`taffy`). Taffy gave a flex row sized to its content
    the length of its longest line, though there was less room: one in a column that aligns to its start, or placed
@@ -219,6 +213,12 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
    or a timer changes at once, where a person's window draws it at the display's next frame, so a motion started a
    fraction of a frame early. `BackgroundExecutor::draw_at` has `now()`, which motions read, answer when what is drawn
    at a time shows; timers still run on the clock itself. The gallery's motion capture steps frames by it.
+37. **An observed element says it is transparent** (`gpui-base`, `test-support` only). One with an opacity of 0 read
+   as hidden, as `visibility: hidden` does; Playwright counts it as visible, since it is there and takes a press, as
+   a tab's × does before it is pointed at. `ElementSnapshot::transparent` says so, and the app's driver reads it.
+38. **An observed element says whether the focus it tracks is on it** (`gpui`, `gpui-base`, `test-support` only). One
+   that calls `track_focus` before it is observed read as not known, so a driver's `toBeFocused` never held for it.
+   `Interactivity::tracked_focus` gives the handle, and `ElementSnapshot::focused` reads it where it was given none.
 
 ### What the patches don't do yet
 
