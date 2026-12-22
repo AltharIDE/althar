@@ -171,19 +171,23 @@ pub fn links(owner: Option<&str>, cx: &App) -> Links {
     }
 }
 
-/// Opens a link pressed in the thread of `owner`'s conversation (a task's or a project's id). The run to start again,
-/// where the link is to one that has stopped: the page shows already, and the conversation runs it.
+/// Runs a run again in its conversation, where the page beside it doesn't.
+pub type RunsAgain = Box<dyn FnOnce(PageRun, &mut App)>;
+
+/// Opens a link pressed in the thread of `owner`'s conversation (a task's or a project's id). `again` is given the run to
+/// start again, where the link is to one that has stopped and its page doesn't start it.
 pub fn open_link(
     owner: Option<&str>,
     address: &str,
     runs: Option<&ConversationRuns<'_>>,
+    again: RunsAgain,
     cx: &mut App,
-) -> Option<PageRun> {
+) {
     let goes = match owner {
         Some(_) => link_goes(address, links(owner, cx), runs),
         None => Goes::Outside,
     };
-    go(owner, address, goes, cx)
+    go(owner, address, goes, again, cx);
 }
 
 /// Opens a run's address: beside its conversation, wherever the person has links open.
@@ -198,7 +202,7 @@ pub fn open_run(
         Some(_) => run_goes(address, known, runs),
         None => Goes::Outside,
     };
-    go(owner, address, goes, cx);
+    go(owner, address, goes, Box::new(|_, _| {}), cx);
 }
 
 /// Opens an address pressed in a conversation: `run`'s own, or a link's.
@@ -207,14 +211,12 @@ pub fn opens(
     address: &str,
     run: Option<RunOpen>,
     runs: Option<&ConversationRuns<'_>>,
+    again: RunsAgain,
     cx: &mut App,
-) -> Option<PageRun> {
+) {
     match run {
-        Some(run) => {
-            open_run(owner, address, Some(run), runs, cx);
-            None
-        }
-        None => open_link(owner, address, runs, cx),
+        Some(run) => open_run(owner, address, Some(run), runs, cx),
+        None => open_link(owner, address, runs, again, cx),
     }
 }
 
@@ -225,12 +227,26 @@ pub fn reopens(owner: String) -> Reopens {
 
 /// Opens a comment on `owner`'s page again.
 pub fn reopen(owner: &str, id: &str, cx: &mut App) {
-    if let Some(host) = host(cx) {
-        host.reopen(owner, id, cx);
-    }
+    let (owner, id) = (owner.to_owned(), id.to_owned());
+    cx.defer(move |cx| {
+        if let Some(host) = host(cx) {
+            host.reopen(&owner, &id, cx);
+        }
+    });
 }
 
-fn go(owner: Option<&str>, address: &str, goes: Goes, cx: &mut App) -> Option<PageRun> {
+/// Goes there once the press is over: the conversation pressed in is held until then, and its page shows beside it.
+fn go(owner: Option<&str>, address: &str, goes: Goes, again: RunsAgain, cx: &mut App) {
+    let (owner, address) = (owner.map(str::to_owned), address.to_owned());
+    cx.defer(move |cx| {
+        if let Some(run) = gone(owner.as_deref(), &address, goes, cx) {
+            again(run, cx);
+        }
+    });
+}
+
+/// Shows it where it goes. The run to start again, where its page doesn't.
+fn gone(owner: Option<&str>, address: &str, goes: Goes, cx: &mut App) -> Option<PageRun> {
     let host = host(cx);
     let (run, again) = match goes {
         Goes::Beside(run) => (run, None),

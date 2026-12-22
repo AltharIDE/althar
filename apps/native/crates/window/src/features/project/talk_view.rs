@@ -54,7 +54,7 @@ use crate::features::task::screen::{TaskScreen, open_artifacts};
 use crate::features::team::ChangesTeam;
 use crate::models::Earlier;
 use crate::navigation::{At, Place, place::ProjectSearch};
-use crate::shared::cards::run_of::RunOpen;
+use crate::shared::cards::run_of::{RunOpen, fix_of, printed_by};
 use crate::shared::code::open_in::EditorKept;
 use crate::shared::code::view::{CodeBeside, editors_elsewhere};
 use crate::shared::composer::attachments::{Receiver, takes_images};
@@ -63,6 +63,7 @@ use crate::shared::composer::composer_commands::{
     ComposerCommand, aside_command_of, commands_of, compact_command_of, interrupt_command_of,
     press_of,
 };
+use crate::shared::composer::help_me_fix::{Fix, HelpMeFix};
 use crate::shared::composer::kit;
 use crate::shared::composer::plan_it::{AskSession, PlansAsked, plan_it};
 use crate::shared::conversation::composer::Sending;
@@ -208,6 +209,7 @@ impl TalkScreen {
                 ));
                 TalkComposer {
                     _hears: composing.hear(model.draft(), &own),
+                    helping: HelpMeFix::new(model.draft(), &composing.drafts, &own),
                     voice: voice_of(&saved, model.draft(), &own, cx),
                     goes: going,
                     model,
@@ -652,8 +654,12 @@ impl TalkScreen {
 
     /// Opens an address of the conversation's: a run's beside it, a link where the person has links open. The run to
     /// start again, where the link is to one of the project's that has stopped.
-    fn opens_address(&self, url: &str, run: Option<RunOpen>, cx: &mut App) -> Option<PageRun> {
-        self.with_runs(|runs| opens(Some(&self.project_id), url, run, runs, cx))
+    fn opens_address(&self, url: &str, run: Option<RunOpen>, cx: &mut App) {
+        let model = self.model.clone();
+        let again = Box::new(move |run: PageRun, _: &mut App| {
+            model.run_project(run.opened.runnable_id.as_deref());
+        });
+        self.with_runs(|runs| opens(Some(&self.project_id), url, run, runs, again, cx));
     }
 
     /// What the conversation has of runs, for the page beside it; none before it is read.
@@ -730,15 +736,19 @@ impl TalkScreen {
                 .detach();
             }
             ThreadAct::StopRun(id) => model.conversation().stop_launch(&id),
+            ThreadAct::HelpRun(run) => {
+                let printed = printed_by(model.workspace(), &run.launch_id);
+                let composer = self.composer.downgrade();
+                cx.spawn(async move |_, cx| {
+                    let printed = printed.await;
+                    let _ =
+                        composer.update(cx, |composer, _| composer.help(&fix_of(&run), printed));
+                })
+                .detach();
+            }
             ThreadAct::RunAgain(runnable) => model.run_project(runnable.as_deref()),
-            ThreadAct::OpenUrl(url) => {
-                if let Some(again) = self.opens_address(&url, None, cx) {
-                    model.run_project(again.opened.runnable_id.as_deref());
-                }
-            }
-            ThreadAct::OpenRun(url, run) => {
-                self.opens_address(&url, Some(run), cx);
-            }
+            ThreadAct::OpenUrl(url) => self.opens_address(&url, None, cx),
+            ThreadAct::OpenRun(url, run) => self.opens_address(&url, Some(run), cx),
             // A review's findings and comments on lines are a task's.
             ThreadAct::OpenFindings { .. } | ThreadAct::OpenComment { .. } => {}
             ThreadAct::OpenArtifact { project_id, .. } => {
@@ -1177,6 +1187,8 @@ pub struct TalkComposer {
     model: Rc<TalkModel>,
     saved: Saved,
     voice: Option<Voice>,
+    /// The help asked for with a run that failed, until it is taken.
+    helping: HelpMeFix,
     goes: Goes,
     /// What the question about clearing the chat is open on.
     asking: Option<ClearKind>,
@@ -1189,6 +1201,14 @@ pub struct TalkComposer {
 }
 
 impl TalkComposer {
+    /// Puts a prompt about a failed run in it, unsent, with the end of what it printed.
+    pub fn help(&self, run: &Fix, output: Option<String>) {
+        let busy = (self.model.head())
+            .and_then(|head| Some(head.session.as_ref()?.turn_running))
+            .unwrap_or_default();
+        self.helping.help(run, output.ok_or(()).map(Some), busy);
+    }
+
     /// Who it tells: the conversation open, or, under the board with the conversation hidden, the coordinator always.
     fn talking_to(&self) -> AsideOpen {
         match self.docked {
@@ -1488,6 +1508,7 @@ impl Render for TalkComposer {
             },
             busy,
             queued: queued.iter().map(kit::queued).collect(),
+            suggestion: self.helping.suggestion().map(Into::into),
             images,
             files,
             file_note: note,
