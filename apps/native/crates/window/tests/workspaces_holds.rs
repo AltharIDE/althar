@@ -1,8 +1,9 @@
 //! What a part shows on another computer's workspace (the renderer's `workspaceWindow.test.tsx`, "offers to update a
 //! workspace of an older release where it hasn't a call a part needs, and says why not otherwise").
 
-use althar_contract::ConnectionInfo;
+use althar_client::{goal_set_by, sets_goals};
 use althar_contract::generated::calls::CALLS;
+use althar_contract::{ConnectionInfo, ThreadGoalSetBy};
 use althar_window::features::workspaces::holds::{Holding, holding};
 use serde_json::json;
 
@@ -81,4 +82,35 @@ fn offers_an_older_workspace_its_update_where_it_hasnt_a_call_a_part_needs_and_s
         holding(None, &["ListEditors"], &["ListEditors"]),
         Holding::Itself
     );
+}
+
+/// The renderer's `workspaceClient.test.ts`: every release before goals came to a socket lists the call for one, yet refuses it, and
+/// none of them says what it has.
+#[test]
+fn a_window_sets_goals_on_its_own_runtime_and_through_a_socket_only_where_the_workspace_says_it_has_the_call()
+ {
+    assert!(sets_goals(None));
+    assert_eq!(goal_set_by(None), ThreadGoalSetBy::Person);
+
+    let new = socket(&["SetThreadGoal"], &["SetThreadGoal"]);
+    assert!(sets_goals(Some(&new)));
+    assert_eq!(goal_set_by(Some(&new)), ThreadGoalSetBy::AnotherConnection);
+
+    let mut old = socket(&["SetThreadGoal"], &[]);
+    old.has = None;
+    assert!(!sets_goals(Some(&old)));
+    assert!(!sets_goals(Some(&socket(
+        &["GetThread"],
+        &["SetThreadGoal"]
+    ))));
+
+    // One that took this window as its owner sets them as the person.
+    let mut owned = old.clone();
+    owned.identity = serde_json::from_value(json!({
+        "actorId": "person_1", "deviceId": format!("dev_{}", "3".repeat(32)), "role": "owner",
+        "workspaceId": format!("home_{}", "1".repeat(32)),
+    }))
+    .unwrap();
+    assert!(sets_goals(Some(&owned)));
+    assert_eq!(goal_set_by(Some(&owned)), ThreadGoalSetBy::Person);
 }
