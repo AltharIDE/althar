@@ -12,6 +12,8 @@
 //!   fails after two minutes;
 //! - `thread through [px]`: and from there down to its end, `px` (40) a frame, as the budget scrolls Electron's;
 //! - `thread end`: or there at once;
+//! - `page open <url>`, `page link <url>`: opens a page beside the conversation on show, whatever the setting, or as a link
+//!   pressed in it goes; `page state`, `page eval <script>`, `page close`: what it shows, what a script says in it, gone;
 //! - `still [ms]`: answered once nothing moves (no place opening, no read under way), or fails after `ms`;
 //! - `workspaces`: the workspaces saved, how each window's stands, and the window on show;
 //! - `check <ssh target> [launcher] [profile]`: checks a host over SSH, as Add a workspace does, for the window on show: its check's id;
@@ -379,6 +381,7 @@ async fn run(
             _ => Err(format!("motion is reduce or full, not {motion}")),
         },
         ["page", "open", url] => page_open(view, url, cx).await,
+        ["page", "link", url] => page_link(view, url, cx).await,
         ["page", "state"] => Ok(cx.update(page_state)),
         ["page", "eval", ..] => page_eval(line.splitn(3, ' ').nth(2).unwrap_or(""), cx).await,
         ["page", "close"] => page_close(view, cx),
@@ -698,6 +701,43 @@ async fn page_open(
     let pane = cx
         .update(|cx| crate::pages::open_beside(&thread, url.to_owned(), &owner, cx))
         .ok_or_else(|| format!("{owner} is neither a task nor a project: no page opens for it"))?;
+    page_drawn(pane, cx).await
+}
+
+/// `page link <url>`: a link pressed in the conversation on show, going where the person keeps links: the page beside
+/// it as `page open` answers it, or `outside` where it went to their browser.
+async fn page_link(
+    view: &Entity<WindowView>,
+    url: &str,
+    cx: &mut AsyncApp,
+) -> Result<Value, String> {
+    use althar_window::features::browser::{host, opener};
+    let thread = cx
+        .update(|cx| view.read(cx).shown_thread())
+        .ok_or("no conversation on show")?;
+    let beside = cx.update(|cx| {
+        let owner = {
+            let thread = thread.read(cx);
+            thread.task().unwrap_or(thread.thread_id()).to_owned()
+        };
+        let links = host::links(Some(&owner), cx);
+        host::open_link(Some(&owner), url, None, cx);
+        opener::link_opens_beside(links, url)
+    });
+    if !beside {
+        return Ok(json!({ "outside": url }));
+    }
+    let pane = cx
+        .update(|cx| crate::pages::pane_of(&thread, cx))
+        .ok_or("no page opened beside the conversation")?;
+    page_drawn(pane, cx).await
+}
+
+/// Answered once the pane's page has drawn, or says why it can't.
+async fn page_drawn(
+    pane: Entity<althar_web_view::PagePane>,
+    cx: &mut AsyncApp,
+) -> Result<Value, String> {
     PAGE.with(|shown| *shown.borrow_mut() = Some(pane.clone()));
     let by = cx.background_executor().now() + Duration::from_secs(300);
     loop {

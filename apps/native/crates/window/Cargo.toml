@@ -42,6 +42,8 @@ rusty-leveldb = "=4.0.2"
 regex = "=1.13.2"
 serde.workspace = true
 serde_json.workspace = true
+# Which addresses are this computer's, as the browser reads them (`features::browser::opener`).
+url = "=2.5.9"
 
 [features]
 default = ["views"]

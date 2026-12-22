@@ -276,6 +276,7 @@ wrap_request_handler! {
                 }
                 let at = if main { FrameKind::Top } else { FrameKind::Frame };
                 return match guards::navigation(&url, at) {
+                    _ if crate::dragging::fell_here(&self.shared, &url) => 1,
                     Verdict::Go => 0,
                     Verdict::SignIn(_) => {
                         say(&FromHelper::Outside { page: self.shared.page, url });
