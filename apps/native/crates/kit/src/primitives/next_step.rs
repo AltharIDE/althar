@@ -6,19 +6,19 @@
 use std::rc::Rc;
 
 use gpui_kit::{
-    AnyElement, App, ElementId, FontWeight, IntoElement, ParentElement, Refineable, RenderOnce,
-    SharedString, StyleRefinement, Styled, Window, div, prelude::FluentBuilder as _, px,
+    AnyElement, App, ElementId, IntoElement, ParentElement, RenderOnce, SharedString,
+    StyleRefinement, Styled, Window, prelude::FluentBuilder as _,
 };
 
 use crate::{
-    ActiveTheme,
-    control::edge,
+    css::{El, Module, el},
     foundations::{Icon, IconName},
     primitives::{
         Button, ButtonSize, ButtonVariant, SplitButton, handlers::Then, overlay::OpenWith,
     },
-    theme::colour,
 };
+
+static STYLES: Module = Module::new("primitives/NextStep/NextStep.module.css");
 
 /// A card's strip: one next step, or two side by side, the violet one last.
 #[derive(IntoElement)]
@@ -55,29 +55,9 @@ impl Styled for NextSteps {
 }
 
 impl RenderOnce for NextSteps {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
-        let line = colour(cx.theme().tokens.line);
-        let mut steps = div()
-            .flex()
-            .min_w(px(0.))
-            .border_t(px(1.))
-            .border_color(line)
-            .overflow_hidden();
-        steps.style().refine(&self.style);
-        // `.step + .step { box-shadow: inset 1px 0 0 var(--line) }`: a hairline between two, under what each shows.
-        steps.children(self.children.into_iter().enumerate().map(|(index, step)| {
-            div()
-                .flex()
-                .flex_1()
-                .min_w(px(0.))
-                .when(index > 0, |part| {
-                    part.shadow(vec![gpui_kit::BoxShadow {
-                        offset: gpui_kit::point(px(1.), px(0.)),
-                        ..edge(0., line)
-                    }])
-                })
-                .child(step)
-        }))
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        let steps = el(&STYLES, "steps").refine(&self.style);
+        self.children.into_iter().fold(steps, El::element)
     }
 }
 
@@ -178,28 +158,18 @@ impl Styled for NextStep {
 }
 
 impl RenderOnce for NextStep {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
-        let theme = cx.theme().tokens;
-        let mut step = div().flex().flex_1().min_w(px(0.));
-        step.style().refine(&self.style);
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         let Some(on_press) = self.on_press else {
-            // `.words`: the card's own link, its words and an arrow.
-            return step
-                .items_center()
-                .justify_center()
-                .gap(px(4.))
-                .h(px(36.))
-                .px(px(14.))
-                .whitespace_nowrap()
-                .text_size(px(12.))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(colour(match self.signal {
-                    true => theme.signal,
-                    false => theme.t_2,
-                }))
-                .child(self.words)
-                .child(Icon::new(IconName::Arrow).size(11.))
-                .into_any_element();
+            return el(&STYLES, "step words")
+                .tag("span")
+                .when(self.signal, |step| step.class(&STYLES, "signal"))
+                .refine(&self.style)
+                .text(self.words)
+                .child(
+                    El::new()
+                        .tag("svg")
+                        .styling(Icon::new(IconName::Arrow).size(11.)),
+                );
         };
         let words = match (self.busy, self.doing) {
             (true, Some(doing)) => doing,
@@ -210,21 +180,29 @@ impl RenderOnce for NextStep {
             cx.stop_propagation();
             on_press(window, cx);
         };
-        let act = step.relative();
+        let step = el(&STYLES, "step act").tag("span").refine(&self.style);
         match self.menu {
             Some((menu, more_label)) => {
-                // The split's main half is named by its words: SplitButton takes no name of its own yet.
-                let split = SplitButton::new(self.id, words, more_label)
+                let mut split = SplitButton::new(self.id, words, more_label)
                     .size(ButtonSize::Small)
                     .variant(ButtonVariant::Quiet)
                     .busy(self.busy)
                     .disabled(self.disabled)
-                    .strip(self.signal)
+                    .class(&STYLES, "split")
+                    .main_class(&STYLES, "press")
+                    .more_class(&STYLES, "press")
+                    .more_class(&STYLES, "more")
                     .on_click(move |_, window, cx| press(window, cx))
-                    .menu(menu)
-                    .flex_1()
-                    .min_w(px(0.));
-                act.child(split).into_any_element()
+                    .menu(menu);
+                if self.signal {
+                    split = split
+                        .main_class(&STYLES, "signal")
+                        .more_class(&STYLES, "signal");
+                }
+                if let Some(label) = self.label {
+                    split = split.name(label);
+                }
+                step.element(split)
             }
             None => {
                 let mut button = Button::new(self.id, words)
@@ -232,21 +210,16 @@ impl RenderOnce for NextStep {
                     .variant(ButtonVariant::Quiet)
                     .busy(self.busy)
                     .disabled(self.disabled)
-                    .strip(self.signal)
+                    .class(&STYLES, "press")
                     .on_click(move |_, window, cx| press(window, cx))
-                    .when(self.arrow, |button| button.trailing_icon(IconName::Arrow))
-                    .flex_1()
-                    .justify_center()
-                    .min_w(px(0.))
-                    .h(px(36.))
-                    .px(px(14.))
-                    .rounded(px(0.))
-                    .text_size(px(12.))
-                    .font_weight(FontWeight::SEMIBOLD);
+                    .when(self.arrow, |button| button.trailing_icon(IconName::Arrow));
+                if self.signal {
+                    button = button.class(&STYLES, "signal");
+                }
                 if let Some(label) = self.label {
                     button = button.aria_label(label);
                 }
-                act.child(button).into_any_element()
+                step.element(button)
             }
         }
     }
