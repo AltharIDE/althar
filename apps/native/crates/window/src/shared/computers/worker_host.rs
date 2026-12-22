@@ -6,7 +6,7 @@
 use std::rc::Weak;
 
 use althar_client::elsewhere::model::{
-    CheckedAgent, WorkerReachFound, WorkerReleaseState, WorkerSandbox, WorkerSetup,
+    CheckedAgent, SetupWorkspace, WorkerReachFound, WorkerReleaseState, WorkerSandbox, WorkerSetup,
     WorkerSetupAction, WorkerSignInEvent,
 };
 use althar_contract::transport::ssh::SshTarget;
@@ -29,8 +29,14 @@ pub trait WorkersHost {
     fn setup(&self) -> Option<WorkerSetup>;
     /// Tells `told` each time it moves, while it stands.
     fn hear_setup(&self, told: Weak<dyn Fn()>);
-    /// Starts adding one at `target`; `here`, from the workspace on this computer.
-    fn set_up(&self, target: SshTarget, here: bool) -> BoxedLocal<Result<(), String>>;
+    /// Starts adding one at `target`; `here`, from the workspace on this computer; `workspace`, the one it is
+    /// added to.
+    fn set_up(
+        &self,
+        target: SshTarget,
+        here: bool,
+        workspace: SetupWorkspace,
+    ) -> BoxedLocal<Result<(), String>>;
     fn act(&self, action: WorkerSetupAction);
     /// Its agents, each signed in started once: its whole check, run now.
     fn agents(&self, ssh: &str) -> BoxedLocal<Result<Vec<CheckedAgent>, String>>;
