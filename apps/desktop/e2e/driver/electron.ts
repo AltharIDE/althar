@@ -1,3 +1,6 @@
+import { readFileSync } from 'node:fs'
+import { basename, extname } from 'node:path'
+
 import { expect, type Locator, type Page } from '@playwright/test'
 
 import { chooseFolder, launch, sizeWindow, still } from '../support'
@@ -43,6 +46,23 @@ const locatorOf = (other: Loc): Locator => {
   return theirs
 }
 
+/** Files held over a part, then dropped there, as Chromium hears them from the desktop. */
+const dropFiles = async (target: Locator, paths: ReadonlyArray<string>) => {
+  const files = paths.map((path) => ({
+    name: basename(path),
+    type: extname(path) === '.png' ? 'image/png' : '',
+    base64: readFileSync(path).toString('base64'),
+  }))
+  const dataTransfer = await target.page().evaluateHandle((given) => {
+    const transfer = new DataTransfer()
+    for (const { name, type, base64 } of given)
+      transfer.items.add(new File([Uint8Array.from(atob(base64), (char) => char.charCodeAt(0))], name, { type }))
+    return transfer
+  }, files)
+  await target.dispatchEvent('dragenter', { dataTransfer })
+  await target.dispatchEvent('drop', { dataTransfer })
+}
+
 const loc = (locator: Locator): Loc => {
   const made: Loc = {
     ...scope(locator),
@@ -57,6 +77,7 @@ const loc = (locator: Locator): Loc => {
     fill: (text) => locator.fill(text),
     press: (chord) => locator.press(chord),
     pressSequentially: (text) => locator.pressSequentially(text),
+    dropFiles: (paths) => dropFiles(locator, paths),
     waitFor: (options) => locator.waitFor(options),
     scrollIntoViewIfNeeded: () => locator.scrollIntoViewIfNeeded(),
     boundingBox: () => locator.boundingBox(),
@@ -75,7 +96,8 @@ const loc = (locator: Locator): Loc => {
 
 /** Electron's app on `home`, launched as the specs launch it (support.ts, `launch`). */
 export const launchElectron = async (home: string, env: Record<string, string>, options: LaunchOptions): Promise<App> => {
-  const { electronApp, page } = await launch(home, env, options)
+  const { link, ...rest } = options
+  const { electronApp, page } = await launch(home, env, { ...rest, ...(link === undefined ? {} : { switches: [link] }) })
   const window: Win = {
     ...scope(page),
     keyboard: { press: (chord) => page.keyboard.press(chord), type: (text) => page.keyboard.type(text) },
@@ -96,5 +118,23 @@ export const launchElectron = async (home: string, env: Record<string, string>, 
     keep: (key, value) => page.evaluate(([key, value]) => localStorage.setItem(key, value), [key, value] as const),
     reload: () => page.reload().then(() => {}),
   }
-  return { kind: 'electron', window, chooseFolder: (path) => chooseFolder(electronApp, path), close: () => electronApp.close() }
+  return {
+    kind: 'electron',
+    window,
+    chooseFolder: (path) => chooseFolder(electronApp, path),
+    saveInto: (into) =>
+      electronApp.evaluate(({ dialog }, folder) => {
+        const offered: Array<string> = []
+        ;(globalThis as { offered?: Array<string> }).offered = offered
+        dialog.showSaveDialog = (async (_window: unknown, options: Electron.SaveDialogOptions) => {
+          offered.push(options.defaultPath ?? '')
+          const name = (options.defaultPath ?? 'download').split(/[\\/]/).at(-1) ?? 'download'
+          return { canceled: false, filePath: `${folder}/${name}` }
+        }) as never
+      }, into),
+    savesOffered: () => electronApp.evaluate(() => (globalThis as { offered?: Array<string> }).offered ?? []),
+    // As a second launch of Althar on it, whose arguments Windows and Linux hand to the one running.
+    openLink: (link) => electronApp.evaluate(({ app }, argv) => void app.emit('second-instance', {}, argv, ''), ['althar', link]),
+    close: () => electronApp.close(),
+  }
 }
