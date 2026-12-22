@@ -11,8 +11,9 @@ use crate::Shell;
 
 impl Shell {
     /// Checks for an update now, off the window's thread, and says what it found in the window in front; Restart, where
-    /// it is offered, restarts into it.
-    pub(crate) fn check_for_updates(self: &Rc<Shell>, cx: &mut App) {
+    /// it is offered, restarts into it. What it gives closes once the check is over.
+    pub(crate) fn check_for_updates(self: &Rc<Shell>, cx: &mut App) -> async_channel::Receiver<()> {
+        let (checked, checking) = async_channel::bounded(1);
         let services = self.services.clone();
         let (found, finding) = async_channel::bounded(1);
         let asked = std::thread::Builder::new()
@@ -21,15 +22,17 @@ impl Shell {
                 let _ = found.send_blocking(services.updates().check_now(althar_shell::VERSION));
             });
         if asked.is_err() {
-            return;
+            return checking;
         }
         let shell = self.clone();
         cx.spawn(async move |cx: &mut AsyncApp| {
             if let Ok(Some(said)) = finding.recv().await {
                 cx.update(|cx| shell.say_check(&said, cx));
             }
+            drop(checked);
         })
         .detach();
+        checking
     }
 
     fn say_check(self: &Rc<Shell>, said: &CheckSaid, cx: &mut App) {

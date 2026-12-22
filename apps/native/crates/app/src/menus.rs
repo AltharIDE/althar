@@ -140,38 +140,50 @@ pub fn install(updates: bool, dev: bool, does: std::rc::Rc<dyn MenuDoes>, cx: &m
         .collect::<Vec<_>>();
     cx.bind_keys(bindings);
 
-    let on = does.clone();
-    cx.on_action(move |_: &Quit, cx| on.quit(cx));
-    let on = does.clone();
-    cx.on_action(move |_: &CheckForUpdates, cx| on.check_for_updates(cx));
-    let on = does.clone();
-    cx.on_action(move |_: &Workspaces, cx| on.bring_forward(cx));
-    let on = does.clone();
-    cx.on_action(move |_: &Report, cx| on.bring_forward(cx));
+    cx.on_action(told::<Quit>(&does, |does, cx| does.quit(cx)));
+    cx.on_action(told::<CheckForUpdates>(&does, |does, cx| {
+        does.check_for_updates(cx)
+    }));
+    cx.on_action(told::<Workspaces>(&does, |does, cx| does.bring_forward(cx)));
+    cx.on_action(told::<Report>(&does, |does, cx| does.bring_forward(cx)));
     cx.on_action(|_: &HideApp, cx| cx.hide());
     cx.on_action(|_: &HideOthers, cx| cx.hide_other_apps());
     cx.on_action(|_: &ShowAll, cx| cx.unhide_other_apps());
     cx.on_action(|_: &About, _| crate::dock::about());
     cx.on_action(|_: &BringAllToFront, cx| cx.activate(true));
-    let on = does.clone();
-    cx.on_action(move |_: &CloseWindow, cx| in_front(&*on, cx, |window| window.remove_window()));
-    let on = does.clone();
-    cx.on_action(move |_: &ToggleFullScreen, cx| {
-        in_front(&*on, cx, |window| window.toggle_fullscreen())
-    });
-    let on = does.clone();
-    cx.on_action(move |_: &Minimize, cx| in_front(&*on, cx, |window| window.minimize_window()));
-    let on = does.clone();
-    cx.on_action(move |_: &ZoomWindow, cx| in_front(&*on, cx, |window| window.zoom_window()));
-    let on = does.clone();
-    cx.on_action(move |_: &ResetZoom, cx| on.zoom(Zoom::Reset, cx));
-    let on = does.clone();
-    cx.on_action(move |_: &ZoomIn, cx| on.zoom(Zoom::In, cx));
-    let on = does;
-    cx.on_action(move |_: &ZoomOut, cx| on.zoom(Zoom::Out, cx));
+    cx.on_action(told::<CloseWindow>(&does, |does, cx| {
+        in_front(does, cx, |window| window.remove_window())
+    }));
+    cx.on_action(told::<ToggleFullScreen>(&does, |does, cx| {
+        in_front(does, cx, |window| window.toggle_fullscreen())
+    }));
+    cx.on_action(told::<Minimize>(&does, |does, cx| {
+        in_front(does, cx, |window| window.minimize_window())
+    }));
+    cx.on_action(told::<ZoomWindow>(&does, |does, cx| {
+        in_front(does, cx, |window| window.zoom_window())
+    }));
+    cx.on_action(told::<ResetZoom>(&does, |does, cx| {
+        does.zoom(Zoom::Reset, cx)
+    }));
+    cx.on_action(told::<ZoomIn>(&does, |does, cx| does.zoom(Zoom::In, cx)));
+    cx.on_action(told::<ZoomOut>(&does, |does, cx| does.zoom(Zoom::Out, cx)));
     // Nothing yet: see the module's doc.
     cx.on_action(|_: &Reload, _| {});
     cx.on_action(|_: &ToggleDevTools, _| {});
+}
+
+/// What an action has the app do, once the press is over: a shortcut's action is heard from inside its window's own
+/// update, where that window can't be reached, and reads as closed.
+fn told<A: gpui_kit::Action>(
+    does: &std::rc::Rc<dyn MenuDoes>,
+    what: fn(&dyn MenuDoes, &mut App),
+) -> impl Fn(&A, &mut App) + 'static {
+    let does = does.clone();
+    move |_, cx| {
+        let does = does.clone();
+        cx.defer(move |cx| what(&*does, cx));
+    }
 }
 
 /// Does `what` to the window in front, where one of Althar's is.

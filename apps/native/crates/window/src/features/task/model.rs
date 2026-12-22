@@ -14,9 +14,9 @@ use std::sync::Arc;
 use althar_client::reads::{Watch, keys};
 use althar_client::{Failed, Workspace};
 use althar_contract::{
-    AgentModels, AgentStatus, AlwaysScope, Call, SessionSummary, ShipRoute, ShipStop, ShipUnderWay,
-    Status, TaskAction, TaskPhase, ThreadGoalSetBy, ThreadItem, ThreadSnapshot, ThreadSnapshotTask,
-    calls,
+    AgentModels, AgentStatus, AlwaysScope, BoardTask, Call, SessionSummary, ShipRoute, ShipStop,
+    ShipUnderWay, Status, TaskAction, TaskPhase, ThreadGoalSetBy, ThreadItem, ThreadSnapshot,
+    ThreadSnapshotTask, calls,
 };
 use althar_store::screens::Thread;
 use althar_words::words;
@@ -26,7 +26,9 @@ use serde_json::{Value, json};
 
 use super::goal::{GoalChange, next_goal};
 use super::outputs::Outputs;
+use crate::data::boards::task_of;
 use crate::data::models::{Models, Watching};
+use crate::features::team::ChangeTeam;
 use crate::model::{Scope, State};
 use crate::shared::calls::unmoved_why;
 use crate::shared::composer::attachments::{Attachments, Outgoing, Said};
@@ -293,6 +295,22 @@ impl TaskModel {
                 .cloned()
                 .collect(),
         )
+    }
+
+    /// The task as its project's board has it, where the store holds that.
+    pub fn on_board(&self, task_id: &str) -> Option<BoardTask> {
+        let synced = self.workspace.synced();
+        let cards = synced
+            .store()
+            .screens()
+            .cards_by_id(&[task_id.to_owned()])
+            .read(&synced.snapshot());
+        cards.first()?.as_ref().and_then(task_of)
+    }
+
+    /// Its team, to change: none where it can't be, or the board isn't read.
+    pub fn change_team(&self, task_id: &str) -> Option<ChangeTeam> {
+        ChangeTeam::open(&self.workspace, &self.on_board(task_id)?, &self.scope)
     }
 
     pub fn models(&self) -> Option<Rc<Vec<AgentModels>>> {
@@ -798,6 +816,31 @@ impl TaskModel {
         self.go(self.press(presses::ACT, None, call));
     }
 
+    /// Stops waiting for a task, by its id: gone from what it waits for from the press, and back where it didn't go.
+    pub fn stop_waiting(&self, on: &str) {
+        let Some(task) = self.conversation.head().map(|head| head.task.id.clone()) else {
+            return;
+        };
+        let call = self
+            .conversation
+            .call::<calls::StopWaiting>(json!({ "taskId": task, "on": on }));
+        let on = on.to_owned();
+        let show: Change = Rc::new(move |task| {
+            if let Some(waits) = &mut task.waits_for {
+                waits.retain(|one| one.task_id != on);
+            }
+        });
+        self.go(self.press(presses::ACT, Some((None, show)), call));
+    }
+
+    /// Reopens a task it waits for that was abandoned, by its id.
+    pub fn reopen_blocker(&self, task_id: &str) {
+        let call = self
+            .conversation
+            .call::<calls::ReopenTask>(json!({ "taskId": task_id }));
+        self.go(self.press(presses::ACT, None, call));
+    }
+
     pub fn hold_plan(&self, plan_id: &str) {
         let call = self
             .conversation
@@ -864,17 +907,6 @@ impl TaskModel {
 
     pub fn stop_listening(&self, url: &str) {
         self.told::<calls::StopListening>(json!({ "url": url }));
-    }
-
-    pub fn stop_waiting(&self, on: &str) {
-        self.told::<calls::StopWaiting>(json!({ "on": on }));
-    }
-
-    pub fn reopen_blocker(&self, task_id: &str) {
-        let call = self
-            .conversation
-            .call::<calls::ReopenTask>(json!({ "taskId": task_id }));
-        self.go(self.press(presses::ACT, None, call));
     }
 
     /// Answers a call; with `always`, the answer is kept in the project's rules by that scope: whether it went through.

@@ -32,6 +32,8 @@ async-io = "=2.7.0"
 base64 = "=0.22.1"
 # A comment's picture, named by its digest as the artifact store will name it.
 sha2 = "=0.11.3"
+# What GPUI's loader of pictures by address answers with (pictures.rs).
+anyhow.workspace = true
 futures-lite.workspace = true
 # The id of a call the driver makes of this computer, as the runtime makes one.
 uuid = { version = "=1.29.3", features = ["v4"] }

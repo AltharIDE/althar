@@ -13,13 +13,22 @@ use althar_kit::foundations::vocabulary::ReviewDraftState;
 use althar_kit_thread::review_draft::{ReviewDraft, ReviewDraftEdit, ReviewDraftProps};
 use gpui_kit::{AnyElement, App, Entity, IntoElement, SharedString, Window};
 
-use crate::tree::{Props, Registry};
+use crate::tree::{Handler, Props, Registry};
 
 pub fn register(registry: &mut Registry) {
     registry.component(
         "src/thread/ReviewDraft/ReviewDraft.tsx",
         "ReviewDraft",
-        review_draft,
+        |props, window, cx| review_draft(props, None, window, cx),
+    );
+    // `Kept`: a draft whose saves it keeps, saying each to `onSaved`.
+    registry.local(
+        "src/thread/ReviewDraft/ReviewDraft.stories.tsx",
+        "Kept",
+        |props, window, cx| {
+            let saved = props.handler("onSaved");
+            review_draft(props, Some(saved), window, cx)
+        },
     );
 }
 
@@ -56,10 +65,16 @@ fn later<T: 'static>(
         .detach();
 }
 
-fn review_draft(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
+fn review_draft(
+    props: &Props,
+    keeps: Option<Option<Handler>>,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
     let mut given = props.de::<ReviewDraftProps>();
     let own = |name: &str| props.function(name).is_some_and(|function| !function.mock);
-    let kept = own("onChange")
+    let kept = keeps
+        .is_some()
         .then(|| window.use_keyed_state((props.id(), "kept"), cx, |_, _| Kept::default()));
     let poster = own("onPost").then(|| {
         window.use_keyed_state((props.id(), "posted"), cx, |_, _| ReviewDraftState::Pending)
@@ -99,9 +114,13 @@ fn review_draft(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement 
     if let Some(on) = props.handler("onKeep") {
         draft = draft.on_keep(move |id, kept, _, _| on.call((id.clone(), kept)));
     }
-    if let Some(on) = props.handler("onChange") {
+    let on_change = props.handler("onChange");
+    if keeps.is_some() || on_change.is_some() {
+        let said = keeps.flatten().or(on_change);
         draft = draft.on_change(move |edit, window, cx| {
-            on.call(edit);
+            if let Some(on) = &said {
+                on.call([edit]);
+            }
             let Some(kept) = &kept else { return };
             kept.update(cx, |kept, cx| {
                 kept.saving = true;
