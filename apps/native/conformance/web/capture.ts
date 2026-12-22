@@ -65,6 +65,7 @@ import {
   settle,
   shownError,
   watchFrames,
+  watchPage,
   windowBehind,
 } from './inPage'
 import { motionFile, motionPlan } from './motion'
@@ -754,6 +755,7 @@ let done = 0
  */
 const open = async (context: BrowserContext, variants: readonly string[], clock = false): Promise<Tab> => {
   const page = await context.newPage()
+  await page.addInitScript(watchPage)
   if (clock) await page.addInitScript(virtualClock, motionPlan)
   else await page.addInitScript(watchFrames)
   await page.addInitScript(holdFocusForScript)

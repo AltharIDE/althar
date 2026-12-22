@@ -80,6 +80,7 @@ use super::{
 use crate::{
     ActiveTheme,
     control::{Pointer, Premultiplied, outline},
+    foundations::loops::{seen, seen_over},
     motion::{self, Moved},
     observe::Observe as _,
     text::{
@@ -118,6 +119,7 @@ pub struct El {
     supplied: u16,
     observed: bool,
     finish: Option<Finish>,
+    sampled: Option<(&'static str, u64)>,
     refine: Option<StyleRefinement>,
     children: Vec<Child>,
 }
@@ -141,6 +143,7 @@ impl El {
             supplied: 0,
             observed: false,
             finish: None,
+            sampled: None,
             refine: None,
             children: Vec::new(),
         }
@@ -261,6 +264,14 @@ impl El {
     /// what wraps it, as `.aria(…).observe()` does.
     pub fn finish(mut self, finish: impl FnOnce(Stateful<Div>) -> AnyElement + 'static) -> El {
         self.finish = Some(Box::new(finish));
+        self
+    }
+
+    /// Names it for the motion capture, as the web names an element an animation of its own moves, where what holds it
+    /// eases its colour for it: a word of code among a line's, which keeps nothing from one frame to the next. `kept`
+    /// is which it is, among all of that name in what holds them.
+    pub fn sampled(mut self, name: &'static str, kept: u64) -> El {
+        self.sampled = Some((name, kept));
         self
     }
 
@@ -741,7 +752,7 @@ fn ease<T: Interpolate + Clone + PartialEq + 'static>(
     cx: &mut App,
 ) -> T {
     let eased = transition_with_status(id, to, policy, window, cx);
-    *ran |= matches!(eased.status, MotionStatus::Running | MotionStatus::Finished);
+    *ran |= seen() && matches!(eased.status, MotionStatus::Running | MotionStatus::Finished);
     eased.value
 }
 
@@ -1117,6 +1128,7 @@ struct Part {
     supplied: u16,
     observed: bool,
     finish: Option<Finish>,
+    sampled: Option<(&'static str, u64)>,
     refine: Option<StyleRefinement>,
     kids: Vec<Kid>,
     followed: Option<Entity<Followed>>,
@@ -1239,6 +1251,7 @@ impl Build {
             supplied: el.supplied,
             observed: el.observed,
             finish: el.finish,
+            sampled: el.sampled,
             refine: el.refine,
             kids: Vec::new(),
             followed: None,
@@ -1503,9 +1516,11 @@ impl Build {
                 let easing = spec.easing;
                 Some((
                     ElementId::from((key.clone(), name)),
-                    Policy::new(extra.transition_duration.unwrap_or(spec.duration))
-                        .delay(extra.transition_delay.unwrap_or(spec.delay))
-                        .ease(move |progress| easing.sample(progress)),
+                    Policy::new(seen_over(
+                        extra.transition_duration.unwrap_or(spec.duration),
+                    ))
+                    .delay(extra.transition_delay.unwrap_or(spec.delay))
+                    .ease(move |progress| easing.sample(progress)),
                 ))
             };
             if let Some((id, policy)) = eased("css-background", &["background", "background-color"])
@@ -1846,6 +1861,20 @@ impl Build {
                 (None, true) => host.observe().into_any_element(),
                 (None, false) => host.into_any_element(),
             });
+        }
+        if let (true, Some((name, kept))) = (crate::observe::READS, self.parts[at].sampled) {
+            span = span.host(crate::observe::styled_part(
+                div().size_full().into_any_element(),
+                name,
+                Some(kept),
+                None,
+                css.colour,
+                None,
+                crate::observe::Moves {
+                    ran: true,
+                    ..Default::default()
+                },
+            ));
         }
         pieces.push(Piece::Open(Box::new(span)));
         let [before, after] = self.pseudos[at].clone();
