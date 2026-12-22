@@ -224,7 +224,7 @@ fn kind_of(kind: UpdateKind) -> Kind {
 }
 
 /// Every update under one glyph, left of CPU and memory.
-pub fn bar_updates(model: &Rc<UpdatesModel>, goes: &Goes) -> Updates {
+pub fn bar_updates(model: &Rc<UpdatesModel>, goes: &Goes) -> Option<Updates> {
     let app = model.app();
     let list: Vec<kit::UpdatingWorker> = model.workers().into_iter().map(updating_worker).collect();
     let counted = list.iter().filter(|one| one.update.is_some()).count();
@@ -254,6 +254,9 @@ pub fn bar_updates(model: &Rc<UpdatesModel>, goes: &Goes) -> Updates {
         Kind::App => (t.in_about, "about"),
         Kind::Workspace | Kind::Workers => (t.in_computers, "computers"),
     });
+    if rows.is_empty() && still.is_none() {
+        return None;
+    }
     let kinds: Vec<UpdateKind> = rows.iter().map(|row| row.kind).collect();
     let hides = model.clone();
     let mut updates = Updates::new(
@@ -279,7 +282,7 @@ pub fn bar_updates(model: &Rc<UpdatesModel>, goes: &Goes) -> Updates {
         let checks = model.clone();
         updates = updates.on_check(move |_, _| checks.check());
     }
-    updates
+    Some(updates)
 }
 
 #[cfg(test)]
