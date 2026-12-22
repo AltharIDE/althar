@@ -394,8 +394,9 @@ test('the page takes its own keys to load again and go back and forward, and one
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
   const repo = repository(home)
   const server = createServer((request, response) => {
+    const place = ['/one', '/two', '/other'].find((one) => one === request.url) ?? 'Elsewhere'
     response.writeHead(200, { 'content-type': 'text/html' })
-    response.end(`<title>${request.url}</title><h1>${request.url}</h1>`)
+    response.end(`<title>${place}</title><h1>${place}</h1>`)
   })
   await new Promise<void>((listening) => server.listen(0, '127.0.0.1', listening))
   const at = `http://localhost:${(server.address() as AddressInfo).port}`
