@@ -62,6 +62,9 @@
 //! - `reopen`: a click on Althar's icon on the Dock, which opens a window where none is;
 //! - `quit`: quits as the menu's Quit does, answered before the app goes;
 //! - `menu`, `menu workspaces`: the app's menus, by their labels, and whether a bar shows them; or picks Workspaces;
+//! - `go <address>`: goes to an address as the window writes them (`state`'s `asked`);
+//! - `watch <label>`, `watched <label>`: whether a part by that label shows in any frame drawn from then on;
+//! - `memory`: what the app holds, in MB;
 //! - `computers`: the tasks that use the computer, or ask to;
 //! - `runtime`: its process; `runtime hold`, `runtime release`: holds what the window sends it, or sends it on (hold.rs);
 //! - `attention catch`, `attention away|back`, `attention`, `attention click`: catches notifications, the count and what
@@ -529,6 +532,7 @@ fn on_app(line: &str, edge: Option<&Rc<Edge>>, cx: &mut AsyncApp) -> Option<Resu
         },
         ["tray", "state"] => Ok(json!({
             "inTray": edge.is_some_and(|edge| edge.in_tray()),
+            "notch": edge.is_some_and(|edge| edge.room().0),
             "sheetOpen": edge.is_some_and(|edge| edge.sheet_open()),
             "island": edge.and_then(|edge| edge.island()).map(|stands| json!({
                 "visible": stands.visible,
@@ -558,6 +562,36 @@ async fn run(
         ["open", "project", id] => open(Place::project(*id), view, cx).await,
         ["open", "thread", id] => open(Place::thread(*id), view, cx).await,
         ["open", "settings", section] => open(Place::settings(*section), view, cx).await,
+        ["go", address] => {
+            let workspace = cx.update(|cx| view.read(cx).navigator().asked().workspace.clone());
+            match Place::parse_on(&workspace, address) {
+                Some(place) => {
+                    view.update(cx, |view, cx| view.go(place, cx));
+                    Ok(json!({}))
+                }
+                None => Err(format!("{address} is no address of the window's")),
+            }
+        }
+        ["watch", ..] => {
+            let label = line.trim().trim_start_matches("watch ").to_owned();
+            if let Ok(mut watched) = WATCHED.lock() {
+                watched.insert(label.clone(), false);
+            }
+            let _ = window.update(cx, |_, window, _| watch(label, window));
+            Ok(json!({}))
+        }
+        ["watched", ..] => {
+            let label = line.trim().trim_start_matches("watched ");
+            let seen = WATCHED.lock().ok();
+            let seen = seen.and_then(|watched| watched.get(label).copied());
+            Ok(json!({ "seen": seen }))
+        }
+        ["memory"] => {
+            let said = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
+            let kb = (said.lines().find_map(|line| line.strip_prefix("VmRSS:")))
+                .and_then(|held| held.trim().trim_end_matches(" kB").parse::<f64>().ok());
+            Ok(json!({ "mb": kb.map(|kb| (kb / 102.4).round() / 10.0) }))
+        }
         ["finder"] => {
             view.update(cx, |window, cx| window.toggle_finder(cx));
             Ok(cx.update(|cx| state(view, cx)))
@@ -767,6 +801,23 @@ fn chosen(rest: &str) -> Result<Vec<PathBuf>, String> {
         return Ok(folders);
     }
     Ok(vec![PathBuf::from(rest)])
+}
+
+/// The parts a spec watches for, by their labels, and whether each has shown since (`watch`).
+static WATCHED: Mutex<BTreeMap<String, bool>> = Mutex::new(BTreeMap::new());
+
+/// Looks for a part by its label in every frame the window draws from now on, however short it shows.
+fn watch(label: String, window: &mut Window) {
+    window.on_next_frame(move |window, _| {
+        let shows = (window.elements().iter())
+            .any(|part| part.visible() && part.label().is_some_and(|said| *said == *label));
+        if shows && let Ok(mut watched) = WATCHED.lock() {
+            watched.insert(label.clone(), true);
+        }
+        if !shows {
+            watch(label, window);
+        }
+    });
 }
 
 /// What a frame drawn now shows: each observed part and each line of text, as the specs' driver finds them.
@@ -1629,6 +1680,7 @@ fn state(view: &Entity<WindowView>, cx: &App) -> Value {
         "workspace": workspace,
         "standing": view.workspaces().standing(workspace).map(|standing| format!("{standing:?}")),
         "asked": navigator.asked().address(),
+        "screen": view.asked_screen().map(|screen| screen.view().entity_id().as_u64()),
         "shown": navigator.shown(),
         "opening": navigator.opening(),
         "thread": thread,

@@ -67,7 +67,6 @@ use althar_client::{HERE, Workspaces};
 use althar_shell::links::{
     DRAFT_LINK_TEXT, DraftLink, HeldLinks, LinkApp, LinkDoes, Refusal, link_among,
 };
-use althar_shell::places::pictures::Store;
 use althar_shell::places::task_folders::Starts;
 use althar_shell::preferences::Appearance;
 use althar_shell::preferences::flags::HeldFlags;
@@ -303,8 +302,19 @@ fn main() {
         };
         // The pictures the window draws, by addresses of Althar's own.
         let sent = pictures::Sent::default();
-        let store = Store::new(data.profile.join("artifacts"));
-        pictures::serve(sent.clone(), store, workspaces.clone(), cx);
+        let saved_in = elsewhere.clone();
+        let identity = move |id: &str| {
+            let saved = saved_in.controller().list().ok()?;
+            let one = saved.into_iter().find(|one| one.id == id)?;
+            Some(one.workspace_id)
+        };
+        pictures::serve(
+            sent.clone(),
+            &data.profile,
+            workspaces.clone(),
+            identity,
+            cx,
+        );
         let (update_asks, update_asked) = async_channel::unbounded();
         let told_edge = window_host::ToldEdge::default();
         let host: Hosted = Rc::new(window_host::AppHost::new(

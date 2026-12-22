@@ -126,6 +126,11 @@ const loc = (locator: Locator): Loc => {
     waitFor: (options) => locator.waitFor(options),
     scrollIntoViewIfNeeded: () => locator.scrollIntoViewIfNeeded(),
     boundingBox: () => locator.boundingBox(),
+    held: async () => {
+      const part = await locator.elementHandle()
+      if (part === null) throw new Error('No part to hold')
+      return () => part.evaluate((element) => element.isConnected && (element as Element).checkVisibility())
+    },
     all: async () => (await locator.all()).map(loc),
     count: () => locator.count(),
     isChecked: () => locator.isChecked(),
@@ -239,6 +244,26 @@ const windowOn = (electronApp: ElectronApplication, page: Page): Win => ({
     page.evaluate((ids) => {
       for (const id of ids) void window.althar.workspaces!.open(id)
     }, ids),
+  watch: async (label) => {
+    await page.evaluate((label) => {
+      const seen = ((window as unknown as { seen?: Record<string, boolean> }).seen ??= {})
+      const shows = () => document.querySelector(`[aria-label="${label}"]`) !== null
+      seen[label] = shows()
+      new MutationObserver(() => {
+        if (shows()) seen[label] = true
+      }).observe(document.body, { childList: true, subtree: true })
+    }, label)
+    return () => page.evaluate((label) => (window as unknown as { seen: Record<string, boolean> }).seen[label] === true, label)
+  },
+  address: () => page.evaluate(() => location.hash),
+  go: (address) => page.evaluate((address) => void (location.hash = address), address),
+  memory: async () => {
+    const devtools = await page.context().newCDPSession(page)
+    await devtools.send('HeapProfiler.collectGarbage')
+    const { usedSize } = await devtools.send('Runtime.getHeapUsage')
+    const { nodes } = await devtools.send('Memory.getDOMCounters')
+    return { heapMB: Math.round(usedSize / 1e5) / 10, nodes }
+  },
   openApart: (id) => page.evaluate((id) => window.althar.workspaces!.openApart!(id), id).then(() => {}),
 })
 
@@ -318,6 +343,11 @@ const trayOf = (electronApp: ElectronApplication): Tray => {
       return windowOn(electronApp, sheet()!)
     },
     open: async () => sheet() !== undefined,
+    notch: async () => (await (await mainWindow(electronApp)).evaluate(() => window.althar.edge()))?.notch === true,
+    island: async () => {
+      const island = electronApp.windows().find((page) => page.url().includes('place=island'))
+      return island === undefined ? undefined : windowOn(electronApp, island)
+    },
   }
 }
 

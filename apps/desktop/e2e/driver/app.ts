@@ -101,6 +101,8 @@ export interface Loc extends Scope {
   waitFor(options?: Wait): Promise<void>
   scrollIntoViewIfNeeded(): Promise<void>
   boundingBox(): Promise<Box | null>
+  /** The part it finds now, kept in hand: whether that very part, not one made again in its place, is still there and shows. */
+  held(): Promise<() => Promise<boolean>>
   /** Each part it finds now. */
   all(): Promise<ReadonlyArray<Loc>>
   count(): Promise<number>
@@ -210,6 +212,13 @@ export interface Win extends Scope {
   savedWorkspaces(): Promise<ReadonlyArray<{ readonly id: string; readonly name: string }>>
   /** Opens workspaces (`local`, or a saved one's id) in this window's place, each asked for before the one before it has drawn. */
   openWorkspaces(...ids: ReadonlyArray<string>): Promise<void>
+  /** From now on, whether a part by that name shows at any moment, whatever becomes of it: said once asked. */
+  watch(label: string): Promise<() => Promise<boolean>>
+  /** The address of what it shows (`#/projects/…`), and goes to one. */
+  address(): Promise<string>
+  go(address: string): Promise<void>
+  /** What is held for every screen the window keeps, once what it can let go of is gone, in MB, and its parts. */
+  memory(): Promise<{ readonly heapMB: number; readonly nodes: number }>
   /** Opens a saved workspace in a window of its own, beside this one. */
   openApart(workspaceId: string): Promise<void>
 }
@@ -264,6 +273,10 @@ export interface Tray {
   click(): Promise<Win>
   /** Whether its sheet shows, or is made. */
   open(): Promise<boolean>
+  /** Whether a screen of this computer has a notch, which the island goes round. */
+  notch(): Promise<boolean>
+  /** The island, where it is made. */
+  island(): Promise<Win | undefined>
 }
 
 /** Althar, launched on a profile of its own. */

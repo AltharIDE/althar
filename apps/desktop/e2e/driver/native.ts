@@ -598,6 +598,12 @@ export const launchNative = async (home: string, env: Record<string, string>, op
         },
         scrollIntoViewIfNeeded: () => toView(steps),
         boundingBox: async () => boundsOf((await one(steps, false)).found),
+        // Its screen's own view, by which it is made: another would be another part.
+        held: async () => {
+          await one(steps, false)
+          const { screen } = await ask('state')
+          return async () => (await ask('state')).screen === screen && (await standing(steps)) === 'visible'
+        },
         all: async () => resolve(await tree(), steps).map((_, index) => loc([...steps, { by: 'nth', index }])),
         count: async () => resolve(await tree(), steps).length,
         isChecked: async () => (await attributeNow('aria-checked')()) === 'true',
@@ -709,6 +715,16 @@ export const launchNative = async (home: string, env: Record<string, string>, op
         return (saved as ReadonlyArray<{ readonly id: string; readonly name: string }>).map(({ id, name }) => ({ id, name }))
       },
       openWorkspaces: async (...ids) => void (await ask(`switch ${ids.join(' ')}`)),
+      watch: async (label) => {
+        await ask(`watch ${label}`)
+        return async () => (await ask(`watched ${label}`)).seen === true
+      },
+      address: async () => String((await ask('state')).asked),
+      go: async (address) => void (await ask(`go ${address}`)),
+      memory: async () => {
+        const [{ mb }, { elements }] = [await ask('memory'), await tree()]
+        return { heapMB: Number(mb), nodes: elements.length }
+      },
       openApart: async (id) => void (await ask(`apart ${id}`)),
     }
     return window
@@ -790,6 +806,12 @@ export const launchNative = async (home: string, env: Record<string, string>, op
         return windowOn({ name: 'tray' })
       },
       open: async () => (await hooks.ask('tray state')).sheetOpen === true,
+      notch: async () => (await hooks.ask('tray state')).notch === true,
+      // The edge's window is the sheet's or the island's, which never show together.
+      island: async () => {
+        const { island } = await hooks.ask('tray state')
+        return island === null ? undefined : windowOn({ name: 'tray' })
+      },
     },
     runtimePid,
     crashRuntime,
