@@ -751,6 +751,8 @@ pub(super) fn term(prompt: &'static str, command: String) -> El {
             el(&CONNECT, "termCopy")
                 .element(CopyButton::new("copy-command", command).tone(CopyTone::OnDark)),
         )
+        // The web's button is followed by where it says Copied aloud, empty here, which the row keeps a gap for.
+        .child(El::new().tag("span"))
 }
 
 /// An identity in groups of four, for comparing by eye with what the host prints, with Copy.
