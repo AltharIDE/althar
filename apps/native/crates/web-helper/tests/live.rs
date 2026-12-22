@@ -3441,3 +3441,81 @@ fn a_file_input_pressed_asks_the_window_and_takes_what_the_person_chose() {
     );
     web.stop();
 }
+
+/// Points at a page beside a conversation, as the person does to comment: the element pressed, with its picture; found
+/// again by its selector; and its pin drawn where it is.
+#[test]
+fn a_page_is_pointed_at_and_keeps_its_comments_pins() {
+    use althar_web::beside::Beside;
+    use althar_web::commenting::PagePin;
+
+    let cache = tempfile::tempdir().unwrap();
+    let Some(web) = web_for("pointing", cache.path()) else {
+        return;
+    };
+    let overlay = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../desktop/dist/overlay/overlay.js"
+    );
+    let Ok(overlay) = std::fs::read_to_string(overlay) else {
+        eprintln!("skipped: the in-page driver isn't built");
+        return;
+    };
+    let beside = Beside::new(web.clone(), overlay);
+    let owner = "proj_0123456789abcdef0123456789abcdef";
+    let address = serve(
+        "<title>Refunds</title><body style='margin:0'><div data-testid=error style='height:200px'>Try again</div>",
+    );
+    beside.person_open(owner, &address).unwrap();
+    let until = |what: &str, holds: &dyn Fn() -> bool| {
+        let by = Instant::now() + WAIT;
+        while !holds() {
+            assert!(Instant::now() < by, "no {what}: {:?}", beside.state(owner));
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    };
+    until("page", &|| {
+        (beside.state(owner)).is_some_and(|state| state.title == "Refunds" && !state.loading)
+    });
+    let page = beside.page_of(owner).unwrap();
+    until_it_takes_a_press(&web, page, 300., 400.);
+
+    let pointed = std::thread::scope(|scope| {
+        let pointing = scope.spawn(|| beside.person_point(owner));
+        until("pointing", &|| beside.state(owner).unwrap().pointing);
+        while !pointing.is_finished() {
+            for kind in [MouseKind::Move, MouseKind::Down, MouseKind::Up] {
+                web.send(ToHelper::Mouse {
+                    page,
+                    kind,
+                    x: 100.,
+                    y: 100.,
+                    button: Some(Button::Left),
+                    clicks: 1,
+                    modifiers: 0,
+                });
+            }
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        pointing.join().unwrap().expect("what was pressed")
+    });
+    assert_eq!(pointed.picked.selector, "div[data-testid=\"error\"]");
+    assert!(
+        pointed
+            .crop
+            .is_some_and(|crop| crop.starts_with(b"\x89PNG"))
+    );
+    assert!(!beside.state(owner).unwrap().pointing);
+
+    let selector = pointed.picked.selector.as_str();
+    let found = beside.person_find(owner, selector, &pointed.address);
+    assert_eq!(found.unwrap().picked.selector, selector);
+    let pin = |n, selector: &str| PagePin {
+        n,
+        selector: selector.to_owned(),
+        address: pointed.address.clone(),
+    };
+    let pinned = beside.person_pins(owner, &[pin(1, selector), pin(2, "#gone")]);
+    assert_eq!(pinned.unwrap().found, [1]);
+    beside.close(owner);
+}
