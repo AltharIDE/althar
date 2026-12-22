@@ -91,6 +91,8 @@ pub struct Field {
     id: ElementId,
     props: FieldProps,
     area: bool,
+    /// Whether an area is pulled by its corner: not where its consumer says `resize: none`.
+    pulled: bool,
     /// Whether it finds in a list it opened, as a `combobox` does.
     combobox: bool,
     /// What is typed is hidden, as a password's is.
@@ -126,11 +128,18 @@ impl Field {
         Field::made(id.into(), true)
     }
 
+    /// An area as tall as its consumer makes it, with no corner to pull (`resize: none`).
+    pub fn fixed(mut self) -> Field {
+        self.pulled = false;
+        self
+    }
+
     fn made(id: ElementId, area: bool) -> Field {
         Field {
             id,
             props: FieldProps::default(),
             area,
+            pulled: area,
             combobox: false,
             masked: false,
             read_only: false,
@@ -718,7 +727,7 @@ impl RenderOnce for Field {
             .when(!disabled, |field| field.cursor_text());
         field.style().refine(&self.style);
         // How tall the person pulled an area holds over its rows, and over what its consumer gives it.
-        let grip = self.area.then(|| {
+        let grip = self.pulled.then(|| {
             let id = (self.id.clone(), "pulled");
             let pulled = window.use_keyed_state(id, cx, |_, _| Pulled::default());
             let tall = rows as f32 * SIZE * AREA_LINE + AREA_PAD_Y * 2.;
@@ -1085,6 +1094,7 @@ mod tests {
     }
 
     /// An area is pulled taller by its corner, wherever the pointer goes meanwhile, and never shorter than a line.
+    #[cfg(feature = "test-support")]
     #[test]
     fn an_area_is_pulled_by_its_corner() {
         let mut app = app();

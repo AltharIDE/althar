@@ -338,6 +338,7 @@ impl RenderOnce for DictationPill {
                 let height = (lines as f32 * 13. * 1.5 + 12.).clamp(13. * 1.5 + 12., 180.);
                 // `.edit`: the well, no edge, 13 px on 1.5, 6 px over 8 px, four rows.
                 let edit = Field::area(cell("edit"))
+                    .fixed()
                     .rows(4)
                     .default_value(p.words.to_string())
                     .aria_label(t.edit)

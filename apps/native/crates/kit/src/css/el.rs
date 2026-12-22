@@ -1700,6 +1700,7 @@ impl Build {
             }
             // A browser's own sheet sets code in its monospace, where the module names no family.
             if css.fonts.is_none()
+                && !css.extra.fonts_inherited
                 && matches!(&*self.tree.node(node).tag, "pre" | "code" | "kbd" | "samp")
             {
                 Rc::make_mut(&mut css).fonts = Some(Rc::new([value::MONOSPACE.into()]));
