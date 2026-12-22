@@ -469,7 +469,13 @@ impl RenderOnce for ControlModule {
             )
         }
         .build(window, cx);
+        // `.opens`' `padding-inline: min(14px, 12%)`, which the engine doesn't hold to its least: a module one column
+        // wide is narrower than 117px, so its sides are the 12%.
+        let narrow = self
+            .place
+            .is_some_and(|place| place.column.1 == place.column.0 + 1);
         let mut module = placed(el(&STYLES, "module opens").tag("button"), self.place)
+            .when(narrow, |module| module.style("padding-inline", "12%"))
             .id(self.id)
             .pointer(pointer)
             .on(root)
@@ -661,6 +667,8 @@ pub enum ControlTone {
 #[derive(IntoElement)]
 pub struct ControlLine {
     tone: Option<ControlTone>,
+    /// Its words, set in its own line: they wrap or are cut as the line's style says.
+    words: Option<SharedString>,
     children: Vec<AnyElement>,
 }
 
@@ -668,8 +676,14 @@ impl ControlLine {
     pub fn new(tone: Option<ControlTone>) -> ControlLine {
         ControlLine {
             tone,
+            words: None,
             children: Vec::new(),
         }
+    }
+
+    pub fn words(mut self, words: impl Into<SharedString>) -> ControlLine {
+        self.words = Some(words.into());
+        self
     }
 }
 
@@ -685,6 +699,9 @@ impl RenderOnce for ControlLine {
         let mut line = el(&STYLES, if yours { "line yoursLine" } else { "line" }).tag("span");
         if yours {
             line = line.child(el(&STYLES, "dot").tag("span"));
+        }
+        if let Some(words) = self.words {
+            line = line.text(words);
         }
         for child in self.children {
             line = line.inline(child);
@@ -759,7 +776,7 @@ impl RenderOnce for ControlAgents {
                         el(&STYLES, "agentWords")
                             .tag("span")
                             .child(el(&STYLES, "agentName").tag("span").text(agent.name))
-                            .element(ControlLine::new(agent.tone).child(agent.line)),
+                            .element(ControlLine::new(agent.tone).words(agent.line)),
                     )
             }))
     }

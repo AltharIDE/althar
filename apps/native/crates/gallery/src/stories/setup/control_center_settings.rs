@@ -654,7 +654,7 @@ fn settings(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
                         // The module's own children, as they are on the web: its line wraps in what the module
                         // leaves it.
                         .child(ControlMarks::new(marks))
-                        .child(ControlLine::new(Some(ControlTone::Yours)).child("Linear signed out")),
+                        .child(ControlLine::new(Some(ControlTone::Yours)).words("Linear signed out")),
                 )
                 .child(
                     ControlPicture::new(
