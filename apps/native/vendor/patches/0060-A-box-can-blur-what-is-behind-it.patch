@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Tue, 22 Dec 2026 14:55:50 +0000
-Subject: [PATCH 60/63] A box can blur what is behind it
+Subject: [PATCH 60/65] A box can blur what is behind it
 
 The renderers drew a frame in one pass, which can't read what it draws. A
 frame with a backdrop ends its pass there, halves what is under the box until
@@ -41,10 +41,10 @@ index cdbc5ba..c634134 100644
          PrimitiveKind::Quad,
          PrimitiveKind::Path,
 diff --git a/gpui/src/scene.rs b/gpui/src/scene.rs
-index 42b5559..7233f31 100644
+index 3e1da1d..01cce1f 100644
 --- a/gpui/src/scene.rs
 +++ b/gpui/src/scene.rs
-@@ -66,6 +66,9 @@ pub struct Scene {
+@@ -67,6 +67,9 @@ pub struct Scene {
      pub subpixel_sprites: Vec<SubpixelSprite>,
      pub polychrome_sprites: Vec<PolychromeSprite>,
      pub surfaces: Vec<PaintSurface>,
@@ -54,7 +54,7 @@ index 42b5559..7233f31 100644
      pub native_views: Vec<PaintNativeView>,
      animations: Vec<SpriteAnimation>,
      /// What [`Self::advance_loops`] keeps moving ([`crate::Window::paint_looped`]), as it was painted.
-@@ -224,6 +227,7 @@ impl Scene {
+@@ -225,6 +228,7 @@ impl Scene {
          self.subpixel_sprites.clear();
          self.polychrome_sprites.clear();
          self.surfaces.clear();
@@ -62,7 +62,7 @@ index 42b5559..7233f31 100644
          self.native_views.clear();
          self.animations.clear();
          self.loops.clear();
-@@ -346,7 +350,10 @@ impl Scene {
+@@ -347,7 +351,10 @@ impl Scene {
                  Primitive::PolychromeSprite(one) => {
                      put(&mut self.polychrome_sprites, at, one, |it| &mut it.order)
                  }
@@ -74,7 +74,7 @@ index 42b5559..7233f31 100644
              }
          }
      }
-@@ -423,7 +430,7 @@ impl Scene {
+@@ -428,7 +435,7 @@ impl Scene {
                  }
                  _ => continue,
              };
@@ -83,7 +83,7 @@ index 42b5559..7233f31 100644
                  self.insert_layer_part(std::mem::take(&mut part));
                  self.insert_layer_part(vec![primitive]);
              } else {
-@@ -485,7 +492,8 @@ impl Scene {
+@@ -490,7 +497,8 @@ impl Scene {
          if let Some(within) = self.loop_stack.last() {
              return self.insert_in_loop(primitive, *within);
          }
@@ -93,7 +93,7 @@ index 42b5559..7233f31 100644
              return self.insert_drawn(primitive);
          }
          // Each strip of it as opaque as it is there: the same primitive, cut to the strip.
-@@ -604,7 +612,7 @@ impl Scene {
+@@ -609,7 +617,7 @@ impl Scene {
              layer.bounds = layer.bounds.join(&clipped_bounds);
              layer.max_kind = layer.max_kind.max(kind);
              layer.max_shared_kind = layer.max_shared_kind.min(kind.max_shared_kind());
@@ -102,7 +102,7 @@ index 42b5559..7233f31 100644
              let index = self.paint_operations.len();
              match layer.primitives.last_mut() {
                  Some(range) if range.end == index => range.end += 1,
-@@ -627,7 +635,10 @@ impl Scene {
+@@ -632,7 +640,10 @@ impl Scene {
              Primitive::MonochromeSprite(_) => self.monochrome_sprites.len(),
              Primitive::SubpixelSprite(_) => self.subpixel_sprites.len(),
              Primitive::PolychromeSprite(_) => self.polychrome_sprites.len(),
@@ -114,7 +114,7 @@ index 42b5559..7233f31 100644
          };
          self.push_primitive(posed(&self.loops, &[], &looped), order);
          let mut within = Some(looped.within);
-@@ -640,6 +651,7 @@ impl Scene {
+@@ -645,6 +656,7 @@ impl Scene {
  
      fn push_primitive(&mut self, primitive: Primitive, order: DrawOrder) {
          match primitive {
@@ -122,7 +122,7 @@ index 42b5559..7233f31 100644
              Primitive::Shadow(shadow) => self.shadows.push(Shadow { order, ..shadow }),
              Primitive::Quad(quad) => self.quads.push(Quad { order, ..quad }),
              Primitive::Path(mut path) => {
-@@ -737,6 +749,7 @@ impl Scene {
+@@ -753,6 +765,7 @@ impl Scene {
              (sprite.order, sprite.tile.texture_id.index)
          });
          self.surfaces.sort_by_key(|surface| surface.order);
@@ -130,7 +130,7 @@ index 42b5559..7233f31 100644
          self.native_views
              .sort_by_key(|native_view| native_view.order);
          self.keep_first_painted_native_views();
-@@ -826,8 +839,28 @@ impl Scene {
+@@ -842,8 +855,28 @@ impl Scene {
          ),
          allow(dead_code)
      )]
@@ -159,7 +159,7 @@ index 42b5559..7233f31 100644
              shadows_start: 0,
              shadows_iter: self.shadows.iter().peekable(),
              quads_start: 0,
-@@ -910,6 +943,8 @@ pub fn quad_depth(quad_id: u32, scale: f32) -> f32 {
+@@ -926,6 +959,8 @@ pub fn quad_depth(quad_id: u32, scale: f32) -> f32 {
      allow(dead_code)
  )]
  pub(crate) enum PrimitiveKind {
@@ -168,7 +168,7 @@ index 42b5559..7233f31 100644
      Shadow,
      #[default]
      Quad,
-@@ -923,6 +958,12 @@ pub(crate) enum PrimitiveKind {
+@@ -939,6 +974,12 @@ pub(crate) enum PrimitiveKind {
  }
  
  impl PrimitiveKind {
@@ -181,7 +181,7 @@ index 42b5559..7233f31 100644
      /// We guarantee that overlapping primitives are drawn in paint order.
      /// But, to improve GPU draw batching, the renderer sorts primitives that
      /// share a draw order by kind, then by atlas texture, and only then in
-@@ -955,6 +996,7 @@ pub(crate) enum PaintOperation {
+@@ -973,6 +1014,7 @@ pub(crate) enum PaintOperation {
  #[derive(Clone)]
  #[expect(missing_docs)]
  pub enum Primitive {
@@ -189,7 +189,7 @@ index 42b5559..7233f31 100644
      Shadow(Shadow),
      Quad(Quad),
      Path(PaintedPath),
-@@ -970,6 +1012,7 @@ pub enum Primitive {
+@@ -988,6 +1030,7 @@ pub enum Primitive {
  impl Primitive {
      pub(crate) fn kind(&self) -> PrimitiveKind {
          match self {
@@ -197,7 +197,7 @@ index 42b5559..7233f31 100644
              Primitive::Shadow(_) => PrimitiveKind::Shadow,
              Primitive::Quad(_) => PrimitiveKind::Quad,
              Primitive::Path(_) => PrimitiveKind::Path,
-@@ -984,6 +1027,7 @@ impl Primitive {
+@@ -1002,6 +1045,7 @@ impl Primitive {
  
      pub fn bounds(&self) -> &Bounds<ScaledPixels> {
          match self {
@@ -205,7 +205,7 @@ index 42b5559..7233f31 100644
              Primitive::Shadow(shadow) => &shadow.bounds,
              Primitive::Quad(quad) => &quad.bounds,
              Primitive::Path(path) => &path.bounds,
-@@ -1104,6 +1148,7 @@ impl Primitive {
+@@ -1122,6 +1166,7 @@ impl Primitive {
      /// Cut to `bounds`, whatever it was cut to.
      pub(crate) fn cut(mut self, bounds: Bounds<ScaledPixels>) -> Primitive {
          let mask = match &mut self {
@@ -213,7 +213,7 @@ index 42b5559..7233f31 100644
              Primitive::Shadow(shadow) => &mut shadow.content_mask,
              Primitive::Quad(quad) => &mut quad.content_mask,
              Primitive::Path(path) => &mut path.paint.content_mask,
-@@ -1126,6 +1171,7 @@ impl Primitive {
+@@ -1144,6 +1189,7 @@ impl Primitive {
  
      pub(crate) fn round(&mut self, rounding: Rounding) {
          match self {
@@ -221,7 +221,7 @@ index 42b5559..7233f31 100644
              Primitive::Shadow(shadow) => shadow.rounding = rounding,
              Primitive::Quad(quad) => quad.rounding = rounding,
              Primitive::Path(path) => path.paint.rounding = rounding,
-@@ -1141,6 +1187,7 @@ impl Primitive {
+@@ -1159,6 +1205,7 @@ impl Primitive {
      /// `opacity` as opaque as it was: not a surface or a native view.
      pub(crate) fn dimmed(mut self, opacity: f32) -> Primitive {
          match &mut self {
@@ -229,7 +229,7 @@ index 42b5559..7233f31 100644
              Primitive::Shadow(shadow) => shadow.color = shadow.color.opacity(opacity),
              Primitive::Quad(quad) => {
                  quad.background = quad.background.opacity(opacity);
-@@ -1158,6 +1205,7 @@ impl Primitive {
+@@ -1176,6 +1223,7 @@ impl Primitive {
  
      pub fn content_mask(&self) -> &ContentMask<ScaledPixels> {
          match self {
@@ -237,7 +237,7 @@ index 42b5559..7233f31 100644
              Primitive::Shadow(shadow) => &shadow.content_mask,
              Primitive::Quad(quad) => &quad.content_mask,
              Primitive::Path(path) => &path.paint.content_mask,
-@@ -1179,6 +1227,8 @@ impl Primitive {
+@@ -1197,6 +1245,8 @@ impl Primitive {
      allow(dead_code)
  )]
  struct BatchIterator<'a> {
@@ -246,7 +246,7 @@ index 42b5559..7233f31 100644
      shadows_start: usize,
      shadows_iter: Peekable<slice::Iter<'a, Shadow>>,
      quads_start: usize,
-@@ -1204,6 +1254,10 @@ impl<'a> Iterator for BatchIterator<'a> {
+@@ -1222,6 +1272,10 @@ impl<'a> Iterator for BatchIterator<'a> {
  
      fn next(&mut self) -> Option<Self::Item> {
          let mut orders_and_kinds = [
@@ -257,7 +257,7 @@ index 42b5559..7233f31 100644
              (
                  self.shadows_iter.peek().map(|s| s.order),
                  PrimitiveKind::Shadow,
-@@ -1251,6 +1305,13 @@ impl<'a> Iterator for BatchIterator<'a> {
+@@ -1269,6 +1323,13 @@ impl<'a> Iterator for BatchIterator<'a> {
          };
  
          match batch_kind {
@@ -271,7 +271,7 @@ index 42b5559..7233f31 100644
              PrimitiveKind::Shadow => {
                  let shadows_start = self.shadows_start;
                  let mut shadows_end = shadows_start + 1;
-@@ -1414,6 +1475,8 @@ impl<'a> Iterator for BatchIterator<'a> {
+@@ -1432,6 +1493,8 @@ impl<'a> Iterator for BatchIterator<'a> {
  )]
  #[allow(missing_docs)]
  pub enum PrimitiveBatch {
@@ -280,7 +280,7 @@ index 42b5559..7233f31 100644
      Shadows(Range<usize>),
      Quads(Range<usize>),
      Paths(Range<usize>),
-@@ -1439,6 +1502,7 @@ impl PrimitiveBatch {
+@@ -1457,6 +1520,7 @@ impl PrimitiveBatch {
      #[expect(missing_docs)]
      pub fn label(&self) -> String {
          match self {
@@ -288,7 +288,7 @@ index 42b5559..7233f31 100644
              Self::Shadows(range) => format!("shadows ({})", range.len()),
              Self::Quads(range) => format!("quads ({})", range.len()),
              Self::Paths(range) => format!("paths ({})", range.len()),
-@@ -1570,6 +1634,30 @@ fn turned_corners(mut corners: Corners<ScaledPixels>, quarters: usize) -> Corner
+@@ -1588,6 +1652,30 @@ fn turned_corners(mut corners: Corners<ScaledPixels>, quarters: usize) -> Corner
      corners
  }
  
@@ -319,7 +319,7 @@ index 42b5559..7233f31 100644
  /// A [`Rounding`] over what is painted, in the innermost of the outermost `depth` loops.
  #[derive(Clone, Copy, Debug)]
  pub(crate) struct RoundedClip {
-@@ -2179,6 +2267,40 @@ mod tests {
+@@ -2197,6 +2285,40 @@ mod tests {
          );
      }
  
@@ -410,10 +410,10 @@ index d3b2b22..7f3cd05 100644
              text: TextStyleRefinement::default(),
              mouse_cursor: None,
 diff --git a/gpui/src/window.rs b/gpui/src/window.rs
-index ef905e4..94925d1 100644
+index 3c735a5..dec2e3e 100644
 --- a/gpui/src/window.rs
 +++ b/gpui/src/window.rs
-@@ -8,18 +8,18 @@ use crate::subscription::SingleSubscriberSet;
+@@ -9,18 +9,18 @@ use crate::stacking::StackMark;
  use crate::taffy::TaffyLayoutEngine;
  use crate::{
      Action, AnyDrag, AnyElement, AnyImageCache, AnyTooltip, AnyView, App, AppContext, Arena, Asset,
@@ -444,7 +444,7 @@ index ef905e4..94925d1 100644
      ScaledPixels, Scene, Shadow, SharedString, Size, SpriteAnimation, SpriteAnimationId,
      StrikethroughStyle, Style, SubpixelSprite, Subscription, SystemWindowTab,
      SystemWindowTabController, TabStopMap, Task, TextInputConfiguration, TextInputStateChange,
-@@ -6096,6 +6096,37 @@ impl Window {
+@@ -6173,6 +6173,37 @@ impl Window {
          }
      }
  
