@@ -105,7 +105,7 @@ use crate::features::runs::model::{RunsModel, with_ask};
 use crate::features::runs::running::{Have, Running, RunsFor};
 use crate::features::runs::running_view::{RunsDrawn, RunsView};
 use crate::features::team::{ChangeTeam, can_hold, team_change_of, view::team_dialog};
-use crate::host::Hosted;
+use crate::host::{Hosted, WorkerCopies};
 use crate::model::{Scope, State};
 use crate::models::{Earlier, task_of_thread};
 use crate::navigation::ProjectSearch;
@@ -214,6 +214,8 @@ impl RunsFor for TaskRuns {
 }
 
 pub struct TaskScreen {
+    /// Its worker's files being copied here.
+    copying: Option<Task<()>>,
     /// What it built, run with no agent; none until its task is read, and for a review, which runs nothing of what it
     /// reads.
     runs: Option<RunsView>,
@@ -481,6 +483,7 @@ impl TaskScreen {
         };
         let browser = ModelsBrowser::new(&workspace, &saved, &own_scope);
         let mut screen = TaskScreen {
+            copying: None,
             runs: None,
             workspace: workspace.id.clone(),
             holds: Holds::new(workspace),
@@ -2262,6 +2265,27 @@ impl TaskScreen {
         TaskMenu::new("task-menu", props).handlers(handlers)
     }
 
+    /// Copies its worker's files to a folder here: shown at once as copying, until they are there or the app has said why
+    /// not. Pressed again meanwhile, that is the one.
+    fn copy_worker(&mut self, copies: Rc<dyn WorkerCopies>, cx: &mut Context<TaskScreen>) {
+        let Some(head) = self.model.head() else {
+            return;
+        };
+        if self.copying.is_some() {
+            return;
+        }
+        let calls = self.live.read(cx).workspace().calls().clone();
+        let saving = copies.save(calls, &head.project.id, &head.task.id);
+        self.copying = Some(cx.spawn(async move |this, cx| {
+            saving.await;
+            let _ = this.update(cx, |this, cx| {
+                this.copying = None;
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
     /// What its parts do that is the screen's: what they open, and what they say to its lead.
     fn parts_actions(
         &self,
@@ -2287,6 +2311,14 @@ impl TaskScreen {
                     let _ = opens.update(cx, |this, _| this.open_file(None));
                 });
                 (editor.name, open)
+            }),
+            copy_worker: crate::views::host(cx).worker_copies().map(|copies| {
+                let copier = me.clone();
+                let copy: Act = Rc::new(move |_, cx| {
+                    let copies = copies.clone();
+                    let _ = copier.update(cx, |this, cx| this.copy_worker(copies, cx));
+                });
+                (self.copying.is_some(), copy)
             }),
             open_run: Rc::new({
                 let me = me.clone();
