@@ -588,7 +588,7 @@ impl TeamOf {
         if team.is_none() {
             *team = found
                 .filter(|task| team_change_of(task).is_some())
-                .and_then(|task| ChangeTeam::open(workspace, task, scope));
+                .and_then(|task| ChangeTeam::open(workspace, task, false, scope));
         }
         if let Some(team) = team.as_ref() {
             return TeamStands::Team(team.clone());

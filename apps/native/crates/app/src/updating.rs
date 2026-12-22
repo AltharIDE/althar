@@ -30,7 +30,7 @@ impl Shell {
                 let _ = found.send_blocking(services.updates().check_now(althar_shell::VERSION));
             });
         if asked.is_err() {
-            return checking;
+            return;
         }
         let shell = self.clone();
         cx.spawn(async move |cx: &mut AsyncApp| {
