@@ -211,6 +211,50 @@ export const crashNative = async (home: string): Promise<void> => {
     .toEqual([])
 }
 
+/**
+ * What main puts on the Dock from here, as the PNG it is given, and an icon's own picture as main reads it from
+ * `path`. The native app says neither yet: it needs a test hook of its own.
+ */
+export const watchDock = async (app: App) => {
+  if (app.kind === 'native') throw new Error('The native app says nothing of its Dock: the driver needs a hook for what it last put there')
+  const { electronApp } = electronOf(app)
+  await electronApp.evaluate(({ app }) => {
+    const dock = app.dock
+    if (dock === undefined) throw new Error('No Dock')
+    const shown: Array<string> = []
+    Object.assign(globalThis, { dockShown: shown })
+    const setIcon = dock.setIcon.bind(dock)
+    dock.setIcon = (picture) => {
+      shown.push(typeof picture === 'string' ? picture : picture.toPNG().toString('base64'))
+      setIcon(picture)
+    }
+  })
+  return {
+    last: () => electronApp.evaluate(() => (globalThis as unknown as { dockShown: Array<string> }).dockShown.at(-1) ?? null),
+    pictureOf: (path: string) =>
+      electronApp.evaluate(({ nativeImage }, path) => nativeImage.createFromPath(path).toPNG().toString('base64'), path),
+  }
+}
+
+/** Sets the window's clock to `time`, for what it reads after its next reload. The native app's can't be set yet. */
+export const setClock = async (app: App, time: Date): Promise<void> => {
+  if (app.kind === 'native') throw new Error('The native app’s clock can’t be set: the driver needs a hook for it')
+  await electronOf(app).page.clock.install({ time })
+}
+
+/** Shoots the icon picker with the Dock it shows the chosen icon in; the native app's shot is of the window. */
+export const shootPickerRow = async (app: App, path: string): Promise<void> => {
+  if (app.kind === 'native') return app.window.screenshot({ path, animations: 'disabled' })
+  const { page } = electronOf(app)
+  await page
+    .getByRole('main')
+    .locator('div')
+    .filter({ has: page.getByRole('radiogroup', { name: 'App icon' }) })
+    .filter({ has: page.locator('[aria-hidden="true"] img') })
+    .last()
+    .screenshot({ path, scale: 'css', animations: 'disabled' })
+}
+
 /** How far each card of the native board is drawn outside its lane, at most: each is in the lane drawn last before it. */
 const strayed = async (app: App): Promise<number> => {
   const asks = NATIVE.get(app)
@@ -302,45 +346,76 @@ export const dragDivider = async (
 }
 
 /**
- * What main puts on the Dock from here, as the PNG it is given, and an icon's own picture as main reads it from
- * `path`. The native app says neither yet: it needs a test hook of its own.
+ * Nothing of the welcome's card is drawn outside it, or outside what holds it: no scene, row or mark hangs past an edge.
+ * The web's of every element; the native app's of what its tree says is in the card, across it alone, since the tree says
+ * where a part is and not what a list that scrolls down cuts of it.
  */
-export const watchDock = async (app: App) => {
-  if (app.kind === 'native') throw new Error('The native app says nothing of its Dock: the driver needs a hook for what it last put there')
-  const { electronApp } = electronOf(app)
-  await electronApp.evaluate(({ app }) => {
-    const dock = app.dock
-    if (dock === undefined) throw new Error('No Dock')
-    const shown: Array<string> = []
-    Object.assign(globalThis, { dockShown: shown })
-    const setIcon = dock.setIcon.bind(dock)
-    dock.setIcon = (picture) => {
-      shown.push(typeof picture === 'string' ? picture : picture.toPNG().toString('base64'))
-      setIcon(picture)
-    }
-  })
-  return {
-    last: () => electronApp.evaluate(() => (globalThis as unknown as { dockShown: Array<string> }).dockShown.at(-1) ?? null),
-    pictureOf: (path: string) =>
-      electronApp.evaluate(({ nativeImage }, path) => nativeImage.createFromPath(path).toPNG().toString('base64'), path),
+export const fitsItsCard = async (app: App): Promise<void> => {
+  if (app.kind === 'native') {
+    const { window } = app
+    const card = window
+      .getByRole('region')
+      .filter({ has: window.getByRole('heading', { level: 1 }) })
+      .first()
+    const box = await card.boundingBox()
+    if (box === null) throw new Error('There is no card')
+    const past: Array<string> = []
+    for (const role of ['heading', 'button', 'img', 'listitem', 'checkbox', 'switch', 'textbox', 'searchbox'] as const)
+      for (const part of await card.getByRole(role).all()) {
+        const at = await part.boundingBox()
+        if (at !== null && at.width > 0 && (at.x < box.x - 0.5 || at.x + at.width > box.x + box.width + 0.5))
+          past.push(`${role} ${(await part.textContent()) ?? ''} ${JSON.stringify({ at, box })}`)
+      }
+    return expect(past).toEqual([])
   }
-}
-
-/** Sets the window's clock to `time`, for what it reads after its next reload. The native app's can't be set yet. */
-export const setClock = async (app: App, time: Date): Promise<void> => {
-  if (app.kind === 'native') throw new Error('The native app’s clock can’t be set: the driver needs a hook for it')
-  await electronOf(app).page.clock.install({ time })
-}
-
-/** Shoots the icon picker with the Dock it shows the chosen icon in; the native app's shot is of the window. */
-export const shootPickerRow = async (app: App, path: string): Promise<void> => {
-  if (app.kind === 'native') return app.window.screenshot({ path, animations: 'disabled' })
   const { page } = electronOf(app)
-  await page
-    .getByRole('main')
-    .locator('div')
-    .filter({ has: page.getByRole('radiogroup', { name: 'App icon' }) })
-    .filter({ has: page.locator('[aria-hidden="true"] img') })
-    .last()
-    .screenshot({ path, scale: 'css', animations: 'disabled' })
+  expect(
+    await page.evaluate(() => {
+      const card = document.querySelector('h1')?.closest('section')
+      if (!card) return ['no card']
+      const box = card.getBoundingClientRect()
+      const out: string[] = []
+      for (const el of Array.from(card.querySelectorAll<HTMLElement>('*'))) {
+        const r = el.getBoundingClientRect()
+        const style = getComputedStyle(el)
+        // Screen-reader-only labels have a 1px layout box but clip all their ink.
+        if (r.width === 0 || r.height === 0 || style.visibility === 'hidden' || style.clip === 'rect(0px, 0px, 0px, 0px)') continue
+        // What a scroller or the scene's frame clips is inside: only what would show past the card counts.
+        const shown = { left: r.left, right: r.right, top: r.top, bottom: r.bottom }
+        for (let up = el.parentElement; up && up !== card; up = up.parentElement)
+          if (getComputedStyle(up).overflow !== 'visible') {
+            const clip = up.getBoundingClientRect()
+            shown.left = Math.max(shown.left, clip.left)
+            shown.right = Math.min(shown.right, clip.right)
+            shown.top = Math.max(shown.top, clip.top)
+            shown.bottom = Math.min(shown.bottom, clip.bottom)
+          }
+        if (shown.right <= shown.left || shown.bottom <= shown.top) continue
+        if (shown.left < box.left - 0.5 || shown.right > box.right + 0.5 || shown.top < box.top - 0.5 || shown.bottom > box.bottom + 0.5)
+          out.push(
+            `${el.tagName.toLowerCase()}.${el.className}: ${el.textContent?.slice(0, 60)} ${JSON.stringify({ shown, box: box.toJSON() })}`,
+          )
+      }
+      return out
+    }),
+  ).toEqual([])
+}
+
+/**
+ * How many colours a line one pixel wide has from under `above` to `below`, left of them where nothing else is drawn:
+ * one, where the paper is bare between two rows, and more where a rule parts them.
+ */
+export const coloursBetween = async (app: App, above: Loc, below: Loc): Promise<number> => {
+  const [one, other] = [await above.boundingBox(), await below.boundingBox()]
+  if (one === null || other === null) throw new Error('Nothing to read between')
+  const folder = mkdtempSync(join(tmpdir(), 'althar-rule-'))
+  const path = join(folder, 'shot.png')
+  try {
+    await app.window.screenshot({ path, animations: 'disabled' })
+    const top = Math.ceil(one.y + one.height)
+    const crop = `1x${Math.floor(other.y) - top}+${Math.round(other.x - 100)}+${top}`
+    return Number(execFileSync('convert', [path, '-crop', crop, '+repage', '-format', '%k', 'info:'], { encoding: 'utf8' }))
+  } finally {
+    rmSync(folder, { recursive: true, force: true })
+  }
 }

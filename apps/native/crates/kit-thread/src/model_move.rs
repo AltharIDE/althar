@@ -5,6 +5,7 @@
 use std::rc::Rc;
 
 use althar_kit::{clock, css::El, primitives::LinkButton};
+use althar_words::dates::{self, Day};
 use althar_words::words;
 use gpui_kit::{App, ElementId, IntoElement, RenderOnce, SharedString, Window};
 
@@ -58,7 +59,12 @@ pub fn reset_day(iso: Option<&str>) -> String {
         },
     };
     let soon = seconds - now.as_second() < WEEK_ISH;
-    at.strftime(if soon { "%A" } else { "%B %-d" }).to_string()
+    let what = if soon {
+        Day::LongWeekday
+    } else {
+        Day::LongMonth
+    };
+    dates::day(at.date(), what)
 }
 
 /// A time with no offset, read as `[year, month, day, hour, minute, second]`.
@@ -217,6 +223,7 @@ mod tests {
 
     #[test]
     fn a_reset_within_the_week_is_said_by_its_weekday_and_a_later_one_by_its_day() {
+        althar_words::dates::write_in("en-US");
         // 2026-12-10 is a Thursday: the 12th is a Saturday, and the 20th is past the week.
         let _turn = now_is("2026-12-10T12:00:00Z");
         // Without an offset it is the person's own clock, whatever their zone is.

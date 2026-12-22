@@ -17,8 +17,12 @@ pub enum Told {
         workspace: String,
         thread_id: String,
     },
+    /// What the app said of itself was clicked: its window comes forward.
+    Forward,
     /// How many things wait on the person.
     Waiting(u64),
+    /// What Settings says of the system changed: whether it shows notifications, or refused to keep this computer awake.
+    SystemSaid,
 }
 
 /// What names a workspace elsewhere, by the id it is saved under.
@@ -71,6 +75,9 @@ impl AttentionHooks for WindowHooks {
             thread_id: thread_id.to_owned(),
         });
     }
+    fn bring_forward(&self) {
+        let _ = self.told.try_send(Told::Forward);
+    }
     fn workspace_name(&self, workspace_id: &str) -> Option<String> {
         (self.name_of)(workspace_id)
     }
@@ -79,9 +86,12 @@ impl AttentionHooks for WindowHooks {
     fn waiting(&self, count: u64) {
         let _ = self.told.try_send(Told::Waiting(count));
     }
-    /// Settings' Notifications section isn't drawn yet.
-    fn notifications(&self, _state: &NotificationsState) {}
-    fn awake_refused(&self, _refused: bool) {}
+    fn notifications(&self, _state: &NotificationsState) {
+        let _ = self.told.try_send(Told::SystemSaid);
+    }
+    fn awake_refused(&self, _refused: bool) {
+        let _ = self.told.try_send(Told::SystemSaid);
+    }
 }
 
 #[cfg(test)]
@@ -112,5 +122,10 @@ mod tests {
             })
         );
         assert_eq!(hearing.try_recv(), Ok(Told::Waiting(3)));
+        // Settings, open on them, says these as they change.
+        hooks.awake_refused(true);
+        assert_eq!(hearing.try_recv(), Ok(Told::SystemSaid));
+        hooks.bring_forward();
+        assert_eq!(hearing.try_recv(), Ok(Told::Forward));
     }
 }

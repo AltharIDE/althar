@@ -1,4 +1,5 @@
 import { type ChildProcess, execFile } from 'node:child_process'
+import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { basename, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -6,6 +7,7 @@ import { pathToFileURL } from 'node:url'
 import { type ElectronApplication, expect, type Locator, type Page } from '@playwright/test'
 
 import { budget } from '@althar/testing/budget'
+import { canvasView, inCanvas, pressIn, shoot } from '../canvasViews'
 import {
   appEnv,
   chooseFolder,
@@ -25,6 +27,7 @@ import type {
   AppMenu,
   AriaAttribute,
   Attention,
+  Canvas,
   Expectations,
   Expected,
   LaunchOptions,
@@ -123,6 +126,14 @@ const loc = (locator: Locator): Loc => {
     fill: (text) => locator.fill(text),
     press: (chord) => locator.press(chord),
     pressSequentially: (text) => locator.pressSequentially(text),
+    selectWords: () =>
+      locator.evaluate((node) => {
+        const range = document.createRange()
+        range.selectNodeContents(node)
+        const selection = window.getSelection()
+        selection?.removeAllRanges()
+        selection?.addRange(range)
+      }),
     dropFiles: async (paths) => (await made.dragFiles(paths))(),
     waitFor: (options) => locator.waitFor(options),
     scrollIntoViewIfNeeded: () => locator.scrollIntoViewIfNeeded(),
@@ -372,6 +383,19 @@ export const launchElectron = async (home: string, env: Record<string, string>, 
   const { electronApp, child } = launched
   /** The page that draws its window: another once the window was closed and opened again. */
   let { page } = launched
+  if (options.voice !== undefined)
+    await page.evaluate(async (wav) => {
+      const bytes = Uint8Array.from(atob(wav), (c) => c.charCodeAt(0))
+      navigator.mediaDevices.getUserMedia = async () => {
+        const context = new AudioContext()
+        const source = context.createBufferSource()
+        source.buffer = await context.decodeAudioData(bytes.buffer.slice(0))
+        const out = context.createMediaStreamDestination()
+        source.connect(out)
+        source.start()
+        return out.stream
+      }
+    }, readFileSync(options.voice).toString('base64'))
   const runtimePid = () =>
     electronApp.evaluate(
       ({ app }) => app.getAppMetrics().find((metric) => metric.type === 'Utility' && metric.name === 'Althar runtime')?.pid,
@@ -425,10 +449,31 @@ export const launchElectron = async (home: string, env: Record<string, string>, 
     const pages = electronApp.windows().filter((one) => one.url().includes('/renderer/index.html'))
     return (await Promise.all(pages.map((one) => windowIdOf(electronApp, one)))).map(String).toSorted()
   }
+  const canvas: Canvas = {
+    shown: async () => {
+      const view = await canvasView(electronApp)
+      return view === null ? null : { address: view.address, profile: view.partition }
+    },
+    run: (script) => inCanvas(electronApp, script),
+    reloadWith: (script) =>
+      electronApp.evaluate(async ({ webContents }, source) => {
+        const contents = webContents.getAllWebContents().find((one) => one.getURL().startsWith('althar-canvas://'))
+        if (contents === undefined) throw new Error('No canvas view.')
+        contents.debugger.attach('1.3')
+        await contents.debugger.sendCommand('Page.enable')
+        await contents.debugger.sendCommand('Page.addScriptToEvaluateOnNewDocument', { source })
+        // Let go once the page has it: a view closed with its debugger on would keep it.
+        contents.once('did-finish-load', () => contents.debugger.isAttached() && contents.debugger.detach())
+        contents.reload()
+      }, script),
+    press: (at) => pressIn(electronApp, at),
+    screenshot: ({ path }, of) => shoot(page, electronApp, of === undefined ? page : locatorOf(of), path),
+  }
   const showing = async () => (await shownWindows(electronApp)).map(String).toSorted()
   const made: App = {
     kind: 'electron',
     window: windowOn(electronApp, page),
+    canvas,
     opening: async (act) => {
       const [opened] = await Promise.all([electronApp.waitForEvent('window', { timeout: budget.medium }), act()])
       return windowOn(electronApp, opened)

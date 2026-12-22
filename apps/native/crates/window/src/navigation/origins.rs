@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 
-use super::place::{At, Place};
+use super::place::{At, Place, ProjectSearch};
 
 /// Where each task was opened from, by the task's place.
 #[derive(Default)]
@@ -43,9 +43,51 @@ impl Origins {
     }
 }
 
+/// A project's place on the view it is on, not the one its address first asked for: `room`, as the tabs keep it. The
+/// automation open stays with it in Automations alone.
+pub fn on_view(from: &Place, room: Option<String>) -> Place {
+    let mut place = from.clone();
+    if let (At::Project { search, .. }, Some(room)) = (&mut place.at, room) {
+        let automation = search.automation.take().filter(|_| room == "automations");
+        *search = ProjectSearch {
+            room: Some(room),
+            section: None,
+            automation,
+        };
+    }
+    place
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn goes_back_to_the_view_the_project_was_on_not_the_one_its_address_asked_for() {
+        let asked = |room: &str, automation: Option<&str>| Place {
+            workspace: "here".into(),
+            at: At::Project {
+                project_id: "p".into(),
+                search: ProjectSearch {
+                    room: Some(room.into()),
+                    section: None,
+                    automation: automation.map(str::to_owned),
+                },
+            },
+        };
+        let artifacts = asked("artifacts", None);
+        assert_eq!(
+            on_view(&artifacts, Some("both".into())),
+            asked("both", None)
+        );
+        assert_eq!(on_view(&artifacts, None), artifacts);
+        let automation = asked("automations", Some("a1"));
+        assert_eq!(on_view(&automation, Some("automations".into())), automation);
+        assert_eq!(
+            on_view(&automation, Some("board".into())),
+            asked("board", None)
+        );
+    }
 
     fn origin(origins: &Origins) -> Option<&Place> {
         origins.of("here", "task")

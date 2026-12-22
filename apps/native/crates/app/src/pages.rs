@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use althar_kit::ActiveTheme as _;
 use althar_kit_reads::markdown::{DiagramColours, Diagrams as KitDiagrams, DrawnDiagram};
-use althar_shell::preferences::{LinksOpen, Preferences};
+use althar_shell::preferences::{CookieKeep as KeptFor, LinksOpen, Preferences};
 use althar_shell::resources::or_built;
 use althar_shell::runtime::{Answer, Runtime, ToRuntime};
 use althar_shell::services::packaged;
@@ -30,7 +30,7 @@ use althar_web::canvases::manifest::{artifact_path, file_in, manifest_at};
 use althar_web::canvases::shown::Canvases;
 use althar_web::canvases::tokens::canvas_tokens;
 use althar_web::canvases::views::CanvasTarget;
-use althar_web::cookies::owner_of_str;
+use althar_web::cookies::{CookieKeep, owner_of_str};
 use althar_web::diagrams::{Diagrams, Face};
 use althar_web::install::{CDN, Installer, State, this_pin, url_of};
 use althar_web::process::Launch;
@@ -494,6 +494,7 @@ fn pane_beside(shown: &Conversation, owner: &str, cx: &mut App) -> Option<Entity
     let comments = comments_of(&shown.origin(cx), cx);
     let pane = cx.new(|cx| {
         let pane = PagePane::new(beside, owner.to_owned(), kind, cx)
+            .on_change_keep(|_, cx| to_browser_settings(cx))
             .on_close(move |_, cx| {
                 clears(cx);
                 if let Some(tabs) = PageTabs::of(cx) {
@@ -523,6 +524,24 @@ fn pane_beside(shown: &Conversation, owner: &str, cx: &mut App) -> Option<Entity
         cx.global_mut::<PageTabs>().panes.remove(owner);
     }
     Some(pane)
+}
+
+/// How long pages keep their cookies, as the person set it.
+fn keep_of(preferences: &Preferences) -> CookieKeep {
+    match preferences.now().browser_cookies {
+        KeptFor::Page => CookieKeep::Page,
+        KeptFor::Quit => CookieKeep::Quit,
+        KeptFor::Task => CookieKeep::Task,
+        KeptFor::Site => CookieKeep::Site,
+    }
+}
+
+/// Settings › Browser, where how long pages keep their cookies is set.
+fn to_browser_settings(cx: &mut App) {
+    if let Some(tabs) = PageTabs::of(cx) {
+        tabs.0
+            .update(cx, |view, cx| view.go(Place::settings("browser"), cx));
+    }
 }
 
 /// The comments that wait in the conversation a page came from.
@@ -566,6 +585,7 @@ impl PageTabs {
         let comments = origin.and_then(|origin| comments_of(&origin, cx));
         let pane = cx.new(|cx| {
             let pane = PagePane::new(beside, owner.to_owned(), kind, cx)
+                .on_change_keep(|_, cx| to_browser_settings(cx))
                 .on_close(move |_, _| closes.forget(&closed))
                 .docked(Docked::Tab, move |_, _| {
                     docks.place(&docked, Where::Beside, None)
@@ -856,6 +876,8 @@ impl PageHost for Opening {
             manifest: at.manifest,
             boards: laid.is_some(),
         };
+        #[cfg(feature = "test-hooks")]
+        let profile = althar_web::canvases::shown::profile_of(&target.project_id);
         let canvases = core.canvases.clone();
         canvases.set_listening(
             core.listening
@@ -891,6 +913,8 @@ impl PageHost for Opening {
             )
         });
         *drawn.borrow_mut() = Some(page.downgrade());
+        #[cfg(feature = "test-hooks")]
+        CANVAS.with(|shown| *shown.borrow_mut() = Some((page.downgrade(), profile)));
         Some(CanvasPlace {
             view: page.clone().into(),
             hand: Rc::new(Hand(page)),
@@ -1134,6 +1158,19 @@ pub(crate) fn crop_of(png: &[u8]) -> ReadImage {
     }
 }
 
+#[cfg(feature = "test-hooks")]
+thread_local! {
+    /// The canvas last drawn in its own page, and the profile it keeps what it stores in, for the test hooks.
+    static CANVAS: RefCell<Option<(WeakEntity<CanvasPage>, String)>> = const { RefCell::new(None) };
+}
+
+/// The canvas's page on show, and its profile; none where none is open.
+#[cfg(feature = "test-hooks")]
+pub fn canvas_shown(cx: &App) -> Option<(althar_web::protocol::PageId, String)> {
+    let (page, profile) = CANVAS.with(|shown| shown.borrow().clone())?;
+    Some((page.upgrade()?.read(cx).id()?, profile))
+}
+
 /// What the window does to a canvas drawn here.
 struct Hand(Entity<CanvasPage>);
 
@@ -1187,6 +1224,10 @@ impl CanvasHand for Hand {
 /// Gives the window's conversations the app's pages: what a link or a run's address pressed in one opens.
 pub fn open_from(view: &Entity<WindowView>, preferences: Arc<Preferences>, cx: &mut App) {
     let view = view.downgrade();
+    if let Some(beside) = CORE.get().and_then(|core| core.beside.as_ref()) {
+        let kept = preferences.clone();
+        beside.set_keep(Arc::new(move || keep_of(&kept)));
+    }
     set_page_host(Rc::new(Opening { view, preferences }), cx);
 }
 

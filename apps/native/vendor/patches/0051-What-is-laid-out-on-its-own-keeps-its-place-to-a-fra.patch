@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Tue, 22 Dec 2026 09:46:55 +0000
-Subject: [PATCH 51/55] What is laid out on its own keeps its place to a
+Subject: [PATCH 51/57] What is laid out on its own keeps its place to a
  fraction of a pixel
 
 An element laid out as a root and placed (`prepaint_at`: a box in a line of
@@ -14,7 +14,7 @@ that scrolls is whole pixels, as before.
  1 file changed, 8 insertions(+), 5 deletions(-)
 
 diff --git a/gpui/src/window.rs b/gpui/src/window.rs
-index 6627390..1a224fe 100644
+index 7ebbeae..6096837 100644
 --- a/gpui/src/window.rs
 +++ b/gpui/src/window.rs
 @@ -5582,8 +5582,9 @@ impl Window {

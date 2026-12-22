@@ -32,7 +32,12 @@ pub fn register(registry: &mut Registry) {
 }
 
 fn project_tabs(props: &Props, _: &mut Window, _: &mut App) -> AnyElement {
-    let mut tabs = ProjectTabs::new(props.id(), props.de::<ProjectTabsProps>());
+    tabs_of(props, props.de())
+}
+
+/// The tabs a story gives, saying what `given` says.
+pub fn tabs_of(props: &Props, given: ProjectTabsProps) -> AnyElement {
+    let mut tabs = ProjectTabs::new(props.id(), given);
     if let Some(on) = props.handler("onSelect") {
         tabs = tabs.on_select(move |tab, _, _| on.call([tab]));
     }

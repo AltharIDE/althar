@@ -62,8 +62,8 @@ use crate::features::tabs::link_drafts::Links;
 use crate::features::workspaces::window_workspace::Away;
 use crate::host::{Hosted, ToolsHere};
 use crate::model::Scope;
-use crate::navigation::origins::Origins;
-use crate::navigation::tabs::{self, TabPlace, Tabs};
+use crate::navigation::origins::{Origins, on_view};
+use crate::navigation::tabs::{self, TabPlace, Tabs, TabsState};
 use crate::navigation::{At, Navigator, Place, REST, Resting, Shows, key_of};
 use crate::shared::composer::comments::Comments;
 use crate::shared::composer::open_coordinator::Coordinators;
@@ -470,6 +470,15 @@ impl WindowView {
         let screen_key = key.clone();
         let by_tab = std::mem::take(&mut self.by_tab);
         let from = self.navigator.asked().clone();
+        let room = match &from.at {
+            At::Project { project_id, .. } => {
+                let TabsState { kept, pending, .. } = self.tabs.get();
+                let kept = kept.and_then(|kept| kept.rooms.get(project_id).cloned());
+                kept.or_else(|| pending.get(project_id).cloned())
+            }
+            _ => None,
+        };
+        let from = on_view(&from, room);
         self.origins.went(Some(&from), &place, by_tab);
         let ready = match self.screen(&key, &place, cx) {
             Some(screen) => {

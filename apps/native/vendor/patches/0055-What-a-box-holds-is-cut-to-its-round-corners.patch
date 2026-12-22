@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Tue, 22 Dec 2026 14:05:32 +0000
-Subject: [PATCH 54/55] What a box holds is cut to its round corners
+Subject: [PATCH 55/63] What a box holds is cut to its round corners
 
 ---
  gpui/src/debug_overlay.rs                    |   1 +
@@ -10,7 +10,7 @@ Subject: [PATCH 54/55] What a box holds is cut to its round corners
  gpui/src/scene.rs                            | 240 +++++++++++++++++--
  gpui/src/style.rs                            |  26 +-
  gpui/src/view.rs                             |   7 +-
- gpui/src/window.rs                           | 123 ++++++++--
+ gpui/src/window.rs                           | 122 ++++++++--
  gpui_platform_apple/build.rs                 |   1 +
  gpui_platform_apple/src/metal_renderer.rs    |   5 +-
  gpui_platform_apple/src/shaders.metal        |  80 ++++++-
@@ -18,7 +18,7 @@ Subject: [PATCH 54/55] What a box holds is cut to its round corners
  gpui_renderer_wgpu/src/shaders_subpixel.wgsl |   2 +-
  gpui_renderer_wgpu/src/shaders_webgl.wgsl    |  29 ++-
  gpui_renderer_wgpu/src/wgpu_renderer.rs      | 129 +++++++++-
- 14 files changed, 675 insertions(+), 78 deletions(-)
+ 14 files changed, 674 insertions(+), 78 deletions(-)
 
 diff --git a/gpui/src/debug_overlay.rs b/gpui/src/debug_overlay.rs
 index 0cca543..c1185ca 100644
@@ -612,7 +612,7 @@ index 4f9efc9..e840275 100644
                              opacity,
                              paint_scale: window.paint_scale(),
 diff --git a/gpui/src/window.rs b/gpui/src/window.rs
-index 1a224fe..ef905e4 100644
+index 6096837..ef905e4 100644
 --- a/gpui/src/window.rs
 +++ b/gpui/src/window.rs
 @@ -7,7 +7,6 @@ use crate::profiler;
@@ -891,14 +891,6 @@ index 1a224fe..ef905e4 100644
          });
      }
  
-@@ -11741,6 +11825,7 @@ mod tests {
-                                 color: Some(hsla(0.25, 0.5, 0.75, 0.5)),
-                                 wavy,
-                                 offset: None,
-+                                line: Default::default(),
-                             };
-                             let bounds = Bounds::new(
-                                 point(snap(origin), snap(-origin)),
 diff --git a/gpui_platform_apple/build.rs b/gpui_platform_apple/build.rs
 index 00283b6..02b2332 100644
 --- a/gpui_platform_apple/build.rs

@@ -2,19 +2,35 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { expect, type Page, test } from '@playwright/test'
+import { test } from '@playwright/test'
+import sharp from 'sharp'
 
 import { repository } from '../tests/repository'
-import { launch, openFirstProject, say, sizeWindow, still } from './support'
+import { expect, launch, type Win } from './driver/driver'
+import { openFirstProject, say } from './driver/flows'
 
 /*
- * The conversation bar's shadow: none while the thread sits at its top, a light one once it has scrolled under the bar,
- * in light and dark. The screenshots are the evidence (test-results/bar-shadow-*.png).
+ * The conversation bar's shade: none while the thread sits at its top, with nothing under the bar, and once it has
+ * scrolled, what passes under the bar fades into it, in light and dark. Read off the pictures, which are the evidence
+ * (test-results/bar-shadow-*.png).
  */
 
-const shoot = async (page: Page, name: string) => {
-  await still(page)
-  await page.screenshot({ path: `test-results/bar-shadow-${name}.png`, clip: { x: 0, y: 90, width: 560, height: 110 }, scale: 'css' })
+/** Right of the bar's own buttons, in the conversation: the band under the bar, and one below it, where nothing is shaded. */
+const UNDER = { left: 190, top: 112, width: 320, height: 16 }
+const BELOW = { left: 190, top: 160, width: 320, height: 60 }
+
+/** How strongly what is written in a part of a picture stands off its paper, the picture's bottom left: 0 where nothing is. */
+const ink = async (path: string, part: typeof UNDER) => {
+  const light = async (of: typeof UNDER) => [...(await sharp(path).extract(of).greyscale().raw().toBuffer())]
+  const [paper = 0] = await light({ left: 4, top: 200, width: 1, height: 1 })
+  return Math.max(...(await light(part)).map((one) => Math.abs(one - paper)))
+}
+
+const shoot = async (window: Win, name: string) => {
+  const path = `test-results/bar-shadow-${name}.png`
+  await window.still()
+  await window.screenshot({ path })
+  return { under: await ink(path, UNDER), below: await ink(path, BELOW) }
 }
 
 for (const appearance of ['light', 'dark'] as const) {
@@ -24,24 +40,37 @@ for (const appearance of ['light', 'dark'] as const) {
     mkdirSync(projects)
     mkdirSync(join(home, 'profile'), { recursive: true })
     writeFileSync(join(home, 'profile', 'desktop.json'), JSON.stringify({ appearance }))
-    const { electronApp, page } = await launch(home, {}, { scheme: 'system' })
+    const app = await launch(home, {}, { scheme: 'system' })
+    const { window } = app
     try {
-      await sizeWindow(electronApp, page, 1100, 560)
-      await openFirstProject(electronApp, page, repository(projects))
-      for (const n of [1, 2, 3, 4]) await say(page, `Question ${n}: what does the checkout retry do?`)
-      await expect(page.getByRole('article', { name: 'Coordinator' }).filter({ hasText: 'Question 4:' })).toBeVisible()
-      // The face's scroll area: its edge first, then the scroller.
-      const area = page.locator('[data-floats-host] > div:first-child').filter({ visible: true }).first()
-      const scroller = area.locator('> div').nth(1)
-      await expect.poll(() => scroller.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeGreaterThan(0)
-      await scroller.evaluate((el) => (el.scrollTop = 0))
-      await expect(area).not.toHaveAttribute('data-scrolled', '')
-      await shoot(page, `${appearance}-unscrolled`)
-      await scroller.evaluate((el) => (el.scrollTop = 120))
-      await expect(area).toHaveAttribute('data-scrolled', '')
-      await shoot(page, `${appearance}-scrolled`)
+      await window.setSize(1100, 640)
+      await openFirstProject(app, repository(projects))
+      for (const n of [1, 2, 3, 4]) await say(window, `Question ${n}: what does the checkout retry do?`)
+      await expect(window.getByRole('article', { name: 'Coordinator' }).filter({ hasText: 'Question 4:' })).toBeVisible()
+      await window.mouse.move(300, 300)
+
+      // At its top nothing is under the bar.
+      await expect
+        .poll(async () => {
+          await window.mouse.wheel(0, -100_000)
+          return (await shoot(window, `${appearance}-unscrolled`)).under
+        })
+        .toBeLessThan(4)
+
+      // Scrolled, what passes there is written fainter than what is clear of it: looked at every few pixels, as a line's
+      // height goes by.
+      const passing: Array<{ readonly under: number; readonly below: number }> = []
+      await window.mouse.wheel(0, 120)
+      for (let step = 0; step < 6; step++) {
+        await window.mouse.wheel(0, 5)
+        passing.push(await shoot(window, `${appearance}-scrolled`))
+      }
+      const under = Math.max(...passing.map((one) => one.under))
+      const below = Math.max(...passing.map((one) => one.below))
+      expect(under).toBeGreaterThan(8)
+      expect(under).toBeLessThan(below * 0.75)
     } finally {
-      await electronApp.close()
+      await app.close()
     }
   })
 }

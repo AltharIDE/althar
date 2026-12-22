@@ -6,6 +6,7 @@ use althar_contract::{
     AccessLine, AccessLineRepositoryState, AccessNeed, AccessReason, CliSignIn, CliSignInTool,
     ConnectPlace, Product, Service,
 };
+use althar_words::dates::{self, Day};
 use althar_words::types::AppConnectionsConnectFlow;
 use althar_words::words;
 use jiff::{Timestamp, tz::TimeZone};
@@ -101,14 +102,12 @@ pub fn projects_in(places: &[ConnectPlace]) -> Vec<String> {
     once(places.iter().map(|place| place.project.clone()))
 }
 
-/// A day, as a sentence says it: 1 November 2026.
+/// A day, as a sentence says it, in the words' own locale: 1 November 2026.
 pub fn long_date(iso: &str) -> String {
     iso.parse::<Timestamp>()
         .map(|at| {
-            TimeZone::system()
-                .to_datetime(at)
-                .strftime("%-d %B %Y")
-                .to_string()
+            let day = TimeZone::system().to_datetime(at).date();
+            dates::day_in(words().tag, day, Day::LongMonthYear)
         })
         .unwrap_or_default()
 }

@@ -28,6 +28,21 @@ pub struct Props<'a> {
     renders: Option<&'a Value>,
 }
 
+/// The props of the first `module` in what was rendered.
+fn find<'v>(value: &'v Value, module: &str) -> Option<&'v Value> {
+    match value {
+        Value::Element(element) => match &element.kind {
+            ElementKind::Component(of) if &**of == module => Some(&element.props),
+            _ => element
+                .props
+                .get("children")
+                .and_then(|children| find(children, module)),
+        },
+        Value::Array(items) => items.iter().find_map(|item| find(item, module)),
+        _ => None,
+    }
+}
+
 impl<'a> Props<'a> {
     pub fn new(value: &'a Value, at: Scope) -> Props<'a> {
         Props {
@@ -43,22 +58,15 @@ impl<'a> Props<'a> {
         self
     }
 
+    /// The props a story's own component first gave the `module` it renders: what its builder keeps of it.
+    #[cfg(feature = "screens")]
+    pub fn rendered(&self, module: &str) -> Option<&'a Value> {
+        self.renders.and_then(|renders| find(renders, module))
+    }
+
     /// Whether a story's own component gives the first `module` it renders none of `key`: a prop its story takes away
     /// (`picker={undefined}`), which the export leaves out of its props as one it never named.
     pub fn takes_away(&self, module: &str, key: &str) -> bool {
-        fn find<'v>(value: &'v Value, module: &str) -> Option<&'v Value> {
-            match value {
-                Value::Element(element) => match &element.kind {
-                    ElementKind::Component(of) if &**of == module => Some(&element.props),
-                    _ => element
-                        .props
-                        .get("children")
-                        .and_then(|children| find(children, module)),
-                },
-                Value::Array(items) => items.iter().find_map(|item| find(item, module)),
-                _ => None,
-            }
-        }
         (self.renders.and_then(|renders| find(renders, module)))
             .is_some_and(|props| props.get(key).is_none())
     }
@@ -181,7 +189,7 @@ impl<'a> Props<'a> {
 
     /// A mock the story's file holds (`const onInstall = fn()`) and its own component calls, for the builder that
     /// stands for that component.
-    #[cfg(feature = "setup")]
+    #[cfg(any(feature = "setup", feature = "screens"))]
     pub fn mock(&self, name: &str) -> Handler {
         let function = FnRef {
             name: name.into(),

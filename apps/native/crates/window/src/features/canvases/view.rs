@@ -9,6 +9,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use althar_contract::{CanvasKind, CanvasSummary, CanvasVersionFacts};
+use althar_kit::observe::Observe as _;
 use althar_kit_browser::{CommentBox, CommentBoxProps, PageBox, Room};
 use althar_kit_reads::markdown::{Markdown, MarkdownSize};
 use althar_kit_thread::canvas_panel::{
@@ -629,10 +630,12 @@ impl CanvasScreen {
                     .inset_0(),
                 )
                 .child(CanvasPicture::new(
-                    picture
+                    div()
                         .id("canvas-picture")
                         .role(Role::Image)
-                        .aria_label(title),
+                        .aria_label(title)
+                        .child(picture)
+                        .observe(),
                 ))
                 .into_any_element(),
         )
