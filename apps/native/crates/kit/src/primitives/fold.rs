@@ -542,6 +542,12 @@ impl Styled for Chevron {
 
 impl RenderOnce for Chevron {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        // Named for the motion capture with how far it is turned, as the web's reads its `rotate`: a turn that ends.
+        let turning = Looped {
+            rotate: Some(180. * self.turned),
+            settles: true,
+            ..Looped::default()
+        };
         if self.turned <= 0. || self.turned >= 1. {
             let mut caret = Icon::new(if self.turned >= 1. {
                 IconName::ChevronU
@@ -550,7 +556,10 @@ impl RenderOnce for Chevron {
             })
             .size(CARET);
             caret.style().refine(&self.style);
-            return caret.into_element().part("caret").into_any_element();
+            return caret
+                .into_element()
+                .looping_part("caret", turning)
+                .into_any_element();
         }
         let mut caret = svg()
             .flex_none()
@@ -558,16 +567,7 @@ impl RenderOnce for Chevron {
             .data(drawing(IconName::ChevronD.file(), CARET).as_bytes())
             .with_transformation(Transformation::rotate(radians(PI * self.turned)));
         caret.style().refine(&self.style);
-        // Named for the motion capture with how far it is turned, as the web's reads its `rotate`.
-        caret
-            .looping_part(
-                "caret",
-                Looped {
-                    rotate: Some(180. * self.turned),
-                    ..Looped::default()
-                },
-            )
-            .into_any_element()
+        caret.looping_part("caret", turning).into_any_element()
     }
 }
 
@@ -751,7 +751,8 @@ mod kept {
         let inner = part("inner", cx).expect("its inner");
         assert_eq!(inner.opacity, 1.);
         assert_eq!(inner.bounds.origin.y, fold.bounds.origin.y);
-        assert!(part("caret", cx).is_some_and(|caret| caret.looped.is_none()));
+        let turned = part("caret", cx).and_then(|caret| caret.looped);
+        assert_eq!(turned.and_then(|looped| looped.rotate), Some(180.));
     }
 
     /// An `Unfold` is a plain element on the web, whose row eases: part way, it is part of its height.

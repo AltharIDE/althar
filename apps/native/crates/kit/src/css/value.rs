@@ -532,8 +532,13 @@ impl Css {
             "box-decoration-break" | "-webkit-box-decoration-break" => self.decoration_clone = None,
             "-webkit-line-clamp" | "line-clamp" => self.line_clamp = None,
             "vertical-align" => self.vertical_align = None,
-            "transition" => (extra.transitions, extra.transition_duration) = (None, None),
+            "transition" => {
+                extra.transitions = None;
+                extra.transition_duration = None;
+                extra.transition_delay = None;
+            }
             "transition-duration" => extra.transition_duration = None,
+            "transition-delay" => extra.transition_delay = None,
             "animation" => {
                 extra.animations = None;
                 extra.animation_duration = None;
@@ -2594,8 +2599,28 @@ mod tests {
         assert!(!css.counts_zeros());
     }
 
-    /// `transform: rotate()` and `rotate` are read by quarter turns, and `clip-path` as a square `inset()`: any
-    /// other angle or shape is unread, so the element is drawn as it is laid out.
+    /// `transition-delay` alone is over every transition's, until a `transition` after it says them all again.
+    #[test]
+    fn a_transitions_delay_is_read_on_its_own() {
+        let none = |_: &str| None;
+        let reading = Reading {
+            theme: &tokens::Theme::LIGHT,
+            var: &none,
+            viewport: (800., 600.),
+        };
+        let mut css = Css::default();
+        css.declare("transition", "opacity 200ms linear", &reading);
+        css.declare("transition-delay", "120ms", &reading);
+        assert_eq!(
+            css.extra.transition_delay,
+            Some(std::time::Duration::from_millis(120))
+        );
+        css.declare("transition", "opacity 200ms linear", &reading);
+        assert_eq!(css.extra.transition_delay, None);
+    }
+
+    /// `transform: rotate()` and `rotate` are read as quarter turns, at any angle, and `clip-path` as a square
+    /// `inset()`: any other shape is unread, so the element is drawn as it is laid out.
     #[test]
     fn reads_quarter_turns_and_square_insets() {
         let none = |_: &str| None;
@@ -2609,17 +2634,17 @@ mod tests {
             css.declare("transform", value, &reading);
             css.extra.transform.map(|transform| transform.turns)
         };
-        assert_eq!(turns("rotate(90deg)"), Some(1));
-        assert_eq!(turns("rotate(-90deg) scale(0.4)"), Some(-1));
-        assert_eq!(turns("rotate(180deg)"), Some(2));
-        assert_eq!(turns("translateY(-50%) rotate(0.75turn)"), Some(3));
-        assert_eq!(turns("rotate(-20deg)"), None);
-        assert_eq!(turns("rotate(360deg)"), None);
+        assert_eq!(turns("rotate(90deg)"), Some(1.));
+        assert_eq!(turns("rotate(-90deg) scale(0.4)"), Some(-1.));
+        assert_eq!(turns("rotate(180deg)"), Some(2.));
+        assert_eq!(turns("translateY(-50%) rotate(0.75turn)"), Some(3.));
+        assert_eq!(turns("rotate(-45deg)"), Some(-0.5));
+        assert_eq!(turns("rotate(360deg)"), Some(4.));
         assert_eq!(turns("rotate(90deg) translateX(4px)"), None);
         let mut css = Css::default();
         css.declare("rotate", "180deg", &reading);
         css.declare("clip-path", "inset(50%)", &reading);
-        assert_eq!(css.extra.rotate, Some(2));
+        assert_eq!(css.extra.rotate, Some(2.));
         assert_eq!(css.extra.clip, Some(Some([Len::Percent(0.5); 4])));
         css.declare("clip-path", "inset(-10px -8px 0 -8px)", &reading);
         assert_eq!(
@@ -2634,8 +2659,11 @@ mod tests {
         assert_eq!(css.unread, [""; 0]);
         css.declare("clip-path", "inset(0 0 100% 0 round 12px)", &reading);
         css.declare("clip-path", "polygon(50% 0, 100% 100%, 0 100%)", &reading);
+        assert_eq!(css.unread.len(), 2);
         css.declare("rotate", "45deg", &reading);
+        assert_eq!(css.extra.rotate, Some(0.5));
+        css.declare("rotate", "x 45deg", &reading);
         assert_eq!(css.unread.len(), 3);
-        assert_eq!(css.extra.rotate, Some(2));
+        assert_eq!(css.extra.rotate, Some(0.5));
     }
 }

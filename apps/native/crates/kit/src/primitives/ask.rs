@@ -360,7 +360,7 @@ impl RenderOnce for AskAnswered {
             .whitespace_nowrap()
             .on_click(move |_, window, cx| on(window, cx))
         });
-        let focus_visible = focus.is_focused(window) && window.last_input_was_keyboard();
+        let focus_visible = focus.is_focused(window) && crate::control::focus_shows(window);
         let mut line = div()
             .id(id.clone())
             .when(self.focus_on_mount, |line| line.track_focus(&focus))

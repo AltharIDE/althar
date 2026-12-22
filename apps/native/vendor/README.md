@@ -213,6 +213,9 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
    or a timer changes at once, where a person's window draws it at the display's next frame, so a motion started a
    fraction of a frame early. `BackgroundExecutor::draw_at` has `now()`, which motions read, answer when what is drawn
    at a time shows; timers still run on the clock itself. The gallery's motion capture steps frames by it.
+37. **Glyphs and SVGs rotated by any angle at paint time** (`gpui`). Patch 16 turns what an element paints by quarters;
+   a chevron turning over is at every angle between. `Window::with_paint_rotation` rotates the glyphs and SVGs painted
+   in it about a point, composed with the scale and turn they are painted under; boxes, borders and shadows are not.
 
 ### What the patches don't do yet
 

@@ -146,7 +146,8 @@ impl<'a, H: Host> Driver<'a, H> {
     /// After the last step: keys let go; the pointer taken off the page, deaf, where it moved (user-event's leaves no
     /// `:hover`, while what the page made of its moves stays); the story let complete, as Storybook lets it before
     /// its `afterEach` (100 ms, then animations let finish); focus put down.
-    fn finish(mut self) -> Result<(Played, Vec<Op>)> {
+    pub fn finish(mut self) -> Result<(Played, Vec<Op>)> {
+        self.window.host.over();
         let run = (|| -> Run<()> {
             self.let_go()?;
             if self.moved {
