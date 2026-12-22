@@ -302,8 +302,6 @@ pub struct TaskMarkProps {
     pub last: bool,
 }
 
-type OnJump = Rc<dyn Fn(&mut Window, &mut App)>;
-
 /// The line that marks where a task changed.
 #[derive(IntoElement)]
 pub struct TaskMark {
