@@ -1040,7 +1040,7 @@ fn catalog_picker(picker: Picker, window: &mut Window, cx: &mut App) -> El {
                     el(&PICKER, "emptyMark")
                         .tag("span")
                         .attr("aria-hidden", "true")
-                        .element(
+                        .glyph(
                             Icon::new(if none {
                                 IconName::Agents
                             } else {

@@ -1432,7 +1432,12 @@ impl WgpuRendererCore {
         let mut backdrops = self.backdrops_for(scene);
         let window_view = frame_view;
         let own_view = backdrops.as_mut().map(|backdrops| {
-            backdrops.begin(&self.resources().device, size, scene.backdrops.len())
+            backdrops.begin(
+                &self.resources().device,
+                size,
+                scene.backdrops.len(),
+                scene.kept,
+            )
         });
         let frame_view = own_view.as_ref().unwrap_or(window_view);
         let depth_view = &self
@@ -1601,14 +1606,21 @@ impl WgpuRendererCore {
                 break;
             };
             let resources = self.resources();
-            blurred = backdrops.blur(
-                &resources.device,
-                &resources.queue,
-                &mut encoder,
-                index,
-                &scene.backdrops[index],
-                size,
-            );
+            let (device, queue) = (&resources.device, &resources.queue);
+            let backdrop = &scene.backdrops[index];
+            blurred = match backdrop.kind {
+                gpui::BackdropKind::Blur => {
+                    backdrops.blur(device, queue, &mut encoder, index, backdrop, size)
+                }
+                gpui::BackdropKind::Keep(group) => {
+                    backdrops.keep(device, &mut encoder, backdrop, group, size);
+                    None
+                }
+                gpui::BackdropKind::LayBack { group, .. } => {
+                    let strips = scene.strips_of(backdrop);
+                    backdrops.lay_back(device, queue, backdrop, group, strips, size)
+                }
+            };
         }
         if let Some(backdrops) = &mut backdrops {
             let resources = self.resources();
@@ -3351,6 +3363,45 @@ mod tests {
             assert_pixel(&image, 104, 64, RED);
             assert_eq!(row(98), image.get_pixel(98, 40).0);
         }
+        Ok(())
+    }
+
+    /// A copy of what is under a box, laid back over what was drawn in it since: that is as opaque as the copy isn't, and
+    /// what is behind it doesn't show the box between them.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_copy_kept_of_what_is_under_is_laid_back_over_what_is_drawn() -> anyhow::Result<()> {
+        let mut renderer = WgpuHeadlessRenderer::new()?;
+        let mut scene = Scene::default();
+        scene.insert_primitive(solid_quad(0., 0., 64., 64., gpui::red()));
+        let under = gpui::Backdrop {
+            kind: gpui::BackdropKind::Keep(0),
+            ..backdrop(8., 8., 48., 48., 0.)
+        };
+        scene.kept = 1;
+        scene.insert_primitive(under);
+        scene.insert_primitive(solid_quad(8., 8., 48., 48., gpui::green()));
+        scene.insert_primitive(solid_quad(16., 16., 32., 32., gpui::blue()));
+        let half = |y: f32, opacity| gpui::BackdropStrip {
+            bounds: solid_quad(8., y, 48., 24., gpui::red()).bounds,
+            opacity,
+        };
+        scene.strips = vec![half(8., 0.25), half(32., 1.)];
+        scene.insert_primitive(gpui::Backdrop {
+            kind: gpui::BackdropKind::LayBack {
+                group: 0,
+                from: 0,
+                to: 2,
+            },
+            ..under
+        });
+        scene.finish();
+        let image = renderer.render_scene_to_image(&scene, device_size(64, 64))?;
+        assert_pixel(&image, 4, 4, RED);
+        // Three quarters of the blue and a quarter of the red, and none of the green between them.
+        assert_pixel(&image, 20, 20, [64, 0, 191, 255]);
+        assert_pixel(&image, 20, 40, RED);
+        assert_pixel(&image, 10, 50, RED);
         Ok(())
     }
 

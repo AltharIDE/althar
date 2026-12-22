@@ -5,7 +5,7 @@
 //! halved until its blur is a few pixels wide, so the blur costs as little for a wide one as for a narrow one. All of it
 //! is made when a box first shows, and its textures are let go with the last.
 
-use gpui::{Backdrop, BackdropParams, BackdropPlan, DevicePixels, Size};
+use gpui::{Backdrop, BackdropParams, BackdropPlan, BackdropStrip, DevicePixels, Size};
 
 /// Written after either of the renderer's own shaders, whose functions it calls.
 pub(crate) const SHADERS: &str = include_str!("shaders_backdrop.wgsl");
@@ -33,13 +33,15 @@ pub(crate) struct Backdrops {
     format: wgpu::TextureFormat,
     frame: Option<Target>,
     levels: Vec<Levels>,
+    /// The copies of what is under a group that fades as one, each as large as it.
+    kept: Vec<Option<Target>>,
     uniforms: Vec<wgpu::Buffer>,
     /// How many of `uniforms` this frame has taken.
     taken: usize,
 }
 
-/// A box's blur as it was drawn, ready to be laid in it.
-pub(crate) struct Blurred(wgpu::BindGroup);
+/// A box's blur as it was drawn, ready to be laid in it; or a copy of what was under a group, for each of its strips.
+pub(crate) struct Blurred(Vec<wgpu::BindGroup>);
 
 impl Backdrops {
     pub(crate) fn new(
@@ -158,6 +160,7 @@ impl Backdrops {
             format,
             frame: None,
             levels: Vec::new(),
+            kept: Vec::new(),
             uniforms: Vec::new(),
             taken: 0,
         }
@@ -172,19 +175,23 @@ impl Backdrops {
     pub(crate) fn release(&mut self) {
         self.frame = None;
         self.levels.clear();
+        self.kept.clear();
         self.uniforms.clear();
     }
 
-    /// Starts a frame `size` large with `count` boxes: what it is drawn into.
+    /// Starts a frame `size` large with `count` boxes, and `kept` copies of what is under one: what it is drawn into.
     pub(crate) fn begin(
         &mut self,
         device: &wgpu::Device,
         size: Size<DevicePixels>,
         count: usize,
+        kept: usize,
     ) -> wgpu::TextureView {
         self.taken = 0;
         self.levels.truncate(count);
         self.levels.resize_with(count, Levels::default);
+        self.kept.truncate(kept);
+        self.kept.resize_with(kept, || None);
         let (width, height) = (size.width.0 as u32, size.height.0 as u32);
         let frame = self
             .frame
@@ -228,14 +235,71 @@ impl Backdrops {
             let bound = self.bind(device, queue, plan.blur(down), from);
             pass(encoder, &self.blur, &bound, to, size);
         }
-        Some(Blurred(self.bind(device, queue, plan.draw(), &from)))
+        Some(Blurred(vec![self.bind(device, queue, plan.draw(), &from)]))
     }
 
-    /// Lays a box's blur in it.
+    /// Keeps a copy of what the frame has under `backdrop`, as `group`.
+    pub(crate) fn keep(
+        &mut self,
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        backdrop: &Backdrop,
+        group: u32,
+        size: Size<DevicePixels>,
+    ) {
+        let Some(([x, y, width, height], frame)) = backdrop.region(size).zip(self.frame.as_ref())
+        else {
+            return;
+        };
+        let Some(kept) = self.kept.get_mut(group as usize) else {
+            return;
+        };
+        if let Some(target) = fitting(device, self.format, kept.as_ref(), [width, height]) {
+            *kept = Some(target);
+        }
+        let Some(kept) = kept else { return };
+        let mut from = frame.texture.as_image_copy();
+        from.origin = wgpu::Origin3d {
+            x: x as u32,
+            y: y as u32,
+            z: 0,
+        };
+        encoder.copy_texture_to_texture(
+            from,
+            kept.texture.as_image_copy(),
+            wgpu::Extent3d {
+                width: width as u32,
+                height: height as u32,
+                depth_or_array_layers: 1,
+            },
+        );
+    }
+
+    /// The copy `group` kept, to be laid back over what was drawn since: in `strips`.
+    pub(crate) fn lay_back(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        backdrop: &Backdrop,
+        group: u32,
+        strips: &[BackdropStrip],
+        size: Size<DevicePixels>,
+    ) -> Option<Blurred> {
+        let kept = self.kept.get(group as usize)?.as_ref()?.view.clone();
+        let strips = strips.iter().filter_map(|strip| {
+            let params = backdrop.lay_back(strip, size)?;
+            Some(self.bind(device, queue, params, &kept))
+        });
+        Some(Blurred(strips.collect()))
+    }
+
+    /// Lays a box's blur in it, or a copy back.
     pub(crate) fn draw(&self, blurred: &Blurred, pass: &mut wgpu::RenderPass<'_>) {
         pass.set_pipeline(&self.draw);
-        pass.set_bind_group(0, &blurred.0, &[]);
-        pass.draw(0..4, 0..1);
+        for bound in &blurred.0 {
+            pass.set_bind_group(0, bound, &[]);
+            pass.draw(0..4, 0..1);
+        }
     }
 
     /// Copies the frame to the window.
@@ -311,7 +375,10 @@ fn texture(
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
         format,
-        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+            | wgpu::TextureUsages::TEXTURE_BINDING
+            | wgpu::TextureUsages::COPY_SRC
+            | wgpu::TextureUsages::COPY_DST,
         view_formats: &[],
         texture_binding_view_dimension: None,
     });

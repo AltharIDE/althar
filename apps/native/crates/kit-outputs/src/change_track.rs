@@ -206,7 +206,7 @@ fn line(
                     }),
             )
     };
-    let icon = |name: IconName| El::new().element(Icon::new(name).size(12.));
+    let icon = |name: IconName| El::new().glyph(Icon::new(name).size(12.));
     let dash = || el(&STYLES, "dash").tag("span");
     let parted_el = parted.map(|parted| El::new().element(parted));
     Some(match stop.standing {
@@ -330,7 +330,7 @@ impl RenderOnce for ChangeTrack {
                 let node = el(&STYLES, "node")
                     .tag("span")
                     .map(|node| match stop.standing {
-                        TrackStanding::Merged => node.element(Icon::new(IconName::Check).size(10.)),
+                        TrackStanding::Merged => node.glyph(Icon::new(IconName::Check).size(10.)),
                         TrackStanding::Merging => node.element(
                             Spinner::new((id.clone(), SharedString::from(format!("spin-{at}"))))
                                 .size(SpinnerSize::Small),
@@ -353,14 +353,14 @@ impl RenderOnce for ChangeTrack {
                             .on_click(move |_, _, cx| althar_kit::links::open(&href, cx)))
                         .observed()
                         .when_some(brand, |link, brand| {
-                            link.element(BrandMark::new(brand).size(13.))
+                            link.glyph(BrandMark::new(brand).size(13.))
                         })
                         .child(el(&STYLES, "name").tag("span").text(name))
-                        .element(Icon::new(IconName::External).size(10.)),
+                        .glyph(Icon::new(IconName::External).size(10.)),
                     _ => el(&SET, "prName")
                         .tag("span")
                         .when_some(brand, |title, brand| {
-                            title.element(BrandMark::new(brand).size(13.))
+                            title.glyph(BrandMark::new(brand).size(13.))
                         })
                         .child(el(&STYLES, "name").tag("span").text(name)),
                 };

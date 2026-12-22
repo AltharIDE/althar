@@ -1,0 +1,1864 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 22 Dec 2026 19:47:50 +0000
+Subject: [PATCH 73/73] What a faded box holds fades as one
+
+Each thing in a box with an opacity, or a mask, was drawn that faded, so
+where two overlapped the lower showed through the upper: a knob through its
+track's colour, a light's columns twice as strong where they cross. Where
+things in one overlap, what is under it is kept, it is drawn whole, and what
+was under it is laid back over it. The three renderers copy it from the frame,
+as a backdrop does.
+---
+ gpui/src/scene.rs                           | 647 +++++++++++++++++---
+ gpui/src/window.rs                          | 153 +++--
+ gpui_platform_apple/src/backdrop.rs         |  89 ++-
+ gpui_platform_apple/src/metal_renderer.rs   |  27 +-
+ gpui_renderer_d3d11/src/backdrop.rs         | 178 ++++--
+ gpui_renderer_d3d11/src/directx_renderer.rs |  43 +-
+ gpui_renderer_wgpu/src/backdrop.rs          |  85 ++-
+ gpui_renderer_wgpu/src/wgpu_renderer.rs     |  69 ++-
+ 8 files changed, 1036 insertions(+), 255 deletions(-)
+
+diff --git a/gpui/src/scene.rs b/gpui/src/scene.rs
+index 4d6b181..98d3439 100644
+--- a/gpui/src/scene.rs
++++ b/gpui/src/scene.rs
+@@ -88,6 +88,34 @@ pub struct Scene {
+     pub(crate) ink: Option<Ink>,
+     /// The round corners each primitive inserted now is clipped to ([`crate::Window::with_rounded_mask`]).
+     pub(crate) clip: Option<RoundedClip>,
++    /// The groups being painted that fade as one ([`Self::start_group`]), the outermost first.
++    groups: Vec<Group>,
++    /// Whether in some group one thing is over another, so the scene is put together again as it is finished.
++    overlaps: bool,
++    /// Whether it is being put together again: a group in which one thing is over another is then drawn as one.
++    regrouping: bool,
++    /// How many groups are drawn as one, and so how many copies of what is under one a renderer keeps.
++    pub kept: usize,
++    /// What the backdrops that lay such a copy back draw ([`BackdropKind::LayBack`]).
++    pub strips: Vec<BackdropStrip>,
++}
++
++/// What fades as one, as CSS's `opacity` and `mask-image` have it: as opaque as `opacity`, and along `fade`.
++#[derive(Clone, Debug)]
++pub(crate) struct FadedGroup {
++    opacity: f32,
++    fade: Option<Fade>,
++    /// What it covers, where one thing in it is over another: known once it is painted.
++    overlap: Option<Bounds<ScaledPixels>>,
++}
++
++/// A group being painted.
++struct Group {
++    faded: FadedGroup,
++    /// Where it starts among the operations.
++    at: usize,
++    /// The copy kept of what is under it, where it is drawn as one: what is in it is then drawn whole.
++    kept: Option<u32>,
+ }
+ 
+ /// The colour of what is painted across the window, in device pixels: a gradient text is filled with.
+@@ -180,6 +208,17 @@ impl Fade {
+     /// `bounds` cut in strips a whole number of device pixels wide, each with the opacity at its middle. A strip none
+     /// of which shows is left out.
+     fn strips(&self, bounds: Bounds<ScaledPixels>, step: f32) -> Vec<(Bounds<ScaledPixels>, f32)> {
++        let mut strips = self.all_strips(bounds, step);
++        strips.retain(|(_, opacity)| *opacity > 0.);
++        strips
++    }
++
++    /// [`Self::strips`], and those none of which shows.
++    fn all_strips(
++        &self,
++        bounds: Bounds<ScaledPixels>,
++        step: f32,
++    ) -> Vec<(Bounds<ScaledPixels>, f32)> {
+         let (start, end) = match self.down {
+             true => (bounds.top().0, bounds.bottom().0),
+             false => (bounds.left().0, bounds.right().0),
+@@ -194,26 +233,49 @@ impl Fade {
+                 to = (to + 1.).min(end);
+             }
+             let opacity = self.at((from + to) / 2.);
+-            if opacity > 0. {
+-                let mut strip = bounds;
+-                match self.down {
+-                    true => {
+-                        strip.origin.y = ScaledPixels(from);
+-                        strip.size.height = ScaledPixels(to - from);
+-                    }
+-                    false => {
+-                        strip.origin.x = ScaledPixels(from);
+-                        strip.size.width = ScaledPixels(to - from);
+-                    }
++            let mut strip = bounds;
++            match self.down {
++                true => {
++                    strip.origin.y = ScaledPixels(from);
++                    strip.size.height = ScaledPixels(to - from);
++                }
++                false => {
++                    strip.origin.x = ScaledPixels(from);
++                    strip.size.width = ScaledPixels(to - from);
+                 }
+-                strips.push((strip, opacity));
+             }
++            strips.push((strip, opacity));
+             from = to;
+         }
+         strips
+     }
+ }
+ 
++/// `bounds` cut in the strips `fades` have it in together, each with how opaque it is.
++fn strips_of(fades: &[&Fade], bounds: Bounds<ScaledPixels>) -> Vec<(Bounds<ScaledPixels>, f32)> {
++    let mut strips = vec![(bounds, 1.)];
++    for fade in fades {
++        strips = strips
++            .into_iter()
++            .flat_map(|(bounds, around)| {
++                let inside = fade.strips(bounds, Fade::STEP).into_iter();
++                inside.map(move |(bounds, opacity)| (bounds, opacity * around))
++            })
++            .collect();
++    }
++    strips
++}
++
++/// The least box of whole pixels that holds `bounds`.
++fn outset_to_pixels(bounds: Bounds<ScaledPixels>) -> Bounds<ScaledPixels> {
++    let (left, top) = (bounds.left().0.floor(), bounds.top().0.floor());
++    let (right, bottom) = (bounds.right().0.ceil(), bounds.bottom().0.ceil());
++    Bounds::new(
++        point(ScaledPixels(left), ScaledPixels(top)),
++        size(ScaledPixels(right - left), ScaledPixels(bottom - top)),
++    )
++}
++
+ #[expect(missing_docs)]
+ impl Scene {
+     pub fn clear(&mut self) {
+@@ -239,6 +301,264 @@ impl Scene {
+         self.fades.clear();
+         self.ink = None;
+         self.clip = None;
++        self.groups.clear();
++        self.overlaps = false;
++        self.regrouping = false;
++        self.kept = 0;
++        self.strips.clear();
++    }
++
++    /// Whether what is painted now can fade as one: not in a loop, whose place isn't known, nor in a layer, which has one
++    /// place in the drawing order, nor turned.
++    pub(crate) fn takes_groups(&self) -> bool {
++        self.loop_stack.is_empty() && self.layer_stack.is_empty() && self.turn.is_none()
++    }
++
++    /// Starts what fades as one, until [`Self::end_group`]: where nothing in it is over another, each thing is drawn as
++    /// opaque as it is there. Else what is under it is kept, it is drawn whole, and what was under it is laid back over it,
++    /// as opaque as it isn't.
++    pub(crate) fn start_group(&mut self, opacity: f32, fade: Option<Fade>) {
++        let faded = FadedGroup {
++            opacity,
++            fade,
++            overlap: None,
++        };
++        self.groups.push(Group {
++            faded: faded.clone(),
++            at: self.paint_operations.len(),
++            kept: None,
++        });
++        self.paint_operations
++            .push(PaintOperation::StartGroup(faded));
++    }
++
++    pub(crate) fn end_group(&mut self) {
++        let Some(group) = self.groups.pop() else {
++            return;
++        };
++        let overlap = self.overlap_since(group.at);
++        if let Some(PaintOperation::StartGroup(faded)) = self.paint_operations.get_mut(group.at) {
++            faded.overlap = overlap;
++        }
++        self.overlaps |= overlap.is_some();
++        self.paint_operations.push(PaintOperation::EndGroup);
++    }
++
++    /// What was painted since the operation `at` covers, where one thing of it is over another. Glyphs side by side,
++    /// which overlap by a hair, aren't.
++    fn overlap_since(&self, at: usize) -> Option<Bounds<ScaledPixels>> {
++        /// Past so many boxes, one is taken to be over another.
++        const MANY: usize = 128;
++        let mut boxes: Vec<Bounds<ScaledPixels>> = Vec::new();
++        let mut glyphs: Vec<Bounds<ScaledPixels>> = Vec::new();
++        let mut covered_by_all: Option<Bounds<ScaledPixels>> = None;
++        let mut overlaps = false;
++        for operation in &self.paint_operations[at..] {
++            let (bounds, kind) = match operation {
++                PaintOperation::Primitive(primitive) => {
++                    (primitive.clipped_bounds(), primitive.kind())
++                }
++                PaintOperation::Looped(looped) => {
++                    (covered(&self.loops, looped, 0), looped.primitive.kind())
++                }
++                _ => continue,
++            };
++            // It shows through all that is drawn before it.
++            if kind == PrimitiveKind::NativeView {
++                return None;
++            }
++            covered_by_all = Some(covered_by_all.map_or(bounds, |all| all.union(&bounds)));
++            if overlaps {
++                continue;
++            }
++            let over = |others: &[Bounds<ScaledPixels>]| {
++                others
++                    .iter()
++                    .any(|other| !other.intersect(&bounds).is_empty())
++            };
++            let glyph = matches!(
++                kind,
++                PrimitiveKind::MonochromeSprite
++                    | PrimitiveKind::SubpixelSprite
++                    | PrimitiveKind::Underline
++            );
++            overlaps = over(&boxes) || !glyph && over(&glyphs) || boxes.len() > MANY;
++            match glyph {
++                true => glyphs.push(bounds),
++                false => boxes.push(bounds),
++            }
++        }
++        covered_by_all.filter(|_| overlaps)
++    }
++
++    /// Starts a group as the scene is put together again.
++    fn regroup(&mut self, faded: &FadedGroup) {
++        let kept = faded.overlap.map(|bounds| {
++            let kept = self.kept as u32;
++            self.kept += 1;
++            self.insert_backdrop(BackdropKind::Keep(kept), bounds);
++            kept
++        });
++        self.groups.push(Group {
++            faded: faded.clone(),
++            at: 0,
++            kept,
++        });
++    }
++
++    fn end_regrouped(&mut self) {
++        let Some(Group { faded, kept, .. }) = self.groups.pop() else {
++            return;
++        };
++        let Some((group, bounds)) = kept.zip(faded.overlap) else {
++            return;
++        };
++        let bounds = outset_to_pixels(bounds);
++        let from = self.strips.len() as u32;
++        let strips = match &faded.fade {
++            None => vec![(bounds, faded.opacity)],
++            Some(fade) => fade.all_strips(bounds, Fade::STEP),
++        };
++        self.strips
++            .extend(strips.into_iter().filter_map(|(bounds, opacity)| {
++                let opacity = match faded.fade {
++                    None => 1. - opacity,
++                    Some(_) => 1. - opacity * faded.opacity,
++                };
++                (opacity > 0.).then_some(BackdropStrip { bounds, opacity })
++            }));
++        let to = self.strips.len() as u32;
++        self.insert_backdrop(BackdropKind::LayBack { group, from, to }, bounds);
++    }
++
++    fn insert_backdrop(&mut self, kind: BackdropKind, bounds: Bounds<ScaledPixels>) {
++        let bounds = outset_to_pixels(bounds);
++        let backdrop = Backdrop {
++            kind,
++            bounds,
++            content_mask: ContentMask { bounds },
++            saturation: 1.,
++            opacity: 1.,
++            ..Backdrop::default()
++        };
++        if let Some(order) = self.order_of(bounds, PrimitiveKind::Backdrop) {
++            self.push_primitive(backdrop.into(), order);
++        }
++    }
++
++    /// The groups being painted that aren't drawn as one: how opaque all in them is, and what else fades it.
++    fn fading(&self) -> Option<(f32, SmallVec<[&Fade; 2]>)> {
++        let mut each = (self.groups.iter()).filter(|group| group.kept.is_none());
++        let first = each.next()?;
++        let mut opacity = first.faded.opacity;
++        let mut fades: SmallVec<[&Fade; 2]> = first.faded.fade.iter().collect();
++        for group in each {
++            opacity *= group.faded.opacity;
++            fades.extend(&group.faded.fade);
++        }
++        Some((opacity, fades))
++    }
++
++    /// Keeps `operation`, and draws it in the scene, as the groups it is in fade it. Whether any of it shows.
++    fn keep(&mut self, operation: PaintOperation) -> bool {
++        let (bounds, kind) = match &operation {
++            PaintOperation::Primitive(primitive) => (primitive.clipped_bounds(), primitive.kind()),
++            PaintOperation::Looped(looped) => {
++                (covered(&self.loops, looped, 0), looped.primitive.kind())
++            }
++            _ => return false,
++        };
++        if bounds.is_empty() {
++            return false;
++        }
++        if !self.layer_stack.is_empty() || self.fading().is_none() {
++            if let Some(order) = self.order_of(bounds, kind) {
++                match operation.clone() {
++                    PaintOperation::Looped(looped) => self.push_looped(looped, order),
++                    PaintOperation::Primitive(primitive) => self.push_primitive(primitive, order),
++                    _ => {}
++                }
++            }
++        } else {
++            for shown in self.faded(&operation) {
++                match shown {
++                    PaintOperation::Primitive(primitive) => {
++                        if let Some(order) = self.order_of(primitive.clipped_bounds(), kind) {
++                            self.push_primitive(primitive, order);
++                        }
++                    }
++                    PaintOperation::Looped(looped) => {
++                        if let Some(order) = self.order_of(covered(&self.loops, &looped, 0), kind) {
++                            self.push_looped(looped, order);
++                        }
++                    }
++                    _ => {}
++                }
++            }
++        }
++        self.paint_operations.push(operation);
++        true
++    }
++
++    /// `operation` as the groups being painted fade it, where they aren't drawn as one: in parts, each as opaque as it is.
++    fn faded(&self, operation: &PaintOperation) -> Vec<PaintOperation> {
++        let Some((opacity, fades)) = self.fading() else {
++            return vec![operation.clone()];
++        };
++        match operation {
++            PaintOperation::Primitive(primitive) => {
++                let primitive = primitive.clone().dimmed(opacity);
++                if fades.is_empty() || primitive.kind() == PrimitiveKind::Backdrop {
++                    return vec![PaintOperation::Primitive(primitive)];
++                }
++                strips_of(&fades, primitive.clipped_bounds())
++                    .into_iter()
++                    .map(|(bounds, opacity)| {
++                        PaintOperation::Primitive(primitive.clone().faded(bounds, opacity))
++                    })
++                    .collect()
++            }
++            PaintOperation::Looped(looped) => {
++                let looped = Looped {
++                    primitive: looped.primitive.clone().dimmed(opacity),
++                    ..looped.clone()
++                };
++                (self.cut_by(looped, &fades).into_iter())
++                    .map(PaintOperation::Looped)
++                    .collect()
++            }
++            _ => Vec::new(),
++        }
++    }
++
++    /// `looped` as `fades` fade it: cut to each strip of them it comes to.
++    fn cut_by(&self, looped: Looped, fades: &[&Fade]) -> Vec<Looped> {
++        let mut parts = vec![(looped.cuts.clone(), 1.)];
++        let mut looped = looped;
++        for fade in fades {
++            let mut cut = Vec::new();
++            for (cuts, around) in parts {
++                looped.cuts = cuts;
++                let covered = covered(&self.loops, &looped, fade.depth);
++                for (bounds, opacity) in fade.strips(covered, Fade::LOOPED_STEP) {
++                    let mut cuts = looped.cuts.clone();
++                    if bounds != covered {
++                        let depth = fade.depth;
++                        cuts.push(Cut { depth, bounds });
++                    }
++                    cut.push((cuts, opacity * around));
++                }
++            }
++            parts = cut;
++        }
++        parts
++            .into_iter()
++            .map(|(cuts, opacity)| Looped {
++                primitive: looped.primitive.clone().dimmed(opacity),
++                cuts,
++                ..looped.clone()
++            })
++            .collect()
+     }
+ 
+     /// Inserts a sprite that [`Self::advance_animations`] keeps moving. The
+@@ -249,7 +569,8 @@ impl Scene {
+         mut animation: SpriteAnimation,
+     ) {
+         sprite.animation = sprite.animation.with(self.animations.len() as u32);
+-        animation.base_color = sprite.color;
++        let opacity = self.fading().map_or(1., |(opacity, _)| opacity);
++        animation.base_color = sprite.color.opacity(opacity);
+         if self.try_insert_primitive(sprite.into()) {
+             self.animations.push(animation);
+         }
+@@ -402,16 +723,12 @@ impl Scene {
+             self.primitive_bounds
+                 .insert(layer.bounds, layer.max_kind, layer.max_shared_kind);
+         for index in layer.primitives.into_iter().flatten() {
+-            match &self.paint_operations[index] {
+-                PaintOperation::Primitive(primitive) => {
+-                    let primitive = primitive.clone();
+-                    self.push_primitive(primitive, order);
+-                }
+-                PaintOperation::Looped(looped) => {
+-                    let looped = looped.clone();
+-                    self.push_looped(looped, order);
++            for shown in self.faded(&self.paint_operations[index]) {
++                match shown {
++                    PaintOperation::Primitive(primitive) => self.push_primitive(primitive, order),
++                    PaintOperation::Looped(looped) => self.push_looped(looped, order),
++                    _ => {}
+                 }
+-                _ => {}
+             }
+         }
+     }
+@@ -436,6 +753,10 @@ impl Scene {
+                 }
+                 _ => continue,
+             };
++            let primitive = match self.fading() {
++                Some((opacity, _)) => primitive.dimmed(opacity),
++                None => primitive,
++            };
+             if primitive.kind().reads_what_is_under() {
+                 self.insert_layer_part(std::mem::take(&mut part));
+                 self.insert_layer_part(vec![primitive]);
+@@ -503,18 +824,9 @@ impl Scene {
+             return self.insert_drawn(primitive);
+         }
+         // Each strip of it as opaque as it is there: the same primitive, cut to the strip.
+-        let mut strips = vec![(primitive.clipped_bounds(), 1.)];
+-        for fade in &self.fades {
+-            strips = strips
+-                .into_iter()
+-                .flat_map(|(bounds, around)| {
+-                    let inside = fade.strips(bounds, Fade::STEP).into_iter();
+-                    inside.map(move |(bounds, opacity)| (bounds, opacity * around))
+-                })
+-                .collect();
+-        }
++        let fades: Vec<&Fade> = self.fades.iter().collect();
+         let mut kept = false;
+-        for (bounds, opacity) in strips {
++        for (bounds, opacity) in strips_of(&fades, primitive.clipped_bounds()) {
+             kept |= self.insert_drawn(primitive.clone().faded(bounds, opacity));
+         }
+         kept
+@@ -523,7 +835,7 @@ impl Scene {
+     /// Inserts what the loop `within` moves. What fades it is where the loops that fade is in have it, and it is cut to
+     /// every strip of that it comes to.
+     fn insert_in_loop(&mut self, primitive: Primitive, within: usize) -> bool {
+-        let mut looped = Looped {
++        let looped = Looped {
+             primitive,
+             within,
+             cuts: SmallVec::new(),
+@@ -541,30 +853,9 @@ impl Scene {
+             self.hold_loops();
+             return self.insert_drawn(posed(&self.loops, &[], &looped));
+         }
+-        let mut parts = vec![(SmallVec::<[Cut; 1]>::new(), 1.)];
+-        for fade in &self.fades {
+-            let mut cut = Vec::new();
+-            for (cuts, around) in parts {
+-                looped.cuts = cuts;
+-                let covered = covered(&self.loops, &looped, fade.depth);
+-                for (bounds, opacity) in fade.strips(covered, Fade::LOOPED_STEP) {
+-                    let mut cuts = looped.cuts.clone();
+-                    if bounds != covered {
+-                        let depth = fade.depth;
+-                        cuts.push(Cut { depth, bounds });
+-                    }
+-                    cut.push((cuts, opacity * around));
+-                }
+-            }
+-            parts = cut;
+-        }
++        let fades: Vec<&Fade> = self.fades.iter().collect();
+         let mut kept = false;
+-        for (cuts, opacity) in parts {
+-            let looped = Looped {
+-                primitive: looped.primitive.clone().dimmed(opacity),
+-                cuts,
+-                ..looped
+-            };
++        for looped in self.cut_by(looped, &fades) {
+             kept |= self.insert_looped(looped);
+         }
+         kept
+@@ -574,14 +865,7 @@ impl Scene {
+         let covered = covered(&self.loops, &looped, 0);
+         // One around them all that nothing of it comes to the corners of cuts nothing.
+         looped.clip = (looped.clip).filter(|clip| clip.depth > 0 || clip.rounding.cuts(covered));
+-        let kind = looped.primitive.kind();
+-        if let Some(order) = self.order_of(covered, kind) {
+-            self.push_looped(looped.clone(), order);
+-        } else if covered.is_empty() {
+-            return false;
+-        }
+-        self.paint_operations.push(PaintOperation::Looped(looped));
+-        true
++        self.keep(PaintOperation::Looped(looped))
+     }
+ 
+     fn insert_drawn(&mut self, mut primitive: Primitive) -> bool {
+@@ -602,14 +886,7 @@ impl Scene {
+             }
+             primitive.round(clip.rounding);
+         }
+-        if let Some(order) = self.order_of(covered, primitive.kind()) {
+-            self.push_primitive(primitive.clone(), order);
+-        } else if covered.is_empty() {
+-            return false;
+-        }
+-        self.paint_operations
+-            .push(PaintOperation::Primitive(primitive));
+-        true
++        self.keep(PaintOperation::Primitive(primitive))
+     }
+ 
+     /// Where what covers `clipped_bounds` is drawn among the rest: `None` for what nothing shows of, and for what is in
+@@ -724,6 +1001,14 @@ impl Scene {
+                         self.insert_primitive(primitive.clone());
+                     }
+                 }
++                PaintOperation::StartGroup(faded) => match self.regrouping {
++                    true => self.regroup(faded),
++                    false => self.start_group(faded.opacity, faded.fade.clone()),
++                },
++                PaintOperation::EndGroup => match self.regrouping {
++                    true => self.end_regrouped(),
++                    false => self.end_group(),
++                },
+                 PaintOperation::StartLayer => self.push_layer(),
+                 PaintOperation::EndLayer => self.pop_layer(),
+                 PaintOperation::Stack(mark) => self.mark_stack(*mark),
+@@ -750,10 +1035,17 @@ impl Scene {
+     pub fn finish(&mut self) {
+         debug_assert!(self.layer_stack.is_empty(), "unbalanced scene layers");
+         debug_assert!(self.loop_stack.is_empty(), "a loop still being painted");
++        debug_assert!(self.groups.is_empty(), "a group still being painted");
+         // What stacks out of the order it was painted in is painted again, in its own; the operations stay as they
+-        // were made, as a cached view's are found by their place.
+-        if let Some(order) = stacked_operations(&self.paint_operations) {
+-            let mut stacked = Scene::default();
++        // were made, as a cached view's are found by their place. So is a scene with a group that fades as one, as what is
++        // under it is kept before it is drawn.
++        let order = stacked_operations(&self.paint_operations);
++        let as_painted = || self.overlaps.then(|| vec![0..self.paint_operations.len()]);
++        if let Some(order) = order.or_else(as_painted) {
++            let mut stacked = Scene {
++                regrouping: true,
++                ..Scene::default()
++            };
+             for range in order {
+                 stacked.replay(range, self);
+             }
+@@ -866,6 +1158,16 @@ impl Scene {
+         ),
+         allow(dead_code)
+     )]
++    /// The strips a copy is laid back in ([`BackdropKind::LayBack`]).
++    pub fn strips_of(&self, backdrop: &Backdrop) -> &[BackdropStrip] {
++        match backdrop.kind {
++            BackdropKind::LayBack { from, to, .. } => (self.strips)
++                .get(from as usize..to as usize)
++                .unwrap_or_default(),
++            _ => &[],
++        }
++    }
++
+     /// How many quads are drawn before each backdrop, in order: a renderer that draws opaque quads ahead of the rest draws
+     /// those of each stretch alone, as a backdrop shows what is drawn before it.
+     pub fn quads_before_backdrops(&self) -> Vec<usize> {
+@@ -1007,6 +1309,7 @@ impl PrimitiveKind {
+     }
+ }
+ 
++#[derive(Clone)]
+ pub(crate) enum PaintOperation {
+     Primitive(Primitive),
+     StartLayer,
+@@ -1016,6 +1319,9 @@ pub(crate) enum PaintOperation {
+     StartLoop(PaintedLoop),
+     /// Where a stack starts or ends ([`crate::Window::with_stacking`]).
+     Stack(StackMark),
++    /// What fades as one starts: what is in it is kept as it is, before it fades.
++    StartGroup(FadedGroup),
++    EndGroup,
+     /// Whether the scene can move it.
+     EndLoop {
+         moves: bool,
+@@ -1719,13 +2025,43 @@ fn turned_corners(mut corners: Corners<ScaledPixels>, quarters: usize) -> Corner
+     corners
+ }
+ 
++/// What a [`Backdrop`] does with what is drawn under it.
++#[derive(Default, Debug, Copy, Clone, PartialEq, Eq)]
++pub enum BackdropKind {
++    /// Shows it blurred.
++    #[default]
++    Blur,
++    /// Keeps a copy of it, the frame's so many-th, and draws nothing.
++    Keep(u32),
++    /// Lays the copy that `group` kept back over what was drawn since, in the strips `from` to `to` of [`Scene::strips`].
++    LayBack {
++        /// Which copy.
++        group: u32,
++        /// The first of its strips.
++        from: u32,
++        /// The one after the last.
++        to: u32,
++    },
++}
++
++/// A part of the window that a copy of what was under it is laid back in, as opaque as `opacity`: what was drawn there
++/// since is as opaque as the rest.
++#[derive(Debug, Copy, Clone, PartialEq)]
++pub struct BackdropStrip {
++    /// Where it is, in whole pixels.
++    pub bounds: Bounds<ScaledPixels>,
++    /// How opaque the copy is.
++    pub opacity: f32,
++}
++
+ /// A box that shows what is drawn under it blurred, as CSS's `backdrop-filter: blur() saturate()` does: what is painted
+-/// in it after shows over that.
++/// in it after shows over that. Or what keeps that, for a group that fades as one ([`BackdropKind`]).
+ #[derive(Default, Debug, Copy, Clone)]
+ #[repr(C)]
+ #[expect(missing_docs)]
+ pub struct Backdrop {
+     pub order: DrawOrder,
++    pub kind: BackdropKind,
+     /// The standard deviation of its blur, as CSS gives a `blur()`.
+     pub blur_radius: ScaledPixels,
+     pub bounds: Bounds<ScaledPixels>,
+@@ -1738,20 +2074,50 @@ pub struct Backdrop {
+ }
+ 
+ impl Backdrop {
+-    /// How a renderer draws it in a window this large: `None` where none of it is in the window.
+-    pub fn plan(&self, viewport: Size<DevicePixels>) -> Option<BackdropPlan> {
++    /// The part of a window this large it reads, in whole pixels: where it starts, and its size. `None` where none of it
++    /// is in the window.
++    pub fn region(&self, viewport: Size<DevicePixels>) -> Option<[f32; 4]> {
+         let (left, top) = (self.bounds.origin.x.0, self.bounds.origin.y.0);
+         let right = (left + self.bounds.size.width.0).min(viewport.width.0 as f32);
+         let bottom = (top + self.bounds.size.height.0).min(viewport.height.0 as f32);
+         let (left, top) = (left.max(0.).floor(), top.max(0.).floor());
+         let size = [right.ceil() - left, bottom.ceil() - top];
+-        if size.iter().any(|side| *side <= 0.) {
+-            return None;
+-        }
++        (size.iter().all(|side| *side > 0.)).then_some([left, top, size[0], size[1]])
++    }
++
++    /// The draw that lays a copy of its region back in `strip`, among the frame's own.
++    pub fn lay_back(
++        &self,
++        strip: &BackdropStrip,
++        viewport: Size<DevicePixels>,
++    ) -> Option<BackdropParams> {
++        let region = self.region(viewport)?;
++        let bounds = [
++            strip.bounds.origin.x.0,
++            strip.bounds.origin.y.0,
++            strip.bounds.size.width.0,
++            strip.bounds.size.height.0,
++        ];
++        Some(BackdropParams {
++            source: region,
++            size: [region[2], region[3]],
++            bounds,
++            content_mask: bounds,
++            viewport_size: [viewport.width.0 as f32, viewport.height.0 as f32],
++            saturation: 1.,
++            opacity: strip.opacity,
++            ..BackdropParams::default()
++        })
++    }
++
++    /// How a renderer draws it in a window this large: `None` where none of it is in the window.
++    pub fn plan(&self, viewport: Size<DevicePixels>) -> Option<BackdropPlan> {
++        let region = self.region(viewport)?;
++        let size = [region[2], region[3]];
+         let mut plan = BackdropPlan {
+             backdrop: *self,
+             viewport: [viewport.width.0 as f32, viewport.height.0 as f32],
+-            region: [left, top, size[0], size[1]],
++            region,
+             halves: Vec::new(),
+             sigma: self.blur_radius.0,
+         };
+@@ -2533,6 +2899,121 @@ mod tests {
+         assert_eq!(scene.quads[3].rounding, clip);
+     }
+ 
++    /// What a finished scene draws, in order: `keep` and `back` for the copies of what is under a group, else each quad's
++    /// opacity.
++    fn drawn(scene: &mut Scene) -> Vec<String> {
++        scene.finish();
++        let mut drawn = Vec::new();
++        for batch in scene.batches() {
++            match batch {
++                PrimitiveBatch::Quads(range) => drawn.extend(
++                    scene.quads[range]
++                        .iter()
++                        .filter_map(|quad| Some(format!("{:.2}", quad.background.as_solid()?.a))),
++                ),
++                PrimitiveBatch::Backdrop(at) => {
++                    let backdrop = &scene.backdrops[at];
++                    drawn.push(match backdrop.kind {
++                        BackdropKind::Blur => "blur".into(),
++                        BackdropKind::Keep(group) => format!("keep {group}"),
++                        BackdropKind::LayBack { group, .. } => {
++                            let strips = scene.strips_of(backdrop).iter();
++                            let strips: Vec<_> = strips.map(|it| it.opacity).collect();
++                            format!("back {group} {strips:?}")
++                        }
++                    });
++                }
++                _ => {}
++            }
++        }
++        drawn
++    }
++
++    fn solid(x: f32, y: f32, side: f32) -> Quad {
++        let bounds = Bounds::new(
++            point(ScaledPixels(x), ScaledPixels(y)),
++            size(ScaledPixels(side), ScaledPixels(side)),
++        );
++        Quad {
++            bounds,
++            content_mask: ContentMask { bounds },
++            background: crate::red().into(),
++            ..Quad::default()
++        }
++    }
++
++    /// Things over one another in a group are drawn whole, and what was under them laid back over them; apart, each is as
++    /// opaque as the group.
++    #[test]
++    fn a_group_fades_as_one_where_things_in_it_overlap() {
++        let mut scene = Scene::default();
++        scene.insert_primitive(solid(0., 0., 100.));
++        scene.start_group(0.75, None);
++        scene.insert_primitive(solid(10., 10., 20.));
++        scene.insert_primitive(solid(50., 10., 20.));
++        scene.end_group();
++        assert_eq!(drawn(&mut scene), ["1.00", "0.75", "0.75"]);
++
++        let mut scene = Scene::default();
++        scene.insert_primitive(solid(0., 0., 100.));
++        scene.start_group(0.75, None);
++        scene.insert_primitive(solid(10., 10., 20.));
++        scene.insert_primitive(solid(15., 15., 5.));
++        scene.end_group();
++        scene.insert_primitive(solid(0., 0., 5.));
++        assert_eq!(
++            drawn(&mut scene),
++            ["1.00", "1.00", "keep 0", "1.00", "1.00", "back 0 [0.25]"]
++        );
++        let kept = scene.backdrops[0].bounds;
++        assert_eq!((kept.left().0, kept.right().0), (10., 30.));
++
++        // Kept as it was painted, for the next frame to take it from: there it is drawn the same.
++        let mut again = Scene::default();
++        again.replay(0..scene.len(), &scene);
++        assert_eq!(drawn(&mut again), drawn(&mut scene));
++    }
++
++    /// A group in a group is laid back in it, and one that fades along its box is laid back as much as it is faded there.
++    #[test]
++    fn a_group_in_a_group_and_one_faded_along_its_box() {
++        let mut scene = Scene::default();
++        scene.start_group(0.5, None);
++        scene.start_group(0.75, None);
++        scene.insert_primitive(solid(10., 10., 20.));
++        scene.insert_primitive(solid(15., 15., 5.));
++        scene.end_group();
++        scene.end_group();
++        assert_eq!(
++            drawn(&mut scene),
++            [
++                "keep 0",
++                "keep 1",
++                "1.00",
++                "1.00",
++                "back 1 [0.25]",
++                "back 0 [0.5]"
++            ]
++        );
++
++        let fade = Fade {
++            down: true,
++            stops: smallvec::smallvec![(10., 0.), (10.5, 0.), (10.6, 1.)],
++            depth: 0,
++        };
++        let mut scene = Scene::default();
++        scene.start_group(1., Some(fade));
++        scene.insert_primitive(solid(8., 8., 8.));
++        scene.insert_primitive(solid(8., 8., 4.));
++        scene.end_group();
++        assert_eq!(
++            drawn(&mut scene),
++            ["keep 0", "1.00", "1.00", "back 0 [1.0]"]
++        );
++        let strip = scene.strips[0].bounds;
++        assert_eq!((strip.top().0, strip.bottom().0), (8., 11.));
++    }
++
+     /// A box in another with round corners is cut by its own, and by the other's where they share a corner.
+     #[test]
+     fn a_round_clip_in_another_keeps_the_rounder_corner_they_share() {
+diff --git a/gpui/src/window.rs b/gpui/src/window.rs
+index b9a8324..76541c3 100644
+--- a/gpui/src/window.rs
++++ b/gpui/src/window.rs
+@@ -1588,6 +1588,8 @@ pub struct Window {
+     pub(crate) rendered_entity_stack: Vec<EntityId>,
+     pub(crate) element_offset_stack: Vec<Point<Pixels>>,
+     pub(crate) element_opacity: f32,
++    /// How opaque each thing is painted: all of [`Self::element_opacity`] but what the scene fades as one.
++    painted_opacity: f32,
+     pub(crate) paint_scale: PaintScale,
+     /// How the glyphs and SVGs painted now are rotated ([`Self::with_paint_rotation`]).
+     sprite_rotation: TransformationMatrix,
+@@ -2986,6 +2988,7 @@ impl Window {
+             content_mask_stack: Vec::new(),
+             rounded_mask: None,
+             element_opacity: 1.0,
++            painted_opacity: 1.0,
+             paint_scale: PaintScale::default(),
+             sprite_rotation: TransformationMatrix::unit(),
+             reported_first_baseline: None,
+@@ -4367,7 +4370,7 @@ impl Window {
+             color: style
+                 .color
+                 .unwrap_or_default()
+-                .opacity(self.element_opacity()),
++                .opacity(self.painted_opacity),
+             thickness: self.snap_stroke(style.thickness),
+             wavy: style.wavy.into(),
+             rounding: Rounding::default(),
+@@ -5540,8 +5543,8 @@ impl Window {
+ 
+     /// Fades what `f` paints along `bounds` (in the current element space), down it or across it, as CSS's
+     /// `mask-image: linear-gradient()` does: `stops` are shares of that side, in order, each with how opaque what is
+-    /// painted there is. Each thing painted fades on its own, so where two overlap in a part half faded, the lower
+-    /// shows through the upper. A sprite [`Self::paint_svg`]'s animations move isn't faded as it moves.
++    /// painted there is. All of it fades as one, but in a layer or a loop: there each thing painted fades on its own, so
++    /// where two overlap in a part half faded, the lower shows through the upper. A sprite [`Self::paint_svg`]'s animations move isn't faded as it moves.
+     pub fn with_paint_fade<R>(
+         &mut self,
+         bounds: Bounds<Pixels>,
+@@ -5562,13 +5565,22 @@ impl Window {
+             .into_iter()
+             .map(|(share, opacity)| (start + length * share, opacity))
+             .collect();
+-        let depth = self.next_frame.scene.loop_depth();
+-        self.next_frame
+-            .scene
+-            .fades
+-            .push(Fade { down, stops, depth });
++        let scene = &mut self.next_frame.scene;
++        let depth = scene.loop_depth();
++        let fade = Fade { down, stops, depth };
++        let grouped = scene.takes_groups();
++        match grouped {
++            true => scene.start_group(1., Some(fade)),
++            false => scene.fades.push(fade),
++        }
+         let result = f(self);
+-        self.next_frame.scene.fades.pop();
++        let scene = &mut self.next_frame.scene;
++        match grouped {
++            true => scene.end_group(),
++            false => {
++                scene.fades.pop();
++            }
++        }
+         result
+     }
+ 
+@@ -5752,10 +5764,24 @@ impl Window {
+             return f(self);
+         };
+ 
+-        let previous_opacity = self.element_opacity;
+-        self.element_opacity = previous_opacity * opacity;
+-        let result = f(self);
+-        self.element_opacity = previous_opacity;
++        let previous = (self.element_opacity, self.painted_opacity);
++        self.element_opacity *= opacity;
++        // It fades as one where the scene can have it so; else, and where none of it shows, each thing in it does.
++        let grouped = (opacity > 0. && opacity != 1.)
++            && self.invalidator.is_painting()
++            && self.next_frame.scene.takes_groups();
++        let result = if grouped {
++            self.next_frame
++                .scene
++                .start_group(opacity.clamp(0., 1.), None);
++            let result = f(self);
++            self.next_frame.scene.end_group();
++            result
++        } else {
++            self.painted_opacity *= opacity;
++            f(self)
++        };
++        (self.element_opacity, self.painted_opacity) = previous;
+         result
+     }
+ 
+@@ -6148,7 +6174,7 @@ impl Window {
+ 
+         let scale_factor = self.painted_scale_factor();
+         let content_mask = self.snapped_content_mask();
+-        let opacity = self.element_opacity();
++        let opacity = self.painted_opacity;
+         let under = match opaque && opacity >= 1. {
+             true => ScaledPixels(1.),
+             false => ScaledPixels(0.),
+@@ -6201,12 +6227,13 @@ impl Window {
+     ) {
+         self.invalidator.debug_assert_paint();
+         let scale = self.painted_scale_factor();
+-        let opacity = self.element_opacity();
++        let opacity = self.painted_opacity;
+         if opacity <= 0. || backdrop.blur <= Pixels::ZERO {
+             return;
+         }
+         let primitive = Backdrop {
+             order: 0,
++            kind: crate::BackdropKind::Blur,
+             blur_radius: backdrop.blur.scale(scale),
+             bounds: self.painted_bounds(bounds),
+             content_mask: self.snapped_content_mask(),
+@@ -6231,7 +6258,7 @@ impl Window {
+ 
+         let scale_factor = self.painted_scale_factor();
+         let content_mask = self.snapped_content_mask();
+-        let opacity = self.element_opacity();
++        let opacity = self.painted_opacity;
+         let element_bounds = self.painted_bounds(bounds);
+         let element_corner_radii = corner_radii.scale(scale_factor);
+         for shadow in shadows {
+@@ -6322,7 +6349,7 @@ impl Window {
+     pub fn paint_quad(&mut self, quad: PaintQuad) {
+         self.invalidator.debug_assert_paint();
+ 
+-        let opacity = self.element_opacity();
++        let opacity = self.painted_opacity;
+         let snapped_bounds = self.painted_bounds(quad.bounds);
+         let snapped_border_widths = quad
+             .border_widths
+@@ -6439,7 +6466,7 @@ impl Window {
+ 
+         let scale_factor = self.scale_factor();
+         let content_mask = self.content_mask();
+-        let opacity = self.element_opacity();
++        let opacity = self.painted_opacity;
+         let color: Background = color.into();
+         self.next_frame.scene.insert_primitive(PaintedPath::new(
+             path,
+@@ -6491,7 +6518,7 @@ impl Window {
+             origin: origin.map(|c| ScaledPixels(round_to_device_pixel(c.0, scale_factor))),
+             size: size(self.snap_stroke(width), self.snap_stroke(height)),
+         };
+-        let opacity = self.element_opacity();
++        let opacity = self.painted_opacity;
+ 
+         self.next_frame.scene.insert_primitive(Underline {
+             order: 0,
+@@ -6523,7 +6550,7 @@ impl Window {
+     ) -> Result<()> {
+         self.invalidator.debug_assert_paint();
+ 
+-        let element_opacity = self.element_opacity();
++        let element_opacity = self.painted_opacity;
+         let scale_factor = self.scale_factor();
+         // A scaled glyph is rasterized at the size the scale makes it, at the point it moves
+         // to: its layout stays the unscaled line's, as Chromium keeps a transformed line's.
+@@ -6655,7 +6682,7 @@ impl Window {
+                 size: tile.bounds.size.map(Into::into),
+             };
+             let content_mask = self.snapped_content_mask();
+-            let opacity = self.element_opacity();
++            let opacity = self.painted_opacity;
+ 
+             self.next_frame.scene.insert_primitive(PolychromeSprite {
+                 order: 0,
+@@ -6701,7 +6728,7 @@ impl Window {
+     ) -> Result<()> {
+         self.invalidator.debug_assert_paint();
+ 
+-        let element_opacity = self.element_opacity();
++        let element_opacity = self.painted_opacity;
+         let bounds = self.painted_bounds(bounds);
+ 
+         let params = RenderSvgParams {
+@@ -6881,7 +6908,7 @@ impl Window {
+         let corner_radii = corner_radii
+             .clamp_radii_for_quad_size(visible_bounds.size)
+             .scale(self.painted_scale_factor());
+-        let opacity = self.element_opacity();
++        let opacity = self.painted_opacity;
+ 
+         self.next_frame.scene.insert_primitive(PolychromeSprite {
+             order: 0,
+@@ -12147,47 +12174,51 @@ mod tests {
+             let origin = point(px(-1.25), px(9.25));
+             let width = px(24.);
+             window.with_content_mask(Some(mask), |window| {
+-                window.with_element_opacity(Some(0.5), |window| {
++                let faded = |window: &mut Window, paint: &dyn Fn(&mut Window)| {
+                     window.with_element_opacity(Some(0.5), |window| {
+-                        let original = paint_test_underlines(window, |window| {
+-                            window.paint_underline(origin, width, &style);
+-                        })[0];
+-                        assert_eq!(original.color, hsla(0.25, 0.5, 0.75, 0.125));
+-                        let underlines = paint_test_underlines(window, |window| {
+-                            window.paint_underline_with_exclusions(
+-                                origin,
+-                                width,
+-                                &style,
+-                                &[ScaledPixels(6. * scale)..ScaledPixels(8. * scale)],
+-                            );
+-                        });
+-                        assert_eq!(underlines.len(), 2);
+-                        let expected = [(4. * scale, 6. * scale), (8. * scale, 16. * scale)].map(
+-                            |(left, right)| {
+-                                Bounds::from_corners(
+-                                    point(
+-                                        ScaledPixels(left),
+-                                        ScaledPixels((10. * scale + 0.5).floor()),
+-                                    ),
+-                                    point(
+-                                        ScaledPixels(right),
+-                                        ScaledPixels((12. * scale + 0.5).floor()),
+-                                    ),
+-                                )
+-                            },
+-                        );
+-                        assert_eq!(
+-                            underlines
+-                                .iter()
+-                                .map(|underline| underline.content_mask.bounds)
+-                                .collect::<Vec<_>>(),
+-                            expected
+-                        );
+-                        for underline in underlines {
+-                            assert_same_underline_geometry(underline, &original);
+-                        }
++                        window.with_element_opacity(Some(0.5), |window| paint(window));
++                    });
++                };
++                let original = paint_test_underlines(window, |window| {
++                    faded(window, &|window| {
++                        window.paint_underline(origin, width, &style)
++                    });
++                })[0];
++                assert_eq!(original.color, hsla(0.25, 0.5, 0.75, 0.125));
++                let underlines = paint_test_underlines(window, |window| {
++                    faded(window, &|window| {
++                        window.paint_underline_with_exclusions(
++                            origin,
++                            width,
++                            &style,
++                            &[ScaledPixels(6. * scale)..ScaledPixels(8. * scale)],
++                        )
+                     });
+                 });
++                assert_eq!(underlines.len(), 2);
++                let expected =
++                    [(4. * scale, 6. * scale), (8. * scale, 16. * scale)].map(|(left, right)| {
++                        Bounds::from_corners(
++                            point(
++                                ScaledPixels(left),
++                                ScaledPixels((10. * scale + 0.5).floor()),
++                            ),
++                            point(
++                                ScaledPixels(right),
++                                ScaledPixels((12. * scale + 0.5).floor()),
++                            ),
++                        )
++                    });
++                assert_eq!(
++                    underlines
++                        .iter()
++                        .map(|underline| underline.content_mask.bounds)
++                        .collect::<Vec<_>>(),
++                    expected
++                );
++                for underline in underlines {
++                    assert_same_underline_geometry(underline, &original);
++                }
+             });
+             assert_eq!(window.content_mask(), original_mask);
+             assert_eq!(window.element_opacity(), original_opacity);
+diff --git a/gpui_platform_apple/src/backdrop.rs b/gpui_platform_apple/src/backdrop.rs
+index fc307e9..7c08945 100644
+--- a/gpui_platform_apple/src/backdrop.rs
++++ b/gpui_platform_apple/src/backdrop.rs
+@@ -6,14 +6,14 @@
+ //! with the last.
+ 
+ use anyhow::{Context as _, Result};
+-use gpui::{Backdrop, BackdropParams, BackdropPlan, DevicePixels, Size};
++use gpui::{Backdrop, BackdropParams, BackdropPlan, BackdropStrip, DevicePixels, Size};
+ use objc2::{rc::Retained, runtime::ProtocolObject};
+ use objc2_foundation::NSString;
+ use objc2_metal::{
+-    MTLBlendFactor, MTLCommandBuffer, MTLCommandEncoder, MTLCompareFunction,
++    MTLBlendFactor, MTLBlitCommandEncoder, MTLCommandBuffer, MTLCommandEncoder, MTLCompareFunction,
+     MTLDepthStencilDescriptor, MTLDepthStencilState, MTLDevice, MTLLibrary, MTLLoadAction,
+-    MTLPixelFormat, MTLPrimitiveType, MTLRenderCommandEncoder, MTLRenderPassDescriptor,
+-    MTLRenderPipelineDescriptor, MTLRenderPipelineState, MTLStorageMode, MTLStoreAction,
++    MTLOrigin, MTLPixelFormat, MTLPrimitiveType, MTLRenderCommandEncoder, MTLRenderPassDescriptor,
++    MTLRenderPipelineDescriptor, MTLRenderPipelineState, MTLSize, MTLStorageMode, MTLStoreAction,
+     MTLTexture, MTLTextureDescriptor, MTLTextureUsage, MTLViewport,
+ };
+ use std::ptr::NonNull;
+@@ -37,12 +37,14 @@ pub(crate) struct Backdrops {
+     /// The box is drawn before all its stretch draws, whatever its depth.
+     depth: Retained<ProtocolObject<dyn MTLDepthStencilState>>,
+     levels: Vec<Levels>,
++    /// The copies of what is under a group that fades as one, each as large as it.
++    kept: Vec<Option<Texture>>,
+ }
+ 
+-/// A box's blur as it was drawn, ready to be laid in it.
++/// A box's blur as it was drawn, ready to be laid in it; or a copy of what was under a group, for each of its strips.
+ pub(crate) struct Blurred {
+     texture: Texture,
+-    params: BackdropParams,
++    params: Vec<BackdropParams>,
+ }
+ 
+ impl Backdrops {
+@@ -81,13 +83,17 @@ impl Backdrops {
+             depth,
+             device: device.clone(),
+             levels: Vec::new(),
++            kept: Vec::new(),
+         })
+     }
+ 
+-    /// Starts a frame with `count` boxes, letting go of the textures of any there were past them.
+-    pub(crate) fn begin(&mut self, count: usize) {
++    /// Starts a frame with `count` boxes, and `kept` copies of what is under one, letting go of the textures of any there
++    /// were past them.
++    pub(crate) fn begin(&mut self, count: usize, kept: usize) {
+         self.levels.truncate(count);
+         self.levels.resize_with(count, Levels::default);
++        self.kept.truncate(kept);
++        self.kept.resize_with(kept, || None);
+     }
+ 
+     /// Blurs what `frame` has under `backdrop`, the frame's `index`th: `None` where none of it is in the window.
+@@ -137,18 +143,77 @@ impl Backdrops {
+         }
+         Ok(Some(Blurred {
+             texture,
+-            params: plan.draw(),
++            params: vec![plan.draw()],
+         }))
+     }
+ 
+-    /// Lays a box's blur in it.
++    /// Keeps a copy of what `frame` has under `backdrop`, as `group`.
++    pub(crate) fn keep(
++        &mut self,
++        command_buffer: &ProtocolObject<dyn MTLCommandBuffer>,
++        frame: &ProtocolObject<dyn MTLTexture>,
++        backdrop: &Backdrop,
++        group: u32,
++        size: Size<DevicePixels>,
++    ) -> Result<()> {
++        let Some([x, y, width, height]) = backdrop.region(size) else {
++            return Ok(());
++        };
++        let kept = self
++            .kept
++            .get_mut(group as usize)
++            .context("a copy past its frame's")?;
++        if let Some(texture) = fitting(&self.device, kept.as_ref(), [width, height])? {
++            *kept = Some(texture);
++        }
++        let kept = kept.as_ref().context("a group's copy")?;
++        let encoder = command_buffer
++            .blitCommandEncoder()
++            .context("creating the copy's encoder")?;
++        // SAFETY: The region is inside the frame, and the copy's texture is at least as large as it.
++        unsafe {
++            encoder.copyFromTexture_sourceSlice_sourceLevel_sourceOrigin_sourceSize_toTexture_destinationSlice_destinationLevel_destinationOrigin(
++                frame,
++                0,
++                0,
++                MTLOrigin { x: x as usize, y: y as usize, z: 0 },
++                MTLSize { width: width as usize, height: height as usize, depth: 1 },
++                kept,
++                0,
++                0,
++                MTLOrigin { x: 0, y: 0, z: 0 },
++            );
++        }
++        encoder.endEncoding();
++        Ok(())
++    }
++
++    /// The copy `group` kept, to be laid back over what was drawn since: in `strips`.
++    pub(crate) fn lay_back(
++        &self,
++        backdrop: &Backdrop,
++        group: u32,
++        strips: &[BackdropStrip],
++        size: Size<DevicePixels>,
++    ) -> Option<Blurred> {
++        Some(Blurred {
++            texture: self.kept.get(group as usize)?.clone()?,
++            params: (strips.iter())
++                .filter_map(|strip| backdrop.lay_back(strip, size))
++                .collect(),
++        })
++    }
++
++    /// Lays a box's blur in it, or a copy back.
+     pub(crate) fn draw(
+         &self,
+         blurred: &Blurred,
+         encoder: &ProtocolObject<dyn MTLRenderCommandEncoder>,
+     ) {
+         encoder.setDepthStencilState(Some(&self.depth));
+-        encode(encoder, &self.draw, &blurred.params, &blurred.texture);
++        for params in &blurred.params {
++            encode(encoder, &self.draw, params, &blurred.texture);
++        }
+     }
+ }
+ 
+@@ -164,7 +229,7 @@ fn fitting(
+         return Ok(None);
+     }
+     let descriptor = MTLTextureDescriptor::new();
+-    // SAFETY: The size is positive, and at most half a render target's and a little more, which the device supports.
++    // SAFETY: The size is positive, and at most a render target's and a little more, which the device supports.
+     unsafe {
+         descriptor.setWidth(width);
+         descriptor.setHeight(height);
+diff --git a/gpui_platform_apple/src/metal_renderer.rs b/gpui_platform_apple/src/metal_renderer.rs
+index 79ce3e9..1b60a8a 100644
+--- a/gpui_platform_apple/src/metal_renderer.rs
++++ b/gpui_platform_apple/src/metal_renderer.rs
+@@ -749,13 +749,13 @@ impl MetalRenderer {
+ 
+         if scene.backdrops.is_empty() {
+             if let Some(backdrops) = &mut self.backdrops {
+-                backdrops.begin(0);
++                backdrops.begin(0, 0);
+             }
+         } else if let Some(backdrops) = &mut self.backdrops {
+-            backdrops.begin(scene.backdrops.len());
++            backdrops.begin(scene.backdrops.len(), scene.kept);
+         } else {
+             let mut backdrops = Backdrops::new(&self.device, &self.library)?;
+-            backdrops.begin(scene.backdrops.len());
++            backdrops.begin(scene.backdrops.len(), scene.kept);
+             self.backdrops = Some(backdrops);
+         }
+ 
+@@ -809,13 +809,20 @@ impl MetalRenderer {
+             if let PrimitiveBatch::Backdrop(index) = batch {
+                 command_encoder.endEncoding();
+                 let backdrops = self.backdrops.as_mut().context("backdrops missing")?;
+-                let blurred = backdrops.blur(
+-                    &command_buffer,
+-                    texture,
+-                    index,
+-                    &scene.backdrops[index],
+-                    viewport_size,
+-                )?;
++                let backdrop = &scene.backdrops[index];
++                let blurred = match backdrop.kind {
++                    gpui::BackdropKind::Blur => {
++                        backdrops.blur(&command_buffer, texture, index, backdrop, viewport_size)?
++                    }
++                    gpui::BackdropKind::Keep(group) => {
++                        backdrops.keep(&command_buffer, texture, backdrop, group, viewport_size)?;
++                        None
++                    }
++                    gpui::BackdropKind::LayBack { group, .. } => {
++                        let strips = scene.strips_of(backdrop);
++                        backdrops.lay_back(backdrop, group, strips, viewport_size)
++                    }
++                };
+                 command_encoder = begin_pass(None)?;
+                 if let Some(blurred) = &blurred {
+                     backdrops.draw(blurred, &command_encoder);
+diff --git a/gpui_renderer_d3d11/src/backdrop.rs b/gpui_renderer_d3d11/src/backdrop.rs
+index 81c7510..58eff5c 100644
+--- a/gpui_renderer_d3d11/src/backdrop.rs
++++ b/gpui_renderer_d3d11/src/backdrop.rs
+@@ -5,7 +5,7 @@
+ //! textures are let go with the last.
+ 
+ use anyhow::{Context, Result};
+-use gpui::{Backdrop, BackdropParams, BackdropPlan, DevicePixels, Size};
++use gpui::{Backdrop, BackdropParams, BackdropPlan, BackdropStrip, DevicePixels, Size};
+ use std::slice;
+ use windows::Win32::Graphics::{
+     Direct3D::D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP,
+@@ -60,6 +60,8 @@ pub(crate) struct Backdrops {
+     depth: ID3D11DepthStencilState,
+     params: Option<ID3D11Buffer>,
+     levels: Vec<Levels>,
++    /// The copies of what is under a group that fades as one, each as large as it.
++    kept: Vec<Option<Texture>>,
+ }
+ 
+ impl Backdrops {
+@@ -108,13 +110,102 @@ impl Backdrops {
+             depth,
+             params: create_constant_buffer::<BackdropParams>(device)?,
+             levels: Vec::new(),
++            kept: Vec::new(),
+         })
+     }
+ 
+-    /// Starts a frame with `count` boxes, letting go of the textures of any there were past them.
+-    pub(crate) fn begin(&mut self, count: usize) {
++    /// Starts a frame with `count` boxes, and `kept` copies of what is under one, letting go of the textures of any there
++    /// were past them.
++    pub(crate) fn begin(&mut self, count: usize, kept: usize) {
+         self.levels.truncate(count);
+         self.levels.resize_with(count, Levels::default);
++        self.kept.truncate(kept);
++        self.kept.resize_with(kept, || None);
++    }
++
++    /// Keeps a copy of what `frame` has under `backdrop`, as `group`, leaving nothing bound to draw in.
++    pub(crate) fn keep(
++        &mut self,
++        device: &ID3D11Device,
++        context: &ID3D11DeviceContext,
++        frame: &ID3D11Texture2D,
++        backdrop: &Backdrop,
++        group: u32,
++        size: Size<DevicePixels>,
++    ) -> Result<()> {
++        let Some(region) = backdrop.region(size) else {
++            return Ok(());
++        };
++        let kept = self
++            .kept
++            .get_mut(group as usize)
++            .context("a copy past its frame's")?;
++        copy(device, context, frame, region, kept)
++    }
++
++    /// Lays the copy `group` kept back over what was drawn since, in `strips`, leaving `target` bound without a depth
++    /// buffer. The caller binds its own again.
++    pub(crate) fn lay_back(
++        &self,
++        context: &ID3D11DeviceContext,
++        sampler: &Option<ID3D11SamplerState>,
++        target: &Option<ID3D11RenderTargetView>,
++        backdrop: &Backdrop,
++        group: u32,
++        strips: &[BackdropStrip],
++        size: Size<DevicePixels>,
++    ) -> Result<()> {
++        let Some(kept) = self.kept.get(group as usize).and_then(Option::as_ref) else {
++            return Ok(());
++        };
++        let window = [size.width.0 as f32, size.height.0 as f32];
++        for strip in strips {
++            if let Some(params) = backdrop.lay_back(strip, size) {
++                self.run(context, sampler, &self.draw, &params, kept, target, window)?;
++            }
++        }
++        unsafe { context.PSSetShaderResources(0, Some(&[None])) };
++        Ok(())
++    }
++
++    /// One pass of `pass` over the first `to_size` pixels of `to`, reading `from`.
++    fn run(
++        &self,
++        context: &ID3D11DeviceContext,
++        sampler: &Option<ID3D11SamplerState>,
++        pass: &Pass,
++        params: &BackdropParams,
++        from: &Texture,
++        to: &Option<ID3D11RenderTargetView>,
++        to_size: [f32; 2],
++    ) -> Result<()> {
++        let buffer = self.params.as_ref().context("the backdrop's params")?;
++        update_buffer(context, buffer, slice::from_ref(params))?;
++        let viewport = D3D11_VIEWPORT {
++            TopLeftX: 0.,
++            TopLeftY: 0.,
++            Width: to_size[0],
++            Height: to_size[1],
++            MinDepth: 0.,
++            MaxDepth: 1.,
++        };
++        // The target first: a texture still bound to draw in can't be read.
++        unsafe {
++            context.PSSetShaderResources(0, Some(&[None]));
++            context.OMSetRenderTargets(Some(slice::from_ref(to)), None);
++            context.RSSetViewports(Some(&[viewport]));
++            context.VSSetConstantBuffers(2, Some(slice::from_ref(&self.params)));
++            context.PSSetConstantBuffers(2, Some(slice::from_ref(&self.params)));
++            context.PSSetShaderResources(0, Some(slice::from_ref(&from.source)));
++            context.PSSetSamplers(0, Some(slice::from_ref(sampler)));
++            context.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
++            context.VSSetShader(&pass.vertex, None);
++            context.PSSetShader(&pass.fragment, None);
++            context.OMSetBlendState(&pass.blend, None, 0xFFFFFFFF);
++            context.OMSetDepthStencilState(&self.depth, 0);
++            context.Draw(4, 0);
++        }
++        Ok(())
+     }
+ 
+     /// Blurs what `frame` has under `backdrop`, the frame's `index`th, and lays it in the box, leaving `target` bound
+@@ -137,22 +228,7 @@ impl Backdrops {
+             .levels
+             .get_mut(index)
+             .context("a backdrop past its frame's")?;
+-        let [left, top, width, height] = plan.region;
+-        fit(device, &mut levels.copied, [width, height])?;
+-        let copied = levels.copied.as_ref().context("a backdrop's copy")?;
+-        let region = D3D11_BOX {
+-            left: left as u32,
+-            top: top as u32,
+-            front: 0,
+-            right: (left + width) as u32,
+-            bottom: (top + height) as u32,
+-            back: 1,
+-        };
+-        // What is drawn in can't be copied from while it is bound.
+-        unsafe {
+-            context.OMSetRenderTargets(None, None);
+-            context.CopySubresourceRegion(&copied.texture, 0, 0, 0, 0, frame, 0, Some(&region));
+-        }
++        copy(device, context, frame, plan.region, &mut levels.copied)?;
+ 
+         levels.halved.truncate(plan.halves.len());
+         let mut halved: Vec<Option<Texture>> = levels.halved.drain(..).map(Some).collect();
+@@ -162,42 +238,12 @@ impl Backdrops {
+         }
+         levels.halved.extend(halved.into_iter().flatten());
+         fit(device, &mut levels.across, plan.blurred())?;
++        let levels = self.levels.get(index).context("a backdrop's levels")?;
++        let copied = levels.copied.as_ref().context("a backdrop's copy")?;
+         let across = levels.across.as_ref().context("a backdrop's blur")?;
+         let last = levels.halved.last().context("a backdrop's last level")?;
+-
+-        let run = |pass: &Pass,
+-                   params: &BackdropParams,
+-                   from: &Texture,
+-                   to: &Option<ID3D11RenderTargetView>,
+-                   to_size: [f32; 2]|
+-         -> Result<()> {
+-            let buffer = self.params.as_ref().context("the backdrop's params")?;
+-            update_buffer(context, buffer, slice::from_ref(params))?;
+-            let viewport = D3D11_VIEWPORT {
+-                TopLeftX: 0.,
+-                TopLeftY: 0.,
+-                Width: to_size[0],
+-                Height: to_size[1],
+-                MinDepth: 0.,
+-                MaxDepth: 1.,
+-            };
+-            // The target first: a texture still bound to draw in can't be read.
+-            unsafe {
+-                context.PSSetShaderResources(0, Some(&[None]));
+-                context.OMSetRenderTargets(Some(slice::from_ref(to)), None);
+-                context.RSSetViewports(Some(&[viewport]));
+-                context.VSSetConstantBuffers(2, Some(slice::from_ref(&self.params)));
+-                context.PSSetConstantBuffers(2, Some(slice::from_ref(&self.params)));
+-                context.PSSetShaderResources(0, Some(slice::from_ref(&from.source)));
+-                context.PSSetSamplers(0, Some(slice::from_ref(sampler)));
+-                context.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
+-                context.VSSetShader(&pass.vertex, None);
+-                context.PSSetShader(&pass.fragment, None);
+-                context.OMSetBlendState(&pass.blend, None, 0xFFFFFFFF);
+-                context.OMSetDepthStencilState(&self.depth, 0);
+-                context.Draw(4, 0);
+-            }
+-            Ok(())
++        let run = |pass, params: &_, from, to, size| {
++            self.run(context, sampler, pass, params, from, to, size)
+         };
+         let mut from = copied;
+         for (level, (to, half)) in levels.halved.iter().zip(&plan.halves).enumerate() {
+@@ -220,6 +266,32 @@ impl Backdrops {
+     }
+ }
+ 
++/// Makes `to` a copy of `region` of `frame`, leaving nothing bound to draw in.
++fn copy(
++    device: &ID3D11Device,
++    context: &ID3D11DeviceContext,
++    frame: &ID3D11Texture2D,
++    [left, top, width, height]: [f32; 4],
++    to: &mut Option<Texture>,
++) -> Result<()> {
++    fit(device, to, [width, height])?;
++    let to = to.as_ref().context("a backdrop's copy")?;
++    let region = D3D11_BOX {
++        left: left as u32,
++        top: top as u32,
++        front: 0,
++        right: (left + width) as u32,
++        bottom: (top + height) as u32,
++        back: 1,
++    };
++    // What is drawn in can't be copied from while it is bound.
++    unsafe {
++        context.OMSetRenderTargets(None, None);
++        context.CopySubresourceRegion(&to.texture, 0, 0, 0, 0, frame, 0, Some(&region));
++    }
++    Ok(())
++}
++
+ /// Over what is there, already multiplied by its alpha.
+ fn over(device: &ID3D11Device) -> Result<ID3D11BlendState> {
+     let mut desc = D3D11_BLEND_DESC::default();
+diff --git a/gpui_renderer_d3d11/src/directx_renderer.rs b/gpui_renderer_d3d11/src/directx_renderer.rs
+index 114df1c..a70a939 100644
+--- a/gpui_renderer_d3d11/src/directx_renderer.rs
++++ b/gpui_renderer_d3d11/src/directx_renderer.rs
+@@ -456,7 +456,7 @@ impl D3D11Renderer {
+             .filter(|annotation| unsafe { annotation.GetStatus().as_bool() });
+ 
+         if let Some(backdrops) = &mut self.backdrops {
+-            backdrops.begin(scene.backdrops.len());
++            backdrops.begin(scene.backdrops.len(), scene.kept);
+         }
+         // A frame is one pass, but where a backdrop shows what is drawn before it: that ends the pass it is met in, and
+         // starts the next.
+@@ -648,26 +648,33 @@ impl D3D11Renderer {
+             Some(backdrops) => backdrops,
+             none => {
+                 let mut made = Backdrops::new(&devices.device)?;
+-                made.begin(scene.backdrops.len());
++                made.begin(scene.backdrops.len(), scene.kept);
+                 none.insert(made)
+             }
+         };
+-        backdrops.draw(
+-            &devices.device,
+-            &devices.device_context,
+-            &self.globals.sampler,
+-            resources
+-                .render_target
+-                .as_ref()
+-                .context("missing render target")?,
+-            &resources.render_target_view,
+-            index,
+-            &scene.backdrops[index],
+-            Size {
+-                width: DevicePixels(resources.viewport.Width as i32),
+-                height: DevicePixels(resources.viewport.Height as i32),
+-            },
+-        )?;
++        let (device, context) = (&devices.device, &devices.device_context);
++        let (sampler, target) = (&self.globals.sampler, &resources.render_target_view);
++        let frame = resources
++            .render_target
++            .as_ref()
++            .context("missing render target")?;
++        let size = Size {
++            width: DevicePixels(resources.viewport.Width as i32),
++            height: DevicePixels(resources.viewport.Height as i32),
++        };
++        let backdrop = &scene.backdrops[index];
++        match backdrop.kind {
++            gpui::BackdropKind::Blur => backdrops.draw(
++                device, context, sampler, frame, target, index, backdrop, size,
++            )?,
++            gpui::BackdropKind::Keep(group) => {
++                backdrops.keep(device, context, frame, backdrop, group, size)?
++            }
++            gpui::BackdropKind::LayBack { group, .. } => {
++                let strips = scene.strips_of(backdrop);
++                backdrops.lay_back(context, sampler, target, backdrop, group, strips, size)?
++            }
++        }
+         unsafe {
+             devices.device_context.ClearDepthStencilView(
+                 resources
+diff --git a/gpui_renderer_wgpu/src/backdrop.rs b/gpui_renderer_wgpu/src/backdrop.rs
+index fd56fa7..be5cf81 100644
+--- a/gpui_renderer_wgpu/src/backdrop.rs
++++ b/gpui_renderer_wgpu/src/backdrop.rs
+@@ -5,7 +5,7 @@
+ //! halved until its blur is a few pixels wide, so the blur costs as little for a wide one as for a narrow one. All of it
+ //! is made when a box first shows, and its textures are let go with the last.
+ 
+-use gpui::{Backdrop, BackdropParams, BackdropPlan, DevicePixels, Size};
++use gpui::{Backdrop, BackdropParams, BackdropPlan, BackdropStrip, DevicePixels, Size};
+ 
+ /// Written after either of the renderer's own shaders, whose functions it calls.
+ pub(crate) const SHADERS: &str = include_str!("shaders_backdrop.wgsl");
+@@ -33,13 +33,15 @@ pub(crate) struct Backdrops {
+     format: wgpu::TextureFormat,
+     frame: Option<Target>,
+     levels: Vec<Levels>,
++    /// The copies of what is under a group that fades as one, each as large as it.
++    kept: Vec<Option<Target>>,
+     uniforms: Vec<wgpu::Buffer>,
+     /// How many of `uniforms` this frame has taken.
+     taken: usize,
+ }
+ 
+-/// A box's blur as it was drawn, ready to be laid in it.
+-pub(crate) struct Blurred(wgpu::BindGroup);
++/// A box's blur as it was drawn, ready to be laid in it; or a copy of what was under a group, for each of its strips.
++pub(crate) struct Blurred(Vec<wgpu::BindGroup>);
+ 
+ impl Backdrops {
+     pub(crate) fn new(
+@@ -158,6 +160,7 @@ impl Backdrops {
+             format,
+             frame: None,
+             levels: Vec::new(),
++            kept: Vec::new(),
+             uniforms: Vec::new(),
+             taken: 0,
+         }
+@@ -172,19 +175,23 @@ impl Backdrops {
+     pub(crate) fn release(&mut self) {
+         self.frame = None;
+         self.levels.clear();
++        self.kept.clear();
+         self.uniforms.clear();
+     }
+ 
+-    /// Starts a frame `size` large with `count` boxes: what it is drawn into.
++    /// Starts a frame `size` large with `count` boxes, and `kept` copies of what is under one: what it is drawn into.
+     pub(crate) fn begin(
+         &mut self,
+         device: &wgpu::Device,
+         size: Size<DevicePixels>,
+         count: usize,
++        kept: usize,
+     ) -> wgpu::TextureView {
+         self.taken = 0;
+         self.levels.truncate(count);
+         self.levels.resize_with(count, Levels::default);
++        self.kept.truncate(kept);
++        self.kept.resize_with(kept, || None);
+         let (width, height) = (size.width.0 as u32, size.height.0 as u32);
+         let frame = self
+             .frame
+@@ -228,14 +235,71 @@ impl Backdrops {
+             let bound = self.bind(device, queue, plan.blur(down), from);
+             pass(encoder, &self.blur, &bound, to, size);
+         }
+-        Some(Blurred(self.bind(device, queue, plan.draw(), &from)))
++        Some(Blurred(vec![self.bind(device, queue, plan.draw(), &from)]))
+     }
+ 
+-    /// Lays a box's blur in it.
++    /// Keeps a copy of what the frame has under `backdrop`, as `group`.
++    pub(crate) fn keep(
++        &mut self,
++        device: &wgpu::Device,
++        encoder: &mut wgpu::CommandEncoder,
++        backdrop: &Backdrop,
++        group: u32,
++        size: Size<DevicePixels>,
++    ) {
++        let Some(([x, y, width, height], frame)) = backdrop.region(size).zip(self.frame.as_ref())
++        else {
++            return;
++        };
++        let Some(kept) = self.kept.get_mut(group as usize) else {
++            return;
++        };
++        if let Some(target) = fitting(device, self.format, kept.as_ref(), [width, height]) {
++            *kept = Some(target);
++        }
++        let Some(kept) = kept else { return };
++        let mut from = frame.texture.as_image_copy();
++        from.origin = wgpu::Origin3d {
++            x: x as u32,
++            y: y as u32,
++            z: 0,
++        };
++        encoder.copy_texture_to_texture(
++            from,
++            kept.texture.as_image_copy(),
++            wgpu::Extent3d {
++                width: width as u32,
++                height: height as u32,
++                depth_or_array_layers: 1,
++            },
++        );
++    }
++
++    /// The copy `group` kept, to be laid back over what was drawn since: in `strips`.
++    pub(crate) fn lay_back(
++        &mut self,
++        device: &wgpu::Device,
++        queue: &wgpu::Queue,
++        backdrop: &Backdrop,
++        group: u32,
++        strips: &[BackdropStrip],
++        size: Size<DevicePixels>,
++    ) -> Option<Blurred> {
++        let kept = self.kept.get(group as usize)?.as_ref()?.view.clone();
++        let strips = strips.iter().filter_map(|strip| {
++            let params = backdrop.lay_back(strip, size)?;
++            Some(self.bind(device, queue, params, &kept))
++        });
++        Some(Blurred(strips.collect()))
++    }
++
++    /// Lays a box's blur in it, or a copy back.
+     pub(crate) fn draw(&self, blurred: &Blurred, pass: &mut wgpu::RenderPass<'_>) {
+         pass.set_pipeline(&self.draw);
+-        pass.set_bind_group(0, &blurred.0, &[]);
+-        pass.draw(0..4, 0..1);
++        for bound in &blurred.0 {
++            pass.set_bind_group(0, bound, &[]);
++            pass.draw(0..4, 0..1);
++        }
+     }
+ 
+     /// Copies the frame to the window.
+@@ -311,7 +375,10 @@ fn texture(
+         sample_count: 1,
+         dimension: wgpu::TextureDimension::D2,
+         format,
+-        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
++        usage: wgpu::TextureUsages::RENDER_ATTACHMENT
++            | wgpu::TextureUsages::TEXTURE_BINDING
++            | wgpu::TextureUsages::COPY_SRC
++            | wgpu::TextureUsages::COPY_DST,
+         view_formats: &[],
+         texture_binding_view_dimension: None,
+     });
+diff --git a/gpui_renderer_wgpu/src/wgpu_renderer.rs b/gpui_renderer_wgpu/src/wgpu_renderer.rs
+index 3865b21..fad78eb 100644
+--- a/gpui_renderer_wgpu/src/wgpu_renderer.rs
++++ b/gpui_renderer_wgpu/src/wgpu_renderer.rs
+@@ -1432,7 +1432,12 @@ impl WgpuRendererCore {
+         let mut backdrops = self.backdrops_for(scene);
+         let window_view = frame_view;
+         let own_view = backdrops.as_mut().map(|backdrops| {
+-            backdrops.begin(&self.resources().device, size, scene.backdrops.len())
++            backdrops.begin(
++                &self.resources().device,
++                size,
++                scene.backdrops.len(),
++                scene.kept,
++            )
+         });
+         let frame_view = own_view.as_ref().unwrap_or(window_view);
+         let depth_view = &self
+@@ -1601,14 +1606,21 @@ impl WgpuRendererCore {
+                 break;
+             };
+             let resources = self.resources();
+-            blurred = backdrops.blur(
+-                &resources.device,
+-                &resources.queue,
+-                &mut encoder,
+-                index,
+-                &scene.backdrops[index],
+-                size,
+-            );
++            let (device, queue) = (&resources.device, &resources.queue);
++            let backdrop = &scene.backdrops[index];
++            blurred = match backdrop.kind {
++                gpui::BackdropKind::Blur => {
++                    backdrops.blur(device, queue, &mut encoder, index, backdrop, size)
++                }
++                gpui::BackdropKind::Keep(group) => {
++                    backdrops.keep(device, &mut encoder, backdrop, group, size);
++                    None
++                }
++                gpui::BackdropKind::LayBack { group, .. } => {
++                    let strips = scene.strips_of(backdrop);
++                    backdrops.lay_back(device, queue, backdrop, group, strips, size)
++                }
++            };
+         }
+         if let Some(backdrops) = &mut backdrops {
+             let resources = self.resources();
+@@ -3354,6 +3366,45 @@ mod tests {
+         Ok(())
+     }
+ 
++    /// A copy of what is under a box, laid back over what was drawn in it since: that is as opaque as the copy isn't, and
++    /// what is behind it doesn't show the box between them.
++    #[cfg(target_os = "linux")]
++    #[test]
++    fn a_copy_kept_of_what_is_under_is_laid_back_over_what_is_drawn() -> anyhow::Result<()> {
++        let mut renderer = WgpuHeadlessRenderer::new()?;
++        let mut scene = Scene::default();
++        scene.insert_primitive(solid_quad(0., 0., 64., 64., gpui::red()));
++        let under = gpui::Backdrop {
++            kind: gpui::BackdropKind::Keep(0),
++            ..backdrop(8., 8., 48., 48., 0.)
++        };
++        scene.kept = 1;
++        scene.insert_primitive(under);
++        scene.insert_primitive(solid_quad(8., 8., 48., 48., gpui::green()));
++        scene.insert_primitive(solid_quad(16., 16., 32., 32., gpui::blue()));
++        let half = |y: f32, opacity| gpui::BackdropStrip {
++            bounds: solid_quad(8., y, 48., 24., gpui::red()).bounds,
++            opacity,
++        };
++        scene.strips = vec![half(8., 0.25), half(32., 1.)];
++        scene.insert_primitive(gpui::Backdrop {
++            kind: gpui::BackdropKind::LayBack {
++                group: 0,
++                from: 0,
++                to: 2,
++            },
++            ..under
++        });
++        scene.finish();
++        let image = renderer.render_scene_to_image(&scene, device_size(64, 64))?;
++        assert_pixel(&image, 4, 4, RED);
++        // Three quarters of the blue and a quarter of the red, and none of the green between them.
++        assert_pixel(&image, 20, 20, [64, 0, 191, 255]);
++        assert_pixel(&image, 20, 40, RED);
++        assert_pixel(&image, 10, 50, RED);
++        Ok(())
++    }
++
+     /// Its corners and its opacity, and one over another, which shows the first's blur.
+     #[cfg(target_os = "linux")]
+     #[test]
