@@ -12,6 +12,8 @@ export type Step =
   | { readonly do: 'panes'; readonly conversation: boolean; readonly board: boolean }
   /** Opens a task's conversation, by its title. */
   | { readonly do: 'task'; readonly title: string }
+  /** Opens the diff of a file the task on show changed, from its outputs, rendered. */
+  | { readonly do: 'changed file'; readonly path: string }
   /** Scrolls the thread on show back to its first item, each earlier page read as it nears the top, then down to its end. */
   | { readonly do: 'scroll through' }
 
@@ -20,7 +22,7 @@ export interface Scenario {
   /** What the profile holds and what is on show, in a sentence. */
   readonly what: string
   /** How the profile is seeded (seed.ts). */
-  readonly seed: 'thread' | 'history' | 'startup' | 'tasks'
+  readonly seed: 'thread' | 'history' | 'startup' | 'tasks' | 'pictures'
   /** From the window as it opens to the screen measured. */
   readonly screen: ReadonlyArray<Step>
   /** What is done on the screen before it is measured again, where the scenario has something; and the phase's name. */
@@ -40,6 +42,9 @@ export const SPIKE_TASK = 'Smaller Althar in memory'
 
 /** earlierTurns.spec.ts's task. */
 export const HISTORY_TASK = 'History scrolling'
+
+/** markdown.spec.ts's task, whose change is to this repository's own README, with the pictures it shows. */
+export const README_TASK = 'Say it is early'
 
 /** The ten tasks of `ten-tasks`. */
 export const TEN_TASKS = Array.from({ length: 10 }, (_, i) => `Budget task ${i + 1}`)
@@ -82,6 +87,16 @@ export const SCENARIOS: ReadonlyArray<Scenario> = [
     seed: 'tasks',
     screen: [{ do: 'project', name: KESTREL }, ...TEN_TASKS.map((title) => ({ do: 'task', title }) as const)],
     ceiling: 220,
+  },
+  {
+    name: 'readme-pictures',
+    what: 'A finished task’s change to this repository’s README, rendered: its ten moving pictures and its stills, the first on show.',
+    seed: 'pictures',
+    screen: [
+      { do: 'project', name: KESTREL },
+      { do: 'task', title: README_TASK },
+      { do: 'changed file', path: 'README.md' },
+    ],
   },
 ]
 

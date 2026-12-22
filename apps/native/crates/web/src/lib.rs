@@ -91,10 +91,12 @@ mod driven;
 pub mod driving;
 pub mod element_words;
 pub mod frames;
+pub mod gate;
 pub mod guards;
 #[cfg(feature = "test-hooks")]
 pub mod held;
 pub mod install;
+mod lean;
 pub mod lifetime;
 pub mod mac_keys;
 pub mod picked;

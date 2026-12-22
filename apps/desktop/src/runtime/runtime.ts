@@ -226,6 +226,16 @@ const options = {
   load: { app: process.ppid },
 }
 
+/** A computer whose processor and memory are always as busy, `share` of them. */
+const steady = (share: number) =>
+  Effect.sync(() => ({
+    at: Date.now(),
+    cores: { busy: performance.now() * share, total: performance.now(), count: 1 },
+    memory: { used: share * 16 * 1024 ** 3, total: 16 * 1024 ** 3 },
+    pressure: null,
+    processes: null,
+  }))
+
 /** The machine the end-to-end tests name in `ALTHAR_MACHINE`, as `cores,GB`; without one, a large one: 64 cores and 256 GB. */
 const machineIn = (named: string | undefined) => {
   const [cores, memory] = (named ?? '').split(',').map(Number)
@@ -307,6 +317,10 @@ const program = Effect.gen(function* () {
             ),
           ),
           secrets: Secrets.memory(),
+          // A computer as busy at every reading, for what is counted while nothing on show changes: its share, 0 to 1.
+          ...(process.env.ALTHAR_FAKE_LOAD === undefined
+            ? {}
+            : { load: { app: process.ppid, read: steady(Number(process.env.ALTHAR_FAKE_LOAD)) } }),
           // Althar Cloud, faked by a test where it names one (e2e/fakeCloud.ts); else none is reached.
           ...(process.env['ALTHAR_CLOUD_ORIGIN'] ? { cloudOrigin: process.env['ALTHAR_CLOUD_ORIGIN'] } : {}),
           // Nothing opens in Terminal while the tests drive the app.

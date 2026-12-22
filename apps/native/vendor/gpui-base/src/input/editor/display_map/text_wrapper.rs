@@ -112,6 +112,7 @@ fn measured_wrap_boundaries(
         }
         // An indivisible grapheme wider than the viewport still consumes a row.
         let fitting_end = ends[first + low.max(1) - 1];
+        let fitting_end = with_hanging(text, fitting_end);
         if fitting_end == text.len() {
             break;
         }
@@ -131,6 +132,17 @@ fn measured_wrap_boundaries(
     result
 }
 
+/// What of a row is measured against its width: spaces at its end hang past the edge, as a browser's do, so a word that
+/// fits without the space after it stays.
+fn without_hanging(row: &str) -> &str {
+    row.trim_end_matches(' ')
+}
+
+/// Where a row that has room up to `end` ends, the spaces there hanging past it.
+fn with_hanging(text: &str, end: usize) -> usize {
+    end + text[end..].len() - text[end..].trim_start_matches(' ').len()
+}
+
 /// [`measured_wrap`] for printable ASCII in a font whose widths come from `widths`.
 ///
 /// A byte is a character here, and the lookup equals the shaped width. Widths also grow with
@@ -147,7 +159,7 @@ fn monospace_wrap(
     if text.is_empty() {
         return MeasuredWrap::unbroken(WidthRange::all());
     }
-    if let Some(line_width) = widths.width(text.len())
+    if let Some(line_width) = widths.width(without_hanging(text).len())
         && line_width <= width
     {
         let mut valid_widths = WidthRange::all();
@@ -169,7 +181,7 @@ fn fast_wrap(
     scratch: &mut WrapScratch,
     widths: &LineWidths<'_>,
 ) -> MeasuredWrap {
-    let line_width = widths.width(0..text.len());
+    let line_width = widths.width(0..without_hanging(text).len());
     if line_width <= width {
         let mut valid_widths = WidthRange::all();
         valid_widths.fits(line_width, width, px(0.));
@@ -248,8 +260,9 @@ fn measured_wrap_ranges(
             if limit.is_some_and(|limit| end > limit) {
                 return None;
             }
+            let drawn = start + without_hanging(&text[start..end]).len();
             Some(valid_widths.fits(
-                measure(start..end),
+                measure(start..drawn),
                 available,
                 if start == 0 { px(0.) } else { indent_width },
             ))
@@ -267,7 +280,7 @@ fn measured_wrap_ranges(
             // grapheme is consumed even when it is wider than the available viewport.
             let count =
                 fitting_count(ends.len() - first, |ix| fits(ends.get(first + ix), None)).unwrap();
-            let fitting_end = ends.get(first + count.max(1) - 1);
+            let fitting_end = with_hanging(text, ends.get(first + count.max(1) - 1));
             if fitting_end == text.len() {
                 break;
             }
@@ -2288,6 +2301,29 @@ mod tests {
             assert_eq!(cursor.row, usize::from(value.ends_with('s')));
             previous = text;
         }
+    }
+
+    #[test]
+    fn spaces_at_a_rows_end_hang() {
+        let wrap = |text: &str, width: f32| -> Vec<usize> {
+            measured_wrap(
+                text,
+                px(width),
+                WrappingIndent::None,
+                &mut WrapScratch::default(),
+                |text| px(text.len() as f32 * 10.),
+            )
+            .boundaries
+            .iter()
+            .map(|boundary| boundary.ix)
+            .collect()
+        };
+        // "one two" is 70 wide, and the space after it 10 more.
+        assert_eq!(wrap("one two three", 70.), [8]);
+        assert_eq!(wrap("one two three", 69.), [4, 8]);
+        assert_eq!(wrap("one two    three", 70.), [11]);
+        // A last row's own don't make another.
+        assert_eq!(wrap("one two   ", 70.), Vec::<usize>::new());
     }
 
     #[test]
