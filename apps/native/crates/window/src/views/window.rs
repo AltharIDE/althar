@@ -889,6 +889,9 @@ impl WindowView {
         if let Some(Screen::Board(board)) = self.asked_screen() {
             board.read(cx).came_forward(cx);
         }
+        if let Some(Screen::Thread(thread)) = self.asked_screen() {
+            thread.read(cx).came_forward();
+        }
         if let Some(new) = &self.new_project {
             new.read(cx).came_forward();
         }
@@ -1006,10 +1009,10 @@ impl WindowView {
             }
             At::Thread { thread_id } => {
                 let (thread_id, saved) = (thread_id.clone(), self.saved.clone());
-                let preferences = self.preferences.clone();
-                Screen::Thread(
-                    cx.new(|cx| TaskScreen::new(thread_id, live, goes, saved, &preferences, cx)),
-                )
+                let (preferences, host) = (self.preferences.clone(), self.host.clone());
+                Screen::Thread(cx.new(|cx| {
+                    TaskScreen::new(thread_id, live, goes, saved, &preferences, host, cx)
+                }))
             }
             At::Settings { section } => {
                 let state = self.settings_state(&place.workspace, &live, cx);
