@@ -225,6 +225,10 @@ pub enum PictureKept {
 
 /// What the window asks of the shell.
 pub trait Host {
+    /// Its window is drawn next, or pressed: what the app has one of for every window (what reads its pictures) is this
+    /// window's.
+    fn draws(&self, _cx: &mut gpui_kit::App) {}
+
     /// Says how far a first run's welcome came, for the usage data the person leaves on (`host.welcomeUsage`).
     fn welcome_usage(&self, _milestone: WelcomeMilestone) {}
 

@@ -311,7 +311,7 @@ fn main() {
             let one = saved.into_iter().find(|one| one.id == id)?;
             Some(one.workspace_id)
         };
-        pictures::serve(
+        let pictures = pictures::serve(
             sent.clone(),
             &data.profile,
             workspaces.clone(),
@@ -325,6 +325,7 @@ fn main() {
             data,
             sent,
             window_host::Reaches {
+                pictures: pictures.of(None),
                 flags,
                 runtime: runtime.clone(),
                 updates: update_asks,
@@ -340,6 +341,7 @@ fn main() {
             here: Here::new(runtime, workspaces.clone()),
             workspaces,
             elsewhere,
+            pictures,
             windows: windows::Windows::default(),
             quitting: Cell::new(false),
             services,
@@ -522,6 +524,8 @@ pub(crate) struct Shell {
     _hotkey: RefCell<Option<hotkey::Held>>,
     /// What the window asks of the app itself: folders, preferences, pages.
     host: Hosted,
+    /// What serves each window its own workspace's pictures.
+    pictures: pictures::Pictures,
 }
 
 /// What the system says of `althar://` links. A Mac's Info.plist and Linux's desktop files name the scheme as they are

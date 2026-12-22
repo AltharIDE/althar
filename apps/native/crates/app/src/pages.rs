@@ -809,8 +809,9 @@ impl PageHost for Opening {
     }
 
     fn outside(&self, address: &str, cx: &mut App) {
+        // As the window it is pressed in may: one on a workspace elsewhere opens only what the web reaches.
         if let Some(address) = thread_link_address(address) {
-            cx.open_url(&address);
+            althar_window::views::host(cx).open_page(&address);
         }
     }
 

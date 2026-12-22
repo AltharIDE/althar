@@ -350,7 +350,7 @@ impl RenderOnce for ChangeTrack {
                             .id((id.clone(), SharedString::from(format!("link-{at}"))))
                             .role(Role::Link)
                             .aria_label(w.on_host_label(&stop.name, &stop.number, &host.name))
-                            .on_click(move |_, _, cx| cx.open_url(&href)))
+                            .on_click(move |_, _, cx| althar_kit::links::open(&href, cx)))
                         .observed()
                         .when_some(brand, |link, brand| {
                             link.element(BrandMark::new(brand).size(13.))

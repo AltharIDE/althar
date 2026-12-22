@@ -79,7 +79,7 @@ fn press(model: &Rc<TaskModel>, does: impl Fn(&TaskModel) + 'static) -> Option<A
 fn opens(url: &str) -> Option<Act> {
     let url = url.to_owned();
     Some(Rc::new(move |_: &mut Window, cx: &mut App| {
-        cx.open_url(&url)
+        althar_kit::links::open(&url, cx);
     }))
 }
 

@@ -665,7 +665,7 @@ impl RenderOnce for MergingPill {
                         let (href, on_url) = (href.clone(), on_url.clone());
                         move |window: &mut Window, cx: &mut App| match &on_url {
                             Some(on) => on(&href, window, cx),
-                            None => cx.open_url(&href),
+                            None => althar_kit::links::open(&href, cx),
                         }
                     };
                     let root = Pointer::track(
