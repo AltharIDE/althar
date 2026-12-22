@@ -1,0 +1,40 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 22 Dec 2026 21:41:48 +0000
+Subject: [PATCH 77/79] A flex item is held to its least and largest sizes
+ without its margins
+
+---
+ taffy/src/compute/flexbox.rs | 10 ++++------
+ 1 file changed, 4 insertions(+), 6 deletions(-)
+
+diff --git a/taffy/src/compute/flexbox.rs b/taffy/src/compute/flexbox.rs
+index 568b7fc..ef01975 100644
+--- a/taffy/src/compute/flexbox.rs
++++ b/taffy/src/compute/flexbox.rs
+@@ -1662,10 +1662,9 @@ fn determine_container_main_size(
+                                     + item.border.main_axis_sum(constants.dir);
+                                 let inner_main_size = pref.max(item_pb_main);
+                                 if constants.is_row {
+-                                    (inner_main_size + margin_sum).maybe_clamp(style_min, style_max)
++                                    inner_main_size.maybe_clamp(style_min, style_max) + margin_sum
+                                 } else {
+-                                    (inner_main_size.max(item.flex_basis) + margin_sum)
+-                                        .maybe_clamp(style_min, style_max)
++                                    inner_main_size.max(item.flex_basis).maybe_clamp(style_min, style_max) + margin_sum
+                                 }
+                             }
+ 
+@@ -1745,10 +1744,9 @@ fn determine_container_main_size(
+                                 // Ultimately, this was not found by reading the spec, but by trial and error fixing tests to align with Webkit/Firefox output.
+                                 // (see the `flex_basis_unconstraint_row` and `flex_basis_uncontraint_column` generated tests which demonstrate this)
+                                 if constants.is_row {
+-                                    (inner_main_size + margin_sum).maybe_clamp(style_min, style_max)
++                                    inner_main_size.maybe_clamp(style_min, style_max) + margin_sum
+                                 } else {
+-                                    (inner_main_size.max(item.flex_basis) + margin_sum)
+-                                        .maybe_clamp(style_min, style_max)
++                                    inner_main_size.max(item.flex_basis).maybe_clamp(style_min, style_max) + margin_sum
+                                 }
+                             }
+                         };

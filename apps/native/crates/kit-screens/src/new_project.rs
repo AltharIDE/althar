@@ -12,6 +12,7 @@ use std::{path::PathBuf, rc::Rc};
 use althar_kit::{
     ActiveTheme as _,
     aria::{Aria, AriaExt as _},
+    control::focus_as_drawn,
     css::{El, Module, State, el},
     dom::drag_over::takes_files,
     foundations::{
@@ -319,8 +320,7 @@ impl RenderOnce for NewProject {
         // The tab opens to be named.
         if !kept.read(cx).opened {
             kept.update(cx, |kept, _| kept.opened = true);
-            let field = field.clone();
-            window.on_next_frame(move |window, cx| field.focus(window, cx));
+            focus_as_drawn(&field, window, cx);
         }
 
         let named: SharedString = p.name.trim().to_owned().into();
