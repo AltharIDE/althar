@@ -61,10 +61,10 @@ pub fn held() -> bool {
 }
 
 /// The least time between two frames of what the scene moves alone ([`super::looped`]): 30 a second, less what they come
-/// early by, which its slow drifts and small wheels need no more than; 16 where the processor draws them, a frame then
+/// early by, which its slow drifts and small wheels need no more than; 15 where the processor draws them, a frame then
 /// costing it some 25 ms, and twice that with Althar's light in view.
 pub fn pace(window: &Window) -> Duration {
-    Duration::from_millis(if software(window) { 60 } else { 28 })
+    Duration::from_millis(if software(window) { 66 } else { 28 })
 }
 
 /// Whether the processor draws what the window shows, with no graphics card to: each frame costs it by how much there is to

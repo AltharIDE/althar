@@ -36,7 +36,7 @@ interface Allowed {
 const STILL: Allowed = { drawn: 1, shown: 1, cpu: 30 }
 /**
  * Work runs: its views aren't drawn for it. A frame costs a little of the processor where a graphics card draws it; Linux's
- * and Windows' runners have none, and there it draws every pixel itself, 20 frames a second.
+ * and Windows' runners have none, and there it draws every pixel itself, 15 frames a second.
  */
 const RUNNING: Allowed = { drawn: 1, shown: 32, moves: 5, cpu: process.platform === 'darwin' ? 250 : 1000 }
 /** No one can see it. */
@@ -132,6 +132,10 @@ const count = async (app: NativeDriver, name: string, allowed: Allowed) => {
     const { visibility, reducedMotion } = await app.ask('window')
     say(`FAIL ${''.padEnd(44)} nothing moved: the window is ${visibility}, ${reducedMotion === true ? 'with less motion' : 'motion on'}`)
   }
+  // What it shows, for what moves on it to be seen: two pictures, a moment apart.
+  if (over.length > 0)
+    for (const at of ['a', 'b'])
+      await app.shot(join(out, `frames-${name.replace(/[^a-z0-9]+/gi, '-').toLowerCase()}-${at}.png`)).catch(() => undefined)
   // What a window past its budget was told meanwhile.
   if (over.length > 0) say(`       read in ${seconds} s: ${reads.length === 0 ? 'nothing' : reads.join(', ')}`)
 }
