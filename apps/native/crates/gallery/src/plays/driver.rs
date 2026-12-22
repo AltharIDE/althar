@@ -149,7 +149,9 @@ impl<'a, H: Host> Driver<'a, H> {
     pub fn finish(mut self) -> Result<(Played, Vec<Op>)> {
         let run = (|| -> Run<()> {
             self.let_go()?;
-            if self.moved {
+            // Where nothing shows the pointer over it already, it stays: the clock runs on after the play, and GPUI
+            // finds, as it next paints, that it has left what pointing at opened.
+            if self.moved && !althar_kit::control::unfelt() {
                 self.op(Op::Deaf(true))?;
                 self.pointer_to(point(px(-1.), px(-1.)))?;
                 self.after_action()?;
