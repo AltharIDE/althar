@@ -41,6 +41,7 @@ use std::time::Instant;
 use althar_client::elsewhere::controller::Opening;
 use althar_client::{HERE, Workspaces};
 use althar_shell::links::{DraftLink, HeldLinks, LinkApp, LinkDoes, link_among};
+use althar_shell::preferences::Appearance;
 use althar_shell::preferences::language::{put_language_in_use, saved_language, system_languages};
 use althar_shell::preferences::read_app_preferences;
 use althar_shell::quit::{LastClosed, QuitAnswer, QuitTesting, Quitting, last_closed_does};
@@ -213,7 +214,20 @@ fn main() {
             stores,
             services.clone(),
         );
-        let host: Hosted = Rc::new(window_host::AppHost::new(services.clone(), cx));
+        // Light or dark from the first frame, as Settings › Appearance says.
+        let chosen = match services.preferences().now().appearance {
+            Appearance::Light => "light",
+            Appearance::Dark => "dark",
+            Appearance::System => "system",
+        };
+        window_host::show_appearance(chosen, cx);
+        let kept = Places::here();
+        let data = window_host::DataPlaces {
+            profile: kept.profile,
+            logs: kept.logs,
+            worktrees: kept.worktrees,
+        };
+        let host: Hosted = Rc::new(window_host::AppHost::new(services.clone(), data, cx));
         let shell = Rc::new(Shell {
             here: Here::new(runtime, workspaces.clone()),
             workspaces,

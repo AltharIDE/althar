@@ -6,7 +6,6 @@
 pub mod brands;
 pub mod frame;
 pub mod live;
-pub mod settings;
 pub mod style;
 pub mod thread;
 pub mod window;
@@ -24,9 +23,9 @@ use crate::navigation::Place;
 pub use crate::features::board::screen::BoardScreen;
 pub use crate::features::home::view::HomeScreen;
 pub use crate::features::project::screen::ProjectScreen;
+pub use crate::features::settings::page::{SettingsScreen, SettingsState};
 pub use frame::Frame;
 pub use live::{Holds, Live, scope};
-pub use settings::SettingsScreen;
 pub use thread::ThreadScreen;
 pub use window::{Ask, Screen, WindowView};
 
@@ -53,6 +52,14 @@ pub enum Going {
     LeaveHomeChat(String),
     /// A project's tab closes.
     CloseTab(Place),
+    /// This computer's Home's tab is pressed, dismissed or not: it shows, at this place.
+    OpenHome(Place),
+    /// This computer's Home's tab closes, until it is opened again.
+    CloseHome,
+    /// Althar's settings, on a section or the one their tab was last on.
+    OpenSettings(Option<String>),
+    /// Their tab closes; where it had the window, the first project's has it, else the home's.
+    CloseSettings,
 }
 
 /// The window's way, as its screens have it: asked from inside a screen's own update, it moves once that is over.

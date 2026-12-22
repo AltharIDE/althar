@@ -290,6 +290,22 @@ pub fn closed(kept: &Kept, project_id: &str) -> Kept {
     next
 }
 
+/// The home's tab closes, until it is opened again.
+pub fn home_dismissed(kept: &Kept) -> Kept {
+    Kept {
+        home: Some(false),
+        ..kept.clone()
+    }
+}
+
+/// The home's tab is opened again; one never dismissed is as it was.
+pub fn home_opened(kept: &Kept) -> Kept {
+    Kept {
+        home: kept.home.map(|_| true),
+        ..kept.clone()
+    }
+}
+
 /// Going into the settings gives them a tab, beside the home's, and keeps which section they are on.
 pub fn settings_on(kept: &Kept, section: &str) -> Kept {
     Kept {

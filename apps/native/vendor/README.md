@@ -194,6 +194,9 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
    right rounded up, as `ShapeResult::SnappedWidth` rounds a text's width.
 32. **An element's address** (`gpui`). A link's node had no URL: elements gain `aria_url`, AccessKit's `url`,
    which the kit gives a link from its `href`, as a browser's link says where it goes.
+35. **An observed element says it is transparent** (`gpui-base`, `test-support` only). One with an opacity of 0 read
+   as hidden, as `visibility: hidden` does; Playwright counts it as visible, since it is there and takes a press, as
+   a tab's × does before it is pointed at. `ElementSnapshot::transparent` says so, and the app's driver reads it.
 
 ### What the patches don't do yet
 

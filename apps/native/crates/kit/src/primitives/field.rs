@@ -212,14 +212,17 @@ impl Field {
 
     /// The line the field `id` keeps (gpui-base's `InputState`), for a consumer that focuses it, selects what it
     /// holds, sets it or hears it go, as a `ref` lets the web's: the same one the field draws, made here first if the
-    /// field hasn't been drawn yet.
+    /// field hasn't been drawn yet. Asked for by the component the field is drawn in, with no element with an id between
+    /// them: GPUI keeps a state by where it is.
     pub fn state(
         id: impl Into<ElementId>,
         window: &mut Window,
         cx: &mut App,
     ) -> Entity<InputState> {
-        window.use_keyed_state((id.into(), "line"), cx, |window, cx| {
-            InputState::new(window, cx)
+        // What a component keeps, GPUI keeps under its type's name.
+        let id = id.into();
+        window.with_id(ElementId::from(std::any::type_name::<Field>()), |window| {
+            window.use_keyed_state((id, "line"), cx, InputState::new)
         })
     }
 
@@ -347,20 +350,24 @@ impl RenderOnce for Field {
                 }),
             )
         } else {
-            Kept::Line(
-                window.use_keyed_state((self.id.clone(), "line"), cx, |window, cx| {
-                    let mut input = InputState::new(window, cx)
-                        .placeholder(placeholder.clone())
-                        .masked(masked);
-                    if let Some(value) = default {
-                        input = input.default_value(value);
+            let line = window.use_keyed_state((self.id.clone(), "line"), cx, |window, cx| {
+                InputState::new(window, cx)
+            });
+            // Given once what the field says it starts with, whoever made its line (`Field::state`), and whatever was put
+            // in it before it was drawn stays.
+            let given = window.use_keyed_state((self.id.clone(), "given"), cx, |_, _| false);
+            if !*given.read(cx) {
+                given.update(cx, |given, _| *given = true);
+                line.update(cx, |input, cx| {
+                    input.set_placeholder(placeholder.clone(), window, cx);
+                    input.set_masked(masked, window, cx);
+                    if let Some(value) = default.filter(|_| input.value().is_empty()) {
+                        input.set_value(value, window, cx);
                     }
-                    if read_only {
-                        input.set_readonly(true, cx);
-                    }
-                    input
-                }),
-            )
+                    input.set_readonly(read_only, cx);
+                });
+            }
+            Kept::Line(line)
         };
         kept.update(
             &InputEditorStyle {
@@ -770,6 +777,8 @@ impl RenderOnce for FieldError {
 
 #[cfg(all(test, feature = "test-support"))]
 mod tests {
+    use std::cell::RefCell;
+
     use gpui_kit::{IntoElement, ParentElement, Styled, div, px};
 
     use super::*;
@@ -777,6 +786,58 @@ mod tests {
         css::El,
         primitives::harness::{app, frame, open},
     };
+
+    /// Draws a field, putting in its line what the parent says before it is drawn and again after.
+    #[derive(IntoElement)]
+    struct Naming {
+        name: Rc<RefCell<SharedString>>,
+    }
+
+    impl RenderOnce for Naming {
+        fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+            let name = self.name.borrow().clone();
+            let line = Field::state("name", window, cx);
+            if line.read(cx).value() != name {
+                line.update(cx, |line, cx| line.set_value(name, window, cx));
+            }
+            Field::new("name")
+                .aria_label("Name")
+                .placeholder("None yet")
+        }
+    }
+
+    /// The line a parent asks for is the one the field draws: what it puts there shows, first drawn or later, and the
+    /// placeholder the field says shows where it holds nothing.
+    #[test]
+    fn a_line_asked_for_is_the_one_drawn() {
+        let mut app = app();
+        let name = Rc::new(RefCell::new(SharedString::from("kestrel")));
+        let given = name.clone();
+        let cx = open(&mut app, move |_, _| {
+            div()
+                .w(px(300.))
+                .child(Naming {
+                    name: given.clone(),
+                })
+                .into_any_element()
+        });
+        cx.update(|window, _| window.keep_painted_text(true));
+        for shown in ["kestrel", "merlin", ""] {
+            *name.borrow_mut() = shown.into();
+            cx.update(|window, _| window.refresh());
+            frame(cx);
+            let painted: Vec<String> = cx
+                .update(|window, _| crate::observe::painted_text(window))
+                .iter()
+                .map(|line| line.text.to_string())
+                .collect();
+            let says = if shown.is_empty() { "None yet" } else { shown };
+            assert!(
+                painted.iter().any(|line| line == says),
+                "{says}: {painted:?}"
+            );
+        }
+    }
 
     /// A field's first baseline is its text's, as an `<input>`'s is: a row with `align-items: baseline` stands the
     /// words beside a field on the line typed in it, whatever the field's height, and an area's on its first line.
