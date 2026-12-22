@@ -62,7 +62,6 @@ use super::standing::{
 use super::stuck_view::StuckBy;
 use crate::features::canvases::model::OpenCanvas;
 use crate::features::canvases::view::{CanvasDraft, CanvasScreen};
-use crate::model::Task as Work;
 use crate::models::{Earlier, task_of_thread};
 use crate::navigation::Place;
 use crate::shared::calls::reply_of;
