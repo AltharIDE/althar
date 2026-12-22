@@ -6,9 +6,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::stacking::{StackMark, stacked_operations};
 use crate::{
-    AtlasTextureId, AtlasTile, Background, Bounds, ContentMask, Corners, Edges, HitboxId, Hsla,
-    NativeViewId, Path, PathTiles, Pixels, Point, Radians, Rgba, ScaledPixels, Size,
-    TimedTransformation,
+    AtlasTextureId, AtlasTile, Background, Bounds, ContentMask, Corners, DevicePixels, Edges,
+    HitboxId, Hsla, NativeViewId, Path, PathTiles, Pixels, Point, Radians, Rgba, ScaledPixels,
+    Size, TimedTransformation,
     bounds_tree::BoundsTree,
     looped::{Cut, Looped, PaintedLoop, SceneLoop, covered, posed},
 };
@@ -1669,6 +1669,169 @@ pub struct Backdrop {
     pub opacity: f32,
 }
 
+impl Backdrop {
+    /// How a renderer draws it in a window this large: `None` where none of it is in the window.
+    pub fn plan(&self, viewport: Size<DevicePixels>) -> Option<BackdropPlan> {
+        let (left, top) = (self.bounds.origin.x.0, self.bounds.origin.y.0);
+        let right = (left + self.bounds.size.width.0).min(viewport.width.0 as f32);
+        let bottom = (top + self.bounds.size.height.0).min(viewport.height.0 as f32);
+        let (left, top) = (left.max(0.).floor(), top.max(0.).floor());
+        let size = [right.ceil() - left, bottom.ceil() - top];
+        if size.iter().any(|side| *side <= 0.) {
+            return None;
+        }
+        let mut plan = BackdropPlan {
+            backdrop: *self,
+            viewport: [viewport.width.0 as f32, viewport.height.0 as f32],
+            region: [left, top, size[0], size[1]],
+            halves: Vec::new(),
+            sigma: self.blur_radius.0,
+        };
+        // Halved once at least, so there is something of its own to blur.
+        let mut half = size;
+        while plan.halves.is_empty() || plan.sigma > BackdropPlan::WIDEST {
+            half = half.map(|side| (side / 2.).ceil());
+            plan.halves.push(half);
+            plan.sigma /= 2.;
+        }
+        Some(plan)
+    }
+}
+
+/// The passes a [`Backdrop`] is drawn in: what is under it halved until its blur is a few pixels wide, so a wide one costs
+/// as little as a narrow one, then blurred across and down, and laid back in the box at its own size.
+#[derive(Debug)]
+pub struct BackdropPlan {
+    backdrop: Backdrop,
+    viewport: [f32; 2],
+    /// What of the frame it reads, in its pixels: where that starts, then its size.
+    pub region: [f32; 4],
+    /// How large each halving is; the last is what is blurred.
+    pub halves: Vec<[f32; 2]>,
+    sigma: f32,
+}
+
+impl BackdropPlan {
+    /// The widest a blur is drawn, in the pixels it is drawn in: what is wider is drawn smaller.
+    const WIDEST: f32 = 4.;
+
+    /// Textures are made this many pixels larger than they need be at most, so a box that grows as it opens keeps them.
+    const GRAIN: u32 = 64;
+
+    /// How large a texture to draw `size` pixels in.
+    pub fn texture_size(size: [f32; 2]) -> (u32, u32) {
+        let [width, height] = size.map(|side| (side as u32).max(1).next_multiple_of(Self::GRAIN));
+        (width, height)
+    }
+
+    /// What is blurred, in its pixels.
+    pub fn blurred(&self) -> [f32; 2] {
+        self.halves.last().copied().unwrap_or_default()
+    }
+
+    /// The pass that halves for the `level`th time. The first reads the frame, or, where that can't be, a `copy` of the
+    /// region alone.
+    pub fn halve(&self, level: usize, copy: bool) -> BackdropParams {
+        let [_, _, width, height] = self.region;
+        let source = match level
+            .checked_sub(1)
+            .and_then(|before| self.halves.get(before))
+        {
+            Some([width, height]) => [0., 0., *width, *height],
+            None if copy => [0., 0., width, height],
+            None => self.region,
+        };
+        BackdropParams {
+            source,
+            size: self.halves.get(level).copied().unwrap_or_default(),
+            ..BackdropParams::default()
+        }
+    }
+
+    /// The pass that blurs across, or down.
+    pub fn blur(&self, down: bool) -> BackdropParams {
+        BackdropParams {
+            size: self.blurred(),
+            direction: if down { [0., 1.] } else { [1., 0.] },
+            sigma: self.sigma.max(0.1),
+            ..BackdropParams::default()
+        }
+    }
+
+    /// The draw that lays the blur in the box, among the frame's own.
+    pub fn draw(&self) -> BackdropParams {
+        let rectangle = |bounds: Bounds<ScaledPixels>| {
+            [
+                bounds.origin.x.0,
+                bounds.origin.y.0,
+                bounds.size.width.0,
+                bounds.size.height.0,
+            ]
+        };
+        let corners = |radii: Corners<ScaledPixels>| {
+            [
+                radii.top_left.0,
+                radii.top_right.0,
+                radii.bottom_right.0,
+                radii.bottom_left.0,
+            ]
+        };
+        let backdrop = &self.backdrop;
+        let size = self.blurred();
+        // A half of an odd side covers half a pixel more than the side has.
+        let covers = (1_u32 << self.halves.len()) as f32;
+        BackdropParams {
+            source: [
+                self.region[0],
+                self.region[1],
+                size[0] * covers,
+                size[1] * covers,
+            ],
+            size,
+            bounds: rectangle(backdrop.bounds),
+            content_mask: rectangle(backdrop.content_mask.bounds),
+            rounding: rectangle(backdrop.rounding.bounds),
+            corner_radii: corners(backdrop.corner_radii),
+            rounding_radii: corners(backdrop.rounding.corner_radii),
+            viewport_size: self.viewport,
+            saturation: backdrop.saturation,
+            opacity: backdrop.opacity,
+            ..BackdropParams::default()
+        }
+    }
+}
+
+/// What a pass of a [`BackdropPlan`] is told, laid out as each renderer's shaders read it (`BackdropParams`).
+#[derive(Clone, Copy, Debug, Default)]
+#[repr(C)]
+#[expect(missing_docs)]
+pub struct BackdropParams {
+    /// The part of the source read, in its texels.
+    pub source: [f32; 4],
+    /// The size of what is drawn, in its texels.
+    pub size: [f32; 2],
+    pub direction: [f32; 2],
+    pub bounds: [f32; 4],
+    pub content_mask: [f32; 4],
+    pub rounding: [f32; 4],
+    pub corner_radii: [f32; 4],
+    pub rounding_radii: [f32; 4],
+    pub viewport_size: [f32; 2],
+    /// The blur's standard deviation, in the texels it is drawn in.
+    pub sigma: f32,
+    pub saturation: f32,
+    pub opacity: f32,
+    pad: [f32; 3],
+}
+
+impl BackdropParams {
+    /// Its bytes, to write to a buffer.
+    pub fn as_bytes(&self) -> &[u8] {
+        // SAFETY: It is `f32`s alone, with no padding between them, and lives as long as what is given.
+        unsafe { std::slice::from_raw_parts(std::ptr::from_ref(self).cast(), size_of::<Self>()) }
+    }
+}
+
 impl From<Backdrop> for Primitive {
     fn from(backdrop: Backdrop) -> Self {
         Primitive::Backdrop(backdrop)
@@ -2339,6 +2502,37 @@ mod tests {
         );
         assert_eq!(scene.quads_before_backdrops(), [2, 3]);
         assert!(Scene::default().quads_before_backdrops().is_empty());
+    }
+
+    /// A wide blur is drawn small, one partly out of the window reads what is in it, and one outside isn't drawn.
+    #[test]
+    fn a_backdrop_is_planned_by_how_wide_its_blur_is() {
+        let window = size(DevicePixels(200), DevicePixels(100));
+        let plan = |x: f32, blur: f32| {
+            Backdrop {
+                blur_radius: ScaledPixels(blur),
+                bounds: Bounds {
+                    origin: point(ScaledPixels(x), ScaledPixels(10.)),
+                    size: size(ScaledPixels(101.), ScaledPixels(50.)),
+                },
+                ..Backdrop::default()
+            }
+            .plan(window)
+        };
+        let narrow = plan(0., 2.).unwrap();
+        assert_eq!(narrow.halves, [[51., 25.]]);
+        assert_eq!(narrow.blur(false).sigma, 1.);
+        let wide = plan(0., 28.).unwrap();
+        assert_eq!(wide.halves, [[51., 25.], [26., 13.], [13., 7.]]);
+        assert_eq!(wide.blur(true).sigma, 3.5);
+        assert_eq!(wide.halve(0, false).source, [0., 10., 101., 50.]);
+        assert_eq!(wide.halve(0, true).source, [0., 0., 101., 50.]);
+        assert_eq!(wide.halve(2, false).source, [0., 0., 26., 13.]);
+        assert_eq!(wide.draw().source, [0., 10., 104., 56.]);
+        assert_eq!(plan(-60.5, 2.).unwrap().region, [0., 10., 41., 50.]);
+        assert_eq!(plan(150.5, 2.).unwrap().region, [150., 10., 50., 50.]);
+        assert!(plan(200., 2.).is_none() && plan(-101., 2.).is_none());
+        assert_eq!(BackdropPlan::texture_size([13., 65.]), (64, 128));
     }
 
     #[test]
