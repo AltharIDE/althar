@@ -102,6 +102,7 @@ pub struct Button {
     on_click: Option<ClickHandler>,
     aria_label: Option<SharedString>,
     description: Option<SharedString>,
+    title: Option<SharedString>,
     pressed: Option<bool>,
     expanded: Option<bool>,
     has_popup: Option<HasPopup>,
@@ -133,6 +134,7 @@ impl Button {
             on_click: None,
             aria_label: None,
             description: None,
+            title: None,
             pressed: None,
             expanded: None,
             has_popup: None,
@@ -253,6 +255,12 @@ impl Button {
     /// `aria-describedby`'s words.
     pub fn description(mut self, description: impl Into<SharedString>) -> Button {
         self.description = Some(description.into());
+        self
+    }
+
+    /// `title`, which a play reads; its words are the [`description`](Button::description)'s too, as Chromium's are.
+    pub fn title(mut self, title: impl Into<SharedString>) -> Button {
+        self.title = Some(title.into());
         self
     }
 
@@ -380,13 +388,18 @@ impl RenderOnce for Button {
             .disabled(disabled)
             .on(root)
             .finish(move |button| {
-                button
-                    .aria(Aria {
-                        disabled: disabled || busy || aria_disabled,
-                        has_popup,
-                        ..Aria::default()
-                    })
-                    .observe()
+                let button = button.aria(Aria {
+                    disabled: disabled || busy || aria_disabled,
+                    has_popup,
+                    ..Aria::default()
+                });
+                if let Some(title) = self.title {
+                    crate::observe::say(crate::observe::Said {
+                        attrs: vec![("title".into(), title)],
+                        ..Default::default()
+                    });
+                }
+                button.observe()
                     .into_any_element()
             })
             .refine(&self.style);
