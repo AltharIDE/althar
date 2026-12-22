@@ -1,9 +1,7 @@
 //! `thread/Code/CodeView`'s panel: a file an agent named, whole, beside the conversation, scrolled to the lines it
 //! named, with the ways to see it (`modes_of`) and to open it elsewhere.
 //!
-//! Its stories stand on the thread's Workbench, which isn't ported yet, so it isn't held to the web by the suite.
-//! Not yet as the web's: a markdown file's change shown as its page with the change marked (`changes.ts`'
-//! `markChanges`), which shows as its diff here; the host's keys while focus is in it (`onKeyDown`).
+//! Not yet as the web's: the host's keys while focus is in it (`onKeyDown`).
 
 use std::{rc::Rc, sync::Arc};
 
@@ -31,7 +29,7 @@ use super::{
 };
 use crate::{
     diff::{Diff, DiffLine},
-    markdown::{Markdown, MarkdownFile, MarkdownSize},
+    markdown::{Markdown, MarkdownFile, MarkdownMarks, MarkdownSize, mark_changes},
 };
 
 static STYLES: Module = Module::new("thread/Code/Code.module.css");
@@ -194,6 +192,7 @@ pub struct CodePanel {
     on_mode: OnMode,
     read: Option<Option<CodeRead>>,
     change: Option<Option<Vec<DiffLine>>>,
+    change_whole: bool,
     actions: Vec<AnyElement>,
     nav: Option<Nav>,
     on_go: OnGo,
@@ -221,6 +220,7 @@ impl CodePanel {
             on_mode: Rc::new(on_mode),
             read: None,
             change: None,
+            change_whole: false,
             actions: Vec::new(),
             nav: None,
             on_go: Rc::new(on_go),
@@ -246,6 +246,13 @@ impl CodePanel {
     /// What the task changed in it, for Change: `None` where it couldn't be read.
     pub fn change(mut self, change: Option<Vec<DiffLine>>) -> CodePanel {
         self.change = Some(change);
+        self
+    }
+
+    /// The change is the whole file's diff, which a page marks its change from; one read in hunks is only shown as a
+    /// diff.
+    pub fn change_whole(mut self, whole: bool) -> CodePanel {
+        self.change_whole = whole;
         self
     }
 
@@ -288,6 +295,7 @@ impl RenderOnce for CodePanel {
             on_mode,
             read,
             change,
+            change_whole,
             actions,
             nav,
             on_go,
@@ -422,6 +430,7 @@ impl RenderOnce for CodePanel {
             mode,
             read.as_ref(),
             change,
+            change_whole,
             viewer,
             &on_go,
             &t,
@@ -451,6 +460,7 @@ fn panel_body(
     mode: CodeMode,
     read: Option<&Option<CodeRead>>,
     change: Option<Option<Vec<DiffLine>>>,
+    change_whole: bool,
     viewer: Option<AnyElement>,
     on_go: &OnGo,
     t: &CodeViewText,
@@ -463,11 +473,12 @@ fn panel_body(
     {
         return el(&STYLES, "viewer").element(viewer);
     }
-    let page = |source: SharedString, path: &SharedString| {
+    let page = |source: SharedString, marks: Option<MarkdownMarks>, path: &SharedString| {
         let on_go = on_go.clone();
         el(&STYLES, "page").element(
             Markdown::new(child("page"), source)
                 .size(MarkdownSize::Panel)
+                .marks(marks.unwrap_or_default())
                 .file(MarkdownFile {
                     folder: folder_of(path).trim_end_matches('/').to_owned().into(),
                     open: Some(Rc::new(
@@ -495,7 +506,13 @@ fn panel_body(
                 None => reading(id),
                 Some(None) => el(&STYLES, "say").text(t.unchanged),
                 Some(Some(lines)) if lines.is_empty() => el(&STYLES, "say").text(t.unchanged),
-                Some(Some(lines)) => diff(lines, &file.path),
+                // A markdown file's change is a page with it marked.
+                Some(Some(lines)) => {
+                    match mark_changes(&lines).filter(|_| change_whole && is_markdown(found)) {
+                        Some(marked) => page(marked.source, Some(marked.marks), &file.path),
+                        None => diff(lines, &file.path),
+                    }
+                }
             };
         }
         // A markdown file's source, where the task changed it: the change, as a diff.
@@ -511,7 +528,7 @@ fn panel_body(
         if let Some(Some(read)) = read
             && ((mode == CodeMode::Rendered && is_markdown(found)) || mode == CodeMode::Change)
         {
-            return page(read.text.clone(), &file.path);
+            return page(read.text.clone(), None, &file.path);
         }
     }
     body(id, found, place, mode, read, None, on_go, t, folders)

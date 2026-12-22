@@ -4,21 +4,20 @@
 //! steps through pages of its own has a way back in its head.
 //!
 //! It comes in from 8px to the right as it fades in, over `--enter` on `--ease-out`; with reduced motion it is simply
-//! there, as the web's `animation: none`.
+//! there. Its look is its module's (`SidePanel.module.css`), so a consumer's rules reach it.
 
-use std::{rc::Rc, time::Instant};
+use std::rc::Rc;
 
 use althar_words::words;
 use gpui_kit::{
     AnyElement, App, ElementId, FocusHandle, InteractiveElement, IntoElement, KeyDownEvent,
     ParentElement, Refineable, RenderOnce, Role, SharedString, StatefulInteractiveElement,
-    StyleRefinement, Styled, WeakFocusHandle, Window, div, point, prelude::FluentBuilder as _, px,
+    StyleRefinement, Styled, WeakFocusHandle, Window, div, px,
 };
 
 use crate::{
     ActiveTheme,
-    motion::{ENTER, Moved, Transform, mix, now, reduced_motion},
-    observe::Observe,
+    css::{El, Module, el},
     primitives::{
         Heading, HeadingLevel, IconButton, IconButtonSize, Placement, Tipped,
         back_button::BackButton, overlay::after_frame,
@@ -26,13 +25,16 @@ use crate::{
     theme::colour,
 };
 
-type Handler = Rc<dyn Fn(&mut Window, &mut App)>;
+static STYLES: Module = Module::new("primitives/SidePanel/SidePanel.module.css");
 
-/// What it keeps while it is open: where focus was as it opened, to give it back as it closes, and when it opened.
+type Handler = Rc<dyn Fn(&mut Window, &mut App)>;
+type KeyHandler = Rc<dyn Fn(&KeyDownEvent, &mut Window, &mut App)>;
+
+/// What it keeps while it is open: where focus was as it opened, to give it back as it closes, and that it opened.
 struct Kept {
     focus: FocusHandle,
     back: Option<WeakFocusHandle>,
-    opened: Option<Instant>,
+    opened: bool,
 }
 
 /// A panel beside the thread, with its head (its title, its actions and Close) over what it holds.
@@ -48,7 +50,8 @@ pub struct SidePanel {
     close: Option<SharedString>,
     back: Option<SharedString>,
     style: StyleRefinement,
-    head_style: StyleRefinement,
+    head_class: Option<(&'static Module, &'static str)>,
+    on_key: Option<KeyHandler>,
 }
 
 impl SidePanel {
@@ -69,7 +72,8 @@ impl SidePanel {
             close: None,
             back: None,
             style: StyleRefinement::default(),
-            head_style: StyleRefinement::default(),
+            head_class: None,
+            on_key: None,
         }
     }
 
@@ -98,10 +102,18 @@ impl SidePanel {
         self
     }
 
-    /// What the consumer sets on the head, as `headClassName` does.
-    pub fn head_style(mut self, style: impl FnOnce(gpui_kit::Div) -> gpui_kit::Div) -> SidePanel {
-        let mut styled = style(div());
-        self.head_style = styled.style().clone();
+    /// A class of the consumer's module on the head, as `headClassName`.
+    pub fn head_class(mut self, module: &'static Module, class: &'static str) -> SidePanel {
+        self.head_class = Some((module, class));
+        self
+    }
+
+    /// Hears the keys pressed inside it, before its own Escape.
+    pub fn on_key_down(
+        mut self,
+        on: impl Fn(&KeyDownEvent, &mut Window, &mut App) + 'static,
+    ) -> SidePanel {
+        self.on_key = Some(Rc::new(on));
         self
     }
 }
@@ -121,7 +133,6 @@ impl Styled for SidePanel {
 impl RenderOnce for SidePanel {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let id = self.id.clone();
-        let theme = cx.theme().tokens;
         let text = &words().kit.primitives.side_panel;
         let kept = window.use_keyed_state((id.clone(), "panel"), cx, |window, cx| {
             let handle = window.window_handle();
@@ -139,96 +150,66 @@ impl RenderOnce for SidePanel {
             Kept {
                 focus: cx.focus_handle(),
                 back: None,
-                opened: None,
+                opened: false,
             }
         });
         let focus = kept.read(cx).focus.clone();
         // Opening, it remembers where focus was and takes it, just after the frame it is first drawn in.
-        if kept.read(cx).opened.is_none() {
+        if !kept.read(cx).opened {
             let back = window.focused(cx).map(|focused| focused.downgrade());
-            let at = now(cx);
             kept.update(cx, |kept, _| {
                 kept.back = back;
-                kept.opened = Some(at);
+                kept.opened = true;
             });
             let focus = focus.clone();
             after_frame(window, cx, move |window, cx| focus.focus(window, cx));
         }
-        let entering = match (reduced_motion(cx), kept.read(cx).opened) {
-            (false, Some(opened)) => {
-                let progress = ENTER.progress(now(cx).saturating_duration_since(opened));
-                if progress < 1. {
-                    window.request_animation_frame();
-                }
-                Transform {
-                    dx: mix(8., 0., progress),
-                    opacity: progress,
-                    ..Transform::NONE
-                }
-            }
-            _ => Transform::NONE,
-        };
-
         let close = self.on_close.clone();
-        let mut head = div()
-            .flex()
-            .items_center()
-            .gap(px(if self.on_back.is_some() { 8. } else { 10. }))
-            .min_h(px(48.))
-            .pr(px(8.))
-            .pl(px(if self.on_back.is_some() { 12. } else { 18. }))
-            .border_b_1()
-            .border_color(colour(theme.line))
-            .when_some(self.on_back.clone(), |head, back| {
-                head.child(
-                    BackButton::new(
-                        (id.clone(), "back"),
-                        self.back.clone().unwrap_or(text.back.into()),
-                    )
-                    .on_click(move |_, window, cx| back(window, cx)),
+        let mut head = el(&STYLES, "head").id((id.clone(), "head"));
+        if let Some(back) = self.on_back.clone() {
+            head = head.class(&STYLES, "stepped").element(
+                BackButton::new(
+                    (id.clone(), "back"),
+                    self.back.clone().unwrap_or(text.back.into()),
                 )
-            })
-            .children(self.head)
-            .child(
-                div()
-                    .ml_auto()
-                    .flex()
-                    .items_center()
-                    .gap(px(2.))
-                    .children(self.actions)
-                    .child(
-                        IconButton::new(
-                            (id.clone(), "close"),
-                            crate::foundations::IconName::Close,
-                            self.close.clone().unwrap_or(text.close.into()),
-                        )
-                        .kbd(text.close_key)
-                        .tooltip(Some(Placement::Below))
-                        .size(IconButtonSize::Small)
-                        .on_click(move |_, window, cx| close(window, cx))
-                        .tipped((id.clone(), "close-tip"), window, cx),
-                    ),
+                .on_click(move |_, window, cx| back(window, cx)),
             );
-        head.style().refine(&self.head_style);
+        }
+        if let Some((module, class)) = self.head_class {
+            head = head.class(module, class);
+        }
+        let head = self.head.into_iter().fold(head, El::element);
+        let actions = self
+            .actions
+            .into_iter()
+            .fold(el(&STYLES, "actions").tag("span"), El::element)
+            .element(
+                IconButton::new(
+                    (id.clone(), "close"),
+                    crate::foundations::IconName::Close,
+                    self.close.clone().unwrap_or(text.close.into()),
+                )
+                .kbd(text.close_key)
+                .tooltip(Some(Placement::Below))
+                .size(IconButtonSize::Small)
+                .on_click(move |_, window, cx| close(window, cx))
+                .tipped((id.clone(), "close-tip"), window, cx),
+            );
 
         let close = self.on_close.clone();
         let focus_inside = focus.clone();
-        let mut panel = div()
+        let on_key = self.on_key;
+        let panel = div()
             .id(id.clone())
             .role(Role::Complementary)
             .aria_label(self.label)
             .track_focus(&focus)
-            .min_w(px(0.))
-            .min_h(px(0.))
-            .h_full()
-            .flex()
-            .flex_col()
-            .bg(colour(theme.paper))
-            .border_l_1()
-            .border_color(colour(theme.line_2))
             // Last: a menu or a form inside takes its own Escape first and marks it handled; one the panel opened over
             // the window closes itself alone, its Escape taken before it gets here.
             .on_key_down(move |event: &KeyDownEvent, window, cx| {
+                if let Some(on_key) = &on_key {
+                    on_key(event, window, cx);
+                }
                 if event.keystroke.key != "escape"
                     || event.keystroke.modifiers.modified()
                     || window.default_prevented()
@@ -240,15 +221,15 @@ impl RenderOnce for SidePanel {
                 cx.stop_propagation();
                 close(window, cx);
             });
-        panel.style().refine(&self.style);
-        let panel = panel
-            .when(entering.opacity < 1., |panel| {
-                panel.opacity(entering.opacity.max(0.))
-            })
-            .child(head)
-            .children(self.children)
-            .observe();
-        Moved::new(panel.into_any_element(), point(px(entering.dx), px(0.)), 1.)
+        self.children.into_iter().fold(
+            el(&STYLES, "panel")
+                .tag("aside")
+                .on(panel)
+                .observed()
+                .refine(&self.style)
+                .child(head.child(actions)),
+            El::element,
+        )
     }
 }
 
