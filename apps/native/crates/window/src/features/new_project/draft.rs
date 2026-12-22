@@ -37,6 +37,7 @@ use regex::Regex;
 
 use crate::host::{ClonePlace, Hosted};
 use crate::model::{Scope, State};
+use crate::shared::repositories::folders::Folders;
 use crate::shared::repositories::host_repositories::{CloneChoice, same_repository};
 use crate::shared::repositories::projects_here::CloneFrom;
 use crate::shared::repositories::remotes::remote_of;
@@ -470,7 +471,7 @@ pub fn folders_of(
 #[derive(Clone)]
 pub struct Drafting {
     workspace: Rc<Workspace>,
-    host: Hosted,
+    folders: Folders,
     scope: Scope,
     pub draft: State<Draft>,
 }
@@ -478,8 +479,8 @@ pub struct Drafting {
 impl Drafting {
     pub fn new(workspace: Rc<Workspace>, host: Hosted, draft: Draft, scope: &Scope) -> Drafting {
         Drafting {
+            folders: Folders::of(&workspace, host),
             workspace,
-            host,
             scope: scope.clone(),
             draft: State::new(draft, scope),
         }
@@ -558,14 +559,14 @@ impl Drafting {
 
     /// Asks for folders, several at once, and adds what is in each. The system's picker is what the press shows.
     pub fn choose(&self) {
-        let (this, picked) = (self.clone(), self.host.pick_folders());
+        let (this, picked) = (self.clone(), self.folders.pick());
         self.scope
             .detach(async move { this.take_each(picked.await) });
     }
 
     /// Asks for another folder in place of one; it stays where the person cancels.
     pub fn replace(&self, path: &str) {
-        let (this, picked, path) = (self.clone(), self.host.pick_folders(), path.to_owned());
+        let (this, picked, path) = (self.clone(), self.folders.pick(), path.to_owned());
         self.scope.detach(async move {
             let grants = picked.await;
             if grants.is_empty() {
@@ -589,12 +590,17 @@ impl Drafting {
         if name.is_empty() {
             return;
         }
-        let picked = self.host.pick_place(&name);
+        let picked = self.folders.pick_place(&name);
         let (this, reading) = (self.clone(), self.begin(Reading::default()));
         self.scope.detach(async move {
-            // Cancelled: nothing to say.
-            let Some(grant) = picked.await else {
-                return this.finish(&reading, |_| {});
+            let grant = match picked.await {
+                Ok(Some(grant)) => grant,
+                // Cancelled: nothing to say.
+                Ok(None) => return this.finish(&reading, |_| {}),
+                // Another computer's workspace couldn't say: it's said, and Create isn't held by it.
+                Err(failure) => {
+                    return this.finish(&reading, |draft| draft.error = Some(error_of(&failure)));
+                }
             };
             let placed = this
                 .workspace
@@ -628,7 +634,7 @@ impl Drafting {
                 .unwrap_or_default();
             let refused = words().app.projects.draft.not_a_folder(&name);
             self.add(
-                self.host.grant_dropped(path.clone()),
+                self.folders.grant_dropped(path.clone()),
                 Reading {
                     name: Some(name),
                     ..Reading::default()
@@ -641,7 +647,7 @@ impl Drafting {
     /// Adds a repository found, by its id, with its name and place to show while it is read.
     pub fn add_found(&self, id: &str, name: &str, place: &str) {
         self.add(
-            self.host.grant_found(id),
+            self.folders.grant_found(id),
             Reading {
                 name: Some(name.to_owned()),
                 place: Some(place.to_owned()),
@@ -654,7 +660,7 @@ impl Drafting {
 
     /// Asks where a clone goes, for this draft.
     pub fn choose_clone_into(&self) {
-        let (draft, picked) = (self.draft.clone(), self.host.pick_clone_place());
+        let (draft, picked) = (self.draft.clone(), self.folders.pick_clone_place());
         self.scope.detach(async move {
             if let Some(place) = picked.await {
                 draft.update(|draft| draft.clone_into = Some(place));
@@ -667,9 +673,9 @@ impl Drafting {
         if chosen.is_some() {
             return chosen;
         }
-        match self.host.clone_place().await {
+        match self.folders.clone_place().await {
             Some(usual) => Some(usual),
-            None => self.host.pick_clone_place().await,
+            None => self.folders.pick_clone_place().await,
         }
     }
 
@@ -677,7 +683,7 @@ impl Drafting {
     /// one chosen.
     async fn found_clone(&self, clone: &CloneChoice) -> Option<DraftFolder> {
         let here = clone.here.as_ref()?;
-        let grant = self.host.grant_found(&here.found).await?;
+        let grant = self.folders.grant_found(&here.found).await?;
         let reading = self.read_folder(&grant).await.ok()?;
         if reading.kind != FolderReadingKind::Repository {
             return None;

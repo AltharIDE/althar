@@ -61,7 +61,11 @@
 //! - `reopen`: presses the Dock's icon, which brings the window forward, or opens it again where none is;
 //! - `choose folder ["<path>", …]`: what the folder picker answers from now on, as the specs answer Electron's
 //!   (`dialog.showOpenDialog` replaced), taken by [`chosen_folders`];
-//! - `drop <x> <y> ["<path>", …]`: files dragged over the window and dropped there, as from the desktop;
+//! - `pick files ["<path>", …]`: what the picker of files answers from now on, as a page's file input is given them;
+//! - `drag files <x> <y> ["<path>", …]`, `drop files <x> <y>`: files on disk held over a point of the window, then let go,
+//!   as from the file manager;
+//! - `copy files ["<path>", …]`: files on the clipboard, as the file manager's Copy puts them there;
+//! - `clipboard`: the words on the clipboard;
 //! - `save into <path>`: the folder what is saved goes in from now on, under the name its dialog offers
 //!   (`dialog.showSaveDialog` replaced);
 //! - `saves`: where each save was offered to go, in order.
@@ -77,6 +81,7 @@ use std::time::Duration;
 
 use althar_client::Standing;
 use althar_client::reads::ReadEvent;
+use althar_kit::files::picker::FilesPicked;
 use althar_kit::foundations::{ProjectInk, ProjectMark, TaskStatus};
 use althar_kit::observe;
 use althar_kit::primitives::{LiveDot, Skeleton, Spinner, StepTrack, TaskGlyph, track_of};
@@ -89,9 +94,9 @@ use althar_window::views::{Screen, TaskScreen, WindowView};
 use gpui_kit::driver::Session;
 use gpui_kit::test::{ElementSnapshot, TestQueryExt, TestWindowExt};
 use gpui_kit::{
-    AnyWindowHandle, App, AppContext as _, AsyncApp, Bounds, Context, Entity, ExternalPaths,
-    FileDropEvent, IntoElement, PaintedText, ParentElement as _, Pixels, PlatformInput, Render,
-    Styled as _, Window, div, px,
+    AnyWindowHandle, App, AppContext as _, AsyncApp, Bounds, ClipboardEntry, ClipboardItem,
+    Context, Entity, ExternalPaths, FileDropEvent, IntoElement, PaintedText, ParentElement as _,
+    Pixels, PlatformInput, Render, Styled as _, Window, div, px,
 };
 use serde_json::{Value, json};
 
@@ -476,9 +481,6 @@ async fn run(
         }
         return said(Ok(json!({ "into": into })));
     }
-    if let Some(rest) = line.trim().strip_prefix("drop ") {
-        return said(dropped(rest, window, cx));
-    }
     if line.trim() == "saves" {
         let offered = SAVES
             .lock()
@@ -496,7 +498,13 @@ async fn run(
         });
         return said(answer);
     }
+    if let ["pick" | "drag" | "drop" | "copy", "files", ..] = words.as_slice() {
+        return said(files(line.trim(), window, cx));
+    }
     let answer = match words.as_slice() {
+        ["clipboard"] => Ok(json!({
+            "text": cx.update(|cx| cx.read_from_clipboard().and_then(|held| held.text())),
+        })),
         ["ready"] => ready(view, window, cx).await,
         ["open", "home"] => open(Place::home(), view, cx).await,
         ["open", "project", id] => open(Place::project(*id), view, cx).await,
@@ -653,36 +661,6 @@ fn said(answer: Result<Value, String>) -> String {
     }
 }
 
-/// Files dragged over the window and dropped at a place of it: `<x> <y> ["<path>", …]`.
-fn dropped(rest: &str, window: AnyWindowHandle, cx: &mut AsyncApp) -> Result<Value, String> {
-    let mut parts = rest.splitn(3, ' ');
-    let mut at = || parts.next()?.parse::<f32>().ok();
-    let (Some(x), Some(y)) = (at(), at()) else {
-        return Err("drop names where, x then y".into());
-    };
-    let paths: Vec<PathBuf> = serde_json::from_str(parts.next().unwrap_or_default())
-        .map_err(|error| format!("drop's paths aren't a JSON list: {error}"))?;
-    let position = gpui_kit::point(px(x), px(y));
-    let events = [
-        FileDropEvent::Entered {
-            position,
-            paths: ExternalPaths(paths.into_iter().collect()),
-        },
-        FileDropEvent::Pending { position },
-        FileDropEvent::Submit { position },
-    ];
-    for event in events {
-        cx.update(|cx| {
-            window.update(cx, |_, window, cx| {
-                window.dispatch_event(PlatformInput::FileDrop(event), cx);
-                window.refresh();
-            })
-        })
-        .map_err(|_| "the window has closed".to_owned())?;
-    }
-    Ok(json!({}))
-}
-
 /// The folders `choose folder` names: a JSON list of paths, or one path, the rest of the line.
 fn chosen(rest: &str) -> Result<Vec<PathBuf>, String> {
     let rest = rest.trim();
@@ -698,6 +676,50 @@ fn chosen(rest: &str) -> Result<Vec<PathBuf>, String> {
         return Ok(folders);
     }
     Ok(vec![PathBuf::from(rest)])
+}
+
+/// Files on disk as the person hands them to the window: picked, held over it and let go, or copied.
+fn files(line: &str, window: AnyWindowHandle, cx: &mut AsyncApp) -> Result<Value, String> {
+    let mut words = line.splitn(3, ' ');
+    let verb = words.next().unwrap_or_default();
+    let rest = words.nth(1).unwrap_or_default();
+    let (at, listed) = match verb {
+        "drag" | "drop" => {
+            let mut parts = rest.splitn(3, ' ');
+            let mut number = || parts.next().and_then(|word| word.parse::<f32>().ok());
+            let (Some(x), Some(y)) = (number(), number()) else {
+                return Err(format!("{verb} files takes a point of the window"));
+            };
+            (gpui_kit::point(px(x), px(y)), parts.next().unwrap_or(""))
+        }
+        _ => (Default::default(), rest),
+    };
+    let event = if verb == "drop" {
+        FileDropEvent::Submit { position: at }
+    } else {
+        let paths = chosen(listed)?;
+        if verb == "pick" {
+            cx.update(|cx| cx.set_global(FilesPicked(paths)));
+            return Ok(json!({}));
+        }
+        let paths = ExternalPaths(paths.into());
+        if verb == "copy" {
+            let entries = vec![ClipboardEntry::ExternalPaths(paths)];
+            cx.update(|cx| cx.write_to_clipboard(ClipboardItem { entries }));
+            return Ok(json!({}));
+        }
+        FileDropEvent::Entered {
+            position: at,
+            paths,
+        }
+    };
+    cx.update(|cx| {
+        window.update(cx, |_, window, cx| {
+            window.dispatch_event(PlatformInput::FileDrop(event), cx);
+        })
+    })
+    .map(|()| json!({}))
+    .map_err(|_| "the window has closed".to_owned())
 }
 
 /// What a frame drawn now shows: each observed part and each line of text, as the specs' driver finds them.
@@ -790,9 +812,7 @@ fn element(element: &ElementSnapshot, node: Option<&observe::Node>) -> Value {
         said["number"] = number.into();
     }
     if let Some(node) = node {
-        // The lines painted before it are of what is under it; and what it is seen through.
-        said["from"] = node.lines.start.into();
-        said["to"] = node.lines.end.into();
+        // What it is seen through.
         said["clip"] = bounds(node.clip);
         if let Some(level) = node.node.level() {
             said["level"] = level.into();
@@ -826,7 +846,8 @@ fn role_name(role: gpui_kit::Role) -> String {
         .collect()
 }
 
-/// A line of text as it was painted: its words, its box where it was drawn, and whether any of it shows.
+/// A line of text as it was painted: its words, its box where it was drawn, what it is seen through, and whether any of it
+/// shows.
 fn text(line: &PaintedText, viewport: Bounds<Pixels>) -> Value {
     let drawn = line.paint_scale.map_bounds(line.bounds);
     let runs: Vec<Value> = (observe::runs_of(line).iter())
@@ -835,11 +856,19 @@ fn text(line: &PaintedText, viewport: Bounds<Pixels>) -> Value {
             json!({ "text": run.text.as_ref(), "bounds": bounds(drawn) })
         })
         .collect();
+    let pieces: Vec<Value> = (observe::pieces_of(line).iter())
+        .map(|piece| {
+            let drawn = piece.paint_scale.map_bounds(piece.bounds);
+            json!({ "text": piece.text.as_ref(), "bounds": bounds(drawn) })
+        })
+        .collect();
     json!({
         "runs": runs,
+        "pieces": pieces,
         "text": line.text.as_ref(),
         "whole": observe::whole_of(line),
         "bounds": bounds(drawn),
+        "clip": bounds(line.content_mask),
         "visible": line.opacity > 0. && shows(drawn, line.content_mask, viewport),
     })
 }

@@ -3,7 +3,7 @@
 
 use std::rc::Rc;
 
-use gpui_kit::{AnyView, App, Global, Task};
+use gpui_kit::{AnyView, App, Global, Task, Window};
 
 use super::opener::{ConversationRuns, Goes, Links, PageRun, link_goes, run_goes};
 use crate::features::canvases::actions::DownloadFormat;
@@ -27,6 +27,9 @@ pub trait PageHost {
     }
     /// Opens a comment made on the owner's page again, on its element.
     fn reopen(&self, _: &str, _: &str, _: &mut App) {}
+    /// Points at a page to comment on it, or stops: the one in `tab`'s tab where one is on show, else the one beside the
+    /// conversation on show.
+    fn comment(&self, _tab: Option<&str>, _: &mut Window, _: &mut App) {}
     /// The owner's page as its own tab draws it; none where the app has none.
     fn tab(&self, _: &str, _: &mut App) -> Option<AnyView> {
         None
@@ -223,6 +226,17 @@ pub fn opens(
 /// What opens a comment on `owner`'s page again, from its chip in the composer.
 pub fn reopens(owner: String) -> Reopens {
     Rc::new(move |id, _, cx| reopen(&owner, id, cx))
+}
+
+/// Points at the page on show to comment on it, or stops, once the key that says so is over. Whether pages show here.
+pub(crate) fn comment(tab: Option<&str>, window: &mut Window, cx: &mut App) -> bool {
+    let (Some(host), tab) = (host(cx), tab.map(str::to_owned)) else {
+        return false;
+    };
+    window.defer(cx, move |window, cx| {
+        host.comment(tab.as_deref(), window, cx);
+    });
+    true
 }
 
 /// Opens a comment on `owner`'s page again.

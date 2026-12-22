@@ -22,6 +22,9 @@ use althar_kit_setup::project_setup::{
     SetupPicks, SetupRepositories, SetupSection, SetupSource, SetupStatus, SetupWay, SetupWays,
     SetupZone, project_setup_text,
 };
+use althar_kit_setup::repository_pick::{
+    RepositoryChoice, RepositoryPick, RepositoryPickProps, RepositoryPickSaid,
+};
 use althar_words::words;
 use gpui_kit::{AnyElement, App, ElementId, IntoElement, ParentElement as _, SharedString, Window};
 
@@ -31,8 +34,9 @@ use super::setup::{Away, Home, HomePicks, at_owner};
 use crate::features::connections::flow_view::connect_flow;
 use crate::features::connections::walk::Connect;
 use crate::features::connections::ways::{hosts_code, service_id, service_named};
+use crate::shared::repositories::found::facts_of;
 use crate::shared::repositories::host_repositories as hosted;
-use crate::shared::words::{Brand, workspace_name};
+use crate::shared::words::Brand;
 use crate::views::brands::service_mark;
 
 static STYLES: Module = Module::new("renderer/features/newProject/NewProject.module.css");
@@ -108,13 +112,13 @@ pub fn row(one: &hosted::HostedRepository) -> HostedRepository {
 }
 
 /// A service's walk in, in place, with a way back to what was there before it (`ConnectInPlace`).
-pub fn walk_in_place(walk: &Rc<Connect>, on_done: impl Fn() + 'static) -> El {
+pub fn walk_in_place(walk: &Rc<Connect>, place: &str, on_done: impl Fn() + 'static) -> El {
     let stepping = walk.clone();
     el(&STYLES, "inPlace")
         .element(connect_flow(
             "connect-here",
             walk,
-            &workspace_name(false, None).name,
+            place,
             true,
             ConnectCardAlign::Start,
         ))
@@ -143,7 +147,9 @@ impl Side<'_> {
     fn walking(&self, wanted: impl Fn(Service) -> bool) -> Option<El> {
         let walk = self.model.connecting().filter(|one| wanted(one.service))?;
         let model = self.model.clone();
-        Some(walk_in_place(&walk, move || model.end_connect()))
+        Some(walk_in_place(&walk, &self.model.place().name, move || {
+            model.end_connect()
+        }))
     }
 
     /// The setup, whole.
@@ -153,8 +159,14 @@ impl Side<'_> {
         let setup = &self.shown.setup;
         let model = self.model.clone();
         let hosts = self.shown.hosts.hosts.iter().map(host_shown).collect();
+        let mut text = project_setup_text();
+        let place = self.model.place();
+        if place.remote {
+            text.folder_note = words().app.projects.setup_side.folder_note(&place.name);
+        }
         let mut stack = el(&STYLES, "stack").element(
             SetupWays::new("ways", way_shown(setup.way), hosts, self.height + 40.)
+                .text(text)
                 .focus_when(self.model.refocus.clone())
                 .on_way(move |way, _, _| {
                     model.on_way(match way {
@@ -167,6 +179,7 @@ impl Side<'_> {
                     Way::Clone => self.clones(),
                     Way::Folder => match first {
                         Some(own) => El::new().element(own),
+                        None if self.model.place().remote => self.there(),
                         None => self.folders(),
                     },
                     Way::New => self.fresh(),
@@ -308,8 +321,14 @@ impl Side<'_> {
         if !draft.clones.iter().any(|clone| clone.here.is_none()) {
             return drawn;
         }
-        let choose = self.press(|model| model.choose_clone_into());
         let place = el(&STYLES, "cloneWhere").tag("p");
+        // Another computer's workspace says the one place: there is no picker there.
+        if self.model.place().remote {
+            return drawn.children(
+                into.map(|into| place.child(El::new().tag("span").text((*t).into(into)))),
+            );
+        }
+        let choose = self.press(|model| model.choose_clone_into());
         drawn.child(match into {
             None => place.element(
                 LinkButton::new("choose-where", t.choose_where)
@@ -338,15 +357,20 @@ impl Side<'_> {
         let create = Icon::new(IconName::Create).size(18.);
         let Some((name, place)) = shown else {
             let unnamed = draft.name.trim().is_empty();
+            let there = self.model.place();
+            let starts = match there.remote {
+                true => t.fresh_on(&there.name),
+                false => t.choose_fresh.to_owned(),
+            };
             let start = self.press(|model| model.start_fresh());
             return El::new().element(
                 SetupZone::new().empty(true).child(create).child(
                     Button::new(
                         "start-fresh",
                         if unnamed {
-                            t.name_first
+                            t.name_first.to_owned()
                         } else {
-                            t.choose_fresh
+                            starts
                         },
                     )
                     .size(ButtonSize::Small)
@@ -358,10 +382,55 @@ impl Side<'_> {
         };
         let mut source =
             SetupSource::new("fresh", create, name.clone(), place.clone()).facts(t.fresh);
-        if made.is_none() && !draft.creating {
+        if made.is_none() && !draft.creating && !self.model.place().remote {
             source = source.on_change(self.press(|model| model.start_fresh()));
         }
         El::new().element(SetupZone::new().child(source))
+    }
+
+    /// The repositories another computer's workspace found on its disk, to pick from: there is no picker there.
+    fn there(&self) -> El {
+        let t = &words().app.projects.new_project_view;
+        let (there, name) = (self.model.there(), &self.model.place().name);
+        let now = jiff::Timestamp::now();
+        let said = t.on_home(name);
+        let none = match there.failed {
+            true => t.look_failed(name),
+            false => said.none.clone(),
+        };
+        let picking = self.model.clone();
+        let list = RepositoryPick::new("there")
+            .props(RepositoryPickProps {
+                repositories: there.repositories.map(|all| {
+                    all.into_iter()
+                        .map(|one| RepositoryChoice {
+                            facts: Some(facts_of(one.branch.as_deref(), one.worked, now).into()),
+                            id: one.id.into(),
+                            name: one.name.into(),
+                            place: one.place.into(),
+                        })
+                        .collect()
+                }),
+                picked: there.picked.into_iter().map(Into::into).collect(),
+                text: RepositoryPickSaid {
+                    label: Some(said.label.clone().into()),
+                    find: Some(said.find.clone().into()),
+                    none: Some(none.into()),
+                    searching: None,
+                },
+            })
+            .on_pick(move |id, _, _| picking.pick(id));
+        let drawn = El::new().element(list);
+        match there.failed {
+            true => {
+                let again = self.press(|model| model.look_again());
+                drawn.element(
+                    LinkButton::new("look-again", t.look_again)
+                        .on_click(move |_, window, cx| again(window, cx)),
+                )
+            }
+            false => drawn,
+        }
     }
 
     /// The folders chosen, and those being read; or where to choose one.
@@ -530,7 +599,7 @@ impl Side<'_> {
                 "home-here",
                 home.chosen.is_none(),
                 Icon::new(IconName::Folder).size(15.),
-                t.here(&workspace_name(false, None).name),
+                t.here(&self.model.place().name),
             )
             .note(t.here_note)
             .on_choose(self.press(|model| model.on_home(None))),
