@@ -3067,7 +3067,10 @@ impl Build {
                 }
                 let padding =
                     |side: usize| css.padding[side].and_then(|len| len.px(font)).unwrap_or(0.);
-                Marker::new(list, ordinal, (padding(3), padding(0)))
+                let vars = &self.tree.node(node).vars;
+                let (own, _) =
+                    resolve::resolve(&self.tree, node, Some("marker"), vars, &self.media, false);
+                Marker::new(list, ordinal, (padding(3), padding(0)), own.colour)
             })
         {
             held.insert(0, marker.into_any_element());
