@@ -352,9 +352,7 @@ fn main() {
         // The pictures the window draws, by addresses of Althar's own.
         let sent = pictures::Sent::default();
         let saved_in = elsewhere.clone();
-        let identity = move |id: &str| {
-            Some(saved_in.saved_of(id)?.workspace_id)
-        };
+        let identity = move |id: &str| Some(saved_in.saved_of(id)?.workspace_id);
         let pictures = pictures::serve(
             sent.clone(),
             &data.profile,
