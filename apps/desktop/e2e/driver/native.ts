@@ -630,6 +630,12 @@ export const launchNative = async (home: string, env: Record<string, string>, op
           code === 0 ? done() : fail(new Error(`The second launch ended with ${code}, not handing its link over`)),
         )
       }),
+    features: async () => {
+      const { accounts, changes } = await hooks.ask('features')
+      return { accounts: accounts === true, changes: changes === true }
+    },
+    shownFiles: async () => (await hooks.ask('shown')).shown as ReadonlyArray<string>,
+    pressMenu: async (id) => void (await hooks.ask(`menu ${id}`)),
     crashRuntime,
     pasteFile: async (field, path) => {
       await hooks.ask(`copy files ${JSON.stringify([path])}`)
