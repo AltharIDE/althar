@@ -29,6 +29,8 @@ getrandom = "=0.4.4"
 # A request's head and an answer's, through the tunnel to a run on a worker (`tunnels::loopback`).
 httparse = "=1.10.1"
 url = "=2.5.9"
+# A proxy's name and password, as its address has them (`gate`): the version url already builds on.
+percent-encoding = "=2.3.2"
 ureq = { version = "=3.6.0", default-features = false }
 
 [dev-dependencies]

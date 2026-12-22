@@ -120,6 +120,11 @@ impl Launched {
 /// Starts the app on a home of the test's own, as the end-to-end specs start it (apps/desktop/e2e/support.ts,
 /// `appEnv`): its profile and its tasks' folders there, the scripted agents, and Quit unasked.
 fn launch(home: &Path) -> Launched {
+    launch_with(home, &[])
+}
+
+/// The same, with these in its environment besides.
+fn launch_with(home: &Path, given: &[(&str, &str)]) -> Launched {
     let _ = fs::remove_dir_all(home);
     fs::create_dir_all(home).expect("a home for the app");
     let log = fs::File::create(home.join("app.log")).expect("the app's output");
@@ -134,6 +139,7 @@ fn launch(home: &Path) -> Launched {
         .env("ALTHAR_FAKE_TRAY", "0")
         .env("ALTHAR_FAKE_SPEECH", "1")
         .env("ALTHAR_DRIVER", "stdin")
+        .envs(given.iter().copied())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(log);
@@ -221,26 +227,210 @@ fn starts_its_runtime_draws_its_window_from_what_the_runtime_answers_and_quits_c
     let _ = fs::remove_dir_all(&home);
 }
 
-/// Windows ending the session, as it tells every top-level window: the app stops its runtime and quits by itself,
-/// before the system would end it.
+/// The system asks Althar to end while it may have work under way: a Mac's Dock or logout, Windows' sign-out. It waits
+/// for the person, who is asked. Cancelled, Althar goes on, and the system is told so, or the next ask would never come;
+/// asked again and answered yes, Althar stops its runtime and goes by itself. (Elsewhere no system asks: there it is the
+/// menu's Quit, by the same steps.)
+#[test]
+#[ignore = "starts the built app with the real runtime: needs a display, Node 24 and apps/desktop's runtime bundle"]
+fn waits_for_the_person_as_the_system_asks_it_to_end_and_goes_on_or_quits_as_they_say() {
+    let home = std::env::temp_dir().join(format!("althar-native-asked-{}", std::process::id()));
+    // It asks, and its runtime doesn't say what is at work, so there may be some.
+    let given = [
+        ("ALTHAR_QUIT_WITHOUT_ASKING", "0"),
+        ("ALTHAR_QUIT_UNANSWERED", "1"),
+    ];
+    let mut app = launch_with(&home, &given);
+    app.ask("ready", READY);
+
+    let system = System::of(&mut app);
+    system.asks_to_end(&mut app);
+    app.shows("Quit Althar?", true);
+    system.waits(&mut app, true);
+    app.press("Cancel");
+    app.shows("Quit Althar?", false);
+    system.waits(&mut app, false);
+    app.ask("window", SOON);
+
+    system.asks_to_end(&mut app);
+    app.shows("Quit Althar?", true);
+    app.press("Quit anyway");
+    app.goes_clean();
+    let _ = fs::remove_dir_all(&home);
+}
+
+impl Launched {
+    /// The part of the window that shows by this name.
+    fn part(&mut self, label: &str) -> Option<Value> {
+        let tree = self.ask("tree", SOON);
+        (tree["elements"].as_array().into_iter().flatten())
+            .find(|part| part["label"] == label && part["visible"] == true)
+            .cloned()
+    }
+
+    /// Waits until a part by this name shows, or none does.
+    fn shows(&mut self, label: &str, wanted: bool) {
+        let by = Instant::now() + SOON;
+        while self.part(label).is_some() != wanted {
+            if Instant::now() > by {
+                let shows = if wanted { "never shows" } else { "still shows" };
+                self.fail(&format!("the window {shows} “{label}”"));
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    /// Presses the part by this name, once nothing moves.
+    fn press(&mut self, label: &str) {
+        self.shows(label, true);
+        self.ask("still", SOON);
+        let Some(part) = self.part(label) else {
+            self.fail(&format!("“{label}” went before it was pressed"));
+        };
+        let middle = |at: &str, size: &str| {
+            let side = |name: &str| part["bounds"][name].as_f64().unwrap_or_default();
+            side(at) + side(size) / 2.0
+        };
+        let at = format!("click {} {}", middle("x", "width"), middle("y", "height"));
+        self.ask(&at, SOON);
+    }
+}
+
+/// The system as it asks the app to end.
+#[cfg(target_os = "macos")]
+struct System;
+
+#[cfg(target_os = "macos")]
+impl System {
+    fn of(_: &mut Launched) -> System {
+        System
+    }
+
+    /// As the Dock's Quit and a logout: the quit Apple event, sent by AppKit's own call for it to this very process.
+    fn asks_to_end(&self, app: &mut Launched) {
+        let script = format!(
+            "ObjC.import('AppKit'); $.NSRunningApplication.runningApplicationWithProcessIdentifier({}).terminate",
+            app.child.id()
+        );
+        let said = Command::new("osascript")
+            .args(["-l", "JavaScript", "-e", &script])
+            .output()
+            .expect("osascript runs");
+        let answer = String::from_utf8_lossy(&said.stdout).trim().to_owned();
+        if answer != "true" {
+            let why = String::from_utf8_lossy(&said.stderr).into_owned();
+            app.fail(&format!(
+                "the system couldn't ask the app to end: {answer} {why}"
+            ));
+        }
+    }
+
+    /// AppKit says nothing of its waiting: that it asks again after a Cancel shows it was answered.
+    fn waits(&self, _: &mut Launched, _: bool) {}
+}
+
+/// The window of the app's that Windows asks first, which answers for the whole of it.
+#[cfg(windows)]
+struct System(windows_sys::Win32::Foundation::HWND);
+
+#[cfg(windows)]
+impl System {
+    fn of(app: &mut Launched) -> System {
+        System(window_of(app, windows_sys::core::w!("Zed::PlatformWindow")))
+    }
+
+    fn asks_to_end(&self, app: &mut Launched) {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            ENDSESSION_LOGOFF, SendMessageW, WM_QUERYENDSESSION,
+        };
+        // SAFETY: a window's handle, and a message with no pointers in it.
+        let may_end =
+            unsafe { SendMessageW(self.0, WM_QUERYENDSESSION, 0, ENDSESSION_LOGOFF as isize) };
+        if may_end != 0 {
+            app.fail("the app let the session end with work under way");
+        }
+    }
+
+    /// Whether Windows has a reason to show for the app's holding the session's end.
+    fn waits(&self, app: &mut Launched, wanted: bool) {
+        use windows_sys::Win32::System::Shutdown::ShutdownBlockReasonQuery;
+
+        let by = Instant::now() + SOON;
+        loop {
+            let (mut words, mut long) = ([0u16; 512], 512u32);
+            // SAFETY: a window's handle, and a buffer as long as it is said to be.
+            let held =
+                unsafe { ShutdownBlockReasonQuery(self.0, words.as_mut_ptr(), &mut long) } != 0;
+            if held == wanted {
+                if held {
+                    let reason = String::from_utf16_lossy(&words);
+                    let reason = reason.trim_end_matches('\0').to_owned();
+                    println!("Windows shows: {reason}");
+                    if reason != "Quitting may stop work that is under way." {
+                        app.fail(&format!("Windows would show another reason: {reason}"));
+                    }
+                }
+                return;
+            }
+            if Instant::now() > by {
+                app.fail(&format!("the session's end is held: {held}, not {wanted}"));
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+}
+
+#[cfg(not(any(target_os = "macos", windows)))]
+struct System;
+
+#[cfg(not(any(target_os = "macos", windows)))]
+impl System {
+    fn of(_: &mut Launched) -> System {
+        System
+    }
+
+    fn asks_to_end(&self, app: &mut Launched) {
+        app.ask("quit", SOON);
+    }
+
+    fn waits(&self, _: &mut Launched, _: bool) {}
+}
+
+/// On a Mac, as the system asks with nothing at work: the app goes by itself, its runtime stopped.
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "starts the built app with the real runtime: needs a display, Node 24 and apps/desktop's runtime bundle"]
+fn quits_clean_as_a_mac_asks_it_to() {
+    let home = std::env::temp_dir().join(format!("althar-native-dock-{}", std::process::id()));
+    let mut app = launch(&home);
+    app.ask("ready", READY);
+    System::of(&mut app).asks_to_end(&mut app);
+    app.goes_clean();
+    let _ = fs::remove_dir_all(&home);
+}
+
 /// This app's own window that hears the session end, among any other Althar's.
 #[cfg(windows)]
 fn session_window(app: &mut Launched) -> windows_sys::Win32::Foundation::HWND {
+    window_of(app, windows_sys::core::w!("AltharSession"))
+}
+
+/// This app's own top-level window of a class, among any other Althar's.
+#[cfg(windows)]
+fn window_of(
+    app: &mut Launched,
+    class: windows_sys::core::PCWSTR,
+) -> windows_sys::Win32::Foundation::HWND {
     use windows_sys::Win32::UI::WindowsAndMessaging::{FindWindowExW, GetWindowThreadProcessId};
 
     let mut window = std::ptr::null_mut();
     loop {
         let mut process = 0;
-        // SAFETY: the class's name is a literal, and a window that has gone since is answered with 0.
+        // SAFETY: the class's name is a literal of the caller's, and a window that has gone since is answered with 0.
         unsafe {
-            window = FindWindowExW(
-                std::ptr::null_mut(),
-                window,
-                windows_sys::core::w!("AltharSession"),
-                std::ptr::null(),
-            );
+            window = FindWindowExW(std::ptr::null_mut(), window, class, std::ptr::null());
             if window.is_null() {
-                app.fail("no window hears the session end");
+                app.fail("the app has no such window");
             }
             GetWindowThreadProcessId(window, &mut process);
         }
@@ -250,6 +440,8 @@ fn session_window(app: &mut Launched) -> windows_sys::Win32::Foundation::HWND {
     }
 }
 
+/// Windows ending the session, as it tells every top-level window: the app stops its runtime and quits by itself,
+/// before the system would end it.
 #[cfg(windows)]
 #[test]
 #[ignore = "starts the built app with the real runtime: needs a display, Node 24 and apps/desktop's runtime bundle"]

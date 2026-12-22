@@ -39,6 +39,8 @@ pub struct Rule {
     pub declarations: Range<u32>,
     /// The rule's place in the module: a selector list's rules share one.
     pub order: u32,
+    /// Whether it says what of its element eases.
+    pub eases: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -207,6 +209,7 @@ impl Sheet {
                             conditions: under(conditions),
                             declarations: start..start,
                             order,
+                            eases: false,
                         }),
                         Err(unread) => sheet.unread.push(format!("selector: {unread}")),
                     }
@@ -297,6 +300,11 @@ impl Sheet {
         }
         for class in named {
             sheet.by_class.entry(class).or_default();
+        }
+        for rule in &mut sheet.rules {
+            let (start, end) = (rule.declarations.start, rule.declarations.end);
+            rule.eases = (sheet.declarations[start as usize..end as usize].iter())
+                .any(|one| one.name == "transition" && one.value != "none");
         }
         sheet
     }

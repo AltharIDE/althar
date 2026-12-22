@@ -25,7 +25,8 @@ use althar_client::elsewhere::connections::{self, Connections};
 use althar_client::elsewhere::controller::{self, Controller, Opening, Owner};
 use althar_client::elsewhere::glances::WorkspaceGlances;
 use althar_client::elsewhere::model::{
-    PairingInfo, SetupAction, SetupTarget, WindowWorkspace, WorkspaceSetup, WslLook,
+    PairingInfo, RemoteWorkspace, SetupAction, SetupTarget, WindowWorkspace, WorkspaceSetup,
+    WslLook,
 };
 use althar_client::elsewhere::pairing::{Pairing, pairer};
 use althar_client::elsewhere::ports::{Keys, Transports};
@@ -37,7 +38,9 @@ use althar_shell::preferences::flags::HeldFlags;
 use althar_shell::services::Services;
 use althar_shell::system::open::open_external;
 use althar_shell::workspaces::transports::ShellTransports;
+use althar_shell::workspaces::wsl::paths::WslFolders;
 use althar_store::sync::{Options, Pages, Runtime};
+use althar_window::features::workspaces::connect::same_distro;
 use althar_words::words;
 use futures_lite::future::BoxedLocal;
 use gpui_kit::App;
@@ -131,6 +134,8 @@ pub struct Elsewhere {
     pub setups: Rc<AppSetups>,
     /// Older workspaces updated from their windows.
     pub updates: Rc<AppUpdates>,
+    /// The WSL folders picked or dropped in this run, by the ids the windows hold them by.
+    pub folders: Arc<WslFolders>,
 }
 
 /// The first window's owner: this computer's.
@@ -220,6 +225,12 @@ impl Elsewhere {
                 .map_or(0, |since| since.as_millis() as i64)
         });
         options.now = now.clone();
+        let folders = Arc::new(WslFolders::new());
+        let held = folders.clone();
+        options.wsl_folder = Rc::new(move |id, distro| {
+            let (of, path) = held.of(id.as_str()?)?;
+            (of == distro).then_some(path)
+        });
         let keys: Rc<dyn Keys> = Rc::new(threaded);
         // The controller, once it's made: what pairing and the glances ask of it.
         let made: Rc<RefCell<Weak<Controller>>> = Rc::new(RefCell::new(Weak::new()));
@@ -284,6 +295,7 @@ impl Elsewhere {
             next: Cell::new(FIRST + 1),
             setups,
             updates,
+            folders,
         });
         (elsewhere, openings)
     }
@@ -294,7 +306,7 @@ impl Elsewhere {
 
     /// A workspace elsewhere by its id here, as saved; one forgotten while its window is still open, as that window has it,
     /// so the window never passes for this computer's.
-    pub fn saved_of(&self, id: &str) -> Option<althar_client::elsewhere::model::RemoteWorkspace> {
+    pub fn saved_of(&self, id: &str) -> Option<RemoteWorkspace> {
         if id == HERE {
             return None;
         }
@@ -523,12 +535,26 @@ impl althar_window::features::workspaces::connect::ConnectHost for AppWorkspaces
         .collect()
     }
 
-    fn connect(&self, check_id: &str, name: &str) -> Result<(), String> {
+    fn workspace_in(&self, distro: &str) -> Option<String> {
+        let saved = self.elsewhere.controller().list().ok()?.into_iter();
+        let of =
+            |one: &RemoteWorkspace| (one.wsl()).is_some_and(|wsl| same_distro(&wsl.distro, distro));
+        saved.into_iter().find(of).map(|one| one.id)
+    }
+
+    fn open_with(&self, id: &str, folder: &str) -> Result<(), String> {
+        let (id, folder) = (serde_json::json!(id), serde_json::json!(folder));
+        self.elsewhere
+            .controller()
+            .open(self.owner, &id, None, None, None, Some(&folder))
+    }
+
+    fn connect(&self, check_id: &str, name: &str, folder: Option<&str>) -> Result<(), String> {
         self.elsewhere.controller().connect(
             self.owner,
             &serde_json::json!(check_id),
             &serde_json::json!(name),
-            None,
+            folder.map(|folder| serde_json::json!(folder)).as_ref(),
         )
     }
 

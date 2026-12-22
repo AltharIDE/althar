@@ -3,7 +3,7 @@
 //! it's asked for. Made, the tab becomes the project's own; closed, or left with Escape, nothing is made.
 //!
 //! On another computer's workspace, its folders are those it found there; one from before windows made projects there is
-//! asked to update. Not ported: a folder in a WSL distro, offered there.
+//! asked to update. A folder chosen in a WSL distro is offered as a project there, in the folders' place.
 
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -208,6 +208,7 @@ impl NewProjectScreen {
         match from {
             NewStart::Way(way) => self.model.on_way(*way),
             NewStart::Pasted(address) => self.model.clone_pasted(address),
+            NewStart::Folder(path) => self.model.add_path(path),
         }
     }
 
