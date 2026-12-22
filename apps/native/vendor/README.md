@@ -371,6 +371,11 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     release, and stopped a debug build. Each is called now, in the order bound, so a component's own is heard beside the
     one the kit's CSS engine follows the pointer by.
 
+72. **A large plain rectangle in a round box is cut only in its corners' rows** (`gpui`). A window's background, or a
+    picture, that came to a round corner (patch 55) had every pixel read its record and measure the corners, and an
+    opaque one hid nothing under it, which the software renderer pays for. `Scene` draws it as three now, and only the
+    rows the corners are in are cut.
+
 ### What the patches don't do yet
 
 - **DirectWrite varies a font on `wght` alone**: patch 27 draws the weight asked for; a font's other axes (`opsz`,
