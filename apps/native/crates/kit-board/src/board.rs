@@ -6,21 +6,26 @@
 //! empty box's words ([`board_empty`]) are here too; its list of rows is [`crate::board_list`].
 //!
 //! The board measures its width as it is drawn and makes its rails from the next frame. Its cards' moves between
-//! places and lanes (ListMotion), and its columns easing to their new widths, aren't drawn. A rail's name runs down it
+//! places and lanes (ListMotion) aren't drawn; its columns ease to their new widths. A rail's name runs down it
 //! on the web (`writing-mode: vertical-rl`), which the engine doesn't draw. Focus moving to the fold that took a
 //! lane's place is owed.
 
-use std::rc::Rc;
+use std::{
+    rc::Rc,
+    time::{Duration, Instant},
+};
 
 use althar_kit::{
     css::{El, el},
     forced::{self, Kind},
     foundations::{Icon, IconName, vocabulary::BoardLane},
+    motion::{Timing, mix, now, reduced_motion},
     primitives::{
         Align, ClickHandler, IconButton, IconButtonSize, LiveDot, Menu, MenuRadioGroup,
         MenuRadioItem, Placement, Pressable, Provide, provided,
     },
 };
+use althar_tokens as tokens;
 use althar_words::words;
 use gpui_kit::{
     AnyElement, App, Bounds, ClickEvent, ElementId, InteractiveElement as _, IntoElement,
@@ -139,11 +144,68 @@ struct Folding {
 /// What folds a lane, or opens it.
 type Fold = Rc<dyn Fn(BoardLane, bool, &mut Window, &mut App)>;
 
-/// What the board keeps: its folds where its caller doesn't keep them, and its width as last measured.
+/// What the board keeps: its folds where its caller doesn't keep them, its width as last measured, the rails last
+/// drawn, and the columns easing to theirs.
 struct Kept {
     folds: BoardFolds,
     width: f32,
+    rails: Option<Vec<BoardLane>>,
+    ease: Option<ColumnsEase>,
 }
+
+/// The columns on their way from what they were to what the rails make them (`transition: grid-template-columns
+/// var(--enter) var(--ease-out)`).
+#[derive(Clone)]
+struct ColumnsEase {
+    from: Vec<f32>,
+    since: Instant,
+}
+
+/// Each lane's track in a board `width` wide, as the grid lays it: a rail its own width, the rest sharing what the rails
+/// leave, between a lane's narrowest and widest.
+fn tracks(lanes: &[LaneCount], rails: &[BoardLane], width: f32, narrowest: f32) -> Vec<f32> {
+    let free = lanes.len() - rails.len();
+    let each = if free == 0 {
+        0.
+    } else {
+        ((width - rails.len() as f32 * RAIL) / free as f32).clamp(narrowest, WIDEST)
+    };
+    lanes
+        .iter()
+        .map(|one| if rails.contains(&one.lane) { RAIL } else { each })
+        .collect()
+}
+
+/// What the columns are now, where they are still easing to `to`: asks for the frames until they are there.
+fn easing_columns(
+    ease: &ColumnsEase,
+    to: &[f32],
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<Vec<f32>> {
+    let elapsed = now(cx).saturating_duration_since(ease.since);
+    if reduced_motion(cx) || elapsed >= COLUMNS.duration {
+        return None;
+    }
+    let progress = COLUMNS.progress(elapsed);
+    window.request_animation_frame();
+    Some(
+        ease.from
+            .iter()
+            .zip(to)
+            .map(|(from, to)| mix(*from, *to, progress))
+            .collect(),
+    )
+}
+
+/// The web's ResizeObserver changes the rails the frame after it measures, and a transition starts the frame after.
+const STARTS_AFTER: Duration = Duration::from_millis(36);
+
+/// How the columns ease.
+const COLUMNS: Timing = Timing {
+    duration: tokens::ENTER,
+    easing: tokens::EASE_OUT,
+};
 
 /// What hears a change of folds.
 type OnFolds = Rc<dyn Fn(&BoardFolds, &mut Window, &mut App)>;
@@ -213,12 +275,45 @@ impl RenderOnce for Board {
         let kept = window.use_keyed_state((self.id.clone(), "board"), cx, move |_, _| Kept {
             folds: defaults,
             width: 0.,
+            rails: None,
+            ease: None,
         });
         let (folds, width) = {
             let kept = kept.read(cx);
             (self.folds.clone().unwrap_or(kept.folds.clone()), kept.width)
         };
         let rails = rails_of(&self.lanes, &folds, width, self.narrowest);
+        // Rails that change once the board has a width move its columns there.
+        let narrowest = self.narrowest;
+        let before = kept.read(cx).rails.clone();
+        if let Some(before) = before.filter(|before| *before != rails && width > 0.) {
+            let was = tracks(&self.lanes, &before, width, narrowest);
+            let from = match kept.read(cx).ease.as_ref().map(ColumnsEase::clone) {
+                Some(ease) => easing_columns(&ease, &was, window, cx).unwrap_or(was),
+                None => was,
+            };
+            let since = now(cx) + STARTS_AFTER;
+            kept.update(cx, |kept, _| {
+                kept.ease = Some(ColumnsEase { from, since });
+            });
+        }
+        kept.update(cx, |kept, _| kept.rails = Some(rails.clone()));
+        let ease = kept.read(cx).ease.clone();
+        let eased = ease.filter(|ease| ease.from.len() == self.lanes.len());
+        // `safe center`: columns wider than the board start at its left edge (the engine centres what overflows).
+        let overflows = width > 0.
+            && tracks(&self.lanes, &rails, width, narrowest)
+                .iter()
+                .sum::<f32>()
+                > width + 0.5;
+        let eased = eased.and_then(|ease| {
+            easing_columns(
+                &ease,
+                &tracks(&self.lanes, &rails, width, narrowest),
+                window,
+                cx,
+            )
+        });
         let controlled = self.folds.is_some();
         let fold: Fold = {
             let (kept, folds, on) = (kept.clone(), folds.clone(), self.on_folds_change.clone());
@@ -233,15 +328,24 @@ impl RenderOnce for Board {
                 window.refresh();
             })
         };
-        let columns = self
-            .lanes
-            .iter()
-            .map(|one| match rails.contains(&one.lane) {
-                true => format!("minmax({RAIL}px, {RAIL}px)"),
-                false => format!("minmax(var(--lane-min, {NARROWEST}px), {WIDEST}px)"),
-            })
-            .collect::<Vec<_>>()
-            .join(" ");
+        let overflows = eased
+            .as_ref()
+            .map_or(overflows, |widths| widths.iter().sum::<f32>() > width + 0.5);
+        let columns = match eased {
+            Some(widths) => widths
+                .iter()
+                .map(|width| format!("{width}px"))
+                .collect::<Vec<_>>(),
+            None => self
+                .lanes
+                .iter()
+                .map(|one| match rails.contains(&one.lane) {
+                    true => format!("minmax({RAIL}px, {RAIL}px)"),
+                    false => format!("minmax(var(--lane-min, {narrowest}px), {WIDEST}px)"),
+                })
+                .collect(),
+        }
+        .join(" ");
         let folding = Rc::new(Folding { rails, fold });
         // Its width, measured as it is drawn: a new one draws it again where it changes its rails.
         let measure = {
@@ -264,6 +368,7 @@ impl RenderOnce for Board {
             .when(!self.lanes.is_empty(), |board| {
                 board.style("grid-template-columns", columns)
             })
+            .when(overflows, |board| board.style("justify-content", "start"))
             .on(div()
                 .id(self.id.clone())
                 .role(Role::Region)
