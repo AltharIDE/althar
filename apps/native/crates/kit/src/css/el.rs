@@ -1821,7 +1821,8 @@ impl Build {
             }
             // What stands for a control drawn inside it has the focus while the control does; one that takes
             // text shows it however it came, as Chromium's `:focus-visible` does, another only from the keyboard.
-            let control = matches!(&*node.tag, "input" | "textarea" | "select");
+            // So has a link, whose host takes the focus itself.
+            let control = matches!(&*node.tag, "input" | "textarea" | "select" | "a");
             let followed = within | if control { focus } else { 0 };
             if asked & followed != 0 {
                 let (handle, holds) = kept(ElementId::from((key.clone(), "css-focus")), window, cx);

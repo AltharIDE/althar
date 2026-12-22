@@ -145,6 +145,7 @@ impl IntoEl for McpAct {
                     .on(div()
                         .id(link_id)
                         .role(Role::Link)
+                        .tab_index(0)
                         .aria_label(open.clone())
                         .on_click(move |_, _, cx| althar_kit::links::open(&link, cx)))
                     .observed()

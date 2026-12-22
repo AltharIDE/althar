@@ -227,6 +227,7 @@ fn link(id: ElementId, url: String, name: Option<String>, classes: &'static str)
         .on(div()
             .id(id)
             .role(Role::Link)
+            .tab_index(0)
             .when_some(name, |host, name| host.aria_label(name))
             .on_click(move |_, _, cx| althar_kit::links::open(&url, cx)))
         .observed()
@@ -1151,5 +1152,34 @@ impl RenderOnce for ChangeSet {
             .child(decide)
             .when_some(files_part, |card, files| card.child(files))
             .element(MergeFeel::new((id, "feel"), feel_of(props.state)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::IntoElement as _;
+    use serde_json::json;
+
+    use super::*;
+    use crate::harness::{app, frame, open};
+
+    /// Its pull request, a link on the web, is where Tab goes first.
+    #[test]
+    fn tab_goes_to_its_pull_request() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            let props: ChangeSetProps = serde_json::from_value(json!({
+                "state": "draft",
+                "host": { "name": "GitHub", "brand": "github" },
+                "prs": [{ "repo": "kestrel/api", "number": 1, "url": "https://github.test/kestrel/api/pull/1", "files": [] }],
+            }))
+            .expect("props");
+            ChangeSet::new("change", props).into_any_element()
+        });
+        let link = crate::harness::nodes(cx);
+        assert!(link.iter().any(|node| node.node.role() == Role::Link));
+        cx.update(|window, cx| window.focus_next(cx));
+        frame(cx);
+        assert!(cx.update(|window, cx| window.focused(cx)).is_some());
     }
 }
