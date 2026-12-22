@@ -60,3 +60,36 @@ describe('a line with code among its words', () => {
     expect(found('before you', false)).toEqual(['Run npm test before you push.'])
   })
 })
+
+describe('what is inside a part of the native window', () => {
+  it('takes no line painted before the part, as a page’s under a dialog', () => {
+    const window = { x: 0, y: 0, width: 400, height: 300 }
+    const dialog = {
+      path: ['dialog'],
+      role: 'dialog',
+      label: 'Pair a phone',
+      value: null,
+      description: null,
+      placeholder: null,
+      bounds: { x: 0, y: 0, width: 400, height: 200 },
+      visible: true,
+      from: 1,
+    }
+    const tree: Tree = {
+      ...window,
+      scale: 1,
+      appearance: 'light',
+      reducedMotion: false,
+      elements: [dialog],
+      texts: [
+        { ...line('iPhone', 20, 40, 60), at: 0 },
+        { ...line('iPhone', 40, 120, 60), at: 1 },
+      ],
+    }
+    const found = resolve(tree, [
+      { by: 'role', role: 'dialog', options: {} },
+      { by: 'text', text: 'iPhone', options: { exact: true } },
+    ])
+    expect(found.map((one) => ('line' in one ? one.line.at : null))).toEqual([1])
+  })
+})

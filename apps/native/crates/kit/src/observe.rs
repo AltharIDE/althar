@@ -499,6 +499,8 @@ mod recording {
         pub visible: bool,
         /// The overlay it is in, numbered 1, 2, … in the order they are drawn; 0 for the page.
         pub layer: usize,
+        /// What it is painted through: the window, or the list that scrolls it.
+        pub clip: Bounds<Pixels>,
         /// The lines of text painted inside it, as indices into [`painted_text`]: its words. Empty while the window
         /// doesn't keep what it paints.
         pub lines: Range<usize>,
@@ -1101,6 +1103,7 @@ mod recording {
                             laid: bounds,
                             visible: false,
                             layer: LAYER.get().0,
+                            clip: window.content_mask().bounds,
                             lines: 0..0,
                             opacity: 1.,
                             said: self.said.clone(),
