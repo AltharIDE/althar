@@ -519,7 +519,6 @@ version = "0.0.0"
 dependencies = [
  "althar-kit",
  "althar-kit-board",
- "althar-kit-browser",
  "althar-kit-chrome",
  "althar-kit-composer",
  "althar-kit-coordinator",
