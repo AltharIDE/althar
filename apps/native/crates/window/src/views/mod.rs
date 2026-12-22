@@ -71,6 +71,10 @@ pub enum Going {
     PairPhone,
     /// Report a problem, about what asks for it.
     Report(crate::features::report::words::About),
+    /// Dictation, from the finder, as its shortcut starts it.
+    Dictate,
+    /// Chooses where dictation said from anywhere goes.
+    PlaceDictation,
 }
 
 /// What is pressed on the window's bar, of its tabs.
