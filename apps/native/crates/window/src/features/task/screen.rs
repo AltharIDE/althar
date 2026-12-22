@@ -91,6 +91,7 @@ use super::turn_undo::{Asked, RefusedFor};
 use crate::data::merges::merge_standing_of;
 use crate::features::browser::host::{opens, reopen};
 use crate::features::browser::opener::{ConversationRuns, PageRun, run_cards_of};
+use crate::features::canvases::arrivals::Arrivals;
 use crate::features::canvases::model::OpenCanvas;
 use crate::features::canvases::opening::ask_to_open;
 use crate::features::canvases::view::{CanvasDraft, CanvasScreen};
@@ -291,6 +292,8 @@ pub struct TaskScreen {
     foot: Option<Entity<FootView>>,
     /// The canvas shown there, by its id, where it is one.
     canvas: Option<String>,
+    /// The canvases its lead publishes or opens beside it, as they arrive.
+    arrivals: Arrivals,
     /// Its use of this computer, where the window has one.
     pub(super) computer: Option<ComputerHere>,
     focus: FocusHandle,
@@ -532,6 +535,7 @@ impl TaskScreen {
             beside: None,
             foot: None,
             canvas: None,
+            arrivals: Arrivals::default(),
             computer: None,
             focus: cx.focus_handle(),
             thread_id,
@@ -575,6 +579,7 @@ impl TaskScreen {
         if !shown {
             // Shown again, what it changed is read again: a commit made meanwhile with nothing to say so shows.
             self.reads_files = ReadsFiles::default();
+            self.arrivals.left();
         }
         self.ticks.shown(shown, false);
         if let Some(runs) = &self.runs {
@@ -3030,6 +3035,12 @@ impl Render for TaskScreen {
         self.open(&head);
         self.ticks.shown(self.shown, self.model.moves(&head));
         let items = self.model.items();
+        if self.shown
+            && self.thread.as_ref().is_some_and(|thread| thread.held.read)
+            && let Some(open) = self.arrivals.heard(&items)
+        {
+            self.go_to_canvas(open, cx);
+        }
         self.look_at_files(&head);
         self.outcomes.look(&head.task.id, &items);
         self.limits

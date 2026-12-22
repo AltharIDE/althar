@@ -18,7 +18,7 @@ use althar_kit::primitives::{IconButton, IconButtonSize, LinkButton, Problem};
 use althar_kit_composer::behind::{Behind, BehindProps};
 use althar_kit_composer::composer::{Composer, ComposerHandlers, ComposerProps};
 use althar_kit_composer::context_ring::{ContextRing, ContextRingProps};
-use althar_kit_reads::shell::ThreadShellProvider;
+use althar_kit_reads::shell::{CanvasRef, ThreadShell, ThreadShellProvider};
 use althar_kit_thread::asides::{Aside as KitAside, AsideMoves as KitMoves, AsidePill};
 use althar_kit_thread::clear_chat::{ClearChatDialog, ClearKind as KitClear, ClearedLine};
 use althar_kit_thread::part::Held;
@@ -51,7 +51,10 @@ use crate::features::board::lanes::{Task as BoardedTask, lanes_of};
 use crate::features::board::screen::BoardScreen;
 use crate::features::browser::host::{opens, reopens};
 use crate::features::browser::opener::{ConversationRuns, PageRun, run_cards_of};
+use crate::features::canvases::arrivals::Arrivals;
+use crate::features::canvases::model::OpenCanvas;
 use crate::features::canvases::opening::ask_to_open;
+use crate::features::canvases::view::{CanvasDraft, CanvasScreen};
 use crate::features::task::changes::ran_last;
 use crate::features::task::composer_view::{AsideParts, RUNS, merging_back, merging_pills};
 use crate::features::task::screen::{TaskScreen, open_artifacts};
@@ -127,6 +130,8 @@ impl gpui_kit::EventEmitter<ChangesTeam> for TalkScreen {}
 pub struct TalkScreen {
     /// What is open beside the conversation: a page of the project's.
     beside: Option<AnyView>,
+    /// The canvases the coordinator publishes or opens beside it, as they arrive.
+    arrivals: Arrivals,
     project_id: String,
     live: Entity<Live>,
     goes: Goes,
@@ -292,6 +297,7 @@ impl TalkScreen {
         let opened = ThreadHost::new(workspace.clone(), thread_id, code, parts.clone(), &scope);
         let mut screen = TalkScreen {
             beside: None,
+            arrivals: Arrivals::default(),
             project_id: project_id.to_owned(),
             preferences: preferences.clone(),
             holds: Holds::new(workspace.clone()),
@@ -600,6 +606,9 @@ impl TalkScreen {
             return;
         }
         self.shown = shown;
+        if !shown {
+            self.arrivals.left();
+        }
         self.model.set_shown(shown);
         self.first_card.set_shown(shown);
         self.ticks.shown(shown, false);
@@ -695,6 +704,41 @@ impl TalkScreen {
         }
     }
 
+    /// Opens a canvas beside the conversation, in place of what is there: comments on it wait in the conversation's draft.
+    pub fn open_canvas(&mut self, open: OpenCanvas, cx: &mut Context<TalkScreen>) {
+        let draft = CanvasDraft {
+            comments: self.model.composing().comments.clone(),
+            key: self.model.draft().to_owned(),
+        };
+        let (live, opened, id) = (
+            self.live.clone(),
+            self.opened.clone(),
+            open.canvas_id.clone(),
+        );
+        let closes = opened.clone();
+        let screen = cx.new(|cx| {
+            let close = move |_: &mut Window, _: &mut App| closes.close_all();
+            CanvasScreen::new(live, open, Some(draft), close, cx)
+        });
+        opened.open_canvas(id, screen.into());
+        cx.notify();
+    }
+
+    /// What the conversation's parts are given: what they name opens beside it, a canvas too.
+    fn shell(&self, me: WeakEntity<TalkScreen>) -> ThreadShell {
+        let mut shell = self.opened.shell(true);
+        shell.opened_canvas = self.opened.canvas().map(Into::into);
+        shell.open_canvas = Some(Rc::new(move |canvas: CanvasRef, _, cx| {
+            let open = OpenCanvas {
+                canvas_id: canvas.canvas_id.to_string(),
+                version: canvas.version,
+                follow: false,
+            };
+            let _ = me.update(cx, |this, cx| this.open_canvas(open, cx));
+        }));
+        shell
+    }
+
     /// Closes what is open beside the conversation: whether anything was.
     pub fn close_opened(&self) -> bool {
         self.opened.close()
@@ -705,8 +749,9 @@ impl TalkScreen {
         &self,
         over: Option<Over>,
         window: &mut Window,
-        cx: &mut App,
+        cx: &mut Context<TalkScreen>,
     ) -> Option<(f32, AnyElement)> {
+        let me = cx.weak_entity();
         // An aside in the coordinator's place opens its own.
         if !matches!(self.asides.open(), AsideOpen::Coordinator) {
             return None;
@@ -721,7 +766,7 @@ impl TalkScreen {
             window,
             cx,
         )?;
-        let drawn = ThreadShellProvider::new(self.opened.shell(true), drawn);
+        let drawn = ThreadShellProvider::new(self.shell(me), drawn);
         Some((width, drawn.into_any_element()))
     }
 
@@ -1085,6 +1130,12 @@ impl Render for TalkScreen {
         };
         self.ticks.shown(self.shown, self.model.moves(&head));
         self.see();
+        if self.shown
+            && self.thread.as_ref().is_some_and(|thread| thread.held.read)
+            && let Some(open) = self.arrivals.heard(&self.model.items())
+        {
+            self.open_canvas(open, cx);
+        }
         let open = self.asides.open();
         let now = Timestamp::now();
         let pill = self.pill(&open, now, cx);
@@ -1180,7 +1231,7 @@ impl Render for TalkScreen {
         }
         under(
             el(&STYLES, "coordinatorFace")
-                .element(ThreadShellProvider::new(self.opened.shell(true), face))
+                .element(ThreadShellProvider::new(self.shell(cx.weak_entity()), face))
                 .children(
                     self.opened
                         .lightbox()

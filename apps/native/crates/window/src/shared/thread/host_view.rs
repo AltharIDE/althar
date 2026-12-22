@@ -1,6 +1,6 @@
 //! What a thread's screen offers the parts in it (the renderer's `ThreadHost.tsx`, the kit's `ThreadShell`): a picture opens
 //! in the lightbox, with the rest of its set a key away; a document, a file, and the code an agent names open on the
-//! conversation's workbench beside the thread, one at a time. A document is read again as the agent edits it, and so is a
+//! conversation's workbench beside the thread, one at a time, and so does a canvas where its screen hands it one. A document is read again as the agent edits it, and so is a
 //! file shown as what it is. A file opened while a document shows goes on top of it: closed, the document is back.
 
 use std::cell::{Cell, RefCell};
@@ -15,7 +15,10 @@ use althar_kit_reads::shell::{DocRef, ImageRef, ShownFile, ThreadShell};
 use althar_kit_thread::doc_panel::{DocPanel, DocPanelProps};
 use althar_kit_thread::part::Held;
 use althar_kit_thread::workbench::Workbench;
-use gpui_kit::{AnyElement, App, IntoElement, SharedString, Window};
+use gpui_kit::{
+    AnyElement, AnyView, App, IntoElement, ParentElement as _, SharedString, Styled as _, Window,
+    div,
+};
 use jiff::Timestamp;
 
 use super::view::PartReads;
@@ -43,6 +46,8 @@ pub struct Over {
 enum Open {
     Document(DocRef),
     File(ShownFile),
+    /// A canvas, by its id.
+    Canvas(String, AnyView),
 }
 
 /// The pictures at full size: the set, the one it opened on, and which opening it is, as each starts afresh.
@@ -100,6 +105,19 @@ impl ThreadHost {
     /// Closes what is open on top: whether anything was.
     pub fn close(&self) -> bool {
         self.0.code.close() || self.shut()
+    }
+
+    /// Opens a canvas beside the thread, drawn by `view`, in place of what is there.
+    pub fn open_canvas(&self, id: String, view: AnyView) {
+        self.opens(Open::Canvas(id, view));
+    }
+
+    /// The canvas open beside the thread, by its id.
+    pub fn canvas(&self) -> Option<String> {
+        match self.0.open.borrow().as_ref()? {
+            Open::Canvas(id, _) => Some(id.clone()),
+            Open::Document(_) | Open::File(_) => None,
+        }
     }
 
     pub fn close_all(&self) {
@@ -180,6 +198,7 @@ impl ThreadHost {
         Some(match open {
             Open::Document(doc) => self.document(doc, version),
             Open::File(file) => self.file(&file, version, window, cx),
+            Open::Canvas(_, view) => div().size_full().child(view).into_any_element(),
         })
     }
 
