@@ -166,6 +166,14 @@ impl<H: Host> Driver<'_, H> {
                 let element = self.one(target)?;
                 self.select_words(&element)
             }
+            Action::Natural {
+                target,
+                width,
+                height,
+            } => {
+                let element = self.one(target)?;
+                self.natural(&element, *width, *height)
+            }
             Action::Caret { target, start, end } => {
                 let element = self.one(target)?;
                 self.focus(&element)?;
@@ -796,6 +804,33 @@ impl<H: Host> Driver<'_, H> {
         self.settle_input()
     }
 
+    /// What a play says a picture's own size is, held to the picture: the window reads the size of it itself.
+    fn natural(&mut self, element: &Element, width: Option<f64>, height: Option<f64>) -> Run<()> {
+        let Some(src) = self.attribute(element, "src")? else {
+            return fails("native draws no picture there");
+        };
+        #[cfg(feature = "reads")]
+        let own = (althar_kit_reads::lightbox::svg_of(&src))
+            .and_then(|svg| althar_kit_reads::lightbox::natural_size(&svg));
+        #[cfg(not(feature = "reads"))]
+        let own: Option<(f32, f32)> = {
+            let _ = src;
+            None
+        };
+        let Some((across, down)) = own else {
+            return fails(
+                "native can't be told a picture's size, and this one gives none of its own",
+            );
+        };
+        let same = |said: Option<f64>, own: f32| said.is_none_or(|said| said == f64::from(own));
+        if same(width, across) && same(height, down) {
+            return Ok(());
+        }
+        fails(format!(
+            "native can't be told a picture's size: this one is {across} by {down}"
+        ))
+    }
+
     /// `fireEvent[event](target, init)`, as the input that makes the event: a press, the pointer over it or off it,
     /// the wheel, a key, focus, files dragged over it and dropped, or copied and pasted into it. An animation or a
     /// transition said to have ended is let end.
@@ -813,6 +848,8 @@ impl<H: Host> Driver<'_, H> {
         match event {
             // What only a script says happened, which nothing need do: the scroller has scrolled already.
             "scroll" => Ok(()),
+            // A picture is loaded by the time it is drawn.
+            "load" if self.attribute(&element, "src")?.is_some() => Ok(()),
             "click" => {
                 let at = self.spot(&element)?;
                 self.button(at, 1, true)?;

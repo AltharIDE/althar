@@ -14,7 +14,7 @@ use std::{cell::Cell, collections::HashSet, rc::Rc};
 use althar_kit::{
     ActiveTheme,
     control::focus_handle,
-    css::{Module, el},
+    css::{El, Module, el},
     forced::{self, Kind},
     foundations::{
         BrandMark, Icon, IconName,
@@ -403,7 +403,7 @@ impl RenderOnce for RepositoryMap {
                             .telling(out.clone()),
                     ),
                 };
-                let inner = |module: althar_kit::css::El| {
+                let inner = |module: El| {
                     module
                         .child(
                             el(&STYLES, "disc")
@@ -599,13 +599,17 @@ impl RenderOnce for RepositoryMap {
                 ));
             }
             doc.push_str("</svg>");
-            let svg = el(&STYLES, "wires").tag("svg");
-            // Which wire is lit, as the web's `data-lit` says it on that wire's group.
-            let svg = match &lit_now {
-                Some(lit) => svg.attr("data-lit", lit.clone()),
-                None => svg,
-            };
-            svg
+            // Each wire is a group of the picture, which says whether it is lit.
+            let each = groups.iter().flat_map(|(_, theirs, _)| theirs.iter());
+            el(&STYLES, "wires")
+                .tag("svg")
+                .children(each.map(|repository| {
+                    let wire = El::new().tag("g").style("position", "absolute");
+                    match lit_now.as_ref() == Some(&repository.id) {
+                        true => wire.attr("data-lit", repository.id.clone()),
+                        false => wire,
+                    }
+                }))
                 .style("width", format!("{}px", n(WIRES)))
                 .style("height", format!("{}px", n(height)))
                 .element(Picture::new(doc))
@@ -637,11 +641,7 @@ impl RenderOnce for RepositoryMap {
                             .child(
                                 el(&STYLES, "name")
                                     .tag("span")
-                                    .child(
-                                        althar_kit::css::El::new()
-                                            .tag("span")
-                                            .text(host.name.clone()),
-                                    )
+                                    .child(El::new().tag("span").text(host.name.clone()))
                                     .when_some(host.instance.clone(), |name, instance| {
                                         name.child(
                                             el(&STYLES, "instance").tag("span").text(instance),

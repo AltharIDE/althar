@@ -6,21 +6,18 @@ use std::rc::Rc;
 
 use gpui_kit::{
     AnyElement, App, ClickEvent, ElementId, InteractiveElement, IntoElement, RenderOnce, Role,
-    SharedString, StatefulInteractiveElement, StyleRefinement, Styled, Window, div,
-    prelude::FluentBuilder as _, px,
+    SharedString, StatefulInteractiveElement as _, StyleRefinement, Styled, Window, div,
+    prelude::FluentBuilder as _,
 };
 use serde::Deserialize;
 
 use crate::{
-    ActiveTheme,
-    control::edge,
     css::{Module, el},
     foundations::{Icon, IconName},
     primitives::{
         Button, ButtonProps, ButtonSize, ButtonVariant,
         overlay::{OpenWith, Opener, Opening},
     },
-    theme::colour,
 };
 
 /// What a story's JSON gives a split button, beside its words, handlers and menu.
@@ -52,8 +49,7 @@ pub struct SplitButton {
     /// What names it, where what it holds says more than its words (a model's name in `inline`).
     name: Option<SharedString>,
     around: Option<Around>,
-    /// In a card's strip of next steps, and whether in violet (`NextStep`'s `mainClassName`, `moreClassName`).
-    strip: Option<bool>,
+    classes: Vec<(&'static Module, &'static str)>,
     /// What the main half shows in place of its words ([`SplitButton::content`]).
     content: Option<AnyElement>,
     /// `aria-disabled` on the main half ([`SplitButton::aria_disabled`]).
@@ -82,7 +78,7 @@ impl SplitButton {
             inline: Vec::new(),
             name: None,
             around: None,
-            strip: None,
+            classes: Vec::new(),
             content: None,
             aria_disabled: false,
             main_classes: Vec::new(),
@@ -91,13 +87,7 @@ impl SplitButton {
         }
     }
 
-    /// As a step in a card's strip: each half the strip's height with no shape of its own, the chevron parted from
-    /// the words by a hairline ([`Button::strip`]).
-    pub(crate) fn strip(mut self, signal: bool) -> SplitButton {
-        self.strip = Some(signal);
-        self
-    }
-
+    /// Everything a story's JSON gives it at once.
     pub fn props(mut self, props: SplitButtonProps) -> SplitButton {
         self.props = props;
         self
@@ -124,6 +114,12 @@ impl SplitButton {
     /// `aria-disabled` on the main half and nothing more ([`Button::aria_disabled`]): a Ship that is going.
     pub fn aria_disabled(mut self, disabled: bool) -> SplitButton {
         self.aria_disabled = disabled;
+        self
+    }
+
+    /// A class of the consumer's module on the pair (`className`).
+    pub fn class(mut self, module: &'static Module, class: &'static str) -> SplitButton {
+        self.classes.push((module, class));
         self
     }
 
@@ -198,7 +194,6 @@ impl Styled for SplitButton {
 
 impl RenderOnce for SplitButton {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
-        let theme = cx.theme().tokens;
         let props = self.props.button.clone();
         let small = props.size == ButtonSize::Small;
         let signal = props.variant == ButtonVariant::Signal;
@@ -211,13 +206,6 @@ impl RenderOnce for SplitButton {
         }
         if let Some(content) = self.content {
             main = main.content(content);
-        }
-        if let Some(signal) = self.strip {
-            main = strip_sized(main.flex_1().justify_center().strip(signal))
-                .rounded_tr(px(0.))
-                .rounded_br(px(0.))
-                .flex_basis(px(0.))
-                .min_w(px(0.));
         }
         for element in self.inline {
             main = main.inline(element);
@@ -236,16 +224,14 @@ impl RenderOnce for SplitButton {
 
         // While the main action works, its alternatives wait too.
         let waits = props.disabled || props.busy;
-        let (id, more_label, variant, size, strip) = (
+        let (id, more_label, variant, size) = (
             self.id.clone(),
             self.props.more_label.clone(),
             props.variant,
             props.size,
-            self.strip,
         );
         let more_classes = self.more_classes;
         let chevron = OpenWith(Box::new(move |opening: Opening| {
-            let open = opening.expanded == Some(true);
             let button = Button::new((id, "more"), more_label.clone())
                 .props(ButtonProps {
                     variant,
@@ -263,24 +249,6 @@ impl RenderOnce for SplitButton {
             let button = more_classes.iter().fold(button, |button, (module, class)| {
                 button.class(module, class)
             });
-            let button = match strip {
-                None => button,
-                // `.steps .split .more`: 28 wide, a hairline at its start, in the strip's ink; open, pressed.
-                Some(strip_signal) => {
-                    strip_sized(button.flex_none().justify_center().strip(strip_signal))
-                        .px(px(0.))
-                        .w(px(28.))
-                        .ml(px(-1.))
-                        .shadow(vec![gpui_kit::BoxShadow {
-                            offset: gpui_kit::point(px(1.), px(0.)),
-                            ..edge(0., colour(theme.line))
-                        }])
-                        .when(open, |button| button.bg(colour(theme.pressed_paper)))
-                        .when(open && !strip_signal, |button| {
-                            button.text_color(colour(theme.t_1))
-                        })
-                }
-            };
             button.opening(opening)
         }));
         let menu = match self.menu {
@@ -297,7 +265,10 @@ impl RenderOnce for SplitButton {
             }
         };
         // `<span role="group" class="split small? signal?">`: the halves in a row, their classes read under it.
-        el(&STYLES, "split")
+        (self.classes.into_iter())
+            .fold(el(&STYLES, "split"), |pair, (module, class)| {
+                pair.class(module, class)
+            })
             .tag("span")
             .when(small, |group| group.class(&STYLES, "small"))
             .when(signal, |group| group.class(&STYLES, "signal"))
@@ -307,14 +278,4 @@ impl RenderOnce for SplitButton {
             .element(main)
             .element(menu)
     }
-}
-
-/// `.steps .press`: the strip's height, its words' size and weight, no corners.
-fn strip_sized(button: Button) -> Button {
-    button
-        .h(px(36.))
-        .px(px(14.))
-        .rounded(px(0.))
-        .text_size(px(12.))
-        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
 }
