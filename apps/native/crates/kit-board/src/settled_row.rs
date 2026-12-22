@@ -6,7 +6,7 @@
 use std::rc::Rc;
 
 use althar_kit::{
-    css::{Module, el},
+    css::{El, Module, el},
     foundations::{Icon, IconName, vocabulary::Outcome},
     primitives::{Button, ButtonSize, ButtonVariant, Problem, ProblemSize},
 };
@@ -154,7 +154,11 @@ impl RenderOnce for SettledRow {
                 .child(
                     el(&STYLES, "outcome")
                         .tag("span")
-                        .element(Icon::new(glyph(outcome)).size(11.))
+                        .child(
+                            El::new()
+                                .tag("svg")
+                                .styling(Icon::new(glyph(outcome)).size(11.)),
+                        )
                         .text(said),
                 )
                 // No words in it where the window names no task, so `.ref:empty` takes its gap away.

@@ -605,7 +605,11 @@ impl RenderOnce for SetupRepositories {
                                         .on(div()
                                             .id(sub(&id, format!("landing-{}-{landing}", one.id))))
                                         .finish(|host| host.part("mono").into_any_element())
-                                        .element(Icon::new(IconName::Folder).size(11.))
+                                        .child(
+                                            El::new()
+                                                .tag("svg")
+                                                .styling(Icon::new(IconName::Folder).size(11.)),
+                                        )
                                         .text(landing),
                                 )
                             } else if one.archived {

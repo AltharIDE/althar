@@ -597,7 +597,11 @@ impl RenderOnce for RelayCard {
                     words.child(
                         el(&STYLES, "missed")
                             .tag("span")
-                            .element(Icon::new(IconName::Phone).size(12.))
+                            .child(
+                                El::new()
+                                    .tag("svg")
+                                    .styling(Icon::new(IconName::Phone).size(12.)),
+                            )
                             .text(t.said.missed(&missed.name, &missed.when)),
                     )
                 },

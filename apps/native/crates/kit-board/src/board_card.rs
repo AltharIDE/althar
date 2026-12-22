@@ -288,13 +288,15 @@ fn runs_on(id: ElementId, runs_on: BoardRunsOn) -> El {
     .id(id.clone())
     .on(div().id(id))
     .finish(|tag| tag.part("runsOn").into_any_element())
-    .element(
-        Icon::new(if runs_on.offline {
-            IconName::Offline
-        } else {
-            IconName::Worker
-        })
-        .size(SMALL),
+    .child(
+        El::new().tag("svg").styling(
+            Icon::new(if runs_on.offline {
+                IconName::Offline
+            } else {
+                IconName::Worker
+            })
+            .size(SMALL),
+        ),
     )
     .child(el(&STYLES, "runsOnName").tag("span").text(runs_on.name))
     .when(runs_on.offline, |tag| {

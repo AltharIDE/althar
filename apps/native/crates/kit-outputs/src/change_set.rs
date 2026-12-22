@@ -269,10 +269,18 @@ fn head(id: &ElementId, props: &ChangeSetProps, push: Option<AnyElement>) -> El 
                     "prLink",
                 )
                 .when_some(brand, |link, brand| {
-                    link.element(BrandMark::new(brand).size(13.))
+                    link.child(
+                        El::new()
+                            .tag("svg")
+                            .styling(BrandMark::new(brand).size(13.)),
+                    )
                 })
                 .child(El::new().tag("span").text(name))
-                .element(Icon::new(IconName::External).size(10.)),
+                .child(
+                    El::new()
+                        .tag("svg")
+                        .styling(Icon::new(IconName::External).size(10.)),
+                ),
                 _ => el(&SET, "prName")
                     .tag("span")
                     .when_some(brand, |name, brand| {
@@ -332,7 +340,11 @@ fn head(id: &ElementId, props: &ChangeSetProps, push: Option<AnyElement>) -> El 
         (Some(branch), ChangeState::Branch) => el(&SET, "branch")
             .tag("span")
             .attr("title", branch.clone())
-            .element(Icon::new(IconName::Branch).size(13.))
+            .child(
+                El::new()
+                    .tag("svg")
+                    .styling(Icon::new(IconName::Branch).size(13.)),
+            )
             .child(el(&SET, "branchName").tag("span").text(branch.clone())),
         _ => el(&SET, "prName").tag("span").text(state_word(state)),
     };

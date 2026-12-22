@@ -470,7 +470,7 @@ fn release_line(worker: &ComputerWorker, quiet: Quiet) -> Option<(El, String)> {
                 el(&STYLES, "release")
                     .tag("span")
                     .attr("data-tone", tone)
-                    .element(Icon::new(icon).size(12.))
+                    .child(El::new().tag("svg").styling(Icon::new(icon).size(12.)))
                     .text(said.clone()),
                 said,
             )
