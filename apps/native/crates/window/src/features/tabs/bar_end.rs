@@ -76,7 +76,6 @@ impl BarEnd {
             quick: QuickSettings {
                 left: Default::default(),
                 open: State::new(false, &scope),
-                left: Rc::default(),
                 preferences: PreferencesModel::new(preferences, &scope),
                 choices: Rc::new(Choices::new(workspace.clone(), &scope)),
                 places: Rc::new(PlacesModel::new(workspace.clone(), &scope)),
