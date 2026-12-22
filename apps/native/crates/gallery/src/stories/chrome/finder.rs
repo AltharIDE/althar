@@ -4,7 +4,8 @@
 use althar_kit::primitives::Button;
 use althar_kit_chrome::finder::{Finder, FinderProps, FinderWords, FoundRow};
 use gpui_kit::{
-    AnyElement, App, IntoElement, ParentElement as _, Styled as _, Window, div, prelude::FluentBuilder as _,
+    AnyElement, App, IntoElement, ParentElement as _, Styled as _, Window, div,
+    prelude::FluentBuilder as _,
 };
 
 use crate::{
