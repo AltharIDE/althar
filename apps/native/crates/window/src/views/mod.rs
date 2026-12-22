@@ -7,7 +7,6 @@ pub mod frame;
 pub mod live;
 pub mod settings;
 pub mod style;
-pub mod thread;
 pub mod window;
 
 use std::collections::HashMap;
@@ -27,7 +26,6 @@ pub use crate::features::task::screen::TaskScreen;
 pub use frame::Frame;
 pub use live::{Holds, Live, scope};
 pub use settings::SettingsScreen;
-pub use thread::ThreadScreen;
 pub use window::{Ask, Screen, WindowView};
 
 /// Puts in place what the window's views draw with: the kit's fonts and theme. Once, as the app starts.

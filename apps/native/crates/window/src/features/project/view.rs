@@ -8,6 +8,7 @@
 
 use std::rc::Rc;
 
+use althar_kit::css::{Module, el};
 use althar_kit::foundations::{ProjectInk, Room as KitRoom};
 use althar_kit::primitives::{LinkButton, Problem};
 use althar_kit_chrome::pane_layout::{
@@ -23,6 +24,9 @@ use gpui_kit::{
 
 use super::rooms::{Pane, Room, Shown};
 use crate::features::board::needs::WorkNeed;
+use crate::styles;
+
+static STYLES: Module = styles::module("renderer/features/project/Project.module.css");
 
 /// What the project screen draws.
 pub struct ProjectShown<'a> {
@@ -48,6 +52,9 @@ pub struct ProjectShown<'a> {
     pub keys: bool,
     /// What went wrong with the project's own work, over its panes; the person may dismiss it.
     pub error: Option<&'a str>,
+    /// How wide the conversation is beside the board, in px, and the divider that says so.
+    pub talk_width: f32,
+    pub divider: Option<AnyElement>,
     /// Drawn by the screen; this places it.
     pub conversation: AnyElement,
     /// [`board`](crate::features::board::view::board), drawn by the screen; this places it.
@@ -216,27 +223,6 @@ fn failure(error: &str, on: &On) -> AnyElement {
         .into_any_element()
 }
 
-/// One pane of the home: it takes what room it is given, and clips what it draws.
-// kit: chrome/Pane once ported
-fn pane(key: &str, label: Option<&'static str>, body: AnyElement) -> AnyElement {
-    // styles: Project.module.css once compiled (`.talk`, `.board`: a column that grows, the board with 16px on its left).
-    let mut pane = div()
-        .id(id_of(key))
-        .flex()
-        .flex_col()
-        .flex_1()
-        .min_w(px(0.))
-        .overflow_hidden();
-    // The board names its own region; the conversation's is named here.
-    if let Some(label) = label {
-        pane = pane.role(Role::Region).aria_label(label);
-    }
-    if key == "board" {
-        pane = pane.pl(px(16.));
-    }
-    pane.child(body).into_any_element()
-}
-
 /// The project's screen: its header, then its panes, the conversation beside the board, each shown or not, the
 /// conversation on the board's right where the person swapped them.
 ///
@@ -245,30 +231,35 @@ fn pane(key: &str, label: Option<&'static str>, body: AnyElement) -> AnyElement 
 pub fn project(shown: ProjectShown<'_>, on: On) -> AnyElement {
     let bar = header(&shown, &on);
     let both = shown.panes.talk && shown.panes.board;
-    let mut rooms = div().id(id_of("rooms")).flex().flex_1().min_h(px(0.));
-    if both && shown.swapped {
-        rooms = rooms.flex_row_reverse();
-    } else {
-        rooms = rooms.flex_row();
-    }
+    let classes = match (both, shown.swapped) {
+        (true, true) => "rooms both swapped",
+        (true, false) => "rooms both",
+        _ => "rooms",
+    };
+    let mut rooms = el(&STYLES, classes).on(div().id(id_of("rooms")));
     if shown.panes.talk {
-        rooms = rooms.child(pane(
-            "talk",
-            Some(words().app.projects.project_view.conversation),
-            shown.conversation,
-        ));
+        let mut talk = el(&STYLES, "talk").on(div()
+            .id(id_of("talk"))
+            .role(Role::Region)
+            .aria_label(words().app.projects.project_view.conversation));
+        if both {
+            talk = talk.style("width", format!("{}px", shown.talk_width));
+        }
+        talk = talk.element(shown.conversation);
+        if let Some(divider) = shown.divider.filter(|_| both) {
+            talk = talk.element(divider);
+        }
+        rooms = rooms.child(talk);
     }
+    // The board names its own region.
     if shown.panes.board {
-        rooms = rooms.child(pane("board", None, shown.board));
+        rooms = rooms.child(el(&STYLES, "board").element(shown.board));
     }
-    // styles: Project.module.css once compiled (`.window`: a column over the whole height).
-    div()
-        .id(id_of("window"))
-        .flex()
-        .flex_col()
-        .size_full()
-        .child(bar)
-        .children(shown.error.map(|error| failure(error, &on)))
-        .child(rooms)
-        .into_any_element()
+    let mut window = el(&STYLES, "window")
+        .on(div().id(id_of("window")).size_full())
+        .element(bar);
+    if let Some(error) = shown.error {
+        window = window.element(failure(error, &on));
+    }
+    window.child(rooms).into_any_element()
 }
