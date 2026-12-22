@@ -2348,7 +2348,7 @@ impl Build {
                     color: look.colour,
                     attrs: self.tree.node(part.node).attrs.clone(),
                     focus: None,
-                    part: None,
+                    part: (self.tree.node(part.node).classes.first()).map(|(_, class)| *class),
                     // An animation that runs for ever loops, as the web's motion capture doesn't wait for it.
                     looped: look.looped(css.extra.loops()),
                     modal: false,
