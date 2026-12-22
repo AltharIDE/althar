@@ -276,6 +276,8 @@ impl CloudSignIn {
 
     pub fn sign_in(self: &Rc<CloudSignIn>) {
         self.leave(self.flow_id());
+        // The one before is asked after no more, so the new one is, however soon it starts.
+        self.polling.borrow_mut().take();
         let (shown, kept, back) = (self.clone(), self.clone(), self.clone());
         let send =
             self.workspace
