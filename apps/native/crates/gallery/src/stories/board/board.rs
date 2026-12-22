@@ -56,6 +56,9 @@ fn board(props: &Props, _: &mut Window, _: &mut App) -> AnyElement {
             }))
         });
     }
+    if let Some(on) = props.handler("onPointerLane") {
+        board = board.on_pointer_lane(move |lane, _, _| on.call(lane.map(BoardLane::as_str)));
+    }
     board.into_any_element()
 }
 
@@ -350,6 +353,9 @@ fn kestrel(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
     }
     if let Some(narrowest) = props.var("--lane-min").and_then(|min| props.css_px(&min)) {
         board = board.narrowest(narrowest);
+    }
+    if let Some(on) = props.handler("onPointerLane") {
+        board = board.on_pointer_lane(move |lane, _, _| on.call(lane.map(BoardLane::as_str)));
     }
     board.into_any_element()
 }
