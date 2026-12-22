@@ -2697,7 +2697,7 @@ fn record(core: &Core, line: &LineBox, kept: usize, window: &mut Window) {
             Part::Atom(_) => None,
         })
     {
-        crate::observe::says_whole(core.text[start..].trim().to_owned().into(), window);
+        crate::observe::keep_whole(&joined, core.text[start..].trim().to_owned().into());
     }
 }
 

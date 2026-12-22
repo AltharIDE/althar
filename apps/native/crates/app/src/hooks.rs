@@ -489,7 +489,7 @@ fn tree(window: AnyWindowHandle, cx: &mut AsyncApp) -> Result<Value, String> {
                 .map(|(at, line)| {
                     let mut told = text(line, Bounds::new(Default::default(), viewport));
                     told["at"] = at.into();
-                    if let Some(whole) = observe::whole_of(line, window) {
+                    if let Some(whole) = observe::whole_of(line) {
                         told["whole"] = json!(whole.as_ref());
                     }
                     told
