@@ -3512,7 +3512,7 @@ fn a_page_is_left_pictured_and_logged_as_electron_s_was() {
     let until = |what: &str, holds: &dyn Fn() -> bool| {
         let by = Instant::now() + WAIT;
         while !holds() {
-            assert!(Instant::now() < by, "{what}");
+            assert!(Instant::now() < by, "{what}: {:?}", beside.state(&owner));
             std::thread::sleep(Duration::from_millis(50));
         }
     };
@@ -3590,6 +3590,40 @@ fn a_page_is_left_pictured_and_logged_as_electron_s_was() {
     );
     let left = said(json!({ "op": "move", "move": "reload" })).unwrap();
     assert!(left.contains("unsaved") || left.contains("asked"), "{left}");
+
+    // What draws it stops: its bar says so where it was, and it opens there loaded again.
+    #[cfg(target_os = "linux")]
+    {
+        // This test's own helper, whose Chromium keeps what it keeps in its folder.
+        let kept = cache.path().to_string_lossy().into_owned();
+        let all = under(std::process::id());
+        let (helper, _) = all
+            .iter()
+            .find(|(id, command)| {
+                !command.contains("--type=")
+                    && command.contains("althar-web-helper")
+                    && under(*id)
+                        .iter()
+                        .any(|(_, command)| command.contains(&kept))
+            })
+            .unwrap_or_else(|| panic!("a helper on {kept}: {all:?}"));
+        let killed = std::process::Command::new("kill")
+            .args(["-9", &helper.to_string()])
+            .status();
+        assert!(killed.unwrap().success());
+        until("the line saying it stopped", &|| {
+            matches!(
+                beside.state(&owner),
+                Some(state) if state.line == Some(Line::Gone) && state.address.starts_with(&url)
+            )
+        });
+        beside.person_move(&owner, PageMove::Reload);
+        until("the page again", &|| {
+            beside.state(&owner).is_some_and(|state| {
+                state.line.is_none() && state.title == "Work" && !state.loading
+            })
+        });
+    }
     web.stop();
 }
 

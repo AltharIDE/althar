@@ -3,6 +3,7 @@
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use althar_web::addresses::sign_in_of;
 use althar_web::frames::{Frames, SLOTS};
@@ -129,13 +130,16 @@ pub struct Shared {
     pub fell: Mutex<Option<Fell>>,
     /// The tunnels to runs on workers the page opened, and the host Althar sent it to, while it is going there.
     pub ways: Mutex<Vec<Way>>,
-    pub sent: Mutex<Option<String>>,
+    pub sent: Mutex<Option<(String, Instant)>>,
     /// The address the page's last navigation set out for, before any redirect, and the one its document stands at.
     pub setting_out: Mutex<String>,
     pub stands_at: Mutex<String>,
     /// Left though it asks to stay: an agent is acting on it.
     pub leaves: AtomicBool,
 }
+
+/// How long a page Althar sent on is taken to be going there (`workerTunnels.ts`'s `SENT_FOR`).
+const SENT_FOR: Duration = Duration::from_secs(30);
 
 /// A CEF object held across threads: CEF's ref-counted callbacks may be called from any thread.
 pub struct Held<T>(pub T);
@@ -148,7 +152,15 @@ impl Shared {
         *self
             .sent
             .lock()
-            .unwrap_or_else(|poison| poison.into_inner()) = host;
+            .unwrap_or_else(|poison| poison.into_inner()) = host.map(|host| (host, Instant::now()));
+    }
+
+    /// The host Althar sent the page to, while it is going there: a load that never ends isn't for ever.
+    pub fn sent_to(&self) -> Option<String> {
+        let sent = (self.sent.lock()).unwrap_or_else(|poison| poison.into_inner());
+        (sent.as_ref())
+            .filter(|(_, since)| since.elapsed() < SENT_FOR)
+            .map(|(host, _)| host.clone())
     }
 
     pub fn view(&self) -> std::sync::MutexGuard<'_, View> {

@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::protocol::{FromHelper, Purpose};
+use crate::protocol::{FromHelper, Purpose, ToHelper};
 use crate::web::{Devtools, Opening, PageEvent, Web};
 
 /// How long a page may take to load and draw before Althar gives up on it.
@@ -140,9 +140,29 @@ pub fn take(web: &Web, shot: &Shot, listening: &[u16], within: Duration) -> Resu
             },
         )
         .map_err(|why| why.words())?;
-    let taken = drawn(web, page, shot, by, &heard);
+    web.send(ToHelper::Muted { page });
+    let taken = match drawn(web, page, shot, by, &heard) {
+        // Whatever it was at as the time ran out, it is that it took too long.
+        Err(_) if Instant::now() >= by => Err(late()),
+        taken => taken,
+    };
+    // It set off for somewhere else as it was drawn: what was taken isn't what was asked for.
+    let strayed = heard.try_iter().find_map(|event| match event {
+        PageEvent::Said(FromHelper::Refused {
+            url, going: true, ..
+        }) => Some(stray_words(&url, shot.canvas)),
+        _ => None,
+    });
+    let taken = strayed.map_or(taken, Err);
     web.close(page);
     taken
+}
+
+fn late() -> String {
+    format!(
+        "the page took longer than {} seconds to draw",
+        WITHIN.as_secs()
+    )
 }
 
 fn drawn(
@@ -152,12 +172,6 @@ fn drawn(
     by: Instant,
     heard: &mpsc::Receiver<PageEvent>,
 ) -> Result<Taken, String> {
-    let late = || {
-        format!(
-            "the page took longer than {} seconds to draw",
-            WITHIN.as_secs()
-        )
-    };
     let devtools = web.devtools(page).ok_or("the page closed")?;
     // Loaded: the main frame done loading, or why not.
     loop {

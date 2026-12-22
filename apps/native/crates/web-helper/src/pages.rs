@@ -366,6 +366,7 @@ fn page_in(message: &ToHelper) -> Option<PageId> {
         | ToHelper::Focus { page, .. }
         | ToHelper::Shown { page, .. }
         | ToHelper::Leaves { page, .. }
+        | ToHelper::Muted { page }
         | ToHelper::Devtools { page, .. }
         | ToHelper::Answer { page, .. }
         | ToHelper::Chosen { page, .. }
@@ -673,6 +674,7 @@ fn handle(message: ToHelper) {
         }),
         ToHelper::Focus { page, focused } => host(page, |host| host.set_focus(i32::from(focused))),
         ToHelper::Shown { page, shown } => host(page, |host| host.was_hidden(i32::from(!shown))),
+        ToHelper::Muted { page } => host(page, |host| host.set_audio_muted(1)),
         ToHelper::Leaves { page, leaves } => with_page(page, |_, shared| {
             shared.leaves.store(leaves, Ordering::SeqCst);
         }),
