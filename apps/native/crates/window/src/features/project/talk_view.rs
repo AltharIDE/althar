@@ -78,6 +78,7 @@ use crate::shared::composer::help_me_fix::{Fix, HelpMeFix};
 use crate::shared::composer::kit;
 use crate::shared::composer::plan_it::{AskSession, PlansAsked, plan_it};
 use crate::shared::conversation::composer::Sending;
+use crate::shared::conversation::moving::{messages_of, moving};
 use crate::shared::conversation::quote_selected::quote_selected;
 use crate::shared::conversation::{Composing, Hears};
 use crate::shared::dictation::view::dictating;
@@ -1249,6 +1250,8 @@ impl Render for TalkScreen {
             focus.focus(window, cx);
         }
         let count = made.blocks.len();
+        let moves = messages_of(&made.blocks);
+        let queued = self.model.queued(&head, &self.model.items());
         let earlier = (
             self.earlier.reading(),
             self.earlier.failed().map(str::to_owned),
@@ -1359,7 +1362,10 @@ impl Render for TalkScreen {
         }));
         under(
             el(&STYLES, "coordinatorFace")
-                .element(ThreadShellProvider::new(shell, face))
+                .element(ThreadShellProvider::new(
+                    shell,
+                    moving(self.model.thread_id(), &queued, moves, face),
+                ))
                 .children(
                     self.opened
                         .lightbox()
