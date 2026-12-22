@@ -5,54 +5,10 @@
 //! halved until its blur is a few pixels wide, so the blur costs as little for a wide one as for a narrow one. All of it
 //! is made when a box first shows, and its textures are let go with the last.
 
-use bytemuck::{Pod, Zeroable};
-use gpui::{Backdrop, Bounds, Corners, DevicePixels, ScaledPixels, Size};
+use gpui::{Backdrop, BackdropParams, BackdropPlan, DevicePixels, Size};
 
 /// Written after either of the renderer's own shaders, whose functions it calls.
 pub(crate) const SHADERS: &str = include_str!("shaders_backdrop.wgsl");
-
-/// The widest a blur is drawn, in the pixels it is drawn in: what is wider is drawn smaller.
-const WIDEST: f32 = 4.;
-
-/// Textures are made this many pixels larger than they need be at most, so a box that grows as it opens keeps them.
-const GRAIN: u32 = 64;
-
-/// As `BackdropParams` in shaders_backdrop.wgsl.
-#[repr(C)]
-#[derive(Clone, Copy, Default, Pod, Zeroable)]
-struct Params {
-    source: [f32; 4],
-    size: [f32; 2],
-    direction: [f32; 2],
-    bounds: [f32; 4],
-    content_mask: [f32; 4],
-    rounding: [f32; 4],
-    corner_radii: [f32; 4],
-    rounding_radii: [f32; 4],
-    viewport_size: [f32; 2],
-    sigma: f32,
-    saturation: f32,
-    opacity: f32,
-    pad: [u32; 3],
-}
-
-fn corners(corners: Corners<ScaledPixels>) -> [f32; 4] {
-    [
-        corners.top_left.as_f32(),
-        corners.top_right.as_f32(),
-        corners.bottom_right.as_f32(),
-        corners.bottom_left.as_f32(),
-    ]
-}
-
-fn rectangle(bounds: Bounds<ScaledPixels>) -> [f32; 4] {
-    [
-        bounds.origin.x.as_f32(),
-        bounds.origin.y.as_f32(),
-        bounds.size.width.as_f32(),
-        bounds.size.height.as_f32(),
-    ]
-}
 
 struct Target {
     texture: wgpu::Texture,
@@ -248,75 +204,31 @@ impl Backdrops {
         backdrop: &Backdrop,
         size: Size<DevicePixels>,
     ) -> Option<Blurred> {
-        let frame = self.frame.as_ref()?.view.clone();
-        let viewport = [size.width.0 as f32, size.height.0 as f32];
-        let [x, y, width, height] = rectangle(backdrop.bounds);
-        let (left, top) = (x.max(0.).floor(), y.max(0.).floor());
-        let right = (x + width).min(viewport[0]).ceil();
-        let bottom = (y + height).min(viewport[1]).ceil();
-        if right <= left || bottom <= top {
-            return None;
-        }
-        let within = [left, top, right - left, bottom - top];
-
-        let mut sigma = backdrop.blur_radius.as_f32();
-        let mut source = within;
-        let mut from = frame;
-        let mut level = 0;
-        // Halved once at least, so there is something of its own to blur.
-        while level == 0 || sigma > WIDEST {
-            let half = [(source[2] / 2.).ceil(), (source[3] / 2.).ceil()];
+        let plan = backdrop.plan(size)?;
+        let mut from = self.frame.as_ref()?.view.clone();
+        for (level, half) in plan.halves.iter().enumerate() {
             let levels = self.levels.get_mut(index)?;
-            let target = fitting(device, self.format, levels.halved.get(level), half);
-            if let Some(target) = target {
+            if let Some(target) = fitting(device, self.format, levels.halved.get(level), *half) {
                 levels.halved.truncate(level);
                 levels.halved.push(target);
             }
             let to = levels.halved.get(level)?.view.clone();
-            let params = Params {
-                source,
-                size: half,
-                ..Params::default()
-            };
-            let bound = self.bind(device, queue, params, &from);
-            pass(encoder, &self.halve, &bound, &to, half);
-            (from, source) = (to, [0., 0., half[0], half[1]]);
-            sigma /= 2.;
-            level += 1;
+            let bound = self.bind(device, queue, plan.halve(level, false), &from);
+            pass(encoder, &self.halve, &bound, &to, *half);
+            from = to;
         }
-        let size = [source[2], source[3]];
+        let size = plan.blurred();
         let levels = self.levels.get_mut(index)?;
-        levels.halved.truncate(level);
+        levels.halved.truncate(plan.halves.len());
         if let Some(target) = fitting(device, self.format, levels.across.as_ref(), size) {
             levels.across = Some(target);
         }
         let across = levels.across.as_ref()?.view.clone();
-        for (direction, from, to) in [([1., 0.], &from, &across), ([0., 1.], &across, &from)] {
-            let params = Params {
-                size,
-                direction,
-                sigma: sigma.max(0.1),
-                ..Params::default()
-            };
-            let bound = self.bind(device, queue, params, from);
+        for (down, from, to) in [(false, &from, &across), (true, &across, &from)] {
+            let bound = self.bind(device, queue, plan.blur(down), from);
             pass(encoder, &self.blur, &bound, to, size);
         }
-        // A half of an odd side covers half a pixel more than the side has.
-        let covers = (1_u32 << level) as f32;
-        let params = Params {
-            source: [left, top, size[0] * covers, size[1] * covers],
-            size,
-            bounds: rectangle(backdrop.bounds),
-            content_mask: rectangle(backdrop.content_mask.bounds),
-            rounding: rectangle(backdrop.rounding.bounds),
-            corner_radii: corners(backdrop.corner_radii),
-            rounding_radii: corners(backdrop.rounding.corner_radii),
-            viewport_size: viewport,
-            saturation: backdrop.saturation,
-            opacity: backdrop.opacity,
-            ..Params::default()
-        };
-        Some(Blurred(self.bind(device, queue, params, &from)))
+        Some(Blurred(self.bind(device, queue, plan.draw(), &from)))
     }
 
     /// Lays a box's blur in it.
@@ -337,7 +249,7 @@ impl Backdrops {
         let Some(frame) = &self.frame else { return };
         let size = [frame.texture.width() as f32, frame.texture.height() as f32];
         let view = frame.view.clone();
-        let bound = self.bind(device, queue, Params::default(), &view);
+        let bound = self.bind(device, queue, BackdropParams::default(), &view);
         pass(encoder, &self.present, &bound, window, size);
     }
 
@@ -345,21 +257,21 @@ impl Backdrops {
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        params: Params,
+        params: BackdropParams,
         source: &wgpu::TextureView,
     ) -> wgpu::BindGroup {
         if self.uniforms.len() <= self.taken {
             self.uniforms
                 .push(device.create_buffer(&wgpu::BufferDescriptor {
                     label: Some("backdrop_params"),
-                    size: size_of::<Params>() as u64,
+                    size: size_of::<BackdropParams>() as u64,
                     usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
                     mapped_at_creation: false,
                 }));
         }
         let uniform = &self.uniforms[self.taken];
         self.taken += 1;
-        queue.write_buffer(uniform, 0, bytemuck::bytes_of(&params));
+        queue.write_buffer(uniform, 0, params.as_bytes());
         device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("backdrop_bind_group"),
             layout: &self.layout,
@@ -414,7 +326,7 @@ fn fitting(
     kept: Option<&Target>,
     size: [f32; 2],
 ) -> Option<Target> {
-    let [width, height] = size.map(|side| (side as u32).max(1).next_multiple_of(GRAIN));
+    let (width, height) = BackdropPlan::texture_size(size);
     let fits =
         kept.is_some_and(|kept| (kept.texture.width(), kept.texture.height()) == (width, height));
     (!fits).then(|| texture(device, format, "backdrop_level", width, height))

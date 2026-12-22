@@ -93,8 +93,8 @@ pub fn card(id: &ElementId, shape: Shape, current: bool, on_open: Option<Open>) 
     })
 }
 
-/// A card's or row's title: with `on_open`, the button that opens the card; without, its words. At most two lines show,
-/// and the whole of it is its `title`.
+/// A card's or row's title: with `on_open`, the button that opens the card; without, its words. At most two lines show; the whole
+/// title is said where the pointer rests.
 pub fn card_title(
     card: &ElementId,
     title: SharedString,

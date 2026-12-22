@@ -96,6 +96,8 @@ pub struct BoardCardProps {
     pub why_one_line: bool,
     /// A command it asks to run, said after `why` on the same one line, short: its first command.
     pub command: Option<SharedString>,
+    /// The command whole, said where the pointer rests on the line; without it, `command`.
+    pub command_whole: Option<SharedString>,
     /// What went wrong, where something did: said as a problem, in place of `why`.
     pub problem: Option<SharedString>,
     /// Its steps, where it has some worth seeing.
@@ -376,7 +378,10 @@ impl RenderOnce for BoardCard {
             (None, Some(command), why) => Some(
                 el(&STYLES, "asks")
                     .tag("p")
-                    .attr("title", command.clone())
+                    .attr(
+                        "title",
+                        props.command_whole.unwrap_or_else(|| command.clone()),
+                    )
                     .text(format!("{} ", why.unwrap_or_default()))
                     .child(El::new().tag("code").text(first_of(&command))),
             ),
@@ -399,6 +404,7 @@ impl RenderOnce for BoardCard {
                 };
                 el(&STYLES, tone)
                     .tag("span")
+                    .attr("title", mark.says.clone())
                     .on(div()
                         .id((id.clone(), SharedString::from(format!("mark-{at}"))))
                         .role(Role::ListItem))

@@ -117,7 +117,7 @@ test('a task’s run opens beside its thread, isolated; a comment pointed on it 
     await expect(open).toBeVisible()
     const address = (await open.getAttribute('aria-label'))?.replace('Open ', '') ?? ''
     await open.click()
-    const panel = page.getByRole('complementary', { name: 'Page' })
+    let panel = page.getByRole('complementary', { name: 'Page' })
     await expect(panel.getByRole('textbox', { name: 'Address' })).toHaveValue(address)
     await expect.poll(() => inside.run<string>('document.title')).toBe('Refunds')
     // The thread and its composer stay beside it, and the page is laid on its panel's place.
@@ -168,7 +168,7 @@ test('a task’s run opens beside its thread, isolated; a comment pointed on it 
     await panel.screenshot({ path: 'test-results/browser-commenting.png', animations: 'disabled' })
     await box.press('Enter')
     // It waits in the composer with its crop and number; pointed at, its card says what the lead will get.
-    const chip = page.getByRole('button', { name: 'Comment 1: Say what happened: too many refunds at once.' })
+    let chip = page.getByRole('button', { name: 'Comment 1: Say what happened: too many refunds at once.' })
     await expect(chip).toBeVisible()
     await expect.poll(() => showsCrop(chip)).toBe(true)
     await expect.poll(() => inside.run<number>('document.querySelectorAll("althar-overlay").length')).toBe(1)
@@ -179,7 +179,10 @@ test('a task’s run opens beside its thread, isolated; a comment pointed on it 
     await page.mouse.move(10, 10)
 
     // Reloading the renderer brings back the chip and its crop before anything is sent.
+    // (Found again in it: the native app's is another window.)
     page = await inside.windowAgain()
+    panel = page.getByRole('complementary', { name: 'Page' })
+    chip = page.getByRole('button', { name: 'Comment 1: Say what happened: too many refunds at once.' })
     await expect(chip).toBeVisible()
     await expect.poll(() => showsCrop(chip)).toBe(true)
     await chip.screenshot({ path: 'test-results/browser-comment-restored.png' })
@@ -328,7 +331,7 @@ test('from the coordinator, the project’s run opens beside its conversation, t
     const address = (await open.getAttribute('aria-label'))?.replace('Open ', '') ?? ''
     await open.click()
     // The project goes to its conversation, and the page opens beside it, in the project's own session.
-    const panel = page.getByRole('complementary', { name: 'Page' })
+    let panel = page.getByRole('complementary', { name: 'Page' })
     await expect(panel.getByRole('textbox', { name: 'Address' })).toHaveValue(address)
     await expectPanes(page, { conversation: true, board: false })
     await expect.poll(() => inside.run<string>('document.title')).toBe('Refunds')
@@ -347,6 +350,7 @@ test('from the coordinator, the project’s run opens beside its conversation, t
     if (app.kind === 'electron') {
       await page.keep('althar.pages', '{}')
       page = await inside.windowAgain()
+      panel = page.getByRole('complementary', { name: 'Page' })
       await expectPanes(page, { conversation: true, board: false })
       await expect.poll(() => inside.drawn()).toBeNull()
     } else await panel.getByRole('button', { name: 'Close' }).click()
@@ -368,9 +372,11 @@ test('from the coordinator, the project’s run opens beside its conversation, t
     // ⋯ closed by Escape leaves its button focused, its tooltip over the page's bar under it: off it, the tooltip goes.
     await page.blur()
     await panel.getByRole('button', { name: 'Open as a tab' }).click()
-    const tab = page.getByRole('list', { name: 'Pages' }).getByRole('button', { name: 'Refunds', exact: true })
+    let tab = page.getByRole('list', { name: 'Pages' }).getByRole('button', { name: 'Refunds', exact: true })
     await expect(tab).toHaveAttribute('aria-current', 'page')
     page = await inside.windowAgain()
+    panel = page.getByRole('complementary', { name: 'Page' })
+    tab = page.getByRole('list', { name: 'Pages' }).getByRole('button', { name: 'Refunds', exact: true })
     await expect(tab).toHaveAttribute('aria-current', 'page')
     await expect(panel.getByRole('textbox', { name: 'Address' })).toHaveValue(address)
     await expect.poll(() => onItsPlace(inside, panel)).toBe(true)
@@ -388,8 +394,9 @@ test('the page takes its own keys to load again and go back and forward, and one
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
   const repo = repository(home)
   const server = createServer((request, response) => {
+    const place = ['/one', '/two', '/other'].find((one) => one === request.url) ?? 'Elsewhere'
     response.writeHead(200, { 'content-type': 'text/html' })
-    response.end(`<title>${request.url}</title><h1>${request.url}</h1>`)
+    response.end(`<title>${place}</title><h1>${place}</h1>`)
   })
   await new Promise<void>((listening) => server.listen(0, '127.0.0.1', listening))
   const at = `http://localhost:${(server.address() as AddressInfo).port}`

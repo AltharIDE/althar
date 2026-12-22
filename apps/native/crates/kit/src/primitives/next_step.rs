@@ -6,23 +6,19 @@
 use std::rc::Rc;
 
 use gpui_kit::{
-    AnyElement, App, ElementId, FontWeight, IntoElement, ParentElement, Refineable, RenderOnce,
-    SharedString, StyleRefinement, Styled, Window, div, prelude::FluentBuilder as _, px,
+    AnyElement, App, ElementId, IntoElement, ParentElement, RenderOnce, SharedString,
+    StyleRefinement, Styled, Window, prelude::FluentBuilder as _,
 };
 
 use crate::{
-    ActiveTheme,
-    control::edge,
     css::{El, Module, el},
     foundations::{Icon, IconName},
     primitives::{
-        Button, ButtonSize, ButtonVariant, SplitButton,
-        handlers::Then,
-        overlay::OpenWith,
-        provide::{Provide, provided},
+        Button, ButtonSize, ButtonVariant, SplitButton, handlers::Then, overlay::OpenWith,
     },
-    theme::colour,
 };
+
+static STYLES: Module = Module::new("primitives/NextStep/NextStep.module.css");
 
 /// A card's strip: one next step, or two side by side, the violet one last.
 #[derive(IntoElement)]
@@ -59,36 +55,11 @@ impl Styled for NextSteps {
 }
 
 impl RenderOnce for NextSteps {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
-        let line = colour(cx.theme().tokens.line);
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         let steps = el(&STYLES, "steps").refine(&self.style);
-        // `.step + .step { box-shadow: inset 1px 0 0 var(--line) }`: a hairline between two, under what each shows.
-        self.children
-            .into_iter()
-            .enumerate()
-            .fold(steps, |steps, (index, step)| {
-                steps.element(
-                    div()
-                        .flex()
-                        .flex_1()
-                        .min_w(px(0.))
-                        .when(index > 0, |part| {
-                            part.shadow(vec![gpui_kit::BoxShadow {
-                                offset: gpui_kit::point(px(1.), px(0.)),
-                                ..edge(0., line)
-                            }])
-                        })
-                        .child(Provide::new(Rc::new(InStrip), step)),
-                )
-            })
+        self.children.into_iter().fold(steps, El::element)
     }
 }
-
-static STYLES: Module = Module::new("primitives/NextStep/NextStep.module.css");
-
-/// Said by a strip to the steps in it: what its module says of them is for the steps in a strip (`.steps .press`),
-/// and one standing alone is a small quiet button of its own size.
-struct InStrip;
 
 type MakeMenu = Box<dyn FnOnce(OpenWith) -> AnyElement>;
 
@@ -189,27 +160,17 @@ impl Styled for NextStep {
 impl RenderOnce for NextStep {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         let Some(on_press) = self.on_press else {
-            // `.words`: the card's own link, its words and an arrow. Its elements are the web's, so a card's rule
-            // for its strip reaches the arrow (`.card:hover .strip svg`).
-            return el(
-                &STYLES,
-                match self.signal {
-                    true => "step words signal",
-                    false => "step words",
-                },
-            )
-            .tag("span")
-            .refine(&self.style)
-            .text(self.words)
-            .child(
-                El::new()
-                    .tag("svg")
-                    .styling(Icon::new(IconName::Arrow).size(11.)),
-            )
-            .into_any_element();
+            return el(&STYLES, "step words")
+                .tag("span")
+                .when(self.signal, |step| step.class(&STYLES, "signal"))
+                .refine(&self.style)
+                .text(self.words)
+                .child(
+                    El::new()
+                        .tag("svg")
+                        .styling(Icon::new(IconName::Arrow).size(11.)),
+                );
         };
-        let mut step = div().flex().flex_1().min_w(px(0.));
-        step.style().refine(&self.style);
         let words = match (self.busy, self.doing) {
             (true, Some(doing)) => doing,
             _ => self.words,
@@ -219,54 +180,46 @@ impl RenderOnce for NextStep {
             cx.stop_propagation();
             on_press(window, cx);
         };
-        let in_strip = provided::<InStrip>().is_some();
-        // The module's classes, as the web gives them.
-        let (classes, more) = match self.signal {
-            true => ("press signal", "press more signal"),
-            false => ("press", "press more"),
-        };
-        let act = step.relative();
+        let step = el(&STYLES, "step act").tag("span").refine(&self.style);
         match self.menu {
             Some((menu, more_label)) => {
-                // The split's main half is named by its words: SplitButton takes no name of its own yet.
-                let split = SplitButton::new(self.id, words, more_label)
+                let mut split = SplitButton::new(self.id, words, more_label)
                     .size(ButtonSize::Small)
                     .variant(ButtonVariant::Quiet)
                     .busy(self.busy)
                     .disabled(self.disabled)
-                    .when(in_strip, |split| split.strip(self.signal).flex_1())
+                    .class(&STYLES, "split")
+                    .main_class(&STYLES, "press")
+                    .more_class(&STYLES, "press")
+                    .more_class(&STYLES, "more")
                     .on_click(move |_, window, cx| press(window, cx))
-                    .menu(menu)
-                    .main_class(&STYLES, classes)
-                    .more_class(&STYLES, more)
-                    .min_w(px(0.));
-                act.child(split).into_any_element()
+                    .menu(menu);
+                if self.signal {
+                    split = split
+                        .main_class(&STYLES, "signal")
+                        .more_class(&STYLES, "signal");
+                }
+                if let Some(label) = self.label {
+                    split = split.name(label);
+                }
+                step.element(split)
             }
             None => {
                 let mut button = Button::new(self.id, words)
                     .size(ButtonSize::Small)
                     .variant(ButtonVariant::Quiet)
-                    .class(&STYLES, classes)
                     .busy(self.busy)
                     .disabled(self.disabled)
+                    .class(&STYLES, "press")
                     .on_click(move |_, window, cx| press(window, cx))
-                    .when(self.arrow, |button| button.trailing_icon(IconName::Arrow))
-                    .when(in_strip, |button| {
-                        button
-                            .strip(self.signal)
-                            .flex_1()
-                            .justify_center()
-                            .min_w(px(0.))
-                            .h(px(36.))
-                            .px(px(14.))
-                            .rounded(px(0.))
-                            .text_size(px(12.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                    });
+                    .when(self.arrow, |button| button.trailing_icon(IconName::Arrow));
+                if self.signal {
+                    button = button.class(&STYLES, "signal");
+                }
                 if let Some(label) = self.label {
                     button = button.aria_label(label);
                 }
-                act.child(button).into_any_element()
+                step.element(button)
             }
         }
     }
