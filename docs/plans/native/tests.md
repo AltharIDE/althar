@@ -393,7 +393,7 @@ Of the 159 `locator()` calls, 17 are `locator('html')` for the theme and 22 are 
 
 ### 2.5 Portability tiers
 
-**Moved (22 Dec 2026):** 58 specs, 47 of them T1, run through the shared driver (`e2e/driver`), whole on Electron, and on the
+**Moved (22 Dec 2026):** 64 specs, 47 of them T1, run through the shared driver (`e2e/driver`), whole on Electron, and on the
 native app with `ALTHAR_E2E_APP=native`, where each now starts at the welcome and goes as far as the native screens do.
 Left of T1: `markdown`, `real`, `realTimings` and `realTools`, which start Electron themselves, and `fullScreen`, which tells
 Electron's window it went full screen.
