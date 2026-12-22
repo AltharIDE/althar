@@ -55,7 +55,7 @@ pub enum Extent {
 
 const MIDDLE: Place = Place::share(0.5);
 
-fn word<'a>(term: &'a Term) -> Option<&'a str> {
+fn word(term: &Term) -> Option<&str> {
     match term {
         Term::Ident(word) => Some(word),
         _ => None,
