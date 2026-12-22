@@ -264,7 +264,7 @@ impl Here {
             cx.foreground_executor().clone(),
         );
         let options = Options {
-            // The store kept on disk between launches comes with the kit's SQLite (wave 2).
+            // Read again at each launch, as Electron's window does, whose store is kept in memory alone (`keptFor`).
             kept: None,
             pages: Pages {
                 items: Some(ITEMS_PAGE),
