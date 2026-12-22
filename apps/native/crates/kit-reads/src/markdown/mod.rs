@@ -145,13 +145,6 @@ impl Markdown {
         }
     }
 
-    /// A class of the consumer's module on its root, as its `className`: what it sets of the type is what the words
-    /// inherit.
-    pub fn class(mut self, module: &'static Module, class: &'static str) -> Markdown {
-        self.class = Some((module, class));
-        self
-    }
-
     /// Only the top-level blocks from `from` up to `to`.
     pub fn range(mut self, from: Option<usize>, to: Option<usize>) -> Markdown {
         self.props.from = from;
@@ -174,7 +167,8 @@ impl Markdown {
         self
     }
 
-    /// `className`: a class of what holds it, whose CSS reads the text's own blocks (`.words > *`).
+    /// `className`: a class of what holds it, whose CSS reads the text's own blocks (`.words > *`). What it sets of the
+    /// type is what the words inherit.
     pub fn class(mut self, module: &'static Module, class: &'static str) -> Markdown {
         self.class = Some((module, class));
         self
