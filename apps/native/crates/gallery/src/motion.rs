@@ -863,6 +863,21 @@ fn file(
                 };
                 rest.bounds.origin -= point(whole(0, size.width), whole(1, size.height));
             }
+            // In something still scaled as it went (a card that shrinks away), it is read there, its own move alone undone.
+            if let (Some(moves), Some(last)) = (rest.moves, drawn.last()) {
+                let side = f32::from(last.laid.size.width) * moves.scale;
+                let around = f32::from(last.bounds.size.width) / side.max(f32::EPSILON);
+                if side > 0. && (around - 1.).abs() > 0.0005 {
+                    let size = last.laid.size;
+                    let by = |at: usize, side: Pixels| {
+                        px((moves.shift[at] + moves.shift[at + 2] * f32::from(side)) * around)
+                    };
+                    rest.bounds = Bounds::centered_at(
+                        last.bounds.center() - point(by(0, size.width), by(1, size.height)),
+                        size.map(|side| side * around),
+                    );
+                }
+            }
             // A pseudo-element's own transform is all the web reads of it: gone, it rests at none.
             if rest.looped.is_some_and(|looped| looped.pseudo) {
                 rest.bounds = drawn.last()?.bounds;
@@ -899,6 +914,17 @@ fn file(
                 .is_some_and(|first| all.any(|turned| (turned - first).abs() > 0.0001))
         })
         .collect();
+    // What a component turns, likewise, where its turn changed.
+    let turning: HashSet<&Key> = moving
+        .iter()
+        .map(|(key, ..)| *key)
+        .filter(|key| {
+            let mut all =
+                (recorder.samples.iter()).filter_map(|(_, read)| read.get(*key)?.looped?.rotate);
+            all.next()
+                .is_some_and(|first| all.any(|turned| (turned - first).abs() > 0.01))
+        })
+        .collect();
     let samples: Vec<Value> = recorder
         .samples
         .iter()
@@ -927,7 +953,7 @@ fn file(
                                 own * looped.starts.unwrap_or(1.)
                             }
                             Some(own) => own,
-                            None if looped.pseudo => 1.,
+                            None if looped.pseudo || turning.contains(key) => 1.,
                             None => scale,
                         },
                         row.opacity * looped.opacity.unwrap_or(1.),
