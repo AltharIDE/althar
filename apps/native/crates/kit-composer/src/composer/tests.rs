@@ -584,6 +584,75 @@ mod dictation {
         change(&mut log.borrow_mut());
     }
 
+    /// The wheel turned by `down` px over the middle of the field.
+    fn wheel(down: f32, cx: &mut VisualTestContext) {
+        let field = with_role(Role::MultilineTextInput, cx).remove(0).bounds;
+        cx.simulate_event(gpui_kit::ScrollEvent {
+            position: field.center(),
+            delta: gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-down))),
+            ..Default::default()
+        });
+        (0..3).for_each(|_| frame(cx));
+    }
+
+    /// The first and the last of the words arriving that are in sight of the field, by their number.
+    fn in_sight(cx: &mut VisualTestContext) -> (u32, u32) {
+        let lines = cx.update(|window, _| althar_kit::observe::painted_text(window));
+        let numbers: Vec<u32> = (lines.iter())
+            .filter(|line| {
+                let shown = line.bounds.intersect(&line.content_mask).size.height;
+                shown > line.bounds.size.height / 2.
+            })
+            .flat_map(|line| line.text.split_whitespace())
+            .filter_map(|word| word.strip_prefix('w')?.parse().ok())
+            .collect();
+        (numbers[0], numbers[numbers.len() - 1])
+    }
+
+    /// The newest words arriving stay in sight; the wheel over the field scrolls them, further words then leave them
+    /// where they are, and they are followed again from their end.
+    #[test]
+    fn keeps_the_newest_words_in_sight_as_they_arrive_until_scrolled_up_from() {
+        let words = |to: u32| -> SharedString {
+            (1..=to)
+                .map(|at| format!("w{at}"))
+                .collect::<Vec<_>>()
+                .join(" ")
+                .into()
+        };
+        let log = log();
+        let hear = |to: u32| {
+            set(&log, |log| {
+                log.dictation = Some(Dictation {
+                    interim: Some(words(to)),
+                    ..listening()
+                });
+            });
+        };
+        hear(900);
+        let mut app = app();
+        let cx = open(&mut app, host(&log, |_, _| {}, |c, _| c));
+        (0..3).for_each(|_| frame(cx));
+        assert_eq!(in_sight(cx).1, 900);
+        hear(960);
+        (0..3).for_each(|_| frame(cx));
+        let (first, last) = in_sight(cx);
+        assert_eq!(last, 960);
+        // Scrolled up, it shows earlier words, and more of them coming moves nothing.
+        wheel(-100., cx);
+        let up = in_sight(cx);
+        assert!(up.0 < first && up.1 < last, "{up:?} of {:?}", (first, last));
+        hear(1100);
+        (0..3).for_each(|_| frame(cx));
+        assert_eq!(in_sight(cx), up);
+        // Back at the end, it follows them again.
+        wheel(5000., cx);
+        assert_eq!(in_sight(cx).1, 1100);
+        hear(1200);
+        (0..3).for_each(|_| frame(cx));
+        assert_eq!(in_sight(cx).1, 1200);
+    }
+
     #[test]
     fn puts_the_cursor_after_the_draft_it_comes_back_with() {
         let log = log();

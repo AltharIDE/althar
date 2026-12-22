@@ -52,12 +52,14 @@ use crate::features::board::screen::BoardScreen;
 use crate::features::browser::host::{opens, reopens};
 use crate::features::browser::opener::{ConversationRuns, PageRun, run_cards_of};
 use crate::features::canvases::opening::ask_to_open;
+use crate::features::task::changes::ran_last;
 use crate::features::task::composer_view::{AsideParts, RUNS, merging_back, merging_pills};
 use crate::features::task::screen::{TaskScreen, open_artifacts};
 use crate::features::team::ChangesTeam;
 use crate::models::Earlier;
 use crate::navigation::{At, Place, place::ProjectSearch};
 use crate::shared::cards::run_of::{RunOpen, fix_of, printed_by};
+use crate::shared::code::bench::{BENCH, BenchWidth};
 use crate::shared::code::open_in::EditorKept;
 use crate::shared::code::view::{CodeBeside, editors_elsewhere};
 use crate::shared::composer::attachments::{Receiver, takes_images};
@@ -81,7 +83,7 @@ use crate::shared::models::view::{OnChoice, model_choice};
 use crate::shared::tasks::running::{pill_of, run_id_of};
 use crate::shared::thread::artifact_view::newest_in_blocks;
 use crate::shared::thread::blocks::Block;
-use crate::shared::thread::host_view::ThreadHost;
+use crate::shared::thread::host_view::{Over, ThreadHost};
 use crate::shared::thread::kit as thread_kit;
 use crate::shared::thread::view::{
     Answering, DrawAutomation, Draws, PartReads, ThreadAct, althar_mark, earlier_turns, ending_of,
@@ -157,6 +159,10 @@ pub struct TalkScreen {
     parts: PartReads,
     automations: Rc<AutomationCards>,
     opened: ThreadHost,
+    /// The width of what is open beside the conversation.
+    bench: Rc<BenchWidth>,
+    /// The board shows beside the conversation, and what is open goes over it (`BoardWorkbench`): the project draws it there.
+    over_board: bool,
     answers: BTreeMap<String, Answering>,
     /// The drafts whose plan the person asked for.
     asked: Rc<RefCell<PlansAsked>>,
@@ -292,6 +298,8 @@ impl TalkScreen {
             parts,
             automations: Rc::new(AutomationCards::new(workspace.clone(), project_id, &scope)),
             opened,
+            bench: Rc::new(BenchWidth::new(kept.clone(), BENCH, 1280., &scope)),
+            over_board: false,
             live,
             goes,
             model,
@@ -680,12 +688,52 @@ impl TalkScreen {
         self.goes.go(Place::on(workspace, at), cx);
     }
 
+    /// Whether the board shows beside the conversation.
+    pub fn set_over_board(&mut self, over: bool, cx: &mut Context<TalkScreen>) {
+        if std::mem::replace(&mut self.over_board, over) != over {
+            cx.notify();
+        }
+    }
+
+    /// Closes what is open beside the conversation: whether anything was.
+    pub fn close_opened(&self) -> bool {
+        self.opened.close()
+    }
+
+    /// A document, a file or code open beside the conversation, over the board where it shows there.
+    pub fn workbench(
+        &self,
+        over: Option<Over>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<(f32, AnyElement)> {
+        // An aside in the coordinator's place opens its own.
+        if !matches!(self.asides.open(), AsideOpen::Coordinator) {
+            return None;
+        }
+        let (width, drawn) = self.opened.workbench(
+            "talk-workbench",
+            &self.bench,
+            over,
+            Timestamp::now(),
+            &ran_last(&self.model.items()),
+            &|_| String::new(),
+            window,
+            cx,
+        )?;
+        let drawn = ThreadShellProvider::new(self.opened.shell(true), drawn);
+        Some((width, drawn.into_any_element()))
+    }
+
     pub fn beside(&self) -> Option<&AnyView> {
         self.beside.as_ref()
     }
 
     /// Shows `view` beside the conversation, or nothing.
     pub fn set_beside(&mut self, view: Option<AnyView>, cx: &mut Context<TalkScreen>) {
+        if view.is_some() {
+            self.opened.close_all();
+        }
         self.beside = view;
         cx.notify();
     }
@@ -1022,7 +1070,7 @@ impl TalkScreen {
 }
 
 impl Render for TalkScreen {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<TalkScreen>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<TalkScreen>) -> impl IntoElement {
         if let Some(thread) = self.thread.clone() {
             self.model.read(&thread);
         }
@@ -1121,12 +1169,18 @@ impl Render for TalkScreen {
             .under(true)
             .blocks(&self.blocks, list)
             .composer(self.composer.clone());
-        if let Some(beside) = &self.beside {
+        let opened = match self.over_board {
+            true => None,
+            false => self.workbench(None, window, cx),
+        };
+        if let Some((width, opened)) = opened {
+            face = face.panel_width(width).panel(opened);
+        } else if let Some(beside) = &self.beside {
             face = face.panel(div().size_full().child(beside.clone()).into_any_element());
         }
         under(
             el(&STYLES, "coordinatorFace")
-                .element(ThreadShellProvider::new(self.opened.shell(false), face))
+                .element(ThreadShellProvider::new(self.opened.shell(true), face))
                 .children(
                     self.opened
                         .lightbox()

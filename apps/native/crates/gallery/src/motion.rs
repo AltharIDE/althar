@@ -132,6 +132,8 @@ struct Recorder {
     ran_on: bool,
     /// Whether the last frame drawn asked for another.
     asked: usize,
+    /// Whether what the window shows changed as time last passed.
+    changed: bool,
     /// Each node's nearest recorded ancestor, as last drawn.
     parents: HashMap<Key, Key>,
     /// The name of each part kept by what it is, as last drawn.
@@ -149,6 +151,11 @@ struct Recorder {
     /// a transition eases them through the colours between, where a state that changes at once (a box ticked)
     /// paints the new ones in one frame.
     inks: HashMap<Key, (Inks, Option<Duration>, bool)>,
+    /// The nodes the last frame drew, and those drawn before it that it didn't.
+    here: HashSet<u64>,
+    gone: HashSet<u64>,
+    /// How many nodes went and came again.
+    again: u64,
 }
 
 impl Recorder {
@@ -197,9 +204,66 @@ impl Recorder {
         Ok(())
     }
 
+    /// A node that went and is drawn again (a menu closed and opened once more) is another, as the web's element made
+    /// anew is: what was sampled of it before is the one's that went, by the part it stands for.
+    fn come_again(&mut self, published: &Published) {
+        let now: HashSet<u64> = published.nodes.iter().map(|node| node.id).collect();
+        for id in &now {
+            if !self.gone.remove(id) {
+                continue;
+            }
+            let was = Key::Node(*id);
+            let alias = (self.samples.iter())
+                .find_map(|(_, read)| read.get(&was).and_then(|row| row.alias));
+            let Some(name) = alias else {
+                // Nothing the web would name: what holds it went with it, and says so.
+                for (_, read) in &mut self.samples {
+                    read.remove(&was);
+                }
+                continue;
+            };
+            self.again += 1;
+            let mut hasher = DefaultHasher::new();
+            ("again", self.again).hash(&mut hasher);
+            let went = Key::Kept(hasher.finish());
+            for (_, read) in &mut self.samples {
+                if let Some(row) = read.remove(&was) {
+                    read.insert(went.clone(), row);
+                }
+            }
+            for key in &mut self.seen {
+                if *key == was {
+                    *key = went.clone();
+                }
+            }
+            for parent in self.parents.values_mut() {
+                if *parent == was {
+                    *parent = went.clone();
+                }
+            }
+            if let Some(parent) = self.parents.get(&was).cloned() {
+                self.parents.insert(went.clone(), parent);
+            }
+            fn hand_on<V>(all: &mut HashMap<Key, V>, was: &Key, went: &Key) {
+                if let Some(value) = all.remove(was) {
+                    all.insert(went.clone(), value);
+                }
+            }
+            hand_on(&mut self.steps, &was, &went);
+            hand_on(&mut self.runs, &was, &went);
+            hand_on(&mut self.places, &was, &went);
+            hand_on(&mut self.inks, &was, &went);
+            self.names.insert(went, name);
+        }
+        let went: Vec<u64> = self.here.difference(&now).copied().collect();
+        self.gone.extend(went);
+        self.here = now;
+    }
+
     /// Notes each thing's box in a frame just drawn, a sample or one between two: a box that an animation moves
     /// changes frame after frame, and one laid out anew (its words changed, what is beside it grew) in one.
     fn watch(&mut self, published: &Published) {
+        self.come_again(published);
         let drawn = read(published);
         let laid: HashMap<&Key, Bounds<Pixels>> =
             drawn.iter().map(|(key, row)| (key, row.laid)).collect();
@@ -300,7 +364,9 @@ impl Recorder {
     /// The window's clock moved on. What a timer changes on the way shows from the first frame drawn after.
     fn tick(&mut self, by: Duration, tree: &mut Tree) -> Result<()> {
         let by = by + std::mem::take(&mut self.behind);
-        self.showing(Some(false), || tree.apply(&Op::Tick(by)))?;
+        self.changed |= self
+            .showing(Some(false), || tree.apply(&Op::Tick(by)))?
+            .changed;
         Ok(())
     }
 
@@ -434,8 +500,12 @@ impl Host for Sampled<'_, '_> {
     fn apply(&mut self, op: &Op) -> Result<plays::Done> {
         if let Op::Tick(by) = op {
             self.ticked = true;
+            self.recorder.changed = false;
             self.recorder.advance(*by, self.tree)?;
-            return Ok(plays::Done::default());
+            return Ok(plays::Done {
+                changed: self.recorder.changed,
+                ..plays::Done::default()
+            });
         }
         // Focus a play puts somewhere before anything else is there in the story's first frame: a script runs on until it
         // first waits, as each act of user-event's does.
@@ -520,6 +590,7 @@ pub fn capture(
         behind: Duration::ZERO,
         interactions: Vec::new(),
         asked: 0,
+        changed: false,
         ran_on: false,
         parents: HashMap::new(),
         names: HashMap::new(),
@@ -527,6 +598,9 @@ pub fn capture(
         runs: HashMap::new(),
         places: HashMap::new(),
         inks: HashMap::new(),
+        here: HashSet::new(),
+        gone: HashSet::new(),
+        again: 0,
     };
     // The trigger: the story's first frame, sampled once its play has done what it does before it waits.
     let mut tree = Tree::new(cx, window);
@@ -652,7 +726,12 @@ fn file(
                 Some(name) => (*name).to_owned(),
                 None => continue,
             },
-            Key::Node(_) => continue,
+            // A node gone by the end isn't one of the case's: the web names it as a part, by its class, where the kit
+            // says it (an overlay's panel).
+            Key::Node(id) => match alias(key).filter(|_| !index.contains_key(id)) {
+                Some(name) => name.to_owned(),
+                None => continue,
+            },
         };
         if moves_itself(recorder, key) {
             let count = counted.entry(base.clone()).or_default();
@@ -684,9 +763,10 @@ fn file(
                 (Some(&at), _) => {
                     json!({ "index": at, "role": nodes[at].role, "name": nodes[at].name })
                 }
-                // A node gone by the end isn't one of the case's: the web names it as a part, by its class, where
-                // the kit says it (an overlay's panel).
-                (None, Some(name)) => json!({ "part": name, "what": name, "gone": true }),
+                (None, Some(_)) => {
+                    let name = &renamed[key];
+                    json!({ "part": name, "what": name, "gone": true })
+                }
                 (None, None) => continue,
             },
             Key::Part(_) | Key::Kept(_) => {
@@ -721,7 +801,7 @@ fn file(
     let keyed = |key: &Key| match key {
         Key::Node(id) => match index.get(id) {
             Some(at) => json!({ "index": at }),
-            None => json!({ "part": alias(key) }),
+            None => json!({ "part": renamed[key] }),
         },
         Key::Part(_) | Key::Kept(_) => json!({ "part": renamed[key] }),
     };
@@ -1320,12 +1400,16 @@ mod tests {
             ran_on: false,
             interactions: Vec::new(),
             asked: 0,
+            changed: false,
             parents: HashMap::new(),
             names: Default::default(),
             steps: Default::default(),
             runs: Default::default(),
             places: Default::default(),
             inks: Default::default(),
+            here: Default::default(),
+            gone: Default::default(),
+            again: 0,
         };
         assert!(!moves_itself(&recorded(&[100., 300., 300., 300.]), &key));
         assert!(moves_itself(&recorded(&[100., 200., 300., 300.]), &key));
@@ -1369,6 +1453,7 @@ mod tests {
             ran_on: false,
             interactions: Vec::new(),
             asked: 0,
+            changed: false,
             parents: Default::default(),
             names: Default::default(),
             steps: Default::default(),
@@ -1378,6 +1463,9 @@ mod tests {
                 .collect(),
             places: Default::default(),
             inks: Default::default(),
+            here: Default::default(),
+            gone: Default::default(),
+            again: 0,
         };
         assert!(moves_itself(&recorder, &fold));
         assert!(!moves_itself(&recorder, &under));

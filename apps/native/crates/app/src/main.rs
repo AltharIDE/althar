@@ -34,7 +34,6 @@ mod hotkey;
 mod instance;
 mod island;
 mod keys;
-mod link_drafts;
 mod menus;
 mod page_comments;
 mod page_runs;
@@ -43,6 +42,7 @@ mod picture;
 mod pictures;
 mod places;
 mod quitting;
+mod save_picture;
 mod setups;
 mod signals;
 mod task_folders;
@@ -62,7 +62,9 @@ use std::time::Instant;
 
 use althar_client::elsewhere::controller::Opening;
 use althar_client::{HERE, Workspaces};
-use althar_shell::links::{DraftLink, HeldLinks, LinkApp, LinkDoes, link_among};
+use althar_shell::links::{
+    DRAFT_LINK_TEXT, DraftLink, HeldLinks, LinkApp, LinkDoes, Refusal, link_among,
+};
 use althar_shell::places::pictures::Store;
 use althar_shell::places::task_folders::Starts;
 use althar_shell::preferences::Appearance;
@@ -74,6 +76,7 @@ use althar_shell::runtime::{Runtime, RuntimeOptions, ToRuntime};
 use althar_shell::services::{Services, ServicesOptions, packaged};
 use althar_shell::windows::{OPENS_AT, SMALLEST};
 use althar_window::features::report::words::About;
+use althar_window::features::tabs::link_drafts::{Drafted, Unread};
 use althar_window::features::workspaces::behind_view::set_update_hosts;
 use althar_window::features::workspaces::connect::Connect;
 use althar_window::features::workspaces::connect_view::ConnectWorkspace;
@@ -320,6 +323,7 @@ fn main() {
             elsewhere,
             window: RefCell::new(None),
             frame: RefCell::new(None),
+            opening: Cell::new(false),
             quitting: Cell::new(false),
             services,
             quit_state,
@@ -464,6 +468,8 @@ pub(crate) struct Shell {
     window: RefCell<Option<(AnyWindowHandle, Entity<WindowView>)>>,
     /// What the OS window holds: a window for each workspace it has shown.
     pub(crate) frame: RefCell<Option<Entity<Frame>>>,
+    /// A window is being opened, and isn't Althar's yet.
+    opening: Cell<bool>,
     /// Quitting: the runtime is stopping, and the app quits once it has.
     quitting: Cell<bool>,
     services: Arc<Services>,
@@ -625,6 +631,7 @@ impl Shell {
     }
 
     fn open_window(self: &Rc<Shell>, cx: &mut App) {
+        self.opening.set(true);
         // 1280×840, centred, never smaller than 880×600, as Electron's opens (althar_shell::windows).
         let (width, height) = window_size().unwrap_or(OPENS_AT);
         let bounds =
@@ -707,11 +714,13 @@ impl Shell {
             // stays alive in it, as GPUI can't hide or move an OS window once open.
             // The edge steps aside while it is in front, once the window's own update is over.
             let steps_aside = shell.clone();
+            let fronted = shell.services.clone();
             let frame = cx.new(|cx| {
                 cx.observe_window_activation(window, move |frame: &mut Frame, window, cx| {
                     let active = window.is_window_active();
                     hooks.focused(active.then(|| ATTENTION_HERE.to_owned()));
                     if active {
+                        fronted.usage().window_opened();
                         frame.shown().read(cx).came_forward(cx);
                     }
                     let shell = steps_aside.clone();
@@ -731,6 +740,7 @@ impl Shell {
         let shell = self.clone();
         cx.spawn(async move |cx: &mut AsyncApp| {
             let opened = opening.await;
+            shell.opening.set(false);
             if let Err(error) = &opened {
                 eprintln!("Althar's window didn't open: {error}");
             }
@@ -743,6 +753,7 @@ impl Shell {
                     pages::show_beside(view.clone(), cx);
                     pages::open_from(&view, shell.services.preferences().clone(), cx);
                 });
+                shell.services.usage().window_opened();
                 shell
                     .app_quit
                     .windows
@@ -760,9 +771,7 @@ impl Shell {
                     }
                 });
                 #[cfg(feature = "test-hooks")]
-                cx.update(|cx| {
-                    hooks::start(window, shell.clone(), shell.edge.borrow().clone(), cx)
-                });
+                cx.update(|cx| hooks::start(shell.clone(), cx));
                 #[cfg(not(feature = "test-hooks"))]
                 let _ = cx;
             }
@@ -1183,55 +1192,32 @@ impl Shell {
     }
 
     /// What a link does, the window open: it comes forward, and a draft link's project is found and its task drafted
-    /// in its composer (Electron's `althar:draft-link`, link_drafts.rs). Any other link, or none, brings the window
+    /// in its composer (Electron's `althar:draft-link`; the window's `features/tabs/link_drafts.rs`). Any other link, or none, brings the window
     /// forward as it was.
     fn link_does(self: &Rc<Shell>, does: LinkDoes, cx: &mut App) {
         self.forward(cx);
         let LinkDoes::Open(link) = does else {
             return;
         };
-        let (project, text) = match link {
-            DraftLink::Draft { project, text } => (project, text),
-            DraftLink::Refused { why } => {
-                self.services.log().info(
-                    "A link to Althar couldn't be followed",
-                    &[("why", format!("{why:?}").into())],
-                );
-                return;
+        let window = self.window.borrow();
+        let Some((_, view)) = window.as_ref() else {
+            return;
+        };
+        view.update(cx, |view, cx| match link {
+            DraftLink::Draft { project, text } => {
+                view.follow_link(Drafted { project, text }, cx);
             }
-        };
-        let Some(workspace) = self.workspaces.workspace(HERE) else {
-            return;
-        };
-        let finding = workspace
-            .calls()
-            .call::<althar_contract::calls::FindProjects>(althar_contract::FindProjectsPayload {
-                named: project,
-                extra: Default::default(),
-            });
-        let shell = self.clone();
-        cx.spawn(async move |cx: &mut AsyncApp| {
-            let found = finding.await;
-            cx.update(|cx| shell.link_found(found.ok(), &text, cx));
-        })
-        .detach();
-    }
-
-    /// What the workspace found for a draft link: one project, and its task is drafted in its composer and the project
-    /// opens (link_drafts.rs).
-    fn link_found(self: &Rc<Shell>, found: Option<Vec<String>>, text: &str, cx: &mut App) {
-        let followed = found.map(link_drafts::followed);
-        let Some(link_drafts::Followed::Drafted(project_id)) = followed else {
-            self.services.log().info(
-                "A link's project isn't one here, or is several",
-                &[("found", format!("{followed:?}").into())],
-            );
-            return;
-        };
-        link_drafts::draft_in(&self.drafts(), &project_id, text);
-        if let Some((_, view)) = self.window.borrow().as_ref() {
-            view.update(cx, |view, cx| view.go(Place::project(project_id), cx));
-        }
+            DraftLink::Refused { why } => {
+                let why = match why {
+                    Refusal::NoProject => Unread::NoProject,
+                    Refusal::TooLong => Unread::TooLong {
+                        most: DRAFT_LINK_TEXT,
+                    },
+                    Refusal::Command => Unread::Command,
+                };
+                view.link_unread(why, cx);
+            }
+        });
     }
 
     /// What the services told the window's thread.
@@ -1316,7 +1302,9 @@ impl Shell {
                 .update(cx, |_, window, _| window.activate_window())
                 .is_ok()
         });
-        if !shown {
+        #[cfg(feature = "test-hooks")]
+        hooks::came_forward();
+        if !shown && !self.opening.get() {
             self.open_window(cx);
         }
         cx.activate(true);
@@ -1336,6 +1324,8 @@ impl Shell {
             return;
         }
         *self.window.borrow_mut() = None;
+        // What it held goes with it: a question is asked in the window opened next, never in one gone.
+        *self.frame.borrow_mut() = None;
         computer::stop(words().main.processes.computer.window_closed);
         self.window_hooks.focused(None);
         if let Some(edge) = self.edge.borrow().clone() {
@@ -1343,9 +1333,17 @@ impl Shell {
         }
         // With no window left to draw, the background work starts all the same (Electron's `window-all-closed`).
         self.services.launch().first_screen();
-        self.app_quit
-            .windows
-            .store(0, std::sync::atomic::Ordering::SeqCst);
+        // Quit's question went with it: a Cancel, which brings a window back where nothing else keeps Althar in reach.
+        if !self.opening.get() {
+            self.app_quit
+                .windows
+                .store(0, std::sync::atomic::Ordering::SeqCst);
+        }
+        let asked = self.quit_state.window_closed();
+        // Another is on its way, asked for as this one went: Althar isn't left without one.
+        if asked || self.opening.get() {
+            return;
+        }
         if !self.quit_testing.without_asking {
             self.quit_state.last_closed();
             return;

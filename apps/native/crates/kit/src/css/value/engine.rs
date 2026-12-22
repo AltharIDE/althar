@@ -4,14 +4,14 @@
 use std::{rc::Rc, time::Duration};
 
 use althar_tokens::{CubicBezier, Easing, LinearPoint, Value as Token};
-use gpui_kit::{CursorStyle, GridTrack, Hsla, OverflowWrap, SharedString, TrackSize};
+use gpui_kit::{BorderStyle, CursorStyle, GridTrack, Hsla, OverflowWrap, SharedString, TrackSize};
 
 use crate::text::inline::{TextWrap, VerticalAlign, WhiteSpace, WordBreak};
 
 use super::{
     Css, Fade, Len, Reading, Term, colour_of, expand,
     layout::{auto_tracks, grid_tracks},
-    length, number, sides, terms, tracks,
+    length, line_of, number, sides, terms, tracks,
 };
 
 /// One property's `transition`.
@@ -65,11 +65,15 @@ impl Transform {
 }
 
 /// An angle (`90deg`, `-20deg`, `0.5turn`), in quarter turns clockwise.
-fn quarters(term: &Term) -> Option<f32> {
+fn quarters(term: &Term, reading: &Reading) -> Option<f32> {
     match term {
         Term::Number(zero) if *zero == 0. => Some(0.),
         Term::Dimension(degrees, unit) if unit == "deg" => Some(degrees / 90.),
         Term::Dimension(turns, unit) if unit == "turn" => Some(turns * 4.),
+        // Degrees by a number, as a fan turns each card by its place.
+        Term::Function(name, inner) if name == "calc" && inner.contains("deg") => {
+            Some(super::calc::calc_number(&inner.replace("deg", ""), reading)? / 90.)
+        }
         _ => None,
     }
 }
@@ -122,6 +126,8 @@ pub struct Extra {
     pub transition_duration: Option<Duration>,
     /// `transition-delay` set on its own, over every transition's.
     pub transition_delay: Option<Duration>,
+    /// `transition-timing-function` set on its own, over every transition's.
+    pub transition_easing: Option<Easing>,
     pub animation_duration: Option<Duration>,
     pub animation_delay: Option<Duration>,
     pub animation_count: Option<f32>,
@@ -134,7 +140,7 @@ pub struct Extra {
     /// of its box; `Some(None)` for `none`.
     pub clip: Option<Option<[Len; 4]>>,
     /// `mask-image`: how what it paints fades along its box; `Some(None)` for `none`.
-    pub fade: Option<Option<Fade>>,
+    pub fade: Option<Vec<Fade>>,
     /// `translate`, the property.
     pub translate: Option<(Len, Len)>,
     /// `transform-origin`, each a share of the box (0.5 its middle).
@@ -142,6 +148,16 @@ pub struct Extra {
     /// `outline`: its width and colour; a width of 0 for `none`.
     pub outline: Option<(f32, Option<Hsla>)>,
     pub outline_offset: Option<f32>,
+    /// `background-image`'s gradients, the top one first.
+    pub layers: Option<Vec<super::layers::Layer>>,
+    /// `background-position`, the first there is: what an animation moves the layers by.
+    pub layers_at: Option<[super::fade::Place; 2]>,
+    /// `mask-image`'s gradients where they aren't linear: they cut what `layers` paint, and nothing else it holds.
+    pub masks: Option<Vec<super::layers::Layer>>,
+    /// `background-clip: text`: the layers fill the words, and nothing behind them.
+    pub filled: bool,
+    /// How the outline's line is broken up.
+    pub outline_line: Option<BorderStyle>,
     /// `scroll-padding-top`, in px: what a scroller keeps clear at its top of what is scrolled into its view.
     pub scroll_padding_top: Option<f32>,
     pub cursor: Option<CursorStyle>,
@@ -369,6 +385,7 @@ fn transform(terms: &[Term], reading: &Reading) -> Option<Transform> {
         (Len::Px(px), Len::Percent(share)) | (Len::Percent(share), Len::Px(px)) => {
             Some(Len::Calc { px, share })
         }
+        (Len::Calc { px, share }, Len::Px(by)) => Some(Len::Calc { px: px + by, share }),
         _ => None,
     };
     for term in terms {
@@ -386,9 +403,23 @@ fn transform(terms: &[Term], reading: &Reading) -> Option<Transform> {
                 found.scale *= number(&args[0])?
             }
             ("scalex", 1) if number(&args[0])? >= 0. => found.across *= number(&args[0])?,
-            // A move written after a turn is along the turned axes, which isn't read.
-            ("translate" | "translatex" | "translatey" | "translate3d", _) if found.turns != 0. => {
-                return None;
+            // A move written after a turn is along the turned axes: read in pixels, not in shares of its box.
+            ("translate" | "translatex" | "translatey" | "translate3d", count)
+                if found.turns != 0. =>
+            {
+                let along = |at: usize| match len(at)? {
+                    Len::Px(px) => Some(px),
+                    _ => None,
+                };
+                let (x, y) = match (name.as_str(), count) {
+                    ("translatey", 1) => (0., along(0)?),
+                    ("translate" | "translatex", 1) => (along(0)?, 0.),
+                    ("translate" | "translate3d", 2 | 3) => (along(0)?, along(1)?),
+                    _ => return None,
+                };
+                let (sin, cos) = (found.turns * std::f32::consts::FRAC_PI_2).sin_cos();
+                found.x = add(found.x, Len::Px(x * cos - y * sin))?;
+                found.y = add(found.y, Len::Px(x * sin + y * cos))?;
             }
             ("translate" | "translatex", 1) => found.x = add(found.x, len(0)?)?,
             ("translatey", 1) => found.y = add(found.y, len(0)?)?,
@@ -397,7 +428,7 @@ fn transform(terms: &[Term], reading: &Reading) -> Option<Transform> {
                 found.y = add(found.y, len(1)?)?;
             }
             ("translatez", 1) => {}
-            ("rotate" | "rotatez", 1) => found.turns += quarters(&args[0])?,
+            ("rotate" | "rotatez", 1) => found.turns += quarters(&args[0], reading)?,
             _ => return None,
         }
     }
@@ -614,11 +645,39 @@ impl Css {
                 if read {
                     extra.transition_duration = None;
                     extra.transition_delay = None;
+                    extra.transition_easing = None;
                 }
                 read
             }
+            // A list is each transition's in turn, round again where there are more of them.
+            "transition-duration" | "transition-delay" if terms.contains(&Term::Comma) => {
+                let times: Option<Vec<Duration>> = (terms.split(|term| *term == Term::Comma))
+                    .map(|one| match one {
+                        [one] => time(one, reading),
+                        _ => None,
+                    })
+                    .collect();
+                let (Some(times), Some(transitions)) = (times, &mut extra.transitions) else {
+                    return Some(false);
+                };
+                for (transition, time) in transitions.iter_mut().zip(times.iter().cycle()) {
+                    match name {
+                        "transition-delay" => transition.delay = *time,
+                        _ => transition.duration = *time,
+                    }
+                }
+                match name {
+                    "transition-delay" => extra.transition_delay = None,
+                    _ => extra.transition_duration = None,
+                }
+                true
+            }
             "transition-duration" => set(&mut extra.transition_duration, one_time),
             "transition-delay" => set(&mut extra.transition_delay, one_time),
+            "transition-timing-function" => set(
+                &mut extra.transition_easing,
+                one.and_then(|term| easing(term, reading)),
+            ),
             "animation" => {
                 let read = set(&mut extra.animations, animations(terms, reading));
                 if read {
@@ -651,7 +710,7 @@ impl Css {
                 &mut extra.rotate,
                 match ident {
                     Some("none") => Some(0.),
-                    _ => one.and_then(quarters),
+                    _ => one.and_then(|term| quarters(term, reading)),
                 },
             ),
             // `inset()` of lengths and shares of the box, with square corners; `round`, and any other shape, isn't
@@ -673,13 +732,42 @@ impl Css {
                     _ => None,
                 },
             ),
-            "mask-image" | "-webkit-mask-image" => set(
-                &mut extra.fade,
-                match terms {
-                    [Term::Ident(none)] if none == "none" => Some(None),
-                    _ => Fade::read(terms, reading).map(Some),
-                },
-            ),
+            "background-image" => set(&mut extra.layers, super::layers::images(terms, reading)),
+            "background-clip" | "-webkit-background-clip" => {
+                extra.filled = ident == Some("text");
+                true
+            }
+            "background-size" | "background-position" | "background-repeat" => {
+                if name == "background-position" {
+                    extra.layers_at = super::layers::first_place(terms, reading);
+                }
+                match &mut extra.layers {
+                    Some(layers) => super::layers::lay(layers, name, terms, reading).is_some(),
+                    None => true,
+                }
+            }
+            "mask-image" | "-webkit-mask-image" | "mask" => match terms {
+                [Term::Ident(none)] if none == "none" => {
+                    (extra.fade, extra.masks) = (Some(Vec::new()), None);
+                    true
+                }
+                _ => {
+                    // Several are laid as `mask-composite: intersect` lays them, which is how the kit does.
+                    let fades: Option<Vec<Fade>> = terms
+                        .split(|term| *term == Term::Comma)
+                        .map(|mask| Fade::read(mask, reading))
+                        .collect();
+                    match fades {
+                        Some(fades) => {
+                            (extra.fade, extra.masks) = (Some(fades), None);
+                            true
+                        }
+                        None => set(&mut extra.masks, super::layers::images(terms, reading)),
+                    }
+                }
+            },
+            // Only `intersect` is written, and drawn.
+            "mask-composite" => ident == Some("intersect"),
             "translate" => {
                 let lens: Option<Vec<Len>> =
                     terms.iter().map(|term| length(term, reading)).collect();
@@ -725,7 +813,8 @@ impl Css {
                     match term {
                         Term::Ident(word) if word == "none" => none = true,
                         Term::Ident(style)
-                            if matches!(style.as_str(), "solid" | "auto" | "dashed") => {}
+                            if matches!(style.as_str(), "solid" | "auto" | "dashed" | "dotted") => {
+                        }
                         term => match (length(term, reading), colour_of(term, reading)) {
                             (Some(Len::Px(px)), _) => width = px,
                             (_, Some(read)) => colour = Some(read),
@@ -734,6 +823,7 @@ impl Css {
                     }
                 }
                 extra.outline = Some((if none { 0. } else { width }, colour));
+                extra.outline_line = terms.iter().find_map(line_of);
                 true
             }
             "outline-offset" => set(

@@ -35,4 +35,10 @@ function check(value: unknown) {
 }
 
 /** Playwright's `expect`, for a driver's locator as for its own. */
-export const expect = Object.assign(check, { poll: playwrightExpect.poll, soft: playwrightExpect.soft })
+export const expect = Object.assign(check, {
+  poll: playwrightExpect.poll,
+  soft: playwrightExpect.soft,
+  arrayContaining: (held: ReadonlyArray<unknown>): unknown => playwrightExpect.arrayContaining([...held]),
+  any: (made: unknown): unknown => playwrightExpect.any(made),
+  stringMatching: (said: string | RegExp): unknown => playwrightExpect.stringMatching(said),
+})

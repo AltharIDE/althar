@@ -1104,6 +1104,7 @@ mod tests {
             says: Vec::new(),
             place: (0, 0),
             within: None,
+            kept: None,
             node: None,
             interactive: None,
             spans: Vec::new(),
