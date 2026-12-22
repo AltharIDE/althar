@@ -518,6 +518,7 @@ fn card_kit(draw: &Draw, key: &str, task_id: &str, thread_id: &str, card: &Card)
         why: card.why.clone().map(SharedString::from),
         why_one_line: card.why_one_line,
         command: card.command.clone().map(SharedString::from),
+        command_whole: card.command_whole.clone().map(SharedString::from),
         problem: card.problem.clone().map(SharedString::from),
         track: card
             .track
