@@ -43,12 +43,14 @@ fn downloading(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
     } else {
         AgentInstallState::Idle
     };
+    let pressed = props.mock("onInstall");
     let given: AgentInstallProps = serde_json::from_value(json!({
         "name": "OpenCode", "brand": "opencode", "size": "45 MB",
     }))
     .expect("OpenCode's props read as AgentInstall's");
     AgentInstall::new(id, AgentInstallProps { state, ..given })
         .on_install(move |_, cx| {
+            pressed.call(());
             started.update(cx, |started, cx| {
                 *started = true;
                 cx.notify();

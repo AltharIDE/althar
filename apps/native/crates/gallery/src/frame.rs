@@ -16,7 +16,8 @@ use althar_kit::{
 };
 use gpui_kit::{
     AnyElement, App, Bounds, Context, Element, ElementId, GlobalElementId, InspectorElementId,
-    IntoElement, LayoutId, ParentElement, Pixels, Render, Styled, Window, div, px,
+    IntoElement, LayoutId, ParentElement, Pixels, Render, Styled, Window, div,
+    prelude::FluentBuilder as _, px,
 };
 
 use crate::{
@@ -37,6 +38,19 @@ thread_local! {
     static HELD_ASKS: Cell<usize> = const { Cell::new(0) };
     /// Whether anything but the view asked for the frame being drawn: an animation that still runs.
     static ANIMATING: Cell<bool> = const { Cell::new(false) };
+    /// How far up the page is moved under the window ([`raise`]).
+    static RAISED: Cell<Pixels> = const { Cell::new(px(0.)) };
+}
+
+/// Moves the page up under the window by `by`, for a play to press what is past the window's foot, as user-event
+/// presses an element wherever it is; back at 0.
+pub fn raise(by: Pixels) {
+    RAISED.set(by);
+}
+
+/// Whether the page is moved now, so nothing it draws is where it stands.
+pub fn raised() -> bool {
+    RAISED.get() != px(0.)
 }
 
 /// Told by whoever draws the story's frames, before each: how many things asked for it (`simulate_next_frame`).
@@ -140,7 +154,8 @@ impl Render for StoryView {
         let page = div()
             .size_full()
             .bg(colour(theme.tokens.n_2))
-            .child(crate::plays::deafness());
+            .child(crate::plays::deafness())
+            .when(raised(), |page| page.relative().top(-RAISED.get()));
         match self.layout {
             Layout::Padded => page.p(padding).child(ch_root),
             // `.sb-main-centered`: a flex column filling the frame, `#storybook-root` in its middle by `margin: auto`.
