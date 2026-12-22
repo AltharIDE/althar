@@ -4,5 +4,6 @@
 
 pub mod chat_place;
 pub mod places;
+pub mod project_workers;
 pub mod worker_updates;
 pub mod workers;
