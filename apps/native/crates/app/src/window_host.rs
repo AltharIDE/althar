@@ -630,12 +630,14 @@ impl Host for AppHost {
     }
 
     fn app_icon(&self) -> Option<String> {
-        icons::has_dock()
-            .then(|| icons::read_app_icon(&self.places.profile, jiff::Timestamp::now()).to_owned())
+        icons::has_dock().then(|| {
+            icons::read_app_icon(&self.places.profile, althar_kit::clock::now()).to_owned()
+        })
     }
 
     fn app_icons(&self) -> Vec<AppIconChoice> {
-        let now = jiff::Timestamp::now();
+        // By the window's clock, as Electron's page reads its own.
+        let now = althar_kit::clock::now();
         (icons::APP_ICONS.into_iter())
             .filter(|icon| icons::is_offered(icon, now))
             .filter_map(|id| {
