@@ -15,7 +15,10 @@ use smallvec::SmallVec;
 
 use gpui_scheduler::Instant;
 
-use crate::{Bounds, Point, Primitive, Radians, ScaledPixels, Size, TransformationMatrix, point};
+use crate::{
+    Bounds, Point, Primitive, Radians, RoundedClip, Rounding, ScaledPixels, Size,
+    TransformationMatrix, point,
+};
 
 /// How what loops stands at a moment, against how it rests.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -110,7 +113,7 @@ impl LoopMotion {
             .max(self.0.every)
     }
 
-    fn turns(&self) -> bool {
+    pub(crate) fn turns(&self) -> bool {
         self.0.poses.iter().any(|pose| pose.turn.0 != 0.)
     }
 }
@@ -162,6 +165,8 @@ pub(crate) struct Looped {
     pub(crate) within: usize,
     /// The strip of each fade it is seen through.
     pub(crate) cuts: SmallVec<[Cut; 1]>,
+    /// The round corners it is clipped to.
+    pub(crate) clip: Option<RoundedClip>,
     pub(crate) index: usize,
 }
 
@@ -282,18 +287,34 @@ pub(crate) fn posed(loops: &[SceneLoop], poses: &[Placed], looped: &Looped) -> P
     let mut depth = around(loops, looped).count();
     let mut primitive = looped.primitive.clone();
     let mut mask = within(looped, depth, primitive.content_mask().bounds);
+    let mut clip = looped.clip;
     for (index, one) in around(loops, looped) {
         if let Some(placed) = poses.get(index) {
             primitive = placed.pose(primitive);
             mask = placed.matrix.transform_bounds(mask);
+            // A round clip painted in this loop goes with it.
+            if let Some(clip) = clip.as_mut().filter(|clip| clip.depth >= depth) {
+                clip.rounding = placed.rounding(clip.rounding);
+            }
         }
         depth -= 1;
         mask = within(looped, depth, mask.intersect(&one.place.mask));
+    }
+    if let Some(clip) = clip {
+        primitive.round(clip.rounding);
     }
     primitive.cut(mask)
 }
 
 impl Placed {
+    fn rounding(&self, rounding: Rounding) -> Rounding {
+        let scale = self.scale.x.min(self.scale.y);
+        Rounding {
+            bounds: self.bounds(rounding.bounds),
+            corner_radii: rounding.corner_radii.map(|radius| *radius * scale),
+        }
+    }
+
     fn bounds(&self, bounds: Bounds<ScaledPixels>) -> Bounds<ScaledPixels> {
         Bounds {
             origin: point(
