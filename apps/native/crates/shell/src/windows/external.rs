@@ -2,65 +2,23 @@
 //! or a page on this computer over http; and from a thread's link, any http or https page, as Settings › Browser sends
 //! the web out. Never a file, a script or another app's scheme, whatever the page asks.
 //!
-//! An address is read as WHATWG's URL reads the ones that pass: its scheme and host lowercased, `/` as the path of one
-//! that has none. Anything this reader isn't sure of (no host, a space, a character the URL would escape) is refused,
-//! which only ever opens less than Electron would.
+//! An address is read as WHATWG's URL reads it and written again so, a letter outside ASCII or a space in it escaped. One
+//! that carries credentials is refused, as they hide where it goes: less than Electron opens.
 
 /// An http or https address, read: its scheme, its host as the URL names it (`[::1]` with its brackets), and the
 /// address as the URL writes it again.
 fn web(address: &str) -> Option<(&'static str, String, String)> {
-    if address.is_empty()
-        || address.chars().any(|c| {
-            c.is_whitespace()
-                || c.is_control()
-                || !c.is_ascii()
-                || matches!(c, '"' | '<' | '>' | '\\' | '^' | '`' | '{' | '|' | '}')
-        })
-    {
-        return None;
-    }
-    let (scheme, rest) = address.split_once("://")?;
-    let scheme = match scheme.to_ascii_lowercase().as_str() {
+    let url = url::Url::parse(address).ok()?;
+    let scheme = match url.scheme() {
         "https" => "https",
         "http" => "http",
         _ => return None,
     };
-    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
-    let (authority, tail) = rest.split_at(end);
-    // Credentials in a link are refused: they hide where it goes.
-    if authority.is_empty() || authority.contains('@') {
+    if !url.username().is_empty() || url.password().is_some() {
         return None;
     }
-    let (host, port) = if let Some(inner) = authority.strip_prefix('[') {
-        let close = inner.find(']')?;
-        let after = &inner[close + 1..];
-        (format!("[{}]", &inner[..close]), after)
-    } else {
-        match authority.split_once(':') {
-            Some((host, _)) => (host.to_owned(), &authority[host.len()..]),
-            None => (authority.to_owned(), ""),
-        }
-    };
-    if host.is_empty() || host == "[]" {
-        return None;
-    }
-    if !port.is_empty() {
-        let digits = port.strip_prefix(':')?;
-        if !digits.chars().all(|c| c.is_ascii_digit()) {
-            return None;
-        }
-    }
-    let host = host.to_ascii_lowercase();
-    let tail = if tail.is_empty() || tail.starts_with(['?', '#']) {
-        format!("/{tail}")
-    } else {
-        tail.to_owned()
-    };
-    Some((
-        scheme,
-        host.clone(),
-        format!("{scheme}://{host}{port}{tail}"),
-    ))
+    let host = url.host_str()?.to_owned();
+    Some((scheme, host, url.into()))
 }
 
 /// Whether a host is this computer: `localhost` and its names, `127.0.0.1` or `[::1]` (contracts' `isLocalAddress`).
@@ -203,6 +161,14 @@ mod tests {
         assert_eq!(
             outside_address("http://app.localhost?x=1").as_deref(),
             Some("http://app.localhost/?x=1")
+        );
+        assert_eq!(
+            outside_address("https://de.wikipedia.org/wiki/Café au lait").as_deref(),
+            Some("https://de.wikipedia.org/wiki/Caf%C3%A9%20au%20lait")
+        );
+        assert_eq!(
+            thread_link_address("http://münchen.example/?q={a|b}").as_deref(),
+            Some("http://xn--mnchen-3ya.example/?q={a|b}")
         );
         assert_eq!(outside_address("https://user@example.com/"), None);
         assert_eq!(outside_address("http://localhost:port/"), None);
