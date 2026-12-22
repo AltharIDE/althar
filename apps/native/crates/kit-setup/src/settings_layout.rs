@@ -73,6 +73,8 @@ pub struct SettingsLayout {
     action: Option<AnyElement>,
     body: AnyElement,
     heading_level: HeadingLevel,
+    /// How far it has scrolled, where its sections are drawn apart yet scroll as one page.
+    scroll: Option<ScrollHandle>,
     /// What the consumer sets on the root, as a `className` does.
     style: StyleRefinement,
 }
@@ -96,6 +98,7 @@ impl SettingsLayout {
             action: None,
             body: body.into_any_element(),
             heading_level: HeadingLevel::H1,
+            scroll: None,
             style: StyleRefinement::default(),
         }
     }
@@ -118,6 +121,13 @@ impl SettingsLayout {
         self
     }
 
+    /// How far the page has scrolled, held by who draws each section as a screen of its own: another section opens where
+    /// the last stood, as the web's one page does.
+    pub fn scroll(mut self, scroll: ScrollHandle) -> SettingsLayout {
+        self.scroll = Some(scroll);
+        self
+    }
+
     /// The title's rank: the page's own, or one under the heading of what the settings are of.
     pub fn heading_level(mut self, level: HeadingLevel) -> SettingsLayout {
         self.heading_level = level;
@@ -135,7 +145,12 @@ impl RenderOnce for SettingsLayout {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let id = self.id;
         let kept = window
-            .use_keyed_state((id.clone(), "sticks"), cx, |_, _| Rc::<Sticks>::default())
+            .use_keyed_state((id.clone(), "sticks"), cx, |_, _| {
+                Rc::new(Sticks {
+                    scroll: self.scroll.unwrap_or_default(),
+                    ..Sticks::default()
+                })
+            })
             .read(cx)
             .clone();
         let top = kept.top();

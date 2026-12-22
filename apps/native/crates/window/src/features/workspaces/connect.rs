@@ -1031,15 +1031,19 @@ impl Connect {
         });
     }
 
-    /// Connected: shown as its window opens, and then the dialog goes, and the setup with it.
+    /// Connected: shown as its window opens, and then the dialog goes. The setup goes at once, though the dialog still
+    /// shows how it went: kept until then, Althar quitting meanwhile would open on it again, stopped partway.
     fn done(self: &Rc<Self>) {
+        let set_up = self.standing().is_some();
         self.state.update(|state| state.connected = true);
+        if set_up {
+            self.host.setup_act(SetupAction::Dismiss);
+        }
         let this = Rc::downgrade(self);
         let scope = self.state.scope().clone();
         self.state.scope().detach(async move {
             scope.sleep(SHOWN_CONNECTED).await;
             if let Some(this) = this.upgrade() {
-                this.dismiss();
                 this.state.update(|state| state.over = true);
             }
         });
@@ -1050,6 +1054,9 @@ impl Connect {
     /// The app said how the setup stands: what a press showed ahead of it gives way, the form follows where it is, and
     /// once it is done its identity is read as any host's is.
     fn hear(&self) {
+        if self.state.read(|state| state.connected) {
+            return;
+        }
         let told = self.host.setup();
         let was = self
             .state

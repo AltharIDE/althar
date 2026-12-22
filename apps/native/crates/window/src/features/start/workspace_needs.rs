@@ -1,8 +1,5 @@
 //! What a workspace's welcome reads of it (the renderer's `features/start/useWorkspaceWelcome.ts`): what work there needs,
 //! as it stands there, and a repository's address pasted on it.
-//!
-//! Not ported yet: the welcome in the window. Every way in opens a new project on that workspace, which the new project's
-//! page doesn't make yet (`features/new_project/view.rs`).
 
 use std::collections::BTreeSet;
 
