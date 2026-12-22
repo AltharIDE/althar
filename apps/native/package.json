@@ -22,6 +22,8 @@
     "contract:fixtures": "bun scripts/contractFixtures.ts",
     "stories": "bun scripts/stories.ts",
     "stories:check": "bun scripts/stories.ts --check",
+    "package": "node scripts/package/package.ts",
+    "smoke": "node scripts/package/smoke.ts",
     "plays": "bun scripts/plays.ts",
     "plays:check": "bun scripts/plays.ts --check",
     "capture": "bun conformance/web/capture.ts",

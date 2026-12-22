@@ -64,20 +64,39 @@ libc = "=0.2.192"
 oo7 = { version = "=0.7.3", default-features = false, features = ["async-std", "native_crypto"] }
 zbus = "=6.8.0"
 
-# The Keychain, for sealing the runtime's secrets on a Mac.
+# The Keychain, for sealing the runtime's secrets on a Mac; and Objective-C, for its login item and its notification
+# centre (in the lock as GPUI's Mac platform has them).
 [target.'cfg(target_os = "macos")'.dependencies]
+block2 = "=0.6.2"
+objc2 = "=0.6.5"
+objc2-foundation = { version = "=0.3.2", default-features = false, features = ["std", "NSArray", "NSBundle", "NSError", "NSString"] }
+objc2-user-notifications = { version = "=0.3.2", default-features = false, features = [
+  "std",
+  "block2",
+  "UNNotification",
+  "UNNotificationContent",
+  "UNNotificationRequest",
+  "UNNotificationResponse",
+  "UNNotificationSound",
+  "UNNotificationTrigger",
+  "UNUserNotificationCenter",
+] }
 security-framework = "=3.7.0"
 
 # DPAPI, AES-GCM (ring's) and the Run key, for sealing and opening at login on Windows; its power, for keeping it awake;
 # and the runtime's launch, its control channel a named pipe on the C runtime's fd 3 (runtime/launch/windows.rs).
 [target.'cfg(windows)'.dependencies]
+# Its notifications (attention/toasts.rs), in the lock as GPUI's Windows platform has it.
+windows = { version = "=0.62.2", features = ["Data_Xml_Dom", "Foundation", "UI_Notifications", "Win32_System_WinRT"] }
 windows-registry = "=0.6.1"
 windows-sys = { version = "=0.61.2", features = [
   "Win32_Foundation",
   "Win32_Security",
   "Win32_Security_Cryptography",
   "Win32_Storage_FileSystem",
+  "Win32_System_Diagnostics_Debug",
   "Win32_System_IO",
+  "Win32_System_Kernel",
   "Win32_System_Pipes",
   "Win32_System_Power",
   "Win32_System_Threading",

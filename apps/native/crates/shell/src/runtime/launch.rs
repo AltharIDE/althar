@@ -14,6 +14,7 @@ pub use windows::{PipeEnd, Spawned, control_pipe, spawn};
 
 use super::RuntimeOptions;
 use super::proxy::{System, found, runtime_env};
+use crate::resources;
 
 /// The descriptor the runtime finds its end of the control channel on, after stdin, stdout and stderr
 /// (apps/desktop/src/runtime/parent/pipeParent.ts).
@@ -23,11 +24,14 @@ pub const CONTROL_FD: i32 = 3;
 /// What Node is called, on the PATH.
 const NODE: &str = if cfg!(windows) { "node.exe" } else { "node" };
 
-/// The Node the runtime runs on, and its agents' adapters with it: the one named, else `ALTHAR_NODE`, which a packaged
-/// app sets to the Node it ships, else, in development, `node` on the PATH.
+/// The Node the runtime runs on, and its agents' adapters with it: the one named, else the one a packaged app carries,
+/// else `ALTHAR_NODE`, else, in development, `node` on the PATH.
 pub fn find_node(named: Option<&Path>) -> io::Result<PathBuf> {
     if let Some(named) = named {
         return Ok(named.to_owned());
+    }
+    if let Some(node) = resources::node() {
+        return Ok(node);
     }
     if let Some(node) = std::env::var_os("ALTHAR_NODE").filter(|node| !node.is_empty()) {
         return Ok(PathBuf::from(node));
@@ -46,35 +50,25 @@ pub fn find_node(named: Option<&Path>) -> io::Result<PathBuf> {
 }
 
 /// The runtime's bundle (`dist/runtime/runtime.js`, built by apps/desktop's `vite.node.config.ts`): the one named, else
-/// `ALTHAR_RUNTIME`, else where a packaged app keeps it beside its binary, else, in development, the desktop's build in
-/// this repository.
+/// the one a packaged app carries, else `ALTHAR_RUNTIME`, else, in development, the desktop's build in this repository.
 pub fn find_bundle(named: Option<&Path>) -> io::Result<PathBuf> {
     if let Some(named) = named {
         return Ok(named.to_owned());
     }
+    if let Some(bundle) = resources::runtime() {
+        return Ok(bundle);
+    }
     if let Some(bundle) = std::env::var_os("ALTHAR_RUNTIME").filter(|bundle| !bundle.is_empty()) {
         return Ok(PathBuf::from(bundle));
     }
-    let beside = std::env::current_exe()
-        .ok()
-        .and_then(|exe| exe.parent().map(Path::to_owned));
-    let packaged = beside.into_iter().flat_map(|folder| {
-        [
-            folder.join("resources/runtime/runtime.js"),
-            folder.join("../Resources/runtime/runtime.js"),
-        ]
-    });
-    let repository =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../desktop/dist/runtime/runtime.js");
-    packaged
-        .chain([repository])
-        .find(|bundle| bundle.is_file())
-        .ok_or_else(|| {
-            io::Error::new(
-                io::ErrorKind::NotFound,
-                "no runtime bundle: build apps/desktop, or set ALTHAR_RUNTIME",
-            )
-        })
+    let built = resources::or_built("runtime/runtime.js");
+    if built.is_file() {
+        return Ok(built);
+    }
+    Err(io::Error::new(
+        io::ErrorKind::NotFound,
+        "no runtime bundle: build apps/desktop, or set ALTHAR_RUNTIME",
+    ))
 }
 
 /// How the runtime is started: what Node is given before the bundle, and its whole environment.

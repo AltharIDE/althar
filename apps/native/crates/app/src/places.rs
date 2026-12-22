@@ -24,6 +24,7 @@ pub struct Finding<'a> {
     pub env: &'a dyn Fn(&str) -> Option<String>,
     pub home: &'a Path,
     pub mac: bool,
+    pub windows: bool,
     pub exists: &'a dyn Fn(&Path) -> bool,
     /// The profile's `desktop.json`, read.
     pub read: &'a dyn Fn(&Path) -> Option<String>,
@@ -40,6 +41,7 @@ impl Places {
             env: &|name| std::env::var(name).ok(),
             home: &home,
             mac: cfg!(target_os = "macos"),
+            windows: cfg!(windows),
             exists: &|path| path.exists(),
             read: &|path| std::fs::read_to_string(path).ok(),
         })
@@ -90,10 +92,14 @@ impl Places {
             Some(_) => None,
             None => (finding.read)(&profile.join("desktop.json")).and_then(|kept| chosen(&kept)),
         };
-        // The app's data folder, as Electron names it, where no profile is given.
+        // The app's data folder, as Electron names it (`appData`), where no profile is given.
         let app_data = || {
             if finding.mac {
                 finding.home.join("Library/Application Support")
+            } else if finding.windows {
+                given("APPDATA")
+                    .map(PathBuf::from)
+                    .unwrap_or_else(|| finding.home.join("AppData").join("Roaming"))
             } else {
                 given("XDG_CONFIG_HOME")
                     .map(PathBuf::from)
@@ -102,11 +108,13 @@ impl Places {
         };
         let window = match &own_profile {
             Some(profile) => Path::new(profile).join("window"),
-            None => app_data().join("@althar/desktop"),
+            None => app_data().join("@althar").join("desktop"),
         };
         let logs = match &own_profile {
             Some(profile) => Path::new(profile).join("logs"),
-            // Electron's own logs' folder is the app's: its window folder's here, until the app's are named (wave 4).
+            // Electron's own logs' folder (`app.getPath('logs')`): the person's Library's on a Mac, by the app's name,
+            // and the window folder's elsewhere.
+            None if finding.mac => finding.home.join("Library/Logs/Althar"),
             None => window.join("logs"),
         };
         Places {
@@ -145,6 +153,7 @@ mod tests {
             env: &|name| env.get(name).cloned(),
             home: Path::new("/home/someone"),
             mac: false,
+            windows: false,
             exists: &|path| existing.iter().any(|one| one == path),
             read: &|_| kept.map(str::to_owned),
         })
@@ -181,6 +190,41 @@ mod tests {
         );
         assert_eq!(former.profile, PathBuf::from("/data/charrette"));
         assert_eq!(former.worktrees, PathBuf::from("/home/someone/Charrette"));
+    }
+
+    #[test]
+    fn keeps_the_window_and_logs_where_electron_does_on_each_system() {
+        let on = |mac: bool, windows: bool, app_data: Option<&str>| {
+            Places::find(&Finding {
+                env: &|name| (name == "APPDATA").then(|| app_data.map(str::to_owned))?,
+                home: Path::new("/home/someone"),
+                mac,
+                windows,
+                exists: &|_| false,
+                read: &|_| None,
+            })
+        };
+        let windows = on(false, true, Some("/home/someone/roaming"));
+        assert_eq!(
+            windows.window,
+            PathBuf::from("/home/someone/roaming/@althar/desktop")
+        );
+        assert_eq!(windows.logs, windows.window.join("logs"));
+        // The profile is the runtime's to name (`locations.ts`), which has one rule off a Mac.
+        assert_eq!(
+            windows.profile,
+            PathBuf::from("/home/someone/.local/share/althar")
+        );
+        assert_eq!(
+            on(false, true, None).window,
+            PathBuf::from("/home/someone/AppData/Roaming/@althar/desktop")
+        );
+        let mac = on(true, false, None);
+        assert_eq!(
+            mac.window,
+            PathBuf::from("/home/someone/Library/Application Support/@althar/desktop")
+        );
+        assert_eq!(mac.logs, PathBuf::from("/home/someone/Library/Logs/Althar"));
     }
 
     #[test]
