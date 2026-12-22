@@ -18,6 +18,7 @@ althar-kit = { path = "../kit", optional = true }
 # The areas of the kit the screens draw on: the board's cards and lanes, the window's chrome and its finder, Home's parts.
 althar-kit-board = { path = "../kit-board", optional = true }
 althar-kit-chrome = { path = "../kit-chrome", optional = true }
+althar-kit-browser = { path = "../kit-browser", optional = true }
 althar-kit-composer = { path = "../kit-composer", optional = true }
 althar-kit-home = { path = "../kit-home", optional = true }
 althar-kit-reads = { path = "../kit-reads", optional = true }
@@ -62,6 +63,7 @@ views = [
   "dep:althar-tokens",
   "dep:althar-kit",
   "dep:althar-kit-board",
+  "dep:althar-kit-browser",
   "dep:althar-kit-chrome",
   "dep:althar-kit-composer",
   "dep:althar-kit-home",

@@ -41,8 +41,8 @@ jobs:
         shell: bash
     env:
       CARGO_INCREMENTAL: '0'
-      # As root where the system tells what another process holds only to it.
-      ROOT: ${{ matrix.os != 'windows-2025' && 'sudo -E env PATH="$PATH" HOME="$HOME"' || '' }}
+      # As root on Linux, which tells only it what page another process holds.
+      ROOT: ${{ matrix.os == 'ubuntu-24.04' && 'sudo -E env PATH="$PATH" HOME="$HOME"' || '' }}
     steps:
       - uses: actions/checkout@v5
       - uses: oven-sh/setup-bun@v2
