@@ -113,6 +113,20 @@ pub fn say_focus(focus: gpui_kit::FocusHandle) {
     let _ = focus;
 }
 
+/// Says that the part observed next is sized by its component as its words change (a field as tall as what is typed),
+/// beside whatever else is said of it: the web's motion capture lists what a script sizes, where it changed.
+pub fn say_sized() {
+    #[cfg(feature = "test-support")]
+    {
+        let mut said = recording::SAID.take().unwrap_or_default();
+        said.moves = Some(Moves {
+            ran: true,
+            ..said.moves.unwrap_or_default()
+        });
+        recording::SAID.set(Some(said));
+    }
+}
+
 #[cfg(feature = "test-support")]
 thread_local! {
     static SAID_X: std::cell::Cell<Option<f32>> = const { std::cell::Cell::new(None) };
@@ -177,8 +191,10 @@ impl<E: TestSupportExt> Observe for E {}
 pub struct Looped {
     /// How far it is turned, in degrees (`rotate`).
     pub rotate: Option<f32>,
-    /// Its own scale (`transform: scale()`), where its keyframes scale it.
+    /// Its own scale (`transform: scale()`), where its keyframes scale it, against where its round starts.
     pub scale: Option<f32>,
+    /// The scale its round starts at, where that isn't its whole size: one gone by the end is read by its own alone.
+    pub starts: Option<f32>,
     /// Its own opacity, where its keyframes fade it.
     pub opacity: Option<f32>,
     /// Its own move across and down from where its round starts, in shares of its own size (`transform:
@@ -389,13 +405,52 @@ pub fn beside_text(element: gpui_kit::AnyElement) -> gpui_kit::AnyElement {
     }
 }
 
+/// Makes what `draw` prepaints while a component moves it, `by` so much and at `scale` of its size: the first element
+/// drawn in it that the motion capture reads is what the web moves, whatever its own style says of it. `behind` is what
+/// is painted under it meanwhile, its background where it has none of its own.
+pub fn gliding<R>(
+    by: gpui_kit::Point<gpui_kit::Pixels>,
+    scale: f32,
+    behind: Option<gpui_kit::Hsla>,
+    draw: impl FnOnce() -> R,
+) -> R {
+    #[cfg(feature = "test-support")]
+    {
+        let moves = by != gpui_kit::Point::default() || scale != 1.;
+        let around = recording::GLIDE.replace(moves.then_some((by, scale, behind)));
+        let drawn = draw();
+        recording::GLIDE.set(around);
+        drawn
+    }
+    #[cfg(not(feature = "test-support"))]
+    {
+        let _ = (by, scale, behind);
+        draw()
+    }
+}
+
 /// A still copy of what has gone, fading: hidden from assistive technology, as the web's clone is, so nothing in it is a
 /// node of the tree. Itself, unless the gallery is reading.
 pub fn still_copy(element: gpui_kit::AnyElement) -> gpui_kit::AnyElement {
     #[cfg(feature = "test-support")]
     {
         use gpui_kit::IntoElement as _;
-        recording::StillCopy(element).into_any_element()
+        recording::StillCopy(element, false).into_any_element()
+    }
+    #[cfg(not(feature = "test-support"))]
+    {
+        element
+    }
+}
+
+/// What a list draws of an item that left it, in its place: on the web it is the item's own element, put back over the
+/// page to fade, so the motion capture reads the part drawn first in it as the item it was. Itself, unless the gallery
+/// is reading.
+pub fn leaving_item(element: gpui_kit::AnyElement) -> gpui_kit::AnyElement {
+    #[cfg(feature = "test-support")]
+    {
+        use gpui_kit::IntoElement as _;
+        recording::StillCopy(element, true).into_any_element()
     }
     #[cfg(not(feature = "test-support"))]
     {
@@ -594,6 +649,10 @@ mod recording {
         pub styled: bool,
         /// The nearest node or named part it was drawn in.
         pub above: Option<Above>,
+        /// Whether it was painted: one hidden (`visibility: hidden`) keeps its place and paints nothing.
+        pub painted: bool,
+        /// Whether it is an item that left its list, drawn on as it goes ([`super::leaving_item`]).
+        pub left: bool,
         pub opacity: f32,
         pub visible: bool,
         pub layer: usize,
@@ -705,8 +764,13 @@ mod recording {
         static ABOVE: RefCell<Vec<Above>> = const { RefCell::new(Vec::new()) };
         /// The engine's elements being prepainted now, the innermost last: what a new one stands in.
         static DOM_STACK: RefCell<Vec<usize>> = const { RefCell::new(Vec::new()) };
+        /// How the component around what is prepainted now moves it, until an element takes it ([`super::gliding`]).
+        pub(super) static GLIDE: std::cell::Cell<Option<Glide>> =
+            const { std::cell::Cell::new(None) };
         /// Whether what is prepainted now is in a still copy ([`super::still_copy`]).
         static COPY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+        /// Whether the part observed next is an item that left its list ([`super::leaving_item`]).
+        static LEFT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
         /// What was said of the part observed next ([`super::say`]).
         pub(crate) static SAID: std::cell::Cell<Option<super::Said>> =
             const { std::cell::Cell::new(None) };
@@ -927,8 +991,12 @@ mod recording {
         }
     }
 
-    /// An element nothing in is a node of the tree ([`super::still_copy`]).
-    pub struct StillCopy(pub(super) gpui_kit::AnyElement);
+    /// How a component moves what is in it: by how far, at what scale, and what it paints under it.
+    type Glide = (gpui_kit::Point<Pixels>, f32, Option<Hsla>);
+
+    /// An element nothing in is a node of the tree ([`super::still_copy`]), or, where it says so, an item that left its
+    /// list ([`super::leaving_item`]).
+    pub struct StillCopy(pub(super) gpui_kit::AnyElement, pub(super) bool);
 
     impl Element for StillCopy {
         type RequestLayoutState = ();
@@ -961,6 +1029,12 @@ mod recording {
             window: &mut Window,
             cx: &mut App,
         ) {
+            if self.1 {
+                LEFT.set(true);
+                self.0.prepaint(window, cx);
+                LEFT.set(false);
+                return;
+            }
             let around = COPY.replace(true);
             self.0.prepaint(window, cx);
             COPY.set(around);
@@ -1120,6 +1194,28 @@ mod recording {
                     .prepaint(id, inspector, bounds, layout, window, cx);
                 return (prepainted, None);
             }
+            if self.dom.is_none()
+                && let Some((by, scale, behind)) = GLIDE.take()
+            {
+                let moved = |own: Option<super::Moves>| {
+                    let own = own.unwrap_or_default();
+                    let [x, y, wide, tall] = own.shift;
+                    Some(super::Moves {
+                        shift: [x + f32::from(by.x), y + f32::from(by.y), wide, tall],
+                        scale: own.scale * scale,
+                        ran: true,
+                        ..own
+                    })
+                };
+                match (&self.part, &mut self.said) {
+                    (Some(_), _) => self.own = moved(self.own),
+                    (None, Some(said)) => {
+                        said.moves = moved(said.moves);
+                        said.background = said.background.or(behind);
+                    }
+                    (None, None) => {}
+                }
+            }
             // Recorded before the part's children prepaint, so a parent comes before what it holds.
             // Where it's drawn: a part scaled as it's painted (a button pressed, an overlay popping open) has its
             // box scaled, as a browser's box is under `transform: scale()`.
@@ -1264,6 +1360,8 @@ mod recording {
                         moves: self.own,
                         styled: self.styled,
                         above: ABOVE.with(|stack| stack.borrow().last().copied()),
+                        painted: false,
+                        left: LEFT.take(),
                         opacity: 1.,
                         visible: false,
                         layer: LAYER.get().0,
@@ -1364,6 +1462,7 @@ mod recording {
                         {
                             part.visible = visible;
                             part.opacity = opacity;
+                            part.painted = true;
                         }
                     });
                 }
