@@ -482,7 +482,7 @@ impl RenderOnce for RoundsPreview {
                     .child(
                         el(&STYLES, "then")
                             .tag("span")
-                            .element(Icon::new(IconName::Arrow).size(12.))
+                            .glyph(Icon::new(IconName::Arrow).size(12.))
                             .child(
                                 el(&STYLES, if asks { "asks" } else { "" })
                                     .tag("span")
@@ -713,7 +713,7 @@ impl RenderOnce for PullRequestPreview {
                     .on(div().id(id).role(Role::Figure).aria_label(t.branch))
                     .observed()
                     .refine(&self.style)
-                    .element(Icon::new(IconName::Branch).size(14.))
+                    .glyph(Icon::new(IconName::Branch).size(14.))
                     .child(in_order(
                         el(&STYLES, "pushedWords").tag("span"),
                         t.pushed(reference(sample.branch), &sample.pushed),
@@ -731,7 +731,7 @@ impl RenderOnce for PullRequestPreview {
         let status = status_of(end, issues);
         let state = el(&STYLES, if draft { "state" } else { "state stateOpen" })
             .tag("span")
-            .element(Icon::new(IconName::Pr).size(11.))
+            .glyph(Icon::new(IconName::Pr).size(11.))
             .text(if draft { t.draft } else { t.open });
         let body = el(&STYLES, "body")
             .child(in_order(
@@ -782,7 +782,7 @@ impl RenderOnce for PullRequestPreview {
                 body.child(
                     el(&STYLES, "issue")
                         .tag("span")
-                        .element(BrandMark::new(issue.tracker).size(13.))
+                        .glyph(BrandMark::new(issue.tracker).size(13.))
                         .child(el(&STYLES, "issueKey").tag("span").text(issue.key))
                         .child(
                             el(&STYLES, "status")

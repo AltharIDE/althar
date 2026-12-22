@@ -183,7 +183,7 @@ fn empty(
         .child(
             el(&EMPTY, "glyph")
                 .tag("span")
-                .element(Icon::new(icon).size(17.)),
+                .glyph(Icon::new(icon).size(17.)),
         )
         .child(
             el(&EMPTY, "words")

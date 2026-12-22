@@ -45,6 +45,7 @@ use super::cards::{
     running_card_of, running_in, stamp, stopped_card_of, text, waiting_card_of,
 };
 use super::folds::BoardFolds;
+use super::landing::Landing;
 use super::lanes::{Lanes, RunningOrder, Task, Waiting, yours_of};
 use super::model::AnswersArtifact;
 use crate::features::team::view::{RowTeam, team_menu};
@@ -96,6 +97,8 @@ pub struct BoardShown<'a> {
     pub more_settled: bool,
     /// Titles as they are drawn now, where an agent renames a task.
     pub titles: Titles,
+    /// The card something flies to, or has just come down on.
+    pub landing: Option<Landing>,
     pub line_failed: Option<&'a str>,
     /// The thread open beside the board.
     pub current: Option<&'a str>,
@@ -223,6 +226,7 @@ struct Draw {
     /// The worker each task runs on, by the task's id, where it isn't the workspace.
     runs_on: Rc<HashMap<String, RunsOn>>,
     titles: Titles,
+    landing: Option<Landing>,
 }
 
 /// Titles an agent's rename is typing itself into, by the task's id.
@@ -516,7 +520,11 @@ fn corner(draw: &Draw, base: &str, task_id: &str, one: &Corner) -> AnyElement {
 
 /// A task's card on the kit's `BoardCard`.
 fn card(draw: &Draw, key: &str, task_id: &str, thread_id: &str, card: &Card) -> AnyElement {
-    card_kit(draw, key, task_id, thread_id, card).into_any_element()
+    let drawn = card_kit(draw, key, task_id, thread_id, card).into_any_element();
+    match draw.landing.as_ref().filter(|landing| landing.is(task_id)) {
+        Some(landing) => landing.holding(drawn),
+        None => drawn,
+    }
 }
 
 fn card_kit(draw: &Draw, key: &str, task_id: &str, thread_id: &str, card: &Card) -> BoardCard {
@@ -1741,6 +1749,7 @@ pub fn board(shown: &BoardShown<'_>, on: On, on_move: OnMove) -> AnyElement {
         on_move,
         current: shown.current.map(str::to_owned),
         titles: shown.titles.clone(),
+        landing: shown.landing.clone(),
         runs_on: Rc::new(
             tasks_of(shown.lanes)
                 .filter_map(|work| {

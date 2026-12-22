@@ -3,7 +3,7 @@
 //! a lead trying the app it changed, a project's notes, a team on one project). Decoration to assistive technology: the
 //! card's words say it. With motion reduced, each stands on how it ends.
 //!
-//! What the engine doesn't draw is drawn here: the frame's dots and the wires' dashes, tiled gradients; and `zoom`, which
+//! What the engine doesn't draw is drawn here: the wires' dashes, tiled gradients; and `zoom`, which
 //! lays out the lead's picture larger: here it is laid out as it is and painted larger about its middle, which is the same
 //! picture where its frame has the room, and for the phone, taller than its frame, on a box as large as it is drawn.
 

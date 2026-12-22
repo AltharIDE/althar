@@ -19,14 +19,14 @@ pub(super) mod layers;
 mod layout;
 
 pub use crate::text::inline::{TextWrap, VerticalAlign, WhiteSpace, WordBreak};
-use althar_tokens::{self as tokens, Filter, Gradient, Value as Token};
+use althar_tokens::{self as tokens, Filter, Value as Token};
 pub use engine::{Animation, Extra, Placement, Transform, Transition, Vertical};
 pub use fade::{Fade, Place};
 pub use gpui_kit::OverflowWrap;
 use gpui_kit::{
     AbsoluteLength, BackdropFilter, BorderStyle, BoxShadow, DefiniteLength, FontStyle, FontWeight,
-    Hsla, Length, Overflow, Position, SharedString, Styled, TextAlign, TextOverflow,
-    line_height_normal, linear_color_stop, linear_gradient, point, px, relative,
+    Hsla, Length, Overflow, Position, ScrollbarColor, ScrollbarGutter, ScrollbarSize, SharedString,
+    Styled, TextAlign, TextOverflow, line_height_normal, point, px, relative,
 };
 
 /// `list-style-type`: what a list item's `::marker` says.
@@ -198,7 +198,6 @@ pub enum LineHeight {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Paint {
     Colour(Hsla),
-    Gradient(Gradient),
 }
 
 /// What the element's CSS comes to: each property it sets, `None` where it sets nothing (and so inherits, or is the
@@ -229,6 +228,10 @@ pub struct Css {
     pub backdrop: Option<BackdropFilter>,
     pub opacity: Option<f32>,
     pub overflow: Option<(Overflow, Overflow)>,
+    /// `scrollbar-width`, `scrollbar-color` and `scrollbar-gutter`, of the scrollbars GPUI draws for what scrolls.
+    pub scrollbar_size: Option<ScrollbarSize>,
+    pub scrollbar_color: Option<ScrollbarColor>,
+    pub scrollbar_gutter: Option<ScrollbarGutter>,
     pub flex_direction: Option<gpui_kit::FlexDirection>,
     pub flex_wrap: Option<gpui_kit::FlexWrap>,
     pub grow: Option<f32>,
@@ -583,6 +586,9 @@ impl Css {
             "text-decoration-color" => self.decoration_colour = None,
             "text-decoration-thickness" => self.decoration_thickness = None,
             "text-overflow" => self.ellipsis = None,
+            "scrollbar-width" => self.scrollbar_size = None,
+            "scrollbar-color" => self.scrollbar_color = None,
+            "scrollbar-gutter" => self.scrollbar_gutter = None,
             "box-decoration-break" | "-webkit-box-decoration-break" => self.decoration_clone = None,
             "-webkit-line-clamp" | "line-clamp" => self.line_clamp = None,
             "vertical-align" => self.vertical_align = None,
@@ -926,9 +932,15 @@ impl Css {
                 if name == "background" {
                     (self.extra.layers, self.extra.filled) = (None, false);
                 }
+                // A token's gradient (`--desk`) is drawn as one written out is.
+                if let Some(Term::Token(Token::Gradient(gradient))) = one() {
+                    (self.extra.layers, self.extra.filled) =
+                        (Some(vec![layers::of_token(gradient)]), false);
+                    (self.background, self.background_mixed) = (None, false);
+                    return true;
+                }
                 self.background_mixed = one().is_some_and(mixed_colour);
                 self.background = Some(match one() {
-                    Some(Term::Token(Token::Gradient(gradient))) => Paint::Gradient(*gradient),
                     Some(Term::Ident(none)) if none == "none" => {
                         Paint::Colour(gpui_kit::transparent_black())
                     }
@@ -981,7 +993,7 @@ impl Css {
                     "visible" => Some(Overflow::Visible),
                     "clip" => Some(Overflow::Clip),
                     "hidden" => Some(Overflow::Hidden),
-                    // Both scroll what overflows; neither's bar is drawn.
+                    // Both scroll what overflows, with a scrollbar where it does.
                     "auto" | "scroll" => Some(Overflow::Scroll),
                     _ => None,
                 };
@@ -1349,6 +1361,38 @@ impl Css {
                 };
                 self.line_clamp = Some(lines as usize);
             }
+            "scrollbar-width" => {
+                self.scrollbar_size = Some(match ident() {
+                    Some("auto") => ScrollbarSize::Auto,
+                    Some("thin") => ScrollbarSize::Thin,
+                    Some("none") => ScrollbarSize::None,
+                    _ => return false,
+                })
+            }
+            "scrollbar-color" => {
+                self.scrollbar_color = match terms {
+                    [Term::Ident(auto)] if auto == "auto" => None,
+                    [thumb, track] => {
+                        let (Some(thumb), Some(track)) =
+                            (colour_of(thumb, reading), colour_of(track, reading))
+                        else {
+                            return false;
+                        };
+                        Some(ScrollbarColor { thumb, track })
+                    }
+                    _ => return false,
+                }
+            }
+            "scrollbar-gutter" => {
+                let both = (terms.iter())
+                    .any(|term| matches!(term, Term::Ident(word) if word == "both-edges"));
+                self.scrollbar_gutter = Some(match ident() {
+                    Some("stable") => ScrollbarGutter::Stable,
+                    _ if both => ScrollbarGutter::StableBothEdges,
+                    Some("auto") => ScrollbarGutter::Auto,
+                    _ => return false,
+                })
+            }
             // What changes nothing the gallery draws: a container's queries are its parts' measured widths, and the
             // pointer and selection aren't shown.
             "container-type"
@@ -1369,9 +1413,6 @@ impl Css {
             | "fill"
             | "stroke"
             // What a native window has no part in, or does its own way.
-            | "scrollbar-width"
-            | "scrollbar-color"
-            | "scrollbar-gutter"
             | "-moz-osx-font-smoothing"
             | "text-size-adjust"
             | "color-scheme"
@@ -1695,16 +1736,6 @@ impl Css {
         }
         match &self.background {
             Some(Paint::Colour(colour)) => style.background = Some((*colour).into()),
-            Some(Paint::Gradient(gradient)) => {
-                style.background = Some(
-                    linear_gradient(
-                        gradient.angle,
-                        linear_color_stop(colour(gradient.from.colour), gradient.from.at),
-                        linear_color_stop(colour(gradient.to.colour), gradient.to.at),
-                    )
-                    .into(),
-                )
-            }
             None => {}
         }
         if let Some(shadows) = &self.shadows {
@@ -1719,6 +1750,15 @@ impl Css {
         if let Some((x, y)) = self.overflows() {
             style.overflow.x = Some(x);
             style.overflow.y = Some(y);
+        }
+        if self.scrollbar_size.is_some() {
+            style.scrollbar_size = self.scrollbar_size;
+        }
+        if self.scrollbar_color.is_some() {
+            style.scrollbar_color = self.scrollbar_color;
+        }
+        if self.scrollbar_gutter.is_some() {
+            style.scrollbar_gutter = self.scrollbar_gutter;
         }
         if let Some(grow) = self.grow {
             style.flex_grow = Some(grow);
@@ -2829,6 +2869,27 @@ mod tests {
 
     /// `text-wrap` sets the mode beside the style: `wrap` unless it says `nowrap`, whatever it says of the style.
     /// A side's own width is that side's alone, over what its shorthand said.
+    /// A share of a mix worked out, as a project's wash says it: `calc(13% * var(--glow-strength, 1))`.
+    #[test]
+    fn a_mix_takes_a_share_worked_out() {
+        let none = |_: &str| None;
+        let reading = Reading {
+            theme: &tokens::Theme::LIGHT,
+            var: &none,
+            viewport: (800., 600.),
+        };
+        let mixed = |share: &str| {
+            colour_of(
+                &terms(&format!("color-mix(in srgb, #ff0000 {share}, transparent)"))[0],
+                &reading,
+            )
+        };
+        let worked = mixed("calc(13% * var(--glow-strength, 1))");
+        assert!(worked.is_some());
+        assert_eq!(worked, mixed("13%"));
+        assert_eq!(mixed("calc(13% * var(--unsaid, 0.5))"), mixed("6.5%"));
+    }
+
     #[test]
     fn a_border_side_takes_its_own_width() {
         let css = read(&[

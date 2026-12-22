@@ -56,7 +56,7 @@ fn given(address: &str) -> Option<Vec<u8>> {
 }
 
 /// The original's bytes, by the client its window draws it with; none where it can't be had.
-async fn original(address: &str, client: Arc<dyn HttpClient>) -> Option<Vec<u8>> {
+pub(crate) async fn original(address: &str, client: Arc<dyn HttpClient>) -> Option<Vec<u8>> {
     let answered = client.get(address, Default::default(), false).await.ok()?;
     if !answered.status().is_success() {
         return None;
