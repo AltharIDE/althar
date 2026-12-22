@@ -60,6 +60,9 @@
 //! - `folder`: picks a folder as the window's parts do: what it was granted, or none where it isn't this computer's;
 //! - `apart <saved id>`: opens a workspace in a window of its own, beside this one;
 //! - `reopen`: a click on Althar's icon on the Dock, which opens a window where none is;
+//! - `menu report`: presses a Mac's Help › Report a problem;
+//! - `features`: the features the window is told are on, and whether it may change them;
+//! - `shown`: the files the app showed in the file manager, which opens nothing for a spec;
 //! - `quit`: quits as the menu's Quit does, answered before the app goes;
 //! - `menu`, `menu workspaces`: the app's menus, by their labels, and whether a bar shows them; or picks Workspaces;
 //! - `go <address>`: goes to an address as the window writes them (`state`'s `asked`);
@@ -126,6 +129,18 @@ const LOOK: Duration = Duration::from_millis(25);
 const STILL_LOOKS: u32 = 4;
 
 type Line = (String, async_channel::Sender<String>);
+
+/// The files shown in the file manager, in order.
+static SHOWN: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+/// Keeps a file that would be shown in the file manager, where a spec drives the app; whether it was kept.
+pub fn keeps_shown(path: &std::path::Path) -> bool {
+    let driven = std::env::var("ALTHAR_DRIVER").is_ok_and(|asked| !asked.is_empty());
+    if driven && let Ok(mut shown) = SHOWN.lock() {
+        shown.push(path.to_owned());
+    }
+    driven
+}
 
 /// The folders the folder picker answers with, once a spec has said (`choose folder`).
 static CHOSEN: Mutex<Option<Vec<PathBuf>>> = Mutex::new(None);
@@ -632,6 +647,17 @@ async fn run(
             Err(_) => Err(format!("still waits a number of ms, not {ms}")),
         },
         ["state"] => Ok(cx.update(|cx| state(view, cx))),
+        ["menu", "report"] => {
+            cx.update(|cx| cx.dispatch_action(&crate::menus::Report));
+            Ok(json!({}))
+        }
+        ["features"] => Ok(cx.update(|cx| {
+            let host = view.read(cx).host();
+            json!({ "accounts": host.accounts(), "changes": host.changes_features() })
+        })),
+        ["shown"] => {
+            Ok(json!({ "shown": SHOWN.lock().map(|shown| shown.clone()).unwrap_or_default() }))
+        }
         ["close", phase @ ("closing" | "destroyed")] => {
             let destroyed = *phase == "destroyed";
             cx.update(|cx| close_reopened(window, shell.clone(), destroyed, cx));
@@ -832,6 +858,8 @@ fn tree(window: AnyWindowHandle, cx: &mut AsyncApp) -> Result<Value, String> {
             let lines = observe::painted_text(window);
             let nodes = observe::nodes(window);
             let marks = marks(&observe::dom(window));
+            // What is under a modal dialog is hidden from assistive technology, as a page's is.
+            let modal = observe::modal_layer(&nodes);
             let viewport = window.viewport_size();
             // Read before the frame is forgotten, and a line's runs with it.
             let texts: Vec<Value> = (lines.iter().enumerate())
@@ -850,7 +878,14 @@ fn tree(window: AnyWindowHandle, cx: &mut AsyncApp) -> Result<Value, String> {
                 .iter()
                 .map(|part| {
                     let node = nodes.iter().find(|node| node.path == part.path());
-                    element(part, node)
+                    let mut said = element(part, node);
+                    if node
+                        .zip(modal)
+                        .is_some_and(|(node, modal)| node.layer < modal)
+                    {
+                        said["under"] = true.into();
+                    }
+                    said
                 })
                 .collect();
             facts["texts"] = texts.into();
@@ -927,6 +962,7 @@ fn element(element: &ElementSnapshot, node: Option<&observe::Node>) -> Value {
     if let Some(node) = node {
         // The lines painted before it are of what is under it; and what it is seen through.
         said["from"] = node.lines.start.into();
+        said["to"] = node.lines.end.into();
         said["clip"] = bounds(node.clip);
         if let Some(level) = node.node.level() {
             said["level"] = level.into();

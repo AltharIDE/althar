@@ -28,8 +28,12 @@ export interface Element {
   readonly placeholder: string | null
   readonly bounds: Box
   readonly visible: boolean
+  /** Under a modal dialog: a browser hides it from what finds parts by their role. */
+  readonly under?: boolean
   /** The first line painted since it began: those before it are of what it is over, as a dialog is over a page. */
   readonly from?: number
+  /** The first line painted after it ended. */
+  readonly to?: number
   /** What it is seen through: the window, or the list that scrolls it. */
   readonly clip?: Box
   readonly checked?: boolean
@@ -151,6 +155,15 @@ const startsIn = (box: Box, line: Box) =>
 const linesIn = (tree: Tree, element: Element) =>
   tree.texts.flatMap(runsOf).filter((line) => paintedIn(element, line) || (!line.visible && startsIn(element.bounds, line.bounds)))
 
+/** The lines painted in a part that are scrolled or cut out of its sight, which the web's text content has too. */
+const outOfSight = (tree: Tree, { bounds, from, to }: Element) =>
+  from === undefined || to === undefined
+    ? []
+    : tree.texts
+        .filter(({ at, bounds: line }) => at !== undefined && at >= from && at < to && !holds(bounds, centre(line)))
+        .filter(({ visible, bounds: line }) => visible || !startsIn(bounds, line))
+        .flatMap(runsOf)
+
 /** Whether two lines stand on one row. */
 const onOneRow = (one: Box, other: Box) => Math.abs(centre(one).y - centre(other).y) < Math.min(one.height, other.height) / 2
 
@@ -182,11 +195,21 @@ export const textOf = (tree: Tree, found: Found): string =>
   'line' in found ? saidIn(found.line) : inReadingOrder(linesIn(tree, found.element)).map(saidIn).join(' ')
 
 /**
+ * All the lines in a part: as they are read, or, where some are scrolled out of sight, as they were painted, since what is
+ * scrolled away lies on the rows of what is over it.
+ */
+const allIn = (tree: Tree, element: Element): ReadonlyArray<Line> => {
+  const [seen, unseen] = [linesIn(tree, element), outOfSight(tree, element)]
+  return unseen.length === 0 ? inReadingOrder(seen) : [...seen, ...unseen].toSorted((one, other) => (one.at ?? 0) - (other.at ?? 0))
+}
+
+/**
  * What a part holds, as Playwright reads the web's text content: what is drawn in it, and a menu item's description where the
  * menu says it at its foot, which the web keeps in the item, unseen (`Menu`'s `descriptions="foot"`).
  */
 export const contentOf = (tree: Tree, found: Found): string => {
-  const drawn = textOf(tree, found)
+  const lines = 'line' in found ? [found.line] : allIn(tree, found.element)
+  const drawn = lines.map(saidIn).join(' ')
   if (!('element' in found) || !/menu.?item/i.test(found.element.role ?? '')) return drawn
   const { description } = found.element
   return description === null || normal(drawn).includes(normal(description)) ? drawn : `${drawn} ${description}`
@@ -263,6 +286,7 @@ const byRole = (tree: Tree, role: Role, options: RoleOptions) => {
   return tree.elements.filter(
     (element) =>
       element.role !== null &&
+      element.under !== true &&
       roles.includes(element.role) &&
       (options.name === undefined || matches(nameOf(tree, element), options.name, options.exact)) &&
       // One that says no level is still a heading: a screen not on the kit's engine says none.

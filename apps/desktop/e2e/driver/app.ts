@@ -330,6 +330,14 @@ export interface App {
   savesOffered(): Promise<ReadonlyArray<string>>
   /** Hands it a link while it runs, as the system hands one to an app already open. */
   openLink(link: string): Promise<void>
+  /** The features the window is handed on, and whether it may change them, as in a build from source. */
+  features(): Promise<{ readonly accounts: boolean; readonly changes: boolean }>
+  /** The files shown in the file manager since this was first asked: nothing opens for them. */
+  shownFiles(): Promise<ReadonlyArray<string>>
+  /** Leaves an error in the window's page that nothing catches; only Electron's window is a page. */
+  readonly leaveError?: (message: string) => Promise<void>
+  /** Presses an item of the app's menu, by its id: a Mac's Help › Report a problem. */
+  pressMenu(id: 'report'): Promise<void>
   /** Kills Althar's runtime as a crash would, and waits until another runs and the window has come back on it. */
   crashRuntime(): Promise<void>
   close(): Promise<void>

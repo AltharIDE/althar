@@ -814,6 +814,12 @@ export const launchNative = async (home: string, env: Record<string, string>, op
       },
     },
     runtimePid,
+    features: async () => {
+      const { accounts, changes } = await hooks.ask('features')
+      return { accounts: accounts === true, changes: changes === true }
+    },
+    shownFiles: async () => (await hooks.ask('shown')).shown as ReadonlyArray<string>,
+    pressMenu: async (id) => void (await hooks.ask(`menu ${id}`)),
     crashRuntime,
     // The connection is OpenSSH's here, a child of the app.
     dropConnection: async () => {
