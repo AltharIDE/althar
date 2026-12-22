@@ -233,6 +233,28 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
 42. **A text area's rows run to its edge, and its placeholder wraps** (`gpui-base`). Every input that wraps kept 10px
    free at the end of its rows for the caret, so a text area broke lines a browser doesn't; now only a code editor
    does. A placeholder was one line however long, cut at the field's edge.
+43. **Borders and underlines dashed and dotted as Chromium strokes them** (`gpui`, `gpui_renderer_wgpu`,
+   `gpui_platform_apple`, and the struct literals of `gpui-base` and `gpui-component`). GPUI's dashes were two and one
+   times the border's width whatever that was; Chromium's are three and two times it under 3px. They are laid round
+   the outer edge from the end of its top left corner, or along each side of a square box, their gap stretched to the
+   count that keeps it nearest (`StyledStrokeData::SetupPaintDashPathEffect`). `BorderStyle` gains `Dotted`, square
+   dots as Chromium draws them up to 3px, and `UnderlineStyle` a `line`: a broken underline is painted as the top
+   border of a box as tall as it, so one shader breaks up both. A dotted line over 3px, whose dots are round, isn't
+   drawn so, and Metal's half is checked by CI's build alone.
+44. **Glyphs filled with a gradient across a box** (`gpui`). CSS's `background-clip: text`: `Window::with_paint_ink`
+   takes a box and stops across it, each with its colour, and the scene cuts each glyph and underline painted in it
+   into strips along whole pixels, each in the colour there. Colours that run down or at an angle have no way in.
+45. **An italic a family lacks is slanted on Linux** (`gpui_renderer_wgpu`). A font asked for in italics whose face is
+   upright is another `FontId` of the same face, its glyphs slanted by a quarter as they're rasterised and its
+   advances its own, as Chromium draws one (`font-synthesis`). CoreText and DirectWrite are as they were.
+46. **Sizes of what a box holds, and of a fraction and pixels** (`gpui`, `gpui-base`, `gpui-component`, `taffy`).
+   `Length` gains `MaxContent`, `MinContent` and `FitContent`, the sizing keywords Taffy already lays a box out by, and
+   `Calc`, so many pixels and a fraction of the parent's size: a size, a margin or an inset of `calc(100% - 24px)`.
+   Taffy holds a `calc()` as a handle, whose bits are the two, and its tree, which gave back 0, now reads them.
+47. **What is laid out on its own keeps its place to a fraction of a pixel** (`gpui`). An element laid out as a root and
+   placed (`prepaint_at`: a box in a line of text, a list's row, a cached view) was moved to the nearest whole pixel,
+   up to half a pixel off what Chromium draws. It keeps its place, and is snapped as it's painted, like everything
+   else; what scrolls is offset by whole pixels, as before.
 
 ### What the patches don't do yet
 

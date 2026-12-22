@@ -3726,6 +3726,15 @@ pub enum Length {
     Definite(DefiniteLength),
     /// An automatic length that is determined by the context in which it is used.
     Auto,
+    /// So many pixels and a fraction of the parent's size (`calc(100% - 24px)`).
+    Calc(Pixels, f32),
+    /// As wide as what it holds is at its widest, whatever room there is (`max-content`). A size alone
+    /// can be so, as the two after it: elsewhere they are `Auto`.
+    MaxContent,
+    /// As wide as what it holds is at its narrowest (`min-content`).
+    MinContent,
+    /// As wide as what it holds, but no wider than the room there is (`fit-content`).
+    FitContent,
 }
 
 impl Debug for Length {
@@ -3739,6 +3748,10 @@ impl Display for Length {
         match self {
             Length::Definite(definite_length) => write!(f, "{}", definite_length),
             Length::Auto => write!(f, "auto"),
+            Length::Calc(length, fraction) => write!(f, "calc({length} + {}%)", fraction * 100.),
+            Length::MaxContent => write!(f, "max-content"),
+            Length::MinContent => write!(f, "min-content"),
+            Length::FitContent => write!(f, "fit-content"),
         }
     }
 }
@@ -4051,7 +4064,8 @@ impl IsZero for Length {
     fn is_zero(&self) -> bool {
         match self {
             Length::Definite(length) => length.is_zero(),
-            Length::Auto => false,
+            Length::Calc(length, fraction) => length.is_zero() && *fraction == 0.,
+            Length::Auto | Length::MaxContent | Length::MinContent | Length::FitContent => false,
         }
     }
 }

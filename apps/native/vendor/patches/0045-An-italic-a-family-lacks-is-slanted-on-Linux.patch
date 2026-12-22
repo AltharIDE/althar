@@ -1,0 +1,148 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 22 Dec 2026 09:12:13 +0000
+Subject: [PATCH 45/45] An italic a family lacks is slanted on Linux
+
+Chromium slants a face whose family has no italic; GPUI's Linux text system
+drew it upright. A font asked for in italics whose face is upright is another
+`FontId` of the same face, its glyphs slanted by a quarter as they're
+rasterised, its advances its own.
+---
+ gpui_renderer_wgpu/src/cosmic_text_system.rs | 54 +++++++++++++++++++-
+ 1 file changed, 52 insertions(+), 2 deletions(-)
+
+diff --git a/gpui_renderer_wgpu/src/cosmic_text_system.rs b/gpui_renderer_wgpu/src/cosmic_text_system.rs
+index f8450bd..7a66510 100644
+--- a/gpui_renderer_wgpu/src/cosmic_text_system.rs
++++ b/gpui_renderer_wgpu/src/cosmic_text_system.rs
+@@ -63,6 +63,9 @@ struct CosmicTextSystemState {
+     loaded_font_ids_by_key: FxHashMap<LoadedFontKey, FontId>,
+     /// A variable face at a weight its default isn't: the face's `FontId` and the weight's bits.
+     instance_ids: FxHashMap<(FontId, u32), FontId>,
++    /// An upright face asked for in italics, which its family has none of: the same font, its
++    /// glyphs slanted as they're drawn.
++    slanted_ids: FxHashMap<FontId, FontId>,
+     /// Caches the `FontId`s associated with a specific family to avoid iterating the font database
+     /// for every font face in a family.
+     font_ids_by_family_cache: FxHashMap<FontKey, SmallVec<[FontId; 4]>>,
+@@ -78,6 +81,8 @@ struct LoadedFont {
+     /// For a variable face asked for at another weight: that weight, and the face's normalized
+     /// coordinates there, which its metrics and its glyphs are drawn with.
+     instance: Option<(Weight, SmallVec<[i16; 4]>)>,
++    /// Whether its glyphs are slanted for an italic its family lacks.
++    slanted: bool,
+     has_color_glyphs: bool,
+     /// resolved at load time so `layout_line` shares one chain across faces.
+     /// `Arc` keeps clone cheap on the per-run hot path.
+@@ -173,6 +178,7 @@ impl CosmicTextSystem {
+             loaded_fonts: Vec::new(),
+             loaded_font_ids_by_key: FxHashMap::default(),
+             instance_ids: FxHashMap::default(),
++            slanted_ids: FxHashMap::default(),
+             font_ids_by_family_cache: FxHashMap::default(),
+             system_font_fallback: system_font_fallback.to_string(),
+             missing_glyph_sink: None,
+@@ -194,6 +200,7 @@ impl CosmicTextSystem {
+             loaded_fonts: Vec::new(),
+             loaded_font_ids_by_key: FxHashMap::default(),
+             instance_ids: FxHashMap::default(),
++            slanted_ids: FxHashMap::default(),
+             font_ids_by_family_cache: FxHashMap::default(),
+             system_font_fallback: system_font_fallback.to_string(),
+             missing_glyph_sink: None,
+@@ -247,7 +254,11 @@ impl PlatformTextSystem for CosmicTextSystem {
+ 
+         let ix = find_best_match(font, candidates, &state)?;
+         let font_id = candidates[ix];
+-        state.instance_at_weight(font_id, font.weight)
++        let font_id = state.instance_at_weight(font_id, font.weight)?;
++        Ok(match font.style {
++            gpui::FontStyle::Normal => font_id,
++            gpui::FontStyle::Italic | gpui::FontStyle::Oblique => state.slanted(font_id),
++        })
+     }
+ 
+     fn prewarm_fonts(&self, font_ids: &[FontId]) {
+@@ -493,6 +504,7 @@ impl CosmicTextSystemState {
+                 features: cosmic_features.clone(),
+                 letter_spacing,
+                 instance: None,
++                slanted: false,
+                 has_color_glyphs: has_color_glyphs(self.font_system.db(), database_id),
+                 user_fallback_chain: Arc::clone(&user_fallback_chain),
+             });
+@@ -545,6 +557,7 @@ impl CosmicTextSystemState {
+             features: loaded.features.clone(),
+             letter_spacing: loaded.letter_spacing,
+             instance: Some((cosmic_weight, coords)),
++            slanted: false,
+             has_color_glyphs: loaded.has_color_glyphs,
+             user_fallback_chain: Arc::clone(&loaded.user_fallback_chain),
+         };
+@@ -554,6 +567,32 @@ impl CosmicTextSystemState {
+         Ok(id)
+     }
+ 
++    /// The font to use for `font_id` in italics: itself where its face is one, else the same face slanted as its
++    /// glyphs are drawn (CSS's `font-synthesis`), its advances its own.
++    fn slanted(&mut self, font_id: FontId) -> FontId {
++        let loaded = &self.loaded_fonts[font_id.0];
++        let face = self.font_system.db().face(loaded.font.id());
++        if loaded.slanted || face.is_none_or(|face| face.style != Style::Normal) {
++            return font_id;
++        }
++        if let Some(&id) = self.slanted_ids.get(&font_id) {
++            return id;
++        }
++        let slanted = LoadedFont {
++            font: Arc::clone(&loaded.font),
++            features: loaded.features.clone(),
++            letter_spacing: loaded.letter_spacing,
++            instance: loaded.instance.clone(),
++            slanted: true,
++            has_color_glyphs: loaded.has_color_glyphs,
++            user_fallback_chain: Arc::clone(&loaded.user_fallback_chain),
++        };
++        let id = FontId(self.loaded_fonts.len());
++        self.loaded_fonts.push(slanted);
++        self.slanted_ids.insert(font_id, id);
++        id
++    }
++
+     fn coords(&self, font_id: FontId) -> &[i16] {
+         self.loaded_font(font_id)
+             .instance
+@@ -669,6 +708,10 @@ impl CosmicTextSystemState {
+         };
+ 
+         let mut renderer = Render::new(sources);
++        if loaded_font.slanted && !params.is_emoji {
++            // A quarter across for each unit up, as Skia slants a face for Chromium.
++            renderer.transform(Some(swash::zeno::Transform::new(1.0, 0.0, 0.25, 1.0, 0.0, 0.0)));
++        }
+         if params.subpixel_rendering {
+             // There seems to be a bug in Swash where the B and R values are swapped.
+             renderer
+@@ -708,6 +751,7 @@ impl CosmicTextSystemState {
+                 features: CosmicFontFeatures::new(),
+                 letter_spacing: Pixels::ZERO,
+                 instance: None,
++                slanted: false,
+                 has_color_glyphs: has_color_glyphs(self.font_system.db(), id),
+                 user_fallback_chain: Arc::from(Vec::new()),
+             });
+@@ -1554,7 +1598,13 @@ mod tests {
+                 ..regular.clone()
+             };
+             let font_id = text_system.font_id(&requested)?;
+-            assert_eq!(font_id, regular_id);
++            // An italic the family has none of is another font: the same face, slanted as it's drawn.
++            assert_eq!(font_id == regular_id, style == gpui::FontStyle::Normal);
++            let state = text_system.0.read();
++            let (loaded, regular) = (state.loaded_font(font_id), state.loaded_font(regular_id));
++            assert_eq!(loaded.slanted, style != gpui::FontStyle::Normal);
++            assert_eq!(loaded.font.id(), regular.font.id());
++            drop(state);
+             assert_eq!(
+                 text_system.font_weight_and_style(font_id)?,
+                 (gpui::FontWeight::NORMAL, gpui::FontStyle::Normal)

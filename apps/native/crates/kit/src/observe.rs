@@ -220,6 +220,9 @@ pub struct DomSaid {
     /// Where it is in its tree, and the place in another's it is drawn in, where it is the first element of its own.
     pub place: Place,
     pub within: Option<Place>,
+    /// What it is from one frame to the next, where it has an identity: what a state is forced on it by
+    /// ([`crate::forced::on`]).
+    pub kept: Option<u64>,
     /// The elements set as spans in its line of text, which draw no element of their own.
     pub spans: Vec<DomSpan>,
     /// Its inline style (`style="…"`), property by property.
@@ -542,6 +545,8 @@ mod recording {
         pub says: Vec<super::Says>,
         pub place: super::Place,
         pub within: Option<super::Place>,
+        /// What it is from one frame to the next ([`super::DomSaid::kept`]).
+        pub kept: Option<u64>,
         /// The node of the accessibility tree that is this very element, where it has one ([`Node::id`]).
         pub node: Option<u64>,
         /// The focus it takes and how far it scrolls, where it does either.
@@ -608,6 +613,8 @@ mod recording {
 
     thread_local! {
         static FRAMES: RefCell<HashMap<u64, Frame>> = RefCell::new(HashMap::new());
+        /// The elements each window's frame before drew.
+        static LAST: RefCell<HashMap<u64, Vec<Dom>>> = RefCell::new(HashMap::new());
         /// The nodes and named parts being prepainted now, the innermost last: what a new one is drawn in.
         static ABOVE: RefCell<Vec<Above>> = const { RefCell::new(Vec::new()) };
         /// The engine's elements being prepainted now, the innermost last: what a new one stands in.
@@ -650,7 +657,16 @@ mod recording {
         LAYER.set((0, 0));
         DOM_STACK.with(|stack| stack.borrow_mut().clear());
         ABOVE.with(|stack| stack.borrow_mut().clear());
-        FRAMES.with(|frames| frames.borrow_mut().remove(&key(window)));
+        let gone = FRAMES.with(|frames| frames.borrow_mut().remove(&key(window)));
+        if let Some(gone) = gone {
+            LAST.with(|last| last.borrow_mut().insert(key(window), gone.dom));
+        }
+    }
+
+    /// The elements of the kit's CSS engine the frame before this one drew ([`dom`]): what a selector is read
+    /// against while this one is made.
+    pub fn last_dom(window: &Window) -> Vec<Dom> {
+        LAST.with(|last| last.borrow().get(&key(window)).cloned().unwrap_or_default())
     }
 
     /// The lines of text the window painted since [`begin_frame`], in the order they were painted, whatever drew them:
@@ -903,6 +919,7 @@ mod recording {
                         says: said.says.clone(),
                         place: said.place,
                         within: said.within,
+                        kept: said.kept,
                         node: None,
                         interactive: None,
                         spans: said.spans.clone(),

@@ -48,14 +48,18 @@ pub fn stretches_of(line: &str, runs: Option<&[Run]>) -> Vec<Stretch> {
 }
 
 /// Adds `stretches` to `parent`, as the web's `inked(tokens)` renders them: plain ones as words, the rest each a span
-/// in its colour and face.
-pub fn inked(mut parent: El, stretches: &[Stretch]) -> El {
+/// in its colour and face. While they are `coming` each says it has a style of its own, which a diff's
+/// `.line span[style]` fades it in from the line's ink by.
+pub fn inked(mut parent: El, stretches: &[Stretch], coming: bool) -> El {
     for stretch in stretches {
         if stretch.style.is_plain() {
             parent = parent.text(stretch.text.clone());
             continue;
         }
         let mut span = El::new().tag("span");
+        if coming {
+            span = span.attr("style", "");
+        }
         if let Some(ink) = stretch.style.ink {
             span = span.style("color", ink_colour(ink));
         }
