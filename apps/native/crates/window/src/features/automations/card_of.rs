@@ -160,6 +160,7 @@ impl CardOf<'_> {
             self.offers.saved,
             Rc::new(move |choice, _, _| edit.make(|next| put(next, step_of(choice)))),
         )
+        .in_a_row(None)
         .into_any_element()
     }
 
