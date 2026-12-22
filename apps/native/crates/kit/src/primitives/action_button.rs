@@ -7,7 +7,7 @@ use gpui_kit::{
 use serde::Deserialize;
 
 use crate::{
-    aria::{Aria, AriaExt, HasPopup},
+    aria::{Aria, AriaExt, HasPopup, says},
     css::{El, Module, el},
     forced::{self, Forced, Kind},
     foundations::{Icon, IconName},
@@ -85,6 +85,8 @@ pub struct ActionButton {
     forced: Forced,
     /// The classes a part made of it gives it, as `className` does (a copy's, that has copied or failed).
     classes: Vec<(&'static Module, &'static str)>,
+    /// What a live region with it says, where it has one ([`says`]).
+    says: Option<SharedString>,
     /// What a part wrapping it puts on it ([`Slottable`]).
     slot: Slotted,
     /// What the consumer sets on the root, as a `className` does.
@@ -143,6 +145,7 @@ impl ActionButton {
             focus: None,
             forced,
             classes: Vec::new(),
+            says: None,
             slot: Slotted::default(),
             style: StyleRefinement::default(),
         }
@@ -230,6 +233,12 @@ impl ActionButton {
         self
     }
 
+    /// A live region with it, which says `words` as they come: nothing, while they are empty.
+    pub(crate) fn says(mut self, words: impl Into<SharedString>) -> ActionButton {
+        self.says = Some(words.into());
+        self
+    }
+
     pub fn on_click(
         mut self,
         handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
@@ -295,6 +304,7 @@ impl RenderOnce for ActionButton {
         }
         .build(window, cx);
         let icon_only = self.label.is_none();
+        let says = (self.says).map(|words| says((id.clone(), "says"), words));
         let on_dark = props.tone == ActionTone::OnDark;
 
         let mut action = el(&STYLES, "action")
@@ -333,7 +343,7 @@ impl RenderOnce for ActionButton {
             .disabled(disabled)
             .on(root)
             .finish(move |action| {
-                action
+                gpui_kit::ParentElement::children(action, says)
                     .aria(Aria {
                         disabled,
                         has_popup,

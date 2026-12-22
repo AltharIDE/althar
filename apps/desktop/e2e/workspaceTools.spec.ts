@@ -4,11 +4,13 @@ import { createServer } from 'node:net'
 import { tmpdir, userInfo } from 'node:os'
 import { join, resolve } from 'node:path'
 
-import { expect, test } from '@playwright/test'
+import { test } from '@playwright/test'
 
 import { repository } from '../tests/repository'
 import { seedClaude } from './agentHome'
-import { launch, openFirstProject, still } from './support'
+import { expect, launch } from './driver/driver'
+import { openFirstProject } from './driver/flows'
+import { answering } from './driver/question'
 
 /*
  * A workspace on another computer has its own account's MCP servers, none of this
@@ -100,10 +102,11 @@ test('a workspace’s MCP servers name this computer’s it hasn’t, and add th
     home.kill('SIGTERM')
     await Promise.all([ended, workspaceEnded])
   }
-  const { electronApp, page } = await launch(root).catch(async (error: unknown) => {
+  const app = await launch(root).catch(async (error: unknown) => {
     await stopFixtures()
     throw error
   })
+  const { window: page } = app
   try {
     await expect
       .poll(() => {
@@ -118,7 +121,7 @@ test('a workspace’s MCP servers name this computer’s it hasn’t, and add th
         return log
       })
       .toContain('Server listening')
-    await openFirstProject(electronApp, page, repository(root))
+    await openFirstProject(app, repository(root))
     const known = join(root, 'known_hosts')
     writeFileSync(known, `[127.0.0.1]:${port} ${readFileSync(join(root, 'host.pub'), 'utf8')}`, { mode: 0o600 })
     const sshConfig = join(root, 'ssh.conf')
@@ -145,10 +148,8 @@ test('a workspace’s MCP servers name this computer’s it hasn’t, and add th
     await page.getByRole('button', { name: 'Check host', exact: true }).click()
     await expect(page.getByLabel(ready.workspaceId, { exact: true })).toBeVisible()
     await page.getByLabel('Name', { exact: true }).fill('runner-1')
-    const opened = electronApp.waitForEvent('window', { predicate: (candidate) => candidate !== page })
-    await page.getByRole('button', { name: 'Connect', exact: true }).click()
-    const remote = await opened
-    await remote.setViewportSize({ width: 1280, height: 840 })
+    const remote = await app.opening(() => page.getByRole('button', { name: 'Connect', exact: true }).click())
+    await remote.setSize(1280, 840)
     await expect(remote.getByRole('button', { name: 'runner-1, over SSH. Computers', exact: true })).toBeVisible()
 
     // Its project read, as the window's keys wait for one before they open Settings.
@@ -167,25 +168,12 @@ test('a workspace’s MCP servers name this computer’s it hasn’t, and add th
     await expect(line.getByRole('listitem')).toHaveText(['github'])
     // The variable it reads where it runs is named, for the workspace to have too; what its settings write out never shows.
     await expect(line).toContainText('github reads GITHUB_TOKEN: set it on runner-1 too.')
-    await still(remote)
-    await main.screenshot({ path: 'test-results/home-tools-offered.png', scale: 'css' })
-    // Main asks the person in a dialog of the system's, which no page can press; they say Add.
-    const asked = await electronApp.evaluate(({ dialog }) => {
-      const said: Array<{ message: string; detail: string }> = []
-      dialog.showMessageBox = (async (_window: unknown, options: { message: string; detail?: string }) => {
-        said.push({ message: options.message, detail: options.detail ?? '' })
-        ;(globalThis as { asked?: typeof said }).asked = said
-        return { response: 0, checkboxChecked: false }
-      }) as unknown as typeof dialog.showMessageBox
-      return said.length
-    })
-    expect(asked).toBe(0)
+    await remote.still()
+    await main.screenshot({ path: 'test-results/home-tools-offered.png' })
+    // The person is asked in a dialog of the system's; they say Add.
+    const asked = await answering(app, 'Add')
     await line.getByRole('button', { name: 'Add to runner-1' }).click()
-    await expect
-      .poll(() =>
-        electronApp.evaluate(() => (globalThis as { asked?: ReadonlyArray<{ message: string }> }).asked?.map((one) => one.message)),
-      )
-      .toEqual(['Add github to runner-1?'])
+    expect(await asked()).toContain('Add github to runner-1?')
 
     // Added there, into the workspace's agents' own settings, as this computer's keep it: the line goes, and its tile is there.
     await expect(main.getByRole('button', { name: /^github/ })).toBeVisible()
@@ -196,10 +184,10 @@ test('a workspace’s MCP servers name this computer’s it hasn’t, and add th
     expect(opencode.mcp['github']?.command).toEqual(['npx', '-y', '@github/github-mcp-server'])
     // Nothing of this computer's own settings changed.
     expect(existsSync(join(root, 'profile', 'agent-home', '.config', 'opencode', 'opencode.json'))).toBe(false)
-    await still(remote)
-    await main.screenshot({ path: 'test-results/home-tools-added.png', scale: 'css' })
+    await remote.still()
+    await main.screenshot({ path: 'test-results/home-tools-added.png' })
   } finally {
-    await electronApp.close()
+    await app.close()
     await stopFixtures()
   }
 })

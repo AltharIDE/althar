@@ -790,6 +790,16 @@ const install = (story: string) => {
         mock?.mockClear?.()
         return
       }
+      // As the play says it: the element's own answer, in place of the picture's.
+      case 'natural': {
+        const element = await one(target!)
+        for (const [name, value] of [
+          ['naturalWidth', step.width],
+          ['naturalHeight', step.height],
+        ] as const)
+          if (value !== undefined) Object.defineProperty(element, name, { value, configurable: true })
+        return
+      }
       case 'selectWords': {
         const range = document.createRange()
         range.selectNodeContents(await one(target!))
@@ -889,7 +899,7 @@ const install = (story: string) => {
    * steps but what user-event waits itself, and every wait on the page's own clock, so that on the motion capture's
    * clock the script steps as the play did. Tallies as runScript's.
    */
-  const IN_PAGE = ['pointer', 'selectWords', 'fire', 'scroll', 'caret', 'frames', 'clearCalls', 'wait']
+  const IN_PAGE = ['pointer', 'natural', 'selectWords', 'fire', 'scroll', 'caret', 'frames', 'clearCalls', 'wait']
   const POINTER_EVENTS = [
     'pointerover',
     'pointerenter',

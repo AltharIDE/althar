@@ -11,8 +11,8 @@ use althar_client::error_words;
 use althar_contract::transport::{Connection, Handshake};
 use althar_contract::{
     ApiError, Client, CloseLaunchPreviewSocketPayload, ErrorCode, ErrorCodeLaunchRefusedWhy,
-    OpenLaunchPreviewSocketPayload, ReadLaunchPreviewSocketPayload, Subscription,
-    WriteLaunchPreviewSocketPayload, calls,
+    OpenLaunchPreviewSocketPayload, ReadLaunchPreviewPayload, ReadLaunchPreviewPayloadMethod,
+    ReadLaunchPreviewSocketPayload, Subscription, WriteLaunchPreviewSocketPayload, calls,
 };
 use althar_shell::runtime::{Role, Runtime};
 use althar_web::tunnels::loopback::{OpenFailed, Whole, Worker, WorkerSocket};
@@ -66,7 +66,16 @@ pub fn tunnels(runtime: Arc<Runtime>) -> Tunnels {
     }))
 }
 
+/// The tunnels to the runs of a workspace elsewhere, through its window's own connection, which `client` gives as it stands.
+pub fn elsewhere(client: impl Fn() -> io::Result<Client> + Send + Sync + 'static) -> Tunnels {
+    of(Box::new(client), true)
+}
+
 fn over(connect: Connect) -> Tunnels {
+    of(connect, false)
+}
+
+fn of(connect: Connect, away: bool) -> Tunnels {
     let workspace = Arc::new(Workspace {
         connect,
         client: Mutex::new(None),
@@ -75,6 +84,7 @@ fn over(connect: Connect) -> Tunnels {
         Arc::new(Run {
             workspace: workspace.clone(),
             target: target.clone(),
+            away,
         })
     })
 }
@@ -83,6 +93,8 @@ fn over(connect: Connect) -> Tunnels {
 struct Run {
     workspace: Arc<Workspace>,
     target: Target,
+    /// The workspace is elsewhere, and may be of an older release, with no sockets to a run.
+    away: bool,
 }
 
 fn failed(error: &ApiError) -> OpenFailed {
@@ -92,8 +104,8 @@ fn failed(error: &ApiError) -> OpenFailed {
             &error.code,
             Some(ErrorCode::LaunchRefused(code)) if code.why == ErrorCodeLaunchRefusedWhy::PreviewUnreached
         ),
-        // This computer's own runtime is of this release: what it says is the run's answer.
-        answered: true,
+        // What a workspace of a release with the sockets says is the run's answer: this computer's own always is one.
+        answered: error.code_name().as_deref() != Some("WorkspaceLacks"),
     }
 }
 
@@ -121,9 +133,33 @@ impl Worker for Run {
         }
     }
 
-    /// Pages are this computer's workspace's, whose runtime always has the sockets.
-    fn whole(&self, _: &str, _: &str) -> Option<Result<Whole, OpenFailed>> {
-        None
+    /// A page read whole, from a workspace elsewhere of an older release; this computer's always has the sockets.
+    fn whole(&self, path: &str, method: &str) -> Option<Result<Whole, OpenFailed>> {
+        if !self.away {
+            return None;
+        }
+        let asks = ReadLaunchPreviewPayload {
+            id: self.target.launch_id.clone(),
+            project_id: self.target.project_id.clone(),
+            path: path.to_owned(),
+            method: match method {
+                "HEAD" => ReadLaunchPreviewPayloadMethod::Head,
+                _ => ReadLaunchPreviewPayloadMethod::Get,
+            },
+            extra: Default::default(),
+        };
+        let Ok(client) = self.workspace.client(false) else {
+            return Some(Err(OpenFailed::default()));
+        };
+        let read = async_io::block_on(client.call::<calls::ReadLaunchPreview>(asks));
+        Some(read.map_err(|error| failed(&error)).and_then(|page| {
+            Ok(Whole {
+                status: u16::try_from(page.status).map_err(|_| OpenFailed::default())?,
+                content_type: page.content_type,
+                location: page.location,
+                body: (STANDARD.decode(page.body_base64)).map_err(|_| OpenFailed::default())?,
+            })
+        }))
     }
 }
 

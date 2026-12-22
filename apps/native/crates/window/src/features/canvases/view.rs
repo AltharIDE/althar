@@ -28,9 +28,8 @@ use gpui_kit::{
 
 use super::actions::{self, DownloadFormat, Downloading};
 use super::artifacts::Then;
-use super::model::{
-    CanvasModel, Drawn, OpenCanvas, Passage, number_of, on_board, passage_in, pins_of,
-};
+use super::model::{CanvasModel, Drawn, OpenCanvas, Passage, number_of, on_board, pins_of};
+use super::passage::passage_in;
 use super::save::SaveModel;
 use crate::features::browser::host::{
     self, CanvasAt, CanvasDownload, CanvasNews, CanvasPlace, CanvasPointed, Chip, FileAt,

@@ -603,6 +603,15 @@ fn query(page: &Page, refs: &Refs, target: &Target) -> Result<Vec<Element>, Why>
                     found.extend(held.map(|node| Element::Node(node.id)));
                 }
             }
+            // An `aria-label` inside a button, whose parts are no nodes of the tree, is the element's all the same.
+            if found.is_empty() {
+                let named = (0..page.dom.len()).filter(|&at| {
+                    dom_here(at)
+                        && (page.dom[at].attrs.iter())
+                            .any(|(name, said)| name.as_ref() == "aria-label" && text.matches(said))
+                });
+                found.extend(named.map(|at| element_at(page, at)));
+            }
             found
         }
         By::Placeholder(text) => matching(text, &|node| node.placeholder.clone()),

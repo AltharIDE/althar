@@ -9,10 +9,9 @@ use std::{
 
 use anyhow::{Context, Result};
 use gpui::{
-    AtlasTextureId, Backdrop, DevicePixels, GpuSpecs, MonochromeSprite, PaintSurface, PaintedPath,
-    PathCurve, PathPaint, PathTile, PlatformAtlas, PolychromeSprite, PrimitiveBatch, Quad, Scene,
-    Shadow, Size, SubpixelSprite, Underline, WindowBackgroundAppearance, quad_depth,
-    quad_depth_scale,
+    AtlasTextureId, DevicePixels, GpuSpecs, MonochromeSprite, PaintSurface, PaintedPath, PathCurve,
+    PathPaint, PathTile, PlatformAtlas, PolychromeSprite, PrimitiveBatch, Quad, Scene, Shadow,
+    Size, SubpixelSprite, Underline, WindowBackgroundAppearance, quad_depth, quad_depth_scale,
 };
 use gpui_util::ResultExt;
 #[cfg(feature = "test-support")]
@@ -81,7 +80,7 @@ pub struct D3D11Renderer {
     resources: Option<DirectXResources>,
     globals: DirectXGlobalElements,
     pipelines: DirectXRenderPipelines,
-    /// What blurs the boxes that show what is under them: made as the first shows, let go with the last.
+    /// Made when a box that blurs what is under it first shows, its textures let go with the last.
     backdrops: Option<Backdrops>,
     direct_composition: Option<DirectComposition>,
     font_rendering_params: FontRenderingParams,
@@ -456,10 +455,13 @@ impl D3D11Renderer {
             .and_then(|devices| devices.annotation.clone())
             .filter(|annotation| unsafe { annotation.GetStatus().as_bool() });
 
-        // Opaque quads are drawn ahead of the rest, those of each stretch alone where a backdrop shows what is before it.
-        let mut stretches = scene.quads_before_backdrops().into_iter();
-        let mut quads_ahead = stretches.next().unwrap_or(scene.quads.len());
-        self.prepare_backdrops(scene.backdrops.len())?;
+        if let Some(backdrops) = &mut self.backdrops {
+            backdrops.begin(scene.backdrops.len());
+        }
+        // A frame is one pass, but where a backdrop shows what is drawn before it: that ends the pass it is met in, and
+        // starts the next.
+        let mut ends = scene.quads_before_backdrops().into_iter();
+        let mut drawn_quads = ends.next().unwrap_or(scene.quads.len());
 
         if !scene.quads.is_empty() {
             let _annotation = annotation.as_ref().map(|annotation| {
@@ -468,7 +470,7 @@ impl D3D11Renderer {
                     HSTRING::from(format!("opaque quads ({})", scene.quads.len())),
                 )
             });
-            self.draw_opaque_quads(0..quads_ahead)?;
+            self.draw_opaque_quads(0..drawn_quads)?;
         }
 
         let mut quad_cursor: u32 = 0;
@@ -477,6 +479,14 @@ impl D3D11Renderer {
             let _annotation = annotation
                 .as_ref()
                 .map(|annotation| Annotation::new(annotation, HSTRING::from(batch.label())));
+
+            if let PrimitiveBatch::Backdrop(index) = batch {
+                self.draw_backdrop(scene, index)?;
+                let end = ends.next().unwrap_or(scene.quads.len());
+                self.draw_opaque_quads(drawn_quads..end)?;
+                drawn_quads = end;
+                continue;
+            }
 
             // Quad shaders assign each quad its own depth.
             // In every other batch type, the depth is fixed to the position of the quad cursor.
@@ -512,14 +522,9 @@ impl D3D11Renderer {
                     self.draw_polychrome_sprites(texture_id, range.start, range.len())
                 }
                 PrimitiveBatch::Surfaces(range) => self.draw_surfaces(&scene.surfaces[range]),
-                PrimitiveBatch::Backdrop(index) => {
-                    self.draw_backdrop(index, &scene.backdrops[index])?;
-                    let drawn = quads_ahead;
-                    quads_ahead = stretches.next().unwrap_or(scene.quads.len());
-                    self.draw_opaque_quads(drawn..quads_ahead)
-                }
                 // Native views are only composited on macOS.
                 PrimitiveBatch::NativeViews(_) => Ok(()),
+                PrimitiveBatch::Backdrop(_) => unreachable!(),
             }
             .with_context(|| {
                 format!(
@@ -635,50 +640,50 @@ impl D3D11Renderer {
         Ok(())
     }
 
-    fn prepare_backdrops(&mut self, count: usize) -> Result<()> {
-        if count == 0 {
-            self.backdrops = None;
-            return Ok(());
-        }
-        if self.backdrops.is_none() {
-            let devices = self.devices.as_ref().context("devices missing")?;
-            self.backdrops = Some(Backdrops::new(&devices.device)?);
-        }
-        if let Some(backdrops) = &mut self.backdrops {
-            backdrops.begin(count);
-        }
-        Ok(())
-    }
-
-    /// Lays what the frame holds so far under a box in it, blurred, and goes on drawing the frame.
-    fn draw_backdrop(&mut self, index: usize, backdrop: &Backdrop) -> Result<()> {
+    /// Blurs what the frame has so far under a backdrop into it, and starts the frame's next pass, whose depths are its own.
+    fn draw_backdrop(&mut self, scene: &Scene, index: usize) -> Result<()> {
         let devices = self.devices.as_ref().context("devices missing")?;
         let resources = self.resources.as_ref().context("resources missing")?;
-        let backdrops = self.backdrops.as_mut().context("backdrops missing")?;
-        let context = &devices.device_context;
-        let blurred = backdrops.blur(
+        let backdrops = match &mut self.backdrops {
+            Some(backdrops) => backdrops,
+            none => {
+                let mut made = Backdrops::new(&devices.device)?;
+                made.begin(scene.backdrops.len());
+                none.insert(made)
+            }
+        };
+        backdrops.draw(
             &devices.device,
-            context,
+            &devices.device_context,
             &self.globals.sampler,
             resources
                 .render_target
                 .as_ref()
                 .context("missing render target")?,
+            &resources.render_target_view,
             index,
-            backdrop,
-            [resources.viewport.Width, resources.viewport.Height],
-        );
+            &scene.backdrops[index],
+            Size {
+                width: DevicePixels(resources.viewport.Width as i32),
+                height: DevicePixels(resources.viewport.Height as i32),
+            },
+        )?;
         unsafe {
-            context.OMSetRenderTargets(
+            devices.device_context.ClearDepthStencilView(
+                resources
+                    .depth_stencil_view
+                    .as_ref()
+                    .context("missing depth stencil view")?,
+                D3D11_CLEAR_DEPTH.0,
+                0.0,
+                0,
+            );
+            devices.device_context.OMSetRenderTargets(
                 Some(slice::from_ref(&resources.render_target_view)),
                 resources.depth_stencil_view.as_ref(),
             );
-            context.RSSetViewports(Some(slice::from_ref(&resources.viewport)));
         }
-        match blurred? {
-            Some(blurred) => backdrops.lay(context, &blurred),
-            None => Ok(()),
-        }
+        self.set_viewport_depth_range(0.0, 1.0)
     }
 
     fn draw_opaque_quads(&self, quads: Range<usize>) -> Result<()> {
@@ -690,8 +695,7 @@ impl D3D11Renderer {
                 .batch_params_buffer
                 .as_ref()
                 .context("batch params buffer missing")?,
-            quads.start as u32,
-            quads.len() as u32,
+            quads.start as u32..quads.end as u32,
         )
     }
 
@@ -1425,23 +1429,23 @@ impl OpaqueQuadPipeline {
         })
     }
 
-    /// Draws `quad_count` quads from `first`, last first. The vertex shader drops all but opaque
+    /// Draws these quads, last first. The vertex shader drops all but opaque
     /// rectangles.
     fn draw(
         &self,
         device_context: &ID3D11DeviceContext,
         quad_pipeline: &PipelineState<Quad>,
         batch_params_buffer: &ID3D11Buffer,
-        first: u32,
-        quad_count: u32,
+        quads: Range<u32>,
     ) -> Result<()> {
-        if quad_count == 0 {
+        if quads.is_empty() {
             return Ok(());
         }
-        quad_pipeline.ensure_range(first, quad_count)?;
+        let quad_count = quads.end - quads.start;
+        quad_pipeline.ensure_range(quads.start, quad_count)?;
         // Drawing front to back lets the depth test skip pixels that a later
         // quad already covers.
-        update_batch_start(device_context, batch_params_buffer, first + quad_count - 1)?;
+        update_batch_start(device_context, batch_params_buffer, quads.end - 1)?;
         set_pipeline_state(
             device_context,
             slice::from_ref(&quad_pipeline.instances.view),
@@ -1928,8 +1932,12 @@ pub(crate) mod shader_resources {
             (ShaderModule::BackdropBlur, ShaderStage::Fragment) => {
                 compiled_shader!("backdrop_blur_ps")
             }
-            (ShaderModule::Backdrop, ShaderStage::Vertex) => compiled_shader!("backdrop_vs"),
-            (ShaderModule::Backdrop, ShaderStage::Fragment) => compiled_shader!("backdrop_ps"),
+            (ShaderModule::Backdrop, ShaderStage::Vertex) => {
+                compiled_shader!("backdrop_vs")
+            }
+            (ShaderModule::Backdrop, ShaderStage::Fragment) => {
+                compiled_shader!("backdrop_ps")
+            }
         };
         // The build script emits empty placeholders when it cannot run fxc.exe.
         anyhow::ensure!(
