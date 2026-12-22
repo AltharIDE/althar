@@ -279,7 +279,18 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
    grid sized its `auto` columns by the longest word of what they hold, whatever least size that says. Chromium takes
    `min-width: 0` at its word there, as Taffy already did a scroll container's zero, so a line cut short in nested
    grids holds none of them open.
-54. **The app answers before the system ends it** (`gpui`, `gpui_platform_macos`, `gpui_platform_windows`). A Mac's Dock,
+54. **What a box holds is cut to its round corners** (`gpui`, `gpui_renderer_wgpu`, `gpui_platform_apple`). A content
+    mask is a rectangle, so a picture, a header or a last row showed square past the corners of a card that hides its
+    overflow. `Window::with_rounded_mask` is `with_content_mask` with radii, and a `div` whose overflow is hidden both
+    ways uses it with its own corners, inside its border. The scene keeps the round clip and gives it (`Rounding`) to
+    each primitive that comes to one of its corners as it is inserted; the shaders cut that one, a pixel's edge part way
+    through. One that comes to none keeps no radii and is drawn as before, on its fast path. A box in another carries its
+    own corners, and the other's where they share one: where an inner box reaches a corner of the outer's that it doesn't
+    share, only the inner's are cut. What the scene moves (43, 44) goes with a clip painted in its loop, and one that
+    turns is left to the window. The pointer is tested against the rectangle, and a native view isn't cut. Windows draws
+    through `gpui_renderer_wgpu`, so it takes the same shader. Two tests of `gpui`'s own that didn't build, or didn't
+    round, since 47 and 48 are put right.
+55. **The app answers before the system ends it** (`gpui`, `gpui_platform_macos`, `gpui_platform_windows`). A Mac's Dock,
    a logout and a shutdown ended the app at once, and Windows ended its session with no say of the app's, so Quit's
    question was never asked and the runtime never stopped cleanly. Where the app takes `App::on_end_asked`, the system
    waits until it quits (`App::quit`) or goes on (`App::stay`): `applicationShouldTerminate:` answers later, and
