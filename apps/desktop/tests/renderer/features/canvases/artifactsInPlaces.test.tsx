@@ -233,6 +233,8 @@ describe('an artifact’s own chat on the board', () => {
     expect(await screen.findByText('Artifact')).toBeTruthy()
     expect(screen.getByText('Drawing')).toBeTruthy()
     expect(screen.getByText(TITLE)).toBeTruthy()
+    // No time since it started beside the word, in any form `ago` says it (a minute, an hour, an older date).
+    expect(screen.queryByText(/just now|\bago\b|\d+\s?[smhd]\b|\d{4}/)).toBeNull()
   })
 
   it('asks on its tile once drawn, answered there at once and sent to its chat', async () => {
