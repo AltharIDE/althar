@@ -10,7 +10,9 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
+use althar_shell::resources::or_built;
 use althar_shell::runtime::{Answer, Runtime, ToRuntime};
+use althar_shell::services::packaged;
 use althar_web::beside::Beside;
 use althar_web::cookies::owner_of_str;
 use althar_web::install::{CDN, Installer, State, this_pin, url_of};
@@ -51,26 +53,12 @@ static CORE: OnceLock<Core> = OnceLock::new();
 /// An owner's page opened (`Some`) or gone (`None`), for the window.
 type Shown = (String, Option<PageId>);
 
-/// Where the in-page driver is: `ALTHAR_OVERLAY`, else beside the app's binary as a packaged app keeps its resources,
-/// else, in development, the desktop's build (as the runtime's bundle is found, althar_shell::runtime::launch).
+/// The in-page driver: the one a packaged app carries, else `ALTHAR_OVERLAY`'s, else the desktop's build.
 fn overlay() -> Option<String> {
-    let mut places: Vec<PathBuf> = Vec::new();
-    if let Some(given) = std::env::var_os("ALTHAR_OVERLAY") {
-        places.push(given.into());
-    }
-    if let Some(folder) = std::env::current_exe()
-        .ok()
-        .and_then(|exe| exe.parent().map(Path::to_path_buf))
-    {
-        places.push(folder.join("resources/overlay/overlay.js"));
-        places.push(folder.join("../Resources/overlay/overlay.js"));
-    }
-    places.push(
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../desktop/dist/overlay/overlay.js"),
-    );
-    places
-        .iter()
-        .find_map(|place| std::fs::read_to_string(place).ok())
+    let given = std::env::var_os("ALTHAR_OVERLAY")
+        .filter(|_| !packaged())
+        .map(PathBuf::from);
+    std::fs::read_to_string(given.unwrap_or_else(|| or_built("overlay/overlay.js"))).ok()
 }
 
 /// Sets up web content for the profile; nothing starts until a page opens.

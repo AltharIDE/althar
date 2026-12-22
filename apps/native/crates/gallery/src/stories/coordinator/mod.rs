@@ -3,6 +3,14 @@
 //! CSS-module classes, local components and stories drawn by hand they need (crates/kit/PORTING.md, "How the gallery
 //! draws a story").
 
+pub mod aside_card;
+pub mod setting_change;
+pub mod task_ask;
+
 use crate::tree::Registry;
 
-pub fn register(_registry: &mut Registry) {}
+pub fn register(registry: &mut Registry) {
+    aside_card::register(registry);
+    setting_change::register(registry);
+    task_ask::register(registry);
+}

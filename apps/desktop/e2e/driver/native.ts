@@ -298,8 +298,14 @@ export const launchNative = async (home: string, env: Record<string, string>, op
       const { found } = await one(steps, true)
       return 'element' in found && found.element.focused === true
     }
+    /** A field that doesn't say whether it has focus: pressed, as a person's click gives it. */
+    const unsaid = async () => {
+      const { found } = await one(steps, true)
+      return 'element' in found && found.element.focused === undefined && /input/.test(found.element.role ?? '')
+    }
     // As the keyboard gives it: a click would press it, and put a field's caret where it landed.
     const focus = async () => {
+      if (await unsaid()) return click()
       for (let stop = 0; stop < STOPS; stop++) {
         if (await has()) return
         await hooks.ask('key tab')

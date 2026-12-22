@@ -14,7 +14,7 @@ use althar_kit::{
     aria::{Aria, AriaExt as _},
     css::{El, Module, el},
     forced::{self, Kind},
-    foundations::{Icon, IconName},
+    foundations::Turning,
     observe::{Observe as _, ObservePart as _},
     primitives::{
         Disclosure, DisclosureTrigger, Fold, Model, ModelInfo, OpenWith, Pressable, Spinner,
@@ -164,14 +164,9 @@ impl IntoEl for WorkLine {
                         .element(Spinner::new((id.clone(), "spinner")).size(SpinnerSize::Small));
                 } else if opens {
                     mark = mark.child(
-                        el(&STYLES, "chevron").tag("svg").styling(
-                            Icon::new(if opened {
-                                IconName::ChevronD
-                            } else {
-                                IconName::Chevron
-                            })
-                            .size(11.),
-                        ),
+                        el(&STYLES, "chevron")
+                            .tag("svg")
+                            .styling(Turning::on((id.clone(), "turn"), 11.).turned(opened)),
                     );
                 }
                 row = row

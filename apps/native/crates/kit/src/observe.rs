@@ -162,6 +162,9 @@ pub struct Looped {
     /// Its own move across and down from where its round starts, in shares of its own size (`transform:
     /// translate(%)`), where its keyframes move it: what the web reads of a pseudo-element, which has no box.
     pub shift: Option<(f32, f32)>,
+    /// Where its round starts, its own translate there, in shares of its size: what a change of its size moves it by,
+    /// as the web reads it against where it settles (`translateX(-110%)` of a bar still widening).
+    pub from: (f32, f32),
     /// Whether it is a pseudo-element on the web (`::after`), whose box the web's capture can't read.
     pub pseudo: bool,
     /// Whether it ends: a turn a transition makes (a chevron's quarter over `--fast`), not a round that goes on. The
