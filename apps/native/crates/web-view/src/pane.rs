@@ -158,6 +158,7 @@ pub fn line_words(line: &Line) -> (IconName, String, bool) {
         ),
         Line::Download { name, .. } => (IconName::Download, said.download(name), true),
         Line::Failed { host } => (IconName::Offline, said.failed(host), true),
+        Line::Preview => (IconName::Offline, said.preview_failed.to_owned(), true),
         Line::Gone => (IconName::Stop, said.gone.to_owned(), false),
     }
 }
@@ -320,6 +321,11 @@ impl PagePane {
         let reload = act(|this, _| this.go(PageMove::Reload));
         let state = state?;
         let Some(line) = &state.line else {
+            // A run on a worker can serve hundreds of files before its app draws anything.
+            if let Some(files) = state.preview_files.filter(|&n| state.loading && n >= 10) {
+                let loading = said.preview_loading(files as f64);
+                return Some(PageLine::new("page-line", IconName::Reload, loading));
+            }
             return state.working.then(|| {
                 PageLine::new(
                     "page-line",
@@ -341,7 +347,7 @@ impl PagePane {
                 said.download_outside,
                 act(|this, cx| this.outside(true, cx)),
             ),
-            Line::Failed { .. } | Line::Gone => shown.action(said.reload, reload),
+            Line::Failed { .. } | Line::Preview | Line::Gone => shown.action(said.reload, reload),
             _ => shown,
         };
         Some(if dismissed {
@@ -517,6 +523,7 @@ mod tests {
             viewport: Viewport::Fit,
             line: None,
             working: false,
+            preview_files: None,
         };
         let (shown, full) = bar_address(Some(&state));
         assert_eq!(shown, shown_address("https://www.example.com/a?b=1"));
@@ -619,6 +626,13 @@ mod tests {
                 host: "localhost:5173".into()
             }),
             ("localhost:5173 didn’t answer.".into(), true)
+        );
+        assert_eq!(
+            said(Line::Preview),
+            (
+                "The preview couldn’t load a file it needs. Check the run’s output.".into(),
+                true
+            )
         );
         assert_eq!(said(Line::Gone), ("The page stopped.".into(), false));
     }

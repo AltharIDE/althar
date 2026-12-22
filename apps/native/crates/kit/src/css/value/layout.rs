@@ -157,8 +157,8 @@ impl Css {
             Some(Display::Flex | Display::InlineFlex) => {
                 style.display = Some(gpui_kit::Display::Flex);
                 style.flex_direction = Some(self.flex_direction.unwrap_or(FlexDirection::Row));
-                if self.flex_wrap == Some(true) {
-                    style.flex_wrap = Some(FlexWrap::Wrap);
+                if let Some(wrap) = self.flex_wrap.filter(|wrap| *wrap != FlexWrap::NoWrap) {
+                    style.flex_wrap = Some(wrap);
                 }
             }
             Some(Display::Grid | Display::InlineGrid) => {

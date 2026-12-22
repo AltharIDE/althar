@@ -376,14 +376,14 @@ pub fn paint(text: &str, runs: Option<&[Run]>, changed: &[String]) -> Vec<Painte
     painted
 }
 
-/// The width of a `0` in the diff's type (11.5 px of the mono face): what `ch` is.
-fn mono_ch(window: &Window) -> f32 {
+/// The width of a `0` in the mono face at `size` px: what `ch` is.
+pub(crate) fn mono_ch(size: f32, window: &Window) -> f32 {
     let system = window.text_system();
     let id = system.resolve_font(&gpui_kit::font(althar_kit::fonts::Family::Mono.name()));
     system
-        .advance(id, px(11.5), '0')
+        .advance(id, px(size), '0')
         .map(|size| f32::from(size.width))
-        .unwrap_or(11.5 * 0.6)
+        .unwrap_or(size * 0.6)
 }
 
 /// The file's own lines in their colours, with the changed words inside a line marked more strongly, so the eye lands
@@ -829,7 +829,7 @@ impl RenderOnce for Diff {
                         // as wide as its longest line with its numbers and sign, so the lines' width is right
                         // before it is drawn
                         let gutter = if props.old_numbers { 102. } else { 60. };
-                        let width = widest as f32 * mono_ch(window) + gutter;
+                        let width = widest as f32 * mono_ch(11.5, window) + gutter;
                         held.style("height", format!("{height}px"))
                             .style("width", format!("{width}px"))
                             .element(

@@ -29,7 +29,7 @@ use crate::shared::conversation::lead::{Choose, Lead};
 use crate::shared::conversation::picks::Picks;
 use crate::shared::conversation::{Composing, Conversation, LiveThread, session_of, start_of};
 use crate::shared::items::model::{
-    Accepting, id_of, in_view, reading_locally_of, reading_now, sequence_of,
+    Accepting, id_of, in_view, reading_locally_of, reading_now, sequence_of, with_queued,
 };
 use crate::shared::models::Choice;
 use crate::shared::models::agents::can_pick;
@@ -157,6 +157,8 @@ impl TalkModel {
     pub fn set_shown(&self, shown: bool) {
         self.shown.set(shown);
         self.status.set_shown(shown);
+        self.live.set_shown(shown);
+        self.drafting.set_shown(shown);
         self.plans.set_shown(shown);
         *self.watching.borrow_mut() = shown.then(|| {
             let scope = self.scope.clone();
@@ -164,10 +166,6 @@ impl TalkModel {
         });
         if let Some((_, watch)) = self.cut.borrow_mut().as_mut() {
             watch.set_shown(shown);
-        }
-        if !shown {
-            self.live.forget();
-            self.drafting.forget();
         }
     }
 
@@ -508,6 +506,25 @@ impl TalkModel {
             first,
             None,
         )
+    }
+
+    /// Says words to it from elsewhere (the home's ask, a chat made a task) as its composer would, on the agent picked:
+    /// whether it took them. Refused, they wait in its composer, under the line saying why.
+    pub fn say_for(&self, words: &str) -> BoxedLocal<bool> {
+        let said = self.say(words, false, &Outgoing::default());
+        let (drafts, draft, words) = (
+            self.composing.drafts.clone(),
+            self.draft.clone(),
+            words.to_owned(),
+        );
+        async move {
+            let taken = said.await;
+            if !taken {
+                drafts.set_text(&draft, |current| with_queued(current, &words));
+            }
+            taken
+        }
+        .boxed_local()
     }
 
     /// Stops the coordinator's turn.

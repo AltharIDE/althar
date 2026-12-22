@@ -1,4 +1,4 @@
-You own the native window's screens where things are set up: `apps/native/crates/window`, features start (the welcome), newProject, settings and quick settings, accounts, connections, projectSettings, repositories, rules, automations, phones, computers, workspaces, account (the cloud), elsewhere, updates, update, news, report, quit, featureFlags. Your branch is `claude/native-p3-window-settings`. The other window session, `claude/native-p3-window-work`, has the task, project, board and home screens; agree on `navigation`, `state` and `data` by keeping changes there small and pushed early.
+You own the native window's screens where things are set up: `apps/native/crates/window`, features start (the welcome), newProject, settings, accounts, connections, projectSettings, repositories, computers, workspaces, elsewhere. window-rooms has rules, automations, runs, team and the browser; window-edges has quick settings, usage, updates, update, report, news, phones, quit, feature flags, the foot and the cloud account. Your branch is `claude/native-p3-window-settings`. The other window session, `claude/native-p3-window-work`, has the task, project, board and home screens; agree on `navigation`, `state` and `data` by keeping changes there small and pushed early.
 
 `docs/plans/native/renderer.md` is the inventory of the web window (section 2 says every screen, key, menu and overlay); `crates/window/PORTING.md` says how a screen is ported. The kit's components are being finished by others: use them as they are, and report what is missing.
 
@@ -6,8 +6,8 @@ You own the native window's screens where things are set up: `apps/native/crates
 1. The welcome (`/`): every end-to-end spec starts there, so nothing can be verified before it works. Do it first, push it at once and tell the lead.
 2. New project, from opening a folder to its first chat.
 3. Agents' accounts and sign-in, connections to code hosts and trackers.
-4. Settings, section by section, then project settings, repositories, rules, automations.
-5. Computers, workspaces, phones, the cloud account, updates, report, quit, news, feature flags.
+4. Settings, section by section, then project settings, repositories.
+5. Computers and workspaces.
 6. Every press shows its result at once (the plan and AGENTS.md say how).
 **Verify** with the shared end-to-end driver: `apps/desktop/e2e/*.spec.ts` run against the native app (see `docs/plans/native.md` and `apps/desktop/e2e/driver`). Take the specs of your screens one at a time and make them pass; keep a list of which pass in your reports. Don't change a spec to suit the native app without telling the lead why.
 
