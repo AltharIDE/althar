@@ -215,7 +215,7 @@ impl Preview {
         self.asking = true;
         cx.spawn(async move |this, cx| {
             let pressed = asked.await;
-            let _ = page.update(cx, |page, cx| page.answer(pressed == Ok(0), cx));
+            page.update(cx, |page, cx| page.answer(pressed == Ok(0), cx));
             let _ = this.update(cx, |this, cx| {
                 this.asking = false;
                 cx.notify();
