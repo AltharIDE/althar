@@ -194,7 +194,6 @@ pub fn quick_settings(quick: &QuickSettings, version: Option<String>) -> Control
     )
     .label(t.quick)
     .open(*quick.open.get())
-    .label(t.quick)
     .return_focus(move |_| !leaving.get())
     .on_open_change(move |open, _, _| {
         left.set(false);

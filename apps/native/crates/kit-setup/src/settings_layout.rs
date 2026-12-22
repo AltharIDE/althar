@@ -162,3 +162,28 @@ impl RenderOnce for SettingsLayout {
         InSettingsPage::provide(page)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::{ParentElement as _, Role, div};
+
+    use super::*;
+    use crate::harness::{app, named, open, painted};
+
+    #[test]
+    fn heads_a_section_without_a_lede_by_its_title_alone() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            SettingsLayout::new(
+                "settings",
+                "general",
+                "General",
+                div().child("Sections"),
+                div().child("Keep awake"),
+            )
+            .into_any_element()
+        });
+        assert!(named(cx, Role::Heading, "General").is_some());
+        assert!(painted(cx).contains("Keep awake"));
+    }
+}

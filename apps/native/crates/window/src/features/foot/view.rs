@@ -292,6 +292,11 @@ impl FootView {
     }
 
     /// Where a new terminal opens, as the screen learns it.
+    /// Where a failed run's help goes, once its screen has a composer.
+    pub fn set_on_help(&mut self, help: OnHelp) {
+        self.on_help = Some(help);
+    }
+
     pub fn set_at(&mut self, at: FootAt) {
         self.at = at;
     }

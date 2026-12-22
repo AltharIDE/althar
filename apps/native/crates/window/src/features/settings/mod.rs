@@ -1,9 +1,8 @@
 //! Althar's settings (the renderer's `features/settings`, `/settings/$section`), as a tab beside the projects': down the
 //! side, the quick settings' cards and every section by what it is about; beside them the section open. Each change goes
 //! out at once; one that can't be kept is said where it was made, and what was kept comes back.
-//!
-//! Not ported yet: the person's Althar account.
-
+#[cfg(feature = "views")]
+pub mod account_view;
 #[cfg(feature = "views")]
 pub mod add_worker;
 pub mod agent_catalog;

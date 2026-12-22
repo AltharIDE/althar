@@ -7,7 +7,7 @@
 
 use std::collections::VecDeque;
 use std::rc::Rc;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use althar_client::Workspaces;
 use althar_contract::{ReadPicturePayload, calls};
@@ -44,6 +44,16 @@ impl Sent {
         kept.iter()
             .find(|(one, _)| one == digest)
             .map(|(_, bytes)| bytes.to_vec())
+    }
+}
+
+/// What this app's window read, once it serves them ([`serve`]).
+static SENT: OnceLock<Sent> = OnceLock::new();
+
+/// Keeps a picture the app made itself, as what a comment is on, to be drawn by its address as one read is.
+pub fn remember(digest: &str, bytes: Vec<u8>) {
+    if let Some(sent) = SENT.get() {
+        sent.remember(digest, bytes);
     }
 }
 
@@ -135,6 +145,7 @@ fn fetched(workspaces: &Rc<Workspaces>, digest: &str) -> BoxedLocal<Option<Vec<u
 
 /// Serves the window's pictures from now on, those read to send among them (`sent`).
 pub fn serve(sent: Sent, store: Store, workspaces: Rc<Workspaces>, cx: &mut App) {
+    let _ = SENT.set(sent.clone());
     let (wanted, asks) = async_channel::unbounded::<Wanted>();
     cx.set_http_client(Arc::new(Served {
         sent,
