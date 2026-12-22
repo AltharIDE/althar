@@ -218,6 +218,9 @@ export const launchNative = async (home: string, env: Record<string, string>, op
   // folder the app fetched one into), its cache the spec's own.
   const engines = process.env.ALTHAR_NATIVE_WEB
   if (engines !== undefined) {
+    // Without its helper beside it the app draws no page, and a spec of one only waits for it.
+    if (!existsSync(join(dirname(program()), 'althar-web-helper')))
+      throw new Error('No althar-web-helper beside the native app, so no page draws: cargo build --release -p althar-web-helper')
     const web = join(home, 'profile', 'web')
     mkdirSync(web, { recursive: true })
     for (const name of readdirSync(engines))

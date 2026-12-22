@@ -96,7 +96,7 @@ const stat = (values: ReadonlyArray<number>): Stat => ({
   max: tenth(Math.max(...values)),
 })
 
-const ONCE_PARTS = ['total', 'anon', 'file', 'shmem'] as const
+const ONCE_PARTS = ['total', 'anon', 'file', 'shmem', 'driver', 'held'] as const
 
 /** Each part of what the samples hold counted once, where every sample says; else undefined. */
 const onceStat = (each: ReadonlyArray<Once | undefined>): OnceStat | undefined => {
@@ -105,7 +105,7 @@ const onceStat = (each: ReadonlyArray<Once | undefined>): OnceStat | undefined =
   return Object.fromEntries(ONCE_PARTS.map((part) => [part, stat(known.map((one) => one[part]))])) as OnceStat
 }
 
-const tenths = (one: Once): Once => ({ anon: tenth(one.anon), file: tenth(one.file), shmem: tenth(one.shmem), total: tenth(one.total) })
+const tenths = (one: Once): Once => Object.fromEntries(ONCE_PARTS.map((part) => [part, tenth(one[part])])) as Record<keyof Once, number>
 
 /**
  * A phase's samples, summed: the window side's total and its detail, each role's (its processes summed in each
@@ -207,7 +207,7 @@ export const table = (result: Result): string => {
     a === undefined || b === undefined ? undefined : { median: a.median + b.median, min: a.min + b.min, max: a.max + b.max }
   const alone = has((phase) => phase.alone?.total)
   return [
-    `${result.scenario} on ${result.app}: in MiB, the window side, ${alone ? 'held to each page once (“alone”)' : `as ${result.measure}`}; a phase is ${result.sampling.samples} samples ${result.sampling.everySeconds} s apart, after ${result.sampling.settleSeconds} s to settle`,
+    `${result.scenario} on ${result.app}: in MiB, the window side, ${alone ? 'held to each page once, without the software graphics driver’s files' : `as ${result.measure}`}; a phase is ${result.sampling.samples} samples ${result.sampling.everySeconds} s apart, after ${result.sampling.settleSeconds} s to settle`,
     ...columns([
       head,
       ...roles.map((role) => row(role, most(role), (phase) => phase.roles[role])),
@@ -221,10 +221,10 @@ export const table = (result: Result): string => {
         ? [
             row('alone: each page once', '', (phase) => phase.alone?.total),
             ...PARTS.map((part) => row(`  ${part}`, '', (phase) => phase.alone?.[part as 'anon'])),
+            row('of these, the software driver’s files', '', (phase) => phase.alone?.driver),
+            row('held to: without them', '', (phase) => phase.alone?.held),
           ]
         : []),
-      // A fact, counted in all the above.
-      ...(has((phase) => phase.detail.driver) ? [row('of these, the software driver’s files', '', (phase) => phase.detail.driver)] : []),
       row('the runtime, left out (PSS)', '', (phase) => phase.runtime),
       row('window + runtime, PSS', '', (phase) => phase.whole.total),
       ...(has((phase) => phase.whole.alone?.total)
@@ -248,21 +248,38 @@ export const table = (result: Result): string => {
 
 export interface Verdict {
   readonly passed: boolean
-  /** A row a phase: scenario, phase, Electron's median, the native app's, pass or FAIL, why, and both with their runtimes. */
+  /** A row a phase: scenario, phase, Electron's median, the native app's, pass or FAIL, why, and both in full, then with their runtimes. */
   readonly rows: ReadonlyArray<ReadonlyArray<string>>
   /** Why the two couldn't be compared, where they couldn't. */
   readonly problems: ReadonlyArray<string>
 }
 
-export const VERDICT_HEAD = ['scenario', 'phase', 'electron', 'native', '', 'budget', 'with runtime: electron', 'native']
+export const VERDICT_HEAD = [
+  'scenario',
+  'phase',
+  'electron',
+  'native',
+  '',
+  'budget',
+  'with the software driver: electron',
+  'native',
+  'with runtime too: electron',
+  'native',
+]
 
 /** The verdicts' columns of words. */
 export const VERDICT_WORDS = [0, 1, 4, 5]
 
-/** What a phase is held to: the window side alone (each page once among its processes), where measured; else as the platform counts it. */
-const held = (phase: Phase, fair: boolean): Stat => (fair && phase.alone !== undefined ? phase.alone.total : phase.total)
+/**
+ * What a phase is held to: the window side alone (each page once among its processes), less the software graphics driver's
+ * files, where measured; else as the platform counts it.
+ */
+const held = (phase: Phase, fair: boolean): Stat => (fair && phase.alone !== undefined ? phase.alone.held : phase.total)
 
-/** The window and the runtime together, as `held` counts the window. */
+/** The same in full, the driver's files counted. */
+const full = (phase: Phase, fair: boolean): Stat => (fair && phase.alone !== undefined ? phase.alone.total : phase.total)
+
+/** The window and the runtime together, as `full` counts the window. */
 const heldWhole = (phase: Phase, fair: boolean): Stat | undefined => (fair ? phase.whole.alone?.total : phase.whole.total)
 
 /**
@@ -309,6 +326,8 @@ export const compare = (scenario: string, electron: Result | undefined, native: 
         mb(held(theirs, fair).median),
         passed ? 'pass' : 'FAIL',
         why,
+        mb(full(phase, fair).median),
+        mb(full(theirs, fair).median),
         mb(heldWhole(phase, fair)?.median),
         mb(heldWhole(theirs, fair)?.median),
       ],
