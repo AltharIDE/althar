@@ -232,6 +232,8 @@ fn example(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
         SharedString::from(transcript[..words].join(" "))
     });
 
+    // What the story takes away of the host's own (`picker={undefined}`).
+    let without = |key: &str| props.takes_away("src/composer/Composer/Composer.tsx", key);
     // The dictation a story gives replaces the host's own, as `{...rest}` does on the web.
     let given = props.at("dictation");
     let dictation = match &given {
@@ -250,11 +252,11 @@ fn example(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
     let composer_props = ComposerProps {
         value: now.value.clone(),
         placeholder: "Tell the lead".into(),
-        hint: Some("/".into()),
+        hint: (!without("hint")).then(|| "/".into()),
         busy,
         steer: props.get::<bool>("steer").unwrap_or(false),
         suggestion: props.get("suggestion"),
-        dictation: Some(dictation),
+        dictation: (!without("dictation")).then_some(dictation),
         queued: now.queue.clone(),
         images: now.images.clone(),
         files: now.files.clone(),
@@ -449,14 +451,14 @@ fn example(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
             .into_any_element()
     });
     let history = host.read(cx).history.clone();
-    let mut composer = Composer::new((id.clone(), "composer"), composer_props)
-        .handlers(on)
-        .picker(super::model_pick::picker(
-            (id.clone(), "picker").into(),
-            window,
-            cx,
-        ))
-        .meter(meter);
+    let mut composer = Composer::new((id.clone(), "composer"), composer_props).handlers(on);
+    if !without("picker") {
+        let picker = super::model_pick::picker((id.clone(), "picker").into(), window, cx);
+        composer = composer.picker(picker);
+    }
+    if !without("meter") {
+        composer = composer.meter(meter);
+    }
     if takes_files {
         composer = composer.history(history);
     }

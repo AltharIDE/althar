@@ -9,7 +9,7 @@ use althar_kit::{
 use althar_words::types::AutomationCardText;
 use gpui_kit::{
     App, ElementId, Entity, FocusHandle, InteractiveElement as _, KeyDownEvent, SharedString,
-    Styled as _, Window, div, prelude::FluentBuilder as _, px,
+    Styled as _, Window, div, prelude::FluentBuilder as _, px, relative,
 };
 
 use super::{ActWith, STYLES, named};
@@ -56,7 +56,7 @@ fn area(id: ElementId, t: &AutomationCardText, value: &str, invalid: bool) -> Fi
         .invalid(invalid)
         .w_full()
         .text_size(px(SIZE))
-        .line_height(px(SIZE * LINE))
+        .line_height(relative(LINE))
         .h(px(3. * SIZE * LINE + 14.));
     if invalid {
         field = field.description(t.prompt_missing);

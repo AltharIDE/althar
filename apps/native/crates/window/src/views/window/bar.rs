@@ -10,9 +10,12 @@ use althar_kit::foundations::keys::{command_down, primary_down};
 use althar_kit_chrome::project_tabs::{
     AltharTab, PageTab, ProjectTab, ProjectTabs, ProjectTabsProps, SettingsTab,
 };
+use althar_kit_chrome::title_bar::TitleBar;
 use althar_words::words;
 use gpui_kit::prelude::FluentBuilder;
-use gpui_kit::{App, Context, IntoElement, Keystroke, Window};
+use gpui_kit::{
+    App, Context, Div, IntoElement, Keystroke, ParentElement as _, Styled as _, Window, div,
+};
 
 use super::WindowView;
 use crate::features::browser::host::host as page_host;
@@ -447,6 +450,24 @@ impl WindowView {
                     .into_iter()
                     .fold(bar, ProjectTabs::end)
             })
+    }
+
+    /// The bar over the first screen, which is all page (`BareBar`): it drags the window, and has its buttons and the
+    /// workspaces' menu.
+    pub(super) fn bar_over_start(&self, window: &Window, cx: &App) -> Div {
+        let (props, does) = self.chrome.bar_of(window);
+        let bar = TitleBar::new("window-bar", props).window(does);
+        let bar = match self.workspaces_placed(&self.navigator.asked().workspace, cx) {
+            Some(menu) if menu.leads => bar.child(menu.drawn),
+            Some(menu) => bar.end(menu.drawn),
+            None => bar,
+        };
+        div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .w_full()
+            .child(bar.bg(gpui_kit::transparent_black()).border_b_0())
     }
 
     /// The workspaces' menu for the workspace the bar is on, where the app gives one, and which end of the bar it is at.

@@ -347,7 +347,7 @@ impl RenderOnce for ActionButton {
                 action.child(El::new().tag("svg").styling(Icon::new(icon).size(12.)))
             })
             .map(|action| match (self.words, self.label) {
-                (Some(words), _) => action.child(words),
+                (Some(words), _) => action.child(el_span().child(words)),
                 (None, Some(label)) => action.child(el_span().text(label)),
                 (None, None) => action,
             })

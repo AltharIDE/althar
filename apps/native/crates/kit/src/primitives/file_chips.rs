@@ -4,7 +4,7 @@
 use gpui_kit::{
     App, ElementId, FontWeight, InteractiveElement, IntoElement, ParentElement, Refineable,
     RenderOnce, Role, SharedString, StatefulInteractiveElement as _, StyleRefinement, Styled,
-    Window, div, prelude::FluentBuilder as _, px,
+    Window, div, prelude::FluentBuilder as _, px, relative,
 };
 use serde::Deserialize;
 
@@ -87,7 +87,7 @@ impl RenderOnce for FileChips {
                         .min_w(px(0.))
                         .family(Family::Mono)
                         .text_size(px(11.5))
-                        .line_height(px(11.5 * 1.3))
+                        .line_height(relative(1.3))
                         .font_weight(FontWeight::MEDIUM)
                         .child(
                             Path::new((id.clone(), "path"), file.path)

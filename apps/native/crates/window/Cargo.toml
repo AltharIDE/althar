@@ -33,7 +33,7 @@ althar-tokens = { path = "../tokens", optional = true }
 althar-words = { path = "../words" }
 # How a store's moves, and the workspaces' changes, reach the window: said from where they change, heard on the
 # window's thread after.
-async-channel = { version = "=2.5.0" }
+async-channel = "=2.5.0"
 # A task read ahead is the store's hold, waited on the window's thread.
 futures-lite.workspace = true
 gpui-kit = { workspace = true, optional = true }
