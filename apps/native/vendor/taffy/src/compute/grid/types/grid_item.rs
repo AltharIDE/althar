@@ -158,6 +158,12 @@ impl GridItem {
         }
     }
 
+    /// Whether its min-content contribution stands for its minimum one in a grid sized under a min- or max-content
+    /// constraint: where its least size is the automatic one, and it isn't a scroll container's zero.
+    pub fn takes_min_content_as_minimum(&self, axis: AbstractAxis) -> bool {
+        !self.overflow.get(axis).is_scroll_container() && self.min_size.get(axis).is_auto()
+    }
+
     /// Whether the item has an auto margin in the block axis
     #[inline(always)]
     pub fn has_auto_block_margin(&self) -> bool {

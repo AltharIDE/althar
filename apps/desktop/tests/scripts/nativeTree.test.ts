@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { inReadingOrder, type Line, resolve, saidOf, type Tree } from '../../e2e/driver/nativeTree'
+import { contentOf, inReadingOrder, type Line, resolve, saidOf, type Tree } from '../../e2e/driver/nativeTree'
 
 /*
  * What the specs' driver reads of the native window: its text comes line by line as it was painted, a sentence's own words
@@ -72,5 +72,31 @@ describe('a line with a link set among its words', () => {
     }
     const texts = [words, line('retry.ts', 45, 1, 50), line('stops', 255, 1, 38), line('retry.ts', 45, 40, 50)]
     expect(saidOf({ texts }, words)).toBe('Done: retry.ts retries three times, then stops.')
+  })
+})
+
+describe('what a part that scrolls holds', () => {
+  it('has what is scrolled away, in its order, though it lies behind the heading, and nothing painted after the part', () => {
+    const texts = [
+      line('npm run dev', 10, 10, 80),
+      { ...line('line 1', 10, -30, 80), visible: false },
+      { ...line('line 2', 10, 10, 80), visible: false },
+      line('line 3', 10, 50, 80),
+      line('elsewhere', 10, 500, 80),
+    ].map((one, at) => ({ ...one, at }))
+    const element = {
+      path: ['console'],
+      role: 'dialog',
+      label: 'Output of npm run dev',
+      value: null,
+      description: null,
+      placeholder: null,
+      bounds: { x: 0, y: 0, width: 400, height: 200 },
+      visible: true,
+      from: 0,
+      to: 4,
+    }
+    const tree: Tree = { width: 800, height: 600, scale: 1, appearance: 'light', reducedMotion: false, elements: [element], texts }
+    expect(contentOf(tree, { element })).toBe('npm run dev line 1 line 2 line 3')
   })
 })

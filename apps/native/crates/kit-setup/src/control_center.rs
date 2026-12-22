@@ -1225,9 +1225,14 @@ impl RenderOnce for ControlPart {
         for child in self.children {
             part = part.element(child);
         }
-        part
+        Provide::new(Rc::new(AfterLink::default()), part)
     }
 }
+
+/// Whether a [`ControlLink`] was drawn already in the part holding it: each is drawn alone, and one after another
+/// (`.link + .link`) keeps beside it, where the first takes the room before it.
+#[derive(Default)]
+struct AfterLink(Cell<bool>);
 
 /// A link at the panel's foot: a small picture, its title, and a chevron; said off where what it opens is.
 #[derive(IntoElement)]
@@ -1276,6 +1281,7 @@ impl RenderOnce for ControlLink {
         } else {
             self.title.clone()
         };
+        let after_link = provided::<AfterLink>().is_some_and(|after| after.0.replace(true));
         let (focus, on_click) = remembered(&self.id, &self.title, self.on_click, window, cx);
         let (root, pointer) = Pressable {
             on_click,
@@ -1285,6 +1291,8 @@ impl RenderOnce for ControlLink {
         .build(window, cx);
         el(&STYLES, "link")
             .tag("button")
+            // `.link + .link`.
+            .when(after_link, |link| link.style("margin-left", "2px"))
             .id(self.id)
             .pointer(pointer)
             .on(root)

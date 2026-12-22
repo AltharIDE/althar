@@ -14,8 +14,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use althar_client::elsewhere::model::{
-    CheckedAgent, SandboxAllowed, WorkerPhase, WorkerReach, WorkerReachFound, WorkerReachResult,
-    WorkerReachTried, WorkerSandbox, WorkerSetup, WorkerSetupAction, WorkerSignInEvent,
+    CheckedAgent, SandboxAllowed, SetupWorkspace, WorkerPhase, WorkerReach, WorkerReachFound,
+    WorkerReachResult, WorkerReachTried, WorkerSandbox, WorkerSetup, WorkerSetupAction,
+    WorkerSignInEvent,
 };
 use althar_contract::transport::ssh::SshTarget;
 use althar_shell::workspaces::release::{HostRelease, ReleaseFile, ReleaseProblem, WorkerRelease};
@@ -268,6 +269,10 @@ impl Setups {
                     ..SshTarget::default()
                 },
                 true,
+                SetupWorkspace {
+                    id: "ws_1".to_owned(),
+                    name: "This Mac".to_owned(),
+                },
             )
             .unwrap();
     }

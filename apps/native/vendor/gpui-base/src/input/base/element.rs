@@ -62,6 +62,7 @@ fn diagnostic_highlight_style(
             color: Some(color),
             thickness: px(1.),
             wavy: true,
+            line: Default::default(),
             offset: None,
         }),
         strikethrough: deprecated.then_some(StrikethroughStyle {
@@ -4357,6 +4358,7 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
                 thickness: px(1.),
                 color: Some(text_color),
                 wavy: false,
+                line: Default::default(),
                 offset: None,
             }),
             strikethrough: None,
@@ -6390,6 +6392,7 @@ mod tests {
                                 color: Some(gpui::red()),
                                 thickness: px(1.),
                                 wavy: false,
+                                line: Default::default(),
                                 offset: None,
                             }),
                             ..Default::default()
@@ -10445,6 +10448,7 @@ mod tests {
             thickness: px(1.),
             color: Some(gpui::black()),
             wavy: false,
+            line: Default::default(),
             offset: None,
         };
 
@@ -10474,6 +10478,7 @@ mod tests {
             thickness: px(1.),
             color: Some(gpui::black()),
             wavy: false,
+            line: Default::default(),
             offset: None,
         };
 
@@ -10502,6 +10507,7 @@ mod tests {
             thickness: px(1.),
             color: Some(gpui::black()),
             wavy: false,
+            line: Default::default(),
             offset: None,
         };
         let text = Rope::from("abcdef");

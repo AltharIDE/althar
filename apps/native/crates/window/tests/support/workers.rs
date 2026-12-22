@@ -10,7 +10,7 @@ use std::rc::{Rc, Weak};
 use std::task::{Poll, Waker};
 
 use althar_client::elsewhere::model::{
-    CheckedAgent, WorkerReachFound, WorkerReleaseState, WorkerSandbox, WorkerSetup,
+    CheckedAgent, SetupWorkspace, WorkerReachFound, WorkerReleaseState, WorkerSandbox, WorkerSetup,
     WorkerSetupAction, WorkerSignInEvent,
 };
 use althar_contract::transport::ssh::SshTarget;
@@ -129,8 +129,16 @@ impl WorkersHost for FakeWorkers {
         self.setup_heard.borrow_mut().push(told);
     }
 
-    fn set_up(&self, target: SshTarget, here: bool) -> BoxedLocal<Result<(), String>> {
-        self.note(format!("set up {} {:?} {here}", target.target, target.port));
+    fn set_up(
+        &self,
+        target: SshTarget,
+        here: bool,
+        workspace: SetupWorkspace,
+    ) -> BoxedLocal<Result<(), String>> {
+        self.note(format!(
+            "set up {} {:?} {here} {}",
+            target.target, target.port, workspace.id
+        ));
         self.set_up.wait()
     }
 
