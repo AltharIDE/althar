@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Tue, 22 Dec 2026 02:49:54 +0000
-Subject: [PATCH 40/76] An observed element says whether the focus it tracks is
+Subject: [PATCH 40/78] An observed element says whether the focus it tracks is
  on it
 
 A test's element read as unfocused, or not known, unless its handle was given after it was observed: one that tracks
