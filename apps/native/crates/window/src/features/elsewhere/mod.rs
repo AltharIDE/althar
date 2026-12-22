@@ -6,12 +6,13 @@
 //! One module for each of the renderer's files: `tiles` (`tiles.tsx`), `model` (`useElsewhere.ts`), `unsent`
 //! (`unsent.ts`), `not_brought_in` (`NotBroughtInOf.tsx`) and `unsent_bring_in` (`UnsentBringIn.tsx`).
 //!
-//! Not ported: the views (the kit's `OtherToolTile` and `NotBroughtIn`, which draw what these give), and the welcome's
-//! step that stands on them (`features/start`, ported with its own feature). A tile's icons (the pull request's, the
-//! upward arrow) are said as the kind of fact it is, for the view to draw.
+//! What draws them: `tiles_view` makes the kit's tiles, which the welcome's step shows (`features::start`). Not ported:
+//! the kit's `NotBroughtIn` in a project's conversation.
 
 pub mod model;
 pub mod not_brought_in;
 pub mod tiles;
+#[cfg(feature = "views")]
+pub mod tiles_view;
 pub mod unsent;
 pub mod unsent_bring_in;

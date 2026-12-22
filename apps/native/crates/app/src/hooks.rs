@@ -72,13 +72,6 @@ static CHOSEN: Mutex<Option<Vec<PathBuf>>> = Mutex::new(None);
 
 /// What the folder picker answers in a test build, where a spec has said (`choose folder`): the shell's picker asks it
 /// before the system's, as Electron's main has its dialog replaced.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the shell's folder picker asks it once the welcome is ported"
-    )
-)]
 pub fn chosen_folders() -> Option<Vec<PathBuf>> {
     CHOSEN.lock().ok()?.clone()
 }

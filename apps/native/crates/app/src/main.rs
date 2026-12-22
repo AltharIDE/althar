@@ -30,6 +30,7 @@ mod places;
 mod quitting;
 mod signals;
 mod tray;
+mod window_host;
 mod zoom;
 
 use std::cell::{Cell, RefCell};
@@ -50,6 +51,7 @@ use althar_window::features::workspaces::connect::{Connect, Method};
 use althar_window::features::workspaces::connect_view::ConnectWorkspace;
 use althar_window::features::workspaces::manage::Manage;
 use althar_window::features::workspaces::manage_view::ManageWorkspaces;
+use althar_window::host::Hosted;
 use althar_window::navigation::place::{At, Place};
 use althar_window::state::{self, Saved};
 use althar_window::views::{Ask, Frame, WindowView};
@@ -211,6 +213,7 @@ fn main() {
             stores,
             services.clone(),
         );
+        let host: Hosted = Rc::new(window_host::AppHost::new(services.clone(), cx));
         let shell = Rc::new(Shell {
             here: Here::new(runtime, workspaces.clone()),
             workspaces,
@@ -229,6 +232,7 @@ fn main() {
             links,
             window_hooks,
             _hotkey: RefCell::new(None),
+            host,
         });
         menus::install(packaged(), !packaged(), Rc::new(Act(shell.clone())), cx);
         *shell.edge.borrow_mut() = Some(Edge::start(Rc::new(Act(shell.clone())), in_tray, cx));
@@ -359,6 +363,8 @@ pub(crate) struct Shell {
     window_hooks: Arc<WindowHooks>,
     /// Cmd/Ctrl+Shift+Esc, held from anywhere on the computer.
     _hotkey: RefCell<Option<hotkey::Held>>,
+    /// What the window asks of the app itself: folders, preferences, pages.
+    host: Hosted,
 }
 
 /// What the system says of `althar://` links. A Mac's Info.plist and Linux's desktop files name the scheme as they are
@@ -504,7 +510,7 @@ impl Shell {
             let workspaces = shell.workspaces.clone();
             let saved = shell.saved.clone();
             let zoom = shell.zoom.clone();
-            let view = cx.new(|cx| WindowView::new(workspaces, saved, cx));
+            let view = cx.new(|cx| WindowView::new(workspaces, saved, shell.host.clone(), cx));
             let services = shell.services.clone();
             let asked = shell.clone();
             // Which workspace is in front, for attention: this computer's while the window is active.
@@ -519,8 +525,11 @@ impl Shell {
             // The OS window draws the window shown among those it holds: a workspace's window parked behind another
             // stays alive in it, as GPUI can't hide or move an OS window once open.
             let frame = cx.new(|cx| {
-                cx.observe_window_activation(window, move |_: &mut Frame, window, _| {
+                cx.observe_window_activation(window, move |frame: &mut Frame, window, cx| {
                     hooks.focused(window.is_window_active().then(|| ATTENTION_HERE.to_owned()));
+                    if window.is_window_active() {
+                        frame.shown().read(cx).came_forward(cx);
+                    }
                 })
                 .detach();
                 Frame::new(HERE, view)
@@ -790,7 +799,7 @@ impl Shell {
             }
             let workspaces = self.workspaces.clone();
             let saved = self.saved.clone();
-            let view = cx.new(|cx| WindowView::new(workspaces, saved, cx));
+            let view = cx.new(|cx| WindowView::new(workspaces, saved, self.host.clone(), cx));
             let asked = self.clone();
             let home = Place::on(id.clone(), At::Home { chat: None });
             let elsewhere = self.elsewhere.clone();

@@ -390,6 +390,7 @@ dependencies = [
  "althar-tokens",
  "althar-words",
  "gpui-kit",
+ "serde",
 ]
 
 [[package]]
@@ -476,6 +477,7 @@ dependencies = [
  "althar-tokens",
  "althar-words",
  "gpui-kit",
+ "serde",
 ]
 
 [[package]]
@@ -652,10 +654,13 @@ dependencies = [
  "althar-kit-chrome",
  "althar-kit-composer",
  "althar-kit-home",
+ "althar-kit-screens",
+ "althar-kit-setup",
  "althar-store",
  "althar-tokens",
  "althar-words",
  "async-channel",
+ "fancy-regex",
  "futures-lite",
  "gpui-kit",
  "icu_normalizer",

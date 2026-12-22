@@ -10,6 +10,7 @@ pub mod diagnostics;
 pub mod edge;
 pub mod links;
 pub mod net;
+pub mod places;
 pub mod preferences;
 pub mod quit;
 pub mod report;
