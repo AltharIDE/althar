@@ -5,6 +5,8 @@
 pub mod changes_card;
 pub mod draft_card;
 pub mod holders;
+#[cfg(feature = "views")]
+pub mod issue_view;
 pub mod push_request_of;
 pub mod put_on_host;
 #[cfg(feature = "views")]

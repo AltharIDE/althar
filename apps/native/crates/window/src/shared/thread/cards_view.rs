@@ -2,7 +2,7 @@
 
 use althar_contract::{
     IssueChangesCard, IssueDraftCard, ModelMoveItemContent, NoticeItemContentOfferReview, Product,
-    ReviewDraftCard, SettingChangeCard, TaskAskItemContent,
+    ReviewDraftCard, ReviewInstructions, SettingChangeCard, TaskAskItemContent,
 };
 use althar_kit::css::El;
 use althar_kit::foundations::{Outside, ReviewDraftState, ReviewVerdict as KitVerdict};
@@ -297,6 +297,17 @@ pub fn reviewed_with(
                 ReviewDraftState::Posted | ReviewDraftState::Discarded
             )
         })?;
+    Some(instructed(id, instructions, window, cx))
+}
+
+/// The line naming the repository's own instructions a review was given in its brief, so the person sees what its reviewer
+/// went by.
+pub fn instructed(
+    id: &str,
+    instructions: &[ReviewInstructions],
+    window: &mut Window,
+    cx: &mut App,
+) -> Held {
     let code = |words: &str| El::new().tag("code").text(words.to_owned());
     let mut repositories: Vec<&str> = Vec::new();
     for file in instructions {
@@ -324,7 +335,7 @@ pub fn reviewed_with(
         })
         .collect();
     let parts = words().app.task.reports.reviewed_with(given, cut);
-    Some(Held::part(
+    Held::part(
         AltharLine::new(id_of("reviewed-with", id), move |line| {
             parts.into_iter().fold(line, |line, part| match part {
                 Part::Words(words) => line.text(words.into_owned()),
@@ -333,7 +344,7 @@ pub fn reviewed_with(
         }),
         window,
         cx,
-    ))
+    )
 }
 
 /// A review its lead drafted of someone else's pull request: nothing is posted until the person posts it here. An

@@ -111,6 +111,8 @@ export interface Expectations {
   toBeAttached(options?: Wait): Promise<void>
   toBeDisabled(options?: Wait): Promise<void>
   toBeEnabled(options?: Wait): Promise<void>
+  /** A field that can be written in now. */
+  toBeEditable(options?: Wait): Promise<void>
   toBeFocused(options?: Wait): Promise<void>
   toBeInViewport(options?: Wait): Promise<void>
   toHaveAccessibleDescription(description: string | RegExp, options?: Wait): Promise<void>
@@ -144,8 +146,11 @@ export interface Win extends Scope {
     click(x: number, y: number): Promise<void>
     wheel(x: number, y: number): Promise<void>
   }
-  /** Sizes the window, and waits until it is laid out at the new size. */
-  setSize(width: number, height: number): Promise<void>
+  /**
+   * Sizes the window, and waits until it is laid out at the new size. No smaller than the window's own minimum, unless
+   * `below` it: as narrow as a page is beside an open panel.
+   */
+  setSize(width: number, height: number, options?: { readonly below?: boolean }): Promise<void>
   /** The system's colour scheme and motion as the window reads them, as Playwright's `emulateMedia`. */
   emulate(options: { readonly colorScheme?: Scheme; readonly reducedMotion?: 'reduce' | 'no-preference' }): Promise<void>
   /** The theme the window shows. */
@@ -171,5 +176,7 @@ export interface App {
   readonly window: Win
   /** Answers the folder picker with `path`, or several, as if the person chose them. */
   chooseFolder(path: string | ReadonlyArray<string>): Promise<void>
+  /** Kills Althar's runtime as a crash would, and waits until another runs and the window has come back on it. */
+  crashRuntime(): Promise<void>
   close(): Promise<void>
 }

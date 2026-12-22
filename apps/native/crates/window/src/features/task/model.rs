@@ -138,6 +138,18 @@ impl TaskModel {
         composing: &Composing,
         scope: &Scope,
     ) -> TaskModel {
+        let draft = draft_key::task(thread_id);
+        TaskModel::writing_in(draft, workspace, thread_id, composing, scope)
+    }
+
+    /// One whose composer's draft is kept by `draft`: an artifact's own chat's is the artifact's, from before it started.
+    pub fn writing_in(
+        draft: String,
+        workspace: Rc<Workspace>,
+        thread_id: &str,
+        composing: &Composing,
+        scope: &Scope,
+    ) -> TaskModel {
         let conversation = Conversation::new(
             workspace.clone(),
             ConversationOf {
@@ -153,7 +165,6 @@ impl TaskModel {
             Rc::new(move |choice| conversation.choose(choice))
         };
         let lead = Lead::new(scope, choose);
-        let draft = draft_key::task(thread_id);
         let images = Attachments::new(&draft, &composing.drafts, composing.previews.clone(), scope);
         let composer = Composer::new(
             &draft,
