@@ -235,7 +235,12 @@ impl PartReads {
         cards.first()?.as_ref().and_then(task_of)
     }
 
-    fn document(&self, thread_id: &str, path: &str, version: &str) -> Rc<Watch<DocumentText>> {
+    pub(super) fn document(
+        &self,
+        thread_id: &str,
+        path: &str,
+        version: &str,
+    ) -> Rc<Watch<DocumentText>> {
         self.watch(&self.0.documents, format!("{path}\n{version}"), || {
             keys::document(thread_id, path, version)
         })
@@ -1419,9 +1424,9 @@ impl Draws {
     /// The whole of one thing Althar did: its sentence, logs and raw answer, or the summary a compaction kept.
     fn more(&self, id: &str, more: &LineMore) -> impl FnOnce(El) -> El + 'static + use<> {
         let drawn = match more {
-            LineMore::Summary { text } => {
-                el(&LINES, "summary").element(Markdown::new(id_of("summary", id), text.clone()))
-            }
+            LineMore::Summary { text } => el(&LINES, "summary")
+                .id(id_of("summary-scroll", id))
+                .element(Markdown::new(id_of("summary", id), text.clone())),
             LineMore::Setting { change } => match cards_view::setting(id, change, &self.cards) {
                 Held::El(drawn) => drawn,
                 Held::Any(drawn) => El::new().element(drawn),

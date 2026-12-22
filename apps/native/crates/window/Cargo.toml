@@ -21,6 +21,7 @@ althar-kit-chrome = { path = "../kit-chrome", optional = true }
 althar-terminal = { path = "../terminal", optional = true }
 althar-kit-browser = { path = "../kit-browser", optional = true }
 althar-kit-composer = { path = "../kit-composer", optional = true }
+althar-kit-files = { path = "../kit-files", optional = true }
 althar-kit-home = { path = "../kit-home", optional = true }
 althar-kit-reads = { path = "../kit-reads", optional = true }
 althar-kit-screens = { path = "../kit-screens", optional = true }
@@ -85,6 +86,7 @@ views = [
   "dep:althar-kit-chrome",
   "dep:althar-terminal",
   "dep:althar-kit-composer",
+  "dep:althar-kit-files",
   "dep:althar-kit-home",
   "dep:althar-kit-reads",
   "dep:althar-kit-screens",

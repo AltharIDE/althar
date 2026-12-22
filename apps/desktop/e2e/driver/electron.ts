@@ -87,7 +87,13 @@ export const launchElectron = async (home: string, env: Record<string, string>, 
       click: (x, y) => page.mouse.click(x, y),
       wheel: (x, y) => page.mouse.wheel(x, y),
     },
-    setSize: (width, height) => sizeWindow(electronApp, page, width, height),
+    setSize: async (width, height, { below = false } = {}) => {
+      if (below)
+        await (
+          await electronApp.browserWindow(page)
+        ).evaluate((one, [wide, high]) => one.setMinimumSize(wide, high), [width, height] as const)
+      await sizeWindow(electronApp, page, width, height)
+    },
     emulate: (media) => page.emulateMedia(media),
     appearance: async () => ((await page.locator('html').getAttribute('data-theme')) === 'dark' ? 'dark' : 'light'),
     still: () => still(page).then(() => {}),

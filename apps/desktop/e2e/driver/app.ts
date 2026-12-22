@@ -144,8 +144,11 @@ export interface Win extends Scope {
     click(x: number, y: number): Promise<void>
     wheel(x: number, y: number): Promise<void>
   }
-  /** Sizes the window, and waits until it is laid out at the new size. */
-  setSize(width: number, height: number): Promise<void>
+  /**
+   * Sizes the window, and waits until it is laid out at the new size. No smaller than the window's own minimum, unless
+   * `below` it: as narrow as a page is beside an open panel.
+   */
+  setSize(width: number, height: number, options?: { readonly below?: boolean }): Promise<void>
   /** The system's colour scheme and motion as the window reads them, as Playwright's `emulateMedia`. */
   emulate(options: { readonly colorScheme?: Scheme; readonly reducedMotion?: 'reduce' | 'no-preference' }): Promise<void>
   /** The theme the window shows. */
