@@ -5,7 +5,7 @@
 
 use std::collections::HashMap;
 
-use gpui_kit::{Bounds, Pixels};
+use gpui_kit::{Bounds, Pixels, Point, point, px};
 
 use super::{
     page::{Block, Page},
@@ -36,6 +36,129 @@ fn dom_key(element: &althar_kit::observe::Dom) -> String {
     format!("{}.{}", element.tag, classes.join("."))
 }
 
+/// The CSS engine's element at `at` as an element found.
+pub fn element_at(page: &Page, at: usize) -> Element {
+    Element::Dom(dom_at(page, at))
+}
+
+/// Whether two found are one element: the node of one and the element the engine drew for it are.
+pub fn same(page: &Page, one: &Element, two: &Element) -> bool {
+    one == two
+        || match (one, two) {
+            (Element::Root | Element::Body, _) | (_, Element::Root | Element::Body) => false,
+            _ => {
+                let (one, two) = (dom_of(page, one), dom_of(page, two));
+                one.is_some() && one == two
+            }
+        }
+}
+
+/// The element the CSS engine drew that an element found surely is: itself, or its node's; not one that merely has its
+/// box, or its words.
+pub fn drawn_as(page: &Page, element: &Element) -> Option<usize> {
+    match element {
+        Element::Node(id) => page.dom_of_node(*id),
+        Element::Dom(at) => dom_index(page, at),
+        Element::Text(_) => dom_of(page, element),
+        Element::Root | Element::Body => None,
+    }
+}
+
+/// How far the CSS engine's element `at` has scrolled, across and down, and how far it goes; `None` where it doesn't.
+pub fn scroll_of(page: &Page, at: usize) -> Option<(Point<Pixels>, Point<Pixels>)> {
+    let kept = page.dom[at].interactive.as_ref()?;
+    let far = *kept.scroll.as_ref()?.borrow();
+    let room = |content: Pixels, own: Pixels| (content - own).max(px(0.));
+    Some((
+        point(-far.x, -far.y),
+        point(
+            room(kept.content.width, kept.bounds.size.width),
+            room(kept.content.height, kept.bounds.size.height),
+        ),
+    ))
+}
+
+/// The scroller an element is, with how far it has scrolled and how far it goes.
+pub fn scrolls(page: &Page, element: &Element) -> Option<(usize, Point<Pixels>, Point<Pixels>)> {
+    let at = drawn_as(page, element)?;
+    scroll_of(page, at).map(|(far, most)| (at, far, most))
+}
+
+/// The scrollers holding an element, the innermost first.
+pub fn scrollers(page: &Page, element: &Element) -> Vec<(usize, Point<Pixels>, Point<Pixels>)> {
+    let mut found = Vec::new();
+    let mut above = dom_of(page, element).and_then(|at| page.dom[at].parent);
+    while let Some(at) = above {
+        found.extend(scroll_of(page, at).map(|(far, most)| (at, far, most)));
+        above = page.dom[at].parent;
+    }
+    found
+}
+
+/// The box of each line of words painted in an element, in order.
+pub fn lines(page: &Page, element: &Element) -> Vec<Bounds<Pixels>> {
+    let range = match (dom_of(page, element), element) {
+        (Some(at), _) => page.dom[at].lines.clone(),
+        (None, Element::Node(id)) => page
+            .node(*id)
+            .map(|node| node.lines.clone())
+            .unwrap_or_default(),
+        _ => 0..0,
+    };
+    let lines = page.lines.get(range).unwrap_or_default();
+    lines.iter().map(|line| line.bounds).collect()
+}
+
+/// Whether focus is on an element: on its node, or on the element the engine drew for it.
+pub fn focused(page: &Page, element: &Element) -> bool {
+    match element {
+        // A focused container's active descendant is what a screen reader says has focus.
+        Element::Node(id) if page.focus == Some(*id) || page.active == Some(*id) => true,
+        Element::Body => page.focus.is_none() && page.focus_dom.is_none(),
+        Element::Root => false,
+        _ => match dom_of(page, element) {
+            Some(at) => {
+                page.focus_dom == Some(at)
+                    || page.dom[at].node.is_some() && page.dom[at].node == page.focus
+            }
+            None => false,
+        },
+    }
+}
+
+/// The elements `element` holds that `selector` matches, asked of it.
+pub fn by_selector(
+    page: &Page,
+    element: &Element,
+    selector: &super::selectors::Selector,
+) -> Vec<Element> {
+    let of = dom_of(page, element);
+    (0..page.dom.len())
+        .filter(|&at| match (element, of) {
+            (Element::Body, _) => true,
+            (Element::Root, _) => page.dom[at].layer == 0,
+            (_, Some(of)) => at != of && page.dom_holds(of, at),
+            (Element::Node(id), None) => page.node(*id).is_some_and(|node| {
+                node.layer == page.dom[at].layer && inside(node.bounds, page.dom[at].bounds)
+            }),
+            (_, None) => false,
+        })
+        .filter(|&at| selector.matches_in(&page.dom, at, of))
+        .map(|at| element_at(page, at))
+        .collect()
+}
+
+/// `document.elementFromPoint`: the element drawn last over a point, of those that hold it.
+pub fn from_point(page: &Page, at: Point<Pixels>) -> Option<Element> {
+    (0..page.dom.len())
+        .filter(|&index| {
+            let element = &page.dom[index];
+            element.visible && !page.is_span(index) && element.bounds.contains(&at)
+        })
+        .max_by_key(|&index| (page.dom[index].layer, index))
+        .map(|index| element_at(page, index))
+}
+
 fn dom_at(page: &Page, at: usize) -> DomAt {
     let key = dom_key(&page.dom[at]);
     let nth = page.dom[..at]
@@ -51,7 +174,7 @@ fn dom_at(page: &Page, at: usize) -> DomAt {
 pub fn dom_of(page: &Page, element: &Element) -> Option<usize> {
     match element {
         Element::Dom(at) => dom_index(page, at),
-        Element::Node(id) => {
+        Element::Node(id) => page.dom_of_node(*id).or_else(|| {
             let node = page.node(*id)?;
             page.dom
                 .iter()
@@ -61,7 +184,7 @@ pub fn dom_of(page: &Page, element: &Element) -> Option<usize> {
                 })
                 .map(|(at, _)| at)
                 .next_back()
-        }
+        }),
         // Words found by what they say: the innermost of the engine's elements whose painted lines hold them, or
         // the span of its line whose words they are, as `getByText` finds the element whose own text matches.
         Element::Text(text) => {
@@ -158,9 +281,19 @@ pub fn find(page: &Page, refs: &Refs, target: &Target, optional: bool) -> Result
                 (Some(_), Found::One(_)) => Err(format!("{name} isn't a list")),
             }
         }
-        By::Focused => Ok(Found::One(Some(
-            page.focus.map_or(Element::Body, Element::Node),
-        ))),
+        By::Focused => Ok(Found::One(Some(match (page.focus, page.focus_dom) {
+            (Some(node), _) => Element::Node(node),
+            (None, Some(at)) => element_at(page, at),
+            (None, None) => Element::Body,
+        }))),
+        By::Given(found) => match (found, target.all) {
+            (Found::One(None), false) if optional => Ok(Found::One(None)),
+            (Found::One(None), false) => Err("it isn't there".into()),
+            (Found::Many(_), false) => Err("a list, not one element".into()),
+            (Found::One(_), true) => Err("not a list".into()),
+            (found, _) => Ok(found.clone()),
+        },
+        By::Js(_) => Err("an expression not worked out".into()),
         By::Root => Ok(Found::One(Some(Element::Root))),
         By::Body => Ok(Found::One(Some(Element::Body))),
         By::Walk { walk, of } => {
@@ -277,13 +410,7 @@ pub fn find(page: &Page, refs: &Refs, target: &Target, optional: bool) -> Result
             }
         }
         _ => {
-            let mut all = query(page, refs, target)?;
-            if let Some((name, value)) = &target.having {
-                all.retain(|one| attribute(page, one, name).as_ref() == Some(value));
-            }
-            if target.scrolls {
-                all.retain(|one| scrolls(page, one));
-            }
+            let all = query(page, refs, target)?;
             if target.all {
                 return match target.index {
                     None => Ok(Found::Many(all)),
@@ -304,57 +431,6 @@ pub fn find(page: &Page, refs: &Refs, target: &Target, optional: bool) -> Result
             }
         }
     }
-}
-
-/// An attribute of an element: of the web element the CSS engine drew, or what a node publishes of it.
-pub fn attribute(page: &Page, element: &Element, name: &str) -> Option<String> {
-    match element {
-        Element::Node(id) => {
-            let node = page.node(*id)?;
-            match name {
-                // An image is named by its `alt`.
-                "alt" if node.role == Some("img") => Some(node.name.clone()),
-                _ => node.attribute(name),
-            }
-        }
-        Element::Dom(at) => (page.dom[dom_index(page, at)?].attrs.iter())
-            .find(|(attr, _)| attr.as_ref() == name)
-            .map(|(_, value)| value.to_string()),
-        _ => None,
-    }
-}
-
-/// Whether an element the CSS engine drew scrolls down (`overflow-y: auto`) and holds more than it shows.
-pub fn scrolls(page: &Page, element: &Element) -> bool {
-    let Some(at) = dom_of(page, element) else {
-        return false;
-    };
-    let dom = &page.dom[at];
-    let auto = (dom.computed.iter())
-        .any(|(name, value)| name.as_ref() == "overflow-y" && value.as_ref() == "auto");
-    auto && extent(page, &Element::Dom(dom_at(page, at)))
-        .is_some_and(|held| held.size.height > dom.bounds.size.height)
-}
-
-/// The room the nearest element holding this one that scrolls down shows things in: its box, less its
-/// `scroll-padding-top`.
-pub fn scroll_view(page: &Page, element: &Element) -> Option<Bounds<Pixels>> {
-    let mut at = page.dom[dom_of(page, element)?].parent;
-    while let Some(index) = at {
-        let one = Element::Dom(dom_at(page, index));
-        if scrolls(page, &one) {
-            let mut view = page.dom[index].bounds;
-            let kept = (page.dom[index].computed.iter())
-                .find(|(name, _)| name.as_ref() == "scroll-padding-top")
-                .and_then(|(_, top)| top.trim_end_matches("px").parse::<f32>().ok());
-            let kept = gpui_kit::px(kept.unwrap_or_default());
-            view.origin.y += kept;
-            view.size.height -= kept;
-            return Some(view);
-        }
-        at = page.dom[index].parent;
-    }
-    None
 }
 
 /// The one element `target` finds.
@@ -388,7 +464,14 @@ fn query(page: &Page, refs: &Refs, target: &Target) -> Result<Vec<Element>, Why>
             Element::Root => Within::Layer(0),
             Element::Body => Within::All,
             Element::Text(_) => Within::Nothing,
-            Element::Dom(at) => dom_index(page, &at).map_or(Within::Nothing, Within::Dom),
+            // Within an element that is a node, what the tree has under it.
+            Element::Dom(at) => match dom_index(page, &at) {
+                Some(index) => match page.dom[index].node.filter(|id| page.node(*id).is_some()) {
+                    Some(id) => Within::Node(id),
+                    None => Within::Dom(index),
+                },
+                None => Within::Nothing,
+            },
         },
     };
     let nodes = page.nodes.iter().filter(|node| match within {
@@ -406,9 +489,12 @@ fn query(page: &Page, refs: &Refs, target: &Target) -> Result<Vec<Element>, Why>
         match within {
             Within::All => true,
             Within::Layer(layer) => element.layer == layer,
-            Within::Node(outer) => page.node(outer).is_some_and(|node| {
-                node.layer == element.layer && inside(node.bounds, element.bounds)
-            }),
+            Within::Node(outer) => match page.dom_of_node(outer) {
+                Some(outer) => outer != at && page.dom_holds(outer, at),
+                None => page.node(outer).is_some_and(|node| {
+                    node.layer == element.layer && inside(node.bounds, element.bounds)
+                }),
+            },
             Within::Dom(outer) => outer != at && page.dom_holds(outer, at),
             Within::Nothing => false,
         }
@@ -465,7 +551,13 @@ fn query(page: &Page, refs: &Refs, target: &Target) -> Result<Vec<Element>, Why>
             .map(|node| Element::Node(node.id))
             .collect(),
         By::Text(text) => {
-            let found = texts(page, &within, text);
+            let mut found = texts(page, &within, text);
+            if let Some(ignore) = &target.ignore {
+                let ignore = super::selectors::Selector::read(ignore)?;
+                found.retain(|element| {
+                    dom_of(page, element).is_none_or(|at| !ignore.matches(&page.dom, at))
+                });
+            }
             let Some(matching) = &target.matching else {
                 return Ok(found);
             };
@@ -508,6 +600,8 @@ fn query(page: &Page, refs: &Refs, target: &Target) -> Result<Vec<Element>, Why>
         | By::Closest { .. }
         | By::Walk { .. }
         | By::Selector(_)
+        | By::Js(_)
+        | By::Given(_)
         | By::Title(_) => {
             unreachable!("found without a query")
         }
@@ -972,6 +1066,11 @@ mod tests {
             lines: 0..0,
             visible: true,
             text: SharedString::default(),
+            says: Vec::new(),
+            place: (0, 0),
+            within: None,
+            node: None,
+            interactive: None,
             spans: Vec::new(),
             style: Vec::new(),
             computed: Vec::new(),
@@ -998,47 +1097,6 @@ mod tests {
                 nth: 0
             })))
         );
-    }
-
-    /// `[…].find((el) => getComputedStyle(el).overflowY === 'auto' && …)` and `find((row) => row.getAttribute(…) === …)`:
-    /// the first that scrolls and holds more than it shows, and the first with the attribute.
-    #[test]
-    fn a_list_is_narrowed_to_what_scrolls_or_has_an_attribute() {
-        let tall = |height: f32| {
-            Bounds::new(
-                gpui_kit::point(gpui_kit::px(0.), gpui_kit::px(0.)),
-                gpui_kit::size(gpui_kit::px(10.), gpui_kit::px(height)),
-            )
-        };
-        let mut page = Page::default();
-        let mut scroller = element("div", tall(50.), Some(0));
-        scroller.computed = vec![("overflow-y".into(), "auto".into())];
-        let mut fits = element("section", tall(200.), Some(1));
-        fits.computed = scroller.computed.clone();
-        fits.attrs = vec![("aria-selected".into(), "true".into())];
-        page.dom = vec![element("main", tall(200.), None), scroller, fits];
-        let first = |target: serde_json::Value| {
-            let target = crate::plays::script::Target::read(&target).unwrap();
-            super::find(&page, &super::Refs::default(), &target, true).unwrap()
-        };
-        let found = |tag: &str| {
-            super::Found::One(Some(Element::Dom(DomAt {
-                key: format!("{tag}."),
-                nth: 0,
-            })))
-        };
-        let scrolls =
-            serde_json::json!({ "selector": "*", "all": true, "index": 0, "scrolls": true });
-        assert_eq!(first(scrolls), found("div"));
-        let having = serde_json::json!({ "selector": "*", "all": true, "index": 0,
-            "having": { "name": "aria-selected", "value": "true" } });
-        assert_eq!(first(having), found("section"));
-        // What stands in a scroller is scrolled in what it shows.
-        let inside = Element::Dom(DomAt {
-            key: "section.".into(),
-            nth: 0,
-        });
-        assert_eq!(super::scroll_view(&page, &inside), Some(tall(50.)));
     }
 
     /// An element whose words are cut with "…" is found once, by its own words: the cut line painted is its own, not

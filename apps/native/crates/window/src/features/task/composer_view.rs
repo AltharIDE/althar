@@ -34,7 +34,7 @@ use crate::state::Saved;
 use crate::styles;
 use crate::views::live::scope;
 
-static STYLES: Module = styles::module("features/task/Task.module.css");
+static STYLES: Module = styles::module("renderer/features/task/Task.module.css");
 
 /// How long a goal may be, as the runtime keeps it (the contract's `GOAL_LENGTH`).
 const GOAL_LENGTH: f64 = 4000.0;

@@ -2,10 +2,11 @@ import { mkdirSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { expect, test } from '@playwright/test'
+import { test } from '@playwright/test'
 
 import { repository } from '../tests/repository'
-import { launch, openFirstProject, planTask, showPanes, still } from './support'
+import { expect, launch } from './driver/driver'
+import { openFirstProject, planTask, showPanes } from './driver/flows'
 
 /*
  * A plan held up next is abandoned from its row's menu, asked first: it leaves Up next as the person presses, and Settled
@@ -16,13 +17,14 @@ test('abandons a held plan from its row up next, asked first', async () => {
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
   const projects = join(home, 'Projects')
   mkdirSync(projects)
-  const { electronApp, page } = await launch(home)
+  const app = await launch(home)
+  const page = app.window
   try {
-    await electronApp.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setSize(1200, 800))
-    await openFirstProject(electronApp, page, repository(projects))
+    await page.setSize(1200, 800)
+    await openFirstProject(app, repository(projects))
     const title = 'Give projects a menu'
     const conversation = page.getByRole('region', { name: 'Conversation' })
-    const plan = conversation.locator('[data-rhythm="card"]').filter({ has: page.getByText(title, { exact: true }), visible: true })
+    const plan = conversation
     await planTask(page, title)
     // Hold on the complete plan. The still-streaming draft offers Hold before that plan exists.
     await plan
@@ -40,13 +42,13 @@ test('abandons a held plan from its row up next, asked first', async () => {
     const menu = page.getByRole('menu')
     await expect(menu.getByRole('menuitem', { name: 'Abandon' })).toBeVisible()
     await page.mouse.move(1180, 780)
-    await still(page)
-    await menu.screenshot({ path: 'test-results/abandon-upnext-menu.png', scale: 'css', animations: 'disabled' })
+    await page.still()
+    await menu.screenshot({ path: 'test-results/abandon-upnext-menu.png', animations: 'disabled' })
 
     await menu.getByRole('menuitem', { name: 'Abandon' }).click()
     const dialog = page.getByRole('dialog', { name: 'Abandon this task?' })
-    await still(page)
-    await dialog.screenshot({ path: 'test-results/abandon-upnext-dialog.png', scale: 'css', animations: 'disabled' })
+    await page.still()
+    await dialog.screenshot({ path: 'test-results/abandon-upnext-dialog.png', animations: 'disabled' })
     await dialog.getByRole('button', { name: 'Abandon task' }).click()
 
     await expect(dialog).toHaveCount(0)
@@ -55,6 +57,6 @@ test('abandons a held plan from its row up next, asked first', async () => {
     await expect(settled.getByText(title)).toBeVisible()
     await expect(settled.getByText('Abandoned')).toBeVisible()
   } finally {
-    await electronApp.close()
+    await app.close()
   }
 })

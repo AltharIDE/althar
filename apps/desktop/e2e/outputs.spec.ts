@@ -3,10 +3,11 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 
-import { type ElectronApplication, expect, type Page, test } from '@playwright/test'
+import { test } from '@playwright/test'
 
 import { author, repository } from '../tests/repository'
-import { connectGitHub, launch, openFirstProject, pushByHand, SHIP_ON_CARD, shown, sizeWindow, startTask, still } from './support'
+import { expect, launch, type Win } from './driver/driver'
+import { connectGitHub, openFirstProject, pushByHand, SHIP_ON_CARD, shown, startTask } from './driver/flows'
 
 /*
  * A task's outputs in a real window, with the fake agent and the fake GitHub,
@@ -66,27 +67,27 @@ const worktreeOf = (repo: string, branch: RegExp) => {
 }
 
 /** Shoots the window wide and narrow, light and then dark. */
-const shoot = async (electronApp: ElectronApplication, page: Page, name: string) => {
+const shoot = async (page: Win, name: string) => {
   const prefix = process.env.ALTHAR_SHOTS ?? 'after'
   for (const scheme of ['light', 'dark'] as const) {
-    await page.emulateMedia({ colorScheme: scheme })
-    await expect(page.locator('html')).toHaveAttribute('data-theme', scheme)
+    await page.emulate({ colorScheme: scheme })
+    await expect.poll(() => page.appearance()).toBe(scheme)
     for (const [width, size] of [
       [WIDE, 'wide'],
       [NARROW, 'narrow'],
     ] as const) {
-      await sizeWindow(electronApp, page, width, 900)
+      await page.setSize(width, 900)
       await page.mouse.move(width - 10, 890)
-      await still(page)
+      await page.still()
       const shot = `${prefix}-${name}-${size}${scheme === 'dark' ? '-dark' : ''}.png`
-      await page.screenshot({ path: join(SHOTS, shot), scale: 'css', animations: 'disabled' })
+      await page.screenshot({ path: join(SHOTS, shot), animations: 'disabled' })
     }
   }
-  await page.emulateMedia({ colorScheme: 'light' })
-  await sizeWindow(electronApp, page, WIDE, 900)
+  await page.emulate({ colorScheme: 'light' })
+  await page.setSize(WIDE, 900)
 }
 
-const toOutputs = (page: Page) =>
+const toOutputs = (page: Win) =>
   page
     .getByRole('radiogroup', { name: 'Face' })
     .getByRole('radio', { name: /Outputs/ })
@@ -116,10 +117,11 @@ test('a stopped branch with no pull request opens its draft one; a pull request 
   // The person's own push to origin lands where the fake GitHub's does.
   git(repo, 'config', 'remote.origin.pushurl', remote)
   git(repo, 'push', '-q', remote, 'main')
-  const { electronApp, page } = await launch(home, { ALTHAR_FAKE_REMOTE: remote })
+  const app = await launch(home, { ALTHAR_FAKE_REMOTE: remote })
+  const page = app.window
   try {
-    await sizeWindow(electronApp, page, WIDE, 900)
-    await openFirstProject(electronApp, page, repo)
+    await page.setSize(WIDE, 900)
+    await openFirstProject(app, repo)
     await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
     await connectGitHub(page)
 
@@ -161,7 +163,7 @@ test('a stopped branch with no pull request opens its draft one; a pull request 
     await expect(branch.getByRole('button', { name: 'Open the diff of apps/cli/package.json' })).toBeVisible()
     await expect(branch.getByRole('button', { name: SHIP_ON_CARD })).toBeVisible()
     await expect(branch.getByRole('button', { name: 'Open a draft pull request' })).toHaveCount(0)
-    await shoot(electronApp, page, 'branch')
+    await shoot(page, 'branch')
     // The person pushes the rest externally: Ship remains the publication action, with no raw push or host-page bypass.
     await expect(branch.getByRole('button', { name: 'Push to origin' })).toHaveCount(0)
     git(nightly.path, 'push', '-q', remote, `HEAD:refs/heads/${nightly.branch}`)
@@ -175,7 +177,7 @@ test('a stopped branch with no pull request opens its draft one; a pull request 
     await expect(branch.getByRole('link', { name: /Open a pull request/ })).toHaveCount(0)
     await expect(branch.getByRole('button', { name: SHIP_ON_CARD })).toBeVisible()
     await expect(branch.getByRole('button', { name: 'Open a draft pull request' })).toHaveCount(0)
-    await shoot(electronApp, page, 'branch-pushed')
+    await shoot(page, 'branch-pushed')
 
     // A pull request: opened as the lead finishes, then four more files the lead committed, pushed by the person.
     await page.getByRole('button', { name: 'Back to kestrel' }).click()
@@ -201,13 +203,13 @@ test('a stopped branch with no pull request opens its draft one; a pull request 
     await toOutputs(page)
     await page.getByRole('button', { name: 'Push 1 commit' }).click()
     await expect(page.getByRole('button', { name: 'Push 1 commit' })).toHaveCount(0)
-    await shoot(electronApp, page, 'pull-request')
+    await shoot(page, 'pull-request')
 
     // Accepted: GitHub merges it.
     await page.getByRole('button', { name: 'Mark ready for review' }).click()
     await page.getByRole('button', { name: 'Accept and merge' }).click()
     await expect(shown(page, 'Merged', { exact: true }).first()).toBeVisible()
-    await shoot(electronApp, page, 'merged')
+    await shoot(page, 'merged')
 
     // Stopped, the check's branch still opens its draft pull request, at what it has.
     await page.getByRole('button', { name: 'Back to kestrel' }).click()
@@ -222,6 +224,6 @@ test('a stopped branch with no pull request opens its draft one; a pull request 
     await expect(opened.getByText('Draft', { exact: true })).toBeVisible()
     expect(git(remote, 'rev-parse', nightly.branch)).toBe(git(nightly.path, 'rev-parse', 'HEAD'))
   } finally {
-    await electronApp.close()
+    await app.close()
   }
 })

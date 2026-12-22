@@ -14,19 +14,16 @@ use gpui_kit::{
 use serde_json::Value;
 
 use super::{
-    driver::{Driver, FRAME, PATIENCE, Run, Stop, fails},
-    host::{Host, Op},
+    driver::{Driver, PATIENCE, Run, Stop, fails},
+    host::{Held, Host, Op},
     keys::{self, Key},
-    script::{Action, Caret, Choice, Spy, Target},
+    script::{Action, Caret, Choice, Measure, Pointing, Spy, Target},
     targets::{self, Element},
 };
 use crate::{
     data::{ElementKind, Value as Data},
     tree::Content,
 };
-
-/// Further than any scroller of a story goes.
-const WHOLE: f32 = 1e6;
 
 /// Where a mock's calls are read.
 pub(super) enum Mock {
@@ -151,7 +148,17 @@ impl<H: Host> Driver<'_, H> {
                 left,
                 into,
                 centre,
-            } => self.scroll(target, *top, *left, (*into, *centre)),
+            } => match *into {
+                true => self
+                    .one(target)
+                    .and_then(|one| self.scroll_into_view(&one, *centre)),
+                false => self.scroll(target, top.as_ref(), left.as_ref()),
+            },
+            Action::Pointer(actions) => actions.iter().try_for_each(|one| self.point(one)),
+            Action::SelectWords(target) => {
+                let element = self.one(target)?;
+                self.select_words(&element)
+            }
             Action::Caret { target, start, end } => {
                 let element = self.one(target)?;
                 self.focus(&element)?;
@@ -162,7 +169,7 @@ impl<H: Host> Driver<'_, H> {
                     self.advance(Duration::from_millis(*ms))?;
                 }
                 for _ in 0..frames.unwrap_or(0) {
-                    self.op(Op::Tick(FRAME))?;
+                    self.op(Op::Tick(self.window.next_frame()))?;
                     self.frame()?;
                 }
                 Ok(())
@@ -283,16 +290,66 @@ impl<H: Host> Driver<'_, H> {
                 click_count,
             }),
         };
+        self.pressing = down;
         self.op(Op::Input(event))?;
         self.moved = true;
         self.settle_input()
     }
 
+    /// One thing `user.pointer([…])` does: the pointer moved to where it says, or to the element, then its button
+    /// pressed or let go there.
+    fn point(&mut self, pointing: &Pointing) -> Run<()> {
+        let target = match &pointing.target {
+            Some(target) => Some(self.one(target)?),
+            None => None,
+        };
+        let at = match (&pointing.coords, target) {
+            (Some(said), _) => {
+                let names = self.names.clone();
+                let coords = self.work(said, &names)?.json();
+                match place(&coords) {
+                    Some(at) => at,
+                    None => return fails(format!("no place in the window: {coords}")),
+                }
+            }
+            (None, Some(element)) => self.spot(&element)?,
+            // Where it is.
+            (None, None) => self.pointer,
+        };
+        if at != self.pointer {
+            self.pointer_to(at)?;
+        }
+        if pointing.down {
+            self.button(at, 1, true)?;
+        }
+        if pointing.up {
+            self.button(at, 1, false)?;
+        }
+        Ok(())
+    }
+
+    /// An element's words selected, as a person selects them: pressed where the first starts, dragged to where the
+    /// last ends and let go.
+    fn select_words(&mut self, element: &Element) -> Run<()> {
+        let page = self.page()?;
+        let lines = targets::lines(page, element);
+        let (Some(first), Some(last)) = (lines.first(), lines.last()) else {
+            return fails("it has no words to select");
+        };
+        let start = point(first.left() + px(0.5), first.center().y);
+        let end = point(last.right() - px(0.5), last.center().y);
+        self.pointer_to(start)?;
+        self.button(start, 1, true)?;
+        self.pointer_to(end)?;
+        self.button(end, 1, false)
+    }
+
     /// The pointer moved to `to`, then a frame: what it is over now shows so.
     pub(super) fn pointer_to(&mut self, to: Point<Pixels>) -> Run<()> {
+        self.pointer = to;
         self.op(Op::Input(PlatformInput::MouseMove(MouseMoveEvent {
             position: to,
-            pressed_button: None,
+            pressed_button: self.pressing.then_some(MouseButton::Left),
             modifiers: self.modifiers,
         })))?;
         self.moved = true;
@@ -307,9 +364,37 @@ impl<H: Host> Driver<'_, H> {
         Ok(())
     }
 
-    /// What `focus()` does, as a person's keys do it: Tab from stop to stop until focus is on the element. One no Tab
-    /// stop reaches (focused only by a script) native can't put focus on.
+    /// Where an element that takes focus is found in either app's window, by the handle it takes it with.
+    fn held(&mut self, element: &Element) -> Run<Option<Held>> {
+        let page = self.page()?;
+        let drawn = targets::drawn_as(page, element);
+        if let Some(at) = drawn
+            && let Some(kept) = &page.dom[at].interactive
+            && kept.focus.is_some()
+        {
+            return Ok(Some(Held::Dom(at)));
+        }
+        let id = match element {
+            Element::Node(id) => Some(*id),
+            _ => drawn.and_then(|at| page.dom[at].node),
+        };
+        Ok((self.window.published().nodes.iter())
+            .find(|node| Some(node.id) == id)
+            .filter(|node| node.said.as_ref().is_some_and(|said| said.focus.is_some()))
+            .map(|node| Held::Node(node.path.clone())))
+    }
+
+    /// What `focus()` does: focus put on the element, by the handle it takes it with; where it has none the gallery
+    /// can read, as a person's keys do it, Tab from stop to stop until focus is on it. One no Tab stop reaches native
+    /// can't put focus on.
     fn focus(&mut self, element: &Element) -> Run<()> {
+        if targets::focused(self.page()?, element) {
+            return Ok(());
+        }
+        if let Some(held) = self.held(element)? {
+            self.op(Op::Focus(held))?;
+            return self.settle_input();
+        }
         let Element::Node(id) = *element else {
             return fails("only a part of the page takes focus");
         };
@@ -332,10 +417,9 @@ impl<H: Host> Driver<'_, H> {
     /// What `blur()` does: focus put down, where it is on the element.
     fn blur(&mut self, element: &Element) -> Run<()> {
         let page = self.page()?;
-        let on = match *element {
-            Element::Node(id) => page.focus.is_some_and(|focus| page.holds(id, focus)),
-            _ => false,
-        };
+        let on = targets::focused(page, element)
+            || matches!(*element, Element::Node(id)
+                if page.focus.is_some_and(|focus| page.holds(id, focus)));
         if on {
             self.op(Op::Blur)?;
         }
@@ -539,55 +623,81 @@ impl<H: Host> Driver<'_, H> {
         Ok(())
     }
 
-    /// A scroller's `scrollTop` or `scrollLeft` set, as a person sets it: the wheel turned over it by as far as the
-    /// play scrolls it from where it scrolled it last, or as far as it goes where it goes to its top and the play
-    /// never scrolled it (a thread opens at its end). `scrollIntoView()` puts it at the top of what scrolls it, or in its middle (`block: 'center'`), and
-    /// of what already shows moves nothing.
+    /// A scroller's `scrollTop` or `scrollLeft` set, as a person sets it: the wheel turned over it by as far as it is
+    /// from there. Where the wheel can't reach it (its middle outside the window, another scroller under the pointer),
+    /// it is set there itself. `scrollIntoView()` scrolls what holds the element until it is at its start.
     fn scroll(
         &mut self,
         target: &Target,
-        top: Option<f32>,
-        left: Option<f32>,
-        (into, centre): (bool, bool),
+        top: Option<&Measure>,
+        left: Option<&Measure>,
     ) -> Run<()> {
-        // A thread that keeps to its end goes there on the frames after it is laid out, and marks where it is: a page's
-        // play scrolls it once that is done.
-        if self.scrolled.is_empty() {
-            self.still()?;
-        }
         let element = self.one(target)?;
+        let top = top.map(|top| self.measure(top)).transpose()?;
+        let left = left.map(|left| self.measure(left)).transpose()?;
         let page = self.page()?;
         let Some(bounds) = targets::bounds(page, &element) else {
             return fails("it isn't there to scroll");
         };
-        if into {
-            let shows = page.viewport.contains(&bounds.origin)
-                && page.viewport.contains(&bounds.bottom_right());
-            if shows {
-                return Ok(());
+        let centre = bounds.center();
+        let reached = page.viewport.contains(&centre);
+        if let Some((at, far, most)) = targets::scrolls(page, &element) {
+            let to = point(
+                px(left.map_or(f32::from(far.x), |left| left as f32)).clamp(px(0.), most.x),
+                px(top.map_or(f32::from(far.y), |top| top as f32)).clamp(px(0.), most.y),
+            );
+            if reached {
+                self.wheel(centre, far - to)?;
             }
-            let Some(scroller) = targets::scroll_view(page, &element) else {
-                return fails("nothing holding it scrolls, to scroll it into view");
-            };
-            let off = match centre {
-                true => scroller.center().y - bounds.center().y,
-                false => scroller.top() - bounds.top(),
-            };
-            return self.wheel(scroller.center(), point(px(0.), off));
+            let now = targets::scrolls(self.page()?, &element).map(|(_, far, _)| far);
+            if now.is_some_and(|now| now != to) {
+                self.op(Op::ScrollTo(Held::Dom(at), to))?;
+                self.settle_input()?;
+            }
+            return Ok(());
         }
-        if !matches!(element, Element::Node(_) | Element::Dom(_)) {
+        let Element::Node(id) = element else {
             return fails("only a part of the page scrolls");
-        }
-        let id = format!("{element:?}");
-        let from = self.scrolled.get(&id).copied();
-        let to_top = from.is_none() && top == Some(0.);
-        let (was_top, was_left) = from.unwrap_or((if to_top { WHOLE } else { 0. }, 0.));
-        let (top, left) = (top.unwrap_or(was_top), left.unwrap_or(was_left));
-        self.wheel(
-            bounds.center(),
-            point(px(was_left - left), px(was_top - top)),
-        )?;
+        };
+        let (was_top, was_left) = self.scrolled.get(&id).copied().unwrap_or_default();
+        let (top, left) = (
+            top.map_or(was_top, |top| top as f32),
+            left.map_or(was_left, |left| left as f32),
+        );
+        self.wheel(centre, point(px(was_left - left), px(was_top - top)))?;
         self.scrolled.insert(id, (top, left));
+        Ok(())
+    }
+
+    /// `scrollIntoView()`: each scroller holding the element, the innermost first, scrolled until the element's start
+    /// is at its own, as far as it goes.
+    fn scroll_into_view(&mut self, element: &Element, centre: bool) -> Run<()> {
+        for (at, _, _) in targets::scrollers(self.page()?, element) {
+            let page = self.page()?;
+            let (Some(bounds), Some((far, most))) =
+                (targets::bounds(page, element), targets::scroll_of(page, at))
+            else {
+                continue;
+            };
+            // Within what the scroller keeps clear at its top (`scroll-padding-top`).
+            let kept = (page.dom[at].computed.iter())
+                .find(|(name, _)| name.as_ref() == "scroll-padding-top")
+                .and_then(|(_, top)| top.trim_end_matches("px").parse::<f32>().ok());
+            let mut from = page.dom[at].bounds.origin;
+            from.y += px(kept.unwrap_or_default());
+            if centre {
+                let room = page.dom[at].bounds.bottom() - from.y;
+                from.y += (room - bounds.size.height) / 2.;
+            }
+            let to = point(
+                (far.x + bounds.left() - from.x).clamp(px(0.), most.x),
+                (far.y + bounds.top() - from.y).clamp(px(0.), most.y),
+            );
+            if to != far {
+                self.op(Op::ScrollTo(Held::Dom(at), to))?;
+                self.settle_input()?;
+            }
+        }
         Ok(())
     }
 
@@ -609,19 +719,40 @@ impl<H: Host> Driver<'_, H> {
     /// transition said to have ended is let end.
     fn fire(&mut self, event: &str, target: &Target, init: &Value) -> Run<()> {
         let element = self.one(target)?;
+        let worked;
+        let init = match init.get("js") {
+            Some(said) => {
+                let names = self.names.clone();
+                worked = self.work(said, &names)?.json();
+                &worked
+            }
+            None => init,
+        };
         match event {
+            // What only a script says happened, which nothing need do: the scroller has scrolled already.
+            "scroll" => Ok(()),
             "click" => {
                 let at = self.spot(&element)?;
                 self.button(at, 1, true)?;
                 self.button(at, 1, false)
             }
             "mouseDown" | "pointerDown" | "mouseUp" | "pointerUp" => {
-                let at = self.spot(&element)?;
+                let at = match place(init) {
+                    Some(at) => at,
+                    None => self.spot(&element)?,
+                };
                 self.button(at, 1, event.ends_with("Down"))
             }
             "mouseMove" | "mouseOver" | "mouseEnter" | "pointerMove" | "pointerOver"
             | "pointerEnter" => {
-                let at = self.spot(&element)?;
+                let at = match place(init) {
+                    Some(at) => at,
+                    None => self.spot(&element)?,
+                };
+                // Moved with no button down, though its release never came.
+                if init["buttons"].as_u64() == Some(0) {
+                    self.pressing = false;
+                }
                 self.pointer_to(at)
             }
             "mouseLeave" | "mouseOut" | "pointerLeave" | "pointerOut" => {
@@ -656,9 +787,16 @@ impl<H: Host> Driver<'_, H> {
             }
             "focus" | "focusIn" => self.focus(&element),
             "blur" | "focusOut" => self.blur(&element),
-            // Said again after a scroll, for a page that lays nothing out: the scroll itself told what listens.
-            "scroll" => Ok(()),
-            "transitionEnd" | "animationEnd" => self.still(),
+            "transitionEnd" | "animationEnd" => {
+                let until = self.elapsed + PATIENCE;
+                while self.elapsed < until {
+                    self.op(Op::Tick(self.window.next_frame()))?;
+                    if self.frame()? == 0 {
+                        break;
+                    }
+                }
+                Ok(())
+            }
             "dragEnter" | "dragOver" | "drop" | "dragLeave" => self.drag(event, &element, init),
             // A paste of files, as a person makes it: the files copied, the element given focus, and the shortcut.
             // One that carries no files and no text pastes nothing a play can read back, so it is words of none.
@@ -686,18 +824,6 @@ impl<H: Host> Driver<'_, H> {
         }
     }
 
-    /// Lets what moves come to rest, or as long as a play waits for anything.
-    fn still(&mut self) -> Run<()> {
-        let until = self.elapsed + PATIENCE;
-        while self.elapsed < until {
-            self.op(Op::Tick(FRAME))?;
-            if self.frame()? == 0 {
-                break;
-            }
-        }
-        Ok(())
-    }
-
     /// Files dragged over the element from outside the window, and dropped, or taken away.
     fn drag(&mut self, event: &str, element: &Element, init: &Value) -> Run<()> {
         let at = self.spot(element)?;
@@ -722,6 +848,12 @@ impl<H: Host> Driver<'_, H> {
         self.moved = true;
         self.settle_input()
     }
+}
+
+/// Where an event says it is in the window (`clientX`, `clientY`), where it says.
+fn place(said: &Value) -> Option<Point<Pixels>> {
+    let at = |key: &str| Some(px(said.get(key)?.as_f64()? as f32));
+    Some(point(at("clientX")?, at("clientY")?))
 }
 
 /// The modifier a shortcut takes on this platform: ⌘ on a Mac, Ctrl elsewhere (Playwright's `ControlOrMeta`).

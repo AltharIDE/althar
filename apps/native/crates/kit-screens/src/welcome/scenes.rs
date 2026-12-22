@@ -316,9 +316,11 @@ pub fn coordinator(id: &ElementId, instant: bool, window: &mut Window, cx: &mut 
             effort: None,
             question: false,
             asks: None,
+            from: None,
             pr: None,
             fresh: started && !instant,
             found: false,
+            text: Default::default(),
         },
     );
     el(&STYLES, "coordinator")

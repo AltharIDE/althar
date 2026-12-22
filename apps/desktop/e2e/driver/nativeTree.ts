@@ -167,10 +167,60 @@ const byRole = (tree: Tree, role: Role, options: RoleOptions) => {
   )
 }
 
+/** Whether `next` goes on from `line` as the next line of one paragraph: straight under it, as tall, over the same width. */
+const goesOn = (line: Line, next: Line) => {
+  const [a, b] = [line.bounds, next.bounds]
+  return (
+    Math.abs(a.height - b.height) < 0.5 &&
+    Math.abs(b.y - (a.y + a.height)) < 1.5 &&
+    b.x < a.x + a.width &&
+    a.x < b.x + b.width &&
+    line.visible === next.visible
+  )
+}
+
+/** The lines painted, one paragraph's together: a line of text wrapped is painted line by line. */
+const paragraphsOf = (texts: ReadonlyArray<Line>): ReadonlyArray<ReadonlyArray<Line>> => {
+  const paragraphs: Array<Array<Line>> = []
+  for (const line of texts) {
+    const last = paragraphs.at(-1)
+    const before = last?.at(-1)
+    if (last !== undefined && before !== undefined && goesOn(before, line)) last.push(line)
+    else paragraphs.push([line])
+  }
+  return paragraphs
+}
+
+/** A paragraph's lines as one: its words, and the box that holds them. */
+const joined = (lines: ReadonlyArray<Line>): Line => {
+  const boxes = lines.map((line) => line.bounds)
+  const [x, y] = [Math.min(...boxes.map((box) => box.x)), Math.min(...boxes.map((box) => box.y))]
+  return {
+    text: lines.map((line) => line.text.trim()).join(' '),
+    bounds: {
+      x,
+      y,
+      width: Math.max(...boxes.map((box) => box.x + box.width)) - x,
+      height: Math.max(...boxes.map((box) => box.y + box.height)) - y,
+    },
+    visible: lines.some((line) => line.visible),
+  }
+}
+
 /** What a step that looks for parts finds in the whole window, wherever it looks from. */
 const candidatesOf = (tree: Tree, step: Extract<Step, { by: 'role' | 'text' | 'label' | 'placeholder' }>): ReadonlyArray<Found> => {
   if (step.by === 'role') return byRole(tree, step.role, step.options).map((element) => ({ element }))
-  if (step.by === 'text') return tree.texts.filter((line) => matches(line.text, step.text, step.options.exact)).map((line) => ({ line }))
+  if (step.by === 'text') {
+    const says = (line: Line) => matches(line.text, step.text, step.options.exact)
+    // A sentence set over several lines is found whole, where no line of it is what is looked for.
+    return paragraphsOf(tree.texts)
+      .flatMap((lines) => {
+        const said = lines.filter(says)
+        const whole = joined(lines)
+        return said.length > 0 || lines.length === 1 ? said : says(whole) ? [whole] : []
+      })
+      .map((line) => ({ line }))
+  }
   // A field's label is its name; a placeholder is kept apart from it.
   return tree.elements
     .filter((element) => {

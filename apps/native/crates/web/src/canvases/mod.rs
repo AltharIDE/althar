@@ -6,6 +6,7 @@
 //! - [`serve`]: the answer to a request for a canvas's file (`serve.ts`).
 //! - [`views`]: where a view loads, and where a navigation in it may go (`views.ts`).
 //! - [`boards`]: a canvas of boards, and what the window and its ground say to each other about it (`boards.ts`).
+//! - [`ground`]: the ground's script run in the page, and what goes between it and the window (`views.ts`).
 //! - [`pan`]: the middle button on a canvas of boards (`boards.ts`).
 //! - [`board_download`]: what one board downloads as, and at what size (`overlay/boardDownload.ts`).
 //! - [`download_files`]: the names and the print document of a download (`downloadFiles.ts`).
@@ -18,6 +19,7 @@ pub mod board_download;
 pub mod boards;
 pub mod download;
 pub mod download_files;
+pub mod ground;
 pub mod manifest;
 pub mod pan;
 pub mod serve;
