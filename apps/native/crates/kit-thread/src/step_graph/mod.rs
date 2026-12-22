@@ -439,11 +439,16 @@ impl IntoEl for StepGraph {
                     place: place.clone(),
                     room,
                 };
+                let mut own = div()
+                    .id((id.clone(), SharedString::from(format!("place-{}", step.id))))
+                    .role(Role::ListItem);
+                if self.detail.is_some() {
+                    // A press on a card is no drag of the canvas: stopped around the card, once its popover has heard it.
+                    own = own.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
+                }
                 let mut item = el(&STYLES, "place")
                     .tag("li")
-                    .on(div()
-                        .id((id.clone(), SharedString::from(format!("place-{}", step.id))))
-                        .role(Role::ListItem))
+                    .on(own)
                     .style("left", px_of(place.x))
                     .style("top", px_of(place.y))
                     .style("width", px_of(CARD_W))
@@ -1023,8 +1028,6 @@ impl Card {
             pressable.description = opening.description;
         }
         let (root, pointer) = pressable.build(window, cx);
-        // A press on a card is no drag of the canvas.
-        let root = root.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
         body(
             el(&STYLES, classes)
                 .tag("button")
@@ -1490,6 +1493,16 @@ mod window_tests {
         }
         assert_eq!(svg.matches("<marker ").count(), 5);
         assert!(svg.matches("<marker ").count() == svg.matches("fill=\"").count() - 2);
+    }
+
+    #[test]
+    fn a_card_pressed_opens_it() {
+        let mut app = app();
+        let changed = Count::default();
+        let cx = graph(&mut app, &Rc::new(RefCell::new(steps())), None, &changed);
+        let (left, top) = card("Review 1", cx);
+        crate::flow_test::click(point(px(left + 20.), px(top + 20.)), cx);
+        assert_eq!(changed.get(), 1);
     }
 
     #[test]
