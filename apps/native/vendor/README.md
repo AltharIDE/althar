@@ -306,6 +306,13 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     display meanwhile (`framebufferOnly`). A paint fade doesn't cut one. This also gives a macOS test of the renderer's
     own a field it has lacked since 54.
 
+56. **Text on Linux is corrected as Skia corrects it, and icons aren't** (`gpui`, `gpui_renderer_wgpu`). A glyph's
+    coverage went through DirectWrite's contrast and gamma, for every platform `gpui_renderer_wgpu` draws, which made
+    text on Linux 2% to 9% heavier than Chromium's, most where it is light on dark. There it goes through Skia's now, with
+    Chromium's gamma (1.2) and contrast (0.2) for Linux. `GPUI_FONTS_*` still asks for the other. An icon is a shape and
+    not text, so its coverage is drawn as it is, as a browser fills a path, on every platform
+    (`SpriteAnimationId::of_a_shape`). Windows' text keeps DirectWrite's.
+
 ### What the patches don't do yet
 
 - **DirectWrite varies a font on `wght` alone**: patch 27 draws the weight asked for; a font's other axes (`opsz`,

@@ -246,7 +246,7 @@ impl Scene {
         mut sprite: MonochromeSprite,
         mut animation: SpriteAnimation,
     ) {
-        sprite.animation = SpriteAnimationId(self.animations.len() as u32);
+        sprite.animation = sprite.animation.with(self.animations.len() as u32);
         animation.base_color = sprite.color;
         if self.try_insert_primitive(sprite.into()) {
             self.animations.push(animation);
@@ -700,8 +700,7 @@ impl Scene {
                 PaintOperation::Primitive(primitive) => {
                     // Animation ids index the scene they were inserted into.
                     if let Primitive::MonochromeSprite(sprite) = primitive
-                        && let Some(animation) =
-                            prev_scene.animations.get(sprite.animation.0 as usize)
+                        && let Some(animation) = prev_scene.animations.get(sprite.animation.index())
                     {
                         self.insert_animated_sprite(*sprite, *animation);
                     } else {
@@ -757,7 +756,7 @@ impl Scene {
         // Sorting moved the sprites, so animations learn where theirs ended up.
         if !self.animations.is_empty() {
             for (index, sprite) in self.monochrome_sprites.iter().enumerate() {
-                if let Some(animation) = self.animations.get_mut(sprite.animation.0 as usize) {
+                if let Some(animation) = self.animations.get_mut(sprite.animation.index()) {
                     animation.sprite_index = index;
                 }
             }
@@ -1908,14 +1907,37 @@ pub struct MonochromeSprite {
 /// Refers to an animation of the scene a sprite is inserted into.
 ///
 /// A single `u32` so it fits the sprite's existing padding and leaves the
-/// instance layout unchanged on every backend; renderers ignore it.
+/// instance layout unchanged on every backend. Its highest bit says what the
+/// sprite is of ([`Self::of_a_shape`]), which is all of it a renderer reads.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 #[repr(transparent)]
 pub struct SpriteAnimationId(u32);
 
 impl SpriteAnimationId {
-    /// No animation.
-    pub const NONE: Self = Self(u32::MAX);
+    /// No animation, of a glyph.
+    pub const NONE: Self = Self(u32::MAX >> 1);
+
+    const SHAPE: u32 = 1 << 31;
+
+    /// The same, of an icon's shape: its coverage is drawn as it is, where a renderer corrects a glyph's for its
+    /// colour.
+    pub const fn of_a_shape(self) -> Self {
+        Self(self.0 | Self::SHAPE)
+    }
+
+    /// Whether the sprite has an animation.
+    pub fn is_some(self) -> bool {
+        self.index() != Self::NONE.index()
+    }
+
+    /// Where its animation is among the scene's: past the last for none.
+    fn index(self) -> usize {
+        (self.0 & !Self::SHAPE) as usize
+    }
+
+    fn with(self, index: u32) -> Self {
+        Self(index | (self.0 & Self::SHAPE))
+    }
 }
 
 impl Default for SpriteAnimationId {
