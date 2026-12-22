@@ -36,6 +36,11 @@ impl UnstartedSend {
         }
     }
 
+    /// Whether it waits on a message, or did as last told.
+    pub fn waits(&self) -> bool {
+        (self.waiting.as_ref()).is_some_and(|(_, moves)| !moves.is_empty())
+    }
+
     /// The thread as it stands: no session (`absent`) and these items. Called as either changes (the renderer's effect).
     pub fn see(&mut self, absent: bool, items: &[ThreadItem], sendings: &Sendings) {
         let moves: Vec<String> = items

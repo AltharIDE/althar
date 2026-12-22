@@ -364,7 +364,8 @@ async fn heard_line(
     };
     if let Some(asked) = line.trim().strip_prefix("save picture ") {
         let (address, name) = asked.split_once(' ').unwrap_or((asked, "picture"));
-        let kept = crate::save_picture::save(address.into(), name.into(), cx.clone()).await;
+        let client = cx.update(|cx| cx.http_client());
+        let kept = crate::save_picture::save(address.into(), name.into(), client, cx.clone()).await;
         return said(match kept {
             PictureKept::Failed(why) => Err(why),
             kept => Ok(json!({ "kept": kept == PictureKept::Kept })),

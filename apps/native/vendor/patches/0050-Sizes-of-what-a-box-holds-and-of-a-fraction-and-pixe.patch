@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Tue, 22 Dec 2026 09:20:12 +0000
-Subject: [PATCH 50/78] Sizes of what a box holds, and of a fraction and pixels
+Subject: [PATCH 50/79] Sizes of what a box holds, and of a fraction and pixels
 
 `Length` gains `max-content`, `min-content` and `fit-content`, which Taffy
 sizes a box by, and `Calc`, so many pixels and a fraction of the parent's size
