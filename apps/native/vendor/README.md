@@ -279,6 +279,11 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
    grid sized its `auto` columns by the longest word of what they hold, whatever least size that says. Chromium takes
    `min-width: 0` at its word there, as Taffy already did a scroll container's zero, so a line cut short in nested
    grids holds none of them open.
+54. **The app answers before the system ends it** (`gpui`, `gpui_platform_macos`, `gpui_platform_windows`). A Mac's Dock,
+   a logout and a shutdown ended the app at once, and Windows ended its session with no say of the app's, so Quit's
+   question was never asked and the runtime never stopped cleanly. Where the app takes `App::on_end_asked`, the system
+   waits until it quits (`App::quit`) or goes on (`App::stay`): `applicationShouldTerminate:` answers later, and
+   `WM_QUERYENDSESSION` holds the session with a reason Windows shows.
 
 ### What the patches don't do yet
 

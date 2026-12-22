@@ -235,6 +235,7 @@ fn main() {
     // the tray, and keeps the person's choice; what it asks of the window comes on `quit_telling`.
     let reach = Arc::new(edge::Reach::default());
     let (quit_told, quit_telling) = async_channel::unbounded();
+    let end_asked = quit_told.clone();
     let app_quit = Arc::new(AppQuit::new(
         services.clone(),
         runtime.clone(),
@@ -480,6 +481,19 @@ fn main() {
             let shell = shell.clone();
             cx.on_window_closed(move |cx, _| shell.closed(cx)).detach();
         }
+        // The system's own asking (a Mac's Dock, a logout, a shutdown) is Quit's: it waits while Althar asks, and until
+        // the runtime has stopped.
+        cx.on_end_asked(words().kit.chrome.quit_work.may_stop, move || {
+            let _ = end_asked.try_send(quitting::QuitTold::EndAsked);
+        });
+        {
+            let shell = shell.clone();
+            cx.on_app_quit(move |_| {
+                shell.ended();
+                async {}
+            })
+            .detach();
+        }
     });
 }
 
@@ -653,6 +667,9 @@ impl Shell {
                 }
             }
             QuitTold::Quit => self.quit(cx),
+            // As Quit is asked; quitting already, it is answered as the app goes.
+            QuitTold::EndAsked => self.ask_quit(cx),
+            QuitTold::Stays => cx.stay(),
         }
     }
 
@@ -1136,6 +1153,13 @@ impl Shell {
             cx.update(|cx| cx.quit());
         })
         .detach();
+    }
+
+    /// The app ends, the runtime stopped already where it quit. Where the system ends it without waiting, both are done
+    /// here, for as long as the system gives.
+    fn ended(&self) {
+        self.keep_words();
+        self.here.runtime().stop();
     }
 
     /// This computer's window's drafts, for a link's words and for quitting.
