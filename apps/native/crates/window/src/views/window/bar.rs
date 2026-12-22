@@ -1,15 +1,17 @@
 //! The window's bar: the home's tab, which can be dismissed, the settings' while they are open, and the projects', in the
 //! order the person put them (the renderer's `features/tabs`: `useTabs`, `TabsFrame`).
 
+use althar_client::HERE;
 use althar_contract::ProjectSummary;
 use althar_kit::foundations::ProjectInk;
+use althar_kit::foundations::keys::{command_down, primary_down};
 use althar_kit_chrome::project_tabs::{ProjectTab, ProjectTabs, ProjectTabsProps, SettingsTab};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{App, Context, IntoElement, Keystroke, Window};
 
 use super::WindowView;
 use crate::navigation::tabs::{self, TabPlace, beside, by_number};
-use crate::navigation::{At, Place};
+use crate::navigation::{At, Place, key_of};
 use crate::shared::thread::kit as thread_kit;
 use crate::views::{Bar, Going};
 
@@ -67,6 +69,18 @@ impl WindowView {
 
     pub(super) fn on_bar(&mut self, bar: Bar, cx: &mut Context<WindowView>) {
         match bar {
+            Bar::Select(Some(id)) if self.made_as(&id, cx) => {
+                self.go(Place::on(HERE, At::New), cx);
+            }
+            Bar::NewProject => {
+                self.let_new_go();
+                self.go(Place::on(HERE, At::New), cx);
+            }
+            Bar::CloseNew => self.close_new(cx),
+            Bar::Made(project_id) => {
+                self.leaving_new = true;
+                self.go(Place::project(project_id).in_workspace(HERE), cx);
+            }
             Bar::Select(None) => {
                 self.tabs.change(tabs::home_opened);
                 self.go(self.home_place(), cx);
@@ -105,6 +119,54 @@ impl WindowView {
         cx.notify();
     }
 
+    /// The new project's tab closes: nothing is made, and where it had the window, the last project's tab has it, else
+    /// the home.
+    fn close_new(&mut self, cx: &mut Context<WindowView>) {
+        let Some(new) = &self.new_project else { return };
+        new.read(cx).close();
+        self.leaving_new = true;
+        if self.navigator.asked().at == At::New {
+            let last = self.open_tabs().pop();
+            self.on_bar(Bar::Select(last), cx);
+        }
+        self.sync(cx);
+    }
+
+    /// The page of a project made or let go goes, once it isn't on show.
+    pub(super) fn let_new_go(&mut self) {
+        if std::mem::take(&mut self.leaving_new) {
+            self.new_project = None;
+            self.navigator.close_new();
+            if let Some(key) = key_of(&Place::on(HERE, At::New)) {
+                self.screens.remove(&key);
+                self.shown.remove(&key);
+                self.observing.remove(&key);
+            }
+        }
+    }
+
+    /// The tab of the project being made, at the end of the bar; once made, its own has its id and stands in its place.
+    fn making(&self, cx: &App) -> Option<ProjectTab> {
+        let here = self.navigator.asked().workspace == HERE;
+        let new = (self.new_project.as_ref()).filter(|_| here && !self.leaving_new)?;
+        let making = new.read(cx).tab()?;
+        Some(ProjectTab {
+            seed: making.id.clone().into(),
+            id: making.id.into(),
+            name: making.name.into(),
+            ink: making.ink,
+            running: false,
+            yours: 0,
+            fixed: true,
+        })
+    }
+
+    /// Whether `id` is the tab of the project being made.
+    fn made_as(&self, id: &str, cx: &App) -> bool {
+        self.making(cx)
+            .is_some_and(|making| making.id.as_ref() == id)
+    }
+
     /// Althar's settings, on `section` or the one their tab was last on.
     pub(super) fn open_settings(&mut self, section: Option<String>, cx: &mut Context<WindowView>) {
         let section = section
@@ -137,12 +199,7 @@ impl WindowView {
         let modifiers = keystroke.modifiers;
         let open = self.open_tabs();
         let home = self.home_shows(&open);
-        let primary = if cfg!(target_os = "macos") {
-            modifiers.platform
-        } else {
-            modifiers.control
-        };
-        if primary && !modifiers.alt && !modifiers.shift {
+        if primary_down(&modifiers) && !modifiers.alt && !modifiers.shift {
             let number = keystroke
                 .key
                 .parse::<usize>()
@@ -152,6 +209,17 @@ impl WindowView {
                 self.on_bar(Bar::Select(to), cx);
                 return true;
             }
+        }
+        // ⌘N: a project in a tab of its own, or, before there is one, a folder on the first screen, which hears it itself.
+        if command_down(&modifiers)
+            && !modifiers.alt
+            && !modifiers.shift
+            && keystroke.key == "n"
+            && self.navigator.asked().workspace == HERE
+            && self.starting().is_none()
+        {
+            self.on_bar(Bar::NewProject, cx);
+            return true;
         }
         if modifiers.control && !modifiers.platform && !modifiers.alt && keystroke.key == "tab" {
             let on_settings = matches!(self.navigator.asked().at, At::Settings { .. });
@@ -216,10 +284,15 @@ impl WindowView {
             .map(|project| tab_of(&project.id))
             .collect();
         let on_settings = matches!(asked.at, At::Settings { .. });
+        // The project being made, at the end; on its page before it has a tab, the home's isn't the one on show.
+        let making = self.making(cx);
+        let on_new = asked.at == At::New;
+        let making_id = making.as_ref().map(|making| making.id.clone());
         let settings = on_settings || self.tabs.kept().is_some_and(|kept| kept.settings.is_some());
         let props = ProjectTabsProps {
             home: self.home_shows(&open),
-            current: self.current_tab().map(Into::into),
+            current: (self.current_tab().map(Into::into))
+                .or_else(|| making_id.clone().filter(|_| on_new)),
             yours: projects
                 .iter()
                 .map(|project| project.yours.get() as u32)
@@ -228,7 +301,7 @@ impl WindowView {
             settings: settings.then_some(SettingsTab {
                 current: on_settings,
             }),
-            tabs: open.iter().map(|id| tab_of(id)).collect(),
+            tabs: open.iter().map(|id| tab_of(id)).chain(making).collect(),
             lights: self.chrome.lights_in(window),
             controls: self.chrome.controls.clone(),
             maximized: window.is_maximized(),
@@ -251,6 +324,9 @@ impl WindowView {
                 selects.tell(Going::Bar(Bar::Select(id.map(|id| id.to_string()))), cx)
             })
             .on_close(move |id, _, cx| {
+                if making_id.as_ref() == Some(&id) {
+                    return closes.tell(Going::Bar(Bar::CloseNew), cx);
+                }
                 let tab = Place::project(id.to_string()).in_workspace(on.clone());
                 closes.tell(Going::CloseTab(tab), cx)
             })
@@ -265,8 +341,12 @@ impl WindowView {
             })
             .on_open(move |id, _, cx| opens.tell(Going::Bar(Bar::Open(id.to_string())), cx))
             .on_open_home(says(Going::Bar(Bar::Select(None))))
-            .when(!open.is_empty() || settings, |bar| {
+            .when(!open.is_empty() || on_new || settings, |bar| {
                 bar.on_close_home(says(Going::Bar(Bar::CloseHome)))
+            })
+            // Projects are made on this computer's workspace; one elsewhere's come with its new project page.
+            .when(workspace == HERE, |bar| {
+                bar.on_new_project(says(Going::Bar(Bar::NewProject)))
             })
             .on_select_settings(says(Going::OpenSettings(None)))
             .on_close_settings(says(Going::Bar(Bar::CloseSettings)))

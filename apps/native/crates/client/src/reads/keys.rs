@@ -181,6 +181,63 @@ pub fn project_workers(project_id: &str) -> Read<Vec<althar_contract::ProjectWor
     .stale_after(Some(0))
 }
 
+/// Where issues can be filed on a tracker connected, its teams (`['containers', connectionId]`): asked of the tracker
+/// itself, so kept a while, as its teams change slowly.
+pub fn containers(connection_id: &str) -> Read<Vec<althar_contract::TrackerContainer>> {
+    Read::call::<calls::ListContainers>(
+        ReadKey::new("containers").of(connection_id.to_owned()),
+        althar_contract::ListContainersPayload {
+            connection_id: connection_id.to_owned(),
+            ..Default::default()
+        },
+    )
+    .stale_after(Some(60_000))
+}
+
+/// A project's rules (`['rules', projectId]`).
+pub fn rules(project_id: &str) -> Read<althar_contract::ProjectRulesView> {
+    Read::call::<calls::GetProjectRules>(
+        ReadKey::new("rules").of(project_id.to_owned()),
+        althar_contract::GetProjectRulesPayload {
+            project_id: project_id.to_owned(),
+            ..Default::default()
+        },
+    )
+}
+
+/// A project's notes, as its coordinator keeps them (`['notes', projectId]`).
+pub fn notes(project_id: &str) -> Read<Vec<althar_contract::ProjectNote>> {
+    Read::call::<calls::GetProjectNotes>(
+        ReadKey::new("notes").of(project_id.to_owned()),
+        althar_contract::GetProjectNotesPayload {
+            project_id: project_id.to_owned(),
+            ..Default::default()
+        },
+    )
+}
+
+/// A project's merged work by day, for the head of its settings (`['pulse', projectId]`).
+pub fn pulse(project_id: &str) -> Read<althar_contract::ProjectPulse> {
+    Read::call::<calls::GetProjectPulse>(
+        ReadKey::new("pulse").of(project_id.to_owned()),
+        althar_contract::GetProjectPulsePayload {
+            project_id: project_id.to_owned(),
+            ..Default::default()
+        },
+    )
+}
+
+/// The tracker a project is bound to (`['projectTracker', projectId]`).
+pub fn project_tracker(project_id: &str) -> Read<Option<althar_contract::ProjectTracker>> {
+    Read::call::<calls::GetProjectTracker>(
+        ReadKey::new("projectTracker").of(project_id.to_owned()),
+        althar_contract::GetProjectTrackerPayload {
+            project_id: project_id.to_owned(),
+            ..Default::default()
+        },
+    )
+}
+
 /// Every agent's models (`['models']`, read by `data/models.ts`'s own store in the renderer).
 pub fn models() -> Read<Vec<althar_contract::AgentModels>> {
     Read::call::<calls::GetModels>(ReadKey::new("models"), NoPayload)

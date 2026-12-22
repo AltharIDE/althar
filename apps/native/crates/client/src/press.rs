@@ -55,6 +55,12 @@ pub fn command_id() -> String {
     format!("cmd_{}", uuid::Uuid::new_v4().simple())
 }
 
+/// A project's id made before the project is (`newProjectId`): `proj_` and a UUIDv7 of 32 hex digits, so ids sort by when
+/// they were made, and the mark drawn from it is the mark it gets.
+pub fn new_project_id() -> String {
+    format!("proj_{}", uuid::Uuid::now_v7().simple())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
