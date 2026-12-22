@@ -6,6 +6,7 @@
 
 pub mod new_project;
 pub mod project_repositories;
+pub mod project_task_rules;
 pub mod welcome;
 
 pub use new_project::{
@@ -13,4 +14,5 @@ pub use new_project::{
     NewProjectSuggestion, new_project_text,
 };
 pub use project_repositories::ProjectRepositories;
+pub use project_task_rules::{Naming, ProjectTaskRules};
 pub use welcome::{Welcome, WelcomeBring, WelcomeError, WelcomeProps, WelcomeStep, welcome_text};

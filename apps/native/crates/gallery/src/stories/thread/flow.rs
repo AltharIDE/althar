@@ -18,6 +18,11 @@ const PARTS: &[(&str, &str, MakePart)] = &[
         super::thread::part,
     ),
     ("src/thread/Turn/Turn.tsx", "Turn", super::turn::part),
+    (
+        "src/thread/Gallery/Gallery.tsx",
+        "Gallery",
+        super::gallery::part,
+    ),
     ("src/thread/Turn/Turn.tsx", "Prose", super::turn::prose_part),
     ("src/thread/Tool/Tool.tsx", "Tool", super::tool::part),
     ("src/thread/Tool/Tool.tsx", "ToolGroup", super::tool::group),
@@ -251,6 +256,20 @@ pub fn held(nodes: Vec<Node>, window: &mut Window, cx: &mut App) -> Vec<Held> {
                 .is_some();
             if !built && inside.iter().any(is_part) {
                 all.extend(held(inside, window, cx));
+                continue;
+            }
+        }
+        // A plain `<div>` round parts of the flow (`<div key={asked}><You/><Turn/></div>`) is an element of the flow
+        // too: what it holds is read inside it, not in its place.
+        if (node.element()).is_some_and(|element| element.is_html() && &*element.name == "div")
+            && let Some(props) = node.props()
+            && ["style", "id", "role", "className"]
+                .iter()
+                .all(|key| props.raw(key).is_none())
+        {
+            let inside = props.nodes("children");
+            if inside.iter().any(is_part) {
+                all.push(Held::El(column(inside, window, cx)));
                 continue;
             }
         }

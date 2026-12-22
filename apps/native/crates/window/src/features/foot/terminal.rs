@@ -651,6 +651,12 @@ impl Render for TerminalPane {
             .cursor(CursorStyle::IBeam)
             .on_key_down(cx.listener(Self::key_down))
             .on_any_mouse_down(cx.listener(Self::mouse_down))
+            // A press elsewhere takes the keys from it, whatever it is on, as a browser's does.
+            .on_mouse_down_out(cx.listener(|this, _, window, cx| {
+                if this.focus.is_focused(window) {
+                    window.blur(cx);
+                }
+            }))
             .on_scroll(cx.listener(Self::wheel))
             .on_drop(cx.listener(Self::dropped))
             .child(grid.size_full())

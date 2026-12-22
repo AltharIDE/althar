@@ -145,7 +145,10 @@ impl RepositoryPage<'_> {
     /// The ways to its host: connected, or signed in to again; and its page there.
     fn host_ways(&self, host: &RepositoryHost) -> AnyElement {
         let t = words().app.connections.repository_page;
-        let mut ways = El::new().style("display", "contents");
+        let mut ways = El::new()
+            .style("display", "flex")
+            .style("align-items", "center")
+            .style("gap", "8px");
         let again = match reach_of(host) {
             HostReach::NotConnected => Some(false),
             HostReach::SignInAgain => Some(true),

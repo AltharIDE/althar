@@ -11,12 +11,12 @@
  * either, start from the same profile. `--reseed`, or a change of `SEED_VERSION`, seeds it again.
  */
 
-import { Database, type SQLQueryBindings } from 'bun:sqlite'
 import { randomUUID } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 
 import { launch, openFirstProject, shown, startTask } from '../../../desktop/e2e/support'
 import { startupProfile } from '../../../desktop/e2e/startupProfile'
@@ -62,12 +62,9 @@ const until = async (what: string, ready: () => boolean, within = 180_000) => {
   }
 }
 
-/** A row as SQLite gives it. */
-type Row = Record<string, unknown>
-
 /** Reads the store at `home`, read-only, and closes it. */
-const reading = <T>(home: string, read: (store: Database) => T): T => {
-  const store = new Database(join(home, 'profile', 'althar.sqlite'), { readonly: true })
+const reading = <T>(home: string, read: (store: DatabaseSync) => T): T => {
+  const store = new DatabaseSync(join(home, 'profile', 'althar.sqlite'), { readOnly: true })
   try {
     return read(store)
   } finally {
@@ -81,9 +78,7 @@ const finished = (home: string, title: string) =>
     home,
     (store) =>
       store
-        .prepare<Row, Array<SQLQueryBindings>>(
-          `SELECT runs.id FROM runs JOIN tasks ON tasks.id = runs.task_id WHERE tasks.title = ? AND runs.state = 'succeeded'`,
-        )
+        .prepare(`SELECT runs.id FROM runs JOIN tasks ON tasks.id = runs.task_id WHERE tasks.title = ? AND runs.state = 'succeeded'`)
         .get(title) !== undefined,
   )
 
@@ -114,28 +109,22 @@ interface Turn {
 
 /** Writes `turns` to the end of the thread `threadId`, with the app closed: a person's messages as theirs, accepted. */
 const write = (home: string, threadId: string, turns: ReadonlyArray<Turn>) => {
-  const store = new Database(join(home, 'profile', 'althar.sqlite'))
+  const store = new DatabaseSync(join(home, 'profile', 'althar.sqlite'))
   try {
     // The person's own first message, whose author and state the seeded ones take.
-    const said = store
-      .prepare<Row, Array<SQLQueryBindings>>('SELECT author_actor_id AS author, disposition, state FROM user_inputs LIMIT 1')
-      .get()
-    const thread = store.prepare<Row, Array<SQLQueryBindings>>('SELECT project_id FROM threads WHERE id = ?').get(threadId)
-    if (said === null || thread === null) throw new Error(`No thread ${threadId}, or nothing said yet to write after`)
+    const said = store.prepare('SELECT author_actor_id AS author, disposition, state FROM user_inputs LIMIT 1').get()
+    const thread = store.prepare('SELECT project_id FROM threads WHERE id = ?').get(threadId)
+    if (said === undefined || thread === undefined) throw new Error(`No thread ${threadId}, or nothing said yet to write after`)
     const project = String(thread.project_id)
-    const input = store.prepare<Row, Array<SQLQueryBindings>>(
+    const input = store.prepare(
       'INSERT INTO user_inputs (id, project_id, thread_id, sequence, command_id, disposition, body, author_actor_id, state, accepted_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
     )
-    const item = store.prepare<Row, Array<SQLQueryBindings>>(
+    const item = store.prepare(
       'INSERT INTO thread_items (id, project_id, thread_id, sequence, kind, user_input_id, tool_call_id, content, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
     )
     const at = new Date().toISOString()
     const last = (table: string) =>
-      Number(
-        store
-          .prepare<Row, Array<SQLQueryBindings>>(`SELECT coalesce(max(sequence), 0) AS n FROM ${table} WHERE thread_id = ?`)
-          .get(threadId)?.n,
-      )
+      Number(store.prepare(`SELECT coalesce(max(sequence), 0) AS n FROM ${table} WHERE thread_id = ?`).get(threadId)?.n)
     let next = last('thread_items')
     let asked = last('user_inputs')
     store.exec('BEGIN')
@@ -170,7 +159,7 @@ const write = (home: string, threadId: string, turns: ReadonlyArray<Turn>) => {
 const taskThreads = (home: string) =>
   reading(home, (store) =>
     store
-      .prepare<Row, Array<SQLQueryBindings>>(
+      .prepare(
         `SELECT tasks.title AS title, threads.id AS thread, threads.project_id AS project,
           (SELECT count(*) FROM thread_items WHERE thread_items.thread_id = threads.id) AS items
         FROM threads JOIN tasks ON tasks.id = threads.task_id WHERE threads.kind = 'task' ORDER BY tasks.created_at`,
@@ -217,9 +206,7 @@ const SEEDS: Record<Scenario['seed'], (home: string) => Promise<Readonly<Record<
       { kind: 'user_message', content: { text: `Question ${at + 1}` } },
       { kind: 'agent_message', content: { text: reply(at + 1) } },
     ]).flat()
-    const threads = reading(home, (store) =>
-      store.prepare<Row, Array<SQLQueryBindings>>(`SELECT id FROM threads WHERE kind IN ('coordinator', 'task')`).all(),
-    )
+    const threads = reading(home, (store) => store.prepare(`SELECT id FROM threads WHERE kind IN ('coordinator', 'task')`).all())
     for (const thread of threads) write(home, String(thread.id), turns)
     return { [HISTORY_TASK]: 'Question 1' }
   },
@@ -276,7 +263,7 @@ export const seeded = async (scenario: Scenario, out: string, reseed: boolean): 
     seedMs: Math.round(performance.now() - started),
     projects: reading(home, (store) =>
       store
-        .prepare<Row, Array<SQLQueryBindings>>('SELECT id, name FROM projects ORDER BY created_at, name')
+        .prepare('SELECT id, name FROM projects ORDER BY created_at, name')
         .all()
         .map((row) => ({ id: String(row.id), name: String(row.name) })),
     ),
