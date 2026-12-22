@@ -411,7 +411,7 @@ impl RenderOnce for PairPhone {
                             el(&STYLES, "tile").attr("data-empty", "").child(
                                 el(&STYLES, "unreached")
                                     .tag("span")
-                                    .element(Icon::new(IconName::Phone).size(22.)),
+                                    .glyph(Icon::new(IconName::Phone).size(22.)),
                             ),
                         )
                         .child(side),

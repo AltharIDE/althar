@@ -266,7 +266,7 @@ fn empty(
         .child(
             el(&EMPTY, "glyph")
                 .tag("span")
-                .element(Icon::new(IconName::Play).size(17.)),
+                .glyph(Icon::new(IconName::Play).size(17.)),
         )
         .child(
             el(&EMPTY, "words")
@@ -2124,6 +2124,8 @@ mod drawn {
         // Dragged past both, and further: it stays within the list, last.
         moving(below(from, 900.), cx);
         settle(cx);
+        // The others slide out of its way.
+        crate::harness::after(std::time::Duration::from_secs(1), cx);
         assert!(height(cx, "Storybook") < storybook);
         assert!(height(cx, "Desktop app") < desktop);
         assert_eq!(names(cx), ["Storybook", "Desktop app", "bun run dev"]);

@@ -1198,7 +1198,7 @@ fn row(row: Row, window: &mut Window, cx: &mut App) -> AnyElement {
     if !menu.closing {
         let (moving, leaving) = (menu.clone(), menu.clone());
         let focus_move = focus.clone();
-        // Heard with the pointer's own following: GPUI hears one hover per element.
+        // Heard with the pointer's own following.
         let left: SlotHandler<bool> = Rc::new({
             let focus = focus.clone();
             move |hovered: &bool, window: &mut Window, cx: &mut App| {
@@ -1328,7 +1328,9 @@ impl RenderOnce for MenuSeparator {
             .h(px(1.))
             .my(px(4.))
             .mx(px(-5.))
-            .flex_none()
+            // Taller than its room, a menu has no more to take back than its lines, as on the web.
+            .flex_shrink_1()
+            .min_h_0()
             .bg(colour(cx.theme().tokens.line))
     }
 }

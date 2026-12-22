@@ -19,6 +19,7 @@ use futures_lite::future::BoxedLocal;
 use super::draft::{Draft, DraftFolder, DraftHome, DraftIssues, DraftPlan, Drafting, Named, Way};
 use super::setup::{Choices, Setup, SetupReads, choices, setup, words_of};
 use crate::features::connections::walk::{Connect, Opens};
+use crate::features::workspaces::folder_offer::FolderOffer;
 use crate::host::{ClonePlace, FoundRepository, Hosted};
 use crate::model::{Scope, State};
 use crate::shared::repositories::folders::Folders;
@@ -142,6 +143,8 @@ pub struct NewProjectModel {
     lists: HostLists,
     usual: State<Option<ClonePlace>>,
     watching: RefCell<Watching>,
+    /// The offer of a folder in a WSL distro, while one is offered.
+    offer: RefCell<Option<Rc<FolderOffer>>>,
     /// A host or tracker being connected.
     connecting: Rc<State<Option<Rc<Connect>>>>,
     /// A walk in ended where it was asked for, and focus with it: the way chosen takes it, so the keys still have the page.
@@ -266,6 +269,7 @@ impl NewProjectModel {
             lists: HostLists::new(workspace.clone(), host.clone(), scope),
             usual: State::new(None, scope),
             watching: RefCell::new(Watching::default()),
+            offer: RefCell::new(None),
             connecting: Rc::new(State::new(None, scope)),
             refocus: Rc::new(Cell::new(false)),
             folders: Folders::of(&workspace, host.clone()),
@@ -588,6 +592,48 @@ impl NewProjectModel {
         self.drafting.replace(path);
     }
 
+    /// Opens a page in the person's browser.
+    pub fn open_page(&self, url: &str) {
+        self.host.open_page(url);
+    }
+
+    /// The offer of a folder chosen in a WSL distro, in the folders' place, while one is offered.
+    pub fn offer(&self) -> Option<Rc<FolderOffer>> {
+        let folder = (self.drafting.draft).read(|draft| Some(draft.wsl.as_ref()?.folder.clone()));
+        let mut offer = self.offer.borrow_mut();
+        if let Some(kept) = &*offer
+            && folder.as_ref().is_none_or(|one| one.id != kept.folder.id)
+        {
+            kept.closed();
+            *offer = None;
+        }
+        if offer.is_none() {
+            let (host, draft) = (self.host.distros()?, self.drafting.draft.clone());
+            // Gone to its distro's window: let go here.
+            let done = move || draft.update(|draft| draft.wsl = None);
+            *offer = Some(Rc::new(FolderOffer::new(host, folder?, done, &self.scope)));
+        }
+        offer.clone()
+    }
+
+    /// Another folder, in place of the one in WSL offered.
+    pub fn choose_again(&self) {
+        if let Some(offer) = self.offer() {
+            offer.let_go();
+        }
+        self.drafting.choose_again();
+    }
+
+    /// The folder in WSL offered, kept on this PC after all.
+    pub fn keep_here(&self) {
+        self.drafting.keep_here();
+    }
+
+    /// A folder of the workspace's computer, by its path, as the window was opened with one.
+    pub fn add_path(&self, path: &str) {
+        self.drafting.add_path(path);
+    }
+
     pub fn choose_clone_into(&self) {
         self.drafting.choose_clone_into();
     }
@@ -867,6 +913,9 @@ impl NewProjectModel {
     /// Its tab closes: nothing is made, and what is still being read is dropped.
     pub fn close(&self) {
         self.end_connect();
+        if let Some(offer) = self.offer.take() {
+            offer.closed();
+        }
         self.drafting.draft.update(|draft| draft.closed = true);
     }
 }

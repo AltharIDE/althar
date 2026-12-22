@@ -80,6 +80,8 @@ pub struct ProjectShown<'a> {
     pub laid: Option<AnyElement>,
     /// The conversation's composer, under the board while the conversation is hidden.
     pub docked: Option<AnyElement>,
+    /// An aside on its way to the board, over both.
+    pub flying: Option<AnyElement>,
     /// [`board`](crate::features::board::view::board), drawn by the screen; this places it.
     pub board: AnyElement,
     /// A view that stands in place of the panes (settings), drawn by the screen; this places it.
@@ -328,6 +330,9 @@ pub fn project(mut shown: ProjectShown<'_>, on: On) -> AnyElement {
         None => window.child(rooms),
     };
     window = window.element(shown.foot);
+    if let Some(flying) = shown.flying {
+        window = window.element(flying);
+    }
     if let Some(over) = shown.over {
         window = window.element(over);
     }

@@ -60,7 +60,7 @@ impl ConnectHost for Host {
     fn cancel_check(&self) {
         self.cancelled.set(self.cancelled.get() + 1);
     }
-    fn connect(&self, check_id: &str, name: &str) -> Result<(), String> {
+    fn connect(&self, check_id: &str, name: &str, _folder: Option<&str>) -> Result<(), String> {
         (self.connected.borrow_mut()).push((check_id.into(), name.into()));
         Ok(())
     }

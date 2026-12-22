@@ -27,12 +27,14 @@ use althar_kit::{
         virtual_thread::{VirtualStop, VirtualThread},
     },
     observe::Observe as _,
+    text::selection::whole,
 };
 use gpui_kit::{
-    AnyElement, App, FollowMode, Global, InteractiveElement as _, IntoElement, ListAlignment,
-    ListOffset, ListState, ParentElement as _, RenderOnce, Role, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window, div, list, prelude::FluentBuilder as _,
-    px,
+    AnyElement, App, AvailableSpace, Bounds, Edges, Element, ElementId, FollowMode, Global,
+    GlobalElementId, InspectorElementId, InteractiveElement as _, IntoElement, LayoutId,
+    ListAlignment, ListOffset, ListState, ParentElement as _, Pixels, Position, RenderOnce, Role,
+    SharedString, StatefulInteractiveElement as _, Style, Styled as _, Window, div, list, point,
+    prelude::FluentBuilder as _, px, size,
 };
 
 use crate::part::{Held, holding};
@@ -41,6 +43,10 @@ static STYLES: Module = Module::new("thread/Thread/Thread.module.css");
 
 /// How far beyond the view it draws, at least, in px.
 pub const OVERSCAN: f32 = 900.;
+/// The space over a message of the person's, within its block, and over one that follows another of theirs
+/// (Thread.module.css).
+const LEAD: f32 = 30.;
+const LEAD_AFTER_YOU: f32 = 6.;
 /// Threads whose heights are kept, at most.
 const MEMORIES: usize = 40;
 
@@ -146,6 +152,14 @@ impl Blocks {
         self.0.list.is_following_tail()
     }
 
+    /// Whether its start is less than a view above what shows: near enough to read what came before it. Asked once the
+    /// list has scrolled, never from its scroll handler, which has it borrowed.
+    pub fn near_start(&self) -> bool {
+        // The blocks drawn beyond the view are all it knows the height of: closer than that, it knows every one above.
+        let near = f32::from(self.0.list.viewport_bounds().size.height).min(OVERSCAN);
+        -f32::from(self.0.list.scroll_px_offset_for_scrollbar().y) < near
+    }
+
     /// Takes the person to the thread's bottom, which it then follows.
     pub fn to_bottom(&self) {
         self.0.list.scroll_to_end();
@@ -162,6 +176,36 @@ impl Blocks {
     /// The list's own state, for a scrollbar.
     pub fn list(&self) -> &ListState {
         &self.0.list
+    }
+
+    /// Whether the thread is taller than its view, as last laid out.
+    pub fn overflows(&self) -> bool {
+        self.0.list.max_offset_for_scrollbar().y > px(1.)
+    }
+
+    /// Where a message of the person's is, from the view's top, for the navigator: under the space its block starts
+    /// with. One over the view is known to be there though it isn't drawn.
+    pub fn message_top(&self, key: &str, cx: &App) -> Option<f32> {
+        if self.index_of(key)? < self.0.list.logical_scroll_top().item_ix {
+            return Some(f32::NEG_INFINITY);
+        }
+        Some(self.top_of(key, cx)? + self.lead(key))
+    }
+
+    /// Scrolls to a message of the person's, itself `offset` px under the view's top.
+    pub fn bring_message(&self, key: &str, offset: f32, cx: &mut App) {
+        self.bring(key, offset - self.lead(key), cx);
+    }
+
+    /// The space over a message, within its block.
+    fn lead(&self, key: &str) -> f32 {
+        let at = self.index_of(key).unwrap_or_default();
+        let blocks = self.0.blocks.borrow();
+        match at.checked_sub(1).and_then(|before| blocks.get(before)) {
+            None => 0.,
+            Some(before) if before.stop.is_some() => LEAD_AFTER_YOU,
+            Some(_) => LEAD,
+        }
     }
 
     fn index_of(&self, key: &str) -> Option<usize> {
@@ -332,11 +376,90 @@ fn block(
         .into_any_element()
 }
 
+type RenderAt = Rc<dyn Fn(usize, &mut Window, &mut App) -> AnyElement>;
+
+/// Every block of the thread, drawn where it isn't seen as all of it is copied, so the copy has those the list doesn't draw
+/// (the web draws each a selection spans).
+struct Whole {
+    count: usize,
+    make: RenderAt,
+}
+
+impl Element for Whole {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        let style = Style {
+            position: Position::Absolute,
+            inset: Edges::all(px(0.).into()),
+            ..Style::default()
+        };
+        (window.request_layout(style, [], cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        (): &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let (count, make) = (self.count, self.make.clone());
+        whole(window, cx, |window, cx| {
+            let room = size(
+                AvailableSpace::Definite(bounds.size.width),
+                AvailableSpace::MinContent,
+            );
+            for at in 0..count {
+                // Under an id of its own, so what the list keeps of the block it draws there stays the list's.
+                let block = make(at, window, cx);
+                let mut block = div().id(("whole", at)).child(block).into_any_element();
+                block.layout_as_root(room, window, cx);
+                window.with_absolute_element_offset(point(px(0.), AWAY), |window| {
+                    block.prepaint(window, cx)
+                });
+            }
+        });
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        (): &mut (),
+        (): &mut (),
+        _: &mut Window,
+        _: &mut App,
+    ) {
+    }
+}
+
+/// Far over the window, where nothing drawn is seen or pressed.
+const AWAY: Pixels = px(-1_000_000.);
+
 impl RenderOnce for VirtualBlocks {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         let (render, ending, wide, roomed) = (self.render, self.ending, self.wide, self.roomed);
         let (blocks, top) = (self.blocks.clone(), self.top);
-        let drawn = list(self.blocks.0.list.clone(), move |at, window, cx| {
+        let make: RenderAt = Rc::new(move |at, window, cx| {
             let before = at.checked_sub(1).map(|before| ending(before));
             let (key, count) = {
                 let blocks = blocks.0.blocks.borrow();
@@ -347,8 +470,16 @@ impl RenderOnce for VirtualBlocks {
             // scrolled into it would go before it is out of sight.
             let room = if at == 0 { top } else { 0. };
             block(&key, render(at, window, cx), before, wide, last, room)
+        });
+        let whole = Whole {
+            count: self.blocks.len(),
+            make: make.clone(),
+        };
+        let drawn = list(self.blocks.0.list.clone(), move |at, window, cx| {
+            make(at, window, cx)
         })
         .size_full();
+        let drawn = div().relative().size_full().child(drawn).child(whole);
         match self.label {
             None => drawn.into_any_element(),
             Some(label) => div()
@@ -375,13 +506,19 @@ mod tests {
         dom::{Rhythm, virtual_thread::VirtualThread as _},
         foundations::vocabulary::ToolKind,
         primitives::ModelInfo,
+        text::Selection,
     };
-    use gpui_kit::{App, IntoElement as _, ParentElement as _, Role, Styled as _, Window, div, px};
+    use gpui_kit::{
+        App, AppContext as _, IntoElement as _, Modifiers, ParentElement as _, Role, Styled as _,
+        Window, div, point, px,
+    };
 
     use super::{Block, Blocks, Ending, VirtualBlocks};
     use crate::{
-        flow_test::{app, frame, nodes, open, opus},
+        flow_test::{app, frame, keys, nodes, open, opus},
         part::{Held, IntoEl as _},
+        selecting::Selecting,
+        task_face::TaskFace,
         tool::Tool,
         turn::{Turn, prose},
         you::You,
@@ -569,6 +706,49 @@ mod tests {
     }
 
     #[test]
+    fn all_of_it_is_selected_and_copied_what_isnt_drawn_too() {
+        let mut app = app();
+        let (thread, _) = long_thread(200);
+        let selection = app.update(|cx| cx.new(|_| Selection::new()));
+        let (shown, over) = (thread.clone(), selection.clone());
+        let cx = open(&mut app, move |_, _| {
+            let list = VirtualBlocks::new(&shown, draw_block).ending(ending);
+            let face = TaskFace::new("face")
+                .blocks(&shown, list)
+                .selecting(Selecting::new(&over));
+            div().w(px(900.)).h(px(800.)).child(face).into_any_element()
+        });
+        // A press in the conversation gives it the keys.
+        cx.simulate_click(point(px(60.), px(400.)), Modifiers::none());
+        frame(cx);
+        keys(&mod_key("a"), cx);
+        frame(cx);
+        assert!(!cx.update(|_, cx| selection.read(cx).is_empty()));
+        keys(&mod_key("c"), cx);
+        frame(cx);
+        let copied = cx.update(|_, cx| cx.read_from_clipboard()).expect("a copy");
+        let copied = copied.text().expect("its words");
+        // From its first message through its middle to its last reply, in order, each once.
+        let at = |block: usize| {
+            let said: Vec<_> = copied.match_indices(&format!("({block})")).collect();
+            assert_eq!(said.len(), 1, "({block})");
+            said[0].0
+        };
+        assert!((1..200).all(|block| at(block - 1) < at(block)));
+        // Drawn where it isn't seen: the thread is where it was, at its bottom.
+        assert!(thread.follows());
+    }
+
+    fn mod_key(key: &str) -> String {
+        let secondary = if cfg!(target_os = "macos") {
+            "cmd"
+        } else {
+            "ctrl"
+        };
+        format!("{secondary}-{key}")
+    }
+
+    #[test]
     fn it_draws_what_scrolls_into_view_and_stops_following_once_the_person_scrolls_up() {
         let mut app = app();
         let (thread, _) = long_thread(400);
@@ -741,6 +921,25 @@ mod tests {
         column.set(all);
         frame(cx);
         assert_eq!(column.top("b150", cx), 40.);
+    }
+
+    /// A message far from the view, never laid out, is gone to as one near it is; those over the view are known to be.
+    #[test]
+    fn the_navigator_goes_to_a_message_however_far_and_knows_those_over_the_view() {
+        let mut app = app();
+        let (thread, _) = long_thread(400);
+        let cx = show(&thread, &mut app);
+        let stops = cx.update(|_, cx| thread.stops(cx));
+        let (first, far) = (stops[0].key.clone(), stops[stops.len() / 2].key.clone());
+        cx.update(|_, cx| thread.bring_message(&far, 30., cx));
+        frame(cx);
+        let top = |key: &str, cx: &mut gpui_kit::VisualTestContext| {
+            cx.update(|_, cx| thread.message_top(key, cx))
+        };
+        assert_eq!(top(&far, cx), Some(30.));
+        assert_eq!(top(&first, cx), Some(f32::NEG_INFINITY));
+        // Below the view, whether it was laid out before or not.
+        assert!(top(&stops[stops.len() - 1].key, cx).is_none_or(|top| top > 600.));
     }
 
     #[test]

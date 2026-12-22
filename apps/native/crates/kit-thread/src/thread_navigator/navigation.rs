@@ -13,6 +13,9 @@ use gpui_kit::SharedString;
 /// the stops the pointer and the keys can come to soon have one.
 pub const AROUND: usize = 16;
 
+/// How tall a stop is, in px (ThreadNavigator.module.css).
+pub const STOP: f32 = 12.;
+
 /// How long a preview that has shut stays ready, so it shuts as it does anywhere: past its 90ms.
 pub const SHUTTING_MS: u64 = 300;
 
@@ -37,12 +40,20 @@ pub struct ThreadStop {
 
 /// A text as a preview holds it: its white space collapsed, trimmed, and at most [`PREVIEW`] characters.
 pub fn words(text: &str) -> String {
-    text.split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-        .chars()
-        .take(PREVIEW)
-        .collect()
+    let mut said = String::new();
+    let mut left = PREVIEW;
+    // Word by word, so a long message is read no further than it is kept.
+    for (at, word) in text.split_whitespace().enumerate() {
+        let spaced = (at > 0).then_some(' ').into_iter().chain(word.chars());
+        for letter in spaced.take(left) {
+            said.push(letter);
+            left -= 1;
+        }
+        if left == 0 {
+            break;
+        }
+    }
+    said
 }
 
 /// The stops of a thread drawn in part, in order.
@@ -192,6 +203,9 @@ mod tests {
     fn a_stops_words_are_collapsed_and_cut() {
         assert_eq!(words("  one \n two\t three  "), "one two three");
         assert_eq!(words(&"x".repeat(400)).len(), 280);
+        assert_eq!(words(&"abc ".repeat(100)), "abc ".repeat(70));
+        assert_eq!(words(&"ab ".repeat(400)).len(), 280);
+        assert_eq!(words(""), "");
     }
 
     #[test]

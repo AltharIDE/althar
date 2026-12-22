@@ -119,10 +119,10 @@ impl IntoEl for Arrived {
         let glyph = match self.mark {
             Some(brand) => el(&STYLES, "glyph")
                 .tag("span")
-                .element(BrandMark::new(brand).size(12.)),
+                .glyph(BrandMark::new(brand).size(12.)),
             None => el(&STYLES, "glyph")
                 .tag("span")
-                .element(Icon::new(IconName::Globe).size(12.)),
+                .glyph(Icon::new(IconName::Globe).size(12.)),
         };
         let mut head = el(&STYLES, "head").child(glyph);
         if let Some(from) = self.from {

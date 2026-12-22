@@ -78,6 +78,16 @@ pub fn proxy_for(url: &str, found: &Found) -> Option<String> {
     }
 }
 
+/// The proxies a page's connection to `url` goes through, tried in turn, as Chromium took them: what the system says for
+/// it now (`system/proxies`), else the one found for the app. None is direct. Blocking, as a script may be run.
+pub fn ways_for(url: &str) -> Vec<String> {
+    #[cfg(any(target_os = "macos", windows))]
+    if let Some(ways) = crate::system::proxies::for_address(url) {
+        return ways;
+    }
+    proxy_for(url, found()).into_iter().collect()
+}
+
 /// rustls on ring, which has no post-quantum key exchange (aws-lc has, at the cost of a C build): the classical ones,
 /// which every server Althar asks offers.
 #[allow(deprecated)]

@@ -51,6 +51,8 @@ jobs:
           binary: 'false'
       - run: bun run check
         working-directory: apps/native
+      - run: bun run compare:test
+        working-directory: apps/native
       - run: bun run tokens:check
         working-directory: apps/native
       - run: bun run css:check
@@ -211,7 +213,8 @@ jobs:
       # asked what only the app can say: that its window is connected to the runtime and its first screen has what it
       # read from it, with a frame drawn (`ready`), that the window has a size and the frame its parts and lines of
       # text, and to quit, which must end it with 0 and its runtime with 0 (crates/app/tests/launch.rs); then started
-      # again and told the session ends, as Windows tells it, which must stop both as cleanly. Built first, so the run's
+      # again and told the session ends, as Windows tells it, which must stop both as cleanly; and asked whether it may
+      # end with work under way, which it holds, with a reason Windows shows, until the person has answered. Built first, so the run's
       # minutes are the app's alone: a hang fails there rather than stalling the job.
       - uses: oven-sh/setup-bun@v2
         with:
@@ -246,6 +249,37 @@ jobs:
       # weight, and by how much (a passing test's words are kept back where the kit's whole suite runs).
       - if: ${{ !cancelled() }}
         run: cargo test --locked --release -p althar-kit --features test-support --test directwrite -- --nocapture
+
+  # The app itself on a Mac, by the same tests: started on Althar's real runtime, drawn, and asked to end as the Dock and
+  # a logout ask it, by AppKit's own call for it (osascript's), which waits while Althar asks the person.
+  mac-app:
+    name: Native app on macOS
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'push'
+    runs-on: macos-15
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: apps/native
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .node-version
+      - run: rustup show
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
+      - uses: ./.github/actions/electron
+        with:
+          binary: 'false'
+      - run: bunx vp build --config vite.node.config.ts
+        working-directory: apps/desktop
+      - run: cargo test --locked --release -p althar-native --features test-hooks --test launch --no-run
+      - timeout-minutes: 8
+        run: >-
+          cargo test --locked --release -p althar-native --features test-hooks --test launch -- --ignored --nocapture
+          --test-threads=1
 
   # WSL as it is, not a stand-in for it: a distribution on the runner, listed, run in, copied into and kept running as a
   # workspace there is (crates/shell/tests/wsl_live.rs). WSL 1, which a runner with no nested virtualisation has.

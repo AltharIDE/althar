@@ -138,6 +138,8 @@ struct Pulse {
     held: Option<ProjectInk>,
     landed: u32,
     day: Option<usize>,
+    /// A square has heard the move the grid is hearing: the pointer is on a day, not in a gap.
+    on_day: bool,
     /// Hearing the field's focus leave, while something is typed.
     heard: Option<Subscription>,
     refocus: Rc<Cell<bool>>,
@@ -241,6 +243,7 @@ impl RenderOnce for ProjectPulse {
             held: None,
             landed: 0,
             day: first_day,
+            on_day: false,
             heard: None,
             refocus: Rc::new(Cell::new(false)),
         });
@@ -330,7 +333,7 @@ impl RenderOnce for ProjectPulse {
             Some(css_rgb(mix_oklch(ink, share, ground)))
         };
         let cells = grid.cells.iter().enumerate().map(|(index, cell)| {
-            let (over, off) = (pulse.clone(), pulse.clone());
+            let pulse = pulse.clone();
             let mut square = el(&STYLES, "")
                 .tag("i")
                 .attr("data-day", index.to_string())
@@ -339,17 +342,18 @@ impl RenderOnce for ProjectPulse {
                 // `calc(var(--week) * 8ms)`, which the engine doesn't multiply.
                 .style("animation-delay", format!("{}ms", index / 7 * 8))
                 .id(sub(&id, format!("day-{index}")))
-                .on(div().id(sub(&id, format!("day-{index}"))).on_hover(
-                    move |inside, window, cx| {
-                        let target = if *inside { &over } else { &off };
-                        target.update(cx, |pulse, _| {
-                            if *inside {
-                                pulse.day = Some(index);
-                            } else if pulse.day == Some(index) {
-                                pulse.day = None;
-                            }
+                // Heard by the pointer's moves: the square follows it for its `:hover`, and GPUI keeps one hover
+                // listener on an element.
+                .on(div().id(sub(&id, format!("day-{index}"))).on_mouse_move(
+                    move |_, window, cx| {
+                        let changed = pulse.read(cx).day != Some(index);
+                        pulse.update(cx, |pulse, _| {
+                            pulse.day = Some(index);
+                            pulse.on_day = true;
                         });
-                        window.refresh();
+                        if changed {
+                            window.refresh();
+                        }
                     },
                 ));
             if let Some(colour) = level_colour(cell.level) {
@@ -433,6 +437,22 @@ impl RenderOnce for ProjectPulse {
                     .on(div()
                         .id(sub(&id, "grid"))
                         .role(Role::Image)
+                        // Heard after its squares: a move none of them took is in a gap, on no day.
+                        .on_mouse_move({
+                            let pulse = pulse.clone();
+                            move |_, window, cx| {
+                                let gap = !pulse.read(cx).on_day && pulse.read(cx).day.is_some();
+                                pulse.update(cx, |pulse, _| {
+                                    if !pulse.on_day {
+                                        pulse.day = None;
+                                    }
+                                    pulse.on_day = false;
+                                });
+                                if gap {
+                                    window.refresh();
+                                }
+                            }
+                        })
                         .on_hover({
                             let pulse = pulse.clone();
                             move |inside, window, cx| {

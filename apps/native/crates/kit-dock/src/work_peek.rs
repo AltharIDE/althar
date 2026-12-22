@@ -119,7 +119,7 @@ impl RenderOnce for WorkPeek {
                             .tag("span")
                             .map(|mark| match step.state {
                                 TrackStep::Done => {
-                                    mark.element(Icon::new(IconName::Check).size(CHECK))
+                                    mark.glyph(Icon::new(IconName::Check).size(CHECK))
                                 }
                                 TrackStep::Now => mark.element(TaskGlyph::new(
                                     (id.clone(), SharedString::from(format!("step-{at}"))),

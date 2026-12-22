@@ -14,7 +14,7 @@
 //! - `thread end`: or there at once;
 //! - `page open <url>`, `page link <url>`: opens a page beside the conversation on show, whatever the setting, or as a link
 //!   pressed in it goes; `page state`, `page eval <script>`, `page close`: what it shows, what a script says in it, gone;
-//! - `web canvas`, `web eval <script>`, `web reload <script>`: the canvas drawn in a page of its own: its address and
+//! - `web canvas`, `web where`, `web eval <script>`, `web reload <script>`: the canvas drawn in a page of its own: its address and
 //!   profile, what a script comes to in it, and it loaded again with a script run before its own;
 //! - `canvas open <id> [version]`: opens a canvas beside the conversation on show, answered once it is drawn;
 //! - `canvas room <id>`: a canvas drawn as in its artifact's own room, its head's actions over it, answered once drawn;
@@ -49,12 +49,15 @@
 //!   for it: each observed part (its role, label, value, description, states, box and whether it shows), each line of
 //!   text painted (its words, box and whether it shows), and the window as `window` says it;
 //! - `blur`: takes the keys from whatever has them, as a page's `blur()`;
+//! - `hand …`: the person's hand, one movement at a time: a key held, the pointer pulled past the window's edge (hand.rs);
 //! - `window`: the window's inner size, its scale, the theme it shows and whether motion is reduced;
 //! - `appearance light|dark`: shows the kit's theme, as a page's `prefers-color-scheme` does Electron's;
 //! - `motion reduce|full`: reduces motion or lets it play, as a page's `prefers-reduced-motion` does;
 //! - `kept <key>`, `keep <key> <value>`: what the window keeps under a key between launches, as a page's `localStorage`;
 //! - `conversation [px]`: how far down the conversation on show is scrolled, a task's or a project's, or scrolls it there;
 //! - `conversation end`, `conversation by <px>`: brings it to its end, or scrolls it that far;
+//! - `back`, `back to <px>`, `back sweep <px>`: how much of the conversation on show is read and where it stands; turns the wheel
+//!   back to there, and what is drawn then (`tree`); goes up through it, that far a frame (hooks/back.rs);
 //! - `put away`: has the windows count as put away until the app brings itself forward (GPUI hides none);
 //! - `windows`: Althar's windows, parked ones among them, each by the name a line starts with to act on it
 //!   (`@<name> tree`); `@tray` is the tray's sheet, or the island. A line that names none acts on the one on show, and
@@ -70,7 +73,8 @@
 //! - `features`: the features the window is told are on, and whether it may change them;
 //! - `shown`: the files the app showed in the file manager, which opens nothing for a spec;
 //! - `quit`: quits as the menu's Quit does, answered before the app goes;
-//! - `menu`, `menu workspaces`: the app's menus, by their labels, and whether a bar shows them; or picks Workspaces;
+//! - `menu`, `menu workspaces`: the app's menus, by their labels, their items', and whether a bar shows them; or picks Workspaces;
+//! - `full screen in|out`: tells the windows they are in full screen, as the system does, without filling it;
 //! - `go <address>`: goes to an address as the window writes them (`state`'s `asked`);
 //! - `watch <label>`, `watched <label>`: whether a part by that label shows in any frame drawn from then on;
 //! - `timed <label>`, `took`: how long the last press took to show in the part by that label, in ms (timed.rs);
@@ -107,12 +111,14 @@
 //! `ALTHAR_WINDOW_CLOCK` fixes the window's clock from its first screen (watch.rs).
 
 mod app;
+mod back;
+mod hand;
 mod hold;
 mod timed;
 mod watch;
 
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::io::{BufRead, Write};
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -272,6 +278,28 @@ fn name_of(view: &Entity<WindowView>) -> String {
     view.entity_id().as_u64().to_string()
 }
 
+thread_local! {
+    /// Each window made again in its place, by its name before, and its name since.
+    static MADE_AGAIN: RefCell<HashMap<String, String>> = RefCell::default();
+}
+
+/// A window was made again in its place, as a page loads again: a line that names the one before acts on it.
+pub(crate) fn made_again(before: &Entity<WindowView>, since: &Entity<WindowView>) {
+    let (before, since) = (name_of(before), name_of(since));
+    MADE_AGAIN.with_borrow_mut(|made| made.insert(before, since));
+}
+
+/// The name a window goes by now.
+fn now_named(name: &str) -> String {
+    MADE_AGAIN.with_borrow(|made| {
+        let mut name = name;
+        while let Some(since) = made.get(name) {
+            name = since;
+        }
+        name.to_owned()
+    })
+}
+
 /// A line's window (`@<name> …`), and its command.
 fn named(line: &str) -> (Named<'_>, &str) {
     let line = line.trim();
@@ -315,9 +343,10 @@ async fn heard_line(
     let windows = shell.os_windows();
     let on = match &name {
         Named::One(name) => cx.update(|cx| {
+            let name = now_named(name);
             windows.iter().find_map(|window| {
                 let (workspace, view) =
-                    (window.views(cx).into_iter()).find(|(_, view)| name_of(view) == *name)?;
+                    (window.views(cx).into_iter()).find(|(_, view)| name_of(view) == name)?;
                 Some((window.handle, view, workspace))
             })
         }),
@@ -385,6 +414,7 @@ fn on_window(
     }
     match line {
         "tree" => said(tree(window, cx)),
+        _ if line.starts_with("hand ") => said(hand::answer(line, window, cx)),
         "window" => said(facts(window, cx)),
         "close" => said(
             cx.update(|cx| window.update(cx, |_, window, _| window.remove_window()))
@@ -735,6 +765,15 @@ async fn run(
             )),
         },
         ["thread", "end"] => end(view, cx),
+        ["back"] => back::standing(view, cx),
+        ["back", "to", px] => match px.parse() {
+            Ok(px) => back::to(px, view, window, session, cx),
+            Err(_) => Err(format!("a place in px, not {px}")),
+        },
+        ["back", "sweep", step] => match step.parse() {
+            Ok(step) if step > 0. => back::sweep(step, view, window, cx).await,
+            _ => Err(format!("a sweep goes a number of px a frame, not {step}")),
+        },
         ["conversation"] => conversation(view, cx),
         ["conversation", "end"] => scroll(view, None, cx),
         ["conversation", "by", by] => match by.parse::<f32>() {
@@ -818,6 +857,7 @@ async fn run(
         ["page", "accessible"] => page_accessible(cx).await,
         ["page", "close"] => page_close(view, cx),
         ["web", "canvas"] => web_canvas(cx).await,
+        ["web", "where"] => Ok(json!({ "bounds": cx.update(|cx| canvas_laid_out(cx)) })),
         ["web", "eval", ..] => {
             let script = line.splitn(3, ' ').nth(2).unwrap_or("");
             web_eval(script, cx)
@@ -1789,6 +1829,12 @@ async fn web_canvas(cx: &mut AsyncApp) -> Result<Value, String> {
     };
     let address = web_eval("location.href", cx).await?;
     Ok(json!({ "canvas": { "address": address, "profile": profile } }))
+}
+
+/// `web where`: where the canvas is laid out in the window.
+fn canvas_laid_out(cx: &App) -> Option<Value> {
+    let page = crate::pages::canvas_page(cx)?;
+    Some(bounds(page.read(cx).page()?.read(cx).laid_out_in()?))
 }
 
 /// `web eval <script>`: runs a JSON string of a script in the canvas's page, as a person's press would run one: what it

@@ -463,11 +463,11 @@ impl Updates {
             UpdateKind::Workspace => el(&STYLES, "tile")
                 .tag("span")
                 .attr("aria-hidden", "true")
-                .element(Icon::new(IconName::House).size(14.)),
+                .glyph(Icon::new(IconName::House).size(14.)),
             UpdateKind::Workers => el(&STYLES, "tile")
                 .tag("span")
                 .attr("aria-hidden", "true")
-                .element(Icon::new(IconName::Worker).size(14.)),
+                .glyph(Icon::new(IconName::Worker).size(14.)),
         };
         let mut words_el = el(&STYLES, "words")
             .tag("span")

@@ -7,7 +7,7 @@
 //! settles, never as it scrolls, which only moves the sheet; it goes while they are out of sight.
 //!
 //! A press in the conversation gives it the focus, as one on a page takes it from the field: the keys are then the
-//! selection's, to copy or to quote, and not the composer's.
+//! selection's, to select all of it, to copy or to quote, and not the composer's.
 
 use std::rc::Rc;
 
@@ -178,9 +178,18 @@ impl RenderOnce for SelectingOver {
                 let selection = selecting.selection.clone();
                 move |event, window, cx| {
                     let stroke = &event.keystroke;
-                    let copies = stroke.key == "c" && stroke.modifiers.secondary(cx);
-                    if copies && !selection.read(cx).is_empty() {
+                    let commands = stroke.modifiers.secondary(cx)
+                        && stroke.modifiers.number_of_modifiers() == 1;
+                    // All of the conversation, drawn or not; a field in it with the keys selects its own.
+                    if commands && stroke.key == "a" && focus.is_focused(window) {
+                        selection.update(cx, |selection, cx| selection.select_all(cx));
+                        window.refresh();
+                        cx.stop_propagation();
+                        return;
+                    }
+                    if commands && stroke.key == "c" && !selection.read(cx).is_empty() {
                         selection.update(cx, |selection, cx| selection.copy(cx));
+                        window.refresh();
                         cx.stop_propagation();
                         return;
                     }

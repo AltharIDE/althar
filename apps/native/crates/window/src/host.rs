@@ -15,11 +15,12 @@ use std::rc::{Rc, Weak};
 use std::sync::Arc;
 
 use althar_client::Calls;
-use althar_client::elsewhere::model::{OwnSkill, ServerHere};
+use althar_client::elsewhere::model::{OwnSkill, ServerHere, WslFolder};
 use althar_contract::SyncedAgent;
 use futures_lite::future::{BoxedLocal, FutureExt};
 use serde_json::Value;
 
+use crate::features::workspaces::connect::ConnectHost;
 use crate::shared::account::cloud_account::Picture;
 use crate::shared::computers::worker_host::WorkersHost;
 use crate::shared::items::files::Attached;
@@ -293,6 +294,16 @@ pub trait Host {
         async { None }.boxed_local()
     }
 
+    /// The folder a grant is of, where it is in a WSL distro (`host.wslFolder`): on Windows alone.
+    fn wsl_folder(&self, _grant: &str) -> Option<WslFolder> {
+        None
+    }
+
+    /// What sets a WSL distro up and opens it, for a folder in one; none for a window on another computer's workspace.
+    fn distros(&self) -> Option<Rc<dyn ConnectHost>> {
+        None
+    }
+
     /// Reads a picture added to a message, drawn smaller where it is large (the renderer's `readImage`), off the thread
     /// that answers the person.
     fn read_image(
@@ -505,6 +516,11 @@ pub trait Host {
         false
     }
 
+    /// Whether its window shows a page beside its conversations: one on a workspace elsewhere has none.
+    fn shows_pages(&self) -> bool {
+        true
+    }
+
     /// Copies a task's files from its worker to a folder here; none where the app can't.
     fn worker_copies(&self) -> Option<Rc<dyn WorkerCopies>> {
         None
@@ -649,9 +665,21 @@ pub struct FakeHost {
     pub task_folders: Option<Rc<dyn TaskFoldersHost>>,
     /// The workers it adds and asks.
     pub workers: Option<Rc<dyn WorkersHost>>,
+    /// The folders of WSL distros, by their grants, and what sets a distro up.
+    pub wsl_folders: Vec<(String, WslFolder)>,
+    pub distros: Option<Rc<dyn ConnectHost>>,
 }
 
 impl Host for FakeHost {
+    fn wsl_folder(&self, grant: &str) -> Option<WslFolder> {
+        let of = self.wsl_folders.iter().find(|(one, _)| one == grant);
+        of.map(|(_, folder)| folder.clone())
+    }
+
+    fn distros(&self) -> Option<Rc<dyn ConnectHost>> {
+        self.distros.clone()
+    }
+
     fn edge(&self) -> Option<(EdgeRoom, EdgePlace)> {
         self.edge.get()
     }

@@ -250,7 +250,7 @@ pub fn started_by(id: &ElementId, task: SharedString, on_open: Option<Open>) -> 
     let line = el(&STYLES, "from")
         .tag("p")
         .attr("title", text.started_by(&task))
-        .element(Icon::new(IconName::Corner).size(SMALL))
+        .glyph(Icon::new(IconName::Corner).size(SMALL))
         .child(
             el(&STYLES, "fromLead")
                 .tag("span")
@@ -288,7 +288,7 @@ fn runs_on(id: ElementId, runs_on: BoardRunsOn) -> El {
     .id(id.clone())
     .on(div().id(id))
     .finish(|tag| tag.part("runsOn").into_any_element())
-    .element(
+    .glyph(
         Icon::new(if runs_on.offline {
             IconName::Offline
         } else {
@@ -445,7 +445,7 @@ impl RenderOnce for BoardCard {
             el(&STYLES, "from")
                 .tag("p")
                 .attr("title", text.from(&from))
-                .element(Icon::new(IconName::Automation).size(SMALL))
+                .glyph(Icon::new(IconName::Automation).size(SMALL))
                 .child(el(&STYLES, "fromTask").tag("span").text(text.from(&from)))
         });
         shell
