@@ -956,7 +956,14 @@ impl Css {
                 };
                 self.backdrop = backdrop;
             }
-            // Of a `filter`, only what darkens: a wash of black over what it holds, as brightness multiplies.
+            // A `drop-shadow()` as the shadow of its box, in the corners it has: what it holds fills it.
+            "filter" if let [Term::Function(name, inner)] = terms && name == "drop-shadow" => {
+                let Some(shadows) = shadows(&self::terms(inner), reading) else {
+                    return false;
+                };
+                self.shadows = Some(shadows);
+            }
+            // Of any other `filter`, only what darkens: a wash of black over what it holds, as brightness multiplies.
             "filter" => {
                 let factor = match terms {
                     [Term::Ident(none)] if none == "none" => Some(1.),
@@ -2284,6 +2291,9 @@ fn weight(term: &Term) -> Option<f32> {
 }
 
 /// What Chromium reads `sans-serif` as where the person chose nothing else: Arial's measures, whoever cut them.
+/// `monospace`: what a browser sets code in where nothing names a family.
+pub const MONOSPACE: &str = "DejaVu Sans Mono";
+
 const SANS_SERIF: &str = if cfg!(target_os = "macos") {
     "Helvetica"
 } else if cfg!(target_os = "windows") {
@@ -2323,7 +2333,7 @@ fn families(terms: &[Term]) -> Option<Rc<[SharedString]>> {
                     match own.as_str() {
                         "sans-serif" => SANS_SERIF,
                         "system-ui" | "-apple-system" => "Inter",
-                        "monospace" | "ui-monospace" => "DejaVu Sans Mono",
+                        "monospace" | "ui-monospace" => MONOSPACE,
                         "serif" => "DejaVu Serif",
                         own => own,
                     }
@@ -3126,6 +3136,11 @@ mod tests {
         let none = read(&[("filter", "brightness(0.97)"), ("filter", "none")]);
         assert_eq!(none.extra.brightness, Some(1.));
         assert_eq!(read(&[("filter", "saturate(0.6)")]).unread.len(), 1);
+        // A shadow of what it draws is its box's, as `box-shadow` says one.
+        let dropped = read(&[("filter", "drop-shadow(0 2px 6px rgba(0, 0, 0, 0.1))")]);
+        let boxed = read(&[("box-shadow", "0 2px 6px rgba(0, 0, 0, 0.1)")]);
+        assert!(dropped.unread.is_empty() && dropped.shadows.is_some());
+        assert_eq!(dropped.shadows, boxed.shadows);
         let inherits = read(&[("border-radius", "4px"), ("border-radius", "inherit")]);
         assert!(inherits.extra.radius_inherited && inherits.radius == [None; 4]);
         let own = read(&[("border-radius", "inherit"), ("border-radius", "4px")]);
