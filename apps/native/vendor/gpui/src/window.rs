@@ -1308,8 +1308,15 @@ impl WindowImageAtlasCache {
             .entry(data.id)
             .or_insert_with(|| Arc::downgrade(data));
         let frame_count = data.frame_count();
-        let evict_when_inactive =
-            frame_count > 1 && bytes.saturating_mul(frame_count) > self.max_inactive_bytes;
+        let evict_when_inactive = data.is_animated()
+            || frame_count > 1 && bytes.saturating_mul(frame_count) > self.max_inactive_bytes;
+        // What was made of it before isn't drawn again.
+        if data.is_made() {
+            for (tile, resident) in &mut self.resident_tiles {
+                resident.evict_when_inactive |=
+                    tile.image_id == data.id && tile.frame_index != frame_index;
+            }
+        }
         self.resident_tiles.insert(
             params,
             ResidentImageTile {
@@ -1328,11 +1335,18 @@ impl WindowImageAtlasCache {
         rendered_painted: &[RenderImageParams],
         next_painted: &[RenderImageParams],
     ) {
-        for frame_index in 0..data.frame_count() {
-            let params = RenderImageParams {
+        let mut frames: Vec<RenderImageParams> = (0..data.frame_count())
+            .map(|frame_index| RenderImageParams {
                 image_id: data.id,
                 frame_index,
-            };
+            })
+            .collect();
+        // One made as it is drawn is in the tile of whichever stands.
+        if data.is_made() {
+            let tiles = self.resident_tiles.keys();
+            frames.extend(tiles.filter(|tile| tile.image_id == data.id));
+        }
+        for params in frames {
             if rendered_painted.contains(&params) || next_painted.contains(&params) {
                 if let Some(tile) = self.resident_tiles.get_mut(&params) {
                     tile.evict_when_inactive = true;
@@ -6773,11 +6787,23 @@ impl Window {
             return Ok(());
         }
 
+        // One made as it is drawn is drawn as it stands, in a tile that goes once the next one's takes its place.
+        let made = data.held();
+        if made.is_none() && data.is_made() {
+            return Ok(());
+        }
+        let frame_index = made.as_ref().map_or(frame_index, |(_, count)| *count);
         let params = RenderImageParams {
             image_id: data.id,
             frame_index,
         };
-        let frame_size = data.size(frame_index);
+        let frame_size = match &made {
+            Some((frame, _)) => {
+                let (width, height) = frame.buffer().dimensions();
+                size(width.into(), height.into())
+            }
+            None => data.size(frame_index),
+        };
         let tile_bytes = (frame_size.width.0.max(0) as usize)
             .saturating_mul(frame_size.height.0.max(0) as usize)
             .saturating_mul(4);
@@ -6787,10 +6813,12 @@ impl Window {
             .get_or_insert_with(AtlasKey::from(params), &mut || {
                 Ok(Some((
                     frame_size,
-                    Cow::Borrowed(
-                        data.as_bytes(frame_index)
+                    match &made {
+                        Some((frame, _)) => Cow::Borrowed(frame.buffer().as_raw().as_slice()),
+                        None => data
+                            .as_bytes(frame_index)
                             .expect("It's the caller's job to pass a valid frame index"),
-                    ),
+                    },
                 )))
             })?
             .expect("Callback above only returns Some");
