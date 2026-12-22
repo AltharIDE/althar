@@ -88,7 +88,7 @@ fn detail(face: &Face, id: &str, window: &mut Window, cx: &mut App) -> AnyElemen
                 review_report(&report.id, &report.content, &face.on, window, cx),
             ),
             HomeEventStepResultStep::Publish => {
-                all.child(published(&report.id, &report.content, &face.on, window, cx))
+                all.child(published(&report.id, &report.content, window, cx))
             }
             HomeEventStepResultStep::Implement | HomeEventStepResultStep::Settle => {
                 let said = report
@@ -123,7 +123,7 @@ fn detail(face: &Face, id: &str, window: &mut Window, cx: &mut App) -> AnyElemen
     all.into_any_element()
 }
 
-pub fn graph_face(face: Face) -> AnyElement {
+pub fn graph_face(face: Face) -> El {
     let face = Rc::new(face);
     let graph = face.graph.clone();
     let lanes = graph
@@ -197,5 +197,5 @@ pub fn graph_face(face: Face) -> AnyElement {
     if let Some(floating) = floating {
         all = all.child(el(&STYLES, "floating").child(floating));
     }
-    all.into_any_element()
+    all
 }
