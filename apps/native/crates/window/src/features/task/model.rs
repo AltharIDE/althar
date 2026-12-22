@@ -183,12 +183,12 @@ impl TaskModel {
         self.shown.set(shown);
         self.conversation.set_shown(shown);
         self.status.set_shown(shown);
+        self.live.set_shown(shown);
         *self.watching.borrow_mut() = shown.then(|| {
             let scope = self.scope.clone();
             self.models.watch(move || scope.changed())
         });
         if !shown {
-            self.live.forget();
             self.seen.set(false);
         }
     }

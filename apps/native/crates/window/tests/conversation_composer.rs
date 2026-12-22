@@ -140,6 +140,7 @@ fn send(composing: &Composing, accepts: bool, now: bool) -> Words {
         &composing.drafts.text(DRAFT),
         now,
         Sending {
+            after: 0.0,
             receiver: Receiver {
                 name: "Claude Code".into(),
                 takes: Some(true),
