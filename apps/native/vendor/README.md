@@ -375,7 +375,7 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     picture, that came to a round corner (patch 55) had every pixel read its record and measure the corners, and an
     opaque one hid nothing under it, which the software renderer pays for. `Scene` draws it as three now, and only the
     rows the corners are in are cut.
-73. **A list scrolled to above an item draws what stands there** (`gpui`). `ListState::scroll_to` with an offset over its
+75. **A list scrolled to above an item draws what stands there** (`gpui`). `ListState::scroll_to` with an offset over its
     item's top, as one brought in with room above it, left that room blank until the person scrolled. The items before it
     are measured up to the view's top, and the list's place is in the one there.
 
