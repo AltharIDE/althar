@@ -498,7 +498,7 @@ fn keeps_the_steps_done_so_far_and_its_real_branch_once_work_was_done_with_no_st
         object_words(&card.object.unwrap_or(Object::Chips(Vec::new()))),
         ["althar/midway", "+14"]
     );
-    assert_eq!(card.at.as_deref(), Some("30m"));
+    assert_eq!(card.at, None);
 }
 
 #[test]

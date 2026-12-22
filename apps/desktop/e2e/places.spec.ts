@@ -2,15 +2,16 @@ import { mkdirSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { expect, type Page, test } from '@playwright/test'
+import { test } from '@playwright/test'
 
 import { repository } from '../tests/repository'
-import { launch, openFirstProject, showPanes, startTask, still } from './support'
+import { expect, launch, type Win } from './driver/driver'
+import { openFirstProject, showPanes, startTask } from './driver/flows'
 
 /* A finished preview stays available without holding a place; a live lead names the place queued work waits for. */
 
 /** Agents at once set to one from the quick settings, the gear at the end of the bar, then back on the project. */
-async function oneAtATime(page: Page) {
+async function oneAtATime(page: Win) {
   // One at a time, from the quick settings: the gear at the end of the bar, which comes with the first project.
   await page.getByRole('button', { name: /^Althar settings/ }).click()
   const settings = page.getByRole('dialog', { name: 'Quick settings' })
@@ -30,9 +31,10 @@ test('frees a finished preview’s place, names the live holder, and starts wait
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
   const projects = join(home, 'Projects')
   mkdirSync(projects)
-  const { electronApp, page } = await launch(home)
+  const app = await launch(home)
+  const page = app.window
   try {
-    await openFirstProject(electronApp, page, repository(projects))
+    await openFirstProject(app, repository(projects))
     await oneAtATime(page)
 
     await startTask(page, 'Serve the prototype', '[lead:serve] [lead:finish]')
@@ -44,8 +46,8 @@ test('frees a finished preview’s place, names the live holder, and starts wait
     await expect(page.getByText(/^Waiting · 1 agent busy$/)).toBeVisible()
 
     await expect(page.getByRole('button', { name: /^Keeping a place/ })).toHaveCount(0)
-    await still(page)
-    await page.screenshot({ path: 'test-results/places-waiting.png', scale: 'css', animations: 'disabled' })
+    await page.still()
+    await page.screenshot({ path: 'test-results/places-waiting.png', animations: 'disabled' })
 
     await showPanes(page, { conversation: false, board: true })
     await page.getByRole('region', { name: 'Running' }).getByRole('button', { name: 'Add a retry to checkout', exact: true }).click()
@@ -55,10 +57,10 @@ test('frees a finished preview’s place, names the live holder, and starts wait
     await showPanes(page, { conversation: true, board: false })
     await expect(page.getByText(/^Waiting · /)).toHaveCount(0)
     await expect(page.getByText('Ready', { exact: true })).toHaveCount(2)
-    await still(page)
-    await page.screenshot({ path: 'test-results/places-started.png', scale: 'css', animations: 'disabled' })
+    await page.still()
+    await page.screenshot({ path: 'test-results/places-started.png', animations: 'disabled' })
   } finally {
-    await electronApp.close()
+    await app.close()
   }
 })
 
@@ -66,9 +68,10 @@ test('keeps a task whose helper waits in Running, and counts only the task that 
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
   const projects = join(home, 'Projects')
   mkdirSync(projects)
-  const { electronApp, page } = await launch(home)
+  const app = await launch(home)
+  const page = app.window
   try {
-    await openFirstProject(electronApp, page, repository(projects))
+    await openFirstProject(app, repository(projects))
     await oneAtATime(page)
 
     // The lead is in its turn, holding the one place, and the helper it started waits for another.
@@ -85,14 +88,14 @@ test('keeps a task whose helper waits in Running, and counts only the task that 
     const load = page.getByRole('dialog', { name: /’s load$/ })
     await expect(load.getByText('1 of 1', { exact: true })).toBeVisible()
     await expect(load.getByText('1 task waiting', { exact: true })).toBeVisible()
-    await still(page)
-    await page.screenshot({ path: 'test-results/places-helper-waits.png', scale: 'css', animations: 'disabled' })
+    await page.still()
+    await page.screenshot({ path: 'test-results/places-helper-waits.png', animations: 'disabled' })
 
     // The helper it counts as no waiting task is there, asked for by the lead still in its turn.
     await page.keyboard.press('Escape')
     await running.getByRole('button', { name: 'Raise coverage', exact: true }).click()
     await expect(page.getByText(/Helper · Second look/).first()).toBeVisible()
   } finally {
-    await electronApp.close()
+    await app.close()
   }
 })
