@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
 
@@ -87,15 +87,6 @@ type At = { readonly x: number; readonly y: number; readonly wide: number }
 const panelOf = (window: Win) => window.getByRole('complementary', { name: 'Page' })
 
 const nativeInside = async (home: string, camera: boolean, options: LaunchOptions) => {
-  // Its engine, from this computer rather than downloaded again for each spec (`ALTHAR_NATIVE_WEB`, a folder the app
-  // fetched one into), its cache the spec's own.
-  const engines = process.env.ALTHAR_NATIVE_WEB
-  if (engines !== undefined) {
-    const web = join(home, 'profile', 'web')
-    mkdirSync(web, { recursive: true })
-    for (const name of readdirSync(engines))
-      if (name.startsWith('cef-') && !existsSync(join(web, name))) symlinkSync(join(engines, name), join(web, name))
-  }
   // Closing its window leaves Althar working, as a person who keeps it so has it: `windowAgain` closes one for another.
   const kept = join(home, 'profile', 'desktop.json')
   mkdirSync(join(home, 'profile'), { recursive: true })

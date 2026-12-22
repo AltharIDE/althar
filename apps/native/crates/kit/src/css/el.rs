@@ -2086,6 +2086,25 @@ impl Build {
             })
     }
 
+    /// Whether the words of the part `at` start and end with a space of the line it is in: those of an inline element
+    /// (never an inline block's, whose own lines they end), where such spaces collapse.
+    fn spaces_round(&self, at: usize, white_space: Option<WhiteSpace>) -> [bool; 2] {
+        let tag = &*self.tree.node(self.parts[at].node).tag;
+        let inline = match self.styles[at].display {
+            Some(display) => display == Display::Inline,
+            None => inline_tag(tag) && !atomic_tag(tag),
+        };
+        if !inline || matches!(white_space, Some(WhiteSpace::Pre | WhiteSpace::PreWrap)) {
+            return [false; 2];
+        }
+        let kids = &self.parts[at].kids;
+        let space = |kid: Option<&Kid>, at: fn(&str) -> Option<char>| matches!(kid, Some(Kid::Text(text)) if at(text).is_some_and(|c| c == ' ' || c == '\n'));
+        [
+            space(kids.first(), |text| text.chars().next()),
+            space(kids.last(), |text| text.chars().next_back()),
+        ]
+    }
+
     /// Whether the animations of the element `node`, if it has any, change nothing but its colour, once each: what a
     /// span in a line can show without a box of its own (a diff's inks, coming from their line's).
     fn inks_alone(&self, node: u32, extra: &value::Extra) -> bool {
@@ -2671,8 +2690,17 @@ impl Build {
                             Some(display) => display.inline(),
                             None => inline_tag(&self.tree.node(self.parts[kid].node).tag),
                         };
+                    // Drawn as a box since something in it moves, an inline element's words are still the line's: a space
+                    // at their ends is too, and a box would drop it.
+                    let [before, after] = match inline && !flow {
+                        true => self.spaces_round(kid, own.under(&style).run.white_space),
+                        false => [false; 2],
+                    };
                     if let Some(element) = self.emit(kid, own, window, cx) {
+                        let space = || Piece::Text(" ".into());
+                        run.extend(before.then(space));
                         place(element, inline.then_some(&*style), &mut run, &mut held);
+                        run.extend(after.then(space));
                     }
                 }
                 Kid::Any {
@@ -4545,6 +4573,37 @@ mod tests {
             mark.top() >= line.top() && mark.bottom() <= line.bottom(),
             "{mark:?} in {line:?}"
         );
+    }
+
+    /// Words that are each a part of their own, as each moves alone, are each a box, and the space each ends with still parts it from the next: the
+    /// first run's coordinator says its reply so, a word at a time.
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn words_drawn_as_boxes_keep_the_spaces_between_them() {
+        let mut app = app();
+        let cx = app.add_empty_window();
+        cx.update(|window, _| window.keep_painted_text(true));
+        cx.draw(
+            gpui_kit::point(px(0.), px(0.)),
+            gpui_kit::size(px(400.), px(200.)).map(gpui_kit::AvailableSpace::Definite),
+            |_, _| {
+                let word = |at: usize, text: &'static str| {
+                    let word = El::new().tag("span").id(("word", at));
+                    word.text(text)
+                };
+                let reply = El::new().tag("p").child(word(0, "One "));
+                div()
+                    .w(px(300.))
+                    .child(reply.child(word(1, "task. ")).child(word(2, "Opus")))
+            },
+        );
+        let lines = cx.update(|window, _| crate::observe::painted_text(window));
+        let said: Vec<&str> = lines.iter().map(|line| line.text.trim()).collect();
+        assert_eq!(said, ["One", "task.", "Opus"]);
+        for pair in lines.windows(2) {
+            let gap = pair[1].bounds.left() - pair[0].bounds.right();
+            assert!(gap > px(2.) && gap < px(12.), "{gap:?} between {pair:?}");
+        }
     }
 
     /// A `<br>` ends its line, in a block's words or in a span's among them; one at the end of a block ends no other.
