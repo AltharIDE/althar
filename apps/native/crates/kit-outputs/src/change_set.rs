@@ -269,14 +269,14 @@ fn head(id: &ElementId, props: &ChangeSetProps, push: Option<AnyElement>) -> El 
                     "prLink",
                 )
                 .when_some(brand, |link, brand| {
-                    link.element(BrandMark::new(brand).size(13.))
+                    link.glyph(BrandMark::new(brand).size(13.))
                 })
                 .child(El::new().tag("span").text(name))
-                .element(Icon::new(IconName::External).size(10.)),
+                .glyph(Icon::new(IconName::External).size(10.)),
                 _ => el(&SET, "prName")
                     .tag("span")
                     .when_some(brand, |name, brand| {
-                        name.element(BrandMark::new(brand).size(13.))
+                        name.glyph(BrandMark::new(brand).size(13.))
                     })
                     .text(name),
             };
@@ -326,13 +326,13 @@ fn head(id: &ElementId, props: &ChangeSetProps, push: Option<AnyElement>) -> El 
             "page",
         )
         .text(said)
-        .element(Icon::new(IconName::External).size(10.))
+        .glyph(Icon::new(IconName::External).size(10.))
     };
     let title = match (&props.branch, state) {
         (Some(branch), ChangeState::Branch) => el(&SET, "branch")
             .tag("span")
             .attr("title", branch.clone())
-            .element(Icon::new(IconName::Branch).size(13.))
+            .glyph(Icon::new(IconName::Branch).size(13.))
             .child(el(&SET, "branchName").tag("span").text(branch.clone())),
         _ => el(&SET, "prName").tag("span").text(state_word(state)),
     };
@@ -547,7 +547,7 @@ pub fn checks_line_of(
         + skipped;
     let (mark, said, tone) = if !failed.is_empty() {
         (
-            El::new().element(Icon::new(IconName::Close).size(12.)),
+            El::new().glyph(Icon::new(IconName::Close).size(12.)),
             failed_words(&failed),
             "bad",
         )
@@ -561,7 +561,7 @@ pub fn checks_line_of(
         )
     } else {
         (
-            El::new().element(Icon::new(IconName::Check).size(12.)),
+            El::new().glyph(Icon::new(IconName::Check).size(12.)),
             passed_words(checks.len() as f64, Some(skipped as f64)),
             "good",
         )
@@ -607,12 +607,12 @@ pub fn review_line(id: &ElementId, review: &ChangeReview) -> El {
     let t = &words().kit.outputs.change_set.reviewed;
     let (mark, said, tone) = match review.state {
         CheckState::Failed => (
-            El::new().element(Icon::new(IconName::Close).size(12.)),
+            El::new().glyph(Icon::new(IconName::Close).size(12.)),
             t.failed,
             "bad",
         ),
         CheckState::Passed => (
-            El::new().element(Icon::new(IconName::Check).size(12.)),
+            El::new().glyph(Icon::new(IconName::Check).size(12.)),
             t.passed,
             "good",
         ),

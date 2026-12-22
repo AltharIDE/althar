@@ -495,7 +495,7 @@ impl RepositoryPick {
         let row_id: ElementId = (id.clone(), format!("row-{key}")).into();
         let mark = el(&STYLES, "tickMark")
             .tag("span")
-            .element(Icon::new(IconName::Check).size(11.));
+            .glyph(Icon::new(IconName::Check).size(11.));
         let tick = el(&STYLES, "tick")
             .tag("button")
             .attr("data-state", if on { "checked" } else { "unchecked" })

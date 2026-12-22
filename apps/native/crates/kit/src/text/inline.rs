@@ -2734,43 +2734,54 @@ impl Element for Inline {
                 }
             }
             // What of it is selected, behind the words.
-            if let Some(pick) = &self.pick {
-                let selected = colour(cx.theme().tokens.selection);
-                for bounds in super::selection::boxes(pick, &self.layout, cx) {
-                    window.paint_quad(gpui_kit::fill(bounds, selected));
-                }
+            let picked = match &self.pick {
+                Some(pick) => super::selection::boxes(pick, &self.layout, cx),
+                None => Vec::new(),
+            };
+            let selected = colour(cx.theme().tokens.selection);
+            for bounds in &picked {
+                window.paint_quad(gpui_kit::fill(*bounds, selected));
             }
             for line in &laid.lines {
                 let start = core.origin + point(core.start_of(line), line.top);
                 #[cfg(any(test, feature = "test-support"))]
                 let kept = window.painted_text_mut().map(|painted| painted.len());
-                for frag in &line.frags {
-                    if let Part::Text {
-                        line: shaped,
-                        style,
-                        ..
-                    } = &frag.part
-                    {
+                let mut words = |window: &mut Window, cx: &mut App| {
+                    for frag in &line.frags {
+                        if let Part::Text {
+                            line: shaped,
+                            style,
+                            ..
+                        } = &frag.part
+                        {
+                            let _ = shaped.paint(
+                                start + point(frag.x, frag.top),
+                                core.styles[*style].line_height,
+                                TextAlign::Left,
+                                None,
+                                window,
+                                cx,
+                            );
+                        }
+                    }
+                    if let Some((x, top, shaped)) = &line.ellipsis {
                         let _ = shaped.paint(
-                            start + point(frag.x, frag.top),
-                            core.styles[*style].line_height,
+                            start + point(*x, *top),
+                            core.styles[0].line_height,
                             TextAlign::Left,
                             None,
                             window,
                             cx,
                         );
                     }
-                }
-                if let Some((x, top, shaped)) = &line.ellipsis {
-                    let _ = shaped.paint(
-                        start + point(*x, *top),
-                        core.styles[0].line_height,
-                        TextAlign::Left,
-                        None,
-                        window,
-                        cx,
-                    );
-                }
+                };
+                words_in_parts(
+                    &picked,
+                    start.y..start.y + line.height,
+                    window,
+                    cx,
+                    &mut words,
+                );
                 #[cfg(any(test, feature = "test-support"))]
                 if let Some(kept) = kept {
                     record(core, line, kept, window);
@@ -2804,6 +2815,62 @@ impl Element for Inline {
                 }
             });
         }
+    }
+}
+
+/// Paints a line's `words`, those of them in one of the `picked` boxes, which are on the line where they are down it as it
+/// is, in the ink of what is selected, as base.css's `::selection` has them.
+fn words_in_parts(
+    picked: &[Bounds<Pixels>],
+    down: Range<Pixels>,
+    window: &mut Window,
+    cx: &mut App,
+    words: &mut dyn FnMut(&mut Window, &mut App),
+) {
+    let mut across: Vec<Range<Pixels>> = (picked.iter())
+        .filter(|bounds| down.contains(&bounds.center().y))
+        .map(|bounds| bounds.left()..bounds.right())
+        .collect();
+    if across.is_empty() {
+        return words(window, cx);
+    }
+    across.sort_by_key(|one| one.start);
+    let whole = window.content_mask().bounds;
+    let part = |from: Pixels, to: Pixels| {
+        let from = from.max(whole.left()).min(whole.right());
+        let to = to.max(from).min(whole.right());
+        let bounds = Bounds::from_corners(point(from, whole.top()), point(to, whole.bottom()));
+        gpui_kit::ContentMask { bounds }
+    };
+    let ink = colour(cx.theme().tokens.t_1);
+    #[cfg(any(test, feature = "test-support"))]
+    let kept = window.painted_text_mut().map(|painted| painted.len());
+    #[cfg(any(test, feature = "test-support"))]
+    let mut first = None;
+    let mut from = whole.left();
+    for picked in across.iter().chain([&(whole.right()..whole.right())]) {
+        window.with_content_mask(Some(part(from, picked.start)), |window| words(window, cx));
+        // They are one line's words, however many times they are drawn.
+        #[cfg(any(test, feature = "test-support"))]
+        if let Some((kept, painted)) = kept.zip(window.painted_text_mut()) {
+            let once = *first.get_or_insert(painted.len());
+            painted.truncate(once);
+            for piece in &mut painted[kept..] {
+                piece.content_mask = whole;
+            }
+        }
+        if !picked.is_empty() {
+            let mask = part(picked.start, picked.end);
+            let bounds = mask.bounds;
+            window.with_content_mask(Some(mask), |window| {
+                window.with_paint_ink(bounds, [(0., ink), (1., ink)], |window| words(window, cx))
+            });
+        }
+        from = picked.end;
+    }
+    #[cfg(any(test, feature = "test-support"))]
+    if let Some((once, painted)) = first.zip(window.painted_text_mut()) {
+        painted.truncate(once);
     }
 }
 

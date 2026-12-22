@@ -33,7 +33,7 @@ import {
   type MotionValues,
   readingOrder,
 } from './case'
-import { difference, sideBySide } from './pixels'
+import { difference, sideBySide, spots } from './pixels'
 import { decodePng, encodePng, type Picture } from './png'
 import { ariaRole, impliedStates, meaningful, props as propNames } from './roles'
 
@@ -476,6 +476,22 @@ const comparePixels = (web: Case, native: Case, webShot: string, nativeShot: str
         `${(areaPart * 100).toFixed(2)}% of the accepted area ${where(area.entry.area)} differs (under ${(area.entry.threshold * 100).toFixed(2)}% may)`,
       )
     } else if (areaPart >= pixelShare) used.add(area.entry)
+  }
+  // Small parts that differ strongly, words among them, which a share of the whole hides. One accepted is not looked at.
+  if (!whole) {
+    const roots = [web.root, native.root].map((root) =>
+      [root.x, root.y, root.x + root.width, root.y + root.height].map((edge) => edge * scale),
+    )
+    const looked = (left: number, top: number, side: number) =>
+      roots.some(([x0 = 0, y0 = 0, x1 = 0, y1 = 0]) => left < x1 && left + side > x0 && top < y1 && top + side > y0) &&
+      !areas.some((area) => left < area.right && left + side > area.left && top < area.bottom && top + side > area.top)
+    const css = (edge: number) => Math.round(edge / scale)
+    const ink = (mean: readonly number[]) => `#${mean.map((channel) => Math.round(channel).toString(16).padStart(2, '0')).join('')}`
+    for (const spot of spots(one, two, scale, looked)) {
+      differences.push(
+        `a spot at ${css(spot.left)}, ${css(spot.top)}, ${css(spot.right - spot.left)}×${css(spot.bottom - spot.top)}, is ${ink(spot.web)} on the web and ${ink(spot.native)} on native (${Math.round(spot.apart)} of 255 apart)`,
+      )
+    }
   }
   return { differences, map, judged, web: one, native: two }
 }
