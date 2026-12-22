@@ -220,7 +220,7 @@ impl IssueDraft {
                         .id(named(&id, "key"))
                         .role(Role::Link)
                         .aria_label(format!("{} {}", issue.key, text.new_tab))
-                        .on_click(move |_, _, cx| cx.open_url(&url)))
+                        .on_click(move |_, _, cx| althar_kit::links::open(&url, cx)))
                     .observed()
                     .text(issue.key.clone()),
                 None => el(&STYLES, "key").tag("span").text(issue.key.clone()),

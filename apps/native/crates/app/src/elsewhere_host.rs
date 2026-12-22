@@ -4,6 +4,7 @@
 
 use std::path::PathBuf;
 use std::rc::{Rc, Weak};
+use std::sync::Arc;
 
 use althar_shell::windows::external::remote_external_url;
 use althar_window::host::*;
@@ -12,6 +13,8 @@ use althar_window::shared::computers::worker_host::WorkersHost;
 use althar_window::shared::items::images::ReadImage;
 use althar_window::shared::window::preferences::Preferences;
 use futures_lite::future::BoxedLocal;
+use gpui_kit::App;
+use gpui_kit::http_client::HttpClient;
 use serde_json::Value;
 
 use crate::workers::OutOfReach;
@@ -21,9 +24,15 @@ pub struct ElsewhereHost(
     pub Hosted,
     /// Whether the workspace is reached over SSH, whose workers this computer's SSH may reach too.
     pub bool,
+    /// What reads that workspace's pictures.
+    pub Arc<dyn HttpClient>,
 );
 
 impl Host for ElsewhereHost {
+    fn draws(&self, cx: &mut App) {
+        cx.set_http_client(self.2.clone());
+    }
+
     fn platform(&self) -> Platform {
         self.0.platform()
     }

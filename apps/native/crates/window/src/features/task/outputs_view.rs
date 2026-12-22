@@ -1634,7 +1634,7 @@ pub fn outputs(shown: &Shown<'_>) -> AnyElement {
         side = side.child(
             quiet(format!("{said} ")).inline(
                 LinkButton::new(id_of("earlier", &one.url), t.open_on(host))
-                    .on_click(move |_, _, cx| cx.open_url(&url)),
+                    .on_click(move |_, _, cx| althar_kit::links::open(&url, cx)),
             ),
         );
     }
