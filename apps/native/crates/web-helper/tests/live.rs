@@ -1356,6 +1356,101 @@ fn a_page_reaches_a_run_on_a_worker_through_a_tunnel_of_its_own() {
     web.stop();
 }
 
+/// A mermaid diagram is drawn as its shapes and its words, in the colours asked for, reaching nothing it names; one that
+/// isn't a diagram says why; and the page that draws them goes once nothing is asked of it.
+#[test]
+fn a_diagram_is_drawn_as_shapes_and_words_and_its_page_goes_when_idle() {
+    use althar_web::diagrams::Diagrams;
+
+    let cache = tempfile::tempdir().unwrap();
+    let Some(web) = web_for("diagrams", cache.path()) else {
+        eprintln!("skipped: ALTHAR_CEF_DIR doesn't hold CEF");
+        return;
+    };
+    let overlay =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../desktop/dist/overlay/diagram.js");
+    let Ok(script) = std::fs::read_to_string(&overlay) else {
+        eprintln!("skipped: no {}", overlay.display());
+        return;
+    };
+    let faces = vec![(
+        400,
+        &include_bytes!("../../kit/assets/fonts/inter-variable-400.ttf")[..],
+    )];
+    let diagrams = Diagrams::closing_after(web.clone(), script, faces, Duration::from_secs(2));
+    let colours = json!({
+        "dark": false, "paper": "#ffffff", "fill": "#f4f2ec", "edge": "#d6d1c6", "ink": "#141417",
+        "ink2": "#45454c", "line": "#6f6f77", "fill2": "#e7e3da", "fill3": "#fbfaf7",
+    });
+    let drawn = diagrams
+        .draw("graph LR\n  A[Plan] --> B[Build it]", &colours)
+        .unwrap();
+    let words: Vec<&str> = drawn["words"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|line| line["text"].as_str().unwrap())
+        .collect();
+    assert_eq!(words, ["Plan", "Build it"]);
+    assert_eq!(drawn["words"][0]["color"], "#141417ff");
+    let svg = drawn["svg"].as_str().unwrap();
+    assert!(svg.starts_with("<svg") && svg.contains("#f4f2ec") && !svg.contains("Build it"));
+    assert!(drawn["width"].as_f64().unwrap() > 100.0);
+
+    // As the kit's own page draws them, which the gallery holds: the same size, and the same words where they stand.
+    let gallery: Vec<serde_json::Value> =
+        serde_json::from_str(include_str!("../../gallery/data/diagrams.json")).unwrap();
+    for one in gallery
+        .iter()
+        .filter(|one| one["theme"] == "light" && one["error"].is_null())
+    {
+        let source = one["source"].as_str().unwrap();
+        let drawn = diagrams.draw(source, &colours).unwrap();
+        let near = |a: &serde_json::Value, b: &serde_json::Value| {
+            (a.as_f64().unwrap() - b.as_f64().unwrap()).abs() < 1.5
+        };
+        let (words, theirs) = (
+            drawn["words"].as_array().unwrap(),
+            one["words"].as_array().unwrap(),
+        );
+        assert_eq!(words.len(), theirs.len(), "{source}");
+        for (word, theirs) in words.iter().zip(theirs) {
+            assert!(
+                word["text"] == theirs["text"]
+                    && ["x", "y", "size"]
+                        .iter()
+                        .all(|at| near(&word[at], &theirs[at])),
+                "{source}: {word} where the kit has {theirs}"
+            );
+        }
+        assert!(near(&drawn["width"], &one["width"]), "{source}");
+    }
+
+    let why = diagrams
+        .draw("graph LR\n  A[Plan --> ", &colours)
+        .unwrap_err();
+    assert!(why.contains("Parse error"), "{why}");
+
+    // A picture a diagram names is never asked for.
+    let (server, port) = listener();
+    server.set_nonblocking(true).unwrap();
+    let picture = format!(
+        "flowchart LR\n  A@{{ img: \"http://127.0.0.1:{port}/a.png\", label: \"Seen\", w: 60, h: 60 }} --> B[On]"
+    );
+    let _ = diagrams.draw(&picture, &colours);
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(server.accept().is_err(), "the picture was asked for");
+
+    let by = Instant::now() + WAIT;
+    while diagrams.is_open() || web.pages() > 0 {
+        assert!(Instant::now() < by, "its page stayed open");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    // And opens again with the next.
+    assert!(diagrams.draw("graph LR\n  A --> B", &colours).is_ok());
+    web.stop();
+}
+
 /// What a WebSocket's server answers its page's key with (RFC 6455).
 fn accept_of(key: &str) -> String {
     let bytes = sha1(format!("{key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11").as_bytes());

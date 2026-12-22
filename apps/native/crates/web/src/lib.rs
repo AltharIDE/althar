@@ -82,6 +82,7 @@ pub mod bridge;
 pub mod canvases;
 pub mod cookies;
 pub mod devices;
+pub mod diagrams;
 pub mod drive;
 pub mod driving;
 pub mod element_words;
