@@ -283,7 +283,7 @@ impl Rounds {
                 held.extend(work.map(|work| Held::El(helper_work(id, &work))));
                 held
             }
-            RoundBlock::Verdict(verdict) => vec![self.verdict(verdict)],
+            RoundBlock::Verdict(verdict) => vec![self.verdict(verdict, window, cx)],
             RoundBlock::Published { result, id, .. } => {
                 vec![Held::El(published(id, result, window, cx))]
             }
@@ -686,7 +686,7 @@ impl Rounds {
 
     /// One line: who reviewed, what it found, what became of it; opened, its findings and words, and the lead settling
     /// them.
-    fn verdict(&self, block: &Verdict) -> Held {
+    fn verdict(&self, block: &Verdict, window: &mut Window, cx: &mut App) -> Held {
         let result = &block.result;
         let settled = result
             .after_merge
@@ -755,11 +755,11 @@ impl Rounds {
                 .into_any_element(),
             );
         }
-        Held::any(
-            ReviewLine::new(id_of("review", &block.id), props)
-                .revealed(times)
-                .children(within),
-        )
+        // As a part of the thread's flow, so the space round it is a line's.
+        let line = ReviewLine::new(id_of("review", &block.id), props)
+            .revealed(times)
+            .children(within);
+        Held::part(line, window, cx)
     }
 }
 
