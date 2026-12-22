@@ -7,8 +7,7 @@
 //! and what it leaves alone, and asks on the way off whether what it copied stays; and What it changed, while it
 //! changed something, which opens to each change with its Undo.
 //!
-//! Not done here yet: the list moving as a whole when the tiles change order (`ListMotion`), and focus going back to
-//! the tile an opened one came from.
+//! Not done here yet: the list moving as a whole when the tiles change order (`ListMotion`).
 
 use std::rc::Rc;
 
@@ -18,7 +17,8 @@ use althar_kit::{
     foundations::{BrandMark, Icon, IconName},
     observe::Observe as _,
     primitives::{
-        Button, ButtonVariant, Dialog, HeadingLevel, LinkButton, Pressable, Problem, VisuallyHidden,
+        Button, ButtonVariant, Dialog, HeadingLevel, LinkButton, Pressable, Problem, Provide,
+        VisuallyHidden,
     },
 };
 use althar_words::words;
@@ -44,6 +44,7 @@ use crate::{
     control_center::ControlDetail,
     control_center::ControlLine,
     control_center::ControlToggle,
+    control_center::opening,
     said::{Bit, Said},
 };
 
@@ -314,6 +315,14 @@ impl ServerTiles {
 
 impl RenderOnce for ServerTiles {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        // The tile opened in place has the focus again as the tiles come back.
+        let opened = opening(&self.id, window, cx);
+        Provide::new(opened, self.drawn(window, cx))
+    }
+}
+
+impl ServerTiles {
+    fn drawn(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let (t, tw) = (
             &words().kit.setup.server_tiles,
             &words().kit.setup.tool_words,

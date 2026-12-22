@@ -323,9 +323,11 @@ pub fn show_beside(view: Entity<WindowView>, cx: &mut App) {
         .shown
         .lock()
         .unwrap_or_else(|poison| poison.into_inner()) = Some(tell);
-    let shown = view.clone();
+    // Neither keeps the window's view past the window: each ends once it is gone.
+    let (view, shown) = (view.downgrade(), view.downgrade());
     cx.spawn(async move |cx: &mut AsyncApp| {
         while let Ok((owner, page)) = told.recv().await {
+            let Some(view) = view.upgrade() else { return };
             cx.update(|cx| attach(&view, &owner, page, cx));
         }
     })
@@ -338,11 +340,19 @@ pub fn show_beside(view: Entity<WindowView>, cx: &mut App) {
             cx.background_executor()
                 .timer(std::time::Duration::from_millis(500))
                 .await;
-            let now = cx.update(|cx| {
-                let thread = shown.read(cx).shown_thread()?;
-                let thread = thread.read(cx);
-                Some(thread.task().unwrap_or(thread.thread_id()).to_owned())
+            let view = shown.upgrade();
+            let closed = view.is_none();
+            let now = view.and_then(|view| {
+                cx.update(|cx| {
+                    let thread = view.read(cx).shown_thread()?;
+                    let thread = thread.read(cx);
+                    Some(thread.task().unwrap_or(thread.thread_id()).to_owned())
+                })
             });
+            // Its window closed with none beside it on show.
+            if closed && was.is_none() {
+                return;
+            }
             if now == was {
                 continue;
             }
@@ -364,7 +374,7 @@ pub fn show_beside(view: Entity<WindowView>, cx: &mut App) {
                     })
                 })
                 .await;
-            if let Some((owner, page)) = woke {
+            if let (Some((owner, page)), Some(shown)) = (woke, shown.upgrade()) {
                 cx.update(|cx| {
                     let bare = shown
                         .read(cx)

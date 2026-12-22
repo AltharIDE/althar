@@ -259,6 +259,17 @@ impl IconButton {
         self
     }
 
+    /// What describes it (`aria-describedby`), where that isn't its name.
+    pub fn description(mut self, description: impl Into<SharedString>) -> IconButton {
+        self.slot.description = Some(description.into());
+        self
+    }
+
+    /// Its name: its label.
+    pub fn name(&self) -> SharedString {
+        self.props.label.clone()
+    }
+
     /// `aria-haspopup`.
     pub fn has_popup(mut self, popup: HasPopup) -> IconButton {
         self.has_popup = Some(popup);

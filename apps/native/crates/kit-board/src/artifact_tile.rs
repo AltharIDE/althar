@@ -12,10 +12,14 @@ use std::rc::Rc;
 use althar_kit::{
     css::{El, Module, el},
     forced::{self, Kind},
-    foundations::{Icon, IconName, picture::Picture},
+    foundations::{
+        Icon, IconName,
+        picture::{Picture, addressed},
+    },
     primitives::{LiveDot, Pressable},
 };
 use althar_words::words;
+use gpui_kit::StyledImage as _;
 use gpui_kit::{
     App, ClickEvent, ElementId, InteractiveElement as _, IntoElement, RenderOnce, Role,
     SharedString, StatefulInteractiveElement as _, StyleRefinement, Styled, Window, div,
@@ -158,7 +162,21 @@ impl RenderOnce for ArtifactTile {
                 .observed()
                 .class(&STYLES, "image")
                 .element(Picture::new(svg).contained()),
-            None if self.picture.is_some() => El::new().tag("img").class(&STYLES, "image"),
+            None if self.picture.is_some() => El::new()
+                .tag("img")
+                .on(div().id((id.clone(), "image")).role(Role::Image))
+                .observed()
+                .class(&STYLES, "image")
+                .when_some(
+                    self.picture.as_deref().and_then(addressed),
+                    |image, shot| {
+                        image.element(
+                            shot.absolute()
+                                .size_full()
+                                .object_fit(gpui_kit::ObjectFit::Cover),
+                        )
+                    },
+                ),
             None => el(&STYLES, "glyph").tag("span").child(
                 El::new()
                     .tag("svg")

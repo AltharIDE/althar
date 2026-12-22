@@ -173,7 +173,8 @@ fn decoded<T: DeserializeOwned>(json: Value) -> Option<T> {
     serde_json::from_value(json).ok()
 }
 
-fn task_of(card: &Shown) -> Option<BoardTask> {
+/// A card as the board has its task; none for one that is a call alone.
+pub fn task_of(card: &Shown) -> Option<BoardTask> {
     decoded(Value::Object(card.task()?.clone()))
 }
 
