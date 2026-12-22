@@ -128,15 +128,13 @@ const runsOf = (line: Line): ReadonlyArray<Line> =>
 /** What a line says on the page: whole, where it is drawn cut. */
 const saidIn = (line: Line) => line.whole ?? line.text
 
-/**
- * Whether a line is painted inside a part: as the part was, wherever it is scrolled to, or in its box, over it and not
- * under it, as a page's is under a dialog.
- */
-const paintedIn = (element: Element, line: Line) => {
-  const at = line.at ?? Infinity
-  const from = element.from ?? 0
-  return at >= from && (at < (element.to ?? 0) || holds(element.bounds, centre(line.bounds)))
-}
+/** Whether a line is painted inside a part: over it, not under it, as a page's is under a dialog. */
+const paintedIn = (element: Element, line: Line) =>
+  (line.at ?? Infinity) >= (element.from ?? 0) && holds(element.bounds, centre(line.bounds))
+
+/** Whether a line was painted as a part was: its own, wherever it is scrolled to. */
+const paintedAs = ({ from, to }: Element, { at }: Line) =>
+  at !== undefined && from !== undefined && to !== undefined && at >= from && at < to
 
 /** How far out of its part a line kept for a screen reader starts: its margin, as `VisuallyHidden` has it. */
 const UNSEEN = 2
