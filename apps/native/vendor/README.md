@@ -296,6 +296,9 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
    shaders are patch 56's. Two tests of `gpui`'s own that didn't build, or didn't round, since 47 and 48 are put right.
 56. **Direct3D cuts to round corners too** (`gpui_renderer_d3d11`). Patch 55's `Rounding` in each record of its shaders, and
    what it cuts, as wgpu's have it.
+57. **Windows' Basic Render Driver is software** (`gpui_renderer_d3d11`). Where a computer has no graphics driver it is the
+   display's own adapter, and doesn't say so: `gpu_specs` knows it by its vendor and device, and what moves for ever goes
+   at the pace of a window the processor draws (`althar_kit::foundations::loops::pace`).
 
 ### What the patches don't do yet
 
