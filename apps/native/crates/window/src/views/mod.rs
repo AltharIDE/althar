@@ -54,6 +54,26 @@ pub enum Going {
     LeaveHomeChat(String),
     /// A project's tab closes.
     CloseTab(Place),
+    /// A press on the window's bar.
+    Bar(Bar),
+}
+
+/// What is pressed on the window's bar, of its tabs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Bar {
+    /// A tab: a project's, or the home's (none).
+    Select(Option<String>),
+    CloseHome,
+    /// A project's tab moved before another's, or to the end.
+    Reorder {
+        id: String,
+        before: Option<String>,
+    },
+    /// A project without a tab, from the bar's menu.
+    Open(String),
+    /// The settings, on the section their tab was last on.
+    Settings,
+    CloseSettings,
 }
 
 /// The window's way, as its screens have it: asked from inside a screen's own update, it moves once that is over.

@@ -18,8 +18,8 @@ use althar_kit_chrome::project_header::{ProjectHeader, ProjectHeaderProps};
 use althar_kit_chrome::work_status::WorkNeed as KitNeed;
 use althar_words::words;
 use gpui_kit::{
-    AnyElement, App, ElementId, InteractiveElement as _, IntoElement, ParentElement as _, Role,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, px,
+    AnyElement, App, ElementId, InteractiveElement as _, IntoElement, ParentElement as _,
+    SharedString, Styled as _, Window, div, px,
 };
 
 use super::rooms::{Pane, Room, Shown};
@@ -238,10 +238,7 @@ pub fn project(shown: ProjectShown<'_>, on: On) -> AnyElement {
     };
     let mut rooms = el(&STYLES, classes).on(div().id(id_of("rooms")));
     if shown.panes.talk {
-        let mut talk = el(&STYLES, "talk").on(div()
-            .id(id_of("talk"))
-            .role(Role::Region)
-            .aria_label(words().app.projects.project_view.conversation));
+        let mut talk = el(&STYLES, "talk");
         if both {
             talk = talk.style("width", format!("{}px", shown.talk_width));
         }

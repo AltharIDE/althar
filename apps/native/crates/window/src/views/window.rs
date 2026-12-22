@@ -27,13 +27,14 @@ use gpui_kit::{
     px,
 };
 
+mod bar;
+
 use super::style::{self, EDGE, GAP, colour, theme};
 use super::{Goes, Going, HomeScreen, Live, ProjectScreen, SettingsScreen, TaskScreen};
 use crate::features::finder::screen::FinderOverlay;
 use crate::features::start::screen::StartScreen;
 use crate::host::Hosted;
 use crate::model::Scope;
-use crate::models::home::name_of;
 use crate::navigation::tabs::{self, TabPlace, Tabs};
 use crate::navigation::{At, Navigator, Place, REST, Resting, Shows, key_of};
 use crate::shared::composer::open_coordinator::Coordinators;
@@ -368,6 +369,7 @@ impl WindowView {
             }
             Going::LeaveHomeChat(workspace) => self.navigator.leave_home_chat(&workspace),
             Going::CloseTab(tab) => self.close_tab(tab, cx),
+            Going::Bar(bar) => self.on_bar(bar, cx),
         }
     }
 
@@ -380,8 +382,14 @@ impl WindowView {
         if let Some(next) = self.navigator.after_closing(&tab) {
             self.go(next, cx);
         }
-        self.tabs
-            .change(|kept| crate::navigation::tabs::closed(kept, &project_id));
+        self.tabs.change(|kept| {
+            let mut next = tabs::closed(kept, &project_id);
+            // The last project's tab gone, the window falls back to Home, which is shown again.
+            if next.open.is_empty() {
+                next.home = None;
+            }
+            next
+        });
         // Its tasks' screens go with it, as the tabs learnt each task's project.
         let threads = self.tabs.get();
         self.navigator.close_tab(&tab, |place| match &place.at {
@@ -566,6 +574,7 @@ impl WindowView {
     /// The store moved, or a screen with it: a place opening may show now, and the first screen may be drawn.
     fn moved(&mut self, cx: &mut Context<WindowView>) {
         self.seed_tabs(cx);
+        self.leave_dismissed_home(cx);
         self.begin(cx);
         if self.navigator.opening() {
             self.look(cx);
@@ -758,104 +767,6 @@ impl WindowView {
         self.first_screen(cx);
     }
 
-    fn tabs(&self, window: &Window, cx: &App) -> impl IntoElement + use<> {
-        use althar_kit_chrome::project_tabs::{ProjectTab, ProjectTabs, ProjectTabsProps};
-        let asked = self.navigator.asked();
-        let workspace = asked.workspace.clone();
-        let home_on = matches!(asked.at, At::Home { .. });
-        // Home opens on the chat it had open, until it lets that go.
-        let home = Place::on(
-            workspace.clone(),
-            At::Home {
-                chat: self.navigator.home_chat(&workspace).map(str::to_owned),
-            },
-        );
-        let projects = self.live_of(&workspace).map(|live| {
-            live.read(cx)
-                .workspace()
-                .synced()
-                .snapshot()
-                .projects
-                .clone()
-        });
-        let mut places: Vec<(String, Place)> = Vec::new();
-        let mut tabs = Vec::new();
-        for tab in self.navigator.tabs() {
-            let Some(project_id) = tab.project_id() else {
-                continue;
-            };
-            if tab.workspace != workspace {
-                continue;
-            }
-            let project = projects
-                .as_ref()
-                .and_then(|projects| projects.get(project_id));
-            let ink = project
-                .and_then(|project| project.field("ink").cloned())
-                .and_then(|ink| serde_json::from_value(ink).ok())
-                .unwrap_or(althar_kit::foundations::ProjectInk::Clay);
-            tabs.push(ProjectTab {
-                id: project_id.to_owned().into(),
-                name: project
-                    .map(|project| name_of(project))
-                    .unwrap_or_default()
-                    .into(),
-                seed: project_id.to_owned().into(),
-                ink,
-                running: project
-                    .and_then(|project| project.field("working"))
-                    .and_then(serde_json::Value::as_f64)
-                    .is_some_and(|working| working > 0.0),
-                yours: 0,
-                fixed: false,
-            });
-            places.push((project_id.to_owned(), tab.clone()));
-        }
-        let props = ProjectTabsProps {
-            // The home's tab has the window where no project's does.
-            current: (!home_on)
-                .then(|| asked.project_id().map(|id| id.to_owned().into()))
-                .flatten(),
-            tabs,
-            lights: self.chrome.lights_in(window),
-            controls: self.chrome.controls.clone(),
-            maximized: window.is_maximized(),
-            ..ProjectTabsProps::default()
-        };
-        let places = Rc::new(places);
-        let (selecting, closing) = (self.goes.clone(), self.goes.clone());
-        let closes = places.clone();
-        self.chrome
-            .wired(ProjectTabs::new("tabs", props))
-            .on_select(move |id, _, cx| {
-                let place = match id {
-                    None => Some(home.clone()),
-                    Some(id) => places
-                        .iter()
-                        .find(|(one, _)| *one == id.as_ref())
-                        .map(|(_, place)| place.clone()),
-                };
-                if let Some(place) = place {
-                    selecting.go(place, cx);
-                }
-            })
-            .on_close(move |id, _, cx| {
-                if let Some((_, place)) = closes.iter().find(|(one, _)| *one == id.as_ref()) {
-                    closing.tell(Going::CloseTab(place.clone()), cx);
-                }
-            })
-            .when_some(
-                self.workspaces_menu
-                    .as_ref()
-                    .and_then(|menu| menu(&workspace, cx)),
-                |bar, menu| {
-                    bar.end(crate::features::workspaces::menu_view::workspaces_menu(
-                        menu,
-                    ))
-                },
-            )
-    }
-
     /// The outline of the place opening, from 150 ms: what a screen reader hears it is reading.
     fn outline(&self) -> impl IntoElement + use<> {
         let pending = words().app.shared.pending;
@@ -1043,6 +954,9 @@ impl WindowView {
             self.toggle_finder(cx);
             return;
         }
+        if self.bar_key(keystroke, cx) {
+            return;
+        }
         let over = self
             .finders
             .get(&self.navigator.asked().workspace)
@@ -1073,6 +987,10 @@ impl WindowView {
         // ⌘K, or Ctrl+K off a Mac: the finder, over the window where the person is.
         if opens_finder(keystroke) {
             self.toggle_finder(cx);
+            cx.stop_propagation();
+            return;
+        }
+        if self.bar_key(keystroke, cx) {
             cx.stop_propagation();
             return;
         }
