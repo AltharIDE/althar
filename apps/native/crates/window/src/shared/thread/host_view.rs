@@ -20,6 +20,7 @@ use crate::model::Scope;
 use crate::shared::code::view::CodeBeside;
 use crate::shared::files::address::FileAsked;
 use crate::shared::files::shown::shows_file;
+use crate::shared::files::own_app::OwnApp;
 use crate::shared::files::viewing::{Versions, file_viewer};
 use crate::shared::thread::save_pictures::saves;
 
@@ -50,6 +51,8 @@ struct Beside {
     openings: Cell<usize>,
     open: RefCell<Option<Open>>,
     scope: Scope,
+    own_app: Option<Rc<OwnApp>>,
+    away: Cell<bool>,
 }
 
 /// A thread's host.
@@ -65,15 +68,27 @@ impl ThreadHost {
         scope: &Scope,
     ) -> ThreadHost {
         ThreadHost(Rc::new(Beside {
-            workspace,
             thread_id: thread_id.to_owned(),
             code,
             reads,
             pictures: RefCell::default(),
             openings: Cell::default(),
             open: RefCell::default(),
+            own_app: OwnApp::new(workspace.clone(), Some(thread_id), false, scope).map(Rc::new),
+            away: Cell::new(true),
+            workspace,
             scope: scope.clone(),
         }))
+    }
+
+    /// Whether the thread's files are elsewhere, as those of a task at work on a worker are, or it has none of its own.
+    pub fn set_away(&self, away: bool) {
+        self.0.away.set(away);
+    }
+
+    /// What opens the thread's files each in its own app: none where they aren't on this computer.
+    pub fn own_app(&self) -> Option<Rc<OwnApp>> {
+        self.0.own_app.clone().filter(|_| !self.0.away.get())
     }
 
     pub fn code(&self) -> &CodeBeside {
@@ -220,6 +235,9 @@ impl ThreadHost {
         let path = file.source.as_ref().unwrap_or(&file.path).to_string();
         let closes = self.clone();
         let id = SharedString::from(format!("file:{path}"));
+        // One sent with a message is Althar's own copy, with no app to open it in.
+        let own_app = (self.own_app()).filter(|app| !file.sent && app.opens(&path));
+        let opened = path.clone();
         let versions = Versions {
             file: Some(FileAsked {
                 thread_id: self.0.thread_id.clone(),
@@ -230,7 +248,7 @@ impl ThreadHost {
                 jpeg: false,
             }),
             before: None,
-            unopened: false,
+            unopened: own_app.as_ref().is_some_and(|app| app.unopened(&opened)),
         };
         let viewer = file_viewer(
             SharedString::from(format!("{id}:viewer")),
@@ -243,11 +261,14 @@ impl ThreadHost {
             path: file.path.to_string(),
             ..FilePanelProps::default()
         };
-        FilePanel::new(id, props, move |_, _| {
+        let mut panel = FilePanel::new(id, props, move |_, _| {
             closes.shut();
         })
-        .viewer(viewer)
-        .into_any_element()
+        .viewer(viewer);
+        if let Some(app) = own_app {
+            panel = panel.on_open(move |_, _| app.open(&opened));
+        }
+        panel.into_any_element()
     }
 }
 
