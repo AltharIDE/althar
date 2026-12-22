@@ -124,6 +124,16 @@ const count = async (app: NativeDriver, name: string, allowed: Allowed) => {
   )
 }
 
+/** Whether a report can go with a picture of the window: Linux has none here, with nothing compositing the run's display. */
+let pictured = process.platform === 'linux'
+const picture = async (app: NativeDriver) => {
+  const { picture: taken } = (await app.ask('picture')) as { picture: { width: number; height: number; colours: number } | null }
+  pictured ||= taken !== null && taken.width > 100 && taken.height > 100 && taken.colours >= 16
+  say(
+    `${pictured ? 'ok  ' : 'FAIL'} its picture, as a report has it: ${taken === null ? 'none' : `${taken.width}x${taken.height}, ${taken.colours} colours`}`,
+  )
+}
+
 /** Puts the window away, as a person minimises it: with no window manager on the run's own display, X takes it off itself. */
 const away = async (app: NativeDriver) => {
   if (process.platform !== 'linux') return void (await app.ask('minimise'))
@@ -151,6 +161,7 @@ try {
       await app.ask(open)
       await count(app, name, STILL)
     }
+    await picture(app)
     await app.ask('running')
     await count(app, 'A task, work running', RUNNING)
     await app.ask('motion reduce')
@@ -189,5 +200,5 @@ try {
   await stop()
   writeFileSync(join(out, 'frames.json'), `${JSON.stringify({ platform: process.platform, seconds, rows }, undefined, 2)}\n`)
 }
-const failed = rows.some((row) => (['drawn', 'shown', 'cpu'] as const).some((what) => !(row[what] <= row.allowed[what])))
+const failed = !pictured || rows.some((row) => (['drawn', 'shown', 'cpu'] as const).some((what) => !(row[what] <= row.allowed[what])))
 process.exit(failed ? 1 : 0)

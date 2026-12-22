@@ -421,6 +421,8 @@ async fn run(
             Err(_) => Err(format!("a time in ms, not {ms}")),
         },
         ["running"] => running(view, cx),
+        ["picture"] => Ok(picture(window, None, cx).await),
+        ["picture", path] => Ok(picture(window, Some(path), cx).await),
         ["minimise"] => cx
             .update(|cx| window.update(cx, |_, window, _| window.minimize_window()))
             .map(|()| json!({}))
@@ -446,6 +448,19 @@ async fn run(
         }
     };
     said(answer)
+}
+
+/// The window's picture as a report goes with it (picture.rs): its size, the colours in it, and none where the system gives
+/// none; written to `path` as the pixels' bytes, red first.
+async fn picture(window: AnyWindowHandle, path: Option<&str>, cx: &mut AsyncApp) -> Value {
+    let Some(taken) = crate::picture::of(window, cx).await else {
+        return json!({ "picture": null });
+    };
+    if let Some(path) = path {
+        let _ = std::fs::write(path, taken.as_raw());
+    }
+    let colours: std::collections::HashSet<[u8; 4]> = taken.pixels().map(|pixel| pixel.0).collect();
+    json!({ "picture": { "width": taken.width(), "height": taken.height(), "colours": colours.len() } })
 }
 
 /// A command's answer as its line: its fields, and whether it could.

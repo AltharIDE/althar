@@ -210,7 +210,6 @@ impl AppHost {
 }
 
 /// How long what a report was asked from takes to close (the quick settings' panel), so its picture is without it.
-#[cfg(target_os = "macos")]
 const SETTLES: std::time::Duration = std::time::Duration::from_millis(300);
 
 /// The window's pixels as they go with a report: a PNG, no wider than one is sent.
@@ -585,19 +584,16 @@ impl Host for AppHost {
         })
     }
 
-    /// With no picture of the window: GPUI takes one only in a test build.
     fn open_report(&self, context: Value) -> BoxedLocal<Option<OpenedReport>> {
         let (services, mut cx) = (self.services.clone(), self.cx.clone());
         async move {
-            // Where this system's renderer reads its frame back, which is a Mac's alone so far; without it there is no
-            // picture, and the dialog offers none.
-            #[cfg(target_os = "macos")]
+            // What was pressed to ask for it has gone by then: the picture is of what the person was looking at.
             cx.background_executor().timer(SETTLES).await;
             let window = cx.update(|cx| cx.active_window().or(cx.windows().first().copied()));
-            let shot = window.and_then(|window| {
-                let taken = window.update(&mut cx, |_, window, _| window.render_to_image().ok());
-                taken.ok().flatten()
-            });
+            let shot = match window {
+                Some(window) => crate::picture::of(window, &mut cx).await,
+                None => None,
+            };
             let opening = cx.background_executor().spawn(async move {
                 let picture = shot.and_then(picture_of);
                 let screenshot = picture.as_ref().map(|picture| {
