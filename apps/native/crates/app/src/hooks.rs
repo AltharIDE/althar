@@ -44,9 +44,10 @@ use std::rc::Rc;
 use std::sync::Mutex;
 use std::time::Duration;
 
+use althar_kit::observe;
 use althar_kit::theme::{ActiveTheme, Appearance, Theme};
 use althar_window::navigation::{At, Place};
-use althar_window::views::{Screen, ThreadScreen, WindowView};
+use althar_window::views::{Screen, TaskScreen, WindowView};
 use gpui_kit::driver::Session;
 use gpui_kit::test::{ElementSnapshot, TestQueryExt, TestWindowExt};
 use gpui_kit::{AnyWindowHandle, App, AsyncApp, Bounds, Entity, PaintedText, Pixels, Window, px};
@@ -99,6 +100,8 @@ pub fn start(window: AnyWindowHandle, shell: Rc<Shell>, edge: Option<Rc<Edge>>, 
         eprintln!("the driver can't listen: {error}");
         return;
     }
+    // Only the frame a `tree` is read from: what an app draws besides would be kept for ever.
+    observe::record(false);
     let mut session = Session::new();
     session.add_window(window);
     cx.spawn(async move |cx: &mut AsyncApp| {
@@ -316,9 +319,26 @@ async fn run(
             }
             None => Err("the app has no edge".into()),
         },
+        // What the edge shows: the sheet, or the island round the notch.
+        ["tray", "tree"] => match edge.and_then(|edge| edge.shown_window()) {
+            Some(window) => tree(window, cx),
+            None => Err("the edge shows nothing".into()),
+        },
+        // The pointer onto the island, or off it, as the watch on it says where there is one to move.
+        ["tray", "point", on] => match edge {
+            Some(edge) => {
+                cx.update(|cx| edge.point(*on == "on", cx));
+                Ok(json!({}))
+            }
+            None => Err("the app has no edge".into()),
+        },
         ["tray", "state"] => Ok(json!({
             "inTray": edge.is_some_and(|edge| edge.in_tray()),
             "sheetOpen": edge.is_some_and(|edge| edge.sheet_open()),
+            "island": edge.and_then(|edge| edge.island()).map(|stands| json!({
+                "visible": stands.visible,
+                "pointed": stands.pointed,
+            })),
         })),
         ["quit"] => {
             // Asked once this line is answered: the app may be gone before another is read.
@@ -403,12 +423,24 @@ fn tree(window: AnyWindowHandle, cx: &mut AsyncApp) -> Result<Value, String> {
         window.update(cx, |_, window, cx| {
             // Lines a cached view replays aren't painted again: `render_frame` refreshes the window first.
             window.keep_painted_text(true);
+            observe::record(true);
+            observe::begin_frame(window);
             window.render_frame(cx);
-            let lines = window.take_painted_text();
+            let lines = observe::painted_text(window);
+            let nodes = observe::nodes(window);
+            observe::begin_frame(window);
+            observe::record(false);
             window.keep_painted_text(false);
             let viewport = window.viewport_size();
             let mut facts = window_facts(window, cx);
-            facts["elements"] = window.elements().iter().map(element).collect();
+            facts["elements"] = window
+                .elements()
+                .iter()
+                .map(|part| {
+                    let node = nodes.iter().find(|node| node.path == part.path());
+                    element(part, node)
+                })
+                .collect();
             facts["texts"] = lines
                 .iter()
                 .map(|line| text(line, Bounds::new(Default::default(), viewport)))
@@ -431,8 +463,9 @@ fn window_facts(window: &Window, cx: &App) -> Value {
     })
 }
 
-/// An observed part, as the driver reads it.
-fn element(element: &ElementSnapshot) -> Value {
+/// An observed part, as the driver reads it: with what the kit says of the same part, where it is one of the kit's
+/// (`observe::nodes`), its web element's attributes and its heading's level.
+fn element(element: &ElementSnapshot, node: Option<&observe::Node>) -> Value {
     let mut said = json!({
         "path": element.path().iter().map(ToString::to_string).collect::<Vec<_>>(),
         "role": element.role().map(role_name),
@@ -454,6 +487,25 @@ fn element(element: &ElementSnapshot) -> Value {
     ] {
         if let Some(state) = state {
             said[name] = state.into();
+        }
+    }
+    if let Some(number) = element.numeric_value() {
+        said["number"] = number.into();
+    }
+    if let Some(node) = node {
+        if let Some(level) = node.node.level() {
+            said["level"] = level.into();
+        }
+        if node.focused {
+            said["focused"] = true.into();
+        }
+        if let Some(kit) = &node.said {
+            said["attrs"] = kit
+                .attrs
+                .iter()
+                .map(|(name, value)| (name.to_string(), Value::from(value.to_string())))
+                .collect::<serde_json::Map<_, _>>()
+                .into();
         }
     }
     said
@@ -648,7 +700,7 @@ async fn through(
 }
 
 /// How far down the conversation is scrolled, in px.
-fn scrolled(thread: &Entity<ThreadScreen>, cx: &App) -> f32 {
+fn scrolled(thread: &Entity<TaskScreen>, cx: &App) -> f32 {
     f32::from(-thread.read(cx).list().scroll_px_offset_for_scrollbar().y)
 }
 
@@ -846,8 +898,8 @@ fn state(view: &Entity<WindowView>, cx: &App) -> Value {
             "whole": thread.whole(),
             "ready": thread.ready(),
             "made": thread.views_made(),
-            "composer": thread.composer().text(),
-            "unsent": thread.composer().failed(),
+            "composer": thread.model().composing().drafts.text(thread.model().draft()),
+            "unsent": thread.conversation().error(),
         })
     });
     let workspace = &navigator.asked().workspace;

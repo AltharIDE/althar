@@ -1,6 +1,6 @@
 import { expect as playwrightExpect } from '@playwright/test'
 
-import type { App, Expectations, LaunchOptions, Loc } from './app'
+import type { App, Expected, LaunchOptions, Loc } from './app'
 import { launchElectron } from './electron'
 import { launchNative } from './native'
 
@@ -28,7 +28,7 @@ export const launch = (home: string, env: Record<string, string> = {}, options: 
 
 const isLoc = (value: unknown): value is Loc => typeof value === 'object' && value !== null && 'expected' in value && 'getByRole' in value
 
-function check(loc: Loc): Expectations
+function check(loc: Loc): Expected
 function check<T>(value: T): ReturnType<typeof playwrightExpect<T>>
 function check(value: unknown) {
   return isLoc(value) ? value.expected : playwrightExpect(value)

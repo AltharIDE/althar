@@ -393,6 +393,11 @@ Of the 159 `locator()` calls, 17 are `locator('html')` for the theme and 22 are 
 
 ### 2.5 Portability tiers
 
+**Moved (22 Dec 2026):** 47 of the T1 specs run through the shared driver (`e2e/driver`), whole on Electron, and on the
+native app with `ALTHAR_E2E_APP=native`, where each now starts at the welcome and goes as far as the native screens do.
+Left of T1: `markdown`, `real`, `realTimings` and `realTools`, which start Electron themselves, and `fullScreen`, which tells
+Electron's window it went full screen.
+
 | Tier | Meaning | Specs | Tests | Lines |
 | --- | --- | ---: | ---: | ---: |
 | **T1** | Needs only (a) plus primitives any driver can give: geometry/pointer, window size, colour scheme/reduced motion, reload, folder/save dialog answer, `still()`, `startTask()`, screenshots. May read the profile's SQLite or files (UI-agnostic fixtures). | **52** | **69** | 5,674 |

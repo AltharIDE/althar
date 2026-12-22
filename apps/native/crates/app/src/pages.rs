@@ -10,7 +10,9 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
+use althar_shell::resources::or_built;
 use althar_shell::runtime::{Answer, Runtime, ToRuntime};
+use althar_shell::services::packaged;
 use althar_web::beside::Beside;
 use althar_web::cookies::owner_of_str;
 use althar_web::install::{CDN, Installer, State, this_pin, url_of};
@@ -19,7 +21,7 @@ use althar_web::protocol::PageId;
 use althar_web::shots;
 use althar_web::web::Web;
 use althar_web_view::PagePane;
-use althar_window::views::{ThreadScreen, WindowView};
+use althar_window::views::{TaskScreen, WindowView};
 use gpui_kit::{App, AppContext, AsyncApp, Entity, Global};
 
 use crate::control::PagesAsk;
@@ -51,26 +53,12 @@ static CORE: OnceLock<Core> = OnceLock::new();
 /// An owner's page opened (`Some`) or gone (`None`), for the window.
 type Shown = (String, Option<PageId>);
 
-/// Where the in-page driver is: `ALTHAR_OVERLAY`, else beside the app's binary as a packaged app keeps its resources,
-/// else, in development, the desktop's build (as the runtime's bundle is found, althar_shell::runtime::launch).
+/// The in-page driver: the one a packaged app carries, else `ALTHAR_OVERLAY`'s, else the desktop's build.
 fn overlay() -> Option<String> {
-    let mut places: Vec<PathBuf> = Vec::new();
-    if let Some(given) = std::env::var_os("ALTHAR_OVERLAY") {
-        places.push(given.into());
-    }
-    if let Some(folder) = std::env::current_exe()
-        .ok()
-        .and_then(|exe| exe.parent().map(Path::to_path_buf))
-    {
-        places.push(folder.join("resources/overlay/overlay.js"));
-        places.push(folder.join("../Resources/overlay/overlay.js"));
-    }
-    places.push(
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../desktop/dist/overlay/overlay.js"),
-    );
-    places
-        .iter()
-        .find_map(|place| std::fs::read_to_string(place).ok())
+    let given = std::env::var_os("ALTHAR_OVERLAY")
+        .filter(|_| !packaged())
+        .map(PathBuf::from);
+    std::fs::read_to_string(given.unwrap_or_else(|| or_built("overlay/overlay.js"))).ok()
 }
 
 /// Sets up web content for the profile; nothing starts until a page opens.
@@ -278,7 +266,7 @@ pub fn show_beside(view: Entity<WindowView>, cx: &mut App) {
 }
 
 /// The pane beside a conversation, where it is a page's.
-fn pane_of(thread: &Entity<ThreadScreen>, cx: &App) -> Option<Entity<PagePane>> {
+fn pane_of(thread: &Entity<TaskScreen>, cx: &App) -> Option<Entity<PagePane>> {
     thread
         .read(cx)
         .beside()
@@ -286,11 +274,7 @@ fn pane_of(thread: &Entity<ThreadScreen>, cx: &App) -> Option<Entity<PagePane>> 
 }
 
 /// The pane for `owner`'s page beside `thread`: the one there already, else a new one put there.
-fn pane_beside(
-    thread: &Entity<ThreadScreen>,
-    owner: &str,
-    cx: &mut App,
-) -> Option<Entity<PagePane>> {
+fn pane_beside(thread: &Entity<TaskScreen>, owner: &str, cx: &mut App) -> Option<Entity<PagePane>> {
     if let Some(pane) = pane_of(thread, cx).filter(|pane| pane.read(cx).owner() == owner) {
         return Some(pane);
     }
@@ -345,7 +329,7 @@ fn attach(view: &Entity<WindowView>, owner: &str, page: Option<PageId>, cx: &mut
     )
 )]
 pub fn open_beside(
-    thread: &Entity<ThreadScreen>,
+    thread: &Entity<TaskScreen>,
     url: String,
     owner: &str,
     cx: &mut App,
