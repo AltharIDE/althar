@@ -1198,3 +1198,49 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod first_invalid_tests {
+    use gpui_kit::{Context, IntoElement, Render, TestAppContext, Window, div};
+
+    use super::*;
+    use crate::{Appearance, Theme, primitives::Provide};
+
+    struct Two {
+        first: FirstInvalid,
+    }
+
+    impl Render for Two {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Two>) -> impl IntoElement {
+            Provide::new(
+                Rc::new(self.first.clone()),
+                div()
+                    .child(Field::new("name"))
+                    .child(Field::new("prompt").invalid(true))
+                    .child(Field::new("where").invalid(true)),
+            )
+        }
+    }
+
+    #[gpui_kit::test]
+    fn focus_goes_to_the_first_field_that_lacks_something_and_only_as_asked(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(|cx| {
+            gpui_kit::base::init(cx);
+            Theme::set(Appearance::Light, cx);
+        });
+        let first = FirstInvalid::default();
+        let asks = first.clone();
+        let (_, cx) = cx.add_window_view(|_, _| Two { first });
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            assert!(window.focused(cx).is_none());
+            asks.0.set(true);
+            window.refresh();
+            window.draw(cx).clear(cx);
+            assert!(window.focused(cx).is_some());
+            assert!(!asks.0.get());
+        });
+    }
+}
