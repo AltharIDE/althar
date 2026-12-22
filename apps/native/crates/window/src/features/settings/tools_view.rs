@@ -3,14 +3,16 @@
 //! for servers, those often added, each a press from the form filled in, and a repository's own in a section of its own. A
 //! module's switch gives it to every role or none; pressed, it opens in place of the page.
 //!
-//! Not ported: on a workspace elsewhere, adding what this computer has that it hasn't (`FromThisComputer`), and focus
-//! coming back to the module that was opened (`useBackFocus`).
+//! On a workspace elsewhere, what this computer has that it hasn't heads the section ([`super::from_this_computer`]).
+//!
+//! Not ported: focus coming back to the module that was opened (`useBackFocus`).
 
+use std::collections::HashSet;
 use std::rc::Rc;
 
 use althar_client::reads::{Again, Watch, keys};
 use althar_contract::{
-    AgentStatus, AgentTools, Lane, ServerDetail, SyncView, ToolFailure, ToolRow, calls,
+    AgentStatus, AgentTools, Lane, ServerDetail, SyncView, SyncedAgent, ToolFailure, ToolRow, calls,
 };
 use althar_kit::css::{El, Module, el};
 use althar_kit::foundations::brands::Brand;
@@ -34,8 +36,11 @@ use serde_json::{Value, json};
 
 use super::agent_tools::{AgentToolsModel, Tool};
 use super::choices::alike;
+use super::from_this_computer::FromThisComputer;
+use super::from_this_computer_view;
 use super::skills::{SkillsModel, installs_over};
 use crate::features::start::model::StartModel;
+use crate::host::ToolsHere;
 use crate::model::{Scope, State};
 use crate::shared::calls::server_brand;
 use crate::views::brands::service_mark;
@@ -94,6 +99,8 @@ pub struct ToolsSection {
     start: Rc<StartModel>,
     /// The workspace, by name, where it is another computer's.
     elsewhere: Option<String>,
+    /// What this computer has that the workspace hasn't, where it is another computer's.
+    here: Option<Rc<FromThisComputer>>,
     inner: State<Inner>,
 }
 
@@ -307,15 +314,19 @@ impl ToolsSection {
         kind: Tool,
         start: Rc<StartModel>,
         elsewhere: Option<String>,
+        tools_here: Option<Rc<dyn ToolsHere>>,
         scope: &Scope,
     ) -> Rc<ToolsSection> {
         let workspace = start.workspace().clone();
+        let here = (elsewhere.clone().zip(tools_here))
+            .map(|(home, host)| FromThisComputer::new(kind, workspace.clone(), host, home, scope));
         Rc::new(ToolsSection {
             model: AgentToolsModel::new(workspace.clone(), kind == Tool::Server, scope),
             skills: (kind == Tool::Skill).then(|| SkillsModel::new(workspace, scope)),
             kind,
             start,
             elsewhere,
+            here,
             inner: State::new(Inner::default(), scope),
         })
     }
@@ -424,6 +435,7 @@ impl ToolsSection {
             (!skills.reviewing()).then(|| skills.error()).flatten()
         });
         parts.extend(said.map(|said| Problem::new("tools-failed", said).into_any_element()));
+        parts.extend(self.from_here(tools.as_ref(), &agents));
         let unread = self
             .skills
             .as_ref()
@@ -459,6 +471,45 @@ impl ToolsSection {
             (None, None) => {}
         }
         parts
+    }
+
+    /// What this computer has that the workspace hasn't, once the workspace has said what it has.
+    fn from_here(
+        self: &Rc<Self>,
+        tools: Option<&Rc<AgentTools>>,
+        agents: &[ToolAgentView],
+    ) -> Option<AnyElement> {
+        let here = self.here.clone()?;
+        let line = here.line(&self.own(tools?))?;
+        let signed_in: Vec<SyncedAgent> = (agents.iter())
+            .filter(|agent| agent.signed_in == Some(true))
+            .filter_map(|agent| serde_json::from_value(json!(agent.id.as_ref())).ok())
+            .collect();
+        let me = self.clone();
+        Some(from_this_computer_view::line(line, move |_| {
+            let Some(tools) = me.model.tools() else {
+                return;
+            };
+            let reads = me.clone();
+            here.add(&me.own(&tools), signed_in.clone(), move || {
+                reads.model.reload();
+                if let Some(skills) = &reads.skills {
+                    skills.reload();
+                }
+            });
+        }))
+    }
+
+    /// The person's own there, by name: one of a project's repositories of the same name isn't the same.
+    fn own<'a>(&self, tools: &'a AgentTools) -> HashSet<&'a str> {
+        let rows = match self.kind {
+            Tool::Server => &tools.servers,
+            Tool::Skill => &tools.skills,
+        };
+        (rows.iter())
+            .filter(|row| row.repository.is_none())
+            .map(|row| row.name.as_str())
+            .collect()
     }
 
     /// A module, with its switch, Remove… on hover where it is the person's own, and the way in.

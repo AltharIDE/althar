@@ -36,6 +36,7 @@ use super::setups::SetupsModel;
 use super::standing::connections_need_you;
 use super::tasks_view::{Tasks, TasksLook};
 use super::tracker::ProjectTrackerModel;
+use crate::behind;
 use crate::data::setting::Setting;
 use crate::features::board::lanes::lanes_of;
 use crate::features::board::screen::BoardScreen;
@@ -53,6 +54,9 @@ use crate::features::runs::model::RunsModel;
 use crate::features::settings::changed_by::ChangedBy;
 use crate::features::settings::changed_by_view::changed_by;
 use crate::features::workspaces::holds_view::{Holds, Part, Unshown};
+use crate::features::workspaces::updating::{
+    LAST_WITHOUT_INSTRUCTIONS, LAST_WITHOUT_PROJECT_SETTINGS,
+};
 use crate::host::Hosted;
 use crate::model::{Scope, State};
 use crate::navigation::Place;
@@ -128,12 +132,16 @@ fn part_of(section: &str, holds: &Holds) -> Option<Part> {
         ),
         _ => return None,
     };
+    let since = match section {
+        "instructions" => LAST_WITHOUT_INSTRUCTIONS,
+        _ => LAST_WITHOUT_PROJECT_SETTINGS,
+    };
     Some(Part {
         id,
         reads,
         changes,
         unshown: Unshown { icon, title, line },
-        behind: words().app.connections.workspace_behind.shown.update(name),
+        behind: behind!(shown, name, since),
     })
 }
 
@@ -148,7 +156,7 @@ fn repositories_part(holds: &Holds) -> Part {
             title: t.unshown_repositories(holds.name()),
             line: words().app.connections.workspace_holds.far("them"),
         },
-        behind: (words().app.connections.workspace_behind.shown).update(holds.name()),
+        behind: behind!(shown, holds.name(), LAST_WITHOUT_PROJECT_SETTINGS),
     }
 }
 
@@ -163,7 +171,7 @@ fn trackers_part(holds: &Holds) -> Part {
             title: t.unshown_trackers(holds.name()),
             line: t.unshown_trackers_line(&words().app.connections.workspace_holds.far("them")),
         },
-        behind: (words().app.connections.workspace_behind.shown).update(holds.name()),
+        behind: behind!(shown, holds.name(), LAST_WITHOUT_PROJECT_SETTINGS),
     }
 }
 

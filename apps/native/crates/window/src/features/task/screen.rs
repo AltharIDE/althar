@@ -109,9 +109,9 @@ use crate::shared::cards::put_on_host::{
 use crate::shared::cards::run_of::RunOpen;
 use crate::shared::code::bench::{BENCH, BenchWidth};
 use crate::shared::code::open_in::{
-    At, Editor, EditorChoice, EditorKept, Editors, text_in, text_more,
+    At, Editor, EditorChoice, EditorKept, Editors, WorkspaceEditors, text_in, text_more,
 };
-use crate::shared::code::view::CodeBeside;
+use crate::shared::code::view::{CodeBeside, editors_elsewhere};
 use crate::shared::composer::comments::CommentOn;
 use crate::shared::composer::drafts::{Drafts, draft_key};
 use crate::shared::conversation::Conversation;
@@ -254,6 +254,8 @@ pub struct TaskScreen {
     /// The editors here that open the task's folder, by the task they are of.
     editors: Option<(String, Editors)>,
     choice: Rc<dyn EditorChoice>,
+    /// The editors here that open its files, where the workspace is elsewhere.
+    elsewhere: Option<Rc<dyn WorkspaceEditors>>,
     scope: Scope,
     app_settings: Watch<AppSettings>,
     projects: Watch<ProjectList>,
@@ -302,7 +304,14 @@ impl TaskScreen {
         let parts = PartReads::new(workspace.clone(), &scope);
         let choice: Rc<dyn EditorChoice> =
             Rc::new(EditorKept(PreferencesModel::new(preferences, &scope)));
-        let code = CodeBeside::new(workspace.clone(), &thread_id, choice.clone(), &scope);
+        let elsewhere = editors_elsewhere(&workspace.id, cx);
+        let code = CodeBeside::new(
+            workspace.clone(),
+            elsewhere.clone(),
+            &thread_id,
+            choice.clone(),
+            &scope,
+        );
         let told = scope.clone();
         let app_settings = workspace
             .reads()
@@ -440,6 +449,7 @@ impl TaskScreen {
             moving: None,
             editors: None,
             choice,
+            elsewhere,
             scope: own_scope,
             app_settings,
             projects,
@@ -2649,7 +2659,7 @@ impl TaskScreen {
         if self.editors.as_ref().is_none_or(|(of, _)| of != task) {
             let editors = Editors::new(
                 self.model.workspace().clone(),
-                None,
+                self.elsewhere.clone(),
                 self.choice.clone(),
                 task,
                 &self.scope,

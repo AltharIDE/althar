@@ -4,12 +4,13 @@
 //! over SSH, by the same OpenSSH its connection runs.
 
 use std::cell::RefCell;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
 
 use althar_client::elsewhere::model::{SetupAction, SetupTarget, WorkspaceSetup, WslLook};
 use althar_contract::API_VERSION;
+use althar_contract::transport::ssh::SshTarget;
 use althar_shell::services::Services;
 use althar_shell::workspaces::owner::WorkspaceOwners;
 use althar_shell::workspaces::release::find_release;
@@ -26,6 +27,34 @@ use crate::workers::Source;
 
 /// Whoever shows the setup, while they stand.
 type Hearers = Rc<RefCell<Vec<Weak<dyn Fn()>>>>;
+
+/// The OpenSSH a workspace's connection runs; `tools` is another folder's, in a build from source.
+pub fn ssh_program(tools: Option<&Path>) -> PathBuf {
+    match tools {
+        Some(tools) => tools.join(if cfg!(windows) { "ssh.exe" } else { "ssh" }),
+        None if cfg!(windows) => PathBuf::from("ssh.exe"),
+        None => PathBuf::from("/usr/bin/ssh"),
+    }
+}
+
+/// Makes the person's window the owner of a workspace set up or updated from here, by the ssh its connection runs.
+pub fn claims(
+    ssh: PathBuf,
+    owners: OwnerAsks,
+    name: String,
+    services: Arc<Services>,
+) -> impl Fn(&SshTarget, &str, &Cancel) + Send + Sync {
+    move |target, workspace_id, cancel| {
+        let log = |line: &str| services.log().warn(line, &[]);
+        WorkspaceOwners {
+            credentials: &owners,
+            run: &|args, options| run_program(&ssh, args, options),
+            name: name.clone(),
+            log: &log,
+        }
+        .claim(target, workspace_id, cancel);
+    }
+}
 
 pub struct AppSetups {
     setups: Arc<Setups>,
@@ -48,21 +77,8 @@ impl AppSetups {
         cx: &App,
     ) -> Rc<AppSetups> {
         let source = Source::here();
-        let ssh = match &tools {
-            Some(tools) => tools.join(if cfg!(windows) { "ssh.exe" } else { "ssh" }),
-            None if cfg!(windows) => PathBuf::from("ssh.exe"),
-            None => PathBuf::from("/usr/bin/ssh"),
-        };
-        let claim = Box::new(move |target: &_, workspace_id: &str, cancel: &Cancel| {
-            let log = |line: &str| services.log().warn(line, &[]);
-            WorkspaceOwners {
-                credentials: &owners,
-                run: &|args, options| run_program(&ssh, args, options),
-                name: name.clone(),
-                log: &log,
-            }
-            .claim(target, workspace_id, cancel);
-        });
+        let ssh = ssh_program(tools.as_deref());
+        let claim = Box::new(claims(ssh, owners, name, services));
         let system = NativeSetup::new(
             profile,
             Box::new(move |arch, cancel| {

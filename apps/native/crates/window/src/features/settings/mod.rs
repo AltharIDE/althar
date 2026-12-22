@@ -28,6 +28,9 @@ pub mod dictation_settings;
 pub mod dictation_view;
 pub mod differing;
 pub mod edge_place;
+pub mod from_this_computer;
+#[cfg(feature = "views")]
+pub mod from_this_computer_view;
 #[cfg(feature = "views")]
 pub mod page;
 pub mod presets;

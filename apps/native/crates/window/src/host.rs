@@ -14,6 +14,8 @@ use std::path::PathBuf;
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
 
+use althar_client::elsewhere::model::{OwnSkill, ServerHere};
+use althar_contract::SyncedAgent;
 use futures_lite::future::{BoxedLocal, FutureExt};
 use serde_json::Value;
 
@@ -101,6 +103,26 @@ pub trait TaskFoldersHost {
     fn use_default(&self) -> BoxedLocal<Result<TaskFolderPlace, String>>;
     /// Opens it in the system's file manager.
     fn show(&self) -> BoxedLocal<Result<(), String>>;
+}
+
+/// What adding this computer's MCP servers to a workspace came to: what went wrong with any, in words, or nothing, where
+/// the person said no.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ServersAdded {
+    pub cancelled: bool,
+    pub failed: Vec<String>,
+}
+
+/// This computer's own MCP servers and skills, for a window on another computer's workspace (the renderer's
+/// `thisComputerServers` and its like).
+pub trait ToolsHere {
+    /// Its servers, each by its name and the variables it reads, never what its settings write out.
+    fn servers(&self) -> BoxedLocal<Vec<ServerHere>>;
+    /// Adds those named to the workspace's agents given, once the person says so in a dialog of the system's.
+    fn add_servers(&self, names: Vec<String>, agents: Vec<SyncedAgent>)
+    -> BoxedLocal<ServersAdded>;
+    /// The skills the person added here from GitHub, each at the commit they approved.
+    fn skills(&self) -> BoxedLocal<Vec<OwnSkill>>;
 }
 
 /// The system the app runs on, as the window words things by it.

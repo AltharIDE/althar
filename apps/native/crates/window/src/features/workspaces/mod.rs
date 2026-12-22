@@ -10,6 +10,8 @@
 //! - [`window_workspace`]: the workspace a window is on, by name, and what the window may do of its computers there.
 //! - `opening_view`: a workspace's window before it first connects, or why it didn't (`WorkspaceOpening`).
 
+#[cfg(feature = "views")]
+pub mod behind_view;
 pub mod connect;
 #[cfg(feature = "views")]
 pub mod connect_view;
@@ -29,4 +31,6 @@ pub mod menu_view;
 pub mod opening_view;
 pub mod report;
 pub mod setup;
+#[cfg(feature = "views")]
+pub mod updating;
 pub mod window_workspace;

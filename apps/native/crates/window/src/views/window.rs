@@ -56,7 +56,7 @@ use crate::features::report::words::About;
 use crate::features::start::screen::StartScreen;
 use crate::features::tabs::bar_end::BarEnd;
 use crate::features::workspaces::window_workspace::Away;
-use crate::host::Hosted;
+use crate::host::{Hosted, ToolsHere};
 use crate::model::Scope;
 use crate::navigation::origins::Origins;
 use crate::navigation::tabs::{self, TabPlace, Tabs};
@@ -83,6 +83,9 @@ pub enum Ask {
 
 /// A saved workspace elsewhere, by the id the app keeps it by: what its window shows while it opens.
 pub type Elsewhere = Rc<dyn Fn(&str) -> Option<althar_client::elsewhere::model::RemoteWorkspace>>;
+
+/// This computer's own MCP servers and skills, for the window's workspace elsewhere.
+pub type OwnToolsOf = Rc<dyn Fn(&str) -> Option<Rc<dyn ToolsHere>>>;
 
 /// A workspace's projects, and the store's objects they were read from.
 struct ProjectsRead {
@@ -217,6 +220,8 @@ pub struct WindowView {
     asks: Option<Asks>,
     /// The saved workspaces elsewhere, which a place on one shows as it opens.
     elsewhere: Option<Elsewhere>,
+    /// What reads this computer's own tools for a workspace elsewhere.
+    tools_here: Option<OwnToolsOf>,
     workspaces_menu: Option<MenuOf>,
     /// That menu is open: from the bar, or by File › Computers… and its keys.
     workspaces_open: bool,
@@ -298,6 +303,7 @@ impl WindowView {
             goes,
             asks: None,
             elsewhere: None,
+            tools_here: None,
             workspaces_menu: None,
             workspaces_open: false,
             workspaces_problem: None,
@@ -345,6 +351,14 @@ impl WindowView {
         elsewhere: impl Fn(&str) -> Option<althar_client::elsewhere::model::RemoteWorkspace> + 'static,
     ) {
         self.elsewhere = Some(Rc::new(elsewhere));
+    }
+
+    /// What reads this computer's own MCP servers and skills for a workspace elsewhere, and adds them there.
+    pub fn on_tools_here(
+        &mut self,
+        tools_here: impl Fn(&str) -> Option<Rc<dyn ToolsHere>> + 'static,
+    ) {
+        self.tools_here = Some(Rc::new(tools_here));
     }
 
     /// Opens the workspaces' menu, as File › Computers… does; whether the window has the bar it is on.
@@ -990,9 +1004,12 @@ impl WindowView {
         let elsewhere = (self.elsewhere.as_ref())
             .and_then(|elsewhere| elsewhere(workspace))
             .map(|one| Away::of(&one));
+        let tools_here = (self.tools_here.as_ref()).and_then(|here| here(workspace));
         let (host, preferences) = (self.host.clone(), self.preferences.clone());
         let saved = self.saved.clone();
-        let state = cx.new(|cx| SettingsState::new(live, host, &preferences, saved, elsewhere, cx));
+        let state = cx.new(|cx| {
+            SettingsState::new(live, host, &preferences, saved, elsewhere, tools_here, cx)
+        });
         self.settings.insert(workspace.to_owned(), state.clone());
         state
     }
