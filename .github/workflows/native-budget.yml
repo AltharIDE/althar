@@ -42,7 +42,7 @@ jobs:
     env:
       CARGO_INCREMENTAL: '0'
       # As root where the system tells what another process holds only to it.
-      ROOT: ${{ runner.os != 'Windows' && 'sudo -E env PATH="$PATH" HOME="$HOME"' || '' }}
+      ROOT: ${{ matrix.os != 'windows-2025' && 'sudo -E env PATH="$PATH" HOME="$HOME"' || '' }}
     steps:
       - uses: actions/checkout@v5
       - uses: oven-sh/setup-bun@v2

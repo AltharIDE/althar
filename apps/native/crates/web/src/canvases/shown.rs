@@ -8,7 +8,7 @@
 //! browser for an HTTP page (the helper says it as a popup the window opens), and nowhere else.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use base64::Engine;
@@ -60,6 +60,34 @@ impl Canvases {
         scale: f32,
         hear: impl Fn(PageEvent) + Send + Sync + 'static,
     ) -> Result<PageId, OpenError> {
+        self.open_at(
+            target,
+            Some(load_address(target)),
+            width,
+            height,
+            scale,
+            hear,
+        )
+    }
+
+    pub(super) fn web(&self) -> &Web {
+        &self.web
+    }
+
+    pub(super) fn root(&self) -> &Path {
+        &self.root
+    }
+
+    /// Opens an address of a version's, or an empty page where there is none.
+    pub(super) fn open_at(
+        &self,
+        target: &CanvasTarget,
+        address: Option<String>,
+        width: u32,
+        height: u32,
+        scale: f32,
+        hear: impl Fn(PageEvent) + Send + Sync + 'static,
+    ) -> Result<PageId, OpenError> {
         self.opened
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
@@ -80,7 +108,7 @@ impl Canvases {
             .clone();
         self.web.open(
             Opening {
-                url: load_address(target),
+                url: address.unwrap_or_else(|| "about:blank".to_owned()),
                 width,
                 height,
                 scale,

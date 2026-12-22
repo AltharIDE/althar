@@ -33,6 +33,9 @@ libloading = "=0.8.9"
 objc2 = "=0.6.5"
 
 [dev-dependencies]
+althar-words = { path = "../words" }
+# A download read back, pixel by pixel; in the lock already.
+png = "=0.18.1"
 base64 = "=0.22.1"
 sha2 = "=0.11.3"
 tempfile = "=3.27.0"
