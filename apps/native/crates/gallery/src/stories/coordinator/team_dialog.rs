@@ -159,6 +159,8 @@ struct Kept {
     end: Option<TaskEnd>,
 }
 
+type Remove = Box<dyn Fn(&mut Window, &mut App)>;
+
 /// The consumer's picker for a step: the composer's own, bordered.
 fn pick(
     id: ElementId,
@@ -166,7 +168,7 @@ fn pick(
     model: SharedString,
     effort: Option<SharedString>,
     on_change: impl Fn(SharedString, &mut Window, &mut App) + 'static,
-    on_remove: Option<Box<dyn Fn(&mut Window, &mut App)>>,
+    on_remove: Option<Remove>,
 ) -> AnyElement {
     let list = models();
     let find = |id: &str| {
@@ -243,7 +245,7 @@ fn team(story: Team, props: &Props, window: &mut Window, cx: &mut App) -> AnyEle
                     Box::new(move |window: &mut Window, cx: &mut App| {
                         remove.update(cx, |kept, _| kept.review = None);
                         window.refresh();
-                    }) as Box<dyn Fn(&mut Window, &mut App)>
+                    }) as Remove
                 }),
             )
         }),
