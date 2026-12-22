@@ -553,7 +553,7 @@ impl IntoEl for AsidePill {
             let which = open.id.clone();
             strip = strip.child(
                 el(&STYLES, "float")
-                    .style("display", "inline-flex")
+                    .style("display", "inline-grid")
                     .styling(
                         IconButton::new((id.clone(), "clear"), IconName::Close, t.clear_one(&name))
                             .size(IconButtonSize::Small)
@@ -571,7 +571,7 @@ impl IntoEl for AsidePill {
         }
         strip.child(
             el(&STYLES, "float")
-                .style("display", "inline-flex")
+                .style("display", "inline-grid")
                 .styling(add),
         )
     }
