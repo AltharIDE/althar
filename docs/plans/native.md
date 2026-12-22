@@ -409,8 +409,9 @@ shared):
 | Eight hours with agents working | memory flat after the first hour; no frame over 50 ms |
 | A press while the runtime is busy (an agent streaming, a big diff, a sync) | still one frame |
 
-Memory is measured as each platform counts it: PSS on Linux,
-`phys_footprint` on macOS, the private working set on Windows. The first
+Memory is measured as each platform counts it: on Linux each page once
+without the software graphics driver's files (its full figure printed
+beside), `phys_footprint` on macOS, the private working set on Windows. The first
 real Mac and Windows numbers are a wave-0 gate, since Linux's software
 renderer stands in for a GPU here. Builds measured are the release profile;
 the specs drive a `test-hooks` build at the same optimisation, with the driver

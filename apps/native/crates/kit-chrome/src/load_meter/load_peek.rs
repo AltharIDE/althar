@@ -22,15 +22,11 @@ use althar_kit::{
     forced::{self, Kind},
     foundations::{BrandMark, Icon, IconName, device::device},
     observe::Observe,
-    primitives::{Heading, HeadingLevel, Pressable, Switch},
+    primitives::{Heading, HeadingLevel, LoadReadings, Pressable, Switch, load_peek::PEEK},
     text::Case,
 };
 
-use super::{
-    PEEK,
-    load::{LoadAgents, LoadGlance, LoadRow, LoadWorker, WorkerState, percent},
-    peek_rows::LoadReadings,
-};
+use super::load::{LoadAgents, LoadGlance, LoadRow, LoadWorker, WorkerState, percent};
 
 /// A handler given a row's id: a piece of work, or a worker.
 pub type OnId = Rc<dyn Fn(&str, &mut Window, &mut App)>;

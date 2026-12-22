@@ -36,6 +36,21 @@ pub async fn of(window: AnyWindowHandle, cx: &mut AsyncApp) -> Option<RgbaImage>
     }
 }
 
+/// What `window` shows now, for a spec: read off the display whether or not something composites it, as the specs'
+/// Xvfb has nothing over the app's window.
+#[cfg(all(feature = "test-hooks", target_os = "linux"))]
+pub async fn on_screen(window: AnyWindowHandle, cx: &mut AsyncApp) -> Option<RgbaImage> {
+    let handle = window.update(cx, |_, window, _| system::handle(window));
+    let handle = handle.ok()??;
+    let taken = cx
+        .background_executor()
+        .spawn(async move { system::pixels(handle, false) });
+    taken.await.ok().flatten()
+}
+
+#[cfg(all(feature = "test-hooks", not(target_os = "linux")))]
+pub use of as on_screen;
+
 /// The system's pixels, blue first and a byte unused, as a picture's.
 #[cfg(any(target_os = "linux", windows, test))]
 fn picture(width: u32, height: u32, mut pixels: Vec<u8>) -> Option<RgbaImage> {
@@ -64,6 +79,14 @@ mod system {
     pub fn picture(
         window: u32,
     ) -> Result<Option<RgbaImage>, Box<dyn std::error::Error + Send + Sync>> {
+        pixels(window, true)
+    }
+
+    /// The window's pixels; none where `composited_only` and nothing composites the screen.
+    pub fn pixels(
+        window: u32,
+        composited_only: bool,
+    ) -> Result<Option<RgbaImage>, Box<dyn std::error::Error + Send + Sync>> {
         let (connection, screen) = x11rb::connect(None)?;
         let compositor = connection
             .intern_atom(false, format!("_NET_WM_CM_S{screen}").as_bytes())?
@@ -71,7 +94,9 @@ mod system {
             .atom;
         let owner = connection.get_selection_owner(compositor)?.reply()?.owner;
         // Each window has pixels of its own only where a compositor keeps them.
-        if owner == x11rb::NONE || connection.setup().image_byte_order != ImageOrder::LSB_FIRST {
+        if (composited_only && owner == x11rb::NONE)
+            || connection.setup().image_byte_order != ImageOrder::LSB_FIRST
+        {
             return Ok(None);
         }
         let size = connection.get_geometry(window)?.reply()?;

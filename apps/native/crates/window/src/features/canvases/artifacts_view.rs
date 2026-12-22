@@ -396,7 +396,15 @@ impl ArtifactsScreen {
             .on_save_to(on(|this, id, _| this.go(id, None, Some(Then::Save))))
             .on_download(on(|this, id, _| this.go(id, None, Some(Then::Download))))
             .on_seen(on(|this, id, _| this.model.see(id)))
-            .on_delete(on(|this, id, _| this.model.remove(id)))
+            .on_delete(on(|this, id, cx| {
+                // One still being drawn has kept nothing.
+                if this.model.canvases().iter().any(|one| one.id == id)
+                    && let Some(host) = crate::features::browser::host::host(cx)
+                {
+                    host.forget_canvas(this.model.project_id(), id, cx);
+                }
+                this.model.remove(id);
+            }))
             .on_layout(|layout, _, _| LEFT.set((layout, LEFT.get().1)))
             .on_filter(|filter, _, _| LEFT.set((LEFT.get().0, filter)))
     }

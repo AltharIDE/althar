@@ -69,7 +69,7 @@ pub struct Line {
     /// The part it was painted in, the innermost.
     pub node: Option<u64>,
     pub layer: usize,
-    mask: Bounds<Pixels>,
+    pub mask: Bounds<Pixels>,
     height: Pixels,
 }
 
@@ -360,6 +360,15 @@ impl Page {
             self.says(at, &mut said);
         }
         said
+    }
+
+    /// The element a component is drawn as, where it is a component's own root: what its consumer made with nothing but
+    /// the component in it, in the same box.
+    pub fn worn(&self, at: usize) -> Option<usize> {
+        let outer = self.dom[at].parent?;
+        let alone = (0..self.dom.len()).all(|one| one == at || self.dom[one].parent != Some(outer));
+        (alone && self.dom[outer].bounds == self.dom[at].bounds && self.dom[outer].text.is_empty())
+            .then_some(outer)
     }
 
     /// Whether an element of the CSS engine's is a span set in another's line of text ([`with_spans`]).

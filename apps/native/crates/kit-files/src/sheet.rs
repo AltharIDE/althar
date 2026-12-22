@@ -247,8 +247,11 @@ impl SheetView {
                             .style("overflow", "hidden")
                             .style("line-height", "16px")
                             .child(
+                                // A block, so the cell is in its row for a screen reader: of two spans set in a line,
+                                // neither holds the other's node. It is out of sight either way.
                                 El::new()
                                     .tag("span")
+                                    .style("display", "block")
                                     .on(div()
                                         .id((id.clone(), format!("row {row}")))
                                         .role(Role::Row)
