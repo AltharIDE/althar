@@ -49,6 +49,8 @@ pub struct Transform {
     pub x: Len,
     pub y: Len,
     pub scale: f32,
+    /// `scaleX()`, where it isn't a mirror: how wide a box is drawn, against the width it is laid out at.
+    pub across: f32,
     /// `rotate()`, in quarter turns clockwise: -1 for `-90deg`.
     pub turns: i8,
 }
@@ -58,6 +60,7 @@ impl Transform {
         x: Len::Px(0.),
         y: Len::Px(0.),
         scale: 1.,
+        across: 1.,
         turns: 0,
     };
 }
@@ -377,6 +380,7 @@ fn transform(terms: &[Term], reading: &Reading) -> Option<Transform> {
             ("scale", 2) if number(&args[0]) == number(&args[1]) => {
                 found.scale *= number(&args[0])?
             }
+            ("scalex", 1) if number(&args[0])? >= 0. => found.across *= number(&args[0])?,
             // A move written after a turn is along the turned axes, which isn't read.
             ("translate" | "translatex" | "translatey" | "translate3d", _) if found.turns != 0 => {
                 return None;

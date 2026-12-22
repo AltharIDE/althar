@@ -105,6 +105,11 @@ const PARTS: &[(&str, &str, MakePart)] = &[
         "FailedLogs",
         super::failed_logs::part,
     ),
+    (
+        "src/thread/ReviewLine/ReviewLine.tsx",
+        "ReviewLine",
+        super::review_line::part,
+    ),
     ("src/thread/Round/Round.tsx", "Round", super::round::part),
     (
         "src/thread/CodeBlock/CodeBlock.tsx",

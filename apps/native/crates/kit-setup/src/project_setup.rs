@@ -1,8 +1,8 @@
 //! `setup/ProjectSetup`: what a new project's setup is made of, in pieces a screen lays out. Here is what a project
 //! that has repositories already reuses to clone one more ([`SetupRepositories`], which `RepositoryClone` stands
 //! on): the repositories on the code hosts connected, found as it is typed, each a row to choose; a host not
-//! connected yet offered where the list would be. Its hosts that list fewer repositories than their account has
-//! (`limited`, `onWiden`) aren't ported yet.
+//! connected yet offered where the list would be. A host that lists fewer repositories than its account has says so
+//! under the list, with where it is let reach more ([`SetupLimited`]).
 //!
 //! The rest is in the modules under it, none with a story of its own: `pieces` has a section with how it is going
 //! ([`SetupSection`]), a few choices as rows on one sheet ([`SetupPicks`], [`SetupPick`], [`SetupConnectRow`],
@@ -60,6 +60,36 @@ pub struct SetupHost {
     pub connected: bool,
     /// How it connects, said where it isn't yet: in the browser, or with a token.
     pub how: SharedString,
+}
+
+/// What limits a host's list: a token made for some repositories, or an app installed on some.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum LimitedBy {
+    Token,
+    App,
+}
+
+impl LimitedBy {
+    fn as_str(self) -> &'static str {
+        match self {
+            LimitedBy::Token => "token",
+            LimitedBy::App => "app",
+        }
+    }
+}
+
+/// A host that lists fewer repositories than its account has.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SetupLimited {
+    /// The host, by its id among those offered.
+    pub host: SharedString,
+    pub by: LimitedBy,
+    /// Where it is let reach more; `None` where that isn't known.
+    pub url: Option<SharedString>,
+    /// The one owner a token is for, whose repositories it was given some or all of.
+    pub owner: Option<SharedString>,
 }
 
 /// A repository on a connected host, to clone, or to add where it is on this computer already.
@@ -150,7 +180,10 @@ pub struct SetupRepositories {
     on_query: Option<Named>,
     on_choose: Option<Named>,
     on_connect: Option<Named>,
+    on_widen: Option<Widen>,
 }
+
+type Widen = Rc<dyn Fn(&SetupLimited, &mut Window, &mut App)>;
 
 impl SetupRepositories {
     pub fn new(
@@ -177,7 +210,23 @@ impl SetupRepositories {
             on_query: None,
             on_choose: None,
             on_connect: None,
+            on_widen: None,
         }
+    }
+
+    /// The hosts that list fewer than their account has.
+    pub fn limited(mut self, limited: Vec<SetupLimited>) -> SetupRepositories {
+        self.limited = limited;
+        self
+    }
+
+    /// Where a host is let reach more was asked for.
+    pub fn on_widen(
+        mut self,
+        on: impl Fn(&SetupLimited, &mut Window, &mut App) + 'static,
+    ) -> SetupRepositories {
+        self.on_widen = Some(Rc::new(on));
+        self
     }
 
     /// The hosts whose repositories couldn't be read, by id.
@@ -795,6 +844,38 @@ impl RenderOnce for SetupRepositories {
                 })
         });
 
+        let limited: Vec<El> = self
+            .limited
+            .into_iter()
+            .filter(|_| !walking)
+            .filter_map(|one| {
+                let host = hosts
+                    .iter()
+                    .find(|host| host.id == one.host && host.connected)?;
+                let mut words = El::new().tag("span").text(format!(
+                    "{} ",
+                    t.limited(&host.name, one.by.as_str(), one.owner.as_deref())
+                ));
+                if let (Some(_), Some(on_widen)) = (&one.url, self.on_widen.clone()) {
+                    let widen = t.widen(one.by.as_str());
+                    words = words.inline(
+                        LinkButton::new(sub(&id, format!("widen-{}", one.host)), widen)
+                            .on_click(move |_, window, cx| on_widen(&one, window, cx)),
+                    );
+                }
+                Some(
+                    el(&STYLES, "limited")
+                        .tag("p")
+                        .child(
+                            El::new()
+                                .tag("svg")
+                                .styling(Icon::new(IconName::Info).size(13.)),
+                        )
+                        .child(words),
+                )
+            })
+            .collect();
+
         let has_actions = self.actions.is_some();
         let (unread_alone, unread_foot) = if has_actions {
             (None, unread)
@@ -881,6 +962,7 @@ mod tests {
         connecting: Option<&'static str>,
         actions: bool,
         retries: bool,
+        limited: Vec<Value>,
     }
 
     impl Default for Given {
@@ -896,6 +978,7 @@ mod tests {
                 connecting: None,
                 actions: false,
                 retries: false,
+                limited: Vec::new(),
             }
         }
     }
@@ -906,6 +989,7 @@ mod tests {
         typed: Rc<RefCell<Vec<String>>>,
         connected: Rc<RefCell<Vec<String>>>,
         retried: Count,
+        widened: Rc<RefCell<Vec<String>>>,
     }
 
     fn list<'a>(
@@ -943,6 +1027,12 @@ mod tests {
                 .on_query(move |query, _, _| typed.borrow_mut().push(query.to_string()))
                 .on_choose(move |id, _, _| chosen.borrow_mut().push(id.to_string()))
                 .on_connect(move |id, _, _| connected.borrow_mut().push(id.to_string()));
+            let widened = heard.widened.clone();
+            list = list
+                .limited(
+                    serde_json::from_value(Value::Array(given.limited)).expect("what limits them"),
+                )
+                .on_widen(move |one, _, _| widened.borrow_mut().push(one.host.to_string()));
             if given.retries {
                 list = list.on_retry(move |_, _| retried.bump());
             }
@@ -1229,5 +1319,53 @@ mod tests {
             .filter(|name| name.starts_with("Chosen "))
             .collect();
         assert_eq!(chosen, ["Chosen kestrel/web"]);
+    }
+
+    #[test]
+    fn says_a_host_lists_only_what_it_was_given_with_where_it_reaches_more() {
+        let limited = |by: &str, url: Value, owner: Value| json!({ "host": "github", "by": by, "url": url, "owner": owner });
+        let url = json!("https://github.com/settings/installations");
+        let said = |one: Vec<Value>| {
+            let heard = Heard::default();
+            let mut app = app();
+            app.update(gpui_kit::base::init);
+            let given = Given {
+                limited: one,
+                ..Given::default()
+            };
+            let cx = list(&mut app, given, &heard);
+            let words = lines(cx).join(" ");
+            let buttons: Vec<String> = of_role(cx, Role::Button)
+                .iter()
+                .filter_map(|node| node.node.label().map(str::to_string))
+                .collect();
+            if let Some(widen) = of_role(cx, Role::Button).iter().find(|node| {
+                matches!(
+                    node.node.label(),
+                    Some("Give it more" | "Install it on more")
+                )
+            }) {
+                click(widen.bounds.center(), cx);
+                assert_eq!(*heard.widened.borrow(), ["github"]);
+            }
+            (words, buttons)
+        };
+
+        let (words, buttons) = said(vec![limited("token", url.clone(), Value::Null)]);
+        assert!(words.contains("Only the repositories your GitHub token was given are listed."));
+        assert!(buttons.iter().any(|one| one == "Give it more"));
+        let (words, buttons) = said(vec![limited("app", url.clone(), Value::Null)]);
+        assert!(words.contains("GitHub app is installed on"));
+        assert!(buttons.iter().any(|one| one == "Install it on more"));
+        // A token for one owner says whose.
+        let (words, _) = said(vec![limited("token", url, json!("balazs"))]);
+        assert!(words.contains("balazs’s repositories"));
+        // Where it isn't known where it reaches more, it is said alone; a host not connected says nothing.
+        let (words, buttons) = said(vec![
+            limited("token", Value::Null, Value::Null),
+            json!({ "host": "gitlab", "by": "token", "url": null, "owner": null }),
+        ]);
+        assert!(!buttons.iter().any(|one| one == "Give it more"));
+        assert!(!words.contains("your GitLab token"));
     }
 }

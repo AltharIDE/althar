@@ -11,6 +11,7 @@
 use std::rc::Rc;
 
 use althar_kit::{
+    aria::{Aria, AriaExt as _},
     observe::{DomSaid, Observe as _},
     primitives::Code,
     slot::Slotted,
@@ -453,6 +454,16 @@ fn accessible(
     }
     if let Some(description) = props.get("aria-description").and_then(Value::str) {
         part = part.aria_description(description.to_owned());
+    }
+    // An alert is read out as it appears, as a browser has it.
+    if role == Role::Alert {
+        return part
+            .aria(Aria {
+                live: Some(gpui_kit::accesskit::Live::Assertive),
+                ..Aria::default()
+            })
+            .observe()
+            .into_any_element();
     }
     finish(part)
 }

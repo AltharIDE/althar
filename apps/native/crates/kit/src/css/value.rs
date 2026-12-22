@@ -364,6 +364,14 @@ impl Css {
             self.vars.push((name.into(), value.into()));
             return;
         }
+        // The app's lines run from left to right, so where a line ends is its right.
+        let name = match name {
+            "inset-inline-start" => "left",
+            "inset-inline-end" => "right",
+            "inset-block-start" => "top",
+            "inset-block-end" => "bottom",
+            name => name,
+        };
         let done = match value {
             "inherit" => self.inherit(name),
             "unset" | "revert" | "revert-layer" => self.unset(name),
@@ -2646,6 +2654,14 @@ mod tests {
         assert_eq!(turns("translateY(-50%) rotate(0.75turn)"), Some(3));
         assert_eq!(turns("rotate(-20deg)"), None);
         assert_eq!(turns("rotate(360deg)"), None);
+        // One axis alone, and never a mirror.
+        let across = |value: &str| {
+            let mut css = Css::default();
+            css.declare("transform", value, &reading);
+            css.extra.transform.map(|transform| transform.across)
+        };
+        assert_eq!(across("scaleX(0.3)"), Some(0.3));
+        assert_eq!(across("scaleX(-1)"), None);
         assert_eq!(turns("rotate(90deg) translateX(4px)"), None);
         let mut css = Css::default();
         css.declare("rotate", "180deg", &reading);
@@ -2668,6 +2684,14 @@ mod tests {
         css.declare("rotate", "45deg", &reading);
         assert_eq!(css.unread.len(), 3);
         assert_eq!(css.extra.rotate, Some(2));
+    }
+
+    #[test]
+    fn reads_an_inset_by_the_way_the_line_runs() {
+        assert_eq!(
+            read(&[("inset-inline-end", "4px"), ("inset-block-start", "2px")]),
+            read(&[("right", "4px"), ("top", "2px")])
+        );
     }
 
     /// A string's escapes are the characters they stand for, and `attr()` names what the element says itself.

@@ -184,7 +184,12 @@ impl RenderOnce for BranchChip {
         el(&STYLES, "chip")
             .refine(&self.style)
             .child(svg(Icon::new(IconName::Branch).size(GLYPH)))
-            .child(el(&STYLES, "name").tag("span").text(props.name))
+            .child(
+                el(&STYLES, "name")
+                    .tag("span")
+                    .attr("title", props.name.clone())
+                    .text(props.name),
+            )
             .when(counted(props.add, props.del), |chip| {
                 chip.child(sized(props.add, props.del))
             })
@@ -241,6 +246,7 @@ impl RenderOnce for FileChips {
                     .child(
                         // `Path`'s own root is `min-width: 0; overflow: hidden`, as `Path.module.css` says.
                         el(&STYLES, "path")
+                            .attr("title", file.path.clone())
                             .style("min-width", "0")
                             .style("overflow", "hidden")
                             .element(
