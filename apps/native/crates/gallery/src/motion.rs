@@ -633,6 +633,19 @@ fn file(
                             };
                             (by(0, size.width), by(1, size.height))
                         }
+                        // A loop that says where its round starts says its own move from there: what a change of its
+                        // size moves it by too.
+                        true if looped.from != (0., 0.)
+                            && let Some((across, down)) = looped.shift =>
+                        {
+                            let (now, then) = (row.laid.size, rest.laid.size);
+                            (
+                                across * f32::from(now.width)
+                                    + looped.from.0 * f32::from(now.width - then.width),
+                                down * f32::from(now.height)
+                                    + looped.from.1 * f32::from(now.height - then.height),
+                            )
+                        }
                         true => {
                             let within = |row: &Row, read: &HashMap<Key, Row>| {
                                 let at = centre(row.bounds);

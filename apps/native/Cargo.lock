@@ -392,6 +392,7 @@ dependencies = [
  "althar-words",
  "gpui-kit",
  "serde",
+ "serde_json",
 ]
 
 [[package]]
