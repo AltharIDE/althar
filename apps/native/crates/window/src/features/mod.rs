@@ -6,6 +6,7 @@
 pub mod accounts;
 pub mod board;
 pub mod connections;
+pub mod edge;
 pub mod elsewhere;
 pub mod finder;
 pub mod foot;
