@@ -4,10 +4,11 @@
 use std::rc::Rc;
 
 use althar_client::Workspace;
-use althar_contract::AgentStatus;
+use althar_contract::{AgentModels, AgentStatus};
 use althar_kit_composer::model_browser::{
     Failed, ModelBrowser, ModelBrowserProps, RuntimeInfo as KitRuntime,
 };
+use althar_kit_composer::model_pick::ModelPick;
 use althar_words::words;
 use gpui_kit::{App, ElementId, SharedString, Window};
 
@@ -15,7 +16,8 @@ use super::catalog::{
     Catalog, Keeping, ModelPrefs, catalog_of, default_effort_of, default_pins, effort_id,
     toggle_pin, without_model,
 };
-use super::choice::{choice_of, key_of};
+use super::choice::{Choice, choice_of, key_of};
+use super::view::{OnChoice, choice_picked};
 use crate::data::models::Models;
 use crate::model::{Scope, State};
 use crate::shared::thread::kit;
@@ -178,6 +180,80 @@ impl ModelsBrowser {
                     retries.change(change, &name);
                 }
             })
+    }
+}
+
+/// What a picker's browser was opened on.
+#[derive(Clone)]
+struct Opened {
+    known: Rc<Vec<AgentModels>>,
+    agents: Rc<Vec<AgentStatus>>,
+    value: Choice,
+    on_change: OnChoice,
+}
+
+/// The browser behind a screen's pickers, one open at a time: each offers every model and to make its effort the model's
+/// default, and the screen draws what is open ([`Browsing::over`]). Clones are the same.
+#[derive(Clone)]
+pub struct Browsing {
+    browser: ModelsBrowser,
+    open: State<Option<Opened>>,
+}
+
+impl Browsing {
+    pub fn new(workspace: &Rc<Workspace>, saved: &Saved, scope: &Scope) -> Browsing {
+        Browsing {
+            browser: ModelsBrowser::new(workspace, saved, scope),
+            open: State::new(None, scope),
+        }
+    }
+
+    /// `picker`, of `value`, with every model behind it.
+    pub fn offer(
+        &self,
+        picker: ModelPick,
+        known: &[AgentModels],
+        agents: &[AgentStatus],
+        value: &Choice,
+        on_change: OnChoice,
+    ) -> ModelPick {
+        let opened = Opened {
+            known: Rc::new(known.to_vec()),
+            agents: Rc::new(agents.to_vec()),
+            value: value.clone(),
+            on_change,
+        };
+        let open = self.open.clone();
+        let picker = picker.on_browse(move |_, _| open.set(Some(opened.clone())));
+        // An agent's own default, whose model isn't known, has no effort of its own to keep.
+        if value.model.is_none() {
+            return picker;
+        }
+        let key = key_of(&value.agent_id, value.model.as_deref());
+        let browser = self.browser.clone();
+        picker.on_make_default(move |effort, _, _| browser.make_default(&key, &effort))
+    }
+
+    /// The browser, while one is open, over the screen.
+    pub fn over(&self, id: impl Into<ElementId>) -> Option<ModelBrowser> {
+        let opened = self.open.cloned()?;
+        let key = key_of(&opened.value.agent_id, opened.value.model.as_deref());
+        let browse = Browse {
+            agents: &opened.agents.clone(),
+            without: None,
+            value: &key,
+        };
+        let (picks, closes) = (self.open.clone(), self.open.clone());
+        Some(self.browser.view(
+            id,
+            &browse,
+            move |key, window, cx| {
+                let next = choice_picked(&opened.known, &opened.agents, &opened.value, key);
+                picks.set(None);
+                (opened.on_change)(next, window, cx);
+            },
+            move |_, _| closes.set(None),
+        ))
     }
 }
 
