@@ -133,6 +133,7 @@ enum Under {
 struct Drawn {
     bounds: Bounds<ScaledPixels>,
     order: DrawOrder,
+    kind: PrimitiveKind,
     /// Where it is one opaque colour, and which.
     plain: Option<(Bounds<ScaledPixels>, Hsla)>,
 }
@@ -472,17 +473,11 @@ impl Scene {
 
     /// The colour of all that shows in `bounds` so far, where it is one: a plain box over all else there.
     fn flat_under(&self, bounds: Bounds<ScaledPixels>) -> Option<Hsla> {
-        let mut there = (self.drawn.iter()).filter(|it| !it.bounds.intersect(&bounds).is_empty());
-        let mut top = there.next()?;
-        // Whether two there have one place in the drawing order, so which shows isn't told by it.
-        let mut shared = false;
-        for it in there {
-            shared = shared && it.order <= top.order || it.order == top.order;
-            if it.order > top.order {
-                top = it;
-            }
-        }
-        let (whole, colour) = top.plain.filter(|_| !shared)?;
+        // Of those with one place in the drawing order, the kind drawn last is on top, and of a kind the last painted.
+        let (whole, colour) = (self.drawn.iter())
+            .filter(|it| !it.bounds.intersect(&bounds).is_empty())
+            .max_by_key(|it| (it.order, it.kind))?
+            .plain?;
         (whole.intersect(&bounds) == bounds).then_some(colour)
     }
 
@@ -1007,6 +1002,7 @@ impl Scene {
             self.drawn.push(Drawn {
                 bounds: primitive.clipped_bounds(),
                 order,
+                kind: primitive.kind(),
                 plain: match &primitive {
                     Primitive::Quad(quad) => quad.plain(),
                     _ => None,
@@ -3053,6 +3049,24 @@ mod tests {
         assert_eq!(drawn(&mut scene), ["1.00", "1.00", "1.00", "0.25"]);
         let laid = scene.quads[3].bounds;
         assert_eq!((laid.left().0, laid.right().0), (10., 30.));
+
+        // The last box painted there is the one that shows, though boxes share a place in the drawing order.
+        let mut scene = Scene::default();
+        scene.insert_primitive(solid(0., 0., 100.));
+        scene.insert_primitive(Quad {
+            background: crate::blue().into(),
+            ..solid(0., 5., 90.)
+        });
+        scene.start_group(0.75, None);
+        scene.insert_primitive(solid(10., 10., 20.));
+        scene.insert_primitive(solid(15., 15., 5.));
+        scene.end_group();
+        assert_eq!(drawn(&mut scene).last().map(String::as_str), Some("0.25"));
+        let laid = scene
+            .quads
+            .last()
+            .and_then(|quad| quad.background.as_solid());
+        assert_eq!(laid, Some(crate::blue().opacity(0.25)));
 
         // Not where something else shows there, or it is seen through, or its corner is there.
         let seen_through = Quad {

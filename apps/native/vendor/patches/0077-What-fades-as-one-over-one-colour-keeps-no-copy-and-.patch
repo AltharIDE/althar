@@ -11,13 +11,13 @@ Where more shows under it, WGPU drew the frame into a texture as large as the wi
 a group keeps are made of the window's own texture instead, where the platform lets it be copied from. A blur samples
 what is under it, so a frame with one is drawn as it was. Each pipeline is made as it is first taken.
 ---
- gpui/src/scene.rs                       | 173 ++++++++++++++++++++----
- gpui_renderer_wgpu/src/backdrop.rs      | 140 ++++++++++++-------
+ gpui/src/scene.rs                       | 187 ++++++++++++++++++++----
+ gpui_renderer_wgpu/src/backdrop.rs      | 140 +++++++++++-------
  gpui_renderer_wgpu/src/wgpu_renderer.rs |  20 ++-
- 3 files changed, 252 insertions(+), 81 deletions(-)
+ 3 files changed, 266 insertions(+), 81 deletions(-)
 
 diff --git a/gpui/src/scene.rs b/gpui/src/scene.rs
-index 98d3439..7362967 100644
+index 98d3439..880346e 100644
 --- a/gpui/src/scene.rs
 +++ b/gpui/src/scene.rs
 @@ -94,6 +94,8 @@ pub struct Scene {
@@ -29,7 +29,7 @@ index 98d3439..7362967 100644
      /// How many groups are drawn as one, and so how many copies of what is under one a renderer keeps.
      pub kept: usize,
      /// What the backdrops that lay such a copy back draw ([`BackdropKind::LayBack`]).
-@@ -114,8 +116,25 @@ struct Group {
+@@ -114,8 +116,26 @@ struct Group {
      faded: FadedGroup,
      /// Where it starts among the operations.
      at: usize,
@@ -52,12 +52,13 @@ index 98d3439..7362967 100644
 +struct Drawn {
 +    bounds: Bounds<ScaledPixels>,
 +    order: DrawOrder,
++    kind: PrimitiveKind,
 +    /// Where it is one opaque colour, and which.
 +    plain: Option<(Bounds<ScaledPixels>, Hsla)>,
  }
  
  /// The colour of what is painted across the window, in device pixels: a gradient text is filled with.
-@@ -316,7 +335,7 @@ impl Scene {
+@@ -316,7 +336,7 @@ impl Scene {
  
      /// Starts what fades as one, until [`Self::end_group`]: where nothing in it is over another, each thing is drawn as
      /// opaque as it is there. Else what is under it is kept, it is drawn whole, and what was under it is laid back over it,
@@ -66,7 +67,7 @@ index 98d3439..7362967 100644
      pub(crate) fn start_group(&mut self, opacity: f32, fade: Option<Fade>) {
          let faded = FadedGroup {
              opacity,
-@@ -326,7 +345,7 @@ impl Scene {
+@@ -326,7 +346,7 @@ impl Scene {
          self.groups.push(Group {
              faded: faded.clone(),
              at: self.paint_operations.len(),
@@ -75,7 +76,7 @@ index 98d3439..7362967 100644
          });
          self.paint_operations
              .push(PaintOperation::StartGroup(faded));
-@@ -393,42 +412,78 @@ impl Scene {
+@@ -393,42 +413,72 @@ impl Scene {
  
      /// Starts a group as the scene is put together again.
      fn regroup(&mut self, faded: &FadedGroup) {
@@ -155,22 +156,16 @@ index 98d3439..7362967 100644
 +
 +    /// The colour of all that shows in `bounds` so far, where it is one: a plain box over all else there.
 +    fn flat_under(&self, bounds: Bounds<ScaledPixels>) -> Option<Hsla> {
-+        let mut there = (self.drawn.iter()).filter(|it| !it.bounds.intersect(&bounds).is_empty());
-+        let mut top = there.next()?;
-+        // Whether two there have one place in the drawing order, so which shows isn't told by it.
-+        let mut shared = false;
-+        for it in there {
-+            shared = shared && it.order <= top.order || it.order == top.order;
-+            if it.order > top.order {
-+                top = it;
-+            }
-+        }
-+        let (whole, colour) = top.plain.filter(|_| !shared)?;
++        // Of those with one place in the drawing order, the kind drawn last is on top, and of a kind the last painted.
++        let (whole, colour) = (self.drawn.iter())
++            .filter(|it| !it.bounds.intersect(&bounds).is_empty())
++            .max_by_key(|it| (it.order, it.kind))?
++            .plain?;
 +        (whole.intersect(&bounds) == bounds).then_some(colour)
      }
  
      fn insert_backdrop(&mut self, kind: BackdropKind, bounds: Bounds<ScaledPixels>) {
-@@ -448,7 +503,7 @@ impl Scene {
+@@ -448,7 +498,7 @@ impl Scene {
  
      /// The groups being painted that aren't drawn as one: how opaque all in them is, and what else fades it.
      fn fading(&self) -> Option<(f32, SmallVec<[&Fade; 2]>)> {
@@ -179,7 +174,7 @@ index 98d3439..7362967 100644
          let first = each.next()?;
          let mut opacity = first.faded.opacity;
          let mut fades: SmallVec<[&Fade; 2]> = first.faded.fade.iter().collect();
-@@ -935,6 +990,10 @@ impl Scene {
+@@ -935,6 +985,10 @@ impl Scene {
              | Primitive::NativeView(_) => return,
          };
          self.push_primitive(posed(&self.loops, &[], &looped), order);
@@ -190,7 +185,7 @@ index 98d3439..7362967 100644
          let mut within = Some(looped.within);
          while let Some(one) = within {
              self.loops[one].painted += 1;
-@@ -944,6 +1003,16 @@ impl Scene {
+@@ -944,6 +998,17 @@ impl Scene {
      }
  
      fn push_primitive(&mut self, primitive: Primitive, order: DrawOrder) {
@@ -198,6 +193,7 @@ index 98d3439..7362967 100644
 +            self.drawn.push(Drawn {
 +                bounds: primitive.clipped_bounds(),
 +                order,
++                kind: primitive.kind(),
 +                plain: match &primitive {
 +                    Primitive::Quad(quad) => quad.plain(),
 +                    _ => None,
@@ -207,7 +203,7 @@ index 98d3439..7362967 100644
          match primitive {
              Primitive::Backdrop(backdrop) => self.backdrops.push(Backdrop { order, ..backdrop }),
              Primitive::Shadow(shadow) => self.shadows.push(Shadow { order, ..shadow }),
-@@ -1049,6 +1118,7 @@ impl Scene {
+@@ -1049,6 +1114,7 @@ impl Scene {
              for range in order {
                  stacked.replay(range, self);
              }
@@ -215,7 +211,7 @@ index 98d3439..7362967 100644
              stacked.paint_operations = std::mem::take(&mut self.paint_operations);
              *self = stacked;
          }
-@@ -2294,6 +2364,25 @@ pub struct Quad {
+@@ -2294,6 +2360,25 @@ pub struct Quad {
      pub rounding: Rounding,
  }
  
@@ -241,7 +237,7 @@ index 98d3439..7362967 100644
  impl From<Quad> for Primitive {
      fn from(quad: Quad) -> Self {
          Primitive::Quad(quad)
-@@ -2954,17 +3043,51 @@ mod tests {
+@@ -2954,17 +3039,69 @@ mod tests {
          scene.end_group();
          assert_eq!(drawn(&mut scene), ["1.00", "0.75", "0.75"]);
  
@@ -255,6 +251,24 @@ index 98d3439..7362967 100644
 +        assert_eq!(drawn(&mut scene), ["1.00", "1.00", "1.00", "0.25"]);
 +        let laid = scene.quads[3].bounds;
 +        assert_eq!((laid.left().0, laid.right().0), (10., 30.));
++
++        // The last box painted there is the one that shows, though boxes share a place in the drawing order.
++        let mut scene = Scene::default();
++        scene.insert_primitive(solid(0., 0., 100.));
++        scene.insert_primitive(Quad {
++            background: crate::blue().into(),
++            ..solid(0., 5., 90.)
++        });
++        scene.start_group(0.75, None);
++        scene.insert_primitive(solid(10., 10., 20.));
++        scene.insert_primitive(solid(15., 15., 5.));
++        scene.end_group();
++        assert_eq!(drawn(&mut scene).last().map(String::as_str), Some("0.25"));
++        let laid = scene
++            .quads
++            .last()
++            .and_then(|quad| quad.background.as_solid());
++        assert_eq!(laid, Some(crate::blue().opacity(0.25)));
 +
 +        // Not where something else shows there, or it is seen through, or its corner is there.
 +        let seen_through = Quad {
