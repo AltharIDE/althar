@@ -82,8 +82,9 @@ impl RenderOnce for BackButton {
             .child(Icon::new(IconName::ChevronL).size(11.))
             .when(pointer.focus_visible, |button| {
                 button.child(focus_ring(99., FOCUS_OFFSET, cx))
-            })
-            .observe();
+            });
+        crate::observe::say_colours(Some(background), ink);
+        let button = button.observe();
         Tooltip::new(
             (id, "tip"),
             scaled(button, scale).into_any_element(),
