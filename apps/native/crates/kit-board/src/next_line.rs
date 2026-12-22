@@ -1663,7 +1663,10 @@ mod tests {
         after(Duration::from_millis(300), cx);
         assert!((top_of("c", cx) - (tops[2] - 41.)).abs() < 0.5);
         release(below(from, 150.), cx);
-        // Its bottom edge ends where c's does: b and c, 150 pixels and their rules, above it.
+        // It glides there from where it was let go. Its bottom edge ends where c's does: b and c, 150 pixels and their
+        // rules, above it.
+        assert!((top_of("a", cx) - (tops[0] + 150.)).abs() < 0.5);
+        after(LAND - Duration::from_millis(5), cx);
         assert!((top_of("a", cx) - (tops[2] + 60. - 40.)).abs() < 0.5);
         settle(cx);
         assert_eq!(*rig.moves.borrow(), vec![("a".to_string(), 2)]);
