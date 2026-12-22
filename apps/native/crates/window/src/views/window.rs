@@ -14,6 +14,8 @@ use std::time::{Duration, Instant};
 
 use althar_client::{HERE, NotMoved, Standing, Stop, Workspaces};
 use althar_contract::ProjectSummary;
+use althar_kit::text::Typed as _;
+use althar_kit::theme::ActiveTheme as _;
 use althar_store::wire::CollectionKey;
 use althar_words::words;
 use futures_lite::future::{BoxedLocal, FutureExt};
@@ -108,6 +110,8 @@ type Asks = Rc<dyn Fn(Ask, &mut App)>;
 
 pub struct WindowView {
     workspaces: Rc<Workspaces>,
+    /// The window's own buttons in its bar, as the desktop has them.
+    pub(super) chrome: super::WindowChrome,
     /// Each workspace whose store is open, said changed as it moves.
     lives: HashMap<String, (Entity<Live>, Subscription)>,
     navigator: Navigator,
@@ -173,6 +177,7 @@ impl WindowView {
         });
         let mut window = WindowView {
             workspaces: workspaces.clone(),
+            chrome: super::WindowChrome::default(),
             lives: HashMap::new(),
             navigator: Navigator::new(),
             tabs: Tabs::new(saved.clone()),
@@ -683,7 +688,7 @@ impl WindowView {
         self.first_screen(cx);
     }
 
-    fn tabs(&self, cx: &App) -> impl IntoElement + use<> {
+    fn tabs(&self, window: &Window, cx: &App) -> impl IntoElement + use<> {
         use althar_kit_chrome::project_tabs::{ProjectTab, ProjectTabs, ProjectTabsProps};
         let asked = self.navigator.asked();
         let workspace = asked.workspace.clone();
@@ -742,12 +747,16 @@ impl WindowView {
                 .then(|| asked.project_id().map(|id| id.to_owned().into()))
                 .flatten(),
             tabs,
+            lights: self.chrome.lights_in(window),
+            controls: self.chrome.controls.clone(),
+            maximized: window.is_maximized(),
             ..ProjectTabsProps::default()
         };
         let places = Rc::new(places);
         let (selecting, closing) = (self.goes.clone(), self.goes.clone());
         let closes = places.clone();
-        ProjectTabs::new("tabs", props)
+        self.chrome
+            .wired(ProjectTabs::new("tabs", props))
             .on_select(move |id, _, cx| {
                 let place = match id {
                     None => Some(home.clone()),
@@ -1012,7 +1021,7 @@ fn centred(title: String, lines: Vec<String>, asks: Vec<gpui_kit::AnyElement>) -
 }
 
 impl Render for WindowView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<WindowView>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<WindowView>) -> impl IntoElement {
         let theme = theme();
         let root = div()
             .id("window")
@@ -1020,13 +1029,16 @@ impl Render for WindowView {
             .flex()
             .flex_col()
             .bg(colour(theme.n_2))
-            .text_size(style::text())
-            .line_height(style::line())
-            .text_color(colour(theme.t_1))
+            // The kit's root type, its face among it, which each part of the kit inherits.
+            .root_type(cx.theme())
             .on_key_down(cx.listener(Self::key_down));
         let workspace = self.navigator.asked().workspace.clone();
         if let Some(opening) = self.opening(&workspace) {
-            return root.child(opening);
+            return root.child(opening).children(
+                self.chrome
+                    .bare_bar(window)
+                    .map(|bar| div().absolute().top_0().left_0().w_full().child(bar)),
+            );
         }
         // Where the bar has the workspaces' chip, it says these itself, with Reconnect beside it.
         let standing = self
@@ -1055,7 +1067,7 @@ impl Render for WindowView {
                 .map(|screen| screen.view().into_any_element())
                 .unwrap_or_else(|| div().into_any_element()),
         };
-        root.child(self.tabs(cx))
+        root.child(self.tabs(window, cx))
             .when(reconnecting, |root| {
                 // Its screens stay as they were, saying so, until it is back.
                 root.child(

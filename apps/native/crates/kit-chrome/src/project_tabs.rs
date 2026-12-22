@@ -663,7 +663,12 @@ impl RenderOnce for ProjectTabs {
         let mut strip = el(&STYLES, "strip")
             .tag("header")
             .id(id.clone())
-            .on(div().id(id.clone()).role(Role::Banner))
+            .on(crate::window_drag::drags(
+                div().id(id.clone()).role(Role::Banner),
+                &id,
+                window,
+                cx,
+            ))
             .observed()
             .attr("data-drag", "")
             .refine(&self.style);

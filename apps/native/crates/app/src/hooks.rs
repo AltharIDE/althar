@@ -323,9 +323,26 @@ async fn run(
             }
             None => Err("the app has no edge".into()),
         },
+        // What the edge shows: the sheet, or the island round the notch.
+        ["tray", "tree"] => match edge.and_then(|edge| edge.shown_window()) {
+            Some(window) => tree(window, cx),
+            None => Err("the edge shows nothing".into()),
+        },
+        // The pointer onto the island, or off it, as the watch on it says where there is one to move.
+        ["tray", "point", on] => match edge {
+            Some(edge) => {
+                cx.update(|cx| edge.point(*on == "on", cx));
+                Ok(json!({}))
+            }
+            None => Err("the app has no edge".into()),
+        },
         ["tray", "state"] => Ok(json!({
             "inTray": edge.is_some_and(|edge| edge.in_tray()),
             "sheetOpen": edge.is_some_and(|edge| edge.sheet_open()),
+            "island": edge.and_then(|edge| edge.island()).map(|stands| json!({
+                "visible": stands.visible,
+                "pointed": stands.pointed,
+            })),
         })),
         ["quit"] => {
             // Asked once this line is answered: the app may be gone before another is read.

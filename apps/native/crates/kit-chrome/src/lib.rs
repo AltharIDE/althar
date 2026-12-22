@@ -39,6 +39,7 @@ pub mod title_bar;
 pub mod update_ready;
 pub mod updates;
 pub mod window_buttons;
+pub mod window_drag;
 pub mod work_status;
 
 /// A handler told a yes or no: a part opened or closed, a switch turned.

@@ -162,3 +162,30 @@ jobs:
       # weight, and by how much (a passing test's words are kept back where the kit's whole suite runs).
       - if: ${{ !cancelled() }}
         run: cargo test --locked --release -p althar-kit --features test-support --test directwrite -- --nocapture
+
+  # WSL as it is, not a stand-in for it: a distribution on the runner, listed, run in, copied into and kept running as a
+  # workspace there is (crates/shell/tests/wsl_live.rs). WSL 1, which a runner with no nested virtualisation has.
+  wsl:
+    name: WSL with a real distribution
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'push'
+    runs-on: windows-2025
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: apps/native
+        shell: bash
+    env:
+      ALTHAR_WSL_DISTRO: Ubuntu-24.04
+      WSL_UTF8: '1'
+    steps:
+      - uses: actions/checkout@v5
+      - run: rustup show
+      - name: A distribution
+        timeout-minutes: 10
+        run: |
+          wsl.exe --version || true
+          wsl.exe --install "$ALTHAR_WSL_DISTRO" --no-launch --web-download --version 1 || wsl.exe --install "$ALTHAR_WSL_DISTRO" --no-launch
+          wsl.exe --list --verbose || true
+          # Its first run makes no user where it is given root: a fresh one's default, as Althar meets it.
+          wsl.exe --distribution "$ALTHAR_WSL_DISTRO" --user root --exec /bin/true
+      - run: cargo test --locked --release -p althar-shell --test wsl_live -- --ignored --nocapture

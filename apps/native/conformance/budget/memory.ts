@@ -16,11 +16,10 @@
  * them, each process's PSS and its parts, and what is its alone (USS). A sample still counts the programs outside the
  * app that run its executable (`foreign`), as PSS reads low while they run.
  *
- * Linux reads /proc. macOS and Windows have their functions named and waiting to be filled in (`macFootprint`,
- * `windowsProcesses`, `windowsPrivateWorkingSet`): nothing else here changes for them.
+ * Linux reads /proc; macOS asks `ps` and `footprint`, and Windows its own management classes, through PowerShell.
  */
 
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { closeSync, openSync, readdirSync, readFileSync, readlinkSync, readSync } from 'node:fs'
 import { basename } from 'node:path'
 
@@ -86,8 +85,6 @@ export const MEASURE: string =
         : `none on ${process.platform}`
 
 const MIB = 1024
-
-const notYet = (what: string) => new Error(`${what} isn't measured here yet: fill it in, in conformance/budget/memory.ts.`)
 
 /* Linux */
 
@@ -231,7 +228,7 @@ const once = (each: ReadonlyArray<Frames | undefined>): Once | undefined => {
 
 /* macOS */
 
-/** Every process, from `ps`, without its executable. Not yet run on a Mac. */
+/** Every process, from `ps`, without its executable. */
 const macProcesses = (): ReadonlyArray<Proc> =>
   execFileSync('ps', ['-axo', 'pid=,ppid=,args='], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
     .split('\n')
@@ -239,34 +236,54 @@ const macProcesses = (): ReadonlyArray<Proc> =>
     .filter((found) => found !== null)
     .map((found) => ({ pid: Number(found[1]), ppid: Number(found[2]), command: found[3] ?? '' }))
 
-/**
- * A process's `phys_footprint`, what Activity Monitor's Memory column shows and macOS counts against it: from
- * `footprint --json <file> <pid>` (its `phys_footprint`, in bytes), or `proc_pid_rusage(pid, RUSAGE_INFO_V4)`'s
- * `ri_phys_footprint` through a small helper. Its detail, where `footprint` gives it: its dirty, swapped and
- * compressed memory, by kind (`IOKit`, `MALLOC_*`, `IOSurface`, `__DATA`).
- */
-const macFootprint = (_pid: number): Held | undefined => {
-  throw notYet('macOS’s phys_footprint')
+/** What `footprint` says a process holds, in MiB, out of its words: `Footprint: 123456789 B` in its head. */
+export const footprintIn = (said: string): number | undefined => {
+  const found = /Footprint:\s+(\d+)\s*B\b/i.exec(said)?.[1]
+  return found === undefined ? undefined : Number(found) / (MIB * MIB)
+}
+
+/** A process's `phys_footprint`, what Activity Monitor's Memory column shows and macOS counts against it. */
+const macFootprint = (pid: number): Held | undefined => {
+  const said = spawnSync('footprint', ['-f', 'bytes', '-p', String(pid)], { encoding: 'utf8' })
+  const mb = footprintIn(said.stdout)
+  if (mb !== undefined) return { mb, detail: {} }
+  // Gone while it was asked; anything else is a measure not taken, never a zero.
+  if (spawnSync('ps', ['-p', String(pid)]).status !== 0) return undefined
+  throw new Error(`footprint said nothing of ${pid}: ${said.stdout}${said.stderr}`)
 }
 
 /* Windows */
 
-/**
- * Every process, with its parent, command line and executable: `Get-CimInstance Win32_Process` (`ProcessId`,
- * `ParentProcessId`, `CommandLine`, `ExecutablePath`), through PowerShell once a sample, or `CreateToolhelp32Snapshot`
- * through a small helper.
- */
-const windowsProcesses = (): ReadonlyArray<Proc> => {
-  throw notYet('Windows’s process tree')
+/** What a PowerShell expression gives, as JSON: one thing comes alone, not in a list. */
+const powershell = <T>(expression: string): ReadonlyArray<T> => {
+  const said = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `${expression} | ConvertTo-Json -Compress`], {
+    encoding: 'utf8',
+    maxBuffer: 64 * 1024 * 1024,
+  }).trim()
+  if (said === '') return []
+  const parsed = JSON.parse(said) as T | ReadonlyArray<T>
+  return Array.isArray(parsed) ? (parsed as ReadonlyArray<T>) : [parsed as T]
 }
 
-/**
- * A process's private working set, Task Manager's Memory column: `PROCESS_MEMORY_COUNTERS_EX2.PrivateWorkingSetSize`
- * from `GetProcessMemoryInfo`, or the `\Process(*)\Working Set - Private` counter (`Win32_PerfFormattedData_PerfProc_Process`'s
- * `WorkingSetPrivate`, matched by `IDProcess`). Its detail: the shared working set beside it, not counted.
- */
-const windowsPrivateWorkingSet = (_pid: number): Held | undefined => {
-  throw notYet('Windows’s private working set')
+/** Every process, with its parent, its command line and its executable. */
+const windowsProcesses = (): ReadonlyArray<Proc> =>
+  powershell<{ ProcessId: number; ParentProcessId: number; CommandLine: string | null; ExecutablePath: string | null; Name: string }>(
+    'Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,CommandLine,ExecutablePath,Name',
+  ).map((one) => ({
+    pid: one.ProcessId,
+    ppid: one.ParentProcessId,
+    command: (one.CommandLine ?? one.Name).replaceAll('"', ''),
+    ...(one.ExecutablePath === null ? {} : { exe: one.ExecutablePath }),
+  }))
+
+/** A process's private working set, Task Manager's Memory column; and its whole working set beside it, not counted. */
+const windowsPrivateWorkingSet = (pid: number): Held | undefined => {
+  const [found] = powershell<{ WorkingSetPrivate: number | string; WorkingSet: number | string }>(
+    `Get-CimInstance Win32_PerfRawData_PerfProc_Process -Filter 'IDProcess=${pid}' | Select-Object WorkingSetPrivate,WorkingSet`,
+  )
+  if (found === undefined) return undefined
+  const mib = (bytes: number | string) => Number(bytes) / (MIB * MIB)
+  return { mb: mib(found.WorkingSetPrivate), detail: { rss: mib(found.WorkingSet) } }
 }
 
 /* Any platform */

@@ -67,7 +67,7 @@ impl QuitHooks for AppQuit {
     fn runtime_running(&self) -> bool {
         self.runtime.pid().is_some()
     }
-    /// The island round a Mac's notch isn't drawn (edge.rs): only the tray keeps Althar in reach.
+    /// The island is a Mac's alone, where closing the last window never quits: elsewhere the tray keeps Althar in reach.
     fn edge(&self) -> Option<Edge> {
         Some(Edge {
             notch_island: false,

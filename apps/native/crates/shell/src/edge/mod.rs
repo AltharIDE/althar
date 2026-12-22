@@ -4,11 +4,14 @@
 //! names the mark's picture and the tray's menu. The choice itself is kept with the preferences.
 
 use std::io::Read;
+use std::path::Path;
 use std::process::{Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
+
+use crate::preferences::file;
 
 /// Where Althar shows: round the notch, or as its mark in the menu bar.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -18,6 +21,26 @@ pub enum EdgePlace {
     Island,
     /// As its mark in the menu bar.
     Menu,
+}
+
+/// What the person's choice is kept under in desktop.json.
+const KEPT: &str = "edge";
+
+/// Where the person chose, out of `desktop.json`; where Althar starts for none, or what this version doesn't know.
+pub fn read_edge(profile: &Path) -> EdgePlace {
+    match file::read(profile).get(KEPT) {
+        Some(file::Json::String(kept)) if kept == "menu" => EdgePlace::Menu,
+        _ => EdgePlace::Island,
+    }
+}
+
+/// Keeps the person's choice.
+pub fn write_edge(profile: &Path, place: EdgePlace) -> std::io::Result<()> {
+    let place = match place {
+        EdgePlace::Island => "island",
+        EdgePlace::Menu => "menu",
+    };
+    file::write_value(profile, KEPT, &Value::from(place))
 }
 
 /// A screen's notch, in Electron's points: its top left, from the primary screen's, and its size.
@@ -502,6 +525,16 @@ pub fn tray_items(waiting: u64) -> Vec<TrayItem> {
 mod tests {
     use super::*;
     use std::cell::RefCell;
+
+    #[test]
+    fn keeps_where_the_person_chose_and_starts_round_the_notch() {
+        let profile = tempfile::tempdir().unwrap();
+        assert_eq!(read_edge(profile.path()), EdgePlace::Island);
+        write_edge(profile.path(), EdgePlace::Menu).unwrap();
+        assert_eq!(read_edge(profile.path()), EdgePlace::Menu);
+        std::fs::write(profile.path().join("desktop.json"), r#"{"edge":"moon"}"#).unwrap();
+        assert_eq!(read_edge(profile.path()), EdgePlace::Island);
+    }
 
     /// What osascript says on a MacBook Air 15 with a 27-inch screen beside it.
     const AIR_AND_SCREEN: &str = r#"[
