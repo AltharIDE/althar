@@ -92,6 +92,55 @@ pub fn enter(cef_dir: &Path, args: &cef::MainArgs) -> Result<(), String> {
     Ok(())
 }
 
+/// Has Chromium's rules let its processes read CEF, before it starts, in the browser's process alone. They let one read
+/// the bundle of the program that started it, where Chrome has its framework; Althar's is fetched into the profile, so
+/// that bundle is said to be CEF's folder, which holds all a page's processes read, and nothing of the person's. The
+/// rules ask it of `NSBundle` (`base::apple::MainBundlePath`), and Chromium asks it for nothing else here: CEF names its
+/// framework, its resources and its subprocesses by paths of their own.
+#[cfg(target_os = "macos")]
+pub fn let_in(cef_dir: &Path) {
+    use std::os::unix::ffi::OsStrExt as _;
+    use std::sync::OnceLock;
+
+    use objc2::runtime::{AnyObject, Imp, Sel};
+    use objc2::{class, msg_send, sel};
+
+    type BundlePath = extern "C-unwind" fn(&AnyObject, Sel) -> *mut AnyObject;
+    /// The folder, an `NSString` kept for as long as the process lasts, and what `NSBundle` had answered with.
+    static SAID: OnceLock<(usize, Imp)> = OnceLock::new();
+
+    extern "C-unwind" fn bundle_path(this: &AnyObject, selector: Sel) -> *mut AnyObject {
+        let Some((folder, was)) = SAID.get() else {
+            return std::ptr::null_mut();
+        };
+        // SAFETY: `NSBundle`'s own class method; and its own `bundlePath`, called as it was, for any other bundle.
+        unsafe {
+            let main: *const AnyObject = msg_send![class!(NSBundle), mainBundle];
+            if std::ptr::eq(this, main) {
+                return *folder as *mut AnyObject;
+            }
+            std::mem::transmute::<Imp, BundlePath>(*was)(this, selector)
+        }
+    }
+
+    let (Ok(folder), Some(method)) = (
+        std::ffi::CString::new(cef_dir.as_os_str().as_bytes()),
+        class!(NSBundle).instance_method(sel!(bundlePath)),
+    ) else {
+        return;
+    };
+    // SAFETY: the string is made and kept; `bundle_path` takes and gives what `bundlePath` does, and is put in its place
+    // on the process's one thread, once what it reads is there.
+    unsafe {
+        let folder: *mut AnyObject =
+            msg_send![class!(NSString), stringWithUTF8String: folder.as_ptr()];
+        let folder: *mut AnyObject = msg_send![folder, retain];
+        if SAID.set((folder as usize, method.implementation())).is_ok() {
+            method.set_implementation(std::mem::transmute::<BundlePath, Imp>(bundle_path));
+        }
+    }
+}
+
 /// Whether CEF's starter program started this one, with the sandbox it made. Cargo's own build of the helper has none.
 #[cfg(windows)]
 pub fn usable(_: &Path, made: *mut c_void) -> bool {
