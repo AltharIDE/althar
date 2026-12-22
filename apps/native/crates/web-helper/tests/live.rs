@@ -1233,6 +1233,25 @@ fn serve(body: &'static str) -> String {
     format!("http://127.0.0.1:{port}/")
 }
 
+/// A server that sends whoever asks on to `to`.
+fn redirecting(to: &'static str) -> String {
+    use std::io::{Read as _, Write as _};
+    let (listener, port) = listener();
+    std::thread::spawn(move || {
+        for connection in listener.incoming() {
+            let Ok(mut connection) = connection else {
+                continue;
+            };
+            let _ = connection.read(&mut [0u8; 4096]);
+            let _ = write!(
+                connection,
+                "HTTP/1.1 302 Found\r\nLocation: {to}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            );
+        }
+    });
+    format!("http://127.0.0.1:{port}/start")
+}
+
 fn web_for(name: &str, cache: &std::path::Path) -> Option<Web> {
     let cef = cef()?;
     let web = Web::new(
@@ -3251,6 +3270,21 @@ fn a_page_beside_the_conversation_goes_only_where_the_guards_let_it() {
         )
         .unwrap();
     assert_eq!(asked["result"]["value"], "denied, denied 1");
+    // A sign-in come to by a redirect starts again in the browser from what was asked for.
+    let redirects = redirecting("https://claude.ai/login?visit=1");
+    run(&format!("location.href = {}", json!(redirects)));
+    wait_for(
+        &events,
+        "the sign-in a redirect came to",
+        |event| matches!(event, PageEvent::Said(FromHelper::Outside { url, from: Some(from), .. }) if url.ends_with("?visit=1") && *from == redirects),
+    );
+    // The bar follows a page that moves itself without loading.
+    run("history.pushState(null, '', '/within')");
+    wait_for(
+        &events,
+        "the address the page gave itself",
+        |event| matches!(event, PageEvent::Said(FromHelper::Address { url, loading: false, can_back: true, .. }) if url.ends_with("/within")),
+    );
     // A pop-up opens in the same view.
     run(&format!("window.open({})", json!(format!("{url}next"))));
     wait_for(
@@ -3856,6 +3890,17 @@ fn the_person_s_bar_moves_an_owner_s_page_and_says_what_went_wrong() {
         std::thread::sleep(Duration::from_millis(100));
     }
 
+    // It is as dark as Althar is, whatever the system is: open already, and opened after.
+    let dark = "matchMedia('(prefers-color-scheme: dark)').matches";
+    for (now, said) in [(true, "true"), (false, "false"), (true, "true")] {
+        web.set_dark(now);
+        let deadline = Instant::now() + WAIT;
+        while evaluate(dark) != said {
+            assert!(Instant::now() < deadline, "the page never went dark {now}");
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+
     // While an agent's call acts on the page, the window says who is at work on it.
     let (acting, owned) = (beside.clone(), owner.to_owned());
     let slow = std::thread::spawn(move || {
@@ -3893,6 +3938,35 @@ fn the_person_s_bar_moves_an_owner_s_page_and_says_what_went_wrong() {
         beside.outside(owner, false).as_deref(),
         Some(second.as_str())
     );
+
+    // One the page goes to itself opens there too, with no view of the page to open it.
+    let sent = Arc::new(Mutex::new(Vec::new()));
+    let keep = sent.clone();
+    beside.set_outside(Arc::new(move |address: &str| {
+        keep.lock().unwrap().push(address.to_owned())
+    }));
+    beside.dismiss(owner);
+    evaluate("setTimeout(() => { location.href = 'https://claude.ai/login?own' }, 0)");
+    let state = until("the page's own sign-in", &|state| state.line.is_some());
+    assert_eq!(state.line, Some(Line::SignIn(SignInService::Claude)));
+    assert_eq!(*sent.lock().unwrap(), ["https://claude.ai/login?own"]);
+
+    // Its renderer dies: said, until it is loaded again.
+    let page = beside.page_of(owner).unwrap();
+    let devtools = web.devtools(page).unwrap();
+    std::thread::spawn(move || devtools.call("Page.crash", json!({}), Duration::from_secs(1)));
+    until("the page gone", &|state| {
+        state.line == Some(Line::Gone) && !state.loading
+    });
+    beside.person_move(owner, PageMove::Reload);
+    until("the page back", &|state| {
+        state.line.is_none() && !state.loading && state.address == second
+    });
+    let deadline = Instant::now() + WAIT;
+    while evaluate("document.title") != "Shop" {
+        assert!(Instant::now() < deadline, "the page never came back");
+        std::thread::sleep(Duration::from_millis(100));
+    }
 
     // An address nothing answers at: said, with its host, until the person takes the line away or loads again.
     let (_, dead) = listener();

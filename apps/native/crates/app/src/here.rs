@@ -62,7 +62,7 @@ impl Here {
             connected,
             attempt: Cell::new(0),
             failure: RefCell::new(None),
-            home: std::env::var_os("HOME")
+            home: std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
                 .map(PathBuf::from)
                 .unwrap_or_default(),
         })
@@ -361,29 +361,18 @@ fn open_connection(runtime: &Runtime) -> Result<Opened, Unopened> {
     })
 }
 
-/// Shows a file in the system's file manager: selected in Finder on a Mac, its folder opened elsewhere.
+/// Shows a file in the system's file manager, off the window's thread: on Linux it waits for one on the session bus.
 pub(crate) fn show_in_folder(path: &Path) {
     // A spec asks what would have been shown: nothing opens on its desktop.
     #[cfg(feature = "test-hooks")]
     if crate::hooks::keeps_shown(path) {
         return;
     }
-    let mut command = if cfg!(target_os = "macos") {
-        let mut open = std::process::Command::new("open");
-        open.arg("-R").arg(path);
-        open
-    } else {
-        let mut open = std::process::Command::new("xdg-open");
-        open.arg(path.parent().unwrap_or(path));
-        open
-    };
-    match command.spawn() {
-        // Waited for on a thread of its own, so it leaves nothing behind.
-        Ok(mut child) => {
-            let _ = std::thread::Builder::new()
-                .name("althar-show-in-folder".into())
-                .spawn(move || child.wait());
-        }
-        Err(error) => eprintln!("the file manager didn't open: {error}"),
+    let path = path.to_owned();
+    let shown = std::thread::Builder::new()
+        .name("althar-show-in-folder".into())
+        .spawn(move || althar_shell::system::open::show_in_folder(&path));
+    if let Err(error) = shown {
+        eprintln!("the file manager didn't open: {error}");
     }
 }
