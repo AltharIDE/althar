@@ -2963,6 +2963,12 @@ fn system_clipboard(set: Option<&str>) -> Option<String> {
                 .ok()?;
             child.stdin.take()?.write_all(text.as_bytes()).ok()?;
             child.wait().ok()?;
+            // xclip is done before the display knows whose the clipboard is: what another app copied is there once it
+            // reads back, and a paste pressed sooner is of what was there before.
+            let deadline = Instant::now() + WAIT;
+            while system_clipboard(None).as_deref() != Some(text) && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(50));
+            }
             Some(text.to_owned())
         }
         None => {
@@ -3019,6 +3025,10 @@ fn what_a_page_copies_is_on_the_system_s_clipboard_and_what_is_there_pastes_into
             .unwrap()["result"]["value"]
             .clone()
     };
+    // What the page heard, said if the copy never comes: a key that never reached it, or one it did nothing with.
+    evaluate(
+        "window.heard = []; for (const kind of ['keydown', 'copy']) addEventListener(kind, (event) => heard.push(kind + (event.key ? ' ' + event.key : '') + ', ' + String(getSelection()).length + ' selected, ' + (document.hasFocus() ? 'focused' : 'not focused')), true)",
+    );
     // Selected and copied with the keys a person presses: Control+C, Command+C on a Mac, through the protocol.
     web.send(ToHelper::Focus {
         page,
@@ -3050,7 +3060,8 @@ fn what_a_page_copies_is_on_the_system_s_clipboard_and_what_is_there_pastes_into
     assert_eq!(
         system_clipboard(None).as_deref(),
         Some("Copied from the page"),
-        "on the system's clipboard"
+        "on the system's clipboard, the page having heard {}",
+        evaluate("heard.join('; ')")
     );
     // And what another app copied pastes in with Control+V.
     system_clipboard(Some("From another app"));

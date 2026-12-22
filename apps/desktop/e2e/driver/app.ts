@@ -191,6 +191,8 @@ export interface Canvas {
 export interface LaunchOptions {
   /** The app's appearance as its profile says, not light (Electron's `colorScheme: null`). */
   readonly scheme?: 'system'
+  /** A recording (a WAV) the microphone hears once, then silence, in place of the tests' tone. */
+  readonly voice?: string
   /** The `althar://` link it is started on, as the system starts it on one. */
   readonly link?: string
 }

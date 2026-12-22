@@ -192,7 +192,7 @@ export const launchNative = async (home: string, env: Record<string, string>, op
   /** Starts the app on the home, until its first screen shows. */
   const start = async (link?: string) => {
     rmSync(socket, { force: true })
-    const given = appEnv(home, env)
+    const given = appEnv(home, { ...env, ...(options.voice === undefined ? {} : { ALTHAR_FAKE_VOICE: options.voice }) })
     const child = spawn(program(), link === undefined ? [] : [link], {
       env: { ...given, PATH: `${opener}${delimiter}${given.PATH}`, ALTHAR_DRIVER: `socket:${socket}` },
       stdio: ['ignore', 'pipe', 'pipe'],
