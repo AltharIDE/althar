@@ -27,6 +27,7 @@ import type {
 import {
   attributeOf,
   boundsOf,
+  contentOf,
   type Element,
   type Found,
   keystroke,
@@ -313,7 +314,7 @@ export const launchNative = async (home: string, env: Record<string, string>, op
       const [only] = found
       return found.length === 1 && only !== undefined ? read(seen, only) : `(${found.length} parts)`
     }
-    const textNow = async () => normal(String(await now(textOf)))
+    const textNow = async () => normal(String(await now(contentOf)))
     const attributeNow = (name: AriaAttribute) => () => now((_, found) => attributeOf(found, name))
     /** Its middle, once it holds still: a part still coming in is pressed where it stops, as Playwright waits for it to. */
     const middle = async (timeout?: number) => {

@@ -55,7 +55,7 @@ use crate::features::workspaces::window_workspace::Away;
 use crate::host::Hosted;
 use crate::model::{Scope, State};
 use crate::navigation::tabs::{FIRST_SECTION, settings_section_of};
-use crate::shared::code::open_in::{EditorChoice, EditorList};
+use crate::shared::code::open_in::{EditorKept, EditorList};
 use crate::shared::computers::places::PlacesModel;
 use crate::shared::dictation::dictation;
 use crate::shared::instructions::view::InstructionsSection;
@@ -106,19 +106,6 @@ struct AskedIn {
     at: u64,
 }
 
-/// The editor files open in, as the preferences keep it.
-struct EditorKept(PreferencesModel);
-
-impl EditorChoice for EditorKept {
-    fn editor(&self) -> Option<String> {
-        self.0.now().editor
-    }
-
-    fn set_editor(&self, editor: &str) {
-        self.0.set("editor", editor);
-    }
-}
-
 impl SettingsState {
     pub fn new(
         live: &Entity<Live>,
@@ -163,6 +150,11 @@ impl SettingsState {
             to_open: RefCell::default(),
             _telling,
         }
+    }
+
+    /// Asked to open an agent's page, where it is installed.
+    pub fn open_agent(&self, agent_id: String) {
+        *self.to_open.borrow_mut() = Some(agent_id);
     }
 
     /// Asked to sign an agent in again: its page opens with its sign-in started, the account's where one is named, once

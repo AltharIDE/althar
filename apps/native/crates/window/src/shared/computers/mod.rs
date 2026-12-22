@@ -10,6 +10,7 @@ pub mod chat_place;
 pub mod computer_workers;
 pub mod places;
 pub mod polled;
+pub mod project_workers;
 pub mod worker_check;
 pub mod worker_host;
 pub mod worker_presses;
