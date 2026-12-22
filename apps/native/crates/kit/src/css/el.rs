@@ -1544,6 +1544,11 @@ impl Build {
             list: passed.and_then(|passed| passed.list),
             offset: passed.and_then(|passed| passed.offset),
         };
+        crate::text::inline::say_align(|| {
+            let css = &build.styles[root];
+            let font = css.font_px(inherited.font);
+            Some(css.vertical_align?.of(font, inherited.line.px(font)))
+        });
         // `display: none`: nothing, not even a gap in the row it is an item of.
         (build.emit(root, inherited, window, cx)).unwrap_or_else(|| build.nothing())
     }
@@ -5743,6 +5748,96 @@ mod tests {
             }),
             "the underline"
         );
+    }
+
+    /// A component in a line sits where its own root's CSS puts it, whoever makes the line: CommandToken's
+    /// `vertical-align: 1px` among a clause's words. What the line is told wins, and an element inside it says nothing.
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn a_box_in_a_line_sits_where_its_own_css_says() {
+        use crate::text::inline::{Atom, Inline, VerticalAlign};
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            let token =
+                |id: &'static str, role: Role| seen(id, role, "10px").style("width", "10px");
+            Inline::new()
+                .text("a")
+                .atom(token("still", Role::Heading))
+                .atom(token("raised", Role::Note).style("vertical-align", "3px"))
+                .atom_with(
+                    Atom::new(token("told", Role::Image).style("vertical-align", "3px"))
+                        .vertical_align(VerticalAlign::Baseline),
+                )
+                .atom(
+                    El::new().style("display", "inline-block").child(
+                        token("inside", Role::Article)
+                            .style("display", "block")
+                            .style("vertical-align", "3px"),
+                    ),
+                )
+                .into_any_element()
+        });
+        let top = |role: Role, cx: &mut _| f32::from(bounds_of(cx, role).origin.y);
+        let still = top(Role::Heading, cx);
+        assert_eq!(still - top(Role::Note, cx), 3.);
+        assert_eq!(top(Role::Image, cx), still);
+        assert_eq!(top(Role::Article, cx), still);
+    }
+
+    /// The same, of what LoadPeek's holds: a column of rows, each a grid whose first column is `1fr`, as wide as its name
+    /// at least, and whose bar lies across both.
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn a_content_s_width_counts_a_grid_s_fraction_by_its_words() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            div()
+                .w(px(400.))
+                .child(
+                    El::new()
+                        .id("along")
+                        .style("display", "grid")
+                        .style("grid-template-columns", "repeat(3, minmax(0, 1fr))")
+                        .style("width", "300px")
+                        .child(
+                            seen("memory", Role::Article, "auto")
+                                .style("display", "flex")
+                                .style("flex-direction", "column")
+                                .style("justify-self", "start")
+                                .style("width", "max-content")
+                                .style("min-width", "100%")
+                                .child(
+                                    seen("row", Role::Note, "auto")
+                                        .style("display", "grid")
+                                        .style("grid-template-columns", "1fr auto")
+                                        .style("column-gap", "10px")
+                                        .style("min-width", "0")
+                                        .child(El::new().tag("span").text("Memory"))
+                                        .child(
+                                            seen("figure", Role::Heading, "auto")
+                                                .tag("span")
+                                                .text("1.7 GB of 15.7 GB"),
+                                        )
+                                        .child(
+                                            El::new()
+                                                .style("grid-column", "1 / -1")
+                                                .style("height", "4px"),
+                                        ),
+                                ),
+                        ),
+                )
+                .into_any_element()
+        });
+        let (memory, row, figure) = (
+            bounds_of(cx, Role::Article),
+            bounds_of(cx, Role::Note),
+            bounds_of(cx, Role::Heading),
+        );
+        assert_eq!(memory.size.width, row.size.width);
+        assert_eq!(figure.right(), row.right());
+        // The name is as wide as its words, and the figure clear of it.
+        let name = f32::from(figure.left() - row.left()) - 10.;
+        assert!(name > 40., "{name}: {memory:?} {figure:?}");
     }
 
     /// LoadPeek's `.along .memory`: `width: max-content` with `min-width: 100%` is as wide as what it holds where its

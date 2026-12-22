@@ -1,6 +1,6 @@
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { delimiter, join } from 'node:path'
+import { join } from 'node:path'
 
 import type { PageCall, PageDone } from '@althar/runtime/pageBridge'
 import { budget } from '@althar/testing/budget'
@@ -91,21 +91,11 @@ const nativeInside = async (home: string, camera: boolean, options: LaunchOption
   const kept = join(home, 'profile', 'desktop.json')
   mkdirSync(join(home, 'profile'), { recursive: true })
   if (!existsSync(kept)) writeFileSync(kept, JSON.stringify({ keepWorkingOnClose: true }))
-  // What would go to the person's browser is written down instead. (Where the system opens one by a program on the path.)
-  const folder = mkdtempSync(join(tmpdir(), 'althar-outside-'))
-  const outside = join(folder, 'opened')
-  writeFileSync(outside, '')
-  writeFileSync(join(folder, 'xdg-open'), `#!/bin/sh\nprintf '%s\\n' "$1" >> '${outside}'\n`)
-  chmodSync(join(folder, 'xdg-open'), 0o755)
-  const app = await launch(
-    home,
-    {
-      ALTHAR_QUIT_WITHOUT_ASKING: '0',
-      PATH: `${folder}${delimiter}${process.env.PATH ?? ''}`,
-      ...(camera ? { ALTHAR_WEB_FAKE_MEDIA: '1' } : {}),
-    },
-    options,
-  )
+  const folder = mkdtempSync(join(tmpdir(), 'althar-page-'))
+  const app = await launch(home, { ALTHAR_QUIT_WITHOUT_ASKING: '0', ...(camera ? { ALTHAR_WEB_FAKE_MEDIA: '1' } : {}) }, options)
+  // Nothing goes to the person's real browser: what would is kept to look at.
+  await app.catchOutside()
+  const opened: Array<string> = []
   const asks = NATIVE.get(app)
   if (asks === undefined) throw new Error('Not a native app of the driver')
   let { window } = app
@@ -144,12 +134,10 @@ const nativeInside = async (home: string, camera: boolean, options: LaunchOption
       const { width } = await sharp(picture).metadata()
       return width === box.width ? picture : sharp(picture).resize({ width: box.width }).png().toBuffer()
     },
-    outside: () =>
-      Promise.resolve(
-        readFileSync(outside, 'utf8')
-          .split('\n')
-          .filter((line) => line !== ''),
-      ),
+    outside: async () => {
+      opened.push(...(await app.outside()))
+      return opened
+    },
     // Started, then asked after: the driver answers one thing at a time, and a call may wait on what the spec does next.
     drive: async (owner, call) => {
       const { number } = await asks(`inside drive ${owner} ${JSON.stringify(call)}`)

@@ -132,6 +132,7 @@ impl PictureView {
                     El::new()
                         .class(&STYLES, "picture")
                         .tag("img")
+                        .attr("src", self.url.clone())
                         .on(div()
                             .id((self.id.clone(), "picture"))
                             .role(Role::Image)

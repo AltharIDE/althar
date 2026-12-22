@@ -14,7 +14,7 @@ use althar_kit_chrome::title_bar::TitleBar;
 use althar_words::words;
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
-    App, Context, Div, IntoElement, Keystroke, ParentElement as _, Styled as _, Window, div,
+    App, Context, Div, Empty, IntoElement, Keystroke, ParentElement as _, Styled as _, Window, div,
 };
 
 use super::WindowView;
@@ -445,7 +445,8 @@ impl WindowView {
                 self.workspaces_placed(&workspace, cx),
                 |bar, menu| match menu.leads {
                     true => bar.start(menu.drawn),
-                    false => bar.end(menu.drawn),
+                    // Its place before the tabs stays, empty, with the bar's gap after it, as Electron's bar has it.
+                    false => bar.start(Empty).end(menu.drawn),
                 },
             )
             .when_some(self.bar_end(), |bar, end| {
