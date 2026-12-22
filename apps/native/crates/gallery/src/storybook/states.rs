@@ -10,20 +10,20 @@ use std::{cell::Cell, rc::Rc};
 
 use althar_kit::{
     fonts::Family,
-    forced,
+    forced, observe,
     text::{Case, Line, Tracking, Type, Typed},
     theme::colour,
 };
 use althar_tokens as tokens;
 use gpui_kit::{
-    AnyElement, App, Bounds, BoxShadow, Element, ElementId, GlobalElementId, InspectorElementId,
-    IntoElement, LayoutId, ParentElement, Pixels, Styled, Window, div, point,
-    prelude::FluentBuilder as _, px, rgb,
+    AnyElement, App, Bounds, BoxShadow, Element, ElementId, GlobalElementId, GridRepetition,
+    GridTrack, InspectorElementId, IntoElement, LayoutId, ParentElement, Pixels, Styled, TrackMax,
+    TrackMin, TrackSize, Window, div, point, prelude::FluentBuilder as _, px, rgb,
 };
 
 use crate::{
     data::{ElementKind, Value},
-    tree::{CellForcer, Props},
+    tree::{CELL, CellForcer, Props},
 };
 
 /// `.compact`, `.wide`, `.thread`: `gap: 10px`.
@@ -43,14 +43,19 @@ enum Size {
     Thread,
 }
 
-/// The grid's columns, as `repeat(auto-fill, minmax(<least>, 1fr))` makes them in a grid this wide: as many as fit
-/// at their least, sharing the width.
-fn columns(size: Size, width: f32) -> u16 {
-    (((width + GAP) / (least(size, width) + GAP)).floor() as u16).max(1)
+/// The grid's columns, `repeat(auto-fill, minmax(<least>, 1fr))`: laid out as CSS does, so a grid as wide as what
+/// it holds (a flex item, a story in the middle of its page) has the one column CSS gives it.
+fn columns(least: f32) -> GridTrack {
+    GridTrack::Repeat(
+        GridRepetition::AutoFill,
+        vec![TrackSize::minmax(
+            TrackMin::Fixed(px(least).into()),
+            TrackMax::Fr(1.),
+        )],
+    )
 }
 
-/// A column's least width, `minmax(<least>, 1fr)`'s: a grid narrower than it still has one column that wide, past
-/// its own edge.
+/// A column's least width, `minmax(<least>, 1fr)`'s, in a grid this wide.
 fn least(size: Size, width: f32) -> f32 {
     match size {
         Size::Compact => 150.,
@@ -80,105 +85,119 @@ pub fn build(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
         .and_then(|measure| props.css_px(&measure))
         .unwrap_or(tokens::MEASURE);
     let drawing = props.scope().drawing().clone();
-    let narrowest = least(size, f32::from(width));
     let grid = div()
         .grid()
-        .grid_cols(columns(size, f32::from(width)))
+        .grid_template_columns([columns(least(size, f32::from(width)))])
         .gap(px(GAP))
-        // One column at least, as wide as its least, whatever holds the grid (a story in the middle of its page).
-        .when(!thread, |grid| grid.min_w(px(least(size, 0.))))
         // `.thread { align-items: start }`; the others stretch a row's cells to its tallest.
         .when(thread, |grid| grid.items_start())
-        .children(props.list("cells").into_iter().map(|cell| {
-            let state = cell.str("state").unwrap_or_default();
-            let force = cell
-                .str("force")
-                .or_else(|| FORCED.contains(&state).then_some(state));
-            let mut stage = div().min_h(px(30.));
-            stage = if thread {
-                // `.thread .stage`: a block at the thread's measure, less a turn's gutter.
-                stage.block().max_w(px(measure - 56.))
-            } else {
-                stage.flex().items_center().gap(px(8.))
-            };
-            if cell.bool("dark") {
-                // `.dark`'s padding is inside the stage's 30px (`box-sizing: border-box`); GPUI's `min_h` is the
-                // content's, so the content's least is what the padding leaves.
-                stage = stage
-                    .min_h(px(30. - 8.))
-                    .m(px(-4.))
-                    .p(px(4.))
-                    .rounded(px(8.))
-                    .bg(rgb(0x1d1c21));
-            }
-            // `.stage > * { min-width: 0 }`: a part as wide as its cell shrinks to it. A GPUI parent can't style its
-            // child, so each child sits in a box that can; a fragment's nodes are each the stage's child, set apart
-            // by its gap.
-            let stage = stage.children(cell.nodes("node").into_iter().map(|node| {
-                // A part that grows in the stage (`style={{ flex: 1 }}`) grows its box with it, and grows along the
-                // stage's row inside it.
-                let grows = grows(node.value());
-                // One as wide as the stage (`width: 100%`, in its own style or its root's class) makes its box so:
-                // the share is of the stage, which the box stands between it and.
-                let fills = fills(node.value());
-                // A part given a width of its own (`width={160}`) gives way where its cell is narrower, as a flex
-                // item with no least width does: along a row of its own, where a column would hold it to its width.
-                let sized = sized(node.value());
-                div()
-                    .flex()
-                    .flex_col()
-                    .min_w(px(0.))
-                    .when(sized, |item| item.flex_row())
-                    .when(grows, |item| item.flex_1().flex_row())
-                    .when(fills && !grows, |item| item.w_full())
-                    .child(node)
-            }));
-            let rules = force
-                .map(|force| drawing.pseudo.for_cell(Some(force)))
-                .unwrap_or_default();
-            let stage = match rules.is_empty() {
-                true => stage.into_any_element(),
-                false => forced::scope(
-                    Rc::new(
-                        CellForcer::new(
-                            cell.scope().path().as_ref().into(),
-                            rules,
-                            drawing.counts.clone(),
+        .children(
+            props
+                .list("cells")
+                .into_iter()
+                .enumerate()
+                .map(|(nth, cell)| {
+                    let state = cell.str("state").unwrap_or_default();
+                    let force = cell
+                        .str("force")
+                        .or_else(|| FORCED.contains(&state).then_some(state));
+                    let mut stage = div().min_h(px(30.));
+                    stage = if thread {
+                        // `.thread .stage`: a block at the thread's measure, less a turn's gutter.
+                        stage.block().max_w(px(measure - 56.))
+                    } else {
+                        stage.flex().items_center().gap(px(8.))
+                    };
+                    if cell.bool("dark") {
+                        // `.dark`'s padding is inside the stage's 30px (`box-sizing: border-box`); GPUI's `min_h` is the
+                        // content's, so the content's least is what the padding leaves.
+                        stage = stage
+                            .min_h(px(30. - 8.))
+                            .m(px(-4.))
+                            .p(px(4.))
+                            .rounded(px(8.))
+                            .bg(rgb(0x1d1c21));
+                    }
+                    // `.stage > * { min-width: 0 }`: a part as wide as its cell shrinks to it. A GPUI parent can't style its
+                    // child, so each child sits in a box that can; a fragment's nodes are each the stage's child, set apart
+                    // by its gap.
+                    let stage = stage.children(cell.nodes("node").into_iter().map(|node| {
+                        // A part that grows in the stage (`style={{ flex: 1 }}`) grows its box with it, and grows along the
+                        // stage's row inside it.
+                        let grows = grows(node.value());
+                        // One as wide as the stage (`width: 100%`, in its own style or its root's class) makes its box so:
+                        // the share is of the stage, which the box stands between it and.
+                        let fills = fills(node.value());
+                        // A part given a width of its own (`width={160}`) gives way where its cell is narrower, as a flex
+                        // item with no least width does: along a row of its own, where a column would hold it to its width.
+                        let sized = sized(node.value());
+                        div()
+                            .flex()
+                            .flex_col()
+                            .min_w(px(0.))
+                            .when(sized, |item| item.flex_row())
+                            .when(grows, |item| item.flex_1().flex_row())
+                            .when(fills && !grows, |item| item.w_full())
+                            .child(node)
+                    }));
+                    let rules = force
+                        .map(|force| drawing.pseudo.for_cell(Some(force)))
+                        .unwrap_or_default();
+                    // `<div className={s.stage} data-force={…}>`, which the selectors start from.
+                    let stage = observe::dom_element(
+                        stage.into_any_element(),
+                        observe::DomSaid {
+                            tag: "div".into(),
+                            classes: vec!["stage".into()],
+                            attrs: (force
+                                .map(|force| ("data-force".into(), force.to_owned().into())))
+                            .into_iter()
+                            .chain([(CELL.into(), cell.scope().path().to_string().into())])
+                            .collect(),
+                            place: (usize::MAX, nth as u32),
+                            ..Default::default()
+                        },
+                    );
+                    let stage = match rules.is_empty() {
+                        true => stage.into_any_element(),
+                        false => forced::scope(
+                            Rc::new(
+                                CellForcer::new(
+                                    cell.scope().path().as_ref().into(),
+                                    rules,
+                                    drawing.counts.clone(),
+                                )
+                                .held(drawing.pseudo.held.get()),
+                            ),
+                            stage,
                         )
-                        .held(drawing.pseudo.held.get()),
-                    ),
-                    stage,
-                )
-                .into_any_element(),
-            };
-            div()
-                .flex()
-                .flex_col()
-                // The one column of a grid narrower than its least is its least wide all the same.
-                .when(f32::from(width) < narrowest, |cell| {
-                    cell.min_w(px(narrowest))
-                })
-                .gap(px(10.))
-                .p(px(12.))
-                .rounded(px(tokens::R_LG))
-                .bg(colour(theme.n_2))
-                .shadow(vec![BoxShadow {
-                    color: colour(theme.line),
-                    offset: point(px(0.), px(0.)),
-                    blur_radius: px(0.),
-                    spread_radius: px(1.),
-                    inset: true,
-                }])
-                .child(
+                        .into_any_element(),
+                    };
                     div()
-                        .type_style(LABEL)
-                        .tracking(LABEL_TRACKING)
-                        .text_color(colour(theme.t_3))
-                        // `text-transform: uppercase`
-                        .child(Case::Upper.of(state)),
-                )
-                .child(stage)
-        }));
+                        .flex()
+                        .flex_col()
+                        .gap(px(10.))
+                        .p(px(12.))
+                        .rounded(px(tokens::R_LG))
+                        .bg(colour(theme.n_2))
+                        .shadow(vec![BoxShadow {
+                            color: colour(theme.line),
+                            offset: point(px(0.), px(0.)),
+                            blur_radius: px(0.),
+                            spread_radius: px(1.),
+                            inset: true,
+                        }])
+                        .child(
+                            div()
+                                .type_style(LABEL)
+                                .tracking(LABEL_TRACKING)
+                                .text_color(colour(theme.t_3))
+                                // `text-transform: uppercase`
+                                .child(Case::Upper.of(state)),
+                        )
+                        .child(stage)
+                }),
+        );
     Width {
         inner: grid.into_any_element(),
         measured,
@@ -319,17 +338,15 @@ fn grows(node: Option<&Value>) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{Size, columns};
+    use super::{Size, least};
 
+    /// Narrower than a column's least, a grid's one column is its least wide, past the grid's edge, but a thread's,
+    /// whose least is no wider than the grid.
     #[test]
-    fn fits_as_many_columns_as_auto_fill_does() {
-        assert_eq!(columns(Size::Compact, 868.), 5);
-        assert_eq!(columns(Size::Wide, 868.), 2);
-        assert_eq!(columns(Size::Thread, 868.), 1);
-        assert_eq!(columns(Size::Compact, 100.), 1);
-        // Narrower than a column's least, the one column is its least wide.
-        assert_eq!(columns(Size::Wide, 300.), 1);
-        assert_eq!(super::least(Size::Wide, 300.), 320.);
-        assert_eq!(super::least(Size::Thread, 300.), 300.);
+    fn a_column_s_least_is_its_size_s() {
+        assert_eq!(least(Size::Compact, 868.), 150.);
+        assert_eq!(least(Size::Wide, 300.), 320.);
+        assert_eq!(least(Size::Thread, 868.), 660.);
+        assert_eq!(least(Size::Thread, 300.), 300.);
     }
 }

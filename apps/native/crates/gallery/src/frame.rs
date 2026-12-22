@@ -118,7 +118,13 @@ impl Render for StoryView {
             Layout::Fullscreen => px(0.),
         };
         // A frame forces states afresh, knowing how many parts the one before made.
-        self.drawing.counts.borrow_mut().next_frame();
+        {
+            let mut counts = self.drawing.counts.borrow_mut();
+            counts.next_frame();
+            if !self.drawing.pseudo.rules.is_empty() {
+                counts.dom = althar_kit::observe::last_dom(window);
+            }
+        }
         self.root.set(None);
         let scope = Scope::root(self.drawing.clone());
         let story = Node::story(&scope);
