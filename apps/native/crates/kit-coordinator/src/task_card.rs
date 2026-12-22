@@ -277,6 +277,10 @@ impl RenderOnce for TaskCard {
             .when_some(track, |card, track| card.child(track))
             .child(
                 el(&STYLES, "foot")
+                    // The card's `overflow: hidden` rounds what is painted to its corners; the engine clips to the
+                    // box alone, so the band at its foot says the card's corners itself.
+                    .style("border-bottom-left-radius", "var(--r-lg)")
+                    .style("border-bottom-right-radius", "var(--r-lg)")
                     .child(facts)
                     .when_some(open, |foot, open| foot.child(open)),
             )

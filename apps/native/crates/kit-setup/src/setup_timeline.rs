@@ -20,8 +20,8 @@ use althar_kit::{
 };
 use althar_words::{types::SetupTimelineText, words};
 use gpui_kit::{
-    App, ElementId, Entity, InteractiveElement as _, IntoElement, KeyDownEvent, RenderOnce, Role,
-    SharedString, StatefulInteractiveElement as _, Subscription, Window, div,
+    App, ElementId, Entity, InteractiveElement as _, IntoElement, KeyDownEvent, MouseDownEvent,
+    RenderOnce, Role, SharedString, StatefulInteractiveElement as _, Subscription, Window, div,
     prelude::FluentBuilder as _,
 };
 use serde::Deserialize;
@@ -253,6 +253,12 @@ fn field(
         })
 }
 
+/// A press anywhere else takes the focus from the line being typed, as a browser's does: GPUI keeps it where it was
+/// until something takes it, so a line left that way would never be kept.
+fn left() -> impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static {
+    |_, window, cx| window.blur(cx)
+}
+
 /// A line of a step: its words, pressed to change them; on hover, up and out.
 #[derive(IntoElement)]
 struct Line {
@@ -326,13 +332,17 @@ impl RenderOnce for Line {
             let form = el(&STYLES, "line")
                 .tag("form")
                 .attr("data-editing", "")
-                .on_div(div().on_key_down(move |event, window, cx| {
-                    if escape(event) {
-                        // Leaving the line, not what it is on.
-                        cx.stop_propagation();
-                        leave(false, window, cx);
-                    }
-                }))
+                .on_div(
+                    div()
+                        .on_key_down(move |event, window, cx| {
+                            if escape(event) {
+                                // Leaving the line, not what it is on.
+                                cx.stop_propagation();
+                                leave(false, window, cx);
+                            }
+                        })
+                        .on_mouse_down_out(left()),
+                )
                 .child(mark)
                 .child(el(&STYLES, "edit").styling(field));
             return Provide::new(
@@ -512,12 +522,16 @@ impl RenderOnce for Adding {
         let form = el(&STYLES, "line")
             .tag("form")
             .attr("data-editing", "")
-            .on_div(div().on_key_down(move |event, window, cx| {
-                if escape(event) {
-                    cx.stop_propagation();
-                    out(false, window, cx);
-                }
-            }))
+            .on_div(
+                div()
+                    .on_key_down(move |event, window, cx| {
+                        if escape(event) {
+                            cx.stop_propagation();
+                            out(false, window, cx);
+                        }
+                    })
+                    .on_mouse_down_out(left()),
+            )
             .child(mark)
             .child(el(&STYLES, "edit").styling(field));
         Provide::new(Rc::new(Form::new(submit)), form).into_any_element()
@@ -981,5 +995,67 @@ mod tests {
         );
         assert!(said.iter().any(|line| line == "Nothing run"), "{said:?}");
         assert!(button(cx, None, "Let an agent record it again").is_none());
+    }
+
+    /// A press on the page, away from everything, as `userEvent.click(document.body)`.
+    fn leave(cx: &mut VisualTestContext) {
+        click(gpui_kit::point(gpui_kit::px(1500.), gpui_kit::px(900.)), cx);
+        frame(cx);
+        frame(cx);
+    }
+
+    #[test]
+    fn keeps_a_line_changed_as_the_person_leaves_it_and_only_where_it_changed() {
+        let changes = Changes::default();
+        let mut app = typing_app();
+        let cx = show(&mut app, Some(setup()), None, &changes, &Default::default());
+        // Focus is only heard leaving in the window that has it.
+        cx.update(|window, _| window.activate_window());
+        press(cx, Some(COMMANDS), "bun install");
+        keys("end", cx);
+        typed(cx, " --frozen-lockfile  ");
+        leave(cx);
+        assert_eq!(
+            *changes.borrow(),
+            [lines(
+                &[".env"],
+                &["bun install --frozen-lockfile", "bun run build"],
+                &[]
+            )]
+        );
+        // Opened and left as it was, nothing is kept.
+        press(cx, Some(COMMANDS), "bun run build");
+        keys("enter", cx);
+        frame(cx);
+        assert_eq!(changes.borrow().len(), 1);
+    }
+
+    #[test]
+    fn adds_several_to_a_step_one_after_another_and_nothing_escape_leaves() {
+        let changes = Changes::default();
+        let mut app = typing_app();
+        let cx = show(&mut app, None, None, &changes, &Default::default());
+        const AFTER: &str = "As its folder goes";
+        // Focus is only heard leaving in the window that has it.
+        cx.update(|window, _| window.activate_window());
+        press(cx, Some(AFTER), "Add a command");
+        typed(cx, "docker compose down");
+        keys("enter", cx);
+        frame(cx);
+        // The field still has the focus: what is typed next goes in it, and is kept as it is left.
+        typed(cx, "rm -rf .cache");
+        leave(cx);
+        assert_eq!(
+            *changes.borrow(),
+            [
+                lines(&[], &[], &["docker compose down"]),
+                lines(&[], &[], &["rm -rf .cache"])
+            ]
+        );
+        press(cx, Some(AFTER), "Add a command");
+        typed(cx, "make clean");
+        keys("escape", cx);
+        leave(cx);
+        assert_eq!(changes.borrow().len(), 2);
     }
 }
