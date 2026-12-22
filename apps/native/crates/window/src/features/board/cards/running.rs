@@ -18,7 +18,7 @@ use crate::shared::tasks::standing::{
     NextThing, Tone, check_failures_of, label_words, next_words, ran_checks,
 };
 use crate::shared::tasks::{TaskStatus, after_steps, step_now, stopped_words, task_status_of};
-use crate::shared::words::{ago, clock, running_calmly};
+use crate::shared::words::{ago, clock};
 
 /// Where a task stands: waiting on the person first; then held for a limit or the connection; then waiting its turn for
 /// an agent; then by its phase (`taskStatusOf`, read off its card).
@@ -161,13 +161,6 @@ fn running_card(work: &BoardTask, now: &str, name: &dyn Fn(Option<&str>) -> Stri
     let (status, word) = running_said(work);
     let before_work = work.queued.is_some() && work.in_line == Some(true);
     let mut card = base_of(work, None);
-    // Waiting before its first step has had an agent, nothing has run: no clock.
-    card.at = match &work.started_at {
-        Some(started) if !before_work && work.external_wait.is_none() => {
-            Some(running_calmly(started, now))
-        }
-        _ => None,
-    };
     card.status = Some(status);
     card.word = word;
     card.why = running_why(work, status_of(work), name, now);

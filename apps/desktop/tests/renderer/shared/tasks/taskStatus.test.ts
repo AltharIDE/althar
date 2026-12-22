@@ -57,7 +57,7 @@ const onBoard = (work: BoardTask) =>
     ? readyCardOf(work).status
     : work.phase === 'stopped'
       ? stoppedCardOf(work, NOW).status
-      : runningCardOf(work, NOW, () => '').status
+      : runningCardOf(work, () => '').status
 
 const busy = { busy: 4, atOnce: 4 }
 const waits = { agentId: 'codex', until: '2026-10-01T12:00:00.000Z' }
@@ -81,23 +81,23 @@ describe('where a task stands', () => {
         reconnects: { agentId: 'codex', service: 'OpenAI', offline: true, next, failure: 'The network is down.' },
       })
       expect(statusOf(view).status).toBe(TaskStatus.Paused)
-      expect(runningCardOf(work, NOW, () => 'Codex').status).toBe(TaskStatus.Paused)
+      expect(runningCardOf(work, () => 'Codex').status).toBe(TaskStatus.Paused)
       expect(statusOf(view).state).toMatch(/connection|offline|back/i)
     }
   })
 
   it('keeps an unasked conflict or an unchecked branch on a running card', () => {
     const unasked = both({ conflictUnsent: 'Resolve it when ready.' })
-    expect(runningCardOf(unasked.work, NOW, () => '').foot).toBeDefined()
+    expect(runningCardOf(unasked.work, () => '').foot).toBeDefined()
     const unchecked = both({ conflictUnchecked: 'The branch could not be read.' })
-    expect(runningCardOf(unchecked.work, NOW, () => '').foot).toBeDefined()
+    expect(runningCardOf(unchecked.work, () => '').foot).toBeDefined()
     const ready = both({ phase: 'ready', conflictUnsent: 'Resolve it when ready.' })
     expect(readyCardOf(ready.work).foot).toBeDefined()
   })
   it('keeps an external wait running, shows its reason and next check, and hides idle clocks', () => {
     const externalWait = { reason: 'Checks on PR #402', deadline: NOW, lastCheck: NOW, nextCheck: NOW, error: null }
     const { work, view } = both({ externalWait, step: 'implement' })
-    const card = runningCardOf(work, NOW, () => '')
+    const card = runningCardOf(work, () => '')
     expect(card.status).toBe(TaskStatus.Running)
     expect(card.word).toBe('Waiting')
     expect(card.why).toContain('Checks on PR #402')

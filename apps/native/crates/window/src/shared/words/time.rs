@@ -149,16 +149,3 @@ pub fn running(from: &str, now: &str) -> String {
     }
     text.days_hours((hours / 24) as f64, (hours % 24) as f64)
 }
-
-/// How long something has run, for a place meant to be glanced at, as the board: "just now" for its first minute, then as
-/// [`running`] says it, so the words change once a minute rather than with every second.
-pub fn running_calmly(from: &str, now: &str) -> String {
-    let (Some(start), Some(end)) = (read(from), read(now)) else {
-        return String::new();
-    };
-    if end.as_millisecond() - start.as_millisecond() < MINUTE {
-        words().app.shared.time.just_now.to_string()
-    } else {
-        running(from, now)
-    }
-}
