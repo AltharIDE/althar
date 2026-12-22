@@ -501,7 +501,7 @@ export const launchNative = async (home: string, env: Record<string, string>, op
       await stop()
       ;({ child, hooks, ended } = await start())
       await hooks.ask(`resize ${String(width)} ${String(height)}`)
-      const [, kind, id] = /^\/(projects|threads|settings)\/([^/?]+)/.exec(String(asked)) ?? []
+      const [, kind, id] = /^#?\/(projects|threads|settings)\/([^/?]+)/.exec(String(asked)) ?? []
       if (kind !== undefined && id !== undefined) await hooks.ask(`open ${kind === 'settings' ? kind : kind.slice(0, -1)} ${id}`)
       await hooks.ask('still')
     },

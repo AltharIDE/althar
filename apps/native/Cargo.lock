@@ -550,6 +550,7 @@ dependencies = [
  "althar-web-view",
  "althar-window",
  "althar-words",
+ "anyhow",
  "async-channel",
  "async-io",
  "base64 0.22.1",
