@@ -7,7 +7,11 @@ pub mod calls_view;
 pub mod composer_view;
 pub mod goal;
 pub mod model;
+pub mod no_outputs;
 pub mod opening;
+pub mod outputs;
+#[cfg(feature = "views")]
+pub mod outputs_view;
 #[cfg(feature = "views")]
 pub mod rounds_view;
 #[cfg(feature = "views")]

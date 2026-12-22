@@ -8,7 +8,7 @@
 use serde_json::Value;
 
 /// A box in the page's CSS pixels.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct BoxRect {
     pub x: f64,
     pub y: f64,
