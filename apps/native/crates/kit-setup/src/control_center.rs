@@ -1094,7 +1094,9 @@ impl RenderOnce for ControlDetail {
             self.back
                 .unwrap_or_else(|| words().kit.setup.control_detail.back.into()),
         )
-        .size(IconButtonSize::Small);
+        .size(IconButtonSize::Small)
+        // `.back svg { transform: rotate(180deg) }`: the chevron turned to point back, which is its left one.
+        .glyph(Icon::new(IconName::ChevronL).size(11.));
         if let Some(on_back) = self.on_back {
             back = back.on_click(move |event, window, cx| on_back(event, window, cx));
         }

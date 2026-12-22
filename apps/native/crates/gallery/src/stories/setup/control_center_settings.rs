@@ -174,9 +174,14 @@ fn edge_mini(spot: &str, scale: Option<f32>) -> Json {
     if let Some(scale) = scale {
         props["scale"] = json!(scale);
     }
+    // Zoomed, it is as wide as the zoom makes it, not the module's own 58.
+    let placing = match scale {
+        Some(_) => "flex: none",
+        None => "flex: none; width: 58px",
+    };
     json!({
         "$element": "EdgeMini", "module": "src/setup/EdgeMini/EdgeMini.tsx", "display": "block",
-        "placing": "flex: none; width: 58px", "props": props,
+        "placing": placing, "props": props,
     })
 }
 
