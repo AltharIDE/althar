@@ -55,7 +55,7 @@ fn user_name() -> Option<String> {
 }
 
 /// This computer's name, as Node's `hostname()` says it.
-fn host_name() -> Option<String> {
+pub fn host_name() -> Option<String> {
     #[cfg(unix)]
     {
         let mut name = [0u8; 256];

@@ -96,10 +96,25 @@ struct Inner {
     ready: AtomicBool,
     /// A helper that ended before it was ready on the session's own platform: the next starts headless.
     headless: AtomicBool,
+    /// Whether Althar is dark, which pages' `prefers-color-scheme` answers.
+    dark: AtomicBool,
     /// What a canvas's pages never reach, and the way out they have: its port, once one opened, or why none did.
     kept: Kept,
     upstream: OnceLock<Upstream>,
     gate: OnceLock<Result<u16, String>>,
+}
+
+/// Has a page's `prefers-color-scheme` say what Althar is. Over DevTools, as CEF's own colour scheme of a profile never
+/// reaches a windowless page.
+fn shows_scheme(page: PageId, dark: bool) -> ToHelper {
+    let value = if dark { "dark" } else { "light" };
+    let params = json!({ "features": [{ "name": "prefers-color-scheme", "value": value }] });
+    let message =
+        json!({ "id": UNHEARD, "method": "Emulation.setEmulatedMedia", "params": params });
+    ToHelper::Devtools {
+        page,
+        message: message.to_string(),
+    }
 }
 
 /// The app's web content, shared by every window.
@@ -128,6 +143,7 @@ impl Web {
                 next: AtomicU32::new(1),
                 started: AtomicU64::new(0),
                 ready: AtomicBool::new(false),
+                dark: AtomicBool::new(false),
                 headless: AtomicBool::new(false),
                 kept: Kept::default(),
                 upstream: OnceLock::new(),
@@ -234,6 +250,17 @@ impl Web {
         clean.then(|| self.inner.cache.join(name).to_string_lossy().into_owned())
     }
 
+    /// Althar shows itself light or dark, as the person chose or the system is: every page's `prefers-color-scheme` says the
+    /// same, those open and those opened after (Electron's `nativeTheme.themeSource`).
+    pub fn set_dark(&self, dark: bool) {
+        if self.inner.dark.swap(dark, Ordering::SeqCst) != dark {
+            let pages: Vec<PageId> = locked(&self.inner.pages).keys().copied().collect();
+            for page in pages {
+                self.send(shows_scheme(page, dark));
+            }
+        }
+    }
+
     /// Every profile's folder on disk, with its name.
     pub fn profiles(&self) -> Vec<(PathBuf, String)> {
         let folders = std::fs::read_dir(&self.inner.cache);
@@ -321,6 +348,7 @@ impl Web {
             ways,
             gate,
         });
+        process.send(&shows_scheme(page, self.inner.dark.load(Ordering::SeqCst)));
         // A page beside a conversation asks the window for its file pickers: a file input pressed is said over
         // DevTools (`Page.fileChooserOpened`), where the window shows the system's picker and answers the input
         // (`DOM.setFileInputFiles`), as Puppeteer and Playwright take one. CEF's own dialog handler never hears of

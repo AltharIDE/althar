@@ -59,6 +59,48 @@ pub enum UsageEvent {
     },
 }
 
+impl UsageEvent {
+    /// As usage data names it, with what it says: words of a fixed list alone (`WorkspaceUsageEvent`).
+    pub fn said(&self) -> serde_json::Value {
+        let ended = |outcome: &Outcome, done: &'static str| match outcome {
+            Outcome::Done => done,
+            Outcome::Failed => "failed",
+            Outcome::Cancelled => "cancelled",
+        };
+        let (name, properties) = match self {
+            UsageEvent::Pairing(outcome) => (
+                "home_pairing",
+                serde_json::json!({ "outcome": ended(outcome, "paired") }),
+            ),
+            UsageEvent::SshCheck(outcome) => (
+                "home_ssh_check",
+                serde_json::json!({ "outcome": ended(outcome, "verified") }),
+            ),
+            UsageEvent::WslCheck(outcome) => (
+                "home_wsl_check",
+                serde_json::json!({ "outcome": ended(outcome, "verified") }),
+            ),
+            UsageEvent::Connection { transport, outcome } => {
+                let transport = match transport {
+                    WorkspaceKind::Ssh => "ssh",
+                    WorkspaceKind::Https => "https",
+                    WorkspaceKind::Wsl => "wsl",
+                };
+                let outcome = match outcome {
+                    ConnectionOutcome::Connected => "connected",
+                    ConnectionOutcome::Failed => "failed",
+                    ConnectionOutcome::Disconnected => "disconnected",
+                };
+                (
+                    "home_connection",
+                    serde_json::json!({ "transport": transport, "outcome": outcome }),
+                )
+            }
+        };
+        serde_json::json!({ "name": name, "properties": properties })
+    }
+}
+
 /// How a check or a pairing ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Outcome {
