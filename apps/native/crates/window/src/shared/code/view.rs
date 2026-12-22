@@ -201,7 +201,7 @@ impl CodeBeside {
         ThreadShell {
             code: Some(Rc::new(CodeShell {
                 found: Rc::new(move |names, _, _| finds.found(names)),
-                // kit: thread/CodePeek once ported: until then a name has nothing over it but what it opens.
+                // The kit's `CodePeek` (`althar_kit_reads::code`) goes here, filled as `codeHost.tsx` fills it.
                 peek: Rc::new(|_, _, _, _| div().into_any_element()),
                 open: Rc::new(move |found, _, _, _| opens.press(found)),
                 open_by_name: Some(Rc::new(move |name, _, _, _| names.open_by_name(name))),
