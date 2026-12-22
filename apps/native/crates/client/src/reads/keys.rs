@@ -4,10 +4,10 @@
 //! A key's name is the renderer's, so the feed's rules (which reads a change touches) read the same here.
 
 use althar_contract::{
-    AgentTools, AppSettings, CoordinatorSnapshot, GetAgentToolsPayload, GetCoordinatorPayload,
-    GetInstructionsPayload, GetServerDetailPayload, GetThreadPayload, Instructions,
-    ListRepositoryOwnersPayload, NoPayload, RepositoryOwner, ServerDetail, SkillList,
-    ThreadSnapshot, calls,
+    AcpCatalog, AgentTools, AppSettings, CoordinatorSnapshot, GetAgentCatalogPayload,
+    GetAgentToolsPayload, GetCoordinatorPayload, GetInstructionsPayload, GetServerDetailPayload,
+    GetThreadPayload, Instructions, ListRepositoryOwnersPayload, NoPayload, RepositoryOwner,
+    ServerDetail, SkillList, ThreadSnapshot, calls,
 };
 
 use std::cell::RefCell;
@@ -62,6 +62,14 @@ pub fn settings() -> Read<AppSettings> {
 }
 
 /// The person's MCP servers and skills, for every project: read again after each change from Settings.
+/// The agents the person can connect, and the commands they saved (`GetAgentCatalog`).
+pub fn agent_catalog() -> Read<AcpCatalog> {
+    Read::call::<calls::GetAgentCatalog>(
+        ReadKey::new("agentCatalog"),
+        GetAgentCatalogPayload::default(),
+    )
+}
+
 pub fn agent_tools() -> Read<AgentTools> {
     Read::call::<calls::GetAgentTools>(
         ReadKey::new("agentTools").of(None::<String>),
@@ -364,6 +372,12 @@ pub fn cloud_sign_in_ways() -> Read<althar_contract::CloudSignInWays> {
     Read::call::<calls::GetCloudSignInWays>(ReadKey::new("cloudSignInWays"), NoPayload)
 }
 
+/// How the workspace's relay stands, reaching it from anywhere (`['relay', 'reach']`): never fresh.
+pub fn relay_reach() -> Read<althar_contract::RelayReach> {
+    Read::call::<calls::GetRelayReach>(ReadKey::new("relay").and("reach"), NoPayload)
+        .stale_after(Some(0))
+}
+
 /// Where the person is signed in to their Althar account (`['cloudPlaces']`).
 pub fn cloud_places() -> Read<Vec<althar_contract::CloudPlace>> {
     Read::call::<calls::GetCloudPlaces>(ReadKey::new("cloudPlaces"), NoPayload)
@@ -495,12 +509,34 @@ pub fn machine() -> Read<althar_contract::Machine> {
 
 /// How many agents work at once on this computer, and how many may for now (`['places']`).
 pub fn places() -> Read<althar_contract::Places> {
-    Read::call::<calls::GetPlaces>(ReadKey::new("places"), NoPayload)
+    Read::call::<calls::GetPlaces>(ReadKey::new("places"), NoPayload).polled()
+}
+
+/// What agents changed of Althar's settings, or of a project's (`['settingChanges', projectId]`), while it stands as
+/// they left it.
+pub fn setting_changes(project_id: Option<&str>) -> Read<Vec<althar_contract::SettingChanged>> {
+    Read::call::<calls::GetSettingChanges>(
+        ReadKey::new("settingChanges").of(project_id.map(str::to_owned)),
+        althar_contract::GetSettingChangesPayload {
+            project_id: project_id.map(str::to_owned),
+            extra: Default::default(),
+        },
+    )
+}
+
+/// Finished tasks' folders on the workspace's disk (`['folders']`), and that disk.
+pub fn folders() -> Read<althar_contract::TaskFolders> {
+    Read::call::<calls::GetTaskFolders>(ReadKey::new("folders"), NoPayload)
+}
+
+/// How hard the workspace's computer works (`['load']`), and its last two minutes.
+pub fn load() -> Read<althar_contract::Load> {
+    Read::call::<calls::GetLoad>(ReadKey::new("load"), NoPayload).polled()
 }
 
 /// The workspace's workers (`['workers']`), each as it stands now.
 pub fn workers() -> Read<althar_contract::WorkspaceWorkers> {
-    Read::call::<calls::GetWorkers>(ReadKey::new("workers"), NoPayload)
+    Read::call::<calls::GetWorkers>(ReadKey::new("workers"), NoPayload).polled()
 }
 
 /// Whether the workspace lets phones in, and where they reach it (`['phones', 'access']`): out of date as soon as it is
@@ -539,9 +575,4 @@ pub fn phone_devices() -> Read<Vec<althar_contract::RegisteredClient>> {
             }
         })
     })
-}
-
-/// How hard the workspace's computer works (`['load']`), and its last two minutes.
-pub fn load() -> Read<althar_contract::Load> {
-    Read::call::<calls::GetLoad>(ReadKey::new("load"), NoPayload)
 }

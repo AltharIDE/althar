@@ -1,21 +1,21 @@
 //! Edit connection, drawn (the renderer's `ConnectionFields` and Manage workspaces' `SshConnection`): the host as the
 //! workspace has it, what checking it found, and the workspace's identity beneath, in place of the row's shelf.
-//!
-//! Stood in for until they're ported: the connection's options under their Disclosure (kept as they were, not shown),
-//! and `Identity`'s copy button (the workspace's id, printed).
+//! Its options are under a line that opens them, open already where it has any.
 
+use std::cell::Cell;
 use std::rc::Rc;
 
 use althar_kit::css::{El, Module, el};
 use althar_kit::foundations::{Icon, IconName};
 use althar_kit::primitives::{
-    Button, ButtonSize, ButtonVariant, Field, Problem, ProblemSize, Spinner, SpinnerSize,
+    Button, ButtonSize, ButtonVariant, Field, Fold, Problem, ProblemSize, Spinner, SpinnerSize,
 };
 use althar_words::words;
 use gpui_kit::prelude::FluentBuilder as _;
-use gpui_kit::{App, IntoElement, Window};
+use gpui_kit::{App, IntoElement, ParentElement as _, Window};
 
-use super::edit::{Edit, Phase};
+use super::connect_view::{identity, more, option_fields};
+use super::edit::{Edit, Options, Phase, options_of};
 
 static MANAGE: Module = Module::new("renderer/features/workspaces/ManageWorkspaces.module.css");
 static WORKSPACES: Module = Module::new("renderer/features/workspaces/Workspaces.module.css");
@@ -71,6 +71,8 @@ pub fn connection(edit: &Rc<Edit>, changed: Changed, done: Done) -> El {
                         .default_value(target.clone())
                         .aria_label(text.ssh_host)
                         .invalid(refused.is_some())
+                        // Edit connection was pressed to change the host: its field takes the keys.
+                        .focus_when(Rc::new(Cell::new(edit.opens())))
                         .on_change({
                             let (edit, changed) = (edit.clone(), changed.clone());
                             move |typed, _, cx| {
@@ -81,6 +83,17 @@ pub fn connection(edit: &Rc<Edit>, changed: Changed, done: Done) -> El {
                         .into_any_element(),
                 ),
         )
+        .element({
+            let (edit, changed) = (edit.clone(), changed.clone());
+            let any = workspace.ssh().map(options_of) != Some(Options::default());
+            let fields = option_fields(&edit.options(), edit.resets(), move |field, typed, cx| {
+                edit.set_option(field, typed);
+                changed(cx);
+            });
+            more("edit-options", &WORKSPACES, text.options)
+                .default_open(any)
+                .child(Fold::new().bleed(false).child(fields))
+        })
         .when(checking, |it| {
             it.child(
                 el(&WORKSPACES, "working")
@@ -159,11 +172,7 @@ pub fn connection(edit: &Rc<Edit>, changed: Changed, done: Done) -> El {
         .child(
             el(&WORKSPACES, "identityRow")
                 .child(el(&WORKSPACES, "label").tag("span").text(text.identity))
-                .child(
-                    el(&WORKSPACES, "mono")
-                        .tag("code")
-                        .text(workspace.workspace_id.clone()),
-                ),
+                .child(identity(&workspace.workspace_id)),
         );
     let close = words().app.connections.manage_workspaces.close;
     el(&MANAGE, "edit")

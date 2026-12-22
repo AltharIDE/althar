@@ -15,7 +15,7 @@ use althar_kit::{
     aria::{Aria, AriaExt as _, Live},
     css::{El, Module, el},
     foundations::{
-        Icon, IconName, loops,
+        Icon, IconName, Moving, loops,
         picture::{Picture, css},
     },
     observe::{Looped, Observe as _, ObservePart as _},
@@ -25,8 +25,8 @@ use althar_kit::{
 use althar_tokens as tokens;
 use althar_words::words;
 use gpui_kit::{
-    App, ElementId, InteractiveElement as _, IntoElement, ParentElement as _, RenderOnce, Role,
-    SharedString, StatefulInteractiveElement as _, StyleRefinement, Styled, Window, div,
+    App, ElementId, InteractiveElement as _, IntoElement, LoopPose, ParentElement as _, RenderOnce,
+    Role, SharedString, StatefulInteractiveElement as _, StyleRefinement, Styled, Window, div,
     prelude::FluentBuilder as _,
 };
 use serde::Deserialize;
@@ -146,6 +146,16 @@ fn unbase64url(text: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
+/// The code, cut short at its row's end by the kit's own text, so all of it is there to be read as the web's is.
+fn cut_short(code: &SharedString) -> El {
+    El::new()
+        .style("display", "block")
+        .style("overflow", "hidden")
+        .style("text-overflow", "ellipsis")
+        .style("white-space", "nowrap")
+        .text(code.clone())
+}
+
 /// The workspace's id and key pin, from inside the code: what its print is drawn from, as the phone draws it.
 pub fn seed_of_code(code: &str) -> Option<String> {
     let body = &code[code.find('.').map_or(0, |at| at + 1)..];
@@ -211,22 +221,36 @@ pub fn workspace_print(seed: &str, size: f32, lit: bool, cx: &App) -> El {
 /// drawn by hand on the loops' clock so the motion capture samples it for as long as it is shown (the web names it by
 /// its tag, `i`), as `Skeleton` draws its breath.
 fn beat(id: &ElementId, window: &mut Window, cx: &mut App) -> El {
-    let looped = if cx.reduce_motion() {
-        None
-    } else {
-        Some(loops::phase((id.clone(), "beat"), BEAT * 2, window, cx))
-    };
-    let opacity = looped.map_or(1., |at| {
+    let faded = |at: f32| {
         let directed = if at < 0.5 { at * 2. } else { 2. - at * 2. };
         1. + (0.25 - 1.) * tokens::EASE.sample(directed)
-    });
+    };
+    let key = ElementId::from((id.clone(), "beat"));
+    // The scene fades it, but while the gallery captures.
+    let pose = move |at| LoopPose {
+        opacity: faded(at),
+        ..LoopPose::default()
+    };
+    let by_scene = Moving::of(key.clone(), BEAT * 2, pose, window, cx);
+    let looped = if cx.reduce_motion() || by_scene.is_some() {
+        None
+    } else {
+        Some(loops::phase(key.clone(), BEAT * 2, window, cx))
+    };
+    let opacity = looped.map_or(1., faded);
     el(&STYLES, "beat")
         .tag("i")
         .style("animation", "none")
         .style("opacity", format!("{opacity}"))
-        .on(div().id(ElementId::from((id.clone(), "beat"))))
+        .on(div().id(key))
         .finish(move |host| match looped {
-            None => host.part("beat").into_any_element(),
+            None => {
+                let host = host.part("beat").into_any_element();
+                match by_scene {
+                    Some(moving) => moving.draw(host).into_any_element(),
+                    None => host,
+                }
+            }
             Some(_) => host
                 .looping_part("beat", Looped::default())
                 .into_any_element(),
@@ -550,7 +574,7 @@ impl RenderOnce for PairPhone {
                                 command
                                     .child(
                                         el(&STYLES, "commandLine")
-                                            .styling(Code::new().child(code.clone())),
+                                            .styling(Code::new().child(cut_short(&code))),
                                     )
                                     .element(
                                         CopyButton::new(sub("copy"), code)

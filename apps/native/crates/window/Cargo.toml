@@ -33,7 +33,7 @@ althar-tokens = { path = "../tokens", optional = true }
 althar-words = { path = "../words" }
 # How a store's moves, and the workspaces' changes, reach the window: said from where they change, heard on the
 # window's thread after.
-async-channel = { version = "=2.5.0", optional = true }
+async-channel = "=2.5.0"
 # A task read ahead is the store's hold, waited on the window's thread.
 futures-lite.workspace = true
 gpui-kit = { workspace = true, optional = true }
@@ -55,6 +55,18 @@ serde_json.workspace = true
 # Which addresses are this computer's, as the browser reads them (`features::browser::opener`).
 url = "=2.5.9"
 
+[[test]]
+name = "canvases_save"
+required-features = ["views"]
+
+[[test]]
+name = "dictation_live"
+required-features = ["views"]
+
+[[test]]
+name = "dictation_voice"
+required-features = ["views"]
+
 [features]
 default = ["views"]
 # The views, on GPUI: the window as it draws. Everything else (navigation, the data layer's window side, the shared view
@@ -62,7 +74,6 @@ default = ["views"]
 # no view model reaches for GPUI.
 views = [
   "dep:gpui-kit",
-  "dep:async-channel",
   "dep:althar-tokens",
   "dep:althar-kit",
   "dep:althar-kit-board",

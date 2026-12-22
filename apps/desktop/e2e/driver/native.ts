@@ -57,9 +57,13 @@ const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 /** How often a wait looks again at the window, in ms. */
 const LOOK = 100
 
-/** How long a part keeps its place to be still, about two frames, and how often it is looked at for that before it is pressed anyway. */
-const STILL = 32
-const STILL_LOOKS = 60
+/**
+ * How often a part is looked at for whether it keeps its place, how many looks in a row it must before it is pressed (what is
+ * read a moment after a header shows moves it once), and how many it is given before it is pressed anyway.
+ */
+const STILL = 100
+const STILL_FOR = 2
+const STILL_LOOKS = 20
 
 /** How many Tab stops `focus` walks before it gives up on reaching a part. */
 const STOPS = 80
@@ -248,6 +252,12 @@ export const launchNative = async (home: string, env: Record<string, string>, op
     return only === undefined ? 'absent' : visibleOf(only) ? 'visible' : 'hidden'
   }
 
+  /** Whether a part is laid out past the window's top or bottom, to be scrolled to. */
+  const past = (now: Tree, found: Found) => {
+    const box = boundsOf(found)
+    return (box.y >= now.height || box.y + box.height <= 0) && box.width > 0 && box.height > 0
+  }
+
   /** Wheels over the part's column of the window, a part of its height at a time, until it shows whole. */
   const toView = async (steps: ReadonlyArray<Step>) => {
     const by = performance.now() + budget.medium
@@ -311,7 +321,7 @@ export const launchNative = async (home: string, env: Record<string, string>, op
     const normal = (said: string) => said.replace(/\s+/g, ' ').trim()
     const text = async () => {
       const { found, tree: now } = await one(steps, false)
-      return textOf(now, found)
+      return contentOf(now, found)
     }
     const attribute = async (name: AriaAttribute) => attributeOf((await one(steps, false)).found, name)
     /** What an assertion looks at each time it looks: the one part as it is now, or what stands in its place. */
@@ -325,14 +335,18 @@ export const launchNative = async (home: string, env: Record<string, string>, op
     const attributeNow = (name: AriaAttribute) => () => now((_, found) => attributeOf(found, name))
     /** Its middle, once it holds still: a part still coming in is pressed where it stops, as Playwright waits for it to. */
     const middle = async (timeout?: number) => {
+      // Scrolled to where it is laid out past the window's edge, as Playwright scrolls to what it presses.
+      const laid = await tree()
+      const [there, ...others] = resolve(laid, steps)
+      if (there !== undefined && others.length === 0 && !visibleOf(there) && past(laid, there)) await toView(steps)
       const seen = async () => boundsOf((await one(steps, true, timeout)).found)
       let box = await seen()
-      for (let looks = 0; looks < STILL_LOOKS; looks++) {
+      for (let looks = 0, kept = 0; looks < STILL_LOOKS && kept < STILL_FOR; looks++) {
         await sleep(STILL)
         const next = await seen()
         const still = next.x === box.x && next.y === box.y && next.width === box.width && next.height === box.height
+        kept = still ? kept + 1 : 0
         box = next
-        if (still) break
       }
       return { x: box.x + box.width / 2, y: box.y + box.height / 2 }
     }
@@ -388,9 +402,7 @@ export const launchNative = async (home: string, env: Record<string, string>, op
       const now = await tree()
       const [only, ...others] = resolve(now, steps)
       if (only === undefined || others.length > 0 || visibleOf(only)) return stands()
-      const box = boundsOf(only)
-      const outside = box.y >= now.height || box.y + box.height <= 0
-      return outside && box.width > 0 && box.height > 0 ? 'visible' : stands()
+      return past(now, only) ? 'visible' : stands()
     }
     const counted = async () => String(resolve(await tree(), steps).length)
     const checks = (not: boolean): Expectations => ({
@@ -518,6 +530,8 @@ export const launchNative = async (home: string, env: Record<string, string>, op
     appearance: async () => ((await hooks.ask('window')).appearance === 'dark' ? 'dark' : 'light'),
     still: async () => void (await hooks.ask('still')),
     screenshot: ({ path, clip }) => shoot(path, clip),
+    kept: async (key) => ((await hooks.ask(`kept ${key}`)) as { readonly kept: string | null }).kept,
+    keep: async (key, value) => void (await hooks.ask(`keep ${key} ${value}`)),
     // The window keeps nothing a page would read again but in the app itself: Althar quits and starts again on its home,
     // back where it was, at its size, so what shows is what was kept.
     reload: async () => {

@@ -600,6 +600,8 @@ pub struct ComputerCalls {
     pub on_check_worker: Option<One>,
     pub on_open_link: Option<One>,
     pub on_reach: Option<One>,
+    /// Why a worker can't be taken out from here, in place of the kit's own words.
+    pub kept: Option<String>,
 }
 
 /// Settings › Computers: the workspace, its workers and, where it has it, Althar Cloud; a computer opened out in place.
@@ -616,7 +618,7 @@ pub struct Computers {
     newest: Option<String>,
     all_projects: Vec<ProjectPick>,
     signing_in: Option<WorkerSignInView>,
-    workspace_settings: Option<AnyElement>,
+    workspace_settings: Vec<AnyElement>,
     slots: Option<usize>,
     calls: ComputerCalls,
 }
@@ -637,7 +639,7 @@ impl Computers {
             newest: None,
             all_projects: Vec::new(),
             signing_in: None,
-            workspace_settings: None,
+            workspace_settings: Vec::new(),
             slots: None,
             calls: ComputerCalls::default(),
         }
@@ -677,8 +679,11 @@ impl Computers {
     }
 
     /// The workspace's own settings, opened out: its Agents at once.
-    pub fn workspace_settings(mut self, settings: Option<AnyElement>) -> Computers {
-        self.workspace_settings = settings;
+    pub fn workspace_settings(
+        mut self,
+        settings: impl IntoIterator<Item = AnyElement>,
+    ) -> Computers {
+        self.workspace_settings = settings.into_iter().collect();
         self
     }
 
@@ -936,10 +941,12 @@ impl RenderOnce for Computers {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::RefCell;
+
     use serde_json::json;
 
     use super::*;
-    use crate::harness::{app, frame, nodes, open};
+    use crate::harness::{app, frame, named, nodes, open, painted, press};
 
     fn worker(id: &str, name: &str, state: &str, update: serde_json::Value) -> ComputerWorker {
         let mut one = json!({
@@ -1027,5 +1034,77 @@ mod tests {
             .expect("its module");
         assert!(module.contains("Updating"), "{module}");
         assert!(!module.contains("Free"), "{module}");
+    }
+
+    #[test]
+    fn says_updating_where_free_would_be_and_its_release_beside_the_newest_opened_out() {
+        let mut app = app();
+        let updating = worker(
+            "wrk_a",
+            "Linux worker 98b21d",
+            "free",
+            json!({ "state": "running", "to": "0.3.0", "step": "starting" }),
+        );
+        let cx = open(&mut app, move |_, _| {
+            Computers::new(
+                "computers",
+                ComputerWorkspace {
+                    name: "This Mac".into(),
+                    ..ComputerWorkspace::default()
+                },
+                Some(ComputerWorkers {
+                    enabled: true,
+                    list: vec![updating.clone()],
+                }),
+            )
+            .opened(Some("wrk_a".into()))
+            .newest(Some("0.3.0".into()))
+            .into_any_element()
+        });
+        cx.simulate_resize(gpui_kit::size(gpui_kit::px(900.), gpui_kit::px(1600.)));
+        let said = painted(cx);
+        assert!(said.contains("Updating"), "{said}");
+        assert!(!said.contains("Free "), "{said}");
+        assert!(said.contains("0.2.2"), "{said}");
+        assert!(said.contains("0.3.0 is out"), "{said}");
+    }
+
+    #[test]
+    fn asks_the_fleets_update_from_the_strip_at_the_head_of_workers() {
+        let asked = Rc::new(RefCell::new(Vec::new()));
+        let heard = asked.clone();
+        let mut app = app();
+        let offered = worker(
+            "wrk_a",
+            "Linux worker 98b21d",
+            "free",
+            json!({ "state": "offer", "to": "0.3.0" }),
+        );
+        let cx = open(&mut app, move |_, _| {
+            let heard = heard.clone();
+            Computers::new(
+                "computers",
+                ComputerWorkspace {
+                    name: "This Mac".into(),
+                    ..ComputerWorkspace::default()
+                },
+                Some(ComputerWorkers {
+                    enabled: true,
+                    list: vec![offered.clone()],
+                }),
+            )
+            .calls(ComputerCalls {
+                on_update: Some(Rc::new(move |ids, _, _| {
+                    heard.borrow_mut().push(ids.to_vec())
+                })),
+                ..ComputerCalls::default()
+            })
+            .into_any_element()
+        });
+        cx.simulate_resize(gpui_kit::size(gpui_kit::px(900.), gpui_kit::px(1600.)));
+        frame(cx);
+        assert!(named(cx, Role::Region, "Linux worker 98b21d can update to 0.3.0").is_some());
+        press("Update", cx);
+        assert_eq!(*asked.borrow(), [vec!["wrk_a".to_string()]]);
     }
 }

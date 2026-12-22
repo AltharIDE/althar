@@ -11,7 +11,8 @@ use std::rc::Rc;
 use althar_client::elsewhere::ports::{Keys, OwnerKey, PendingKey, Restore, Signer};
 use althar_contract::transport::device::DeviceKey;
 use althar_shell::system::sealing::{Failure, Keyring, system_keyring};
-use althar_shell::workspaces::credentials::{ConnectionKeys, Protect};
+use althar_shell::workspaces::credentials::{ConnectionKeys, OwnerOffer, Protect};
+use althar_shell::workspaces::owner::OwnerKeys;
 use althar_words::words;
 use futures_lite::future::BoxedLocal;
 
@@ -66,6 +67,51 @@ enum Ask {
         workspace_id: String,
         reply: Reply<Option<(String, DeviceKey)>>,
     },
+    OwnerKey {
+        workspace_id: String,
+        reply: Reply<Result<OwnerOffer, String>>,
+    },
+    OwnerTaken {
+        workspace_id: String,
+        public_key: String,
+        device_id: String,
+        reply: Reply<Result<(), String>>,
+    },
+}
+
+/// The owner's keys, asked of the same thread from the one that claims a workspace, which waits.
+pub struct OwnerAsks(std::sync::mpsc::Sender<Ask>);
+
+impl OwnerAsks {
+    fn ask<T>(&self, make: impl FnOnce(Reply<Result<T, String>>) -> Ask) -> Result<T, String> {
+        let (reply, answer) = async_channel::bounded(1);
+        self.0.send(make(reply)).map_err(|_| gone())?;
+        answer.recv_blocking().unwrap_or_else(|_| Err(gone()))
+    }
+}
+
+impl OwnerKeys for OwnerAsks {
+    fn owner_key(&self, workspace_id: &str) -> Result<OwnerOffer, String> {
+        let workspace_id = workspace_id.to_owned();
+        self.ask(|reply| Ask::OwnerKey {
+            workspace_id,
+            reply,
+        })
+    }
+
+    fn owner_taken(
+        &self,
+        workspace_id: &str,
+        public_key: &str,
+        device_id: &str,
+    ) -> Result<(), String> {
+        self.ask(|reply| Ask::OwnerTaken {
+            workspace_id: workspace_id.to_owned(),
+            public_key: public_key.to_owned(),
+            device_id: device_id.to_owned(),
+            reply,
+        })
+    }
 }
 
 /// The keys, kept on a thread of their own.
@@ -129,6 +175,21 @@ impl ThreadedKeys {
                             let _ =
                                 reply.try_send(keys.signing_owner(&workspace_id).ok().flatten());
                         }
+                        Ask::OwnerKey {
+                            workspace_id,
+                            reply,
+                        } => {
+                            let _ = reply.try_send(keys.owner_key(&workspace_id));
+                        }
+                        Ask::OwnerTaken {
+                            workspace_id,
+                            public_key,
+                            device_id,
+                            reply,
+                        } => {
+                            let taken = keys.owner_taken(&workspace_id, &public_key, &device_id);
+                            let _ = reply.try_send(taken);
+                        }
                     }
                 }
             });
@@ -136,6 +197,11 @@ impl ThreadedKeys {
             eprintln!("the workspaces' keys have no thread: {error}");
         }
         ThreadedKeys { asks }
+    }
+
+    /// The owner's keys, for claiming a workspace from another thread.
+    pub fn owners(&self) -> OwnerAsks {
+        OwnerAsks(self.asks.clone())
     }
 
     /// Asks the thread, and waits for its answer without holding the thread that asks.

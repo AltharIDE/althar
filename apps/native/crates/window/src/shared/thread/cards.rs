@@ -18,6 +18,7 @@ use crate::features::team::offer::ReviewOffers;
 use crate::model::{Scope, State};
 use crate::shared::cards::changes_card::{ChangesActions, ChangesCard};
 use crate::shared::cards::draft_card::{DraftActions, DraftCard, DraftEdit};
+use crate::shared::cards::run_of::{RunOutput, RunOutputModel};
 use crate::shared::conversation::Conversation;
 use crate::shared::conversation::model::{Head, command};
 
@@ -118,7 +119,32 @@ struct Inner {
     pressed: State<HashMap<String, Pressed>>,
     drafts: RefCell<HashMap<String, (IssueDraftCard, Rc<DraftCard>)>>,
     offers: ReviewOffers,
+    /// Each run's console, read while it is open.
+    consoles: RefCell<HashMap<String, Rc<Console>>>,
     scope: Scope,
+}
+
+/// What a run printed, and whether its console is open.
+pub struct Console {
+    open: State<bool>,
+    output: RunOutputModel,
+}
+
+impl Console {
+    pub fn is_open(&self) -> bool {
+        *self.open.get()
+    }
+
+    pub fn set_open(&self, open: bool, running: bool) {
+        self.open.set(open);
+        self.output.show(open, running);
+    }
+
+    /// What it shows, its reads following whether the run still runs.
+    pub fn output(&self, running: bool) -> RunOutput {
+        self.output.show(self.is_open(), running);
+        self.output.output()
+    }
 }
 
 impl Cards {
@@ -137,6 +163,7 @@ impl Cards {
             moves: State::new(HashMap::new(), scope),
             pressed: State::new(HashMap::new(), scope),
             drafts: RefCell::default(),
+            consoles: RefCell::default(),
             scope: scope.clone(),
         }))
     }
@@ -144,6 +171,20 @@ impl Cards {
     /// The reviews its lines offer.
     pub fn offers(&self) -> &ReviewOffers {
         &self.0.offers
+    }
+
+    /// The console of a run Althar started.
+    pub fn console(&self, launch_id: &str) -> Rc<Console> {
+        let mut consoles = self.0.consoles.borrow_mut();
+        let made = || {
+            Rc::new(Console {
+                open: State::new(false, &self.0.scope),
+                output: RunOutputModel::new(self.0.workspace.clone(), &self.0.scope, launch_id),
+            })
+        };
+        (consoles.entry(launch_id.to_owned()))
+            .or_insert_with(made)
+            .clone()
     }
 
     /// An issue drafted, saving until the runtime has what the person changed.

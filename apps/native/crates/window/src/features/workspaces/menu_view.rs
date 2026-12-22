@@ -4,13 +4,13 @@
 //!
 //! What opens it is a plug at the bar's end while there is no other workspace to go to, else the renderer's own chip
 //! leading the bar, by its `Workspaces.module.css`: the workspace's glyph, name and how its connection stands, with a dot
-//! where another needs the person. Stood in for until they're ported: the chip's spinner while a workspace opens in its
-//! place, a workspace being set up beside it, the violet dot before what waits on the person in the menu (the number
-//! alone), opening one apart, and the workers' items.
+//! where another needs the person. A workspace opens in the window's place at once, so the chip has no spinner for one on
+//! its way. A setup going on with its dialog closed has a chip beside it.
+//! Not ported: opening one apart, in a window of its own.
 
 use std::rc::Rc;
 
-use althar_client::elsewhere::model::{Reach, RemoteWorkspace, WorkspacesOverview};
+use althar_client::elsewhere::model::{Reach, RemoteWorkspace, WorkspaceSetup, WorkspacesOverview};
 use althar_kit::css::{El, Module, el};
 use althar_kit::foundations::{Icon, IconName, chord, keys};
 use althar_kit::primitives::{
@@ -26,13 +26,15 @@ use gpui_kit::{
 
 use super::manage::{opened_ago, where_of};
 use super::menu::{AHome, Standing, goes_elsewhere, others_of, standing_of};
+use super::setup::{ChipIcon, ChipTone, chip_of};
 
 static STYLES: Module = Module::new("renderer/features/workspaces/Workspaces.module.css");
+static SET_UP: Module = Module::new("renderer/features/workspaces/SetUp.module.css");
 
 /// What a press in it does.
 pub type Then = Rc<dyn Fn(&mut Window, &mut App)>;
-/// Goes to a workspace by what the app opens it by.
-pub type Go = Rc<dyn Fn(&str, &mut Window, &mut App)>;
+/// Goes to a workspace by what the app opens it by; why it couldn't, where it can't be gone to.
+pub type Go = Rc<dyn Fn(&str, &mut Window, &mut App) -> Result<(), String>>;
 
 /// What the menu is given: where the window is, what the app knows of every workspace, and what its items do.
 pub struct WorkspacesMenu {
@@ -47,13 +49,25 @@ pub struct WorkspacesMenu {
     pub now: i64,
     /// Goes to a workspace (`local`, or a saved one's id) in this window's place.
     pub go: Go,
+    /// Hears why it couldn't.
+    pub on_problem: Option<Says>,
     pub reconnect: Then,
     pub connect: Then,
     pub manage: Then,
+    /// Adds a worker to the window's workspace, in Settings › Computers.
+    pub add_worker: Option<Then>,
+    /// Its workers, in Settings › Computers, where it has any.
+    pub manage_workers: Option<Then>,
     /// Pairs a phone with the window's workspace, where the window may.
     pub pair: Option<Then>,
+    /// A setup going on, and what brings its dialog back.
+    pub setup: Option<(WorkspaceSetup, Then)>,
+    /// Why the window couldn't go to a workspace, at its top.
+    pub problem: Option<String>,
 }
 
+/// Hears why something couldn't be done.
+pub type Says = Rc<dyn Fn(String, &mut App)>;
 /// Hears the menu opened or shut.
 pub type Opens = Rc<dyn Fn(bool, &mut Window, &mut App)>;
 
@@ -146,12 +160,22 @@ pub fn workspaces_menu(given: WorkspacesMenu, open: bool, opens: Opens) -> Place
             (false, None) => IconName::Home,
         };
         let go = given.go.clone();
-        let id = workspace.id.clone();
+        let (id, problem) = (workspace.id.clone(), given.on_problem.clone());
         let mut item = MenuItem::new(workspace.name.clone())
             .lead(Icon::new(lead))
-            .on_select(move |_, window, cx| go(&id, window, cx));
+            .on_select(move |_, window, cx| {
+                if let (Err(why), Some(says)) = (go(&id, window, cx), &problem) {
+                    says(why, cx);
+                }
+            });
         item = match standing {
-            Some(Standing::Yours(n)) => item.hint(n.to_string()),
+            Some(Standing::Yours(n)) => {
+                let yours = el(&STYLES, "yours")
+                    .tag("span")
+                    .child(el(&STYLES, "dot").tag("span"))
+                    .text(n.to_string());
+                item.hint_as(yours, format!("{n}{}", text.need_you(n.into())))
+            }
             Some(Standing::Words(said)) => item.hint(said),
             None => item,
         };
@@ -187,6 +211,13 @@ pub fn workspaces_menu(given: WorkspacesMenu, open: bool, opens: Opens) -> Place
     };
     let mut menu = (menu.width(300.).open(open))
         .on_open_change(move |open, window, cx| opens(open, window, cx));
+    if let Some(problem) = &given.problem {
+        let said = el(&STYLES, "menuProblem")
+            .tag("p")
+            .on(div().id("workspaces-problem").role(Role::Alert))
+            .text(problem.clone());
+        menu = menu.child(said).child(MenuSeparator::new());
+    }
     if let (Some(_), Some(problem)) = (&given.remote, &given.dropped) {
         let reconnect = given.reconnect.clone();
         let mut again = MenuItem::new(text.reconnect)
@@ -211,6 +242,20 @@ pub fn workspaces_menu(given: WorkspacesMenu, open: bool, opens: Opens) -> Place
                 .on_select(move |_, window, cx| manage(window, cx)),
         );
     }
+    if let Some(add) = given.add_worker.clone() {
+        menu = menu.child(MenuSeparator::new()).child(
+            MenuItem::new(text.add_worker)
+                .icon(IconName::Plus)
+                .on_select(move |_, window, cx| add(window, cx)),
+        );
+        if let Some(manage) = given.manage_workers.clone() {
+            menu = menu.child(
+                MenuItem::new(text.manage_workers)
+                    .icon(IconName::Worker)
+                    .on_select(move |_, window, cx| manage(window, cx)),
+            );
+        }
+    }
     if let Some(pair) = given.pair.clone() {
         menu = menu.child(MenuSeparator::new()).child(
             MenuItem::new(text.pair_phone)
@@ -218,6 +263,7 @@ pub fn workspaces_menu(given: WorkspacesMenu, open: bool, opens: Opens) -> Place
                 .on_select(move |_, window, cx| pair(window, cx)),
         );
     }
+    let setting = (given.setup.clone()).map(|(setup, show)| setup_chip(&setup, show));
     // Where the window's connection dropped, Reconnect beside the chip.
     let again = given
         .remote
@@ -231,9 +277,59 @@ pub fn workspaces_menu(given: WorkspacesMenu, open: bool, opens: Opens) -> Place
                 .on_click(move |_, window, cx| reconnect(window, cx))
                 .into_any_element()
         });
-    let drawn = el(&STYLES, "chipRow")
-        .tag("span")
-        .element(menu.into_any_element())
-        .when_some(again, |row, again| row.element(again));
+    let row = el(&STYLES, "chipRow").tag("span");
+    let drawn = if leads {
+        row.element(menu.into_any_element())
+            .when_some(again, |row, again| row.element(again))
+            .when_some(setting, El::child)
+    } else {
+        row.when_some(setting, El::child)
+            .element(menu.into_any_element())
+    };
     Placed { leads, drawn }
+}
+
+/// A setup going on with its dialog closed: where it's got to, and a press brings the dialog back as it is. It's the
+/// person's to answer where it waits (its key), red where it stopped on a trouble.
+fn setup_chip(setup: &WorkspaceSetup, show: Then) -> El {
+    let chip = chip_of(setup);
+    let icon = match chip.icon {
+        ChipIcon::Spin => None,
+        ChipIcon::Check => Some(IconName::Check),
+        ChipIcon::Problem => Some(IconName::Problem),
+        ChipIcon::Answer => Some(IconName::Answer),
+        ChipIcon::Pause => Some(IconName::Pause),
+    };
+    let said = match chip.tone {
+        ChipTone::Quiet => el(&STYLES, "chipQuiet"),
+        ChipTone::Down => el(&STYLES, "chipDown"),
+        ChipTone::Ask => el(&SET_UP, "chipAsk"),
+    };
+    let mut button = el(&STYLES, "chip")
+        .tag("button")
+        .id("setup-chip")
+        .on(div()
+            .id("setup-chip")
+            .role(Role::Button)
+            .aria_label(chip.label)
+            .on_click(move |_, window, cx| show(window, cx)))
+        .observed()
+        .attr("data-setup", "");
+    match chip.tone {
+        ChipTone::Down => button = button.attr("data-down", "true"),
+        ChipTone::Ask => button = button.attr("data-ask", "true"),
+        ChipTone::Quiet => {}
+    }
+    button = match icon {
+        None => button.element(Spinner::new("setup-chip-spinner").size(SpinnerSize::Small)),
+        Some(icon) if chip.tone == ChipTone::Ask => button.child(
+            el(&SET_UP, "askIcon")
+                .tag("svg")
+                .styling(Icon::new(icon).size(13.)),
+        ),
+        Some(icon) => button.element(Icon::new(icon).size(13.)),
+    };
+    button
+        .child(el(&STYLES, "chipName").tag("span").text(chip.name))
+        .child(said.tag("span").text(chip.said))
 }

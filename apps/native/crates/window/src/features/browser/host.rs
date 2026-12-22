@@ -9,6 +9,7 @@ use super::opener::{ConversationRuns, Goes, Links, PageRun, link_goes, run_goes}
 use crate::features::canvases::actions::DownloadFormat;
 use crate::features::canvases::model::{BoardPart, Pin};
 use crate::shared::cards::run_of::RunOpen;
+use crate::shared::composer::chips_view::Reopens;
 use crate::shared::composer::picked::{Picked, Rect};
 use crate::shared::items::images::ReadImage;
 
@@ -24,6 +25,8 @@ pub trait PageHost {
     fn again(&self, _: &str, _: &PageRun, _: &str, _: &mut App) -> bool {
         false
     }
+    /// Opens a comment made on the owner's page again, on its element.
+    fn reopen(&self, _: &str, _: &str, _: &mut App) {}
     /// The owner's page as its own tab draws it; none where the app has none.
     fn tab(&self, _: &str, _: &mut App) -> Option<AnyView> {
         None
@@ -168,19 +171,23 @@ pub fn links(owner: Option<&str>, cx: &App) -> Links {
     }
 }
 
-/// Opens a link pressed in the thread of `owner`'s conversation (a task's or a project's id). The run to start again,
-/// where the link is to one that has stopped: the page shows already, and the conversation runs it.
+/// Runs a run again in its conversation, where the page beside it doesn't.
+pub type RunsAgain = Box<dyn FnOnce(PageRun, &mut App)>;
+
+/// Opens a link pressed in the thread of `owner`'s conversation (a task's or a project's id). `again` is given the run to
+/// start again, where the link is to one that has stopped and its page doesn't start it.
 pub fn open_link(
     owner: Option<&str>,
     address: &str,
     runs: Option<&ConversationRuns<'_>>,
+    again: RunsAgain,
     cx: &mut App,
-) -> Option<PageRun> {
+) {
     let goes = match owner {
         Some(_) => link_goes(address, links(owner, cx), runs),
         None => Goes::Outside,
     };
-    go(owner, address, goes, cx)
+    go(owner, address, goes, again, cx);
 }
 
 /// Opens a run's address: beside its conversation, wherever the person has links open.
@@ -195,7 +202,7 @@ pub fn open_run(
         Some(_) => run_goes(address, known, runs),
         None => Goes::Outside,
     };
-    go(owner, address, goes, cx);
+    go(owner, address, goes, Box::new(|_, _| {}), cx);
 }
 
 /// Opens an address pressed in a conversation: `run`'s own, or a link's.
@@ -204,18 +211,42 @@ pub fn opens(
     address: &str,
     run: Option<RunOpen>,
     runs: Option<&ConversationRuns<'_>>,
+    again: RunsAgain,
     cx: &mut App,
-) -> Option<PageRun> {
+) {
     match run {
-        Some(run) => {
-            open_run(owner, address, Some(run), runs, cx);
-            None
-        }
-        None => open_link(owner, address, runs, cx),
+        Some(run) => open_run(owner, address, Some(run), runs, cx),
+        None => open_link(owner, address, runs, again, cx),
     }
 }
 
-fn go(owner: Option<&str>, address: &str, goes: Goes, cx: &mut App) -> Option<PageRun> {
+/// What opens a comment on `owner`'s page again, from its chip in the composer.
+pub fn reopens(owner: String) -> Reopens {
+    Rc::new(move |id, _, cx| reopen(&owner, id, cx))
+}
+
+/// Opens a comment on `owner`'s page again.
+pub fn reopen(owner: &str, id: &str, cx: &mut App) {
+    let (owner, id) = (owner.to_owned(), id.to_owned());
+    cx.defer(move |cx| {
+        if let Some(host) = host(cx) {
+            host.reopen(&owner, &id, cx);
+        }
+    });
+}
+
+/// Goes there once the press is over: the conversation pressed in is held until then, and its page shows beside it.
+fn go(owner: Option<&str>, address: &str, goes: Goes, again: RunsAgain, cx: &mut App) {
+    let (owner, address) = (owner.map(str::to_owned), address.to_owned());
+    cx.defer(move |cx| {
+        if let Some(run) = gone(owner.as_deref(), &address, goes, cx) {
+            again(run, cx);
+        }
+    });
+}
+
+/// Shows it where it goes. The run to start again, where its page doesn't.
+fn gone(owner: Option<&str>, address: &str, goes: Goes, cx: &mut App) -> Option<PageRun> {
     let host = host(cx);
     let (run, again) = match goes {
         Goes::Beside(run) => (run, None),

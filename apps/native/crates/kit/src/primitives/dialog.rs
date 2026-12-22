@@ -304,6 +304,8 @@ impl RenderOnce for Dialog {
                 let (content, auto_focus) = (content.clone(), self.auto_focus.clone());
                 after_frame(window, cx, move |window, cx| match auto_focus {
                     Some(focus) => focus.focus(window, cx),
+                    // What took it as it was drawn keeps it, as an `autoFocus` in it does.
+                    None if content.contains_focused(window, cx) => {}
                     None => focus_first(&content, window, cx),
                 });
             }

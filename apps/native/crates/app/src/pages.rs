@@ -38,19 +38,20 @@ use althar_web::protocol::PageId;
 use althar_web::shots;
 use althar_web::viewer::Viewed;
 use althar_web::web::Web;
-use althar_web_view::{CanvasPage, Docked, FilePage, PagePane};
+use althar_web_view::{CanvasPage, Docked, FilePage, PageComments, PagePane};
 use althar_window::features::browser::host::{
     CanvasAt, CanvasDownload, CanvasHand, CanvasNews, CanvasPlace, CanvasPointed, FileAt,
     HearsCanvas, PageHost, set_page_host,
 };
 use althar_window::features::browser::opener::{Links, PageRun};
-use althar_window::features::browser::pages::{Pages as ShownPages, Where};
+use althar_window::features::browser::pages::{Origin, Pages as ShownPages, Where};
 use althar_window::features::canvases::actions::DownloadFormat as Format;
 use althar_window::features::canvases::model::{BoardPart, Pin};
 use althar_window::navigation::{At, Place};
 use althar_window::shared::cards::run_of::RunOpen;
 use althar_window::shared::composer::picked::{Picked, Rect};
 use althar_window::shared::files::shown::name_of;
+use althar_window::shared::items::images::picture_url;
 use althar_window::shared::items::images::{PictureType, ReadImage};
 #[cfg(feature = "test-hooks")]
 use althar_window::views::TaskScreen;
@@ -65,6 +66,7 @@ use sha2::{Digest as _, Sha256};
 
 use crate::control::PagesAsk;
 use crate::conversation::Conversation;
+use crate::page_comments::of_draft;
 use crate::page_runs::PageRuns;
 
 /// Althar's tokens, which a canvas may read at `/.althar/tokens.css`.
@@ -425,6 +427,7 @@ fn pane_beside(shown: &Conversation, owner: &str, cx: &mut App) -> Option<Entity
     let (clears, leaves) = (shown.clears(), shown.clears());
     let runs = PageRuns::made(shown, owner, cx);
     let (closed, tabbed) = (owner.to_owned(), owner.to_owned());
+    let comments = comments_of(&shown.origin(cx), cx);
     let pane = cx.new(|cx| {
         let pane = PagePane::new(beside, owner.to_owned(), kind, cx)
             .on_close(move |_, cx| {
@@ -441,6 +444,10 @@ fn pane_beside(shown: &Conversation, owner: &str, cx: &mut App) -> Option<Entity
                     tabs.shows(&tabbed, cx);
                 }
             });
+        let pane = match comments {
+            Some(comments) => pane.commented(comments, cx),
+            None => pane,
+        };
         runs.on(pane, cx)
     });
     if !shown.set_beside(Some(pane.clone().into()), cx) {
@@ -452,6 +459,15 @@ fn pane_beside(shown: &Conversation, owner: &str, cx: &mut App) -> Option<Entity
         cx.global_mut::<PageTabs>().panes.remove(owner);
     }
     Some(pane)
+}
+
+/// The comments that wait in the conversation a page came from.
+fn comments_of(origin: &Origin, cx: &App) -> Option<Rc<dyn PageComments>> {
+    let tabs = PageTabs::of(cx)?;
+    let draft = match origin {
+        Origin::Task { draft, .. } | Origin::Project { draft, .. } => draft.clone(),
+    };
+    Some(of_draft(tabs.0.read(cx).comments(cx)?, draft))
 }
 
 /// The pages in tabs of their own, each with its pane.
@@ -482,12 +498,18 @@ impl PageTabs {
         let pages = tabs.pages(cx);
         let (closes, docks) = (pages.clone(), pages);
         let (closed, docked) = (owner.to_owned(), owner.to_owned());
+        let origin = tabs.pages(cx).origin_of(owner);
+        let comments = origin.and_then(|origin| comments_of(&origin, cx));
         let pane = cx.new(|cx| {
-            PagePane::new(beside, owner.to_owned(), kind, cx)
+            let pane = PagePane::new(beside, owner.to_owned(), kind, cx)
                 .on_close(move |_, _| closes.forget(&closed))
                 .docked(Docked::Tab, move |_, _| {
                     docks.place(&docked, Where::Beside, None)
-                })
+                });
+            match comments {
+                Some(comments) => pane.commented(comments, cx),
+                None => pane,
+            }
         });
         // Its tab says its title as it comes.
         let view = tabs.0.downgrade();
@@ -608,6 +630,15 @@ impl PageHost for Opening {
             LinksOpen::Local => Links::Local,
             LinksOpen::Beside => Links::Beside,
             LinksOpen::Outside => Links::Outside,
+        }
+    }
+
+    fn reopen(&self, owner: &str, id: &str, cx: &mut App) {
+        let shown = (self.view.upgrade()).and_then(|view| Conversation::shown(&view, cx));
+        let beside = shown.and_then(|shown| shown.pane(cx));
+        let pane = beside.filter(|pane| pane.read(cx).owner() == owner);
+        if let Some(pane) = pane {
+            pane.update(cx, |pane, cx| pane.reopen(id, cx));
         }
     }
 
@@ -909,53 +940,63 @@ fn said_of(news: ground::News) -> Option<CanvasNews> {
 
 /// A part of a board pointed at, as the window has it.
 fn pointed_of(pointed: ground::Pointed) -> CanvasPointed {
-    let rect = |at: althar_web::picked::BoxRect| Rect {
-        x: at.x,
-        y: at.y,
-        width: at.width,
-        height: at.height,
-    };
     let picked = pointed.picked;
+    let at = rect(pointed.at);
     CanvasPointed {
         part: BoardPart {
             page: pointed.page,
             board: pointed.board,
             selector: picked.selector.clone(),
         },
-        at: rect(pointed.at),
+        at,
         crop: pointed.crop.as_deref().map(crop_of),
-        picked: Picked {
-            selector: picked.selector,
-            label: picked.label,
-            text: picked.text,
-            rect: rect(picked.rect),
-            font: picked.font,
-            colour: picked.colour,
-            background: picked.background,
-            page: (picked.page.width, picked.page.height),
-        },
+        picked: picked_as(picked),
+    }
+}
+
+/// An element pointed at, as the composer's comments have it.
+pub(crate) fn picked_as(picked: althar_web::picked::Picked) -> Picked {
+    Picked {
+        selector: picked.selector,
+        label: picked.label,
+        text: picked.text,
+        rect: rect(picked.rect),
+        font: picked.font,
+        colour: picked.colour,
+        background: picked.background,
+        page: (picked.page.width, picked.page.height),
+    }
+}
+
+fn rect(at: althar_web::picked::BoxRect) -> Rect {
+    Rect {
+        x: at.x,
+        y: at.y,
+        width: at.width,
+        height: at.height,
     }
 }
 
 /// A picture of what a comment is on, a PNG, as an image waiting to be sent.
-fn crop_of(png: &[u8]) -> ReadImage {
+pub(crate) fn crop_of(png: &[u8]) -> ReadImage {
     let data = STANDARD.encode(png);
     // Its size is in its head, after the signature and the chunk's length and name.
     let side = |at: usize| {
         let bytes: Option<[u8; 4]> = png.get(at..at + 4).and_then(|side| side.try_into().ok());
         bytes.map(|side| f64::from(u32::from_be_bytes(side)))
     };
+    let digest: String = (Sha256::digest(png).iter())
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    crate::pictures::remember(&digest, png.to_vec());
     ReadImage {
         name: "comment.png".into(),
         media_type: PictureType::Png,
-        digest: Sha256::digest(png)
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect(),
+        src: picture_url(&digest, true),
+        digest,
         bytes: png.len(),
         width: side(16),
         height: side(20),
-        src: format!("data:image/png;base64,{data}"),
         data,
     }
 }

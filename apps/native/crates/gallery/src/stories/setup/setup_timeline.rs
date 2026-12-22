@@ -15,6 +15,7 @@ const STORIES: &str = "src/setup/SetupTimeline/SetupTimeline.stories.tsx";
 pub fn register(registry: &mut Registry) {
     registry.component(MODULE, "SetupTimeline", setup_timeline);
     registry.local(STORIES, "Kept", kept);
+    registry.local(STORIES, "Pressed", pressed);
 }
 
 /// The setup as `onChange` is given it.
@@ -35,6 +36,17 @@ fn setup_timeline(props: &Props, _: &mut Window, _: &mut App) -> AnyElement {
         timeline = timeline.on_clear(move |_, _| on_clear.call(()));
     }
     timeline.into_any_element()
+}
+
+/// `Pressed`: its fourth line pressed, and held open.
+fn pressed(props: &Props, _: &mut Window, _: &mut App) -> AnyElement {
+    let given = props.de::<SetupTimelineProps>();
+    SetupTimeline::new(props.id(), None)
+        .props(given)
+        .open_line(3)
+        .on_change(|_, _, _| {})
+        .on_clear(|_, _| {})
+        .into_any_element()
 }
 
 fn kept(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {

@@ -40,20 +40,24 @@ const LOAD: Duration = Duration::from_secs(15);
 
 /// How a page stands, as its owner's calls see it.
 #[derive(Default)]
-struct Standing {
-    url: String,
+pub(crate) struct Standing {
+    pub(crate) url: String,
     title: String,
     loading: bool,
     /// Bumped each time a load ends, so a call can wait for the one it started.
-    loads: u64,
+    pub(crate) loads: u64,
     failed: Option<String>,
     /// The dialog the page shows: its kind and words.
     dialog: Option<(String, String)>,
     back: bool,
     forward: bool,
     /// The size it is laid out at, and how much smaller than that the window draws it.
-    viewport: Viewport,
-    scale: f64,
+    pub(crate) viewport: Viewport,
+    pub(crate) scale: f64,
+    /// The person is pointing at it, to comment on it.
+    pub(crate) pointing: bool,
+    /// Its comments' pins are drawn on it.
+    pub(crate) pinned: bool,
     /// What it is emulated as now (`emulate`), so the same isn't asked twice.
     emulating: Option<String>,
     mobile: bool,
@@ -97,6 +101,8 @@ pub struct PageState {
     pub line: Option<Line>,
     /// The lead (or the coordinator, beside its conversation) is acting on it now.
     pub working: bool,
+    /// The person is pointing at it, to comment on it.
+    pub pointing: bool,
     /// Of the page of a run on a worker, the files that came during its load, for progress before the app draws.
     pub preview_files: Option<usize>,
 }
@@ -164,7 +170,7 @@ pub struct Beside {
     tunnels: Arc<OnceLock<Tunnels>>,
 }
 
-fn locked<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+pub(crate) fn locked<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|poison| poison.into_inner())
 }
 
@@ -204,7 +210,7 @@ impl Beside {
     }
 
     /// Sends a page to an address, its helper told first of the tunnels its owner's pages opened.
-    fn go(&self, owner: &str, page: PageId, url: &str) {
+    pub(crate) fn go(&self, owner: &str, page: PageId, url: &str) {
         self.say_ways(owner, page);
         self.web.send(ToHelper::Navigate {
             page,
@@ -217,6 +223,15 @@ impl Beside {
         if !ways.is_empty() {
             self.web.send(ToHelper::Ways { page, ways });
         }
+    }
+
+    /// The in-page driver's script.
+    pub(crate) fn overlay(&self) -> &str {
+        &self.overlay
+    }
+
+    pub(crate) fn mac(&self) -> bool {
+        self.mac
     }
 
     /// The web content its pages open in.
@@ -428,6 +443,21 @@ impl Beside {
                 "The page shows a {kind} (“{words}”), which holds everything in it until it is answered: page_dialog answers it."
             ));
         }
+        // Every press in it is the person's while they point at it to comment.
+        let pointing = held
+            .as_ref()
+            .is_some_and(|(_, standing, _)| locked(standing).pointing);
+        let reads = matches!(
+            call,
+            PageCall::State
+                | PageCall::Logs { .. }
+                | PageCall::Snapshot { .. }
+                | PageCall::Screenshot { .. }
+                | PageCall::Wait { .. }
+        );
+        if pointing && !reads {
+            return Err(crate::drive::words::POINTING.to_owned());
+        }
         match (call, held) {
             (PageCall::State, None) => Self::said(nothing_open(whose(owner))),
             (PageCall::State, Some((_, standing, _))) => {
@@ -636,7 +666,7 @@ impl Beside {
     }
 
     /// Tells an owner's watchers that what is said of its page changed.
-    fn changed(&self, owner: &str) {
+    pub(crate) fn changed(&self, owner: &str) {
         let watchers = locked(&self.pages)
             .get(owner)
             .map(|held| held.watchers.clone());
@@ -661,7 +691,7 @@ impl Beside {
         }
     }
 
-    fn held(&self, owner: &str) -> Option<(PageId, Arc<Mutex<Standing>>)> {
+    pub(crate) fn held(&self, owner: &str) -> Option<(PageId, Arc<Mutex<Standing>>)> {
         locked(&self.pages)
             .get(owner)
             .map(|held| (held.page, held.standing.clone()))
@@ -692,6 +722,7 @@ impl Beside {
             viewport: standing.viewport,
             line: standing.line.clone(),
             working: held.acting > 0,
+            pointing: standing.pointing,
             preview_files: (self.tunnels.get())
                 .and_then(|tunnels| tunnels.run_of(&standing.url))
                 .map(|_| standing.preview_files),
@@ -1110,7 +1141,7 @@ impl Beside {
     }
 
     /// Waits for the load a call started to end (one past `before`, or the first), and says where the page is.
-    fn loaded(
+    pub(crate) fn loaded(
         &self,
         _page: PageId,
         standing: &Arc<Mutex<Standing>>,

@@ -1295,6 +1295,20 @@ mod tests {
         );
     }
 
+    /// "says its words as given". Only the heading can be said another way from outside the words crate, whose
+    /// patterns are its own.
+    #[test]
+    fn says_its_words_as_given() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            let mut text = words().kit.setup.other_tools;
+            text.heading = "Gefunden";
+            let tools = OtherTools::new("tools", tiles(), Vec::<SharedString>::new()).text(text);
+            div().w(px(720.)).child(tools).into_any_element()
+        });
+        assert!(!found(cx, Role::Heading, "Gefunden").is_empty());
+    }
+
     fn ids(ids: &[&str]) -> Vec<SharedString> {
         ids.iter()
             .map(|id| SharedString::from((*id).to_owned()))

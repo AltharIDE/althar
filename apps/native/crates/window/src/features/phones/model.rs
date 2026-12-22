@@ -163,6 +163,11 @@ impl PairedPhones {
         })
     }
 
+    /// The first one's name, as the relay's wire draws it.
+    pub fn first_name(&self) -> Option<String> {
+        Some(self.devices()?.into_iter().next()?.name)
+    }
+
     /// Paired while the window showed them.
     pub fn is_fresh(&self, device_id: &str) -> bool {
         self.state.read(|state| state.fresh.contains(device_id))

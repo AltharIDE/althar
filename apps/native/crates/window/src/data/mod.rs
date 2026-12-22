@@ -14,6 +14,7 @@ pub mod models;
 pub mod open;
 pub mod setting;
 pub mod when_green;
+pub mod while_shown;
 pub mod workspace_connection;
 
 pub use held::Holds;

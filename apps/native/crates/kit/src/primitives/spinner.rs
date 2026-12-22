@@ -12,6 +12,11 @@ use serde::Deserialize;
 use crate::{
     ActiveTheme,
     aria::{Aria, AriaExt, Live},
+    css::El,
+    foundations::{
+        Flipped, loops,
+        picture::{Picture, css},
+    },
     observe::{Looped, Observe, ObservePart},
     primitives::{
         VisuallyHidden,
@@ -137,6 +142,28 @@ fn wheel(bounds: Bounds<Pixels>, track: Hsla, head: Hsla, turn: f32, window: &mu
     );
 }
 
+/// How many places it is drawn at on its way round, which the scene shows in turn: 30 a second.
+const TURNS: usize = 24;
+
+/// The wheel `turn` of the way round, `side` px across, as a picture.
+fn drawn(side: f32, track: Hsla, head: Hsla, turn: f32) -> Picture {
+    let (middle, radius) = (side / 2., (side - RING) / 2.);
+    let quarter = radius * TAU / 4.;
+    let arc = |ink: Hsla, from: f32, length: f32| {
+        format!(
+            r#"<circle cx="{middle}" cy="{middle}" r="{radius}" fill="none" stroke="{}" stroke-width="{RING}" stroke-dasharray="{length} {}" transform="rotate({} {middle} {middle})"/>"#,
+            css(ink),
+            quarter * 4. - length,
+            from + turn * 360.,
+        )
+    };
+    Picture::new(format!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {side} {side}" width="{side}" height="{side}">{}{}</svg>"#,
+        arc(head, 225., quarter),
+        arc(track, 315., quarter * 3.),
+    ))
+}
+
 /// Inter's content area and its ascent, in ems, as Chromium sets a line of it: where a line's baseline is.
 const CONTENT: f32 = 1.2102;
 const ASCENT: f32 = 0.9574;
@@ -153,28 +180,39 @@ impl RenderOnce for Spinner {
             }
         };
         // With less motion it stands still, and still reads as busy: three-quarters dim.
-        let turn = looping(&self.id, TURN, window, cx).unwrap_or(0.);
-        let side = px(self.props.size.side());
+        let side = self.props.size.side();
+        // The scene shows it going round, but while the gallery captures.
+        let by_scene = !cx.reduce_motion() && !loops::held() && !loops::sampled();
+        let turn = match by_scene {
+            true => 0.,
+            false => looping(&self.id, TURN, window, cx).unwrap_or(0.),
+        };
+        let wheel = match by_scene {
+            true => {
+                let turns = (0..TURNS).map(|at| at as f32 / TURNS as f32);
+                let turns = turns.map(|turn| drawn(side, track, head, turn)).collect();
+                Flipped::new(self.id.clone(), turns, TURN, window, cx).into_any_element()
+            }
+            false => canvas(
+                |_, _, _| {},
+                move |bounds, _, window, _| wheel(bounds, track, head, turn, window),
+            )
+            .size_full()
+            .into_any_element(),
+        };
+        let side = px(side);
         let mut spin = div().flex_none().size(side);
         spin.style().refine(&self.style);
         // `.spin`, which the motion capture samples turning.
-        let spin = spin
-            .child(
-                canvas(
-                    |_, _, _| {},
-                    move |bounds, _, window, _| wheel(bounds, track, head, turn, window),
-                )
-                .size_full(),
-            )
-            .looping_part(
-                "spin",
-                Looped {
-                    rotate: Some(turn * 360.),
-                    // Its own transform turns it and no more, as a pressed button round it scales it.
-                    scale: Some(1.),
-                    ..Looped::default()
-                },
-            );
+        let spin = spin.child(wheel).looping_part(
+            "spin",
+            Looped {
+                rotate: Some(turn * 360.),
+                // Its own transform turns it and no more, as a pressed button round it scales it.
+                scale: Some(1.),
+                ..Looped::default()
+            },
+        );
         let Some(label) = self.props.label else {
             return spin.into_any_element();
         };
@@ -186,20 +224,29 @@ impl RenderOnce for Spinner {
         let font = f32::from(style.font_size.to_pixels(window.rem_size()));
         let line = f32::from(style.line_height_in_pixels(window.rem_size()));
         let baseline = (line - CONTENT * font) / 2. + ASCENT * font;
-        div()
-            .id(self.id)
-            .flex()
-            .flex_none()
-            .h(px(line))
-            .pt(px((baseline - self.props.size.side()).max(0.)))
-            .role(Role::Status)
-            .child(spin)
-            .child(VisuallyHidden::new(label))
-            .aria(Aria {
-                live: Some(Live::Polite),
-                ..Aria::default()
+        El::new()
+            .tag("span")
+            .attr("role", "status")
+            .on(div().id(self.id).role(Role::Status))
+            .style("display", "flex")
+            .style("flex", "none")
+            .style("box-sizing", "border-box")
+            .style("height", format!("{line}px"))
+            .style(
+                "padding-top",
+                format!("{}px", (baseline - self.props.size.side()).max(0.)),
+            )
+            .finish(|status| {
+                status
+                    .aria(Aria {
+                        live: Some(Live::Polite),
+                        ..Aria::default()
+                    })
+                    .observe()
+                    .into_any_element()
             })
-            .observe()
+            .element(spin)
+            .element(VisuallyHidden::new(label))
             .into_any_element()
     }
 }

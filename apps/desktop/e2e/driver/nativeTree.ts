@@ -43,8 +43,12 @@ export interface Element {
 
 export interface Line {
   readonly text: string
+  /** All it says, where it is drawn cut short with an ellipsis; null where it is drawn whole. */
+  readonly whole?: string | null
   readonly bounds: Box
   readonly visible: boolean
+  /** Its words between what is set among them (a picker, a chip), each run where it stands; none in a line of words alone. */
+  readonly runs?: ReadonlyArray<{ readonly text: string; readonly bounds: Box }>
 }
 
 export interface Tree {
@@ -100,14 +104,44 @@ const centre = (box: Box) => ({ x: box.x + box.width / 2, y: box.y + box.height 
 const holds = (box: Box, point: { readonly x: number; readonly y: number }) =>
   point.x >= box.x && point.x < box.x + box.width && point.y >= box.y && point.y < box.y + box.height
 
+/** A line as what is painted where: whole, or run by run where a picker or a chip is set among its words. */
+const runsOf = (line: Line): ReadonlyArray<Line> =>
+  line.runs === undefined || line.runs.length === 0 ? [line] : line.runs.map((run) => ({ ...run, visible: line.visible }))
+
 /** The lines of text painted inside a part. */
-const linesIn = (tree: Tree, element: Element) => tree.texts.filter((line) => holds(element.bounds, centre(line.bounds)))
+const linesIn = (tree: Tree, element: Element) => tree.texts.flatMap(runsOf).filter((line) => holds(element.bounds, centre(line.bounds)))
+
+/** Whether two lines stand on one row. */
+const onOneRow = (one: Box, other: Box) => Math.abs(centre(one).y - centre(other).y) < Math.min(one.height, other.height) / 2
+
+/**
+ * Lines in the order they are read. The window paints a sentence's own words before what is set among them (a picker, a
+ * link), so words and links that run on along each row are put where they stand; anything set in columns stays as it was
+ * painted, which is its order in the window.
+ */
+export const inReadingOrder = (lines: ReadonlyArray<Line>): ReadonlyArray<Line> => {
+  const rows: Array<Array<Line>> = []
+  for (const line of lines) {
+    const row = rows.find(([first]) => first !== undefined && onOneRow(first.bounds, line.bounds))
+    if (row === undefined) rows.push([line])
+    else row.push(line)
+  }
+  for (const row of rows) row.sort((one, other) => one.bounds.x - other.bounds.x)
+  const runsOn = rows.every((row) =>
+    row.every((line, at) => {
+      const before = row[at - 1]
+      return before === undefined || line.bounds.x - (before.bounds.x + before.bounds.width) < line.bounds.height * 1.5
+    }),
+  )
+  if (!runsOn) return lines
+  return rows.toSorted(([one], [other]) => (one === undefined || other === undefined ? 0 : one.bounds.y - other.bounds.y)).flat()
+}
 
 /** What a part or a line says: its text, lines joined by a space. */
 export const textOf = (tree: Tree, found: Found): string =>
   'line' in found
     ? found.line.text
-    : linesIn(tree, found.element)
+    : inReadingOrder(linesIn(tree, found.element))
         .map((line) => line.text)
         .join(' ')
 
@@ -116,7 +150,8 @@ export const textOf = (tree: Tree, found: Found): string =>
  * menu says it at its foot, which the web keeps in the item, unseen (`Menu`'s `descriptions="foot"`).
  */
 export const contentOf = (tree: Tree, found: Found): string => {
-  const drawn = textOf(tree, found)
+  const lines = 'line' in found ? [found.line] : inReadingOrder(linesIn(tree, found.element))
+  const drawn = lines.map((line) => line.whole ?? line.text).join(' ')
   if (!('element' in found) || !/menu.?item/i.test(found.element.role ?? '')) return drawn
   const { description } = found.element
   return description === null || normal(drawn).includes(normal(description)) ? drawn : `${drawn} ${description}`
@@ -212,6 +247,17 @@ const goesOn = (line: Line, next: Line) => {
   )
 }
 
+/** A line as it is read: with what is set among its words, a picker or a link, which is painted apart from it. */
+export const saidOf = (tree: Pick<Tree, 'texts'>, line: Line): string => {
+  if (line.runs === undefined || line.runs.length === 0) return line.text
+  const among = tree.texts.filter((one) => one !== line && holds(line.bounds, centre(one.bounds)))
+  return [...runsOf(line), ...among]
+    .toSorted((one, other) => one.bounds.x - other.bounds.x)
+    .map((one) => one.text)
+    .join(' ')
+    .replace(/ (?=[,.;:!?)])/g, '')
+}
+
 /** The lines painted, one paragraph's together: a line of text wrapped is painted line by line. */
 const paragraphsOf = (texts: ReadonlyArray<Line>): ReadonlyArray<ReadonlyArray<Line>> => {
   const paragraphs: Array<Array<Line>> = []
@@ -244,7 +290,8 @@ const joined = (lines: ReadonlyArray<Line>): Line => {
 const candidatesOf = (tree: Tree, step: Extract<Step, { by: 'role' | 'text' | 'label' | 'placeholder' }>): ReadonlyArray<Found> => {
   if (step.by === 'role') return byRole(tree, step.role, step.options).map((element) => ({ element }))
   if (step.by === 'text') {
-    const says = (line: Line) => matches(line.text, step.text, step.options.exact)
+    const says = (line: Line) =>
+      matches(line.text, step.text, step.options.exact) || matches(saidOf(tree, line), step.text, step.options.exact)
     // A sentence set over several lines is found whole, where no line of it is what is looked for.
     return paragraphsOf(tree.texts)
       .flatMap((lines) => {

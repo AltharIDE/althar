@@ -983,7 +983,8 @@ fn pings(story: Story, live: Hsla) -> impl IntoElement {
                     .absolute()
                     .left(px(left + (node.x - r) * k) - bounds.left())
                     .top(px(top + (node.y - r) * k) - bounds.top())
-                    .size(px(r * 2. * k))
+                    // To the nearest 64th of a pixel, which layout keeps and would else cut to.
+                    .size(px((r * 2. * k * 64.).round() / 64.))
                     .opacity(came * 0.85 * (1. - e) * story.alpha())
                     .child(ring)
                     .looping_part(

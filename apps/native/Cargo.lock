@@ -529,6 +529,7 @@ dependencies = [
  "althar-kit-thread",
  "althar-tokens",
  "althar-words",
+ "base64 0.22.1",
  "gpui-kit",
  "serde",
 ]
@@ -571,6 +572,7 @@ dependencies = [
  "althar-kit-chrome",
  "althar-kit-home",
  "althar-kit-reads",
+ "althar-kit-thread",
  "althar-shell",
  "althar-store",
  "althar-tokens",

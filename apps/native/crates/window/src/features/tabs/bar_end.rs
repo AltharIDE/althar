@@ -9,7 +9,7 @@ use std::rc::Rc;
 use althar_client::reads::cache::Watch;
 use althar_client::reads::keys;
 use althar_client::{HERE, Workspace};
-use althar_contract::{ErrorCode, Status};
+use althar_contract::{ErrorCode, Status, WorkspaceWorkers};
 use althar_kit_chrome::offline::Offline;
 use gpui_kit::{AnyElement, Context, Entity, IntoElement, Task};
 use jiff::Timestamp;
@@ -24,7 +24,10 @@ use crate::features::usage::model::PlanModel;
 use crate::features::usage::view::{OnSignIn, plan_bar, sign_in_ending};
 use crate::host::Hosted;
 use crate::model::State;
+use crate::shared::account::signed_out::SignedOut;
+use crate::shared::account::view::signed_out_line;
 use crate::shared::computers::places::PlacesModel;
+use crate::shared::computers::polled::Polled;
 use crate::shared::window::preferences::{PreferenceStore, PreferencesModel};
 use crate::state::Saved;
 use crate::views::live::{Live, scope};
@@ -40,7 +43,11 @@ pub struct BarEnd {
     quick: QuickSettings,
     /// This computer's Althar, by its runtime; another workspace's says its own release, so the app's is the host's.
     status: Option<Watch<Status>>,
+    /// The workspace's workers, read while the workspaces' menu is open, so Manage workers… is there where it has some.
+    workers: Polled<WorkspaceWorkers>,
     signs_in: OnSignIn,
+    /// The person's Althar account, in this computer's own window.
+    signed_out: Option<Rc<SignedOut>>,
     _telling: Task<()>,
 }
 
@@ -57,7 +64,10 @@ impl BarEnd {
         let (scope, _telling) = scope(&workspace, cx);
         let told = scope.clone();
         let signing = goes.clone();
+        let signed_out =
+            (workspace.id == HERE).then(|| Rc::new(SignedOut::new(workspace.clone(), &scope)));
         BarEnd {
+            workers: Polled::new(workspace.clone(), keys::workers, &scope),
             updates: Rc::new(UpdatesModel::new(
                 workspace.clone(),
                 host.clone(),
@@ -91,6 +101,7 @@ impl BarEnd {
                     cx,
                 );
             }),
+            signed_out,
             workspace,
             _telling,
         }
@@ -108,6 +119,7 @@ impl BarEnd {
             self.load.set_shown(false);
             self.plan.set_open(false, Timestamp::now());
             self.quick.open.update_if(std::mem::take);
+            self.workers.set_shown(false);
         }
     }
 
@@ -148,6 +160,16 @@ impl BarEnd {
         self.quick.open.update_if(std::mem::take);
     }
 
+    /// The workspaces' menu opened, or closed: its workers are read while it is open.
+    pub fn menu_opened(&self, open: bool) {
+        self.workers.set_shown(open);
+    }
+
+    /// Whether the workspace has workers to manage, while its menu is open.
+    pub fn has_workers(&self) -> bool {
+        (self.workers.data()).is_some_and(|workers| !workers.workers.is_empty())
+    }
+
     /// Its parts, in the bar's order.
     pub fn parts(&self) -> Vec<AnyElement> {
         let now = Timestamp::now();
@@ -179,6 +201,12 @@ impl BarEnd {
         parts.extend(
             sign_in_ending(&self.plan, now, &self.signs_in).map(IntoElement::into_any_element),
         );
+        if let Some(signed_out) = &self.signed_out {
+            // Read only while accounts are on and the window is here.
+            signed_out.set_shown(self.shown.get() && self.quick.host.accounts());
+            let line = signed_out_line(signed_out, &self.quick.goes);
+            parts.extend(line.map(IntoElement::into_any_element));
+        }
         parts.push(quick_settings(&self.quick, version).into_any_element());
         parts
     }
