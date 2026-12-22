@@ -428,8 +428,8 @@ const TAG_DISPLAYS: Readonly<Record<string, string>> = {
 }
 
 /** What of a root's CSS places it among its parent's children, besides its `display`: how it grows and aligns in a
- * flex or grid parent, and how wide it is. */
-const PLACING = ['flex', 'flex-grow', 'flex-shrink', 'flex-basis', 'align-self', 'width', 'min-width', 'max-width']
+ * flex or grid parent, how wide it is, and where it sits in a line. */
+const PLACING = ['flex', 'flex-grow', 'flex-shrink', 'flex-basis', 'align-self', 'width', 'min-width', 'max-width', 'vertical-align']
 
 /** Each CSS module's classes' `display` and placing declarations, by the class's name: as a rule of the class alone
  * sets them, last wins. */
