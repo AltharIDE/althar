@@ -4,7 +4,7 @@
 use gpui_kit::{
     App, Bounds, DispatchPhase, Entity, InteractiveElement as _, IntoElement, MouseButton,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, Styled as _, Window,
-    black, canvas, div, fill, point, px, size,
+    black, canvas, div, fill, point, px, size, white,
 };
 
 /// The corner that takes the pointer, as wide and as tall as a scrollbar is.
@@ -70,12 +70,12 @@ fn follow(pulled: Entity<Pulled>, least: f32, window: &mut Window) {
     });
 }
 
-/// The two strokes: each a step left and down for every device pixel, a pixel of CSS wide.
+/// The two strokes: each a step left and down for every device pixel, a pixel of CSS wide, a light one under each.
 fn strokes(bounds: Bounds<Pixels>, window: &mut Window) {
     let scale = window.scale_factor();
     let corner = bounds.bottom_right();
-    // In the dark theme too.
-    let ink = black().opacity(0.6);
+    // In either theme.
+    let (dark, light) = (black().opacity(0.6), white().opacity(0.6));
     let wide = scale.round().max(1.);
     for across in [6.5, 2.5_f32] {
         for step in 0..(across * scale).round() as usize {
@@ -83,11 +83,15 @@ fn strokes(bounds: Bounds<Pixels>, window: &mut Window) {
                 3. * scale + step as f32,
                 (across + 2.5) * scale - step as f32,
             );
-            let at = point(px(-left / scale), px(-up.round() / scale));
-            window.paint_quad(fill(
-                Bounds::new(corner + at, size(px(wide / scale), px(1. / scale))),
-                ink,
-            ));
+            let mut mark = |right: f32, ink| {
+                let at = point(px((right - left) / scale), px(-up.round() / scale));
+                let pixel = size(px(wide / scale), px(1. / scale));
+                window.paint_quad(fill(Bounds::new(corner + at, pixel), ink));
+            };
+            mark(0., dark);
+            if step > 0 {
+                mark(wide, light);
+            }
         }
     }
 }
