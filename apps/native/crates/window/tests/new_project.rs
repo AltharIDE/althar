@@ -873,3 +873,54 @@ fn an_address_pasted_on_the_welcome_is_chosen_to_clone_and_names_the_project_onc
     model.clone_pasted("https://github.com/charrette/althar.git");
     assert_eq!(model.draft().clones.len(), 1);
 }
+
+#[test]
+fn on_another_computers_workspace_this_computers_projects_on_a_host_are_offered_to_clone() {
+    let here = |id: &str, name: &str, remotes: Value| {
+        serde_json::from_value(json!({
+            "id": id, "name": name, "ink": "clay", "working": 0, "yours": 0, "remotes": remotes,
+        }))
+        .unwrap()
+    };
+    let host = || FakeHost {
+        projects_here: vec![
+            here(
+                "p1",
+                "Site",
+                json!([{ "url": "https://github.com/acme/site", "product": "github", "host": "github.com", "path": "acme/site" }]),
+            ),
+            here("p2", "Only here", json!([])),
+        ],
+        ..FakeHost::default()
+    };
+    let offered = |model: &NewProjectModel| {
+        model.on_way(Way::Clone);
+        let listed = model.shown().hosts.repositories.unwrap_or_default();
+        (listed.into_iter().map(|one| one.id))
+            .filter(|id| id.starts_with("here:"))
+            .collect::<Vec<_>>()
+    };
+    let there = opened_as("home_studio", FakeWorkspace::new());
+    there.calls.answer("FindWorkspaceFolders", |_| {
+        Ok(json!({ "lookedIn": [], "place": { "grant": "there", "where": "/srv/code" }, "repositories": [] }))
+    });
+    let (opened, model) = tab_on(there, Some("studio"), host(), Vec::new());
+    assert_eq!(offered(&model), ["here:https://github.com/acme/site"]);
+    // Cloned there by its page, as the workspace isn't connected to the host.
+    model.rename("Site");
+    model.choose_clone("here:https://github.com/acme/site");
+    settled(&opened, &model);
+    assert!(create(&opened, &model).is_some());
+    assert_eq!(
+        asked(&opened, "CloneRepository")[0]["from"]["url"],
+        "https://github.com/acme/site"
+    );
+
+    // No tracker is offered to connect for another computer's workspace.
+    assert!(model.shown().setup.issues.away.is_empty());
+
+    // This computer's own window has them already, and offers its trackers.
+    let (_opened, model) = tab(host(), Vec::new());
+    assert!(offered(&model).is_empty());
+    assert!(!model.shown().setup.issues.away.is_empty());
+}
