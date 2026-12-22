@@ -3,7 +3,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use althar_web::frames::Frames;
@@ -365,6 +365,7 @@ fn page_in(message: &ToHelper) -> Option<PageId> {
         | ToHelper::Text { page, .. }
         | ToHelper::Focus { page, .. }
         | ToHelper::Shown { page, .. }
+        | ToHelper::Leaves { page, .. }
         | ToHelper::Devtools { page, .. }
         | ToHelper::Answer { page, .. }
         | ToHelper::Chosen { page, .. }
@@ -431,6 +432,7 @@ fn handle(message: ToHelper) {
                 }),
                 dialog: Mutex::new(None),
                 choosing: Mutex::new(None),
+                leaves: AtomicBool::new(false),
                 buttons: AtomicU32::new(0),
                 drag: Mutex::new(None),
                 fell: Mutex::new(None),
@@ -671,6 +673,9 @@ fn handle(message: ToHelper) {
         }),
         ToHelper::Focus { page, focused } => host(page, |host| host.set_focus(i32::from(focused))),
         ToHelper::Shown { page, shown } => host(page, |host| host.was_hidden(i32::from(!shown))),
+        ToHelper::Leaves { page, leaves } => with_page(page, |_, shared| {
+            shared.leaves.store(leaves, Ordering::SeqCst);
+        }),
         ToHelper::Devtools { page, message } => host(page, |host| {
             host.send_dev_tools_message(Some(message.as_bytes()));
         }),
