@@ -380,6 +380,32 @@ pub trait Host {
         async {}.boxed_local()
     }
 
+    /// Whether a screen has a notch and the system a tray, and where the person chose Althar's edge to be; none where
+    /// the window's computer can't say.
+    fn edge(&self) -> Option<(EdgeRoom, EdgePlace)> {
+        None
+    }
+
+    /// Keeps where the edge is and puts it there; whether it was kept.
+    fn set_edge(&self, _place: EdgePlace) -> BoxedLocal<bool> {
+        async { false }.boxed_local()
+    }
+
+    /// The app's icon, as it was chosen; none where there is no Dock to show it in.
+    fn app_icon(&self) -> Option<String> {
+        None
+    }
+
+    /// The icons offered now.
+    fn app_icons(&self) -> Vec<AppIconChoice> {
+        Vec::new()
+    }
+
+    /// Keeps the app's icon and shows it on the Dock; whether it was kept.
+    fn set_app_icon(&self, _icon: &str) -> BoxedLocal<bool> {
+        async { false }.boxed_local()
+    }
+
     /// Where new tasks' folders go on this computer; none where this window can't choose it.
     fn task_folders(&self) -> Option<Rc<dyn TaskFoldersHost>> {
         None
@@ -437,6 +463,28 @@ pub enum SentReport {
     Failed(Option<String>),
 }
 
+/// Whether a screen has a notch for Althar's edge to go round, and the system a tray for its mark.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct EdgeRoom {
+    pub notch: bool,
+    pub tray: bool,
+}
+
+/// Where Althar's edge is put where a notch leaves a choice: round it, or in the menu bar.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum EdgePlace {
+    #[default]
+    Island,
+    Menu,
+}
+
+/// An icon the person can give the app: its name as it is kept, and its picture, a PNG.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AppIconChoice {
+    pub id: &'static str,
+    pub picture: &'static [u8],
+}
+
 /// What a window shows of Althar's own update: only one that is ready.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct UpdateGlance {
@@ -487,6 +535,9 @@ pub struct FakeHost {
     /// Where the update stands, and the checks and restarts asked for.
     pub update: Rc<RefCell<Option<UpdateGlance>>>,
     pub update_asked: Rc<RefCell<Vec<&'static str>>>,
+    /// Where its edge can be and is, and the changes to it: whether each is kept, as the test says.
+    pub edge: Rc<Cell<Option<(EdgeRoom, EdgePlace)>>>,
+    pub edge_kept: Rc<RefCell<Vec<async_channel::Receiver<bool>>>>,
     /// Where new tasks' folders go.
     pub task_folders: Option<Rc<dyn TaskFoldersHost>>,
     /// The workers it adds and asks.
@@ -494,6 +545,15 @@ pub struct FakeHost {
 }
 
 impl Host for FakeHost {
+    fn edge(&self) -> Option<(EdgeRoom, EdgePlace)> {
+        self.edge.get()
+    }
+
+    fn set_edge(&self, _place: EdgePlace) -> BoxedLocal<bool> {
+        let kept = self.edge_kept.borrow_mut().remove(0);
+        async move { kept.recv().await.unwrap_or(false) }.boxed_local()
+    }
+
     fn task_folders(&self) -> Option<Rc<dyn TaskFoldersHost>> {
         self.task_folders.clone()
     }

@@ -38,6 +38,7 @@ mod pages;
 mod pictures;
 mod places;
 mod quitting;
+mod setups;
 mod signals;
 mod task_folders;
 mod tray;
@@ -66,7 +67,7 @@ use althar_shell::runtime::{Runtime, RuntimeOptions, ToRuntime};
 use althar_shell::services::{Services, ServicesOptions, packaged};
 use althar_shell::windows::{OPENS_AT, SMALLEST};
 use althar_window::features::report::words::About;
-use althar_window::features::workspaces::connect::{Connect, Method};
+use althar_window::features::workspaces::connect::Connect;
 use althar_window::features::workspaces::connect_view::ConnectWorkspace;
 use althar_window::features::workspaces::manage::Manage;
 use althar_window::features::workspaces::manage_view::ManageWorkspaces;
@@ -253,6 +254,7 @@ fn main() {
             stores.clone(),
             services.clone(),
             flags.clone(),
+            cx,
         );
         // Light or dark from the first frame, as Settings › Appearance says.
         let chosen = match services.preferences().now().appearance {
@@ -278,6 +280,7 @@ fn main() {
         let store = Store::new(data.profile.join("artifacts"));
         pictures::serve(sent.clone(), store, workspaces.clone(), cx);
         let (update_asks, update_asked) = async_channel::unbounded();
+        let told_edge = window_host::ToldEdge::default();
         let host: Hosted = Rc::new(window_host::AppHost::new(
             services.clone(),
             data,
@@ -289,6 +292,7 @@ fn main() {
                 update_changes,
             },
             task_root,
+            told_edge.clone(),
             cx,
         ));
         cx.set_global(chrome.double_click());
@@ -307,6 +311,7 @@ fn main() {
             waiting_ask: RefCell::new(None),
             zoom: Rc::new(Cell::new(1.0)),
             stores,
+            connecting: Cell::new(false),
             saved: opened.saved,
             written: opened.written,
             edge: RefCell::new(None),
@@ -316,7 +321,9 @@ fn main() {
             host,
         });
         menus::install(packaged(), !packaged(), Rc::new(Act(shell.clone())), cx);
-        *shell.edge.borrow_mut() = Some(Edge::start(Rc::new(Act(shell.clone())), in_tray, cx));
+        let edge = Edge::start(Rc::new(Act(shell.clone())), in_tray, cx);
+        let _ = told_edge.set(Rc::downgrade(&edge));
+        *shell.edge.borrow_mut() = Some(edge);
         {
             let shell = shell.clone();
             cx.spawn(async move |cx: &mut AsyncApp| {
@@ -453,6 +460,8 @@ pub(crate) struct Shell {
     waiting_ask: RefCell<Option<WaitingAsk>>,
     /// What the window keeps of its own (its tabs, drafts, folds, widths), in the window folder: moved from Electron's
     /// profile on the first launch (`althar_window::state`).
+    /// Connect a workspace is open: a setup under way is said there.
+    connecting: Cell<bool>,
     /// What the window's stores run on.
     stores: althar_store::sync::Runtime,
     saved: Saved,
@@ -520,8 +529,17 @@ impl MenuDoes for Act {
             view.read(cx).report(About::Asked, cx);
         }
     }
-    fn bring_forward(&self, cx: &mut App) {
+    fn workspaces(&self, cx: &mut App) {
         self.0.forward(cx);
+        let view = self
+            .0
+            .window
+            .borrow()
+            .as_ref()
+            .map(|(_, view)| view.clone());
+        if let Some(view) = view {
+            view.update(cx, |view, cx| view.open_workspaces(cx));
+        }
     }
     fn zoom(&self, change: zoom::Zoom, cx: &mut App) {
         let shell = &self.0;
@@ -784,6 +802,8 @@ impl Shell {
         let Some(frame) = self.frame.borrow().clone() else {
             return;
         };
+        // What it takes the place of.
+        self.connecting.set(false);
         if !open {
             frame.update(cx, |frame, cx| frame.show_over(None, cx));
             return;
@@ -864,7 +884,7 @@ impl Shell {
                     connecting: coming_back,
                     overview: host.overview(),
                     now,
-                    go: Rc::new(move |id, _, _| going.open(id, None)),
+                    go: Rc::new(move |id, _, _| going.go(id, None)),
                     reconnect: Rc::new(move |_, _| reconnecting.elsewhere.reconnect(&window)),
                     connect: Rc::new(move |_, cx| connecting.connect_dialog(cx)),
                     manage: Rc::new(move |_, cx| managing.manage(true, cx)),
@@ -873,6 +893,18 @@ impl Shell {
                     manage_workers: None,
                     pair: None,
                     on_open: None,
+                    on_problem: None,
+                    // Its dialog open, the chip isn't shown: the dialog says it.
+                    setup: (shell.elsewhere.setups.now())
+                        .filter(|_| !shell.connecting.get())
+                        .map(|setup| {
+                            let show = shell.clone();
+                            let show: althar_window::features::workspaces::menu_view::Then =
+                                Rc::new(move |_, cx| show.connect_dialog(cx));
+                            (setup, show)
+                        }),
+                    open: false,
+                    problem: None,
                 },
             )
         }
@@ -880,6 +912,7 @@ impl Shell {
 
     /// Shows Connect a workspace over the window on show, for its workspace.
     pub(crate) fn connect_dialog(self: &Rc<Shell>, cx: &mut App) {
+        use althar_window::features::workspaces::manage::WorkspacesHost as _;
         let Some(frame) = self.frame.borrow().clone() else {
             return;
         };
@@ -891,9 +924,25 @@ impl Shell {
             elsewhere: self.elsewhere.clone(),
             owner,
         });
-        let model = Connect::new(host, Method::Ssh);
-        let shell = self.clone();
-        let view = cx.new(|_| ConnectWorkspace::new(model, move |_, cx| shell.manage(false, cx)));
+        // The person's first workspace: it opens on what a workspace is.
+        let first = (host.overview()).is_some_and(|overview| overview.workspaces.is_empty());
+        let (runtime, opens) = (self.stores.clone(), self.host.clone());
+        let (frame_of, closing) = (frame.clone(), self.clone());
+        self.connecting.set(true);
+        let view = cx.new(|cx| {
+            let (scope, telling) = althar_window::views::live::hears(runtime, cx);
+            let model = Connect::new(host, first, &scope);
+            ConnectWorkspace::new(
+                model,
+                first,
+                move |_, cx| {
+                    closing.connecting.set(false);
+                    frame_of.update(cx, |frame, cx| frame.show_over(None, cx));
+                },
+                Rc::new(move |url, _| opens.open_page(url)),
+                telling,
+            )
+        });
         frame.update(cx, |frame, cx| frame.show_over(Some(view.into()), cx));
     }
 

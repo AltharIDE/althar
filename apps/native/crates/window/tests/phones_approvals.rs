@@ -78,7 +78,10 @@ fn says_since_when_a_confirmed_one_approves_holds_one_confirmed_here_and_none_ta
         place: "the Secure Enclave".into(),
     };
     let confirmed = enrolled(json!({ "confirmedAt": "2026-12-20T12:00:00Z" }));
-    assert_eq!(of(&[confirmed.clone()], &Held::default(), NOW), on);
+    assert_eq!(
+        of(std::slice::from_ref(&confirmed), &Held::default(), NOW),
+        on
+    );
     let mut held = Held::default();
     held.confirmed.insert(id.clone());
     assert_eq!(of(&[enrolled(json!({}))], &held, NOW), on);

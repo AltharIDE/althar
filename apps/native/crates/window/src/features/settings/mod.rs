@@ -2,8 +2,7 @@
 //! side, the quick settings' cards and every section by what it is about; beside them the section open. Each change goes
 //! out at once; one that can't be kept is said where it was made, and what was kept comes back.
 //!
-//! Not ported yet: the person's Althar account; of Appearance, where Althar shows in other apps and the app's icon; and what a window on an older
-//! workspace elsewhere offers in a section's place (`WorkspaceBehind`).
+//! Not ported yet: the person's Althar account.
 
 #[cfg(feature = "views")]
 pub mod add_worker;
@@ -11,6 +10,9 @@ pub mod agent_catalog;
 pub mod agent_tools;
 #[cfg(feature = "views")]
 pub mod agents_view;
+pub mod app_icon;
+#[cfg(feature = "views")]
+pub mod appearance_view;
 pub mod cards;
 pub mod changed_by;
 #[cfg(feature = "views")]
@@ -25,6 +27,7 @@ pub mod dictation_settings;
 #[cfg(feature = "views")]
 pub mod dictation_view;
 pub mod differing;
+pub mod edge_place;
 #[cfg(feature = "views")]
 pub mod page;
 pub mod presets;

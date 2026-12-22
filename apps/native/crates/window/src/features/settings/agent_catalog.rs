@@ -17,7 +17,8 @@ use futures_lite::future::BoxedLocal;
 use indexmap::IndexMap;
 
 use crate::features::start::model::StartModel;
-use crate::model::{Scope, State, Task};
+use crate::model::{Scope, State};
+use crate::shared::computers::polled::Again;
 
 /// How often it is read again while something of it is under way, in milliseconds.
 const EVERY: u64 = 1_000;
@@ -50,7 +51,7 @@ pub struct AgentCatalogModel {
     /// Those that work, as last read: one more, or another version, has the agents looked at again.
     ready: RefCell<Option<Vec<Ready>>>,
     state: State<Inner>,
-    polling: RefCell<Option<Task>>,
+    polling: Again,
     shown: Cell<bool>,
     scope: Scope,
 }
@@ -77,7 +78,7 @@ impl AgentCatalogModel {
             newest: RefCell::default(),
             ready: RefCell::default(),
             state: State::new(Inner::default(), scope),
-            polling: RefCell::default(),
+            polling: Again::new(EVERY, scope),
             shown: Cell::new(true),
             scope: scope.clone(),
         }))
@@ -129,18 +130,10 @@ impl AgentCatalogModel {
                     |one: &AcpSavedConnection| one.state == AcpSavedConnectionState::Checking;
                 catalog.refreshing || catalog.connections.iter().any(checking)
             });
-        let mut polling = self.polling.borrow_mut();
-        if !(busy && self.shown.get()) {
-            *polling = None;
-        } else if polling.is_none() {
-            let (scope, reads) = (self.scope.clone(), self.workspace.reads().clone());
-            *polling = Some(self.scope.spawn(async move {
-                loop {
-                    scope.sleep(EVERY).await;
-                    reads.refetch(&keys::agent_catalog().key, Lane::Background);
-                }
-            }));
-        }
+        let reads = self.workspace.reads().clone();
+        self.polling.set(busy && self.shown.get(), move || {
+            reads.refetch(&keys::agent_catalog().key, Lane::Background);
+        });
     }
 
     /// The saved commands, as the last press left them.

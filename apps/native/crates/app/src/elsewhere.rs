@@ -15,7 +15,7 @@
 //! isn't called.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
@@ -27,20 +27,25 @@ use althar_client::elsewhere::cancel::Cancel;
 use althar_client::elsewhere::connections::{self, Connections};
 use althar_client::elsewhere::controller::{self, Controller, Opening, Owner};
 use althar_client::elsewhere::glances::WorkspaceGlances;
-use althar_client::elsewhere::model::WindowWorkspace;
+use althar_client::elsewhere::model::{
+    PairingInfo, SetupAction, SetupTarget, WindowWorkspace, WorkspaceSetup, WslLook,
+};
 use althar_client::elsewhere::pairing::{Pairing, pairer};
 use althar_client::elsewhere::ports::{Keys, Transports};
 use althar_client::elsewhere::store::SavedWorkspaces;
 use althar_client::{HERE, Standing, Workspaces};
 use althar_contract::HeardAttention;
+use althar_contract::transport::https::decode_pairing_code;
 use althar_shell::preferences::flags::HeldFlags;
 use althar_shell::services::Services;
 use althar_shell::workspaces::transports::ShellTransports;
 use althar_store::sync::{Options, Pages, Runtime};
 use althar_words::words;
 use futures_lite::future::BoxedLocal;
+use gpui_kit::App;
 
 use crate::keys::ThreadedKeys;
+use crate::setups::AppSetups;
 
 /// How many items a page of a thread reads, as this computer's workspace reads them.
 const ITEMS_PAGE: i64 = 100;
@@ -123,6 +128,8 @@ pub struct Elsewhere {
     /// Each window the OS window holds, by its id there (`here`, or the saved workspace's id), as its owner.
     owners: RefCell<HashMap<String, Owner>>,
     next: Cell<Owner>,
+    /// A workspace being set up, one for the whole app.
+    pub setups: Rc<AppSetups>,
 }
 
 /// The first window's owner: this computer's.
@@ -138,7 +145,17 @@ impl Elsewhere {
         runtime: Runtime,
         services: Arc<Services>,
         flags: Arc<HeldFlags>,
+        cx: &App,
     ) -> (Rc<Elsewhere>, async_channel::Receiver<Opening>) {
+        let threaded = ThreadedKeys::start(profile.to_owned(), window.to_owned());
+        let setups = AppSetups::new(
+            profile.to_owned(),
+            ssh_tools(),
+            threaded.owners(),
+            computer_name(),
+            services.clone(),
+            cx,
+        );
         let attention = WorkspaceAttention::new(
             Rc::new(OwnConnection(workspaces.clone())),
             Rc::new(Told(services)),
@@ -188,8 +205,7 @@ impl Elsewhere {
                 .map_or(0, |since| since.as_millis() as i64)
         });
         options.now = now.clone();
-        let keys: Rc<dyn Keys> =
-            Rc::new(ThreadedKeys::start(profile.to_owned(), window.to_owned()));
+        let keys: Rc<dyn Keys> = Rc::new(threaded);
         // The controller, once it's made: what pairing and the glances ask of it.
         let made: Rc<RefCell<Weak<Controller>>> = Rc::new(RefCell::new(Weak::new()));
         let wanting = made.clone();
@@ -242,6 +258,7 @@ impl Elsewhere {
             attention,
             owners: RefCell::new(HashMap::from([(HERE.to_owned(), FIRST)])),
             next: Cell::new(FIRST + 1),
+            setups,
         });
         (elsewhere, openings)
     }
@@ -272,6 +289,7 @@ impl Elsewhere {
     /// The app quits: no connection is made again.
     pub fn close(&self) {
         self.attention.stop();
+        self.setups.stop();
         self.connections.close();
     }
 }
@@ -301,6 +319,21 @@ pub struct AppWorkspaces {
     pub owner: Owner,
 }
 
+impl AppWorkspaces {
+    /// Goes to a workspace, on a project where one is named; why it can't, where it can't be gone to.
+    pub fn go(&self, id: &str, project_id: Option<&str>) -> Result<(), String> {
+        let project = project_id.map(|project| serde_json::json!(project));
+        self.elsewhere.controller().open(
+            self.owner,
+            &serde_json::json!(id),
+            project.as_ref(),
+            None,
+            None,
+            None,
+        )
+    }
+}
+
 impl althar_window::features::workspaces::manage::WorkspacesHost for AppWorkspaces {
     fn overview(&self) -> Option<althar_client::elsewhere::model::WorkspacesOverview> {
         self.elsewhere.controller().overview().ok()
@@ -311,15 +344,7 @@ impl althar_window::features::workspaces::manage::WorkspacesHost for AppWorkspac
     }
 
     fn open(&self, id: &str, project_id: Option<&str>) {
-        let project = project_id.map(|project| serde_json::json!(project));
-        if let Err(why) = self.elsewhere.controller().open(
-            self.owner,
-            &serde_json::json!(id),
-            project.as_ref(),
-            None,
-            None,
-            None,
-        ) {
+        if let Err(why) = self.go(id, project_id) {
             eprintln!("a workspace didn't open: {why}");
         }
     }
@@ -348,11 +373,65 @@ impl althar_window::features::workspaces::manage::WorkspacesHost for AppWorkspac
 impl althar_window::features::workspaces::connect::ConnectHost for AppWorkspaces {
     fn inspect(
         &self,
-        target: serde_json::Value,
+        target: &SetupTarget,
     ) -> BoxedLocal<Result<althar_client::elsewhere::model::CheckedWorkspace, String>> {
         let controller = self.elsewhere.controller().clone();
-        let owner = self.owner;
+        let (owner, target) = (self.owner, serde_json::to_value(target).unwrap_or_default());
         Box::pin(async move { controller.inspect(owner, &target).await })
+    }
+
+    fn cancel_check(&self) {
+        self.elsewhere.controller().cancel(self.owner);
+    }
+
+    fn pairing_info(&self, code: &str) -> Result<PairingInfo, String> {
+        let code = decode_pairing_code(code).map_err(|error| error.message.clone())?;
+        let now = jiff::Timestamp::now().as_millisecond();
+        if code.expires_at <= now {
+            let said = &words().main.app.workspace_connections;
+            return Err(said.code_expired.to_owned());
+        }
+        Ok(PairingInfo {
+            relayed: Some(code.relays.is_some_and(|relays| !relays.is_empty())),
+            origin: code.origin,
+            workspace_id: code.workspace_id,
+            expires_at: code.expires_at,
+        })
+    }
+
+    fn sets_up(&self) -> bool {
+        true
+    }
+
+    fn setup(&self) -> Option<WorkspaceSetup> {
+        self.elsewhere.setups.now()
+    }
+
+    fn hear_setup(&self, told: Weak<dyn Fn()>) {
+        self.elsewhere.setups.hear(told);
+    }
+
+    fn set_up(&self, target: SetupTarget) -> Result<(), String> {
+        self.elsewhere.setups.start(target)
+    }
+
+    fn setup_act(&self, action: SetupAction) {
+        self.elsewhere.setups.act(action);
+    }
+
+    fn wsl(&self, _fresh: bool) -> Option<BoxedLocal<Result<WslLook, String>>> {
+        self.elsewhere.setups.wsl()
+    }
+
+    fn saved_distros(&self) -> HashSet<String> {
+        (self
+            .elsewhere
+            .controller()
+            .list()
+            .unwrap_or_default()
+            .iter())
+        .filter_map(|one| one.wsl().map(|wsl| wsl.distro.clone()))
+        .collect()
     }
 
     fn connect(&self, check_id: &str, name: &str) -> Result<(), String> {

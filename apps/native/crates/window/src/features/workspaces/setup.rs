@@ -544,6 +544,11 @@ impl SetupView {
         }
     }
 
+    /// Set up: what is left is its identity.
+    pub fn is_done(&self) -> bool {
+        self.phase == Some(SetupPhase::Done)
+    }
+
     /// How a step stands (`stepState`).
     pub fn step_state(&self, step: usize) -> StepState {
         if self.setup.is_none() {

@@ -46,6 +46,7 @@ pub fn task_folders(
             }),
         }
     }
+    model.look();
     let waits = model.clone();
     let mut row = TaskFolders::new(
         "task-folders",

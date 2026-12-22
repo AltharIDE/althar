@@ -3,7 +3,9 @@
 
 use std::rc::Rc;
 
-use althar_contract::{AppSettingsRunOutside, AppSettingsSendMidTurn, PlansAndReviewsRoundsOut};
+use althar_contract::{
+    AgentsAtOnceMachine, AppSettingsRunOutside, AppSettingsSendMidTurn, PlansAndReviewsRoundsOut,
+};
 use althar_kit::css::{Module, el};
 use althar_kit::foundations::{Icon, IconName};
 use althar_kit::primitives::{Problem, Segmented, SegmentedOption};
@@ -17,12 +19,13 @@ use althar_kit_setup::task_folders::TaskFolders;
 use althar_kit_setup::task_previews::{DifferingProject, DiffersLine, DiffersLineProps};
 use althar_kit_setup::{
     AboutHeader, AgentsAtOnce, AgentsAtOnceProps, AtOnceMachine, BrowserPreferences, CoAuthor,
-    CoAuthorCommit, CoAuthorFace, CookieKeep, EditorOption, HelpImprove, KeepAwake, LinksOpen,
-    NotificationPermission, NotificationSettings, NotificationSound, NotifyChoices,
+    CoAuthorCommit, CoAuthorFace, CookieKeep, EditorOption, FewerForNow, HelpImprove, KeepAwake,
+    LinksOpen, NotificationPermission, NotificationSettings, NotificationSound, NotifyChoices,
     NotifyPermission, OpenFilesIn, PlansAndReviews, PlansAndReviewsValue, ReviewSeal,
     ReviewSealSample, RoundsOut, SettingGroup, SettingList, SettingRow, SettingSwitch, Storage,
     StorageFigure, StoragePlaceRow,
 };
+use althar_words::args::Machine;
 use althar_words::words;
 use gpui_kit::{AnyElement, App, ElementId, IntoElement, ParentElement, SharedString, Window};
 use serde_json::Value;
@@ -93,6 +96,7 @@ fn sets(
 
 /* ---- appearance ---- */
 
+/// The theme, whose accent, and the language; what is under them is `appearance_view`'s.
 pub fn appearance(model: &PreferencesModel, host: &Hosted) -> Vec<AnyElement> {
     let t = &words().app.settings.setting;
     let own = &words().app.settings.appearance;
@@ -290,6 +294,31 @@ pub fn editor_and_browser(model: &PreferencesModel, editors: &Rc<EditorList>) ->
 
 /* ---- work on this computer ---- */
 
+/// What a number of agents at once is to the machine named `place`, as the slider's line says it.
+pub(super) fn at_once_note(
+    place: &str,
+    machine: &AgentsAtOnceMachine,
+) -> impl Fn(u32) -> String + 'static {
+    let said = words().app.settings.setting.at_once(place);
+    let machine = Machine {
+        count: f64::from(alike::<_, u32>(&machine.count).unwrap_or(1)),
+        memory: machine.memory as f64,
+        cores: machine.cores as f64,
+    };
+    move |count| said.note(f64::from(count), &machine)
+}
+
+/// What of this computer its section reads for itself, where the window is on its own workspace.
+#[derive(Default)]
+pub struct OnThisComputer<'a> {
+    /// How many agents may start now, where that is fewer than the setting.
+    pub fewer: Option<FewerForNow>,
+    /// Where new tasks' folders go.
+    pub place: Option<&'a Rc<TaskFolderPlaceModel>>,
+    /// When finished tasks' folders go, and what of its disk they take.
+    pub folders: Option<TaskFolders>,
+}
+
 /// How Althar works on this computer; in a window on another's workspace, only what is this computer's own.
 pub fn this_mac(
     model: &PreferencesModel,
@@ -297,8 +326,7 @@ pub fn this_mac(
     host: &Hosted,
     remote: bool,
     workspace: &str,
-    place: Option<&Rc<TaskFolderPlaceModel>>,
-    folders: Option<TaskFolders>,
+    here: OnThisComputer<'_>,
 ) -> Vec<AnyElement> {
     let t = &words().app.settings.setting;
     let now = model.now();
@@ -325,11 +353,12 @@ pub fn this_mac(
                         cores: at_once.machine.cores as f64,
                     },
                     most: MOST_AT_ONCE,
-                    fewer: None,
+                    fewer: here.fewer,
                     compact: false,
                     disabled: false,
                 },
             )
+            .note(at_once_note(device().this, &at_once.machine))
             .on_change(move |count, _, _| counted.set_at_once(count)),
         );
     }
@@ -389,7 +418,7 @@ pub fn this_mac(
     }
     // Where new tasks' folders go on this computer (DEV-145), then when finished ones go, and what of its disk they take
     // (ADR-056).
-    let place = place.and_then(folder_place);
+    let (place, folders) = (here.place.and_then(folder_place), here.folders);
     if place.is_some() || folders.is_some() {
         let mut list = SettingList::new();
         if let Some(place) = place {

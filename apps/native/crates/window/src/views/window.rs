@@ -482,6 +482,13 @@ impl WindowView {
                 .is_none_or(|thread| !thread.read(cx).reading_earlier())
     }
 
+    /// Opens the workspaces' menu, as File › Computers… does.
+    pub fn open_workspaces(&self, cx: &mut Context<WindowView>) {
+        if let Some(end) = self.bar_end() {
+            end.read(cx).menu_opened(true);
+        }
+    }
+
     fn going(&mut self, going: Going, cx: &mut Context<WindowView>) {
         match going {
             Going::To(place) => self.go(place, cx),

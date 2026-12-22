@@ -48,13 +48,13 @@ fn own(name: &str) -> Option<String> {
 
 /// Where a worker's release comes from: the pinned keys, and in a build from source, a release of your own to try
 /// (`ALTHAR_HOST_RELEASE_KEY`, a public key's PEM file, and `ALTHAR_HOST_RELEASE_MANIFEST`, its manifest's address).
-struct Source {
+pub struct Source {
     keys: Vec<String>,
     manifest: Option<String>,
 }
 
 impl Source {
-    fn here() -> Source {
+    pub fn here() -> Source {
         let mut keys: Vec<String> = HOST_RELEASE_KEYS.map(str::to_owned).to_vec();
         // Without it, the pinned keys alone.
         keys.extend(
@@ -66,7 +66,7 @@ impl Source {
         }
     }
 
-    fn with<T>(&self, asks: impl FnOnce(&ReleaseSource) -> T) -> T {
+    pub fn with<T>(&self, asks: impl FnOnce(&ReleaseSource) -> T) -> T {
         asks(&ReleaseSource {
             keys: &self.keys,
             manifest: self.manifest.clone(),

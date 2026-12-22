@@ -4,6 +4,7 @@
 //! measured after, until the next change. Remove sends what the person was told holds the folder: where more would be
 //! lost now, or something runs from it, the runtime's words say so, and the list reads again.
 
+use std::cell::Cell;
 use std::rc::Rc;
 
 use althar_client::reads::{Watch, keys};
@@ -17,9 +18,13 @@ use futures_lite::future::{BoxedLocal, FutureExt};
 
 use crate::data::setting::Setting;
 use crate::model::{Scope, State};
+use crate::shared::computers::polled::Again;
 
 /// What a Clean up is, among what is being removed: else a folder, by its task.
 pub const CLEAN: &str = "clean";
+
+/// How often they are read again while they are measured, in milliseconds.
+const MEASURING: u64 = 1_500;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 struct Doing {
@@ -37,6 +42,8 @@ pub struct TaskFoldersModel {
     /// None where the workspace doesn't list them to this window: only when they go is known.
     folders: Option<Watch<TaskFolders>>,
     doing: State<Doing>,
+    measuring: Again,
+    shown: Cell<bool>,
 }
 
 impl TaskFoldersModel {
@@ -52,11 +59,24 @@ impl TaskFoldersModel {
             wait: Setting::new(workspace.clone(), scope, true),
             folders,
             doing: State::new(Doing::default(), scope),
+            measuring: Again::new(MEASURING, scope),
+            shown: Cell::new(true),
             workspace,
         })
     }
 
+    /// Read again until all of them are measured, while they show: the section draws.
+    pub fn look(&self) {
+        let measuring = self.folders().is_some_and(|folders| folders.measuring);
+        let workspace = self.workspace.clone();
+        self.measuring.set(measuring && self.shown.get(), move || {
+            (workspace.reads()).refetch(&keys::folders().key, Lane::Background);
+        });
+    }
+
     pub fn set_shown(&self, shown: bool) {
+        self.shown.set(shown);
+        self.look();
         self.wait.set_shown(shown);
         if let Some(folders) = &self.folders {
             folders.set_shown(shown);

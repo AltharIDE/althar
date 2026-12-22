@@ -408,6 +408,8 @@ impl WindowView {
                             let manage = Going::OpenComputer(None);
                             menu.manage_workers = Some(std::rc::Rc::new(says(manage)));
                         }
+                        (menu.open, menu.problem) = end.read(cx).menu();
+                        menu.on_problem = Some(end.read(cx).on_menu_problem());
                         menu.on_open = Some(std::rc::Rc::new(move |open, _, cx| {
                             end.read(cx).menu_opened(open);
                         }));
