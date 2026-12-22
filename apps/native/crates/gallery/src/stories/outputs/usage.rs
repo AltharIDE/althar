@@ -22,11 +22,20 @@ fn lines(props: &Props, _: &mut Window, _: &mut App) -> AnyElement {
     usage.into_any_element()
 }
 
-fn card(props: &Props, _: &mut Window, _: &mut App) -> AnyElement {
+fn card(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
     let lines: Vec<UsageLine> = props.get("lines").unwrap_or_default();
-    let mut card = UsageCard::new(props.id(), lines, props.bool("open"));
+    // `Card`'s own render keeps whether it is open, and tells `onOpenChange` as well.
+    let first = props.bool("open");
+    let kept = window.use_keyed_state((props.id(), "open"), cx, move |_, _| first);
+    let keeps = props.story() == "outputs-usage--card";
+    let open = if keeps { *kept.read(cx) } else { first };
+    let mut card = UsageCard::new(props.id(), lines, open);
     if let Some(on) = props.handler("onOpenChange") {
-        card = card.on_open_change(move |open, _, _| on.call([open]));
+        card = card.on_open_change(move |open, window, cx| {
+            kept.update(cx, |kept, _| *kept = open);
+            window.refresh();
+            on.call([open]);
+        });
     }
     card.into_any_element()
 }
