@@ -750,6 +750,7 @@ impl TaskScreen {
             || self.conversation().busy().contains(presses::UNDO);
         let draws = Rc::new(Draws {
             thread_id: self.thread_id.clone(),
+            task_id: Some(head.task.id.clone()),
             project: head.project.name.clone(),
             worktree: head.task.worktree.clone(),
             session: head.session.clone(),
@@ -757,6 +758,7 @@ impl TaskScreen {
             signed: None,
             card: None,
             small: Some(self.small_change(&me)),
+            automation: None,
             cards: self.model.cards().clone(),
             retryable: head.retryable == Some(true),
             ways_out: !busy && !stuck,

@@ -35,6 +35,7 @@ use crate::features::team::view::{team_dialog, team_not_yet};
 use crate::features::team::{ChangesTeam, TeamOf, TeamStands, team_line};
 use crate::model::Scope;
 use crate::navigation::Place;
+use crate::navigation::place::ProjectSearch;
 use crate::shared::code::bench::{BenchWidth, TALK_BENCH};
 use crate::shared::composer::open_coordinator::{Coordinators, Showing};
 use crate::shared::ticks::Ticks;
@@ -515,6 +516,23 @@ impl ProjectScreen {
             });
         })
         .into_any_element()
+    }
+
+    /// Opens on what a link into the project asks for: a room, of its settings a section, of its automations one.
+    pub fn arrive(&mut self, search: &ProjectSearch, cx: &mut Context<ProjectScreen>) {
+        if let Some(room) = search.room.as_deref().and_then(Room::named) {
+            self.asked(ProjectIntent::Room(room), cx);
+        }
+        if let (Some(section), Some(settings)) = (&search.section, &self.settings) {
+            settings.update(cx, |settings, cx| settings.open(section, cx));
+        }
+        if let Some(one) = &search.automation {
+            self.automations
+                .update(cx, |automations, cx| match one.as_str() {
+                    "new" => automations.open_new(None, cx),
+                    one => automations.open(one, cx),
+                });
+        }
     }
 
     fn asked(&mut self, intent: ProjectIntent, cx: &mut Context<ProjectScreen>) {

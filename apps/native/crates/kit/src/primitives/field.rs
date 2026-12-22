@@ -594,8 +594,12 @@ impl RenderOnce for Field {
             }
         };
 
+        if self.area {
+            super::tabbing::leave_areas(cx);
+        }
         let mut field = div()
             .id(self.id.clone())
+            .when(self.area, |field| field.key_context(super::tabbing::AREA))
             .role(match (self.combobox, self.area) {
                 (true, _) => Role::ComboBox,
                 (false, true) => Role::MultilineTextInput,
@@ -898,8 +902,38 @@ mod tests {
     use super::*;
     use crate::{
         css::El,
-        primitives::harness::{app, frame, open},
+        primitives::harness::{app, frame, keys, open},
     };
+
+    /// Tab leaves a field of several lines for the next, and Shift-Tab goes back, its words as they were.
+    #[test]
+    fn tab_leaves_an_area() {
+        let said: Rc<RefCell<[SharedString; 2]>> = Rc::default();
+        let mut app = app();
+        let cx = open(&mut app, {
+            let said = said.clone();
+            move |_, _| {
+                let (prompt, name) = (said.clone(), said.clone());
+                div()
+                    .child(
+                        Field::area("prompt")
+                            .on_change(move |now, _, _| prompt.borrow_mut()[0] = now.clone()),
+                    )
+                    .child(
+                        Field::new("name")
+                            .on_change(move |now, _, _| name.borrow_mut()[1] = now.clone()),
+                    )
+                    .into_any_element()
+            }
+        });
+        keys("tab", cx);
+        cx.simulate_input("a");
+        keys("tab", cx);
+        cx.simulate_input("b");
+        keys("shift-tab", cx);
+        cx.simulate_input("c");
+        assert_eq!(*said.borrow(), ["ac", "b"]);
+    }
 
     /// Draws a field, putting in its line what the parent says before it is drawn and again after.
     #[derive(IntoElement)]

@@ -57,6 +57,14 @@ serde_json.workspace = true
 # Which addresses are this computer's, as the browser reads them (`features::browser::opener`).
 url = "=2.5.9"
 
+[[test]]
+name = "dictation_live"
+required-features = ["views"]
+
+[[test]]
+name = "dictation_voice"
+required-features = ["views"]
+
 [features]
 default = ["views"]
 # The views, on GPUI: the window as it draws. Everything else (navigation, the data layer's window side, the shared view
