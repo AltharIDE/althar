@@ -6,7 +6,7 @@
 //! held over the head as read until a head read after its answer is in (`shows`), so a read from before never takes it
 //! back. What its lead is saying and what its commands print are heard while it shows, and held apart.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -25,6 +25,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 use super::goal::{GoalChange, next_goal};
+use crate::data::models::{Models, Watching};
 use crate::model::{Scope, State};
 use crate::shared::calls::unmoved_why;
 use crate::shared::composer::attachments::{Attachments, Outgoing, Said};
@@ -95,7 +96,9 @@ pub struct TaskModel {
     composing: Composing,
     draft: String,
     status: Watch<Status>,
-    models: Watch<Vec<AgentModels>>,
+    models: Models,
+    /// While it shows, it hears the models, read again as it comes up.
+    watching: RefCell<Option<Watching>>,
     live: LiveThread,
     shows: State<Vec<Showing>>,
     pressed: Cell<u64>,
@@ -144,7 +147,7 @@ impl TaskModel {
             move || scope.changed()
         };
         let status = workspace.reads().watch(&keys::status(), false, told(scope));
-        let models = workspace.reads().watch(&keys::models(), false, told(scope));
+        let models = Models::of(&workspace);
         TaskModel {
             conversation,
             lead,
@@ -154,6 +157,7 @@ impl TaskModel {
             draft,
             status,
             models,
+            watching: RefCell::default(),
             live: LiveThread::new(workspace.clone(), thread_id, scope),
             shows: State::new(Vec::new(), scope),
             pressed: Cell::new(0),
@@ -172,7 +176,10 @@ impl TaskModel {
         self.shown.set(shown);
         self.conversation.set_shown(shown);
         self.status.set_shown(shown);
-        self.models.set_shown(shown);
+        *self.watching.borrow_mut() = shown.then(|| {
+            let scope = self.scope.clone();
+            self.models.watch(move || scope.changed())
+        });
         if !shown {
             self.live.forget();
             self.seen.set(false);
@@ -277,12 +284,12 @@ impl TaskModel {
     }
 
     pub fn models(&self) -> Option<Rc<Vec<AgentModels>>> {
-        self.models.data()
+        self.models.known()
     }
 
     /// The naming of models and efforts, as they are known now.
     pub fn names(&self) -> ModelNames {
-        let models = self.models.data();
+        let models = self.models.known();
         let status = self.status.data();
         ModelNames::new(
             models.as_ref().map(|models| models.as_slice()),

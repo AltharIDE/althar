@@ -14,7 +14,7 @@ use althar_words::words;
 use gpui_kit::{App, ParentElement, Styled, Window, div};
 use jiff::Timestamp;
 
-use super::card::{AsideState, aside_state_of, pull_request_of, status_of};
+use super::card::{AsideState, aside_state_of, pull_request_of, status_of, status_text};
 use crate::shared::models::agents::{
     external_wait_words, queued_words, reconnects_words, waits_words,
 };
@@ -254,11 +254,7 @@ pub fn card(
             now: if planned.is_some() {
                 starts.map(Into::into)
             } else {
-                // The kit's card says a status in its own word: another the board has for it leads the line beside it.
-                match (stands.said, stands.now) {
-                    (Some(said), Some(now)) => Some(format!("{said} · {now}").into()),
-                    (said, now) => said.or(now).map(Into::into),
-                }
+                stands.now.map(Into::into)
             },
             why: stands.why.map(Into::into),
             started: card
@@ -291,6 +287,17 @@ pub fn card(
         let opens = does(CardAct::Open(card.thread_id.clone()));
         move |_, window, cx| opens(window, cx)
     });
+    if card.discarded.is_some() {
+        drawn = drawn.status_word(words().app.projects.card.discarded);
+    } else if planned.is_none() {
+        let word = stands
+            .said
+            .unwrap_or_else(|| status_text(stands.status).to_owned());
+        drawn = drawn.status_word(word);
+    }
+    if card.phase == TaskPhase::Held {
+        drawn = drawn.status_word(launch.held);
+    }
     // kit: coordinator/TaskLaunch once ported: the plan's steps, its clock and its choices. Until then its two presses.
     if let Some(plan) = planned {
         let start = does(CardAct::Start(plan.id.clone()));
