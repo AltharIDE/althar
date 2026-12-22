@@ -10,9 +10,7 @@ use althar_client::dictation::{Frame, RATE};
 use althar_store::testing::TestRuntime;
 use althar_window::model::Scope;
 use althar_window::shared::dictation::live::{Live, LiveText, Transcribe, joined};
-use althar_window::shared::dictation::vocabulary::{
-    Vocabulary, parts_of, respell, vocabulary_of,
-};
+use althar_window::shared::dictation::vocabulary::{Vocabulary, parts_of, respell, vocabulary_of};
 use futures_lite::future::FutureExt as _;
 
 const SECOND: usize = RATE as usize;
@@ -159,7 +157,10 @@ fn settles_a_stretch_the_last_pass_heard_to_its_end_as_it_showed() {
     said.play(1, 20, true);
     said.play(21, 35, false);
     // Quiet, but a pass was due and heard it all; the pause then settles it as it showed, without writing it again.
-    assert_eq!(said.last(), ("Open the refund ledger.".into(), String::new()));
+    assert_eq!(
+        said.last(),
+        ("Open the refund ledger.".into(), String::new())
+    );
     assert_eq!(count.get(), 3);
 }
 
@@ -211,14 +212,24 @@ fn doesnt_settle_a_stretch_too_short_to_stand_alone() {
     let said = said(Writer::default().transcribe());
     said.play(1, 5, true);
     said.play(6, 20, false);
-    assert!(said.shown.borrow().iter().all(|text| text.settled.is_empty()));
+    assert!(
+        said.shown
+            .borrow()
+            .iter()
+            .all(|text| text.settled.is_empty())
+    );
 }
 
 #[test]
 fn settles_a_stretch_that_goes_on_without_a_pause() {
     let said = said(Writer::default().transcribe());
     said.play(1, 252, true);
-    assert!(said.shown.borrow().iter().any(|text| !text.settled.is_empty()));
+    assert!(
+        said.shown
+            .borrow()
+            .iter()
+            .any(|text| !text.settled.is_empty())
+    );
 }
 
 #[test]
@@ -242,7 +253,8 @@ fn writes_down_the_whole_again_when_they_stop_and_ignores_what_was_still_coming(
     let go = writer.hold();
     said.play(1, 12, true);
     let (live, last) = (said.live.clone(), writer.transcribe());
-    let whole = (said.runtime).start(async move { live.finish(&vec![0.; 3 * SECOND], &last).await });
+    let whole =
+        (said.runtime).start(async move { live.finish(&vec![0.; 3 * SECOND], &last).await });
     said.runtime.run();
     assert!(!whole.is_done());
     writer.release(go);
@@ -279,7 +291,11 @@ fn joins_stretches_going_on_in_lower_case_where_a_sentence_didnt_end() {
         ("I want to", "Open the file.", "I want to open the file."),
         ("I want to", "I think so.", "I want to I think so."),
         ("Check the", "API first.", "Check the API first."),
-        ("He said “no.”", "Then he left.", "He said “no.” Then he left."),
+        (
+            "He said “no.”",
+            "Then he left.",
+            "He said “no.” Then he left.",
+        ),
     ] {
         assert_eq!(joined(first, second), whole);
     }
@@ -304,7 +320,12 @@ fn project() -> Vocabulary {
 }
 
 fn names(words: &[&str]) -> Vocabulary {
-    vocabulary_of(&words.iter().map(|&word| word.to_owned()).collect::<Vec<_>>())
+    vocabulary_of(
+        &words
+            .iter()
+            .map(|&word| word.to_owned())
+            .collect::<Vec<_>>(),
+    )
 }
 
 #[test]

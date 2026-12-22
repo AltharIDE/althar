@@ -828,11 +828,7 @@ fn thousands(tokens: f64) -> f64 {
 }
 
 impl Render for TalkComposer {
-    fn render(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<TalkComposer>,
-    ) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<TalkComposer>) -> impl IntoElement {
         let text = &words().app.projects.project_view;
         let me = cx.entity().downgrade();
         let Some(head) = self.model.head() else {

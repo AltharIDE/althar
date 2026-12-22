@@ -60,11 +60,10 @@ pub fn vocabulary_of(words: &[String]) -> Vocabulary {
         if parts.len() < 2 || parts.iter().any(small) {
             continue;
         }
-        let said = parts.join(" ");
-        if !all.names.contains_key(&said) {
-            all.names.insert(said, word.clone());
-            all.longest = all.longest.max(parts.len());
-        }
+        all.names
+            .entry(parts.join(" "))
+            .or_insert_with(|| word.clone());
+        all.longest = all.longest.max(parts.len());
     }
     all
 }

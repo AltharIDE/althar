@@ -526,8 +526,12 @@ impl RenderOnce for Composer {
                     } else {
                         colour(theme.t_1)
                     },
-                    // `.recording textarea::placeholder`: Listening… in the second ink.
-                    muted_foreground: colour(if recording_now { theme.t_2 } else { theme.t_3 }),
+                    // `.recording textarea::placeholder`: Listening… in the second ink; clear under the words arriving.
+                    muted_foreground: if interim.is_some() {
+                        gpui_kit::transparent_black()
+                    } else {
+                        colour(if recording_now { theme.t_2 } else { theme.t_3 })
+                    },
                     caret: colour(theme.t_1),
                     selection: colour(theme.selection),
                     ..InputEditorStyle::default()
