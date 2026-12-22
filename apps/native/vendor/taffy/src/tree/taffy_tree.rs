@@ -9,7 +9,7 @@ use slotmap::{DefaultKey, SlotMap};
 
 #[cfg(feature = "block_layout")]
 use crate::block::BlockContext;
-use crate::geometry::{Point, Size};
+use crate::geometry::{Point, Rect, Size};
 use crate::style::{AvailableSpace, Display, Overflow, Style};
 use crate::sys::DefaultCheapStr;
 use crate::tree::traits::LayoutPartialTreeExt as _;
@@ -406,7 +406,7 @@ where
             if waits.y {
                 overflow.y = if shown.y { Overflow::Scroll } else { Overflow::Hidden };
             }
-            // What overflows is read off where the children stand, which only a full pass says.
+            // What overflows is said by where the children stand, which only a full pass works out.
             let mut output = self.compute_uncached_layout(
                 node_id,
                 LayoutInput { run_mode: RunMode::PerformLayout, ..inputs },
@@ -425,29 +425,14 @@ where
         }
     }
 
-    /// Which ways the children of a node just laid out reach past the room its borders and scrollbars leave them, by
-    /// more than half a pixel. Those out of flow count once they are laid out, on the final pass.
+    /// Which ways a node just laid out holds more than its borders and scrollbars leave room for, by more than half a
+    /// pixel. What is out of flow counts once it is laid out, on the final pass.
     fn overflows(&self, node_id: NodeId, size: Size<f32>, parent: Size<Option<f32>>, final_pass: bool) -> Point<bool> {
         let style = &self.taffy.nodes[node_id.into()].style;
-        let padding = style.padding.resolve_or_zero(parent.width, |val, basis| self.calc(val, basis)).sum_axes();
-        let border = style.border.resolve_or_zero(parent.width, |val, basis| self.calc(val, basis)).sum_axes();
-        let gutter = |way: Overflow| if way == Overflow::Scroll { style.scrollbar_width } else { 0.0 };
-        let (mut min, mut max) = (Point { x: f32::MAX, y: f32::MAX }, Point { x: 0.0f32, y: 0.0f32 });
-        for child in self.child_ids(node_id) {
-            let child = &self.taffy.nodes[child.into()];
-            if child.style.display == Display::None || (!final_pass && child.style.position.is_out_of_flow()) {
-                continue;
-            }
-            let layout = &child.unrounded_layout;
-            min.x = min.x.min(layout.location.x);
-            min.y = min.y.min(layout.location.y);
-            max.x = max.x.max(layout.location.x + layout.size.width);
-            max.y = max.y.max(layout.location.y + layout.size.height);
-        }
-        Point {
-            x: max.x - min.x + padding.width + border.width + gutter(style.overflow.y) > size.width + 0.5,
-            y: max.y - min.y + padding.height + border.height + gutter(style.overflow.x) > size.height + 0.5,
-        }
+        let border = style.border.resolve_or_zero(parent.width, |val, basis| self.calc(val, basis));
+        let padding = style.padding.resolve_or_zero(parent.width, |val, basis| self.calc(val, basis));
+        let over = self.taffy.scroll_range_in(node_id, size, border, padding, final_pass);
+        Point { x: over.width > 0.5, y: over.height > 0.5 }
     }
 }
 
@@ -1015,6 +1000,42 @@ impl<NodeContext> TaffyTree<NodeContext> {
     #[inline]
     pub fn style(&self, node: NodeId) -> TaffyResult<&Style> {
         Ok(&self.nodes[node.into()].style)
+    }
+
+    /// How far a node that scrolls does each way, once it is laid out: to the end of the furthest of what it holds, with
+    /// its margin and the node's padding where it is in flow. What stands over its top or its left can't be reached, and
+    /// what a child of it holds past its own edges doesn't count.
+    pub fn scroll_range(&self, node: NodeId) -> Size<f32> {
+        let layout = &self.nodes[node.into()].unrounded_layout;
+        self.scroll_range_in(node, layout.size, layout.border, layout.padding, true)
+    }
+
+    fn scroll_range_in(
+        &self,
+        node: NodeId,
+        size: Size<f32>,
+        border: Rect<f32>,
+        padding: Rect<f32>,
+        out_of_flow: bool,
+    ) -> Size<f32> {
+        let style = &self.nodes[node.into()].style;
+        let gutter = |way: Overflow| if way == Overflow::Scroll { style.scrollbar_width } else { 0.0 };
+        let inside = size - border.sum_axes();
+        let mut end = Size { width: 0.0f32, height: 0.0f32 };
+        for child in &self.children[node.into()] {
+            let child = &self.nodes[(*child).into()];
+            let (layout, floats) = (&child.unrounded_layout, child.style.position.is_out_of_flow());
+            if child.style.display == Display::None || (floats && !out_of_flow) {
+                continue;
+            }
+            let after = if floats { Rect::ZERO } else { layout.margin + padding };
+            end.width = end.width.max(layout.location.x - border.left + layout.size.width + after.right);
+            end.height = end.height.max(layout.location.y - border.top + layout.size.height + after.bottom);
+        }
+        Size {
+            width: (end.width - inside.width + gutter(style.overflow.y)).max(0.0),
+            height: (end.height - inside.height + gutter(style.overflow.x)).max(0.0),
+        }
     }
 
     /// Return this node layout relative to its parent
