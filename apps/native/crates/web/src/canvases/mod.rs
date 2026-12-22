@@ -19,6 +19,7 @@ pub mod board_download;
 pub mod boards;
 pub mod download;
 pub mod download_files;
+pub mod drawn;
 pub mod ground;
 pub mod manifest;
 pub mod pan;

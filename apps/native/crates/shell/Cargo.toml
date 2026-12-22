@@ -93,7 +93,13 @@ security-framework = "=3.7.0"
 # and the runtime's launch, its control channel a named pipe on the C runtime's fd 3 (runtime/launch/windows.rs).
 [target.'cfg(windows)'.dependencies]
 # Its notifications (attention/toasts.rs), in the lock as GPUI's Windows platform has it.
-windows = { version = "=0.62.2", features = ["Data_Xml_Dom", "Devices_Enumeration", "Foundation", "UI_Notifications", "Win32_System_WinRT"] }
+windows = { version = "=0.62.2", features = [
+  "Data_Xml_Dom",
+  "Devices_Enumeration",
+  "Foundation",
+  "UI_Notifications",
+  "Win32_System_WinRT",
+] }
 windows-registry = "=0.6.1"
 windows-sys = { version = "=0.61.2", features = [
   "Win32_Foundation",

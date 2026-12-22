@@ -46,10 +46,10 @@ incremental = true
 [profile.release.package."*"]
 incremental = false
 
-# What ships, and what the memory budget holds (apps/native/scripts/package, conformance/budget): the whole program
-# optimized at once, which leaves out what nothing calls. Its build takes far longer, so nothing else is built so.
+# What ships, and what the memory budget holds (apps/native/scripts/package, conformance/budget): optimized across its
+# crates, which leaves out what nothing calls. Its build takes longer, so nothing else is built so. Thin, as doing it
+# all at once takes more memory than a runner has.
 [profile.dist]
 inherits = "release"
 incremental = false
-lto = "fat"
-codegen-units = 1
+lto = "thin"
