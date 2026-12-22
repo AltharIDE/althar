@@ -246,7 +246,7 @@ fn row_of(index: usize, row: &Row, on: &On, cx: &App) -> El {
         .child(
             el(&PARTS, "icon")
                 .tag("span")
-                .element(Icon::new(glyph(row.icon)).size(14.)),
+                .glyph(Icon::new(glyph(row.icon)).size(14.)),
         )
         .child(
             el(&PARTS, "main")
@@ -460,11 +460,7 @@ impl RenderOnce for Finder {
             el(&ONE, "chip")
                 .tag("span")
                 .when(chip.asking, |one| one.class(&ONE, "asking"))
-                .child(
-                    El::new()
-                        .tag("svg")
-                        .styling(Icon::new(glyph(chip.icon)).size(12.)),
-                )
+                .glyph(Icon::new(glyph(chip.icon)).size(12.))
                 .child(El::new().tag("span").text(chip.text.clone()))
         });
         let hint = shown.hint.as_ref().map(|(text, key)| {

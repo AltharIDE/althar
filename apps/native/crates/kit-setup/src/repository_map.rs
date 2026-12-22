@@ -408,7 +408,7 @@ impl RenderOnce for RepositoryMap {
                         .child(
                             el(&STYLES, "disc")
                                 .tag("span")
-                                .element(Icon::new(IconName::Folder).size(14.)),
+                                .glyph(Icon::new(IconName::Folder).size(14.)),
                         )
                         .child(
                             el(&STYLES, "words")

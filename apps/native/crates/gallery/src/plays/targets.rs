@@ -222,10 +222,11 @@ pub fn dom_of(page: &Page, element: &Element) -> Option<usize> {
 
 /// Where an element of the CSS engine's is in the page now.
 pub fn dom_index(page: &Page, at: &DomAt) -> Option<usize> {
+    // Two may be kept by one name: which of them it is, its classes say.
     let kept = at.kept.and_then(|kept| {
-        page.dom
-            .iter()
-            .position(|element| element.kept == Some(kept))
+        let mut all = (page.dom.iter().enumerate()).filter(|(_, one)| one.kept == Some(kept));
+        let (only, _) = all.next()?;
+        all.next().is_none().then_some(only)
     });
     kept.or_else(|| {
         page.dom
@@ -1029,14 +1030,11 @@ pub fn extent(page: &Page, element: &Element) -> Option<Bounds<Pixels>> {
                     .filter(|&inner| inner != index && page.dom_holds(index, inner))
                     .map(|inner| page.dom[inner].bounds),
             );
-            // What something in it clips (words kept for a screen reader, in a box of a pixel) runs no further than that.
-            let clipped =
-                |line: &Line| match inside(outer.bounds, line.mask) && line.mask != outer.bounds {
-                    true => line.bounds.intersect(&line.mask),
-                    false => line.bounds,
-                };
+            // Words kept for a screen reader alone, in a box that shows nothing of them, run nowhere.
+            let shown =
+                |line: &&Line| line.mask.size.width > px(1.) && line.mask.size.height > px(1.);
             let lines = page.lines.get(outer.lines.clone()).unwrap_or_default();
-            boxes.extend(lines.iter().map(clipped));
+            boxes.extend(lines.iter().filter(shown).map(|line| line.bounds));
         }
         _ => return None,
     }

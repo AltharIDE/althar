@@ -323,7 +323,11 @@ pub fn part_lines(id: impl Into<ElementId>, lines: Vec<PartLine>, log: bool) -> 
     let id: ElementId = id.into();
     if log {
         let text: Vec<String> = lines.iter().map(|line| line.0.to_string()).collect();
-        return el(&STYLES, "log").tag("pre").text(text.join("\n"));
+        // The browser's own face for a `<pre>`, which the module leaves.
+        return el(&STYLES, "log")
+            .tag("pre")
+            .style("font-family", "monospace")
+            .text(text.join("\n"));
     }
     let mut files = ul(&STYLES, "files", (id.clone(), "files").into());
     for (at, line) in lines.into_iter().enumerate() {
@@ -504,7 +508,7 @@ impl RenderOnce for PartsDrill {
                 head = head.child(
                     el(&STYLES, "headGlyph")
                         .tag("span")
-                        .element(Icon::new(icon).size(13.)),
+                        .glyph(Icon::new(icon).size(13.)),
                 );
             }
             head = head.child(el(&STYLES, "headName").tag("span").text(match kind {

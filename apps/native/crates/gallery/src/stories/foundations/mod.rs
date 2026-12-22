@@ -9,6 +9,7 @@ pub mod light;
 pub mod logo;
 pub mod marks;
 pub mod project_mark;
+pub mod scrollbars;
 pub mod tokens;
 
 use std::rc::Rc;
@@ -29,6 +30,7 @@ pub fn register(registry: &mut Registry) {
     logo::register(registry);
     marks::register(registry);
     project_mark::register(registry);
+    scrollbars::register(registry);
     tokens::register(registry);
 }
 

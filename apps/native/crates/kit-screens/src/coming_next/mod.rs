@@ -132,13 +132,9 @@ impl RenderOnce for ComingNext {
                 cx,
             );
             let say = say.map(|say| {
-                say.child(
-                    El::new()
-                        .tag("svg")
-                        .styling(Icon::new(IconName::Comment).size(13.)),
-                )
-                .text(t.say)
-                .child(svg("out", IconName::External, 11.))
+                say.glyph(Icon::new(IconName::Comment).size(13.))
+                    .text(t.say)
+                    .child(svg("out", IconName::External, 11.))
             });
             let near = match (i, small, one.picture) {
                 (0, false, Some(RoadmapPicture::Phone)) => 2.3,
@@ -186,7 +182,7 @@ impl RenderOnce for ComingNext {
             .child(
                 el(&STYLES, "missingIcon")
                     .tag("span")
-                    .element(Icon::new(IconName::Plus).size(18.)),
+                    .glyph(Icon::new(IconName::Plus).size(18.)),
             )
             .child(
                 el(&STYLES, "missingWords")

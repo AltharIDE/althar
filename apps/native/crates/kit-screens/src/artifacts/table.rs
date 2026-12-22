@@ -316,7 +316,7 @@ fn named(
     let mut glyph = el(&STYLES, "glyph")
         .tag("span")
         .attr("aria-hidden", "true")
-        .element(Icon::new(glyph_of(row.kind)).size(14.));
+        .glyph(Icon::new(glyph_of(row.kind)).size(14.));
     if row.fresh {
         glyph = glyph.child(el(&STYLES, "glyphFresh").tag("span"));
     }

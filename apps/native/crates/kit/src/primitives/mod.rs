@@ -78,7 +78,7 @@ pub use code::Code;
 pub use copy_button::{Copied, CopyButton, CopyButtonProps, CopyText, CopyTone};
 pub use countdown_ring::CountdownRing;
 pub use dialog::{Dialog, DialogProps, Form, submit_form};
-pub use field::{Field, FieldError, FieldProps, FieldSize};
+pub use field::{Field, FieldError, FieldProps, FieldSize, FirstInvalid};
 pub use file_changes::{ChangedFile, Delta, DiffStat, FileChanges, bar_of};
 pub use file_chips::{FileChips, HandedFile};
 pub use fold::{Caret, Disclosure, DisclosureTrigger, Fold, Unfold};

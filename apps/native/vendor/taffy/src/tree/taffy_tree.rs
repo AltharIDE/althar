@@ -9,9 +9,11 @@ use slotmap::{DefaultKey, SlotMap};
 
 #[cfg(feature = "block_layout")]
 use crate::block::BlockContext;
-use crate::geometry::Size;
-use crate::style::{AvailableSpace, Display, Style};
+use crate::geometry::{Point, Size};
+use crate::style::{AvailableSpace, Display, Overflow, Style};
 use crate::sys::DefaultCheapStr;
+use crate::tree::traits::LayoutPartialTreeExt as _;
+use crate::util::ResolveOrZero;
 use crate::tree::{
     Cache, ClearState, Layout, LayoutContainingBlock, LayoutInput, LayoutOutput, LayoutPartialTree, NodeId, PrintTree,
     RoundTree, RunMode, TraversePartialTree, TraverseTree,
@@ -309,31 +311,17 @@ where
         //
         // If there was no cache match and a new result needs to be computed then that result will be added to the cache
         compute_cached_layout(self, node_id, inputs, |tree, node_id, inputs| {
-            let display_mode = tree.taffy.nodes[node_id.into()].style.display;
-            let has_children = tree.child_count(node_id) > 0;
-
-            debug_log!(display_mode);
-            debug_log_node!(inputs);
-
-            // Dispatch to a layout algorithm based on the node's display style and whether the node has children or not.
-            let mut output = match (display_mode, has_children) {
-                (Display::None, _) => compute_hidden_layout(tree, node_id),
+            let style = &tree.taffy.nodes[node_id.into()].style;
+            let waits = style.auto_scrollbars;
+            if (waits.x || waits.y) && style.scrollbar_width > 0.0 && tree.child_count(node_id) > 0 {
+                return tree.compute_with_auto_scrollbars(node_id, inputs);
+            }
+            let mut output = tree.compute_uncached_layout(
+                node_id,
+                inputs,
                 #[cfg(feature = "block_layout")]
-                (Display::Block, true) => compute_block_layout(tree, node_id, inputs, block_ctx),
-                #[cfg(feature = "block_layout")]
-                (Display::FlowRoot, true) => compute_block_layout(tree, node_id, inputs, None),
-                #[cfg(feature = "flexbox")]
-                (Display::Flex, true) => compute_flexbox_layout(tree, node_id, inputs),
-                #[cfg(feature = "grid")]
-                (Display::Grid, true) => compute_grid_layout(tree, node_id, inputs),
-                (_, false) => {
-                    let node_key = node_id.into();
-                    let style = &tree.taffy.nodes[node_key].style;
-                    let has_context = tree.taffy.nodes[node_key].has_context;
-                    let node_context = has_context.then(|| tree.taffy.node_context_data.get_mut(node_key)).flatten();
-                    (tree.measure_function)(inputs, node_id, node_context, style)
-                }
-            };
+                block_ctx,
+            );
 
             // Lay out any out-of-flow candidates for which this node is the containing block.
             // The rest bubble up via `output.oof_candidates`. This runs inside the cache-miss
@@ -346,6 +334,120 @@ where
 
             output
         })
+    }
+
+    /// Lays a node out by its display style, whatever the cache holds.
+    fn compute_uncached_layout(
+        &mut self,
+        node_id: NodeId,
+        inputs: LayoutInput,
+        #[cfg(feature = "block_layout")] block_ctx: Option<&mut BlockContext<'_>>,
+    ) -> LayoutOutput {
+        let display_mode = self.taffy.nodes[node_id.into()].style.display;
+        let has_children = self.child_count(node_id) > 0;
+
+        debug_log!(display_mode);
+        debug_log_node!(inputs);
+
+        // Dispatch to a layout algorithm based on the node's display style and whether the node has children or not.
+        match (display_mode, has_children) {
+            (Display::None, _) => compute_hidden_layout(self, node_id),
+            #[cfg(feature = "block_layout")]
+            (Display::Block, true) => compute_block_layout(self, node_id, inputs, block_ctx),
+            #[cfg(feature = "block_layout")]
+            (Display::FlowRoot, true) => compute_block_layout(self, node_id, inputs, None),
+            #[cfg(feature = "flexbox")]
+            (Display::Flex, true) => compute_flexbox_layout(self, node_id, inputs),
+            #[cfg(feature = "grid")]
+            (Display::Grid, true) => compute_grid_layout(self, node_id, inputs),
+            (_, false) => {
+                let node_key = node_id.into();
+                let style = &self.taffy.nodes[node_key].style;
+                let has_context = self.taffy.nodes[node_key].has_context;
+                let node_context = has_context.then(|| self.taffy.node_context_data.get_mut(node_key)).flatten();
+                (self.measure_function)(inputs, node_id, node_context, style)
+            }
+        }
+    }
+
+    /// Lays out a node whose scrollbars take their space only where its content overflows: without them first, then
+    /// again with each that is needed, as one's space can make the other needed.
+    fn compute_with_auto_scrollbars(&mut self, node_id: NodeId, inputs: LayoutInput) -> LayoutOutput {
+        let key = node_id.into();
+        let style = &self.taffy.nodes[key].style;
+        let waits = style.auto_scrollbars;
+        let final_pass = inputs.run_mode == RunMode::PerformLayout;
+        // Measured, a node can overflow only the ways something bounds it: its content makes the others.
+        let bounded = Point {
+            x: inputs.known_dimensions.width.is_some()
+                || inputs.available_space.width.is_definite()
+                || !style.size.width.is_auto()
+                || !style.max_size.width.is_auto(),
+            y: inputs.known_dimensions.height.is_some()
+                || !style.size.height.is_auto()
+                || !style.max_size.height.is_auto(),
+        };
+        let known = inputs.known_dimensions.width.is_some() && inputs.known_dimensions.height.is_some();
+        let asked = Point { x: waits.x && bounded.x, y: waits.y && bounded.y };
+        if !final_pass && (known || !(asked.x || asked.y)) {
+            return self.compute_uncached_layout(
+                node_id,
+                inputs,
+                #[cfg(feature = "block_layout")]
+                None,
+            );
+        }
+        let mut shown = Point { x: false, y: false };
+        loop {
+            let overflow = &mut self.taffy.nodes[key].style.overflow;
+            if waits.x {
+                overflow.x = if shown.x { Overflow::Scroll } else { Overflow::Hidden };
+            }
+            if waits.y {
+                overflow.y = if shown.y { Overflow::Scroll } else { Overflow::Hidden };
+            }
+            // What overflows is read off where the children stand, which only a full pass says.
+            let mut output = self.compute_uncached_layout(
+                node_id,
+                LayoutInput { run_mode: RunMode::PerformLayout, ..inputs },
+                #[cfg(feature = "block_layout")]
+                None,
+            );
+            if final_pass {
+                compute_oof_layout(self, node_id, &mut output);
+            }
+            let over = self.overflows(node_id, output.size, inputs.parent_size, final_pass);
+            let next = Point { x: shown.x || (asked.x && over.x), y: shown.y || (asked.y && over.y) };
+            if next == shown {
+                return output;
+            }
+            shown = next;
+        }
+    }
+
+    /// Which ways the children of a node just laid out reach past the room its borders and scrollbars leave them, by
+    /// more than half a pixel. Those out of flow count once they are laid out, on the final pass.
+    fn overflows(&self, node_id: NodeId, size: Size<f32>, parent: Size<Option<f32>>, final_pass: bool) -> Point<bool> {
+        let style = &self.taffy.nodes[node_id.into()].style;
+        let padding = style.padding.resolve_or_zero(parent.width, |val, basis| self.calc(val, basis)).sum_axes();
+        let border = style.border.resolve_or_zero(parent.width, |val, basis| self.calc(val, basis)).sum_axes();
+        let gutter = |way: Overflow| if way == Overflow::Scroll { style.scrollbar_width } else { 0.0 };
+        let (mut min, mut max) = (Point { x: f32::MAX, y: f32::MAX }, Point { x: 0.0f32, y: 0.0f32 });
+        for child in self.child_ids(node_id) {
+            let child = &self.taffy.nodes[child.into()];
+            if child.style.display == Display::None || (!final_pass && child.style.position.is_out_of_flow()) {
+                continue;
+            }
+            let layout = &child.unrounded_layout;
+            min.x = min.x.min(layout.location.x);
+            min.y = min.y.min(layout.location.y);
+            max.x = max.x.max(layout.location.x + layout.size.width);
+            max.y = max.y.max(layout.location.y + layout.size.height);
+        }
+        Point {
+            x: max.x - min.x + padding.width + border.width + gutter(style.overflow.y) > size.width + 0.5,
+            y: max.y - min.y + padding.height + border.height + gutter(style.overflow.x) > size.height + 0.5,
+        }
     }
 }
 

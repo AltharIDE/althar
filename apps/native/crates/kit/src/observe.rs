@@ -825,6 +825,8 @@ mod recording {
         static AMONG: RefCell<Vec<(PaintedText, Vec<PaintedText>)>> = const { RefCell::new(Vec::new()) };
         /// The lines with spans of their own among their words, and the words of each ([`spans_of`]).
         static SPANS: RefCell<Vec<(PaintedText, Vec<PaintedText>)>> = const { RefCell::new(Vec::new()) };
+        /// The lines drawn with words of a pseudo-element's, and what they say without them ([`whole_of`]).
+        static WRITTEN: RefCell<Vec<(PaintedText, String)>> = const { RefCell::new(Vec::new()) };
     }
 
     /// Keeps the runs of words of a line with a box (a picker, a chip) set among them.
@@ -845,6 +847,14 @@ mod recording {
         })
     }
 
+    /// Keeps what a line drawn with a pseudo-element's words says in the document: all but those.
+    pub(crate) fn set_said(line: &PaintedText, said: &str) {
+        if RECORDS.get() {
+            let said = said.split_whitespace().collect::<Vec<_>>().join(" ");
+            WRITTEN.with(|kept| kept.borrow_mut().push((line.clone(), said)));
+        }
+    }
+
     /// Keeps the words of each span in a line: inline code, a link.
     pub(crate) fn set_spans(line: &PaintedText, spans: Vec<PaintedText>) {
         if RECORDS.get() {
@@ -863,9 +873,17 @@ mod recording {
         })
     }
 
-    /// All a line painted since [`begin_frame`] says, as the DOM's text has it, where it is drawn cut short: none for a
-    /// line drawn whole.
+    /// All a line painted since [`begin_frame`] says, as the DOM's text has it, where it is drawn cut short or with a
+    /// pseudo-element's words: none for a line drawn as it is written.
     pub fn whole_of(line: &PaintedText) -> Option<String> {
+        let said = WRITTEN.with(|said| {
+            (said.borrow().iter())
+                .find(|(whole, _)| whole.bounds == line.bounds && whole.text == line.text)
+                .map(|(_, said)| said.clone())
+        });
+        if said.is_some() {
+            return said;
+        }
         let whole = line.whole.as_ref()?;
         Some(whole.split_whitespace().collect::<Vec<_>>().join(" "))
     }
@@ -888,6 +906,7 @@ mod recording {
         ABOVE.with(|stack| stack.borrow_mut().clear());
         AMONG.with(|among| among.borrow_mut().clear());
         SPANS.with(|spans| spans.borrow_mut().clear());
+        WRITTEN.with(|said| said.borrow_mut().clear());
         let gone = FRAMES.with(|frames| frames.borrow_mut().remove(&key(window)));
         if let Some(mut gone) = gone {
             // What its node says of an element's state is its attribute on the web.
