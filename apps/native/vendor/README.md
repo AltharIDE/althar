@@ -223,6 +223,9 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
    takes a box, a side and stops, each a share of that side and how opaque what is painted there is, and the scene
    cuts each primitive painted in it into strips along whole pixels, each as opaque as the mask is there. Each fades
    on its own, not as one layer: where two overlap half faded, the lower shows through.
+40. **A translucent underline is painted as its colour says** (`gpui_renderer_wgpu`). The shader multiplied an underline's
+   opacity by itself, so one at 18% was drawn at 3%: a link's line was hardly there on Linux and in the gallery. Metal
+   has it right.
 
 ### What the patches don't do yet
 
