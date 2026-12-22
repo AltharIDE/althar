@@ -34,7 +34,7 @@ use althar_words::words;
 use gpui_kit::{
     App, ClickEvent, ElementId, InteractiveElement as _, IntoElement, RenderOnce, Role,
     SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
-    prelude::FluentBuilder as _, px,
+    prelude::FluentBuilder as _, px, relative,
 };
 use serde::Deserialize;
 
@@ -357,7 +357,7 @@ impl RenderOnce for DictationPill {
                     .pr(px(0.))
                     .py(px(6.))
                     .text_size(px(13.))
-                    .line_height(px(13. * 1.5))
+                    .line_height(relative(1.5))
                     .h(px(height));
                 El::new().element(edit)
             }

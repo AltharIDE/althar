@@ -14,7 +14,7 @@ use gpui_kit::{
     },
     baseline_in_line, div,
     prelude::FluentBuilder as _,
-    px,
+    px, relative,
 };
 use serde::Deserialize;
 
@@ -645,7 +645,7 @@ impl RenderOnce for Field {
                 inset: true,
             }])
             .text_size(px(font))
-            .line_height(px(font * line))
+            .line_height(relative(line))
             .text_color(colour(ink))
             .map(|field| match (self.area, large) {
                 (true, _) => field
