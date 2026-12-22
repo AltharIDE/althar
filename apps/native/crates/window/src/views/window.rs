@@ -45,6 +45,7 @@ use crate::features::project::screen::{MakesSettings, Rooms};
 use crate::features::project_settings::page::ProjectSettingsScreen;
 use crate::features::quit::{QuitAsked, QuitSaid};
 use crate::features::report::words::About;
+use crate::features::settings::quick_view::{Moved, QuickSettings};
 use crate::features::start::screen::StartScreen;
 use crate::host::Hosted;
 use crate::model::Scope;
@@ -164,6 +165,8 @@ pub struct WindowView {
     around: Entity<Around>,
     /// Pair a phone, while it is open.
     phones: Option<Entity<PhonesDialog>>,
+    /// The quick settings of each workspace's window, at the bar's end.
+    quick: HashMap<String, (Entity<QuickSettings>, Subscription)>,
     /// The app's own preferences, one store for every screen.
     preferences: Rc<PreferenceStore>,
     /// What the settings hold from one section to another, in each workspace, while their tab is open.
@@ -240,6 +243,7 @@ impl WindowView {
             projects_read: RefCell::default(),
             saved,
             phones: None,
+            quick: HashMap::new(),
             around: cx.new(|cx| Around::new(runtime, host.clone(), cx)),
             preferences: PreferenceStore::new(host.clone()),
             settings: HashMap::new(),
@@ -431,6 +435,27 @@ impl WindowView {
     /// Asks Quit's question, over whatever the window shows; a window gone before it is answered is a cancel.
     pub fn ask_quit(&self, asked: QuitAsked, answered: impl FnOnce(QuitSaid) + 'static, cx: &App) {
         self.around.read(cx).quit.ask(asked, answered);
+    }
+
+    /// The quick settings of the workspace the window is on, made the first time its bar is drawn.
+    pub(crate) fn quick_settings(
+        &mut self,
+        cx: &mut Context<WindowView>,
+    ) -> Option<Entity<QuickSettings>> {
+        let workspace = self.navigator.asked().workspace.clone();
+        if let Some((quick, _)) = self.quick.get(&workspace) {
+            return Some(quick.clone());
+        }
+        let live = self.live_of(&workspace)?.clone();
+        let (host, store, goes) = (
+            self.host.clone(),
+            self.preferences.clone(),
+            self.goes.clone(),
+        );
+        let quick = cx.new(|cx| QuickSettings::new(&live, host, &store, goes, cx));
+        let moves = cx.subscribe(&quick, |_, _, _: &Moved, cx| cx.notify());
+        self.quick.insert(workspace, (quick.clone(), moves));
+        Some(quick)
     }
 
     /// Whether the window may pair a phone with the workspace it is on.
@@ -1192,8 +1217,18 @@ impl WindowView {
             self.toggle_finder(cx);
             return true;
         }
-        // ⇧⌘, or Ctrl+Shift+, off a Mac: Althar's settings, once the first screen is past. Not ported: ⌘, alone, the
-        // quick settings (`QuickSettings.tsx`).
+        // ⌘, or Ctrl+, off a Mac: the quick settings, opened and closed, once the first screen is past.
+        if keystroke.key == ","
+            && (modifiers.platform || modifiers.control)
+            && !modifiers.shift
+            && !modifiers.alt
+            && self.starting().is_none()
+            && let Some(quick) = self.quick_settings(cx)
+        {
+            quick.update(cx, |quick, cx| quick.set_open(!quick.is_open(), cx));
+            return true;
+        }
+        // ⇧⌘, or Ctrl+Shift+, off a Mac: Althar's settings, once the first screen is past.
         if matches!(keystroke.key.as_str(), "," | "<")
             && (modifiers.platform || modifiers.control)
             && modifiers.shift
@@ -1322,7 +1357,8 @@ impl Render for WindowView {
                 .map(|screen| screen.view().into_any_element())
                 .unwrap_or_else(|| div().into_any_element()),
         };
-        root.child(self.tabs(window, cx))
+        let quick = self.quick_settings(cx);
+        root.child(self.tabs(quick, window, cx))
             .when(reconnecting, |root| {
                 // Its screens stay as they were, saying so, until it is back.
                 root.child(

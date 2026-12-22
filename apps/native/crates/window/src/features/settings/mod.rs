@@ -16,6 +16,8 @@ pub mod choices;
 pub mod code_hosts_view;
 #[cfg(feature = "views")]
 pub mod page;
+#[cfg(feature = "views")]
+pub mod quick_view;
 pub mod sections;
 #[cfg(feature = "views")]
 pub mod sections_view;
