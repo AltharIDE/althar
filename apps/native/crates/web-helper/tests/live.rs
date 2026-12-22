@@ -1405,6 +1405,13 @@ fn a_diagram_is_drawn_as_shapes_and_words_and_its_page_goes_when_idle() {
     assert!(svg.starts_with("<svg") && svg.contains("#f4f2ec") && !svg.contains("Build it"));
     assert!(drawn["width"].as_f64().unwrap() > 100.0);
 
+    // Whole, as it downloads: a file of its own, its words in it.
+    let whole = diagrams
+        .whole("graph LR\n  A[Plan<br>first] --> B[Build it]", &colours)
+        .unwrap();
+    assert!(whole.starts_with("<svg") && whole.contains("http://www.w3.org/2000/svg"));
+    assert!(whole.contains("Build") && !whole.contains("<br>"));
+
     // As the kit's own page draws them, which the gallery holds: the same size, and the same words where they stand.
     let gallery: Vec<serde_json::Value> =
         serde_json::from_str(include_str!("../../gallery/data/diagrams.json")).unwrap();
