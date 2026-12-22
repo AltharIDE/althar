@@ -44,9 +44,10 @@ use super::card_view::{CardAct, Cards, card, drafting};
 use super::clear_chat::{ClearKind, cleared_line_shown, command};
 use super::drafting_card::Placed;
 use super::talk::TalkModel;
+use crate::features::automations::thread_view::{AutomationCards, CardsWith, automation};
 use crate::features::board::lanes::{Task as BoardedTask, lanes_of};
 use crate::features::board::screen::BoardScreen;
-use crate::features::browser::host::opens;
+use crate::features::browser::host::{opens, reopens};
 use crate::features::browser::opener::{ConversationRuns, PageRun, run_cards_of};
 use crate::features::task::composer_view::AsideParts;
 use crate::features::task::screen::{TaskScreen, open_artifacts};
@@ -57,6 +58,7 @@ use crate::shared::cards::run_of::RunOpen;
 use crate::shared::code::open_in::EditorKept;
 use crate::shared::code::view::CodeBeside;
 use crate::shared::composer::attachments::{Receiver, takes_images};
+use crate::shared::composer::chips_view::comment_chips;
 use crate::shared::composer::composer_commands::{
     ComposerCommand, aside_command_of, commands_of, compact_command_of, interrupt_command_of,
     press_of,
@@ -67,13 +69,14 @@ use crate::shared::conversation::composer::Sending;
 use crate::shared::conversation::{Composing, Hears};
 use crate::shared::dictation::view::dictating;
 use crate::shared::dictation::{Destination, Voice, voice_of};
+use crate::shared::models::agents::can_pick;
 use crate::shared::models::choice::Choice;
 use crate::shared::models::view::model_choice;
 use crate::shared::thread::artifact_view::newest_in_blocks;
 use crate::shared::thread::blocks::Block;
 use crate::shared::thread::kit as thread_kit;
 use crate::shared::thread::view::{
-    Answering, Draws, PartReads, ThreadAct, althar_mark, earlier_turns, ending_of,
+    Answering, DrawAutomation, Draws, PartReads, ThreadAct, althar_mark, earlier_turns, ending_of,
 };
 use crate::shared::ticks::Ticks;
 use crate::shared::window::preferences::{PreferenceStore, PreferencesModel};
@@ -140,6 +143,7 @@ pub struct TalkScreen {
     made_of: Option<MadeOf>,
     heard: u64,
     parts: PartReads,
+    automations: Rc<AutomationCards>,
     code: CodeBeside,
     answers: BTreeMap<String, Answering>,
     /// The drafts whose plan the person asked for.
@@ -254,6 +258,7 @@ impl TalkScreen {
             preferences: preferences.clone(),
             holds: Holds::new(workspace.clone()),
             parts: PartReads::new(workspace.clone(), &scope),
+            automations: Rc::new(AutomationCards::new(workspace.clone(), project_id, &scope)),
             code: CodeBeside::new(
                 workspace,
                 thread_id,
@@ -750,6 +755,48 @@ impl TalkScreen {
         cx.notify();
     }
 
+    /// How the automations' cards of the thread are drawn.
+    fn automation(
+        &self,
+        head: &CoordinatorSnapshot,
+        cx: &mut Context<TalkScreen>,
+    ) -> DrawAutomation {
+        let me = cx.entity().downgrade();
+        let with = CardsWith {
+            project: head.project.name.clone(),
+            known: self
+                .model
+                .models()
+                .map(|known| known.to_vec())
+                .unwrap_or_default(),
+            agents: (self.model.agents().unwrap_or_default().into_iter())
+                .filter(can_pick)
+                .collect(),
+            saved: self.saved.clone(),
+            on_open: Rc::new(move |automation, _, cx| {
+                let _ = me.update(cx, |this, cx| this.open_automation(automation, cx));
+            }),
+        };
+        let cards = self.automations.clone();
+        Rc::new(move |id, card| automation(id, &cards.card(id, card), &with))
+    }
+
+    /// Opens an automation's own page, in the project's Automations.
+    fn open_automation(&mut self, automation: &str, cx: &mut Context<TalkScreen>) {
+        let place = Place {
+            workspace: self.model.workspace().id.clone(),
+            at: At::Project {
+                project_id: self.project_id.clone(),
+                search: ProjectSearch {
+                    room: Some("automations".into()),
+                    section: None,
+                    automation: Some(automation.to_owned()),
+                },
+            },
+        };
+        self.goes.go(place, cx);
+    }
+
     /// What the cards of the coordinator's tasks are drawn from.
     fn cards(&self, placed: &Rc<Placed>, cx: &mut Context<TalkScreen>) -> Rc<Cards> {
         let me = cx.entity().downgrade();
@@ -862,6 +909,7 @@ impl TalkScreen {
             draws: Rc::new(Draws {
                 newest_artifacts: newest_in_blocks(&blocks),
                 thread_id: self.model.thread_id().to_owned(),
+                task_id: None,
                 project: head.project.name.clone(),
                 worktree: None,
                 session: head.session.clone(),
@@ -872,6 +920,7 @@ impl TalkScreen {
                     Rc::new(move |id, task, _, _| Some(card(id, task, &cards)))
                 }),
                 small: None,
+                automation: Some(self.automation(head, cx)),
                 cards: self.model.cards().clone(),
                 retryable: head.retryable == Some(true),
                 ways_out: !busy,
@@ -1496,6 +1545,16 @@ impl Render for TalkComposer {
             .takes_focus(move || asks.composing().drafts.take_focus(asks.draft()))
             .handlers(handlers)
             .history(kit::history(&drafts.history(&draft)))
+            .comments(comment_chips(
+                &model.composing().comments,
+                &draft,
+                &reopens(
+                    model
+                        .head()
+                        .map(|head| head.project.id.clone())
+                        .unwrap_or_default(),
+                ),
+            ))
             .commands(match new {
                 true => Vec::new(),
                 false => (self.commands(&head, &me, cx).iter())

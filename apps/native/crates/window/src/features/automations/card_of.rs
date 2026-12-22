@@ -67,6 +67,8 @@ pub struct CardOf<'a> {
     pub from_schedule: bool,
     pub offers: Offers<'a>,
     pub stage: AutomationStage,
+    /// Changed, and still on: the change holds from its next run.
+    pub holds: bool,
     /// A new one, being written.
     pub writing: bool,
     /// Asked to be made with no prompt: said under it.
@@ -210,6 +212,7 @@ impl CardOf<'_> {
             project: self.project.to_owned().into(),
             prompt: definition.prompt.clone().into(),
             stage: self.stage,
+            holds: self.holds,
             writing: self.writing,
             prompt_missing: self.prompt_missing,
             when: when_choices(&when)
@@ -253,7 +256,6 @@ impl CardOf<'_> {
                 .filter(|was| ends_value_of(&was.work) != ends_value_of(work))
                 .map(|was| ends_words(&was.work, &When::from(&was.schedule)).into()),
             busy: self.busy,
-            ..AutomationCardProps::default()
         };
         let picker = Picker {
             id: self.id.clone(),

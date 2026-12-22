@@ -86,7 +86,7 @@ use super::started_view::{Opens, started_part};
 use super::stuck_view::StuckBy;
 use super::turn_undo::{Asked, RefusedFor};
 use crate::data::merges::merge_standing_of;
-use crate::features::browser::host::opens;
+use crate::features::browser::host::{opens, reopen};
 use crate::features::browser::opener::{ConversationRuns, PageRun, run_cards_of};
 use crate::features::canvases::model::OpenCanvas;
 use crate::features::canvases::view::{CanvasDraft, CanvasScreen};
@@ -364,7 +364,17 @@ impl TaskScreen {
                             });
                             return;
                         }
-                        _ => return,
+                        // On the page beside the conversation, where it was pointed at.
+                        CommentOn::Page(_) => {
+                            let task = (me.upgrade()).and_then(|this| {
+                                let head = this.read(cx).model.head()?;
+                                Some(head.task.id.clone())
+                            });
+                            if let Some(task) = task {
+                                reopen(&task, &comment.id, cx);
+                            }
+                            return;
+                        }
                     };
                     let open = OpenCanvas {
                         canvas_id: spot.canvas_id.clone(),
@@ -1123,6 +1133,7 @@ impl TaskScreen {
             || self.conversation().busy().contains(presses::UNDO);
         let draws = Rc::new(Draws {
             thread_id: self.thread_id.clone(),
+            task_id: Some(head.task.id.clone()),
             project: head.project.name.clone(),
             worktree: head.task.worktree.clone(),
             session: head.session.clone(),
@@ -1130,6 +1141,7 @@ impl TaskScreen {
             signed: self.signed.clone(),
             card: None,
             small: Some(self.small_change(&me)),
+            automation: None,
             cards: self.model.cards().clone(),
             retryable: head.retryable == Some(true),
             ways_out: !busy && !stuck,

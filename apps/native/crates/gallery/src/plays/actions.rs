@@ -274,10 +274,13 @@ impl<H: Host> Driver<'_, H> {
         let raised = self.raise(element)?;
         let at = self.spot(element)?;
         self.pointer_to(at)?;
-        for click in 1..=count.max(1) {
+        self.op(Op::PressX(Some(0.)))?;
+        let pressed = (1..=count.max(1)).try_for_each(|click| {
             self.button(at, click, true)?;
-            self.button(at, click, false)?;
-        }
+            self.button(at, click, false)
+        });
+        self.op(Op::PressX(None))?;
+        pressed?;
         if raised {
             self.op(Op::Raise(px(0.)))?;
             self.settle_input()?;

@@ -159,3 +159,16 @@ pub(super) fn calc(inner: &str, reading: &Reading) -> Option<Len> {
 pub(super) fn calc_number(inner: &str, reading: &Reading) -> Option<f32> {
     sum(&expand(terms(inner), reading, 0)?, reading)?.unitless()
 }
+
+/// What a `calc()` of times comes to, in ms: its numbers of `var()`s by its times, as `calc(var(--i) * 90ms + 80ms)`.
+pub(super) fn calc_ms(inner: &str, reading: &Reading) -> Option<f32> {
+    let terms: Vec<Term> = expand(terms(inner), reading, 0)?
+        .into_iter()
+        .map(|term| match term {
+            Term::Dimension(ms, unit) if unit == "ms" => Term::Number(ms),
+            Term::Dimension(seconds, unit) if unit == "s" => Term::Number(seconds * 1000.),
+            other => other,
+        })
+        .collect();
+    sum(&terms, reading)?.unitless()
+}
