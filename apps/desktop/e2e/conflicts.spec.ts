@@ -8,7 +8,7 @@ import { test } from '@playwright/test'
 
 import { repository } from '../tests/repository'
 import { expect, launch } from './driver/driver'
-import { openFirstProject, projectSettings, showPanes, backToWork, say, startTask, toConversation } from './driver/flows'
+import { openFirstProject, projectSettings, showPanes, backToWork, startTask, toConversation } from './driver/flows'
 
 /*
  * A conflict is never left without a word (ADR-030), in a real window with

@@ -55,6 +55,8 @@ export interface Line {
   readonly visible: boolean
   /** Its words between what is set among them (a picker, a chip), each run where it stands; none in a line of words alone. */
   readonly runs?: ReadonlyArray<{ readonly text: string; readonly bounds: Box }>
+  /** What it is set in, a piece for each style, where it has several: a word of code or in bold, which the web has an element for. */
+  readonly pieces?: ReadonlyArray<{ readonly text: string; readonly bounds: Box }>
 }
 
 export interface Tree {
@@ -317,7 +319,19 @@ const candidatesOf = (tree: Tree, step: Extract<Step, { by: 'role' | 'text' | 'l
       .flatMap((lines) => {
         const said = lines.filter(says)
         const whole = joined(lines)
-        return said.length > 0 || lines.length === 1 ? said : says(whole) ? [whole] : []
+        if (said.length > 0) return said
+        if (lines.length > 1 && says(whole)) return [whole]
+        // A word set apart in it, found by itself as the web's element for it is.
+        return lines.flatMap((line) =>
+          (line.pieces ?? [])
+            .filter((piece) => matches(piece.text, step.text, step.options.exact))
+            .map((piece): Line => ({
+              text: piece.text,
+              bounds: piece.bounds,
+              visible: line.visible,
+              ...(line.at === undefined ? {} : { at: line.at }),
+            })),
+        )
       })
       .map((line) => ({ line }))
   }

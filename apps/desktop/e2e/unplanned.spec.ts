@@ -6,7 +6,7 @@ import { test } from '@playwright/test'
 
 import { repository } from '../tests/repository'
 import { expect, launch } from './driver/driver'
-import { openFirstProject, showPanes, say } from './driver/flows'
+import { openFirstProject, showPanes } from './driver/flows'
 
 /*
  * A task the coordinator drafted whose plan never came says so, rather than

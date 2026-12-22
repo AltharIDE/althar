@@ -1,3 +1,6 @@
+import { basename } from 'node:path'
+import { pathToFileURL } from 'node:url'
+
 import { expect, type Locator, type Page } from '@playwright/test'
 
 import { chooseFolder, launch, sizeWindow, still } from '../support'
@@ -43,6 +46,25 @@ const locatorOf = (other: Loc): Locator => {
   return theirs
 }
 
+/** Files on disk as a page holds them, by their paths: given to it through an input of its own. */
+const held = async (page: Page, paths: ReadonlyArray<string>) => {
+  const input = await page.evaluateHandle(() => {
+    const element = document.createElement('input')
+    element.type = 'file'
+    element.multiple = true
+    element.hidden = true
+    document.body.append(element)
+    return element
+  })
+  await input.setInputFiles([...paths])
+  return page.evaluateHandle((element) => {
+    const transfer = new DataTransfer()
+    for (const file of element.files ?? []) transfer.items.add(file)
+    element.remove()
+    return transfer
+  }, input)
+}
+
 const loc = (locator: Locator): Loc => {
   const made: Loc = {
     ...scope(locator),
@@ -59,6 +81,16 @@ const loc = (locator: Locator): Loc => {
     pressSequentially: (text) => locator.pressSequentially(text),
     waitFor: (options) => locator.waitFor(options),
     scrollIntoViewIfNeeded: () => locator.scrollIntoViewIfNeeded(),
+    pickFiles: async (paths) => {
+      const chooser = locator.page().waitForEvent('filechooser')
+      await locator.click()
+      await (await chooser).setFiles([...paths])
+    },
+    dragFiles: async (paths) => {
+      const dataTransfer = await held(locator.page(), paths)
+      await locator.dispatchEvent('dragenter', { dataTransfer })
+      return () => locator.dispatchEvent('drop', { dataTransfer })
+    },
     boundingBox: () => locator.boundingBox(),
     all: async () => (await locator.all()).map(loc),
     count: () => locator.count(),
@@ -118,6 +150,20 @@ export const launchElectron = async (home: string, env: Record<string, string>, 
     kind: 'electron',
     window,
     crashRuntime,
+    pasteFile: async (field, path) => {
+      await electronApp.evaluate(
+        async ({ clipboard, ClipboardItem }, [uri, name]) =>
+          clipboard.write([new ClipboardItem({ 'text/uri-list': uri, 'text/plain': name })]),
+        [pathToFileURL(path).href, basename(path)] as const,
+      )
+      await locatorOf(field).evaluate((element, name) => {
+        const transfer = new DataTransfer()
+        // As a file manager's copy may hand the page: a picture of the file, with nothing behind it.
+        transfer.items.add(new File(['icon'], `${name}.png`, { type: 'image/png' }))
+        element.dispatchEvent(new ClipboardEvent('paste', { clipboardData: transfer, bubbles: true, cancelable: true }))
+      }, basename(path))
+    },
+    clipboardText: () => electronApp.evaluate(({ clipboard }) => clipboard.readText()),
     chooseFolder: (path) => chooseFolder(electronApp, path),
     close: () => electronApp.close(),
   }
