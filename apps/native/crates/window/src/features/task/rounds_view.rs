@@ -284,7 +284,10 @@ impl Rounds {
             kit::model(&self.draws.model_of(agent_id, model)),
         );
         match &self.draws.signed {
-            Some(voice) => round.signed(voice.clone(), gpui_kit::div()),
+            Some(voice) => round.signed(
+                voice.clone(),
+                crate::shared::thread::view::althar_mark("signed"),
+            ),
             None => round,
         }
     }
