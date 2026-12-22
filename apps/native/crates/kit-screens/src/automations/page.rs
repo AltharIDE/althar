@@ -30,6 +30,8 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Window, div, prelude::FluentBuilder as _, px,
 };
 
+use serde::Deserialize;
+
 use super::marks::{AutomationRunMark, AutomationTone, AutomationTrigger, chip, run_mark};
 
 static STYLES: Module = Module::new("screens/Automations/AutomationPage.module.css");
@@ -66,14 +68,17 @@ pub struct AutomationLimit {
 }
 
 /// One run, as its row shows it: where it has a task, it opens it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 pub struct RunRow {
+    #[serde(flatten)]
     pub run: AutomationRunMark,
+    #[serde(default)]
     pub opens: bool,
 }
 
 /// The dot: filled while it is on, hollow while it isn't, violet once it paused itself.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub enum StatusTone {
     On,
     #[default]
@@ -81,7 +86,8 @@ pub enum StatusTone {
     Yours,
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
 pub struct AutomationPageProps {
     pub name: SharedString,
     /// A new one, not made yet: its name is a field, and Save and Turn on make it.
@@ -97,6 +103,7 @@ pub struct AutomationPageProps {
     pub on: bool,
     /// Why it paused itself, in a sentence: a violet band under its head, with what to do.
     pub paused_itself: Option<SharedString>,
+    #[serde(skip)]
     pub limits: Vec<AutomationLimit>,
     /// Its runs, newest first; none for a new one.
     pub runs: Option<Vec<RunRow>>,

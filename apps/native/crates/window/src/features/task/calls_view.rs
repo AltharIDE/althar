@@ -266,6 +266,12 @@ pub fn calls(
             .iter()
             .filter_map(|call| rounds.get(&call.id))
             .sum();
+        let holding: Vec<AttentionRequest> = permissions
+            .iter()
+            .filter(|call| call.held == Some(true))
+            .map(|call| (*call).clone())
+            .collect();
+        let (ways, of) = (on.clone(), head.clone());
         let on = on.clone();
         drawn.push(Held::any(
             Permissions::new(
@@ -274,6 +280,10 @@ pub fn calls(
                 head.project.name.clone(),
             )
             .focus_on_mount(focus(round))
+            .held(move |request| {
+                let call = holding.iter().find(|call| request.id == call.id)?;
+                Some(held(call, &of, &ways))
+            })
             .on_answer(move |request, answer, window, cx| {
                 on(
                     CallAct::Permission {

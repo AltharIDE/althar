@@ -15,6 +15,8 @@ pub mod model;
 pub mod plan_card;
 pub mod room;
 pub mod rooms;
+#[cfg(feature = "views")]
+pub mod runs;
 pub mod runs_on;
 #[cfg(feature = "views")]
 pub mod screen;

@@ -198,7 +198,7 @@ impl ComposerPane {
 
     /// What the composer sends: a goal command is done at once; anything else goes with its images and comments, unless
     /// they can't go yet, when the composer says why and keeps it all.
-    fn submit(&mut self, body: &str, now: bool, cx: &mut Context<ComposerPane>) {
+    pub(super) fn submit(&mut self, body: &str, now: bool, cx: &mut Context<ComposerPane>) {
         if self.run_goal(body, cx) {
             return;
         }

@@ -37,6 +37,8 @@ pub enum Kind {
     Thread,
     Settings,
     New,
+    /// A web page in a tab of its own.
+    Page,
 }
 
 impl Kind {
@@ -47,6 +49,7 @@ impl Kind {
             At::Thread { .. } => Some(Kind::Thread),
             At::Settings { .. } => Some(Kind::Settings),
             At::New => Some(Kind::New),
+            At::Page { .. } => Some(Kind::Page),
             _ => None,
         }
     }
@@ -58,6 +61,8 @@ impl Kind {
             Kind::Thread => KEEP.thread,
             Kind::Settings => KEEP.settings,
             Kind::New => KEEP.new,
+            // The page itself is kept by the app, wherever it shows.
+            Kind::Page => 1,
         }
     }
 }
@@ -72,6 +77,7 @@ pub fn key_of(place: &Place) -> Option<String> {
         At::Thread { thread_id } => format!("{workspace}/thread:{thread_id}"),
         At::Settings { section } => format!("{workspace}/settings:{section}"),
         At::New => format!("{workspace}/new"),
+        At::Page { owner } => format!("{workspace}/page:{owner}"),
         _ => return None,
     })
 }

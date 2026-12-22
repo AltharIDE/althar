@@ -7,32 +7,36 @@ use std::collections::HashSet;
 use std::rc::Rc;
 
 use althar_kit::primitives::{Edge, ResizeHandle, ResizeHandleProps};
-use althar_kit_coordinator::TeamDialog;
+use althar_store::wire::CollectionKey;
 use althar_words::words;
 use gpui_kit::{
-    AnyElement, App, AppContext, Context, Entity, IntoElement, Keystroke, ParentElement as _,
-    Render, Styled, Subscription, Task, Window, div,
+    AnyElement, AnyView, App, AppContext, Context, Entity, IntoElement, Keystroke, Render, Styled,
+    Subscription, Task, Window, div,
 };
 use jiff::Timestamp;
 
 use super::model::ProjectModel;
 use super::room::ProjectRoom;
 use super::rooms::{HomeRoom, Pane, Room, home_of, shown_of, toggled};
+use super::runs::{have_of, runs_of};
 use super::talk_view::{Said, TalkScreen};
 use super::view::{On, ProjectIntent, ProjectShown, project};
 use crate::features::automations::view::AutomationsScreen;
 use crate::features::board::folds::BoardPlace;
 use crate::features::board::lanes::{lanes_of, yours_of};
 use crate::features::board::needs::{first_need_of, needs_of};
-use crate::features::board::screen::{BoardScreen, ChangesTeam, OpensArtifact, Talk};
+use crate::features::board::screen::{BoardScreen, OpensArtifact, Talk, TeamWays};
 use crate::features::project_settings::page::{AskCoordinator, ProjectSettingsScreen};
 use crate::features::runs::model::with_ask;
-use crate::features::team::{ChangeTeam, team_change_of, view::team_dialog};
+use crate::features::runs::running_view::RunsView;
+use crate::features::team::view::{team_dialog, team_not_yet};
+use crate::features::team::{ChangesTeam, TeamOf, TeamStands, team_line};
 use crate::model::Scope;
 use crate::navigation::tabs::Tabs;
 use crate::navigation::{Place, place::ProjectSearch};
 use crate::shared::code::bench::{BenchWidth, TALK_BENCH};
 use crate::shared::composer::open_coordinator::{Coordinators, Showing};
+use crate::shared::ticks::Ticks;
 use crate::state::Saved;
 use crate::views::live::{Live, scope};
 use crate::views::{Goes, taken};
@@ -53,6 +57,13 @@ pub struct Rooms {
 }
 
 pub struct ProjectScreen {
+    scope: Scope,
+    /// What it runs, once its coordinator's thread is known, which holds each run's card.
+    runs: Option<RunsView>,
+    ticks: Ticks,
+    /// A team opened from a card in the conversation or a row of the board, whichever of them shows.
+    team: Option<TeamOf>,
+    _changing: Vec<Subscription>,
     workspace: String,
     live: Entity<Live>,
     model: ProjectModel,
@@ -83,14 +94,11 @@ pub struct ProjectScreen {
     /// The error the person dismissed, until another is said.
     dismissed: Option<String>,
     shown: bool,
-    /// A task's team, open from its row up next.
-    team: Option<ChangeTeam>,
-    scope: Scope,
     /// Its board is read, or said why it can't be.
     ready: bool,
     _saying: Option<[Subscription; 2]>,
     _telling: Task<()>,
-    _observing: [Subscription; 6],
+    _observing: [Subscription; 5],
     _asked: Option<Subscription>,
 }
 
@@ -136,12 +144,6 @@ impl ProjectScreen {
                 }
             }),
             cx.observe(&rooms.automations, |_, _, cx| cx.notify()),
-            cx.subscribe(
-                &board,
-                |this: &mut ProjectScreen, _, asked: &ChangesTeam, cx| {
-                    this.change_team(&asked.0, cx)
-                },
-            ),
             // Its room opens; which one of its artifacts shows is the room's to take, once there is one.
             cx.subscribe(
                 &board,
@@ -157,6 +159,13 @@ impl ProjectScreen {
             .and_then(|kept| room_of(kept.rooms.get(model.project_id())?))
             .unwrap_or(Room::Both);
         ProjectScreen {
+            ticks: Ticks::new(&scope),
+            scope: scope.clone(),
+            runs: None,
+            team: None,
+            _changing: vec![cx.subscribe(&board, |this, _, asked: &ChangesTeam, cx| {
+                this.change_team(&asked.task_id, cx)
+            })],
             workspace: workspace.id.clone(),
             live,
             model,
@@ -176,8 +185,6 @@ impl ProjectScreen {
             width: BenchWidth::new(saved.clone(), TALK_BENCH, 1280., &scope),
             dismissed: None,
             shown: false,
-            team: None,
-            scope,
             ready: false,
             saved,
             _saying: None,
@@ -216,7 +223,37 @@ impl ProjectScreen {
             // Its conversation read, it takes the words that waited for it.
             let reading = cx.observe(&talk, |this, _, cx| this.claim(cx));
             self._saying = Some([saying, reading]);
+            let room = talk.read(cx).model().plans().room().clone();
+            let me = cx.entity().downgrade();
+            self.runs = Some(runs_of(
+                room,
+                &self.live.read(cx).workspace().clone(),
+                self.model.project_id(),
+                &self.saved,
+                self.goes.clone(),
+                Rc::new(move |_, cx| {
+                    let _ = me.update(cx, |this, cx| this.ask_what_runs(cx));
+                }),
+                &self.scope,
+            ));
+            self._changing
+                .push(cx.subscribe(&talk, |this, _, asked: &ChangesTeam, cx| {
+                    this.change_team(&asked.task_id, cx)
+                }));
+            let ways = {
+                let plans = talk.read(cx).model().plans().room().clone();
+                let (starts, holds, names) = (plans.clone(), plans, talk.clone());
+                TeamWays {
+                    start: Rc::new(move |plan| starts.start_plan(plan, None)),
+                    hold: Rc::new(move |plan| holds.hold_plan(plan)),
+                    line: Rc::new(move |plan, cx| team_line(plan, &names.read(cx).model().names())),
+                }
+            };
+            self.board.update(cx, |board, _| board.set_team(ways));
             self.talk = Some(talk);
+        }
+        if let Some(runs) = &self.runs {
+            runs.set_shown(self.shown);
         }
         let panes = shown_of(self.room);
         if let Some(talk) = &self.talk {
@@ -257,6 +294,56 @@ impl ProjectScreen {
         self.claim(cx);
     }
 
+    fn change_team(&mut self, task_id: &str, cx: &mut Context<ProjectScreen>) {
+        self.team = Some(TeamOf::new(task_id));
+        cx.notify();
+    }
+
+    /// The team being changed, over whichever of the conversation and the board shows, and before the board is read.
+    fn draw_team(&mut self, cx: &mut Context<ProjectScreen>) -> Option<AnyElement> {
+        // Saved, or closed: it goes.
+        self.team.take_if(|team| team.closed());
+        let team = self.team.as_ref()?;
+        let workspace = self.live.read(cx).workspace().clone();
+        let (board, error) = {
+            let model = self.board.read(cx).model();
+            (model.board(), model.error())
+        };
+        let tasks = board.as_deref().map(|board| board.tasks.as_slice());
+        let stands = team.stands(&workspace, tasks, error, &self.scope);
+        if let TeamStands::Team(open) = &stands {
+            let task = tasks.and_then(|all| all.iter().find(|one| one.task_id == open.task_id()));
+            let talk = self.talk.as_ref().map(|talk| talk.read(cx).model().clone());
+            let agents = talk.as_ref().and_then(|talk| talk.agents());
+            let models = talk.as_ref().and_then(|talk| talk.models());
+            let dialog = team_dialog(
+                open,
+                task,
+                &agents.unwrap_or_default(),
+                models.as_deref().map_or(&[], Vec::as_slice),
+                &self.saved,
+            );
+            return Some(dialog.into_any_element());
+        }
+        let (project_id, me) = (self.model.project_id().to_owned(), cx.entity().downgrade());
+        let scope = self.scope.clone();
+        let again = move |_: &mut Window, _: &mut App| {
+            // The store reads it again itself, in a moment: another try holds it again.
+            let (at, key) = (workspace.clone(), CollectionKey::open(project_id.clone()));
+            scope.detach(async move {
+                at.synced().hold(key.clone()).await;
+                at.synced().release(&key);
+            });
+        };
+        let dialog = team_not_yet(stands, again, move |_, cx| {
+            let _ = me.update(cx, |this, cx| {
+                this.team = None;
+                cx.notify();
+            });
+        });
+        dialog.map(IntoElement::into_any_element)
+    }
+
     /// Takes what the window asks of this project's coordinator, once its conversation is read: the conversation shows,
     /// and words said to it from elsewhere go as its composer's do, shown at once at the thread's end, on the agent
     /// picked. Those it doesn't take wait in its composer, under the line saying why.
@@ -286,6 +373,45 @@ impl ProjectScreen {
         if wanted {
             self.asked(ProjectIntent::Room(Room::Talk), cx);
         }
+    }
+
+    /// The coordinator's conversation, once its thread is known.
+    pub fn talk(&self) -> Option<&Entity<TalkScreen>> {
+        self.talk.as_ref()
+    }
+
+    /// What is open beside the coordinator's conversation.
+    pub fn beside(&self, cx: &App) -> Option<AnyView> {
+        self.talk.as_ref()?.read(cx).beside().cloned()
+    }
+
+    /// Shows `view` beside the coordinator's conversation: the project goes to its conversation, the board stepping
+    /// aside for it, and comes back to what was there before once it closes, even after Althar starts again. Whether it
+    /// does: not before the conversation is known.
+    pub fn set_beside(&mut self, view: Option<AnyView>, cx: &mut Context<ProjectScreen>) -> bool {
+        let Some(talk) = self.talk.clone() else {
+            return false;
+        };
+        let before = format!("althar.before.{}", self.model.project_id());
+        let opens = view.is_some();
+        let was = talk.read(cx).beside().is_some();
+        talk.update(cx, |talk, cx| talk.set_beside(view, cx));
+        if opens {
+            if self.room != Room::Talk {
+                self.saved.set(&before, self.room.as_str());
+                self.asked(ProjectIntent::Room(Room::Talk), cx);
+            }
+        } else if was {
+            let kept = self.saved.get(&before);
+            self.saved.remove(&before);
+            let back = [Room::Both, Room::Board]
+                .into_iter()
+                .find(|room| kept.as_deref() == Some(room.as_str()));
+            if let Some(back) = back.filter(|_| self.room == Room::Talk) {
+                self.asked(ProjectIntent::Room(back), cx);
+            }
+        }
+        true
     }
 
     /// It shows, or no longer does: its panes are told, each as the layout shows it.
@@ -324,34 +450,6 @@ impl ProjectScreen {
             self.automations
                 .update(cx, |all, cx| all.open(automation, cx));
         }
-    }
-
-    /// Opens a task's team, while it can still change.
-    fn change_team(&mut self, task_id: &str, cx: &mut Context<ProjectScreen>) {
-        let board = self.board.read(cx).model().board();
-        let task = (board.iter().flat_map(|board| &board.tasks))
-            .find(|task| task.task_id == task_id && team_change_of(task).is_some());
-        let workspace = self.live.read(cx).workspace().clone();
-        self.team = task.and_then(|task| ChangeTeam::open(&workspace, task, &self.scope));
-        cx.notify();
-    }
-
-    /// The team's dialog, for its task as the board reads it now, until it is closed.
-    fn team_dialog(&mut self, cx: &App) -> Option<TeamDialog> {
-        self.team.take_if(|team| team.closed());
-        let team = self.team.as_ref()?;
-        let board = self.board.read(cx);
-        let snapshot = board.model().board();
-        let task = (snapshot.iter().flat_map(|board| &board.tasks))
-            .find(|task| task.task_id == team.task_id());
-        let models = board.models();
-        Some(team_dialog(
-            team,
-            task,
-            &board.agents(),
-            models.as_ref().map_or(&[][..], |models| models.as_slice()),
-            &self.saved,
-        ))
     }
 
     /// The window came back to the front.
@@ -499,6 +597,19 @@ impl Render for ProjectScreen {
         let on: On = Rc::new(move |intent: ProjectIntent, _: &mut Window, cx: &mut App| {
             let _ = me.update(cx, |this, cx| this.asked(intent, cx));
         });
+        let runs = self.runs.as_ref().zip(self.model.conversation().head());
+        let (runs, over) = match runs {
+            Some((runs, head)) => {
+                let going = head.launches.iter().any(|launch| launch.ended.is_none());
+                self.ticks.shown(self.shown, going);
+                let board = self.board.read(cx).model().board();
+                let drawn = runs.draw(have_of(&name, &head, board.as_deref(), &now));
+                let shown = drawn.place.into_iter().chain([drawn.button]).collect();
+                (shown, drawn.over)
+            }
+            None => (Vec::new(), None),
+        };
+        let over = over.or_else(|| self.draw_team(cx));
         let conversation = match &self.talk {
             Some(talk) => talk.clone().into_any_element(),
             None => div().size_full().into_any_element(),
@@ -513,8 +624,7 @@ impl Render for ProjectScreen {
             .resized(f64::from(f32::from(window.viewport_size().width)));
         let width = self.width.width(None) as f32;
         let divider = self.divider(width, cx);
-        let team = self.team_dialog(cx);
-        let drawn = project(
+        project(
             ProjectShown {
                 name: &name,
                 seed: self.model.project_id(),
@@ -531,6 +641,8 @@ impl Render for ProjectScreen {
                 talk_width: width,
                 divider: Some(divider),
                 conversation,
+                runs,
+                over,
                 docked,
                 board: self.board.clone().into_any_element(),
                 instead: match self.room {
@@ -541,7 +653,6 @@ impl Render for ProjectScreen {
                 automations_need_you: self.automations.read(cx).needs_you(),
             },
             on,
-        );
-        div().size_full().child(drawn).children(team)
+        )
     }
 }
