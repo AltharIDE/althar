@@ -488,6 +488,7 @@ pub trait Host {
 
     /// Opens a run on a worker (`althar-preview:`) in a window of its own, where this window has no page beside its
     /// conversations; whether it does.
+    #[cfg(feature = "views")]
     fn open_preview(&self, _address: &str, _cx: &mut gpui_kit::App) -> bool {
         false
     }

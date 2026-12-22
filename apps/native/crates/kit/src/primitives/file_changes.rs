@@ -365,6 +365,7 @@ mod tests {
     fn a_files_button_says_the_windows_own_words() {
         use gpui_kit::{IntoElement, Role};
 
+        use super::FileChanges;
         use crate::primitives::harness::{app, nodes, open};
         let mut app = app();
         let cx = open(&mut app, |_, _| {
