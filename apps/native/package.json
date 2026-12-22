@@ -30,11 +30,11 @@
     "viewer": "vp build --config vite.viewer.config.ts",
     "package": "node scripts/package/package.ts",
     "smoke": "node scripts/package/smoke.ts",
+    "order": "bun scripts/order/record.ts",
     "plays": "bun scripts/plays.ts",
     "plays:check": "bun scripts/plays.ts --check",
     "capture": "bun conformance/web/capture.ts",
     "compare": "bun conformance/compare/compare.ts",
-    "compare:test": "bun test conformance/compare",
     "ledger": "bun conformance/ledger/ledger.ts",
     "store-vectors": "bun scripts/storeVectors.ts"
   },
