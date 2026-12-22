@@ -464,9 +464,20 @@ export const virtualClock = (plan: MotionPlan) => {
     const box = { x: rect.x, y: rect.y, width: rect.width, height: rect.height }
     const [a = 1, b = 0, c = 0, d = 1, e = 0, f = 0] = matrix
     const plain = (value: string) => value === 'none' || value === ''
-    if (b !== 0 || c !== 0 || a <= 0 || d <= 0 || !plain(style.translate) || !plain(style.scale) || !plain(style.rotate)) return box
+    // Its `translate` and its `scale` of their own, as a list's items have them, apply around its transform.
+    const [tx = 0, ty = 0] = plain(style.translate)
+      ? []
+      : style.translate.split(' ').map((one) => (one.endsWith('px') ? Number.parseFloat(one) : Number.NaN))
+    const [sx = 1, sy = sx] = plain(style.scale) ? [] : style.scale.split(' ').map(Number)
+    const [wide, tall] = [sx * a, sy * d]
+    if (b !== 0 || c !== 0 || !(wide > 0) || !(tall > 0) || Number.isNaN(tx) || Number.isNaN(ty) || !plain(style.rotate)) return box
     const [ox = 0, oy = 0] = style.transformOrigin.split(' ').map((one) => Number.parseFloat(one))
-    return { x: rect.x - ox * (1 - a) - e, y: rect.y - oy * (1 - d) - f, width: rect.width / a, height: rect.height / d }
+    return {
+      x: rect.x - ox * (1 - wide) - (tx + sx * e),
+      y: rect.y - oy * (1 - tall) - (ty + sy * f),
+      width: rect.width / wide,
+      height: rect.height / tall,
+    }
   }
   const drawnOf = (style: CSSStyleDeclaration) => [style.opacity, style.transform, style.translate, style.scale, style.rotate].join('|')
   const laidOf = (style: CSSStyleDeclaration) =>

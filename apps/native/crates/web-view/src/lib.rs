@@ -252,6 +252,11 @@ impl PageView {
         self.page
     }
 
+    /// Where the page was last laid out in the window; none before it was.
+    pub fn laid_out_in(&self) -> Option<Bounds<Pixels>> {
+        self.bounds.map(|(bounds, _)| bounds)
+    }
+
     pub fn standing(&self) -> &Standing {
         &self.standing
     }

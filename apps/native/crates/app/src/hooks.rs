@@ -738,6 +738,10 @@ async fn run(
         ["page", "link", url] => page_link(view, url, cx).await,
         ["page", "state"] => Ok(cx.update(page_state)),
         ["page", "eval", ..] => page_eval(line.splitn(3, ' ').nth(2).unwrap_or(""), cx).await,
+        ["inside", what, ..] => {
+            let rest = line.splitn(3, ' ').nth(2).unwrap_or("");
+            crate::page_hooks::answer(what, rest, view, window, cx).await
+        }
         ["page", "accessible"] => page_accessible(cx).await,
         ["page", "close"] => page_close(view, cx),
         ["canvas", "open", id] => canvas_open(view, id, None, cx).await,
@@ -1033,12 +1037,9 @@ fn element(element: &ElementSnapshot, node: Option<&observe::Node>) -> Value {
         said["number"] = number.into();
     }
     if let Some(node) = node {
-        // Where its words begin among the lines painted: what was painted before a dialog is behind it.
-        if !node.lines.is_empty() {
-            said["from"] = node.lines.start.into();
-            said["to"] = node.lines.end.into();
-        }
-        // What it is seen through.
+        // The lines painted before it are of what is under it; and what it is seen through.
+        said["from"] = node.lines.start.into();
+        said["to"] = node.lines.end.into();
         said["clip"] = bounds(node.clip);
         if let Some(level) = node.node.level() {
             said["level"] = level.into();
