@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Tue, 22 Dec 2026 09:46:55 +0000
-Subject: [PATCH 51/65] What is laid out on its own keeps its place to a
+Subject: [PATCH 51/73] What is laid out on its own keeps its place to a
  fraction of a pixel
 
 An element laid out as a root and placed (`prepaint_at`: a box in a line of

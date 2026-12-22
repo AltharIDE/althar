@@ -599,6 +599,20 @@ impl TaffyLayoutEngine {
     // So a 10.5px line leaves the box after it at y 32.5, as Chromium does, rather than at 33,
     // and a story's boxes don't drift from Chromium's by a pixel every few rows.
 
+    /// The room a box's scrollbars took beside its content: the vertical one's width and the horizontal one's height.
+    pub fn scrollbar_room(&self, id: LayoutId, scale_factor: f32) -> Size<Pixels> {
+        let style = self.taffy.style(id.into()).expect(EXPECT_MESSAGE);
+        let thick = Pixels(style.scrollbar_width / scale_factor);
+        let room = |way: taffy::style::Overflow| {
+            if way == taffy::style::Overflow::Scroll {
+                thick
+            } else {
+                Pixels::ZERO
+            }
+        };
+        size(room(style.overflow.y), room(style.overflow.x))
+    }
+
     pub fn layout_bounds(&mut self, id: LayoutId, scale_factor: f32) -> Bounds<Pixels> {
         if let Some(layout) = self.absolute_layout_bounds.get(&id).cloned() {
             return layout;
@@ -760,6 +774,7 @@ layout_style! {
     display: crate::Display,
     overflow: Point<crate::Overflow>,
     scrollbar_width: AbsoluteLength,
+    scrollbar_gutter: Option<crate::ScrollbarGutter>,
     position: crate::Position,
     box_sizing: crate::BoxSizing,
     inset: Edges<Length>,
@@ -912,6 +927,15 @@ impl LayoutStyle {
             display: self.display.into(),
             overflow: self.overflow.into(),
             scrollbar_width: self.scrollbar_width.to_taffy(rem_size, scale_factor),
+            // Said by what draws them; a `scrollbar_width` given alone has its room at all times.
+            auto_scrollbars: match self.scrollbar_gutter {
+                None => TaffyPoint { x: false, y: false },
+                Some(gutter) => TaffyPoint {
+                    x: self.overflow.x == crate::Overflow::Scroll,
+                    y: self.overflow.y == crate::Overflow::Scroll
+                        && gutter == crate::ScrollbarGutter::Auto,
+                },
+            },
             position: self.position.into(),
             box_sizing: self.box_sizing.into(),
             inset: self.inset.to_taffy(rem_size, scale_factor),

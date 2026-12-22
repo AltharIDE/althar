@@ -33,8 +33,8 @@ use gpui_kit::{
     AnyElement, App, AvailableSpace, Bounds, Edges, Element, ElementId, FollowMode, Global,
     GlobalElementId, InspectorElementId, InteractiveElement as _, IntoElement, LayoutId,
     ListAlignment, ListOffset, ListState, ParentElement as _, Pixels, Position, RenderOnce, Role,
-    SharedString, StatefulInteractiveElement as _, Style, Styled as _, Window, div, list, point,
-    prelude::FluentBuilder as _, px, size,
+    ScrollbarGutter, SharedString, StatefulInteractiveElement as _, Style, Styled as _, Window,
+    div, list, point, prelude::FluentBuilder as _, px, size,
 };
 
 use crate::part::{Held, holding};
@@ -283,6 +283,7 @@ pub struct VirtualBlocks {
     label: Option<SharedString>,
     top: f32,
     roomed: bool,
+    gutter: ScrollbarGutter,
 }
 
 impl VirtualBlocks {
@@ -299,6 +300,7 @@ impl VirtualBlocks {
             label: None,
             top: 0.,
             roomed: false,
+            gutter: ScrollbarGutter::Auto,
         }
     }
 
@@ -311,6 +313,12 @@ impl VirtualBlocks {
     /// Room over its first block, in px, which scrolls with it.
     pub fn top(mut self, top: f32) -> VirtualBlocks {
         self.top = top;
+        self
+    }
+
+    /// When its scrollbar has its room (`scrollbar-gutter`): the list is what scrolls, and its scrollbar is its own.
+    pub fn gutter(mut self, gutter: ScrollbarGutter) -> VirtualBlocks {
+        self.gutter = gutter;
         self
     }
 
@@ -475,10 +483,11 @@ impl RenderOnce for VirtualBlocks {
             count: self.blocks.len(),
             make: make.clone(),
         };
-        let drawn = list(self.blocks.0.list.clone(), move |at, window, cx| {
+        let mut drawn = list(self.blocks.0.list.clone(), move |at, window, cx| {
             make(at, window, cx)
         })
         .size_full();
+        drawn.style().scrollbar_gutter = Some(self.gutter);
         let drawn = div().relative().size_full().child(drawn).child(whole);
         match self.label {
             None => drawn.into_any_element(),

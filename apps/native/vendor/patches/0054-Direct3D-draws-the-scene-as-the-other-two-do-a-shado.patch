@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: vendor <vendor@localhost>
 Date: Tue, 22 Dec 2026 13:36:27 +0000
-Subject: [PATCH 54/65] Direct3D draws the scene as the other two do: a shadow
+Subject: [PATCH 54/73] Direct3D draws the scene as the other two do: a shadow
  cut out of its box, dashes as Chromium's
 
 ---
