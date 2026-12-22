@@ -26,6 +26,7 @@ use gpui_kit::{
 };
 use jiff::Timestamp;
 
+use super::card_view::{CardAct, OnCard, card};
 use super::clear_chat::{ClearKind, cleared_line_shown, command};
 use super::talk::TalkModel;
 use crate::model::Task as Work;
@@ -43,7 +44,7 @@ use crate::shared::models::view::model_choice;
 use crate::shared::thread::blocks::Block;
 use crate::shared::thread::kit as thread_kit;
 use crate::shared::thread::view::{
-    Answering, Draws, PartReads, ThreadAct, earlier_turns, ending_of,
+    Answering, DrawCard, Draws, PartReads, ThreadAct, earlier_turns, ending_of,
 };
 use crate::shared::words::{MINUTE, SECOND};
 use crate::state::Saved;
@@ -362,6 +363,43 @@ impl TalkScreen {
         cx.notify();
     }
 
+    /// How a task's card is drawn where the coordinator planned it.
+    fn draw_card(&self, cx: &mut Context<TalkScreen>) -> DrawCard {
+        let names = self.model.names();
+        let agents = self.model.agents().unwrap_or_default();
+        let me = cx.entity().downgrade();
+        let on: OnCard = Rc::new(move |act, _, cx| {
+            let _ = me.update(cx, |this, cx| this.on_card(act, cx));
+        });
+        Rc::new(move |id, task, _, _| {
+            let agent_name = |id: &str| {
+                agents
+                    .iter()
+                    .find(|agent| agent.id == id)
+                    .map_or_else(|| id.to_owned(), |agent| agent.name.clone())
+            };
+            Some(card(id, task, &names, &agent_name, Timestamp::now(), &on))
+        })
+    }
+
+    fn on_card(&mut self, act: CardAct, cx: &mut Context<TalkScreen>) {
+        match act {
+            CardAct::Open(thread) => self.goes.go(
+                Place::thread(thread).in_workspace(self.model.workspace().id.clone()),
+                cx,
+            ),
+            CardAct::Start(plan) => {
+                let starting = self.model.start_plan(&plan);
+                cx.spawn(async move |_, _| {
+                    starting.await;
+                })
+                .detach();
+            }
+            CardAct::Hold(plan) => self.model.hold_plan(&plan),
+        }
+        cx.notify();
+    }
+
     /// Its blocks as of now: the ones it has, where nothing they are made of moved.
     fn made(
         &mut self,
@@ -401,7 +439,7 @@ impl TalkScreen {
                 session: head.session.clone(),
                 names: Rc::new(self.model.names()),
                 signed: Some(words().app.conversation.signed.coordinator.into()),
-                card: None,
+                card: Some(self.draw_card(cx)),
                 retryable: head.retryable == Some(true),
                 ways_out: !busy,
                 undoable: HashSet::new(),

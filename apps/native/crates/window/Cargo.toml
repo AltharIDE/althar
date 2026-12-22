@@ -23,6 +23,7 @@ althar-kit-home = { path = "../kit-home", optional = true }
 althar-kit-reads = { path = "../kit-reads", optional = true }
 althar-kit-screens = { path = "../kit-screens", optional = true }
 althar-kit-setup = { path = "../kit-setup", optional = true }
+althar-kit-coordinator = { path = "../kit-coordinator", optional = true }
 althar-kit-thread = { path = "../kit-thread", optional = true }
 althar-store = { path = "../store" }
 althar-tokens = { path = "../tokens", optional = true }
@@ -66,6 +67,7 @@ views = [
   "dep:althar-kit-reads",
   "dep:althar-kit-screens",
   "dep:althar-kit-setup",
+  "dep:althar-kit-coordinator",
   "dep:althar-kit-thread",
 ]
 # What the native app's test driver finds the window's parts by: each observed for its role and label. Never in a

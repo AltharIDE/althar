@@ -663,6 +663,7 @@ dependencies = [
  "althar-kit-board",
  "althar-kit-chrome",
  "althar-kit-composer",
+ "althar-kit-coordinator",
  "althar-kit-home",
  "althar-kit-reads",
  "althar-kit-screens",

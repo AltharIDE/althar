@@ -4,6 +4,8 @@
 pub mod asides;
 pub mod asked;
 pub mod card;
+#[cfg(feature = "views")]
+pub mod card_view;
 pub mod clear_chat;
 pub mod drafting_card;
 pub mod first_connections_view;
