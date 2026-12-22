@@ -299,8 +299,9 @@ impl El {
         self
     }
 
-    /// Ends the entrances of it and of what is under it, as the web's `finish()` on each does: what plays once stands
-    /// as it ends, and what loops goes on.
+    /// Ends the entrances of it and of what is under it, as the web's `finish()` on each does: what plays once, first
+    /// drawn in a frame that says so, stands as it ends from then on; what loops goes on, and what comes in later
+    /// plays its own.
     pub fn settled(mut self) -> El {
         self.node.settled = true;
         self
@@ -1318,6 +1319,8 @@ struct Running {
     started: Instant,
     /// When it was paused (`animation-play-state: paused`), while it is: it holds where it was then.
     paused: Option<Instant>,
+    /// Whether it was finished as it came in ([`El::settled`]).
+    ended: bool,
 }
 
 /// The pointer over an element whose `:hover` or `:active` a selector asks and its component doesn't say.
@@ -1900,12 +1903,7 @@ impl Build {
                 cx,
             );
         }
-        let settled = !animations.is_empty() && self.tree.settled(node);
         for (index, animation) in animations.iter().enumerate() {
-            let count = css.extra.animation_count.unwrap_or(animation.count);
-            if settled && !count.is_infinite() && !animation.forwards {
-                continue;
-            }
             // Two on one element are mixed here: the scene moves it by one.
             let alone = animations.len() == 1;
             if let Some(animated) = self.animated(
@@ -2063,13 +2061,16 @@ impl Build {
                 name,
                 started: now,
                 paused: paused.then_some(now),
+                ended: self.tree.settled(node),
             },
         );
         let Running {
             name: was,
             started,
             paused: since,
+            ended,
         } = running.read(cx);
+        let ended = *ended && *was == animation.name;
         // Started anew where its name changes; held where it is paused, and gone on from there once it runs again.
         let restarted = (*was != animation.name).then_some((now, paused.then_some(now)));
         let (started, since) = restarted.unwrap_or(match (*since, paused) {
@@ -2083,6 +2084,7 @@ impl Build {
                     name: animation.name.clone(),
                     started,
                     paused: since,
+                    ended,
                 }
             });
         }
@@ -2091,6 +2093,10 @@ impl Build {
         let count = extra.animation_count.unwrap_or(animation.count);
         // One that runs for ever is held at its start while the gallery holds every loop there.
         let looping = count.is_infinite();
+        // Finished as it came in ([`El::settled`]).
+        if ended && !looping && !animation.forwards {
+            return None;
+        }
         let elapsed = match looping && crate::foundations::loops::held() {
             true => delay,
             false => since.unwrap_or(now).saturating_duration_since(started),
@@ -6478,34 +6484,47 @@ mod tests {
 
     /// A part whose animation runs for ever loops for the motion capture, and while it samples, asks for no frames.
     #[cfg(feature = "test-support")]
-    /// What is settled stands as its entrance ends, and so does what is under it; what loops goes on.
+    /// What is settled as it comes in stands as its entrance ends, and goes on standing so once nothing says it; what
+    /// comes in under it later plays its own.
     #[test]
     fn what_is_settled_plays_no_entrance() {
         use crate::observe::ObservePart as _;
-        let drawn = |settled: bool| {
-            let mut app = app();
-            let cx = open(&mut app, move |_, _| {
-                let word = El::new()
-                    .id("word")
-                    .on(div().id("word"))
-                    .finish(|word| word.part("word").into_any_element())
-                    .style("animation", "ping 1s linear backwards")
-                    .style("animation-delay", "1s")
-                    .text("word");
-                let page = el(&DOT, "dot").id("page").child(word);
-                match settled {
+
+        let word = |name: &'static str| {
+            El::new()
+                .id(name)
+                .on(div().id(name))
+                .finish(move |word| word.part(name).into_any_element())
+                .style("animation", "ping 1s linear backwards")
+                .style("animation-delay", "1s")
+                .text(name)
+        };
+        let drawn = std::rc::Rc::new(std::cell::Cell::new(0));
+        let mut app = app();
+        let cx = open(&mut app, {
+            let drawn = drawn.clone();
+            move |_, _| {
+                let first = drawn.get() == 0;
+                drawn.set(drawn.get() + 1);
+                let page = el(&DOT, "dot").id("page").child(word("first"));
+                match first {
                     true => page.settled(),
-                    false => page,
+                    false => page.child(word("later")),
                 }
                 .into_any_element()
-            });
+            }
+        });
+        for _ in 0..3 {
             frame(cx);
-            let parts = cx.update(|window, _| crate::observe::parts(window));
-            let word = parts.into_iter().find(|part| part.name == "word");
+        }
+        assert!(drawn.get() > 1);
+        let parts = cx.update(|window, _| crate::observe::parts(window));
+        let ran = |name: &str| {
+            let word = parts.iter().find(|part| part.name == name);
             word.expect("the word").moves.expect("its moves").ran
         };
-        assert!(drawn(false));
-        assert!(!drawn(true));
+        assert!(!ran("first"));
+        assert!(ran("later"));
     }
 
     #[test]

@@ -14,10 +14,10 @@
 use std::{cell::RefCell, ops::Range, rc::Rc};
 
 use gpui_kit::{
-    AnyElement, App, Bounds, ClipboardItem, Context, Element, ElementId, Entity, GlobalElementId,
-    Hitbox, HitboxBehavior, InspectorElementId, IntoElement, KeyDownEvent, LayoutId, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput, Point, ScrollDelta,
-    ScrollEvent, SharedString, Window, point, px,
+    AnyElement, App, AppContext as _, Bounds, ClipboardItem, Context, Element, ElementId, Entity,
+    GlobalElementId, Hitbox, HitboxBehavior, InspectorElementId, IntoElement, KeyDownEvent,
+    LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput,
+    Point, ScrollDelta, ScrollEvent, SharedString, Window, point, px,
 };
 
 use super::inline::InlineLayout;
@@ -149,6 +149,12 @@ pub struct Selection {
     head: Option<(Place, Place)>,
     by: By,
     dragging: bool,
+    /// Whether all there is was selected, drawn or not: what is drawn from then on is too.
+    all: bool,
+    /// Asked to copy all there is, once the next frame has drawn it.
+    copying: bool,
+    /// All there is, drawn for the copy ([`whole`]).
+    whole: Option<String>,
     /// What is selected, stretch by stretch, in the document's order: worked out as either changes.
     marked: Vec<Leaf>,
 }
@@ -183,6 +189,7 @@ impl Selection {
 
     pub fn clear(&mut self, cx: &mut Context<Self>) {
         self.dragging = false;
+        self.all = false;
         if self.anchor.take().is_some() | self.head.take().is_some() {
             self.runs.retain(|run| run.drawn);
             self.mark();
@@ -202,6 +209,7 @@ impl Selection {
         };
         let (from, to) = (place(first, first.range.start), place(last, last.range.end));
         self.by = By::Letter;
+        self.all = true;
         self.anchor = Some((from.clone(), from));
         self.head = Some((to.clone(), to));
         self.mark();
@@ -249,8 +257,14 @@ impl Selection {
             .reduce(|all, one| all.union(&one))
     }
 
-    /// Puts the words selected on the clipboard.
-    pub fn copy(&self, cx: &mut App) {
+    /// Puts the words selected on the clipboard; all there is once the next frame has drawn what isn't drawn, which who
+    /// asks has the window draw.
+    pub fn copy(&mut self, cx: &mut Context<Self>) {
+        if self.all {
+            self.copying = true;
+            cx.notify();
+            return;
+        }
         let text = self.text();
         if !text.is_empty() {
             cx.write_to_clipboard(ClipboardItem::new_string(text));
@@ -377,6 +391,7 @@ impl Selection {
     fn mark(&mut self) {
         self.marked = match self.is_empty() {
             true => Vec::new(),
+            false if self.all => self.leaves(),
             false => self.selected(),
         };
     }
@@ -476,6 +491,7 @@ impl Selection {
             2 => By::Word,
             _ => By::Paragraph,
         };
+        self.all = false;
         let around = self.around(place, self.by);
         if !(extend && self.anchor.is_some()) {
             self.anchor = Some(around.clone());
@@ -587,6 +603,24 @@ pub(crate) fn placed(pick: &Pick, layout: &InlineLayout, bounds: Bounds<Pixels>,
             });
         });
     }
+}
+
+/// Draws all of a conversation drawn in part, by `draw`, where all of it is selected and being copied: its words are read
+/// from what `draw` places, which is shown nowhere. Asked as the conversation is drawn, in its [`selectable`].
+pub fn whole(window: &mut Window, cx: &mut App, draw: impl FnOnce(&mut Window, &mut App)) {
+    let Some(selection) = within().filter(|selection| selection.read(cx).copying) else {
+        return;
+    };
+    let drawn = cx.new(|_| Selection::new());
+    WITHIN.with_borrow_mut(|within| within.push(drawn.clone()));
+    draw(window, cx);
+    WITHIN.with_borrow_mut(|within| within.pop());
+    let text = drawn.update(cx, |drawn, cx| {
+        drawn.take_frame();
+        drawn.select_all(cx);
+        drawn.text()
+    });
+    selection.update(cx, |selection, _| selection.whole = Some(text));
 }
 
 /// The boxes of what of a run is selected, to paint under its words.
@@ -704,8 +738,14 @@ impl Element for Selectable {
         self.selection
             .update(cx, |selection, _| selection.next.clear());
         self.within(|child| child.prepaint(window, cx));
-        self.selection
-            .update(cx, |selection, _| selection.take_frame());
+        self.selection.update(cx, |selection, cx| {
+            selection.take_frame();
+            if std::mem::take(&mut selection.copying) {
+                let whole = selection.whole.take();
+                let text = whole.unwrap_or_else(|| selection.text());
+                cx.write_to_clipboard(ClipboardItem::new_string(text));
+            }
+        });
         hitbox
     }
 
@@ -772,8 +812,8 @@ impl Element for Selectable {
             let stroke = &event.keystroke;
             let copies = stroke.key == "c" && stroke.modifiers.secondary(cx);
             if phase.bubble() && copies && !selection.read(cx).is_empty() {
-                let text = selection.read(cx).text();
-                cx.write_to_clipboard(ClipboardItem::new_string(text));
+                selection.update(cx, |selection, cx| selection.copy(cx));
+                cx.notify(view);
                 cx.stop_propagation();
             }
         });

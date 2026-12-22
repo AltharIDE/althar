@@ -19,6 +19,7 @@ mod generated;
 mod js;
 mod manual;
 mod parts;
+mod pseudo;
 
 use std::sync::atomic::{AtomicU8, Ordering};
 
@@ -38,6 +39,9 @@ pub mod types {
 #[repr(u8)]
 pub enum Locale {
     En,
+    /// English, marked ([`pseudo`]): no choice of a person's, so not among [`Locale::ALL`].
+    #[cfg(feature = "pseudo")]
+    Pseudo,
 }
 
 impl Locale {
@@ -48,6 +52,8 @@ impl Locale {
     pub fn tag(self) -> &'static str {
         match self {
             Locale::En => "en",
+            #[cfg(feature = "pseudo")]
+            Locale::Pseudo => "pseudo",
         }
     }
 
@@ -55,6 +61,8 @@ impl Locale {
     pub fn words(self) -> &'static Words {
         match self {
             Locale::En => &generated::EN,
+            #[cfg(feature = "pseudo")]
+            Locale::Pseudo => &pseudo::WORDS,
         }
     }
 
@@ -77,6 +85,10 @@ pub fn words() -> &'static Words {
 /// The locale in use.
 pub fn locale() -> Locale {
     let in_use = IN_USE.load(Ordering::Relaxed);
+    #[cfg(feature = "pseudo")]
+    if in_use == Locale::Pseudo as u8 {
+        return Locale::Pseudo;
+    }
     Locale::ALL
         .iter()
         .copied()
@@ -89,12 +101,18 @@ pub fn locale() -> Locale {
 pub fn dates_in() -> Option<&'static str> {
     match locale() {
         Locale::En => None,
+        #[cfg(feature = "pseudo")]
+        Locale::Pseudo => None,
     }
 }
 
 /// Puts a locale's words in use; a tag there are none for is English. Changing the language in Settings opens the
 /// windows again, so nothing holds words of the one before.
 pub fn set_locale(tag: &str) {
+    #[cfg(feature = "pseudo")]
+    if tag == Locale::Pseudo.tag() {
+        return IN_USE.store(Locale::Pseudo as u8, Ordering::Relaxed);
+    }
     IN_USE.store(
         Locale::of(tag).unwrap_or(Locale::En) as u8,
         Ordering::Relaxed,

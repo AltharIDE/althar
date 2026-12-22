@@ -185,8 +185,10 @@ impl Previews {
                     None => attachment.failed = true,
                     Some(digest) => {
                         let own = self.preview_of(digest);
+                        // The app draws what it sent from a smaller copy by its digest: full size, it is the picture itself.
+                        let whole = own.filter(|own| !own.starts_with(PICTURE_SCHEME));
                         attachment.src =
-                            Some(own.map_or_else(|| picture_url(digest, false), str::to_owned));
+                            Some(whole.map_or_else(|| picture_url(digest, false), str::to_owned));
                         attachment.thumb =
                             Some(own.map_or_else(|| picture_url(digest, true), str::to_owned));
                         attachment.original = Some(picture_url(digest, false));

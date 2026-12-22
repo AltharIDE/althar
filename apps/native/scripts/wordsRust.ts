@@ -139,6 +139,8 @@ const methodOf = (
   if (optional) ret = `Option<${ret}>`
   // Its words as shown: a character a sentence cut in two and put together again is the character (js.rs, `Whole`).
   if (/String|Part/.test(ret)) body = `crate::js::Whole::whole(${body})`
+  // A table of words, marked where the pseudo-locale is in use, as `Whole` marks a sentence.
+  else if (sig.ret.k === 'table') body = `crate::pseudo::table(${body})`
   if (BY_VALUE.has(name) && !copy) return refuse(where, `a sentence of a table named ${name}, which Rust would read as the trait's`)
   const receiver = BY_VALUE.has(name) ? 'self' : '&self'
   return `${doc}    pub fn ${name}${generic}(${receiver}${params.map((each) => `, ${each}`).join('')}) -> ${ret} {\n${setup.map((line) => `        ${line}\n`).join('')}        ${body}\n    }\n`
@@ -204,6 +206,21 @@ const tableStructCode = (struct: TableStruct): string => {
     return [methodOf(field.name, sig, call, '', optional, `${struct.name}.${field.key}`, false)]
   })
   return `${docLines(struct.doc, '')}#[derive(Clone)]\npub struct ${struct.name} {\n${fields.join('\n')}\n}\n${methods.length === 0 ? '' : `impl ${struct.name} {\n${methods.join('\n')}}\n`}`
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The pseudo-locale
+
+/** Whether a field is a sentence, or one there may be: its method marks what it says. */
+const isSentence = (rt: { readonly k: string; readonly of?: unknown }): boolean =>
+  rt.k === 'fn' || (rt.k === 'opt' && (rt.of as { readonly k: string }).k === 'fn')
+
+/** How the pseudo-locale marks a table's words: each field that isn't a sentence, but `tag`, which names a locale. */
+const markedCode = (struct: DataStruct | TableStruct): string => {
+  const fields = (struct.fields as ReadonlyArray<{ key: string; name: string; rt: { k: string; of?: unknown } }>)
+    .filter((field) => field.key !== 'tag' && !isSentence(field.rt))
+    .map((field) => field.name)
+  return `marked!(${struct.name}: ${fields.join(' ')});`
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -311,6 +328,8 @@ export const rustFiles = (tree: Word, translator: Translator): Files => {
     `${HEADER}//! What a caller passes a sentence that takes an object: its fields, borrowed.\n${PRELUDE}\nuse crate::NumOrStr;\n\n${argStructs.map(argStructCode).join('\n')}`
   files['src/generated/tables.rs'] =
     `${HEADER}//! What a sentence gives back where it gives back a table of words: owned, its sentences closures over what made it.\n${PRELUDE}\n${USES}\n${tableStructs.map(tableStructCode).join('\n')}`
+  files['src/generated/pseudo.rs'] =
+    `${HEADER}//! The words of each table the pseudo-locale marks (src/pseudo.rs).\n${PRELUDE}\nuse super::*;\nuse crate::pseudo::marked;\n\n${[...dataStructs, ...tableStructs].map(markedCode).join('\n')}\n`
   files['src/generated/mod.rs'] = `${HEADER}//! The words' types and English, from @althar/words.
 ${PRELUDE}
 use std::{borrow::Cow, sync::Arc};
@@ -323,6 +342,8 @@ mod en;
 mod errors;
 mod kit;
 mod main;
+#[cfg(feature = "pseudo")]
+mod pseudo;
 mod tables;
 
 pub use app::*;
