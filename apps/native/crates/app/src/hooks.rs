@@ -118,8 +118,8 @@ use gpui_kit::driver::Session;
 use gpui_kit::test::{ElementSnapshot, TestQueryExt, TestWindowExt};
 use gpui_kit::{
     AnyWindowHandle, App, AppContext as _, AsyncApp, Bounds, ClipboardEntry, ClipboardItem,
-    Context, Entity, ExternalPaths, FileDropEvent, IntoElement, PaintedText, ParentElement as _,
-    Pixels, PlatformInput, Render, Styled as _, Window, div, px,
+    Context, Entity, ExternalPaths, FileDropEvent, ImgResourceLoader, IntoElement, PaintedText,
+    ParentElement as _, Pixels, PlatformInput, Render, Resource, Styled as _, Window, div, px,
 };
 use serde_json::{Value, json};
 
@@ -936,6 +936,9 @@ fn tree(window: AnyWindowHandle, cx: &mut AsyncApp) -> Result<Value, String> {
                 .map(|part| {
                     let node = nodes.iter().find(|node| node.path == part.path());
                     let mut said = element(part, node);
+                    if let Some(picture) = drawn_picture(&said, cx) {
+                        said["picture"] = picture;
+                    }
                     // What holds a live region stays, as Radix leaves it (its `hideOthers`).
                     let holds_live = |held: &observe::Node| {
                         (nodes.iter()).any(|one| {
@@ -991,6 +994,17 @@ fn window_facts(window: &Window, cx: &App) -> Value {
         "appearance": cx.theme().appearance.name(),
         "reducedMotion": cx.reduce_motion(),
     })
+}
+
+/// The picture a part draws by its address, once it is read: where from, and how wide it is in itself.
+fn drawn_picture(part: &Value, cx: &mut App) -> Option<Value> {
+    let address = part["attrs"]["src"].as_str()?;
+    if !address.starts_with("althar-picture://") {
+        return None;
+    }
+    let read = Resource::Uri(address.to_owned().into());
+    let read = cx.fetch_asset::<ImgResourceLoader>(&read)?.ok()?;
+    Some(json!({ "address": address, "width": i32::from(read.size(0).width) }))
 }
 
 /// An observed part, as the driver reads it: with what the kit says of the same part, where it is one of the kit's
