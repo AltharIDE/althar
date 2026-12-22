@@ -307,7 +307,11 @@ impl Installer {
             if let Some(parent) = to.parent() {
                 fs::create_dir_all(parent).map_err(disk)?;
             }
-            entry.unpack(&to).map_err(disk)?;
+            if to.file_name().is_some_and(|name| name == "libcef.so") {
+                crate::lean::unpack(&mut entry, &to).map_err(disk)?;
+            } else {
+                entry.unpack(&to).map_err(disk)?;
+            }
         }
         fs::write(unpacking.join(MARK), self.pin.sha256).map_err(disk)?;
         let _ = fs::remove_dir_all(&dir);

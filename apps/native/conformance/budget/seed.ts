@@ -25,7 +25,7 @@ import { conversation, markdown } from './conversation'
 import { HISTORY_TASK, type Scenario, SPIKE_TASK, TEN_TASKS } from './scenarios'
 
 /** Raised when how a profile is seeded changes, so a kept one is seeded again. */
-export const SEED_VERSION = 1
+export const SEED_VERSION = 2
 
 /** Windows' own, which knows a drive in a path; Git's, first on a runner's PATH, takes `D:` for another computer. */
 const TAR = process.platform === 'win32' ? join(process.env['SystemRoot'] ?? 'C:\\Windows', 'System32', 'tar.exe') : 'tar'
@@ -266,7 +266,7 @@ export const seeded = async (scenario: Scenario, out: string, reseed: boolean): 
     seedMs: Math.round(performance.now() - started),
     projects: reading(home, (store) =>
       store
-        .prepare('SELECT id, name FROM projects ORDER BY created_at, name')
+        .prepare("SELECT id, name FROM projects WHERE kind = 'repository' ORDER BY created_at, name")
         .all()
         .map((row) => ({ id: String(row.id), name: String(row.name) })),
     ),
