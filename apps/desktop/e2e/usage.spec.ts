@@ -1,14 +1,15 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { gunzipSync } from 'node:zlib'
 
-import { expect, test } from '@playwright/test'
+import { test } from '@playwright/test'
 
 import { repository } from '../tests/repository'
-import { launch, openMadeProject, startTask, toFirstProject } from './support'
+import { expect, launch } from './driver/driver'
+import { openMadeProject, startTask, toFirstProject } from './driver/flows'
 
 /*
  * Anonymous usage data (ADR-036), from the app as someone uses it: what the
@@ -55,26 +56,27 @@ test('sends usage data while its switch is on, named events only, and nothing on
   mkdirSync(projects)
   const repo = repository(projects)
   const fake = await posthog()
-  const { electronApp, page } = await launch(home, { ALTHAR_FAKE_POSTHOG: fake.url })
+  const app = await launch(home, { ALTHAR_FAKE_POSTHOG: fake.url })
+  const { window } = app
   const names = () => fake.events.map((event) => event.event)
   try {
     // Althar opened, sent at once: on by default, and the first screen doesn't ask.
     await expect.poll(names).toContain('app_opened')
     await expect.poll(names).toContain('app_window_opened')
     expect(fake.events.find((event) => event.event === 'app_opened')?.properties).toMatchObject({ launch: 'foreground', install: 'new' })
-    await expect(page.getByRole('switch', { name: 'Usage data' })).toHaveCount(0)
+    await expect(window.getByRole('switch', { name: 'Usage data' })).toHaveCount(0)
 
     // The first project, of the repository found, and a task started on it.
-    await toFirstProject(page)
-    await page
+    await toFirstProject(window)
+    await window
       .getByRole('list', { name: 'Repositories for the project' })
       .getByRole('checkbox', { name: /kestrel/ })
       .click()
-    await page.getByRole('button', { name: /Make the project/ }).click()
+    await window.getByRole('button', { name: /Make the project/ }).click()
     await expect.poll(names).toContain('onboarding_project_attempt')
     expect(names()).not.toContain('onboarding_completed')
-    await openMadeProject(page)
-    await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
+    await openMadeProject(window)
+    await expect(window.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
     await expect.poll(names).toEqual(expect.arrayContaining(['project_made', 'first_screen_done', 'onboarding_completed']))
     expect(fake.events.find((event) => event.event === 'onboarding_project_attempt')?.properties).toMatchObject({
       source: 'folder',
@@ -83,7 +85,7 @@ test('sends usage data while its switch is on, named events only, and nothing on
     expect(fake.events.filter((event) => event.event === 'onboarding_step_seen').map((event) => event.properties.step)).toEqual(
       expect.arrayContaining(['agents', 'project', 'code']),
     )
-    await startTask(page, 'Add a retry to the checkout call')
+    await startTask(window, 'Add a retry to the checkout call')
     await expect.poll(names).toContain('task_started')
 
     // Each as this install, anonymous, with the app's version and system; nothing names the project, its folder, the task or
@@ -100,43 +102,44 @@ test('sends usage data while its switch is on, named events only, and nothing on
     writeFileSync('test-results/usage-events.json', `${JSON.stringify(fake.events, null, 2)}\n`)
 
     // Off in Settings, under About Althar: nothing more leaves, whatever happens. ⌘⇧, goes there once the bar is there.
-    await expect(page.getByRole('button', { name: /^Althar settings/ })).toBeVisible()
-    await page.keyboard.press('ControlOrMeta+Shift+Comma')
-    await page.getByRole('navigation', { name: 'Settings' }).getByRole('button', { name: 'About Althar' }).click()
-    const usage = page.getByRole('main').getByRole('switch', { name: 'Usage data' })
+    await expect(window.getByRole('button', { name: /^Althar settings/ })).toBeVisible()
+    await window.keyboard.press('ControlOrMeta+Shift+Comma')
+    await window.getByRole('navigation', { name: 'Settings' }).getByRole('button', { name: 'About Althar' }).click()
+    const usage = window.getByRole('main').getByRole('switch', { name: 'Usage data' })
     await usage.click()
     await expect(usage).toHaveAttribute('aria-checked', 'false')
-    const saved = () => page.evaluate(async () => ((await window.althar.preferences()) as { usageData: boolean }).usageData)
+    const saved = () =>
+      (JSON.parse(readFileSync(join(home, 'profile', 'desktop.json'), 'utf8')) as { readonly usageData?: boolean }).usageData
     await expect.poll(saved).toBe(false)
-    await page.screenshot({ path: 'test-results/settings-usage-data.png', animations: 'disabled' })
-    await page.getByRole('navigation', { name: 'Projects' }).getByRole('button', { name: 'Close Settings' }).click()
+    await window.screenshot({ path: 'test-results/settings-usage-data.png', animations: 'disabled' })
+    await window.getByRole('navigation', { name: 'Projects' }).getByRole('button', { name: 'Close Settings' }).click()
     const before = fake.requests.length
-    await page
+    await window
       .getByRole('navigation', { name: 'Projects' })
       .getByRole('button', { name: /^kestrel/ })
       .click()
     const off = fake.events.length
-    await startTask(page, 'Name the limits better')
-    await expect(page.getByRole('article', { name: 'Name the limits better' }).getByText('Ready', { exact: true }).first()).toBeVisible()
-    await expect(page.getByRole('button', { name: /Open task/ })).toHaveCount(2)
+    await startTask(window, 'Name the limits better')
+    await expect(window.getByRole('article', { name: 'Name the limits better' }).getByText('Ready', { exact: true }).first()).toBeVisible()
+    await expect(window.getByRole('button', { name: /Open task/ })).toHaveCount(2)
     expect(fake.requests.slice(before)).toEqual([])
 
     // On again, the next task started is sent: the one started while it was off would have gone before it, and never does.
-    await page.keyboard.press('ControlOrMeta+Shift+Comma')
-    await page.getByRole('navigation', { name: 'Settings' }).getByRole('button', { name: 'About Althar' }).click()
+    await window.keyboard.press('ControlOrMeta+Shift+Comma')
+    await window.getByRole('navigation', { name: 'Settings' }).getByRole('button', { name: 'About Althar' }).click()
     await usage.click()
     await expect(usage).toHaveAttribute('aria-checked', 'true')
     await expect.poll(saved).toBe(true)
-    await page.getByRole('navigation', { name: 'Projects' }).getByRole('button', { name: 'Close Settings' }).click()
-    await page
+    await window.getByRole('navigation', { name: 'Projects' }).getByRole('button', { name: 'Close Settings' }).click()
+    await window
       .getByRole('navigation', { name: 'Projects' })
       .getByRole('button', { name: /^kestrel/ })
       .click()
-    await startTask(page, 'Log the refunds')
+    await startTask(window, 'Log the refunds')
     const started = () => fake.events.slice(off).filter((event) => event.event === 'task_started')
     await expect.poll(started).toHaveLength(1)
   } finally {
-    await electronApp.close()
+    await app.close()
     await fake.close()
   }
 })

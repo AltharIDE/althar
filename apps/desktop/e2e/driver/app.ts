@@ -186,5 +186,30 @@ export interface App {
   pressMenu(id: 'report'): Promise<void>
   /** Kills Althar's runtime as a crash would, and waits until another runs and the window has come back on it. */
   crashRuntime(): Promise<void>
+  /** Asks Althar to quit, as its menu does: answered at once, whatever it then asks. */
+  quit(): Promise<void>
+  /** Quits with work running, as a second Quit does: it says yes to the question the first asks. Until it has ended. */
+  quitAnyway(): Promise<void>
+  /** Whether its process runs. */
+  running(): boolean
+  /** Once its process has ended. */
+  ended(): Promise<void>
+  /**
+   * Closes its window as the window's own button does, until it is gone; `reopening` with the Dock's icon pressed as the
+   * window goes, or once it is gone.
+   */
+  closeWindow(options?: { readonly reopening?: 'closing' | 'destroyed' }): Promise<void>
+  /** Whether its window is open. */
+  windowOpen(): Promise<boolean>
+  /** Presses the Dock's icon. */
+  reopen(): Promise<void>
+  /** Its window opened after one closed, once there is one: what drives the app from then on. */
+  windowAgain(): Promise<Win>
+  /** Puts its window out of the person's way, as another app in front of it does. */
+  putAway(): Promise<void>
+  /** Whether its window is before the person. */
+  inFront(): Promise<boolean>
+  /** Starts the app again on the same profile, as a person does, and answers the code it ends with. */
+  launchAgain(): Promise<number | null>
   close(): Promise<void>
 }

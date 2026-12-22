@@ -1,9 +1,16 @@
-import { expect, type Locator, type Page } from '@playwright/test'
+import { execFile } from 'node:child_process'
+import { createRequire } from 'node:module'
+import { join } from 'node:path'
 
-import { chooseFolder, launch, sizeWindow, still } from '../support'
+import { expect, type ElectronApplication, type Locator, type Page } from '@playwright/test'
+
+import { appEnv, chooseFolder, closeWindow, displaySwitches, launch, mainWindow, quitAnyway, sizeWindow, still } from '../support'
 import type { App, AriaAttribute, Expectations, Expected, LaunchOptions, Loc, RoleOptions, Scope, TextOptions, Win } from './app'
 
 /* The driver on Electron's app: Playwright, as the specs drive it without one (e2e/support.ts), each call passed on. */
+
+const electronPath = createRequire(import.meta.url)('electron') as string
+const app = join(import.meta.dirname, '..', '..')
 
 type Checks = Pick<ReturnType<typeof expect<Locator>>, keyof Expectations>
 
@@ -74,35 +81,40 @@ const loc = (locator: Locator): Loc => {
   return made
 }
 
+/** Althar's window as the driver has it: the page that draws it. */
+const windowOn = (electronApp: ElectronApplication, page: Page): Win => ({
+  ...scope(page),
+  keyboard: { press: (chord) => page.keyboard.press(chord), type: (text) => page.keyboard.type(text) },
+  blur: () => page.evaluate(() => (document.activeElement instanceof HTMLElement ? document.activeElement.blur() : undefined)),
+  mouse: {
+    move: (x, y, options) => page.mouse.move(x, y, options),
+    down: () => page.mouse.down(),
+    up: () => page.mouse.up(),
+    click: (x, y) => page.mouse.click(x, y),
+    wheel: (x, y) => page.mouse.wheel(x, y),
+  },
+  setSize: async (width, height, { below = false } = {}) => {
+    if (below)
+      await (
+        await electronApp.browserWindow(page)
+      ).evaluate((one, [wide, high]) => one.setMinimumSize(wide, high), [width, height] as const)
+    await sizeWindow(electronApp, page, width, height)
+  },
+  emulate: (media) => page.emulateMedia(media),
+  appearance: async () => ((await page.locator('html').getAttribute('data-theme')) === 'dark' ? 'dark' : 'light'),
+  still: () => still(page).then(() => {}),
+  screenshot: (options) => page.screenshot({ ...options, scale: 'css' }).then(() => {}),
+  kept: (key) => page.evaluate((key) => localStorage.getItem(key), key),
+  keep: (key, value) => page.evaluate(([key, value]) => localStorage.setItem(key, value), [key, value] as const),
+  reload: () => page.reload().then(() => {}),
+})
+
 /** Electron's app on `home`, launched as the specs launch it (support.ts, `launch`). */
 export const launchElectron = async (home: string, env: Record<string, string>, options: LaunchOptions): Promise<App> => {
-  const { electronApp, page } = await launch(home, env, options)
-  const window: Win = {
-    ...scope(page),
-    keyboard: { press: (chord) => page.keyboard.press(chord), type: (text) => page.keyboard.type(text) },
-    blur: () => page.evaluate(() => (document.activeElement instanceof HTMLElement ? document.activeElement.blur() : undefined)),
-    mouse: {
-      move: (x, y, options) => page.mouse.move(x, y, options),
-      down: () => page.mouse.down(),
-      up: () => page.mouse.up(),
-      click: (x, y) => page.mouse.click(x, y),
-      wheel: (x, y) => page.mouse.wheel(x, y),
-    },
-    setSize: async (width, height, { below = false } = {}) => {
-      if (below)
-        await (
-          await electronApp.browserWindow(page)
-        ).evaluate((one, [wide, high]) => one.setMinimumSize(wide, high), [width, height] as const)
-      await sizeWindow(electronApp, page, width, height)
-    },
-    emulate: (media) => page.emulateMedia(media),
-    appearance: async () => ((await page.locator('html').getAttribute('data-theme')) === 'dark' ? 'dark' : 'light'),
-    still: () => still(page).then(() => {}),
-    screenshot: (options) => page.screenshot({ ...options, scale: 'css' }).then(() => {}),
-    kept: (key) => page.evaluate((key) => localStorage.getItem(key), key),
-    keep: (key, value) => page.evaluate(([key, value]) => localStorage.setItem(key, value), [key, value] as const),
-    reload: () => page.reload().then(() => {}),
-  }
+  const launched = await launch(home, env, options)
+  const { electronApp, child } = launched
+  /** The page that draws its window: another once the window was closed and opened again. */
+  let { page } = launched
   const runtimePid = () =>
     electronApp.evaluate(
       ({ app }) => app.getAppMetrics().find((metric) => metric.type === 'Utility' && metric.name === 'Althar runtime')?.pid ?? null,
@@ -128,9 +140,59 @@ export const launchElectron = async (home: string, env: Record<string, string>, 
     }
     return electronApp.evaluate(() => (globalThis as unknown as { shown: Array<string> }).shown)
   }
+  const running = () => child.exitCode === null && child.signalCode === null
+  const exited = new Promise<void>((done) => child.once('exit', () => done()))
+  const closeReopening = async (phase: 'closing' | 'destroyed') => {
+    const closed = page.waitForEvent('close')
+    await electronApp.evaluate(({ app, BrowserWindow }, phase) => {
+      const window = BrowserWindow.getAllWindows().find((window) => window.webContents.getURL().includes('/renderer/index.html'))
+      if (window === undefined) throw new Error('The main window must be open before closing it.')
+      // A Dock activation can arrive during native close, or after renderer destruction but before ownership cleanup.
+      if (phase === 'closing') {
+        window.once('close', () => app.emit('activate'))
+        window.close()
+      } else {
+        window.prependOnceListener('closed', () => app.emit('activate'))
+        window.destroy()
+      }
+    }, phase)
+    await closed
+  }
   return {
     kind: 'electron',
-    window,
+    window: windowOn(electronApp, page),
+    // Quitting may end the app before the call that asked is answered.
+    quit: () =>
+      electronApp
+        .evaluate(({ app }) => app.quit())
+        .catch(() => undefined)
+        .then(() => {}),
+    quitAnyway: () => quitAnyway(electronApp, child),
+    running,
+    ended: () => exited,
+    closeWindow: ({ reopening } = {}) => (reopening === undefined ? closeWindow(electronApp, page) : closeReopening(reopening)),
+    windowOpen: async () => !page.isClosed(),
+    reopen: () => electronApp.evaluate(({ app }) => app.emit('activate')).then(() => {}),
+    windowAgain: async () => {
+      page = await mainWindow(electronApp)
+      return windowOn(electronApp, page)
+    },
+    putAway: () =>
+      electronApp.evaluate(({ BrowserWindow }) => {
+        for (const window of BrowserWindow.getAllWindows()) window.hide()
+      }),
+    inFront: () =>
+      electronApp.evaluate(({ BrowserWindow }) =>
+        BrowserWindow.getAllWindows().some((window) => window.webContents.getURL().endsWith('/renderer/index.html') && window.isVisible()),
+      ),
+    launchAgain: () =>
+      new Promise((done, fail) => {
+        // As the first was launched (support.ts, `launch`).
+        const root = process.getuid?.() === 0 ? ['--no-sandbox'] : []
+        const second = execFile(electronPath, [app, ...root, ...displaySwitches], { env: { ...appEnv(home, env), ALTHAR_QUIET: '1' } })
+        second.on('error', fail)
+        second.on('exit', done)
+      }),
     features: () =>
       page.evaluate(() => {
         const { features } = (window as unknown as { althar: { features: { now: () => { accounts: boolean }; set?: unknown } } }).althar

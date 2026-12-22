@@ -51,6 +51,11 @@
 //! - `features`: the features the window is told are on, and whether it may change them;
 //! - `shown`: the files the app showed in the file manager, which opens nothing for a spec;
 //! - `quit`: quits as the menu's Quit does, answered before the app goes;
+//! - `windows`: whether Althar's window is open, the id it was opened with, whether it has the keys, and how many times
+//!   Althar has asked the system to bring it forward;
+//! - `close`: closes the window as its own button does, answered before it goes; `close reopening closing|destroyed`: with
+//!   the Dock's icon pressed as it goes, or once it is gone;
+//! - `reopen`: presses the Dock's icon, which brings the window forward, or opens it again where none is;
 //! - `choose folder ["<path>", …]`: what the folder picker answers from now on, as the specs answer Electron's
 //!   (`dialog.showOpenDialog` replaced), taken by [`chosen_folders`].
 
@@ -60,6 +65,7 @@ use std::io::{BufRead, Write};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use althar_client::Standing;
@@ -116,8 +122,24 @@ pub fn chosen_folders() -> Option<Vec<PathBuf>> {
     CHOSEN.lock().ok()?.clone()
 }
 
+/// How many times Althar has brought its window forward.
+static FORWARDS: AtomicUsize = AtomicUsize::new(0);
+
+/// Althar brought its window forward, or opened it again.
+pub fn came_forward() {
+    FORWARDS.fetch_add(1, Ordering::SeqCst);
+}
+
+/// Whether the driver has started: it outlives the window it started with.
+static STARTED: AtomicBool = AtomicBool::new(false);
+
 /// Starts the driver where `ALTHAR_DRIVER` asks for one.
-pub fn start(window: AnyWindowHandle, shell: Rc<Shell>, edge: Option<Rc<Edge>>, cx: &mut App) {
+///
+/// Called for each window opened: the first starts it, and it goes on with the window open now.
+pub fn start(shell: Rc<Shell>, cx: &mut App) {
+    if STARTED.swap(true, Ordering::SeqCst) {
+        return;
+    }
     // Only the frame a `tree` is read from: what an app draws besides would be kept for ever.
     observe::record(false);
     let Some(asked) = std::env::var("ALTHAR_DRIVER")
@@ -143,13 +165,27 @@ pub fn start(window: AnyWindowHandle, shell: Rc<Shell>, edge: Option<Rc<Edge>>, 
         return;
     }
     let mut session = Session::new();
-    session.add_window(window);
+    let mut driven = None;
     cx.spawn(async move |cx: &mut AsyncApp| {
         while let Ok((line, answer)) = heard.recv().await {
+            if let Some(said) = app_command(&line, &shell, cx) {
+                let _ = answer.send(said).await;
+                continue;
+            }
             // Each command acts on the window on show: the workspace's window shown last.
-            let Some((_, view)) = cx.update(|cx| shell.shown(cx)) else {
+            let window = shell.window.borrow().as_ref().map(|(window, _)| *window);
+            let shown = cx.update(|cx| shell.shown(cx));
+            let (Some(window), Some((_, view))) = (window, shown) else {
+                let none = said(Err("no window is open".to_owned()));
+                let _ = answer.send(none).await;
                 continue;
             };
+            if driven != Some(window) {
+                session = Session::new();
+                session.add_window(window);
+                driven = Some(window);
+            }
+            let edge = shell.edge.borrow().clone();
             let said = match workspace_command(&line, &shell, cx).await {
                 Some(said) => said,
                 None => run(&line, &view, window, edge.as_ref(), &mut session, cx).await,
@@ -206,6 +242,71 @@ fn serve(reader: impl BufRead, mut writer: impl Write, lines: &async_channel::Se
             break;
         }
     }
+}
+
+/// The app's own commands, answered whether or not a window is open; none where the line isn't one.
+fn app_command(line: &str, shell: &Rc<Shell>, cx: &mut AsyncApp) -> Option<String> {
+    let words: Vec<&str> = line.split_whitespace().collect();
+    let window = shell.window.borrow().as_ref().map(|(window, _)| *window);
+    // Done once this line is answered: the app may be gone before another is read.
+    let after = |cx: &mut AsyncApp, does: Box<dyn FnOnce(&mut App)>| {
+        cx.spawn(async move |cx: &mut AsyncApp| cx.update(does))
+            .detach();
+        Ok(json!({}))
+    };
+    let answer = match words.as_slice() {
+        ["windows"] => {
+            let active = window.and_then(|window| {
+                cx.update(|cx| window.update(cx, |_, window, _| window.is_window_active()))
+                    .ok()
+            });
+            Ok(json!({
+                "open": active.is_some(),
+                "id": window.map(|window| window.window_id().as_u64().to_string()),
+                "active": active == Some(true),
+                "forwards": FORWARDS.load(Ordering::SeqCst),
+            }))
+        }
+        ["quit"] => after(cx, Box::new(|cx| cx.dispatch_action(&crate::menus::Quit))),
+        ["reopen"] => {
+            let shell = shell.clone();
+            after(cx, Box::new(move |cx| shell.forward(cx)))
+        }
+        ["close", rest @ ..] => match (window, rest) {
+            (None, _) => Err("no window is open".to_owned()),
+            (Some(window), []) => after(
+                cx,
+                Box::new(move |cx| {
+                    let _ = window.update(cx, |_, window, _| window.remove_window());
+                }),
+            ),
+            (Some(window), ["reopening", "closing"]) => {
+                let shell = shell.clone();
+                after(
+                    cx,
+                    Box::new(move |cx| {
+                        let _ = window.update(cx, |_, window, cx| {
+                            window.remove_window();
+                            shell.forward(cx);
+                        });
+                    }),
+                )
+            }
+            (Some(window), ["reopening", "destroyed"]) => {
+                let shell = shell.clone();
+                after(
+                    cx,
+                    Box::new(move |cx| {
+                        let _ = window.update(cx, |_, window, _| window.remove_window());
+                        shell.forward(cx);
+                    }),
+                )
+            }
+            _ => Err("close reopening is closing or destroyed".to_owned()),
+        },
+        _ => return None,
+    };
+    Some(said(answer))
 }
 
 /// The workspaces' own commands, answered as the others are; none where the line isn't one.
@@ -385,14 +486,6 @@ async fn run(
         })),
         ["shown"] => {
             Ok(json!({ "shown": SHOWN.lock().map(|shown| shown.clone()).unwrap_or_default() }))
-        }
-        ["quit"] => {
-            // Asked once this line is answered: the app may be gone before another is read.
-            cx.spawn(async move |cx: &mut AsyncApp| {
-                cx.update(|cx| cx.dispatch_action(&crate::menus::Quit));
-            })
-            .detach();
-            Ok(json!({}))
         }
         ["tree"] => tree(window, cx),
         ["blur"] => cx
