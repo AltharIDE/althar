@@ -36,7 +36,7 @@ const CHANGELOG: &str = "https://althar.ai/changelog";
 const COMMUNITY: &str = "https://discord.gg/QA2g8MwKda";
 
 /// The most agents the person can have work at once (the contract's `MOST_AT_ONCE`).
-const MOST_AT_ONCE: u32 = 16;
+pub(super) const MOST_AT_ONCE: u32 = 16;
 
 fn glyph(name: IconName) -> Icon {
     Icon::new(name).size(15.)
