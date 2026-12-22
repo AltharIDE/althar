@@ -37,8 +37,9 @@ use super::{
     Goes, Going, HomeScreen, Live, NewProjectScreen, ProjectScreen, SettingsScreen, SettingsState,
     TaskScreen,
 };
+use crate::features::automations::view::AutomationsScreen;
 use crate::features::finder::screen::FinderOverlay;
-use crate::features::project::screen::MakesSettings;
+use crate::features::project::screen::{MakesSettings, Rooms};
 use crate::features::project_settings::page::ProjectSettingsScreen;
 use crate::features::start::screen::StartScreen;
 use crate::host::Hosted;
@@ -789,8 +790,16 @@ impl WindowView {
                         )
                     })
                 });
+                let automations = cx.new(|cx| {
+                    let (goes, saved) = (goes.clone(), saved.clone());
+                    AutomationsScreen::new(&project_id, &live, &self.preferences, goes, saved, cx)
+                });
+                let rooms = Rooms {
+                    settings,
+                    automations,
+                };
                 Screen::Board(cx.new(|cx| {
-                    ProjectScreen::new(project_id, live, goes, saved, coordinators, settings, cx)
+                    ProjectScreen::new(project_id, live, goes, saved, coordinators, rooms, cx)
                 }))
             }
             At::Thread { thread_id } => {
