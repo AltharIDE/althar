@@ -2,6 +2,7 @@
 //! the window keeps of the person's habits on it (the lanes they collapsed, Running's order), and each press on it
 //! shown at once and sent behind. Drawn by `view::board` on the kit's board.
 
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
@@ -34,6 +35,7 @@ use crate::views::live::{Live, scope};
 
 /// A second: a card says how long its work has run, and a plan how long until it starts.
 const SECOND: u64 = 1_000;
+const MINUTE: u64 = 60 * SECOND;
 
 /// Sends a plan's start or hold, by its id: whether it went.
 pub type MovesPlan = Rc<dyn Fn(&str) -> BoxedLocal<bool>>;
@@ -67,6 +69,9 @@ pub struct BoardScreen {
     shelf: Shelf,
     scope: Scope,
     _telling: Task<()>,
+    /// Whether a row it last drew says how many seconds are left: it is then drawn again each second, and else each minute,
+    /// for how long ago the others were.
+    counting: Rc<Cell<bool>>,
     _seconds: crate::model::Task,
     _observing: Subscription,
 }
@@ -90,12 +95,18 @@ impl BoardScreen {
             let scope = scope.clone();
             move || scope.changed()
         };
+        let counting = Rc::new(Cell::new(false));
         let seconds = {
-            let ticking = scope.clone();
+            let (ticking, counting) = (scope.clone(), counting.clone());
             scope.spawn(async move {
+                let mut waited = 0;
                 loop {
                     ticking.sleep(SECOND).await;
-                    ticking.changed();
+                    waited += SECOND;
+                    if counting.get() || waited >= MINUTE {
+                        waited = 0;
+                        ticking.changed();
+                    }
                 }
             })
         };
@@ -112,6 +123,7 @@ impl BoardScreen {
             shelf: Shelf::default(),
             scope,
             _telling: telling,
+            counting,
             _seconds: seconds,
             _observing: cx.observe(&live, |this: &mut BoardScreen, _, cx| {
                 // Kept hidden, it reads nothing as the store moves.
@@ -325,6 +337,10 @@ impl Render for BoardScreen {
             .unabandoned
             .cloned()
             .and_then(|id| Some(failed.get(&id)?.message.clone()));
+        self.counting.set(lanes.next.iter().any(|work| {
+            let plan = work.plan.as_ref();
+            plan.is_some_and(|plan| plan.starts_at.is_some())
+        }));
         let team = self.team.as_ref().map(|ways| Teams {
             lines: lanes
                 .next

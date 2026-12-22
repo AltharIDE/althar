@@ -21,15 +21,15 @@ use std::{
 use althar_tokens::{CubicBezier, motion::spring_easing};
 use gpui_kit::{
     App, Bounds, Corners, Element, ElementId, Global, GlobalElementId, Hsla, InspectorElementId,
-    IntoElement, LayoutId, ParentElement, Pixels, Refineable, RenderImage, RenderOnce, Rgba, Style,
-    StyleRefinement, Styled, Window, div, point, px, relative, size,
+    IntoElement, LayoutId, LoopPose, ParentElement, Pixels, Refineable, RenderImage, RenderOnce,
+    Rgba, SharedString, Style, StyleRefinement, Styled, Window, div, point, px, relative, size,
 };
 
 pub use columns::{
     COLUMN_COUNT, COLUMNS, Column, GRAIN, column_svg, grain, jitter, picture, tone_of,
 };
 
-use super::{loops, picture::Picture};
+use super::{looped::Moving, loops, picture::Picture};
 use crate::observe::ObservePart as _;
 use crate::theme::{ActiveTheme, Appearance, colour};
 
@@ -262,6 +262,33 @@ fn round(t: f64, after: f64, length: f64) -> Option<f64> {
     (t >= after).then(|| ease_in_out(((t - after) % length) / length))
 }
 
+/// How far the whole light has swayed `e` of the way through a round, in % of its width.
+fn swaying(e: f64) -> f64 {
+    use timing::sway::REACH;
+    let stops = [0., REACH, -REACH * 0.9, 0.];
+    let at = (e * 3.).clamp(0., 3.);
+    let from = (at.floor() as usize).min(2);
+    stops[from] + (stops[from + 1] - stops[from]) * (at - from as f64)
+}
+
+impl Breathe {
+    /// How far to its peak it is, `e` of the way through a round: its keyframes run straight between rest and the peak;
+    /// only the round as a whole is eased.
+    fn along(&self, e: f64) -> f64 {
+        match e < self.at {
+            true => e / self.at,
+            false => 1. - (e - self.at) / (1. - self.at),
+        }
+    }
+}
+
+impl Glow {
+    fn opacity(&self, e: f64) -> f64 {
+        let along = if e < 0.5 { e * 2. } else { 2. - e * 2. };
+        1. + (self.low - 1.) * along
+    }
+}
+
 impl Moment {
     fn rise_delay(&self, column: &Column) -> f64 {
         match self.quick {
@@ -287,34 +314,35 @@ impl Moment {
         let stands = delay + spring.length;
         let (breathe, glow) = drift_of(column);
         if let Some(e) = round(self.drifted, stands + breathe.after, breathe.length) {
-            // Its keyframes run straight between rest and the peak; only the round as a whole is eased.
-            let along = match e < breathe.at {
-                true => e / breathe.at,
-                false => 1. - (e - breathe.at) / (1. - breathe.at),
-            };
+            let along = breathe.along(e);
             pose.scale = to * (1. + (breathe.peak - 1.) * along);
             pose.lean = breathe.lean * along;
         }
         if let Some(e) = round(self.drifted, stands + glow.after, glow.length) {
-            let along = if e < 0.5 { e * 2. } else { 2. - e * 2. };
-            pose.opacity = 1. + (glow.low - 1.) * along;
+            pose.opacity = glow.opacity(e);
         }
         pose
     }
 
     /// How far the whole light has swayed, in % of its width.
     fn swayed(&self) -> f64 {
-        use timing::sway::{AFTER, LENGTH, REACH};
+        use timing::sway::{AFTER, LENGTH};
         if self.still {
             return 0.;
         }
         let Some(e) = round(self.drifted, AFTER, LENGTH) else {
             return 0.;
         };
-        let stops = [0., REACH, -REACH * 0.9, 0.];
-        let at = (e * 3.).clamp(0., 3.);
-        let from = (at.floor() as usize).min(2);
-        stops[from] + (stops[from + 1] - stops[from]) * (at - from as f64)
+        swaying(e)
+    }
+
+    /// How a column stands, risen, before it drifts.
+    fn at_rest(&self, column: &Column) -> Pose {
+        Pose {
+            scale: column.height * self.height,
+            lean: 0.,
+            opacity: 1.,
+        }
     }
 
     /// Whether it has come up.
@@ -479,9 +507,24 @@ impl RenderOnce for Light {
                 !moment.risen(&spring) || (!still && !held && active),
             ),
         };
-        if moving {
+        // Once it stands, all that moves of it is its drift, which the scene moves: nothing round it is drawn again. Rising,
+        // sinking, resting and while the gallery captures it, it is drawn as it is.
+        let drifting = moving && sank.is_none() && moment.risen(&spring);
+        let drift = match drifting {
+            true => Drift::of(&self.id, &moment, &spring, now, window, cx),
+            false => None,
+        };
+        if moving && drift.is_none() {
             window.request_animation_frame();
         }
+        let (poses, swayed) = match &drift {
+            Some(_) => (COLUMNS.iter().map(|one| moment.at_rest(one)).collect(), 0.),
+            None => (poses, swayed),
+        };
+        let (sways, columns) = drift.map_or((None, Vec::new()), |drift| {
+            (Some(drift.sways), drift.columns)
+        });
+        let mut columns = columns.into_iter();
         if sunk_now && let Some(on_sunk) = self.on_sunk.clone() {
             window.defer(cx, move |window, cx| on_sunk(window, cx));
         }
@@ -498,41 +541,131 @@ impl RenderOnce for Light {
             .bottom(relative(-0.04))
             .h_full();
         light.style().refine(&self.style);
-        light.child(
-            div()
-                .relative()
-                .size_full()
-                .left(relative((swayed / 100.) as f32))
-                .children(COLUMNS.iter().zip(poses).map(|(column, pose)| {
-                    // The picture is wider than the column, by the blur's reach either side.
-                    let width =
-                        column.width * f64::from(picture::WIDTH) / f64::from(picture::COLUMN);
-                    div()
-                        .absolute()
-                        .bottom_0()
-                        .left(relative(((column.left - width / 2.) / 100.) as f32))
-                        .w(relative((width / 100.) as f32))
-                        .h(relative(pose.scale as f32))
-                        .opacity(pose.opacity as f32)
-                        .child(
-                            div()
-                                .relative()
-                                .size_full()
-                                .left(px(pose.lean as f32))
-                                .child(Picture::canvas(
-                                    column_svg(column, Some(&live), dark),
-                                    picture::WIDTH,
-                                    picture::HEIGHT,
-                                ))
-                                // `canvas.column`, which the web's motion capture samples rising and leaning.
-                                .part("column"),
-                        )
-                }))
-                // Grain only where the light is.
-                .child(div().absolute().inset_0().child(Grain { strength }))
-                // `.light`, which the web's motion capture samples swaying.
-                .part("light"),
-        )
+        let whole = div()
+            .relative()
+            .size_full()
+            .left(relative((swayed / 100.) as f32))
+            .children(COLUMNS.iter().zip(poses).map(|(column, pose)| {
+                // The picture is wider than the column, by the blur's reach either side.
+                let width = column.width * f64::from(picture::WIDTH) / f64::from(picture::COLUMN);
+                let column = div()
+                    .absolute()
+                    .bottom_0()
+                    .left(relative(((column.left - width / 2.) / 100.) as f32))
+                    .w(relative((width / 100.) as f32))
+                    .h(relative(pose.scale as f32))
+                    .opacity(pose.opacity as f32)
+                    .child(
+                        div()
+                            .relative()
+                            .size_full()
+                            .left(px(pose.lean as f32))
+                            .child(Picture::canvas(
+                                column_svg(column, Some(&live), dark),
+                                picture::WIDTH,
+                                picture::HEIGHT,
+                            ))
+                            // `canvas.column`, which the web's motion capture samples rising and leaning.
+                            .part("column"),
+                    );
+                match columns.next() {
+                    Some((breathes, glows)) => breathes
+                        .draw(glows.draw(column))
+                        .origin(point(0.5, 1.))
+                        .into_any_element(),
+                    None => column.into_any_element(),
+                }
+            }))
+            // Grain only where the light is.
+            .child(div().absolute().inset_0().child(Grain { strength }))
+            // `.light`, which the web's motion capture samples swaying.
+            .part("light");
+        light.child(match sways {
+            Some(sways) => sways.draw(whole).into_any_element(),
+            None => whole.into_any_element(),
+        })
+    }
+}
+
+/// How the scene moves a light that stands: the whole as it sways, and each column as it breathes and as it glows.
+struct Drift {
+    sways: Moving,
+    columns: Vec<(Moving, Moving)>,
+}
+
+impl Drift {
+    /// From where `moment` has it at `now`; `None` where the scene doesn't move it.
+    fn of(
+        id: &ElementId,
+        moment: &Moment,
+        spring: &Spring,
+        now: Instant,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<Drift> {
+        use timing::sway;
+        let span = |ms: f64| Duration::from_secs_f64(ms / 1000.);
+        let began = now.checked_sub(span(moment.drifted))?;
+        // It fills much of the window, soft pictures over each other: where the processor draws them, it drifts in ten steps a
+        // second.
+        let every = match loops::software(window) {
+            true => Duration::from_millis(90),
+            false => loops::pace(window),
+        };
+        let sways = Moving::since(
+            (id.clone(), "sways"),
+            began + span(sway::AFTER),
+            span(sway::LENGTH),
+            |at| LoopPose {
+                share: point((swaying(ease_in_out(f64::from(at))) / 100.) as f32, 0.),
+                ..LoopPose::default()
+            },
+            window,
+            cx,
+        )?;
+        let mut columns = Vec::new();
+        for column in COLUMNS.iter() {
+            let stands = moment.rise_delay(column) + spring.length;
+            let (breathe, glow) = drift_of(column);
+            let of = |what: &str| -> ElementId {
+                (
+                    id.clone(),
+                    SharedString::from(format!("{what}-{}", column.i)),
+                )
+                    .into()
+            };
+            let breathes = Moving::since(
+                of("breathes"),
+                began + span(stands + breathe.after),
+                span(breathe.length),
+                move |at| {
+                    let along = breathe.along(ease_in_out(f64::from(at)));
+                    LoopPose {
+                        shift: point((breathe.lean * along) as f32, 0.),
+                        scale: point(1., (1. + (breathe.peak - 1.) * along) as f32),
+                        ..LoopPose::default()
+                    }
+                },
+                window,
+                cx,
+            )?;
+            let glows = Moving::since(
+                of("glows"),
+                began + span(stands + glow.after),
+                span(glow.length),
+                move |at| LoopPose {
+                    opacity: glow.opacity(ease_in_out(f64::from(at))) as f32,
+                    ..LoopPose::default()
+                },
+                window,
+                cx,
+            )?;
+            columns.push((breathes.every(every), glows.every(every)));
+        }
+        Some(Drift {
+            sways: sways.every(every),
+            columns,
+        })
     }
 }
 

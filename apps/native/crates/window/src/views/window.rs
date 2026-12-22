@@ -1440,8 +1440,14 @@ fn centred(title: String, lines: Vec<String>, asks: Vec<gpui_kit::AnyElement>) -
         })
 }
 
+/// How many times a window has drawn itself: with nothing else, each frame drawn draws it.
+#[cfg(feature = "test-hooks")]
+pub static DRAWN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 impl Render for WindowView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<WindowView>) -> impl IntoElement {
+        #[cfg(feature = "test-hooks")]
+        DRAWN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         self.drawn_in = Some(window.window_handle().window_id());
         let theme = theme();
         let root = div()

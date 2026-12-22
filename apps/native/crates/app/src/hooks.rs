@@ -16,6 +16,9 @@
 //!   pressed in it goes; `page state`, `page eval <script>`, `page close`: what it shows, what a script says in it, gone;
 //! - `canvas open <id> [version]`: opens a canvas beside the conversation on show, answered once it is drawn;
 //! - `canvas room <id>`: a canvas drawn as in its artifact's own room, its head's actions over it, answered once drawn;
+//! - `idle [ms]`: how many frames the window draws in `ms` (5000) with nothing asked of it, and the CPU they take;
+//! - `minimise` and `activate`: puts the window away, and brings it back before the others;
+//! - `running`: what moves for as long as work runs, beside the conversation on show;
 //! - `dictate [ms]`: hears the microphone for `ms` (500) and writes down what was said, as the window's dictation would:
 //!   how many moments it heard, how loud the loudest was, and the words;
 //! - `computer <task> <thread> <call>`: what the lead of a task's turn asks of this computer (`computerBridge.ts`), as
@@ -53,8 +56,11 @@ use std::rc::Rc;
 use std::sync::Mutex;
 use std::time::Duration;
 
+use althar_kit::foundations::{ProjectInk, ProjectMark, TaskStatus};
 use althar_kit::observe;
+use althar_kit::primitives::{LiveDot, Skeleton, Spinner, StepTrack, TaskGlyph, track_of};
 use althar_kit::theme::{ActiveTheme, Appearance, Theme};
+use althar_kit_thread::reasoning::thinking;
 use althar_window::features::canvases::model::OpenCanvas;
 use althar_window::features::canvases::view::CanvasScreen;
 use althar_window::navigation::{At, Place};
@@ -401,6 +407,20 @@ async fn run(
         ["canvas", "open", id] => canvas_open(view, id, None, cx).await,
         ["canvas", "open", id, version] => canvas_open(view, id, version.parse().ok(), cx).await,
         ["canvas", "room", id] => canvas_room(view, id, cx).await,
+        ["idle"] => idle(window, 5000, cx).await,
+        ["idle", ms] => match ms.parse() {
+            Ok(ms) => idle(window, ms, cx).await,
+            Err(_) => Err(format!("a time in ms, not {ms}")),
+        },
+        ["running"] => running(view, cx),
+        ["minimise"] => cx
+            .update(|cx| window.update(cx, |_, window, _| window.minimize_window()))
+            .map(|()| json!({}))
+            .map_err(|why| why.to_string()),
+        ["activate"] => cx
+            .update(|cx| window.update(cx, |_, window, _| window.activate_window()))
+            .map(|()| json!({}))
+            .map_err(|why| why.to_string()),
         ["dictate"] => dictate(500, cx).await,
         ["dictate", ms] => match ms.parse() {
             Ok(ms) => dictate(ms, cx).await,
@@ -907,6 +927,63 @@ async fn canvas_room(
         Ok::<_, String>(canvas)
     })?;
     drawn(&shown, cx).await
+}
+
+/// `idle [ms]`: what the window does while nothing is asked of it: how many frames it drew in `ms`, how many it showed
+/// (more, where the scene alone moves something), and the CPU this process took for them, in ms.
+async fn idle(window: AnyWindowHandle, ms: u64, cx: &mut AsyncApp) -> Result<Value, String> {
+    let drawn = || althar_window::views::DRAWN.load(std::sync::atomic::Ordering::Relaxed);
+    let shown = |cx: &mut AsyncApp| {
+        cx.update(|cx| {
+            (window.update(cx, |_, window, _| window.frames_presented()))
+                .map_err(|why| why.to_string())
+        })
+    };
+    let (before, spent) = (drawn(), crate::cpu::spent());
+    let presented = shown(cx)?;
+    cx.background_executor()
+        .timer(Duration::from_millis(ms))
+        .await;
+    let took = crate::cpu::spent().saturating_sub(spent);
+    Ok(json!({
+        "drawn": drawn() - before,
+        "shown": shown(cx)? - presented,
+        "cpuMs": took.as_secs_f64() * 1000.,
+        "ms": ms,
+    }))
+}
+
+/// What moves for as long as work runs: a task's steps with one under way, its glyph and its project's mark, what listens
+/// and what loads, and an agent thinking.
+struct Running;
+
+impl Render for Running {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Running>) -> impl IntoElement {
+        let steps = track_of(&["Plan", "Build", "Review"], 1, 1, false);
+        div()
+            .size_full()
+            .p_8()
+            .flex()
+            .flex_col()
+            .gap_4()
+            .child(StepTrack::new("driver-running", steps))
+            .child(TaskGlyph::new("driver-glyph", TaskStatus::Running))
+            .child(ProjectMark::new("driver", ProjectInk::Teal).running(true))
+            .child(LiveDot::new("driver-dot").ping(true))
+            .child(Spinner::new("driver-spinner"))
+            .child(Skeleton::new("driver-skeleton"))
+            .child(thinking("driver-thinking", None, None, false))
+    }
+}
+
+/// `running`: what moves for as long as work runs, beside the conversation on show.
+fn running(view: &Entity<WindowView>, cx: &mut AsyncApp) -> Result<Value, String> {
+    cx.update(|cx| {
+        let thread = view.read(cx).shown_thread().ok_or("no conversation")?;
+        let shown = cx.new(|_| Running);
+        thread.update(cx, |thread, cx| thread.set_beside(Some(shown.into()), cx));
+        Ok(json!({}))
+    })
 }
 
 /// `dictate [ms]`: dictation from the microphone to its words, through the port the window has it by.
