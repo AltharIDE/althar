@@ -120,7 +120,7 @@ impl RenderOnce for MergeLine {
                         .id(child(name))
                         .role(Role::Link)
                         .aria_label(format!("{label} {}", t.new_tab))
-                        .on_click(move |_, _, cx| cx.open_url(&href)))
+                        .on_click(move |_, _, cx| althar_kit::links::open(&href, cx)))
                     .observed()
                     // The web's hidden " (opens in a new tab)" is in the name its host says: a link among words
                     // holds words alone, so its words are set in their line.

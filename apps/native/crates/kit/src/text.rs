@@ -8,6 +8,9 @@
 //! sets it, and `text-transform`, which a part does to the words it draws.
 
 pub mod inline;
+pub mod selection;
+
+pub use selection::{Selection, selectable};
 
 use gpui_kit::{
     AbsoluteLength, DefiniteLength, FontWeight, OverflowWrap, SharedString, Styled, px, relative,

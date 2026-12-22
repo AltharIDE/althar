@@ -8,7 +8,6 @@ license.workspace = true
 
 [dependencies]
 althar-kit = { path = "../kit" }
-althar-kit-reads = { path = "../kit-reads" }
 althar-tokens = { path = "../tokens" }
 althar-words = { path = "../words" }
 gpui-kit.workspace = true
