@@ -1314,7 +1314,7 @@ bool is_shaped(Quad quad) {
 }
 
 // A box that shows what is drawn under it blurred. What is under it is halved until its blur is a few pixels wide,
-// blurred across and then down, and laid back in the box at its own size. As `Params` in backdrop.rs.
+// blurred across and then down, and laid back in the box at its own size. As gpui's `BackdropParams`.
 struct BackdropParams {
   // The part of the source read, in its texels: where it starts, then its size.
   float4 source;

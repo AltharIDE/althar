@@ -847,9 +847,9 @@ impl<H: Host> Driver<'_, H> {
             }
             "keyDown" | "keyUp" => {
                 if init["isComposing"] == Value::Bool(true) {
-                    return fails(
-                        "native can't press a key while an input method composes text: GPUI's test window has none",
-                    );
+                    // The input method's own, by which it takes or drops what it composes: the system gives it to
+                    // no app, so nothing hears it here.
+                    return Ok(());
                 }
                 let key = keys::named(init["key"].as_str().unwrap_or_default())
                     .map_err(|error| Stop::Play(format!("{error:#}")))?;

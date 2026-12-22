@@ -811,6 +811,10 @@ impl RenderOnce for Composer {
                 .role(Role::MultilineTextInput)
                 .aria_label(p.placeholder.clone())
                 .when(!typed.is_empty(), |host| host.aria_value(typed.clone()))
+                // Its caret and what is selected of it, which the text area under it has.
+                .when_some(state.read(cx).accessible_text(window), |host, text| {
+                    host.a11y_synthetic_children(text)
+                })
                 .when_some(note.clone(), |host, note| host.aria_description(note))
                 .when(!placeholder_now.is_empty(), |host| {
                     host.aria_placeholder(placeholder_now.clone())
