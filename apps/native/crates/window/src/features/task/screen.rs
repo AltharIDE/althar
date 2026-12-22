@@ -67,7 +67,7 @@ use crate::shared::conversation::Conversation;
 use crate::shared::models::catalog::ModelPrefs;
 use crate::shared::tasks::TaskStatus;
 use crate::shared::thread::kit;
-use crate::shared::thread::view::{Answering, Draws, PartReads, ThreadAct, id_of};
+use crate::shared::thread::view::{Answering, Draws, PartReads, ThreadAct, earlier_turns};
 use crate::shared::words::{MINUTE, SECOND, clock, short_folder};
 use crate::state::Saved;
 use crate::styles;
@@ -621,6 +621,7 @@ impl TaskScreen {
             session: head.session.clone(),
             names: Rc::new(self.model.names()),
             signed: None,
+            card: None,
             retryable: head.retryable == Some(true),
             ways_out: !busy && !stuck,
             undoable: if undoing {
@@ -764,7 +765,10 @@ impl TaskScreen {
         let by = self.stuck_by();
         let render = move |at: usize, window: &mut Window, cx: &mut App| -> Vec<Held> {
             if at == 0 {
-                return opening(&earlier, &me);
+                let me = me.clone();
+                return earlier_turns(&earlier, move |cx| {
+                    let _ = me.update(cx, |this, cx| this.read_earlier(cx).detach());
+                });
             }
             if at <= count {
                 return drawn.draw(at - 1, window, cx);
@@ -1363,32 +1367,6 @@ impl TaskScreen {
             && calls_of(head).any(|call| call.kind == AttentionRequestKind::Permission);
         self.face = Some(opening_face(head));
     }
-}
-
-/// What opens its thread, over its rounds: the earlier turns as they are read, or why they couldn't be.
-fn opening(earlier: &(bool, Option<String>), me: &WeakEntity<TaskScreen>) -> Vec<Held> {
-    use althar_kit::foundations::IconName;
-    use althar_kit_thread::furniture::ThreadDivider;
-    let text = &words().app.conversation.earlier_turns;
-    let mut held = Vec::new();
-    if let Some(failed) = &earlier.1 {
-        let me = me.clone();
-        held.push(Held::any(
-            ThreadDivider::said(id_of("earlier", "failed"), IconName::Up, failed.clone()).action(
-                text.retry,
-                move |_, cx| {
-                    let _ = me.update(cx, |this, cx| this.read_earlier(cx).detach());
-                },
-            ),
-        ));
-    } else if earlier.0 {
-        held.push(Held::any(ThreadDivider::said(
-            id_of("earlier", "reading"),
-            IconName::Up,
-            text.loading,
-        )));
-    }
-    held
 }
 
 impl Render for TaskScreen {
