@@ -873,6 +873,8 @@ impl Render for PagePane {
 mod tests {
     use althar_web::addresses::SignInService;
 
+    use gpui_kit::OperatingSystem;
+
     use super::*;
 
     #[test]
@@ -1018,7 +1020,10 @@ mod tests {
 
     #[test]
     fn over_a_page_the_keys_steer_the_pointing_and_the_page_and_the_rest_are_the_page_s() {
-        let on = |typed: &str, pointing| page_key(&Keystroke::parse(typed).unwrap(), pointing);
+        let on = |typed: &str, pointing| {
+            let stroke = Keystroke::parse_with_os(typed, OperatingSystem::Linux).unwrap();
+            page_key(&stroke, pointing)
+        };
         let said = |says| Some(PageKey::Pointing(says));
         assert_eq!(on("escape", true), said(Pointing::Stop));
         assert_eq!(on("up", true), said(Pointing::Widen));

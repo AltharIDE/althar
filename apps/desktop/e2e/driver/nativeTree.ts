@@ -149,14 +149,8 @@ const startsIn = (box: Box, line: Box) =>
 const linesIn = (tree: Tree, element: Element) =>
   tree.texts.flatMap(runsOf).filter((line) => paintedIn(element, line) || (!line.visible && startsIn(element.bounds, line.bounds)))
 
-/** The lines painted in a part that are scrolled or cut out of its sight, which the web's text content has too. */
-const outOfSight = (tree: Tree, { bounds, from, to }: Element) =>
-  from === undefined || to === undefined
-    ? []
-    : tree.texts
-        .filter(({ at, bounds: line }) => at !== undefined && at >= from && at < to && !holds(bounds, centre(line)))
-        .filter(({ visible, bounds: line }) => visible || !startsIn(bounds, line))
-        .flatMap(runsOf)
+/** Whether a line of a part is scrolled or cut out of its sight, which the web's text content has too. */
+const outOfSight = ({ bounds }: Element, line: Line) => !line.visible || !holds(bounds, centre(line.bounds))
 
 /** Whether two lines stand on one row. */
 const onOneRow = (one: Box, other: Box) => Math.abs(centre(one).y - centre(other).y) < Math.min(one.height, other.height) / 2
@@ -193,8 +187,9 @@ export const textOf = (tree: Tree, found: Found): string =>
  * scrolled away lies on the rows of what is over it.
  */
 const allIn = (tree: Tree, element: Element): ReadonlyArray<Line> => {
-  const [seen, unseen] = [linesIn(tree, element), outOfSight(tree, element)]
-  return unseen.length === 0 ? inReadingOrder(seen) : [...seen, ...unseen].toSorted((one, other) => (one.at ?? 0) - (other.at ?? 0))
+  const lines = linesIn(tree, element)
+  if (!lines.some((line) => outOfSight(element, line))) return inReadingOrder(lines)
+  return lines.toSorted((one, other) => (one.at ?? 0) - (other.at ?? 0))
 }
 
 /**
