@@ -7,13 +7,13 @@
 //!
 //! If all of your elements are the same height, see [`crate::UniformList`] for a simpler API
 
+use super::scrollbars::{self, DrawnScrollbars, KeptScrollbars, Scrolling, Scrolls};
 use crate::{
     Along as _, AnyElement, App, AvailableSpace, Axis, Bounds, ContentMask, DispatchPhase, Edges,
     Element, EntityId, FocusHandle, GlobalElementId, Hitbox, HitboxBehavior, InspectorElementId,
     Overflow, Pixels, Point, ScrollDelta, ScrollEvent, Size, Style, StyleRefinement, Styled,
     Window, point, px, size,
 };
-use super::scrollbars::{self, DrawnScrollbars, KeptScrollbars, Scrolling, Scrolls};
 use refineable::Refineable as _;
 use std::{cell::RefCell, collections::VecDeque, ops::Range, rc::Rc};
 use sum_tree::{Bias, SumTree};
@@ -860,7 +860,9 @@ impl Scrolls for ListState {
         let top = (-offset.y).clamp(px(0.), max);
         let to = state.offset_at_shown(top);
         state.scrolled_from_scrollbar(top, max, to);
-        let height = state.last_layout_bounds.map_or(px(0.), |bounds| bounds.size.height);
+        let height = state
+            .last_layout_bounds
+            .map_or(px(0.), |bounds| bounds.size.height);
         let scroll_top = state.logical_scroll_top();
         state.tell_scrolled(&scroll_top, height, window, cx);
     }
@@ -1782,6 +1784,15 @@ impl Element for List {
         cx: &mut App,
     ) {
         let current_view = window.current_view();
+
+        // Whoever holds its state can scroll it, or change its items, without a word.
+        let (state, top) = (self.state.clone(), self.state.logical_scroll_top());
+        let count = self.state.item_count();
+        window.drawn_by(move || {
+            state.logical_scroll_top() == top
+                && state.item_count() == count
+                && !state.0.borrow().reset
+        });
 
         // Register the scroll listener before painting children so that, in
         // the bubble phase (which runs in reverse registration order),

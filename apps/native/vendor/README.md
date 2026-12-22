@@ -412,6 +412,17 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     window: 10 MB of the ten tasks' screen on Linux for good, as the allocator keeps what a view's fade took. A frame
     with a blur is still drawn so, since a blur samples what is under it; and a pipeline is made as it is first taken.
 
+80. **A part of a frame is drawn from the last one while nothing it is drawn from changed** (`gpui`, `taffy`). GPUI drew
+    every element of a window for each frame, whatever changed in it. `kept(id, key, draw)` and `Entity::kept` draw theirs
+    anew only when the key differs, an entity it read was notified, what it asked (whether something has the focus, whether
+    the pointer is over it, how far a box is scrolled) answers otherwise, or it stands elsewhere or is painted through
+    something else (`src/kept.rs`). Otherwise its layout nodes stay as they were laid out, and its hitboxes, listeners,
+    primitives and accessibility nodes are copied from the last frame. `Entity::cached`, which the app used nowhere, keeps
+    its views by the same records: it wasn't drawn anew by an entity it only read, and lost its accessibility nodes.
+    `Window::refresh` draws again what read the entities its handler updated, and the whole window where a global changed or
+    nothing says what did (`src/touched.rs`; `refresh_whole` always does); a press, the focus and the switch between keys
+    and pointer draw again what asked about them. `Window::stale_in_frame`, for tests, compares a frame with one drawn whole.
+
 ### What the patches don't do yet
 
 - **DirectWrite varies a font on `wght` alone**: patch 27 draws the weight asked for; a font's other axes (`opsz`,

@@ -298,6 +298,7 @@ impl EntityMap {
             .get_mut()
             .innermost()
             .insert(entity_id);
+        crate::touched::entity(entity_id);
         self.entities.remove(entity_id)
     }
 
