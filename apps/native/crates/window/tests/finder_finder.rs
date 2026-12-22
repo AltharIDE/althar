@@ -14,6 +14,8 @@ use althar_window::features::finder::entries::Borrowed;
 use althar_window::features::finder::finder::{
     FinderFrom, FinderModel, FinderOpen, Opens, Row, Shown,
 };
+use althar_window::features::finder::reveal_search::{reveal_search, take_for};
+use althar_window::navigation::{At, Place};
 use althar_window::shared::composer::drafts::{Drafts, draft_key};
 use althar_window::state::Saved;
 use serde_json::{Value, json};
@@ -615,4 +617,32 @@ fn opens_again_where_the_person_is_now() {
         finder.drafts.text(&draft_key::coordinator("p2")),
         "why is it slow?"
     );
+}
+
+#[test]
+fn a_page_opens_on_the_room_and_section_it_names_and_shows_the_item_found() {
+    let project = Opens::Project {
+        project_id: "p1".into(),
+        room: Some("settings".into()),
+        section: Some("rules".into()),
+        reveal: Some(("co1".into(), "i7".into())),
+    };
+    let Some(At::Project { project_id, search }) = project.place().map(|place| place.at) else {
+        panic!("a project's page");
+    };
+    assert_eq!(project_id, "p1");
+    assert_eq!(search.room.as_deref(), Some("settings"));
+    assert_eq!(search.section.as_deref(), Some("rules"));
+    assert_eq!(project.reveals(), Some(("co1", "i7")));
+    let task = Opens::Task {
+        thread_id: "th1".into(),
+        reveal: Some("i3".into()),
+    };
+    assert_eq!(task.place(), Some(Place::thread("th1")));
+    assert_eq!(task.reveals(), Some(("th1", "i3")));
+    // Kept until its own thread shows, and shown once.
+    reveal_search("th1", "i3");
+    assert_eq!(take_for("th2"), None);
+    assert_eq!(take_for("th1").as_deref(), Some("i3"));
+    assert_eq!(take_for("th1"), None);
 }

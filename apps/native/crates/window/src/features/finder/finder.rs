@@ -33,7 +33,7 @@ use std::rc::Rc;
 
 use althar_client::reads::keys;
 use althar_client::reads::{Again, Watch};
-use althar_client::{Workspace, command_id};
+use althar_client::{HERE, Workspace, command_id};
 use althar_contract::{
     AnswerPayload, AnswerPayloadDecision, FinderQuery, FinderQueryKind, GetSearchFilesSuccess,
     Lane, MergePayload, ProjectList, ResumeTaskPayload, SearchDocument, SearchDocuments,
@@ -52,6 +52,7 @@ use super::model::{
 };
 use super::ranked::{Answer, Given, Requested, given, key_of, pending, query_of, shown};
 use crate::model::{Scope, Task};
+use crate::navigation::{At, Place, ProjectSearch};
 use crate::shared::composer::drafts::{Drafts, draft_key};
 use crate::state::Saved;
 
@@ -250,6 +251,47 @@ pub enum Opens {
     PlaceCoordinator {
         project_id: String,
     },
+}
+
+impl Opens {
+    /// The page it opens, on this computer's workspace, where it is one.
+    pub fn place(&self) -> Option<Place> {
+        match self {
+            Opens::Home => Some(Place::home()),
+            Opens::Task { thread_id, .. } | Opens::PlaceTask { thread_id } => {
+                Some(Place::thread(thread_id))
+            }
+            Opens::Project {
+                project_id,
+                room,
+                section,
+                ..
+            } => Some(Place::on(
+                HERE,
+                At::Project {
+                    project_id: project_id.clone(),
+                    search: ProjectSearch {
+                        room: room.clone(),
+                        section: section.clone(),
+                        automation: None,
+                    },
+                },
+            )),
+            Opens::PlaceCoordinator { project_id } => Some(Place::project(project_id)),
+            _ => None,
+        }
+    }
+
+    /// The item to show there, in its thread.
+    pub fn reveals(&self) -> Option<(&str, &str)> {
+        match self {
+            Opens::Task { thread_id, reveal } => Some((thread_id, reveal.as_deref()?)),
+            Opens::Project { reveal, .. } => reveal
+                .as_ref()
+                .map(|(thread, item)| (thread.as_str(), item.as_str())),
+            _ => None,
+        }
+    }
 }
 
 /// Where the person is as the box opens.
