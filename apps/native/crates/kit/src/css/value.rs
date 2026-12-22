@@ -432,13 +432,17 @@ impl Css {
                 self.extra.radius_inherited = true;
             }
             "font" => {
+                self.extra.fonts_inherited = true;
                 self.fonts = None;
                 self.font_size = None;
                 self.weight = None;
                 self.italic = None;
                 self.line_height = None;
             }
-            "font-family" => self.fonts = None,
+            "font-family" => {
+                self.extra.fonts_inherited = true;
+                self.fonts = None;
+            }
             "font-size" => self.font_size = None,
             "font-weight" => self.weight = None,
             "font-style" => self.italic = None,
@@ -3261,6 +3265,10 @@ mod tests {
         assert_eq!(dropped.shadows, boxed.shadows);
         let inherits = read(&[("border-radius", "4px"), ("border-radius", "inherit")]);
         assert!(inherits.extra.radius_inherited && inherits.radius == [None; 4]);
+        // Code that inherits its font isn't set in a browser's monospace.
+        assert!(read(&[("font", "inherit")]).extra.fonts_inherited);
+        assert!(read(&[("font-family", "inherit")]).extra.fonts_inherited);
+        assert!(!read(&[("font-size", "inherit")]).extra.fonts_inherited);
         let own = read(&[("border-radius", "inherit"), ("border-radius", "4px")]);
         assert!(!own.extra.radius_inherited);
     }
