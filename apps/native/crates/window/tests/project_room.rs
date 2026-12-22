@@ -584,7 +584,7 @@ fn a_task_let_go_of_is_gone_from_the_press_and_back_where_it_did_not_go() {
 
 /// The coordinator's conversation, as its screen has it, with `head` read.
 fn talk(view: &View) -> (TalkModel, Composing) {
-    let composing = Composing::new(&Saved::in_memory(), &view.opened.scope);
+    let composing = Composing::of(&Saved::in_memory(), &view.opened.scope);
     let talk = TalkModel::new(
         view.opened.workspace.clone(),
         &view.project,

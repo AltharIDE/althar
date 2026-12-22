@@ -11,6 +11,7 @@ use althar_web::addresses::FrameKind;
 use althar_web::guards::{self, Verdict};
 use althar_web::protocol::{FromHelper, PageId, Purpose};
 use althar_web::rules;
+use althar_web::tunnels;
 use base64::Engine;
 use cef::*;
 
@@ -225,7 +226,7 @@ wrap_resource_request_handler! {
         fn on_before_resource_load(
             &self,
             _browser: Option<&mut Browser>,
-            _frame: Option<&mut Frame>,
+            frame: Option<&mut Frame>,
             request: Option<&mut Request>,
             _callback: Option<&mut Callback>,
         ) -> ReturnValue {
@@ -243,8 +244,40 @@ wrap_resource_request_handler! {
                     say(&FromHelper::Refused { page: self.shared.page, url, why: why.into() });
                     ReturnValue::CANCEL
                 }
-                None => ReturnValue::CONTINUE,
+                None => {
+                    self.carry(&url, frame, request);
+                    ReturnValue::CONTINUE
+                }
             }
+        }
+    }
+}
+
+impl PageRequests {
+    /// A request to a tunnel the page opened carries its secret, where it is the tunnel's own page that asks or Althar
+    /// that sent it there.
+    fn carry(&self, url: &str, frame: Option<&mut Frame>, request: &mut Request) {
+        let ways = (self.shared.ways.lock()).unwrap_or_else(|poison| poison.into_inner());
+        if ways.is_empty() {
+            return;
+        }
+        let main = frame.as_ref().is_none_or(|frame| frame.is_main() != 0);
+        let frame = frame.map(|frame| CefString::from(&frame.url()).to_string());
+        let referrer = CefString::from(&request.referrer_url()).to_string();
+        let sent = (self.shared.sent.lock()).unwrap_or_else(|poison| poison.into_inner());
+        let asked = tunnels::Asked {
+            url,
+            main_frame: self.navigation && main,
+            frame: frame.as_deref().filter(|url| !url.is_empty()),
+            referrer: Some(referrer.as_str()).filter(|url| !url.is_empty()),
+            sent: sent.as_deref(),
+        };
+        if let Some(secret) = tunnels::carries(&ways, &asked) {
+            request.set_header_by_name(
+                Some(&CefString::from(tunnels::loopback::PREVIEW_HEADER)),
+                Some(&CefString::from(secret)),
+                1,
+            );
         }
     }
 }
@@ -270,7 +303,16 @@ wrap_request_handler! {
             if self.shared.purpose == Purpose::Beside {
                 // What the app asked for itself (an agent's `page_open`, the address bar) loads as asked; what the page
                 // does, a link, a form, a script or a redirect, goes through the guards (`guards.ts`'s `navigation`).
-                let source = request.transition_type().get_raw() & TransitionType::SOURCE_MASK.get_raw();
+                let transition = request.transition_type().get_raw();
+                let source = transition & TransitionType::SOURCE_MASK.get_raw();
+                if main && is_redirect == 0 {
+                    // An address asked for or typed, or a move of the bar's; what a document starts itself never goes
+                    // as Althar's.
+                    let sent = source == TransitionType::EXPLICIT.get_raw()
+                        || source == TransitionType::RELOAD.get_raw()
+                        || transition & TransitionType::FORWARD_BACK_FLAG.get_raw() != 0;
+                    self.shared.send_to(sent.then(|| tunnels::host_of(&url)).flatten());
+                }
                 if is_redirect == 0 && source == TransitionType::EXPLICIT.get_raw() {
                     return 0;
                 }

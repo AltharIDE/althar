@@ -4,7 +4,8 @@
  * `ALTHAR_WINDOW_SIZE`. Its runtime is the Node child it starts (crates/shell/src/runtime/launch.rs: `node …
  * runtime/runtime.js`), picked by its command line and left out with what it starts.
  *
- * Its build with `test-hooks` serves a driver on a socket the launch names (`ALTHAR_DRIVER`, crates/app/src/hooks.rs):
+ * Its build with `test-hooks` serves a driver on a socket the launch names, or on Windows on its own input and output
+ * (`ALTHAR_DRIVER`, crates/app/src/hooks.rs):
  * `step` takes a scenario's steps through it as electron.ts takes them through Playwright, each once the window is
  * still, and scrolls a thread through as electron.ts does, 40 px a frame. A build without it takes none, and a run then
  * measures the window as it opens only when asked to (`--undriven`), and says so in its result, which `--compare` won't
@@ -21,8 +22,9 @@ import { createWriteStream, existsSync, mkdtempSync, rmSync } from 'node:fs'
 import { createConnection, type Socket } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import type { Readable, Writable } from 'node:stream'
 
-import { appPath } from '../../../desktop/e2e/support'
+import { appPath, homeIn } from '../../../desktop/e2e/support'
 import { cannotTake, type Driver, type Engine } from './driver'
 import { ended, type Proc, tree } from './memory'
 import type { Step } from './scenarios'
@@ -40,7 +42,7 @@ export interface NativeOptions {
 }
 
 /** The Node the native app starts its runtime on, or the runtime's bundle on its command line. */
-export const NATIVE_RUNTIME = /(^|\/)node(\.exe)?(\s|$)|(^|[\s/])runtime\.js(\s|$)/
+export const NATIVE_RUNTIME = /(^|[\\/])node(\.exe)?(\s|$)|(^|[\s\\/])runtime\.js(\s|$)/
 
 /** How long the launch waits for the app to say its first frame is drawn, in ms. */
 const FIRST_FRAME = 15_000
@@ -62,24 +64,28 @@ interface Hooks {
 }
 
 /** Connects to the driver on `path`, as soon as the app serves it. */
-const hooksOn = async (path: string): Promise<Hooks> => {
+const socketOn = async (path: string): Promise<Socket> => {
   const by = performance.now() + DRIVER_WAIT
   while (!existsSync(path)) {
     if (performance.now() > by) throw new Error('The native app serves no driver: build it with --features test-hooks')
     await new Promise((resolve) => setTimeout(resolve, 50))
   }
-  const socket: Socket = await new Promise((resolve, reject) => {
+  return new Promise((resolve, reject) => {
     const one = createConnection(path, () => resolve(one))
     one.once('error', reject)
   })
+}
+
+/** Speaks to the driver: a command a line on `input`, its answers the lines of JSON on `output`, among what else is said there. */
+const hooksOn = (input: Writable, output: Readable, close: () => void): Hooks => {
   let heard = ''
   const waiting: Array<(line: string) => void> = []
-  socket.on('data', (chunk) => {
+  output.on('data', (chunk) => {
     heard += chunk.toString()
     for (let end = heard.indexOf('\n'); end !== -1; end = heard.indexOf('\n')) {
       const line = heard.slice(0, end)
       heard = heard.slice(end + 1)
-      waiting.shift()?.(line)
+      if (line.startsWith('{')) waiting.shift()?.(line)
     }
   })
   // One at a time, as the driver reads them. One unanswered in time leaves the answers out of step: none is asked after.
@@ -92,7 +98,7 @@ const hooksOn = async (path: string): Promise<Hooks> => {
           if (lost !== undefined) return reject(new Error(`The native app’s driver stopped answering at ${lost}`))
           const late = setTimeout(() => {
             lost = command
-            socket.destroy()
+            close()
             reject(new Error(`The native app didn’t answer ${command} in ${ANSWER_WAIT / 1000} s`))
           }, ANSWER_WAIT)
           waiting.push((line) => {
@@ -101,13 +107,13 @@ const hooksOn = async (path: string): Promise<Hooks> => {
             if (answer.ok === true) resolve(answer)
             else reject(new Error(`The native app couldn’t ${command}: ${String(answer.error)}`))
           })
-          socket.write(`${command}\n`)
+          input.write(`${command}\n`)
         }),
     )
     last = asked.catch(() => undefined)
     return asked
   }
-  return { ask, close: () => socket.destroy() }
+  return { ask, close }
 }
 
 /**
@@ -169,7 +175,7 @@ const windowShot = (pid: number, path: string) => {
 
 /** The environment the specs launch the Electron app with, on `home` (apps/desktop/e2e/support.ts, `launch`). */
 const profileEnv = (home: string): Record<string, string> => ({
-  HOME: home,
+  ...homeIn(home),
   PATH: appPath(home),
   ALTHAR_PROFILE: join(home, 'profile'),
   ALTHAR_WORKTREES: join(home, 'worktrees'),
@@ -183,6 +189,8 @@ const profileEnv = (home: string): Record<string, string> => ({
 export const nativeDriver = (facts: Facts, size: { readonly width: number; readonly height: number }, options: NativeOptions): Driver => {
   let app: ChildProcess | undefined
   let hooks: Promise<Hooks> | undefined
+  // A driver's socket is a Unix socket: on Windows it speaks on the app's own input and output.
+  const windows = process.platform === 'win32'
   // The driver's socket, in a folder of the run's own.
   const folder = mkdtempSync(join(tmpdir(), 'althar-native-'))
   const socket = join(folder, 'driver.sock')
@@ -191,8 +199,11 @@ export const nativeDriver = (facts: Facts, size: { readonly width: number; reado
     return app
   }
   const driven = () => {
-    launched()
-    hooks ??= hooksOn(socket)
+    const { stdin, stdout } = launched()
+    hooks ??=
+      stdin !== null && stdout !== null
+        ? Promise.resolve(hooksOn(stdin, stdout, () => stdin.end()))
+        : socketOn(socket).then((one) => hooksOn(one, one, () => one.destroy()))
     return hooks
   }
   return {
@@ -209,9 +220,9 @@ export const nativeDriver = (facts: Facts, size: { readonly width: number; reado
           ...profileEnv(facts.home),
           ...(options.node === undefined ? {} : { ALTHAR_NODE: options.node }),
           ALTHAR_WINDOW_SIZE: `${size.width}x${size.height}`,
-          ALTHAR_DRIVER: `socket:${socket}`,
+          ALTHAR_DRIVER: windows ? 'stdin' : `socket:${socket}`,
         },
-        stdio: ['ignore', 'pipe', 'pipe'],
+        stdio: [windows ? 'pipe' : 'ignore', 'pipe', 'pipe'],
         // A group of its own, so what it starts ends with it.
         detached: true,
       })

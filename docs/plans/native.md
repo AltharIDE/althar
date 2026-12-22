@@ -528,6 +528,24 @@ is in [gpui.md](native/gpui.md), 5.1), the link dialog for a project Althar
 hasn't, the window's light and dark following Appearance, and what
 Cmd/Ctrl+Shift+Esc stops (computer use, still a Node helper main starts).
 
+22 December, the platforms: the window draws its own bar and frame, the
+tray's sheet and the edge show their screen, and the island stands round the
+notch. Pages and canvases show beside conversations through CEF, fetched the
+first time one opens: links, dragging, assistive technology, runs on workers
+through a tunnel, a canvas of boards on its ground with each board's download.
+Pages run in Chromium's sandbox on Linux and macOS; on Windows the helper is
+built for it (CEF's starter with the helper as its DLL), but its processes
+aren't held in yet. The shell hears the microphone and writes speech down with
+the desktop's own speech process, over pipes; the window has the port
+(`althar_client::dictation`), and its screens for it are still to port.
+Packages for the three systems are made, installed, updated and removed in CI,
+as is WSL with a real distribution. Nobody has yet seen a real notch, heard a
+screen reader, or spoken into a real microphone on macOS or Windows. Memory
+with ten tasks open is over the budget on Linux, where about half is the
+software graphics driver a machine without a graphics card needs. Not yet: the
+artifact's room (saving and downloading a whole version), a comment on part of
+a canvas, and computer use.
+
 **Stretch, kept by the owner on 21 December:** resolve the kit's styles when
 the app is built rather than while it runs. The generator would write Rust in
 place of `compiled.txt`: a constant per class of each module, so a misspelt

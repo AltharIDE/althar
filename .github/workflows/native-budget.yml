@@ -2,9 +2,10 @@ name: native-budget
 
 # The native app's memory beside Electron's (docs/plans/native.md, "C4. Budgets"; apps/native/conformance/budget): the
 # same seeded profile, each app brought to the same screen, what its window side holds sampled once it is still, and
-# the native app held to 45% of Electron's, and to 220 MB with ten tasks open. On Linux, where each page can be counted
-# once among an app's own processes (so it runs as root, which alone may tell pages apart). The figures are the run's
-# summary, and its artifact.
+# the native app held to 45% of Electron's, and to 220 MB with ten tasks open. On Linux each page is counted once among
+# an app's own processes (so it runs as root, which alone may tell pages apart), and frames are drawn by the processor,
+# whose driver is counted with the app; macOS and Windows count as their own tools show a person, with ten tasks alone,
+# as a runner there costs far more. The figures are the run's summary, and its artifact.
 #
 # Run by hand, from the branch the native port is checked from, and nightly once this is on main.
 on:
@@ -23,12 +24,16 @@ concurrency:
 
 jobs:
   memory:
-    name: Memory beside Electron's (${{ matrix.scenario }})
+    name: Memory beside Electron's (${{ matrix.scenario }}, ${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
-        scenario: [thread-282, ten-tasks]
-    runs-on: ubuntu-24.04
+        include:
+          - { os: ubuntu-24.04, scenario: thread-282 }
+          - { os: ubuntu-24.04, scenario: ten-tasks }
+          - { os: macos-15, scenario: ten-tasks }
+          - { os: windows-2025, scenario: ten-tasks }
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     defaults:
       run:
@@ -36,6 +41,8 @@ jobs:
         shell: bash
     env:
       CARGO_INCREMENTAL: '0'
+      # As root where the system tells what another process holds only to it.
+      ROOT: ${{ matrix.os != 'windows-2025' && 'sudo -E env PATH="$PATH" HOME="$HOME"' || '' }}
     steps:
       - uses: actions/checkout@v5
       - uses: oven-sh/setup-bun@v2
@@ -45,22 +52,32 @@ jobs:
         with:
           node-version-file: .node-version
       - uses: ./.github/actions/electron
-      - run: >-
+      - if: runner.os == 'Linux'
+        run: >-
           sudo apt-get update && sudo apt-get install -y --no-install-recommends libxkbcommon-dev libxkbcommon-x11-dev
           libwayland-dev libx11-xcb-dev libxcb1-dev libfontconfig-dev libfreetype-dev libzstd-dev xvfb xauth
           mesa-vulkan-drivers xdotool imagemagick
       # Chromium's own sandbox, as the end-to-end run lets it start.
-      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - if: runner.os == 'Linux'
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - if: runner.os == 'macOS'
+        run: command -v ninja || brew install ninja
+      - if: runner.os == 'Windows'
+        run: command -v ninja || choco install ninja -y --no-progress
       - run: rustup show
-      - run: cargo build --locked --release -p althar-native --features test-hooks
+      - run: cargo build --locked --profile dist -p althar-native --features test-hooks
       - run: bun run build
         working-directory: apps/desktop
+      # The driver reads the store with `node:sqlite`, which the Bun the repository is pinned to lacks.
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
       - name: Electron
-        run: sudo -E env "PATH=$PATH" "HOME=$HOME" bun run budget ${{ matrix.scenario }} --settle 40 --samples 3 --shots
+        run: eval "$ROOT bun run budget ${{ matrix.scenario }} --settle 40 --samples 3 --shots"
       - name: The native app
         run: >-
-          sudo -E env "PATH=$PATH" "HOME=$HOME" bun run budget ${{ matrix.scenario }} --app native --settle 40 --samples 3
-          --shots --node "$(command -v node)"
+          eval "$ROOT bun run budget ${{ matrix.scenario }} --app native --settle 40 --samples 3 --shots
+          --node '$(node -p process.execPath)'"
       - name: Held to the budget
         run: |
           set -o pipefail
@@ -70,7 +87,7 @@ jobs:
       - if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v6
         with:
-          name: native-budget-${{ matrix.scenario }}
+          name: native-budget-${{ matrix.scenario }}-${{ matrix.os }}
           path: |
             apps/native/conformance/out/budget/${{ matrix.scenario }}/*.json
             apps/native/conformance/out/budget/${{ matrix.scenario }}/*.png

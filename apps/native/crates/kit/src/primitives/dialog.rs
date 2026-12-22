@@ -94,6 +94,7 @@ pub struct Dialog {
     on_escape_key_down: Option<OnEscapeKey>,
     on_submit: Option<Handler>,
     return_focus: Option<GivesFocusTo>,
+    auto_focus: Option<FocusHandle>,
     back: Option<SharedString>,
     /// The description as drawn, where it is more than words (a name in code among them).
     described: Option<AnyElement>,
@@ -121,6 +122,7 @@ impl Dialog {
             on_escape_key_down: None,
             on_submit: None,
             return_focus: None,
+            auto_focus: None,
             back: None,
             described: None,
             style: StyleRefinement::default(),
@@ -185,6 +187,12 @@ impl Dialog {
     /// Makes it a form, submitted by Enter in a field.
     pub fn on_submit(mut self, on: impl Fn(&mut Window, &mut App) + 'static) -> Dialog {
         self.on_submit = Some(Rc::new(on));
+        self
+    }
+
+    /// What takes focus as it opens in place of its first control, as an `autoFocus` in it does on the web.
+    pub fn auto_focus(mut self, focus: &FocusHandle) -> Self {
+        self.auto_focus = Some(focus.clone());
         self
     }
 
@@ -293,9 +301,10 @@ impl RenderOnce for Dialog {
                     kept.layer = Some(layer);
                     kept.opener = opener;
                 });
-                let content = content.clone();
-                after_frame(window, cx, move |window, cx| {
-                    focus_first(&content, window, cx)
+                let (content, auto_focus) = (content.clone(), self.auto_focus.clone());
+                after_frame(window, cx, move |window, cx| match auto_focus {
+                    Some(focus) => focus.focus(window, cx),
+                    None => focus_first(&content, window, cx),
                 });
             }
             (true, Some(layer)) => layer.on_escape(on_escape, cx),

@@ -5,15 +5,15 @@ use std::rc::Rc;
 use althar_kit::{
     css::el,
     primitives::{
-        Field, Problem, ProblemSize, Segmented, SegmentedOption, Select, SelectOption,
-        SelectVariant,
+        Button, ButtonSize, ButtonVariant, Field, Problem, ProblemSize, Segmented, SegmentedOption,
+        Select, SelectOption, SelectVariant,
     },
 };
 use althar_words::types::ProjectSetupText;
-use gpui_kit::{App, ElementId, IntoElement, RenderOnce, SharedString, Window};
+use gpui_kit::{App, ElementId, IntoElement, RenderOnce, SharedString, Styled as _, Window};
 use serde::Deserialize;
 
-use super::{Named, STYLES, project_setup_text, sub};
+use super::{Named, STYLES, Then, project_setup_text, sub};
 
 /// Where a new repository can be made: the person's own account, or an organization of theirs.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
@@ -56,6 +56,8 @@ pub struct NewRepositoryFields {
     visibility: RepositoryVisibility,
     /// What is wrong with its name or owner, said at the name.
     error: Option<SharedString>,
+    /// What puts it right, beside what is wrong: its words, and what it does.
+    fix: Option<(SharedString, Then)>,
     on_owner: Option<Named>,
     on_name: Option<Named>,
     on_visibility: Option<OnVisibility>,
@@ -77,6 +79,7 @@ impl NewRepositoryFields {
             name: name.into(),
             visibility,
             error: None,
+            fix: None,
             on_owner: None,
             on_name: None,
             on_visibility: None,
@@ -87,6 +90,16 @@ impl NewRepositoryFields {
     /// What is wrong with its name or owner, said at the name.
     pub fn error(mut self, error: Option<SharedString>) -> NewRepositoryFields {
         self.error = error;
+        self
+    }
+
+    /// A button beside what is wrong, to put it right: read where it can go again, say.
+    pub fn fix(
+        mut self,
+        words: impl Into<SharedString>,
+        on: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> NewRepositoryFields {
+        self.fix = Some((words.into(), Rc::new(on)));
         self
     }
 
@@ -202,13 +215,21 @@ impl RenderOnce for NewRepositoryFields {
                 el(&STYLES, "ownerName")
                     .element(owner)
                     .child(el(&STYLES, "slash").tag("span").text("/"))
-                    .child(el(&STYLES, "nameField").tag("input").styling(name)),
+                    // The field keeps its own padding: the class only says how wide it is.
+                    .child(el(&STYLES, "nameField").element(name.w_full())),
             )
             .element(visibility)
             .children(self.error.map(|error| {
-                el(&STYLES, "fieldsError")
-                    .tag("p")
-                    .styling(Problem::new(sub(&id, "error"), error).size(ProblemSize::Small))
+                let mut problem = Problem::new(sub(&id, "error"), error).size(ProblemSize::Small);
+                if let Some((words, on)) = self.fix {
+                    problem = problem.action(
+                        Button::new(sub(&id, "fix"), words)
+                            .size(ButtonSize::Small)
+                            .variant(ButtonVariant::Quiet)
+                            .on_click(move |_, window, cx| on(window, cx)),
+                    );
+                }
+                el(&STYLES, "fieldsError").tag("p").styling(problem)
             }))
     }
 }

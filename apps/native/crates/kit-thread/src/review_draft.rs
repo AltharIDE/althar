@@ -376,7 +376,7 @@ impl ReviewDraft {
             .state(State::Focus, focused)
             .state(
                 State::FocusVisible,
-                focused && window.last_input_was_keyboard(),
+                focused && althar_kit::control::focus_shows(window),
             )
             // an element of its own, not the card's: the card goes as it comes
             .on(div()

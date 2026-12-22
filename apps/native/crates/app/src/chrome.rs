@@ -25,9 +25,8 @@ use althar_shell::windows::desktop::{
 };
 use althar_window::views::WindowChrome;
 use gpui_kit::{
-    App, Bounds, CursorStyle, Decorations, Div, InteractiveElement, MouseButton, ParentElement,
-    Pixels, Point, ResizeEdge, Size, Styled, TitlebarOptions, Window, WindowDecorations, canvas,
-    div, point, px,
+    App, Bounds, CursorStyle, Div, InteractiveElement, MouseButton, ParentElement, Pixels, Point,
+    ResizeEdge, Size, Styled, TitlebarOptions, Window, WindowDecorations, canvas, div, point, px,
 };
 
 /// How long the first window waits for the desktop's word, as Electron's does: what is said after is followed.
@@ -156,7 +155,10 @@ pub fn without_frame(window: &Window) {
     use x11rb::protocol::xproto::{ConnectionExt as _, PropMode};
     use x11rb::wrapper::ConnectionExt as _;
 
-    if matches!(window.window_decorations(), Decorations::Client { .. }) {
+    if matches!(
+        window.window_decorations(),
+        gpui_kit::Decorations::Client { .. }
+    ) {
         return;
     }
     let id = match HasWindowHandle::window_handle(window).map(|handle| handle.as_raw()) {
