@@ -57,6 +57,8 @@ pub type MakesSettings =
 pub struct Rooms {
     pub settings: MakesSettings,
     pub automations: Entity<AutomationsScreen>,
+    /// The app's own preferences.
+    pub preferences: Rc<PreferenceStore>,
     /// The window's tabs, which keep the view each project was last on.
     pub tabs: Tabs,
     /// What the person set for this computer.
@@ -135,7 +137,8 @@ impl ProjectScreen {
                 model.conversation().clone(),
                 &scope,
             );
-            cx.new(|cx| BoardScreen::new(project_id, live, goes, saved, room, cx))
+            let preferences = rooms.preferences.clone();
+            cx.new(|cx| BoardScreen::new(project_id, live, goes, saved, room, &preferences, cx))
         };
         let foot = {
             cx.new(|cx| {

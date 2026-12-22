@@ -2,10 +2,11 @@ import { mkdirSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { expect, test } from '@playwright/test'
+import { test } from '@playwright/test'
 
 import { repository } from '../tests/repository'
-import { launch, openFirstProject, showPanes, sizeWindow, startTask, still, toConversation } from './support'
+import { expect, launch } from './driver/driver'
+import { openFirstProject, showPanes, startTask, toConversation } from './driver/flows'
 
 /*
  * Memory critical (ALTHAR_FAKE_PRESSURE), one agent may work of the person's
@@ -18,10 +19,11 @@ test('says in Up next and on a held task what memory holds back, and starts one 
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
   const projects = join(home, 'Projects')
   mkdirSync(projects)
-  const { electronApp, page } = await launch(home, { ALTHAR_FAKE_PRESSURE: 'memory' })
+  const app = await launch(home, { ALTHAR_FAKE_PRESSURE: 'memory' })
+  const page = app.window
   try {
-    await electronApp.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setSize(1440, 900))
-    await openFirstProject(electronApp, page, repository(projects))
+    await page.setSize(1440, 900)
+    await openFirstProject(app, repository(projects))
     // The person's number: three at a time.
     await page.getByRole('button', { name: /^Althar settings/ }).click()
     const settings = page.getByRole('dialog', { name: 'Quick settings' })
@@ -54,20 +56,20 @@ test('says in Up next and on a held task what memory holds back, and starts one 
     await showPanes(page, { conversation: false, board: true })
     const next = page.getByRole('region', { name: 'The project’s work' }).getByRole('region', { name: 'Up next' })
     await expect(next.getByText('Held back until memory frees up')).toBeVisible()
-    await expect(next.locator('[data-row]')).toContainText([
-      'Add a worker as easily as connecting a workspace',
-      'Show receipts in the customer portal',
-    ])
+    const rows = next.getByRole('listitem')
+    await expect(rows).toHaveCount(2)
+    await expect(rows.nth(0)).toContainText('Add a worker as easily as connecting a workspace')
+    await expect(rows.nth(1)).toContainText('Show receipts in the customer portal')
     await expect(next.getByText(/agents? busy/)).toHaveCount(0)
     // Nothing pointed at or focused from the layout menu: the board as it stands.
     await page.mouse.move(800, 600)
-    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
-    await still(page)
-    await page.screenshot({ path: 'test-results/held-back-board-light.png', scale: 'css', animations: 'disabled' })
-    await page.evaluate(() => document.documentElement.setAttribute('data-theme', 'dark'))
-    await still(page)
-    await page.screenshot({ path: 'test-results/held-back-board-dark.png', scale: 'css', animations: 'disabled' })
-    await page.evaluate(() => document.documentElement.setAttribute('data-theme', 'light'))
+    await page.blur()
+    await page.still()
+    await page.screenshot({ path: 'test-results/held-back-board-light.png', animations: 'disabled' })
+    await page.emulate({ colorScheme: 'dark' })
+    await page.still()
+    await page.screenshot({ path: 'test-results/held-back-board-dark.png', animations: 'disabled' })
+    await page.emulate({ colorScheme: 'light' })
 
     // How many may work, of the number, opens This Mac from the bar: the same agents, and why fewer.
     await next.getByRole('button', { name: '1 of 3 at a time' }).click()
@@ -76,21 +78,21 @@ test('says in Up next and on a held task what memory holds back, and starts one 
     await expect(load).toHaveCount(0)
 
     // Narrow, its words stay whole.
-    await sizeWindow(electronApp, page, 900, 760)
-    await still(page)
-    await next.screenshot({ path: 'test-results/held-back-narrow.png', scale: 'css', animations: 'disabled' })
-    await sizeWindow(electronApp, page, 1440, 900)
+    await page.setSize(900, 760)
+    await page.still()
+    await next.screenshot({ path: 'test-results/held-back-narrow.png', animations: 'disabled' })
+    await page.setSize(1440, 900)
 
     // The first held starts anyway from its row: in Running at once, and at work.
     // Reached by its title, from the keyboard: its line turns into Start anyway as it does under the pointer.
-    const first = next.locator('[data-row]').filter({ hasText: 'Add a worker as easily as connecting a workspace' })
+    const first = rows.filter({ hasText: 'Add a worker as easily as connecting a workspace' })
     await first.getByRole('button', { name: 'Add a worker as easily as connecting a workspace', exact: true }).focus()
-    await still(page)
-    await next.screenshot({ path: 'test-results/held-back-start-anyway.png', scale: 'css', animations: 'disabled' })
+    await page.still()
+    await next.screenshot({ path: 'test-results/held-back-start-anyway.png', animations: 'disabled' })
     await first.getByRole('button', { name: 'Start anyway' }).click()
     const running = page.getByRole('region', { name: 'The project’s work' }).getByRole('region', { name: 'Running' })
     await expect(running.getByRole('button', { name: 'Add a worker as easily as connecting a workspace', exact: true })).toBeVisible()
-    await expect(next.locator('[data-row]')).toHaveCount(1)
+    await expect(rows).toHaveCount(1)
     // Two at work now: still one may for now, so the other is held back yet.
     await expect(next.getByText('Held back until memory frees up')).toBeVisible()
 
@@ -104,13 +106,13 @@ test('says in Up next and on a held task what memory holds back, and starts one 
     const behind = page.getByRole('dialog', { name: 'Behind this task' })
     await expect(behind.getByText('Until memory frees up')).toBeVisible()
     await page.mouse.move(800, 300)
-    await still(page)
-    await page.screenshot({ path: 'test-results/held-back-task.png', scale: 'css', animations: 'disabled' })
+    await page.still()
+    await page.screenshot({ path: 'test-results/held-back-task.png', animations: 'disabled' })
     await behind.getByRole('button', { name: 'Start anyway' }).click()
     // At once, and as the runtime starts it: no longer held back.
     await expect(header.getByText('Held back until memory frees up')).toHaveCount(0)
     await expect(chip).toHaveCount(0)
   } finally {
-    await electronApp.close()
+    await app.close()
   }
 })
