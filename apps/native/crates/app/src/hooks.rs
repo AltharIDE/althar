@@ -54,7 +54,10 @@
 //! - `drag files <x> <y> ["<path>", …]`, `drop files <x> <y>`: files on disk held over a point of the window, then let go,
 //!   as from the file manager;
 //! - `copy files ["<path>", …]`: files on the clipboard, as the file manager's Copy puts them there;
-//! - `clipboard`: the words on the clipboard.
+//! - `clipboard`: the words on the clipboard;
+//! - `save into <path>`: the folder what is saved goes in from now on, under the name its dialog offers
+//!   (`dialog.showSaveDialog` replaced);
+//! - `saves`: where each save was offered to go, in order.
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -101,6 +104,17 @@ type Line = (String, async_channel::Sender<String>);
 
 /// The folders the folder picker answers with, once a spec has said (`choose folder`).
 static CHOSEN: Mutex<Option<Vec<PathBuf>>> = Mutex::new(None);
+
+/// The folder saves go in, once a spec has said (`save into`), and where each was offered to go.
+static SAVES: Mutex<Option<(PathBuf, Vec<PathBuf>)>> = Mutex::new(None);
+
+/// Where a save goes in a test build, where a spec has said: its dialog, which would open on `offered`, isn't.
+pub fn saved_into(offered: &std::path::Path) -> Option<PathBuf> {
+    let mut saves = SAVES.lock().ok()?;
+    let (into, all) = saves.as_mut()?;
+    all.push(offered.to_owned());
+    Some(into.clone())
+}
 
 /// What the folder picker answers in a test build, where a spec has said (`choose folder`): the shell's picker asks it
 /// before the system's, as Electron's main has its dialog replaced.
@@ -304,6 +318,19 @@ async fn run(
 ) -> String {
     let words: Vec<&str> = line.split_whitespace().collect();
     // Paths can hold spaces: the rest of the line is a JSON list of them, or one path.
+    if let Some(into) = line.trim().strip_prefix("save into ") {
+        if let Ok(mut saves) = SAVES.lock() {
+            *saves = Some((into.into(), Vec::new()));
+        }
+        return said(Ok(json!({ "into": into })));
+    }
+    if line.trim() == "saves" {
+        let offered = SAVES
+            .lock()
+            .ok()
+            .and_then(|saves| Some(saves.as_ref()?.1.clone()));
+        return said(Ok(json!({ "offered": offered.unwrap_or_default() })));
+    }
     if let Some(rest) = line.trim().strip_prefix("choose folder") {
         let answer = chosen(rest).map(|folders| {
             let said = json!({ "folders": folders });
@@ -637,6 +664,9 @@ fn element(element: &ElementSnapshot, node: Option<&observe::Node>) -> Value {
         if !node.lines.is_empty() {
             said["from"] = node.lines.start.into();
             said["to"] = node.lines.end.into();
+        }
+        if node.node.is_read_only() {
+            said["readOnly"] = true.into();
         }
         // A part whose focus is another's says where that is, there or not.
         if node.focused || node.said.as_ref().is_some_and(|said| said.focus.is_some()) {

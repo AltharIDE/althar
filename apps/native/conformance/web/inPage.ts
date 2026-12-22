@@ -40,6 +40,29 @@ export interface Line {
 }
 
 /*
+ * Has every picture load as one a person waits for does, before any of the page's scripts run, so a story whose
+ * pictures ease in does in every capture. A picture is complete to the page once a load of it was heard, not as soon
+ * as the browser has it: one in its memory cache may be complete as it mounts in one capture and not in the next.
+ */
+export const loadPictures = () => {
+  const heard = new Set<string>()
+  const complete = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, 'complete')!
+  document.addEventListener(
+    'load',
+    ({ target }) => {
+      if (target instanceof HTMLImageElement) heard.add(target.currentSrc)
+    },
+    true,
+  )
+  Object.defineProperty(HTMLImageElement.prototype, 'complete', {
+    configurable: true,
+    get(this: HTMLImageElement) {
+      return (complete.get!.call(this) as boolean) && (this.naturalWidth === 0 || heard.has(this.currentSrc))
+    },
+  })
+}
+
+/*
  * Counts the frames the page asks for, before any of its scripts run: a page that keeps asking, frame after frame, is
  * animating from script, which settling Web Animations can't stop. The page's own frames are counted; the capture
  * waits on the browser's, which it keeps aside.

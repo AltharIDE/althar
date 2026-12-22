@@ -364,7 +364,7 @@ impl RenderOnce for Dialog {
             cx,
         );
         let Some(leaving) = leaving else {
-            return WithOverlay::new(div(), None, tokens::Z_DIALOG);
+            return WithOverlay::new(div().absolute(), None, tokens::Z_DIALOG);
         };
         let live = leaving.box_.live;
         let (scale, opacity, scrim) = match live {
@@ -515,16 +515,34 @@ impl RenderOnce for Dialog {
         }
         .children(actions);
         dialog.style().refine(&self.style);
+        // `.dialog`'s own transform, which centres it: half its width back.
+        let moves = crate::observe::Moves {
+            opacity,
+            scale,
+            shift: [0., 0., -0.5, 0.],
+            ..Default::default()
+        };
         let dialog = match live {
             // Radix's dialog says nothing of being modal (no `aria-modal`): it hides the page instead, which GPUI can't.
             true => {
                 crate::observe::say(crate::observe::Said {
                     modal: true,
+                    part: Some("dialog"),
+                    moves: Some(moves),
                     ..Default::default()
                 });
                 dialog.observe().into_any_element()
             }
-            false => dialog.into_any_element(),
+            // Its copy going is another of its class, as the web's is.
+            false => {
+                crate::observe::say(crate::observe::Said {
+                    moves: Some(moves),
+                    ..Default::default()
+                });
+                let dialog = dialog.going_part("dialog").into_any_element();
+                crate::observe::unsay();
+                crate::observe::still_copy(dialog)
+            }
         };
         let dialog = match self.on_submit.clone().filter(|_| live) {
             Some(submit) => Provide::new(Rc::new(Form { submit }), dialog).into_any_element(),
@@ -539,17 +557,20 @@ impl RenderOnce for Dialog {
             .left_0()
             .w(viewport.width)
             .h(viewport.height)
-            .child(
-                div()
+            .child({
+                let drawn = div()
                     .absolute()
                     .top_0()
                     .left_0()
                     .size_full()
                     .bg(colour(theme.scrim))
-                    .opacity(scrim)
-                    // `.overlay`, the scrim, as the web's motion capture names it.
-                    .part("overlay"),
-            )
+                    .opacity(scrim);
+                // `.overlay`, the scrim, as the web's motion capture names it.
+                match live {
+                    true => drawn.part("overlay"),
+                    false => drawn.going_part("overlay"),
+                }
+            })
             .child(
                 div()
                     .absolute()
@@ -573,7 +594,12 @@ impl RenderOnce for Dialog {
             .when(live, |overlay| overlay.occlude());
         // What opens inside it is opened from its layer.
         let overlay = InLayer::new(layer, overlay);
-        WithOverlay::new(div(), Some(overlay.into_any_element()), tokens::Z_DIALOG)
+        // A portal leaves nothing where it was drawn from, nor a gap beside it.
+        WithOverlay::new(
+            div().absolute(),
+            Some(overlay.into_any_element()),
+            tokens::Z_DIALOG,
+        )
     }
 }
 
