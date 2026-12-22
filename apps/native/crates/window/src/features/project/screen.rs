@@ -24,7 +24,7 @@ use super::model::ProjectModel;
 use super::room::ProjectRoom;
 use super::rooms::{HomeRoom, Pane, Room, home_of, shown_of, toggled};
 use super::runs::{have_of, runs_of};
-use super::talk_view::{Said, TalkScreen, move_failed};
+use super::talk_view::{Said, ShowsTalk, TalkScreen, move_failed};
 use super::view::{On, ProjectIntent, ProjectShown, project};
 use crate::features::automations::view::AutomationsScreen;
 use crate::features::board::folds::BoardPlace;
@@ -119,7 +119,7 @@ pub struct ProjectScreen {
     shown: bool,
     /// Its board is read, or said why it can't be.
     ready: bool,
-    _saying: Option<[Subscription; 2]>,
+    _saying: Option<[Subscription; 3]>,
     _telling: Task<()>,
     _observing: [Subscription; 7],
     _asked: Option<Subscription>,
@@ -302,7 +302,13 @@ impl ProjectScreen {
             });
             // Its conversation read, it takes the words that waited for it.
             let reading = cx.observe(&talk, |this, _, cx| this.claim(cx));
-            self._saying = Some([saying, reading]);
+            // A message found by a search is shown in the conversation, in the whole room.
+            let showing = cx.subscribe(&talk, |this, _, _: &ShowsTalk, cx| {
+                if this.room != Room::Talk {
+                    this.asked(ProjectIntent::Room(Room::Talk), cx);
+                }
+            });
+            self._saying = Some([saying, reading, showing]);
             let room = talk.read(cx).model().plans().room().clone();
             let me = cx.entity().downgrade();
             self.runs = Some(runs_of(

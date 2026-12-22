@@ -11,7 +11,7 @@ use althar_client::elsewhere::model::{
     ConnectionState, HostReleaseNews, RemoteWorkspace, WorkspaceUpdateCheck, WorkspaceUpdated,
 };
 use althar_shell::services::Services;
-use althar_shell::workspaces::release::{find_release, newest_host_version};
+use althar_shell::workspaces::release::{find_newest_release, newest_host_version};
 use althar_shell::workspaces::run::{Cancel, run_program};
 use althar_shell::workspaces::update::WorkspaceUpdates;
 use althar_window::features::workspaces::updating::UpdateHost;
@@ -45,10 +45,9 @@ impl AppUpdates {
         let ssh = ssh_program(tools.as_deref());
         let (source, cancel) = (Arc::new(Source::here()), Cancel::new());
         let releases = source.clone();
-        // Asked for no API of this app's: a release that needs a newer one is said so, never passed over for an older.
         let latest = Box::leak(Box::new(move |arch: &str, cancel: &Cancel, _: Duration| {
             releases
-                .with(|source| find_release(arch, source, cancel, None))
+                .with(|source| find_newest_release(arch, source, cancel))
                 .map_err(|problem| problem.message())
         }));
         let claim = claims(ssh.clone(), owners, name, services.clone());
