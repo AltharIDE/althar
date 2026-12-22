@@ -156,6 +156,8 @@ pub struct Span {
     host: Option<AnyElement>,
     /// The element it is, where its words can be selected.
     pub(crate) standing: Option<Stand>,
+    /// Whether its words are drawn alone, as a pseudo-element's are: no text of the document's.
+    pub(crate) drawn_alone: bool,
 }
 
 impl Span {
@@ -636,6 +638,8 @@ struct Core {
     pieces: Vec<Piece>,
     /// Where each thing the context was given is in the text ([`InlineLayout::items`]).
     items: Vec<Range<usize>>,
+    /// Which of the text is drawn alone ([`Span::drawn_alone`]).
+    drawn_alone: Vec<Range<usize>>,
     stretches: Vec<Stretch>,
     atoms: Vec<AtomBox>,
     stops: Vec<Stop>,
@@ -1118,6 +1122,7 @@ impl Core {
                 spans: Vec::new(),
                 pieces: Vec::new(),
                 items: Vec::new(),
+                drawn_alone: Vec::new(),
                 stretches: Vec::new(),
                 atoms: Vec::new(),
                 stops: Vec::new(),
@@ -1138,18 +1143,28 @@ impl Core {
             after_space: true,
         };
         reader.style(root, white_space, inline.word_break);
+        let mut alone = false;
         for item in std::mem::take(&mut inline.items) {
             let from = reader.core.text.len();
             match item {
-                Item::Text(words) => reader.words(&words),
+                Item::Text(words) => {
+                    reader.words(&words);
+                    if alone {
+                        reader.core.drawn_alone.push(from..reader.core.text.len());
+                    }
+                }
                 Item::Open(mut span) => {
+                    alone = span.drawn_alone;
                     let host = span.host.take();
                     reader.open(&span);
                     if let Some(host) = host {
                         inline.hosts.push((reader.open, host, reader.inherits()));
                     }
                 }
-                Item::Close => reader.close(),
+                Item::Close => {
+                    alone = false;
+                    reader.close();
+                }
                 Item::Break => {
                     reader.piece(Kind::Break, "\n", reader.open);
                     reader.after_space = true;
@@ -2836,6 +2851,35 @@ fn record(core: &Core, line: &LineBox, kept: usize, window: &mut Window) {
         whole.replace('\u{fffc}', " ").into()
     });
     painted.push(joined.clone());
+    #[cfg(feature = "test-support")]
+    if !core.drawn_alone.is_empty() {
+        let alone = |at: usize| core.drawn_alone.iter().any(|range| range.contains(&at));
+        let start = (line.frags.iter()).find_map(|frag| match &frag.part {
+            Part::Text { range, .. } => Some(range.start),
+            Part::Atom(_) => None,
+        });
+        let end = (line.frags.iter().rev()).find_map(|frag| match &frag.part {
+            Part::Text { range, .. } => Some(range.end),
+            Part::Atom(_) => None,
+        });
+        let end = match line.ellipsis {
+            Some(_) => Some(core.text.len()),
+            None => end,
+        };
+        if let (Some(start), Some(end)) = (start, end)
+            && (start..end).any(alone)
+        {
+            let said: String = (core.text.get(start..end).unwrap_or_default())
+                .char_indices()
+                .filter(|(at, _)| !alone(start + at))
+                .map(|(_, letter)| match letter {
+                    '\u{fffc}' => ' ',
+                    letter => letter,
+                })
+                .collect();
+            crate::observe::set_said(&joined, &said);
+        }
+    }
     #[cfg(feature = "test-support")]
     if line.ellipsis.is_none() && (line.frags.iter()).any(|frag| matches!(frag.part, Part::Atom(_)))
     {

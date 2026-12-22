@@ -686,6 +686,7 @@ fn pseudo_span(css: &Css, own: Type, pieces: &mut Vec<Piece>) {
     };
     let under = own.under(css);
     let mut span = css.apply_text(css.apply_box(Span::new(), under.font), under.font);
+    span.drawn_alone = true;
     if let Some(align) = css.vertical_align {
         span = span.vertical_align(align.of(under.font, under.line.px(under.font)));
     }
@@ -4217,13 +4218,19 @@ mod tests {
             },
         );
         // Each element the engine draws takes the lines painted inside it, which the record gives back.
-        let lines: Vec<String> = cx.update(|window, _| {
+        let lines: Vec<(String, Option<String>)> = cx.update(|window, _| {
             crate::observe::painted_text(window)
                 .into_iter()
-                .map(|line| line.text.to_string())
+                .map(|line| (line.text.to_string(), crate::observe::whole_of(&line)))
                 .collect()
         });
-        assert!(lines.iter().any(|line| line == "·now"), "{lines:?}");
+        // Drawn, and no text of the document's.
+        let now = lines.iter().find(|(drawn, _)| drawn == "·now");
+        assert_eq!(
+            now.map(|(_, said)| said.as_deref()),
+            Some(Some("now")),
+            "{lines:?}"
+        );
     }
 
     /// A notice drawn from its module is laid out as the module says: its padding, its gap, its mark's place.
