@@ -23,7 +23,7 @@ use gpui_kit::{
 use crate::primitives::handlers::{On, Then};
 use crate::{
     aria::HasPopup,
-    primitives::{Button, IconButton},
+    primitives::{ActionButton, Button, IconButton},
 };
 use serde::Deserialize;
 
@@ -892,6 +892,22 @@ pub trait Opener: 'static {
 }
 
 impl Opener for Button {
+    fn opening(self, opening: Opening) -> (AnyElement, bool) {
+        let mut button = self.track_focus(&opening.focus);
+        if let Some(popup) = opening.popup {
+            button = button.has_popup(popup);
+        }
+        if let Some(expanded) = opening.expanded {
+            button = button.expanded(expanded);
+        }
+        if let Some(description) = opening.description {
+            button = button.description(description);
+        }
+        (button.into_any_element(), true)
+    }
+}
+
+impl Opener for ActionButton {
     fn opening(self, opening: Opening) -> (AnyElement, bool) {
         let mut button = self.track_focus(&opening.focus);
         if let Some(popup) = opening.popup {
