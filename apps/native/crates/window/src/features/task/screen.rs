@@ -61,6 +61,8 @@ use super::standing::{
     waits_as_read,
 };
 use super::stuck_view::StuckBy;
+use crate::features::browser::host::opens;
+use crate::features::browser::opener::{ConversationRuns, PageRun, run_cards_of};
 use crate::features::canvases::model::OpenCanvas;
 use crate::features::canvases::view::{CanvasDraft, CanvasScreen};
 use crate::features::runs::dialogs_view::{RunDialog, RunDialogs};
@@ -72,6 +74,7 @@ use crate::model::{Scope, State};
 use crate::models::{Earlier, task_of_thread};
 use crate::navigation::{At, Place, ProjectSearch};
 use crate::shared::calls::reply_of;
+use crate::shared::cards::run_of::RunOpen;
 use crate::shared::code::bench::{BENCH, BenchWidth};
 use crate::shared::code::view::CodeBeside;
 use crate::shared::composer::drafts::{Drafts, draft_key};
@@ -337,6 +340,37 @@ impl TaskScreen {
         self.holds.set(keys);
     }
 
+    /// Opens an address of the conversation's: a run's beside it, a link where the person has links open. The run to
+    /// start again, where the link is to one of the task's that has stopped.
+    fn opens_address(&self, url: &str, run: Option<RunOpen>, cx: &mut App) -> Option<PageRun> {
+        let task_id = self.model.head().map(|head| head.task.id.clone());
+        self.with_runs(|runs| opens(task_id.as_deref(), url, run, runs, cx))
+    }
+
+    /// What the conversation has of runs, for the page beside it; none before it is read.
+    pub fn with_runs<R>(&self, of: impl FnOnce(Option<&ConversationRuns<'_>>) -> R) -> R {
+        let Some(head) = self.model.head() else {
+            return of(None);
+        };
+        of(Some(&ConversationRuns {
+            launches: &head.task.launches,
+            project_id: Some(&head.project.id),
+            cards: &run_cards_of(&self.model.items()),
+            again: true,
+        }))
+    }
+
+    /// Runs one of the task's runs again where it ran: whether it went.
+    pub fn runs_again(&self, run: &RunOpen) -> BoxedLocal<bool> {
+        self.model.runs_project(run.runnable_id.as_deref())
+    }
+
+    /// Asks the lead, in the person's words.
+    pub fn asks_lead(&self, words: &str, cx: &mut App) {
+        self.composer
+            .update(cx, |composer, cx| composer.submit(words, false, cx));
+    }
+
     /// Shows `view` beside the conversation, or nothing.
     pub fn set_beside(&mut self, view: Option<AnyView>, cx: &mut Context<TaskScreen>) {
         self.beside = view;
@@ -551,7 +585,14 @@ impl TaskScreen {
             ThreadAct::DropChange(change) => model.drop_change(&change),
             // Which editor opens files here comes with the window's editors (`useEditors`).
             ThreadAct::OpenFile(_) => {}
-            ThreadAct::OpenUrl(url) => cx.open_url(&url),
+            ThreadAct::OpenUrl(url) => {
+                if let Some(again) = self.opens_address(&url, None, cx) {
+                    model.run_project(again.opened.runnable_id.as_deref());
+                }
+            }
+            ThreadAct::OpenRun(url, run) => {
+                self.opens_address(&url, Some(run), cx);
+            }
         }
         cx.notify();
     }

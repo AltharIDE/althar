@@ -10,7 +10,7 @@ use althar_kit::primitives::{Edge, ResizeHandle, ResizeHandleProps};
 use althar_store::wire::CollectionKey;
 use althar_words::words;
 use gpui_kit::{
-    AnyElement, App, AppContext, Context, Entity, IntoElement, Keystroke, Render, Styled,
+    AnyElement, AnyView, App, AppContext, Context, Entity, IntoElement, Keystroke, Render, Styled,
     Subscription, Task, Window, div,
 };
 use jiff::Timestamp;
@@ -23,7 +23,7 @@ use super::view::{On, ProjectIntent, ProjectShown, project};
 use crate::features::automations::view::AutomationsScreen;
 use crate::features::board::lanes::{lanes_of, yours_of};
 use crate::features::board::needs::{first_need_of, needs_of};
-use crate::features::board::screen::{BoardScreen, TeamWays};
+use crate::features::board::screen::{BoardScreen, Talk, TeamWays};
 use crate::features::project_settings::page::{AskCoordinator, ProjectSettingsScreen};
 use crate::features::runs::model::with_ask;
 use crate::features::runs::running_view::RunsView;
@@ -90,7 +90,7 @@ pub struct ProjectScreen {
     ready: bool,
     _saying: Option<[Subscription; 2]>,
     _telling: Task<()>,
-    _observing: [Subscription; 3],
+    _observing: [Subscription; 4],
     _asked: Option<Subscription>,
 }
 
@@ -122,6 +122,12 @@ impl ProjectScreen {
             cx.observe(&board, |this: &mut ProjectScreen, board, cx| {
                 this.ready = board.read(cx).ready();
                 cx.notify();
+            }),
+            // Asked from the board, the coordinator's composer takes the keys, whichever pane it is under.
+            cx.subscribe(&board, |this: &mut ProjectScreen, _, _: &Talk, cx| {
+                if let Some(talk) = this.talk.clone() {
+                    talk.update(cx, |talk, cx| talk.focus_composer(cx));
+                }
             }),
             cx.observe(&rooms.automations, |_, _, cx| cx.notify()),
         ];
@@ -332,6 +338,45 @@ impl ProjectScreen {
         if wanted {
             self.asked(ProjectIntent::Room(Room::Talk), cx);
         }
+    }
+
+    /// The coordinator's conversation, once its thread is known.
+    pub fn talk(&self) -> Option<&Entity<TalkScreen>> {
+        self.talk.as_ref()
+    }
+
+    /// What is open beside the coordinator's conversation.
+    pub fn beside(&self, cx: &App) -> Option<AnyView> {
+        self.talk.as_ref()?.read(cx).beside().cloned()
+    }
+
+    /// Shows `view` beside the coordinator's conversation: the project goes to its conversation, the board stepping
+    /// aside for it, and comes back to what was there before once it closes, even after Althar starts again. Whether it
+    /// does: not before the conversation is known.
+    pub fn set_beside(&mut self, view: Option<AnyView>, cx: &mut Context<ProjectScreen>) -> bool {
+        let Some(talk) = self.talk.clone() else {
+            return false;
+        };
+        let before = format!("althar.before.{}", self.model.project_id());
+        let opens = view.is_some();
+        let was = talk.read(cx).beside().is_some();
+        talk.update(cx, |talk, cx| talk.set_beside(view, cx));
+        if opens {
+            if self.room != Room::Talk {
+                self.saved.set(&before, self.room.as_str());
+                self.asked(ProjectIntent::Room(Room::Talk), cx);
+            }
+        } else if was {
+            let kept = self.saved.get(&before);
+            self.saved.remove(&before);
+            let back = [Room::Both, Room::Board]
+                .into_iter()
+                .find(|room| kept.as_deref() == Some(room.as_str()));
+            if let Some(back) = back.filter(|_| self.room == Room::Talk) {
+                self.asked(ProjectIntent::Room(back), cx);
+            }
+        }
+        true
     }
 
     /// It shows, or no longer does: its panes are told, each as the layout shows it.

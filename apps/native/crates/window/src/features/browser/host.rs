@@ -18,6 +18,11 @@ pub trait PageHost {
     /// Shows the owner's page beside its conversation at `address`, with the run it is of, where it is one's. Whether it
     /// does: not where this computer can draw no page, or the owner gets none.
     fn beside(&self, owner: &str, address: &str, run: Option<&RunOpen>, cx: &mut App) -> bool;
+    /// Runs a run of the conversation's again, which the page beside it shows starting at once, and goes on to where it
+    /// was at `address` once it answers. Whether it does: not where nothing shows its page.
+    fn again(&self, _: &str, _: &PageRun, _: &str, _: &mut App) -> bool {
+        false
+    }
     /// Opens a conversation's link in the person's browser: plain http to the web too, as a thread's link may.
     fn outside(&self, address: &str, cx: &mut App);
     /// Draws a version of a canvas, a page or boards; none where this computer can draw no page.
@@ -145,6 +150,23 @@ pub fn open_run(
     go(owner, address, goes, cx);
 }
 
+/// Opens an address pressed in a conversation: `run`'s own, or a link's.
+pub fn opens(
+    owner: Option<&str>,
+    address: &str,
+    run: Option<RunOpen>,
+    runs: Option<&ConversationRuns<'_>>,
+    cx: &mut App,
+) -> Option<PageRun> {
+    match run {
+        Some(run) => {
+            open_run(owner, address, Some(run), runs, cx);
+            None
+        }
+        None => open_link(owner, address, runs, cx),
+    }
+}
+
 fn go(owner: Option<&str>, address: &str, goes: Goes, cx: &mut App) -> Option<PageRun> {
     let host = host(cx);
     let (run, again) = match goes {
@@ -163,7 +185,11 @@ fn go(owner: Option<&str>, address: &str, goes: Goes, cx: &mut App) -> Option<Pa
         outside(host, address, cx);
         return None;
     }
-    again
+    // Its page says it, where there is one; else the conversation runs it.
+    again.filter(|run| match (&host, owner) {
+        (Some(host), Some(owner)) => !host.again(owner, run, address, cx),
+        _ => true,
+    })
 }
 
 fn outside(host: Option<Rc<dyn PageHost>>, address: &str, cx: &mut App) {

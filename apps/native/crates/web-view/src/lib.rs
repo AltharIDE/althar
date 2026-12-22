@@ -16,7 +16,9 @@ mod keys;
 mod pane;
 
 pub use canvas::CanvasPage;
-pub use pane::{PagePane, bar_address, device_box, keep_words, line_words, viewport_options};
+pub use pane::{
+    Act, AskLead, Over, PagePane, bar_address, device_box, keep_words, line_words, viewport_options,
+};
 
 use std::sync::Arc;
 use std::time::Duration;

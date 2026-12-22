@@ -434,7 +434,9 @@ impl RenderOnce for HoverCard {
         }
 
         // Focus opens it at once, unless a press on it brought the focus; focus leaving shuts it.
-        let focused = trigger_focus.is_focused(window);
+        // Focus of any part of what it describes, as focus is heard from inside it on the web.
+        let around = focus_handle(&(id.clone(), "around").into(), window, cx);
+        let focused = trigger_focus.is_focused(window) || around.contains_focused(window, cx);
         let (was_focused, pressed) = {
             let kept = card_kept.read(cx);
             (kept.focused, kept.pressed)
@@ -483,6 +485,7 @@ impl RenderOnce for HoverCard {
             focus: trigger_focus.clone(),
         });
         let trigger = Trigger::new(trigger, anchor.clone())
+            .around(&around)
             .kept(hovered, pressed_cell)
             .on_hover({
                 let (changer, card_kept, delays) =

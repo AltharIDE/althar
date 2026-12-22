@@ -1,8 +1,7 @@
 //! The Run button and, on the project, where it runs beside it (`Runs.tsx`), over [`Running`], with the dialogs they
 //! open. A project's header and a task's bar draw the same.
 //!
-//! Not ported: a terminal from the list, until the window has its foot; and a run's address opens in the person's
-//! browser until the page beside the conversation is.
+//! Not ported: a terminal from the list, until the window has its foot.
 
 use std::rc::Rc;
 
@@ -19,6 +18,8 @@ use gpui_kit::{AnyElement, App, IntoElement as _, Window};
 use super::dialogs_view::{RunDialog, RunDialogs};
 use super::places::{BranchChoice, PlaceKind, RunPlace, Target, TargetRun};
 use super::running::{Have, Running};
+use crate::features::browser::host::open_run;
+use crate::features::browser::opener::run_opened_of;
 use crate::features::settings::choices::alike;
 
 type OnConnect = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -244,12 +245,15 @@ impl RunsView {
             self.running.clone(),
         );
         let (adds, edits) = (self.dialogs.clone(), self.dialogs.clone());
+        let owner = self.running.owner().to_owned();
         RunButton::new("run", props)
             .on_run(move |id, _, _| runs.runs(id))
             .on_stop(move |id, _, _| stops.stops(id))
             .on_open(move |id, _, cx| {
-                if let Some(url) = opens.live(id).and_then(|launch| launch.url) {
-                    cx.open_url(&url);
+                // Beside the conversation on screen; the person's browser where it can have no page.
+                let Some(launch) = opens.live(id) else { return };
+                if let Some(url) = &launch.url {
+                    open_run(Some(&owner), url, Some(run_opened_of(&launch)), None, cx);
                 }
             })
             .on_clear(move |id, _, _| clears.clears(id))

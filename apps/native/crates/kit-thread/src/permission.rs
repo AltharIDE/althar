@@ -1195,6 +1195,9 @@ struct StackKept {
 
 type OnEach = Rc<dyn Fn(&PermissionRequest, &PermissionAnswer, &mut Window, &mut App)>;
 
+/// What a request of a stack says under it, as [`Permission::held`] does for one alone.
+type HeldOf = Rc<dyn Fn(&PermissionRequest) -> Option<AnyElement>>;
+
 /// Several waiting at once, as a stack: one at a time, the rest showing underneath.
 #[derive(IntoElement)]
 pub struct Permissions {
@@ -1204,6 +1207,7 @@ pub struct Permissions {
     on_answer: Option<OnEach>,
     on_undo: Option<OnEach>,
     focus_on_mount: Option<FocusOnMount>,
+    held: Option<HeldOf>,
     text: PermissionText,
 }
 
@@ -1220,6 +1224,7 @@ impl Permissions {
             on_answer: None,
             on_undo: None,
             focus_on_mount: None,
+            held: None,
             text: words().kit.thread.permission,
         }
     }
@@ -1228,6 +1233,15 @@ impl Permissions {
     /// while nothing else has.
     pub fn focus_on_mount(mut self, focus: FocusOnMount) -> Permissions {
         self.focus_on_mount = Some(focus);
+        self
+    }
+
+    /// Why a request has no "always allow", under the one in front.
+    pub fn held(
+        mut self,
+        held: impl Fn(&PermissionRequest) -> Option<AnyElement> + 'static,
+    ) -> Permissions {
+        self.held = Some(Rc::new(held));
         self
     }
 
@@ -1257,6 +1271,7 @@ impl RenderOnce for Permissions {
             on_answer,
             on_undo,
             focus_on_mount,
+            held,
             text: t,
         } = self;
         let kept = window.use_keyed_state(named(&id, "stack"), cx, |_, _| StackKept::default());
@@ -1389,7 +1404,7 @@ impl RenderOnce for Permissions {
                 focus_on_mount
             },
             waited: None,
-            held: None,
+            held: held.and_then(|held| held(current)),
             words: PermissionWords::default(),
             on_answer: on_one,
             on_all: Some(on_all),

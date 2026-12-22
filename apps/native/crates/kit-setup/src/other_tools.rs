@@ -910,7 +910,7 @@ impl RenderOnce for OtherTools {
                 );
                 let mut panel = el(&STYLES, "drawer")
                     .on(div().id(drawer_id.clone()))
-                    .finish(|host| host.part("drawer").into_any_element())
+                    .finish(|host| host.sized_part("drawer").into_any_element())
                     .style("--h", format!("{h}px"))
                     .style("--notch", notch.to_string())
                     .style("position", "relative");

@@ -43,12 +43,12 @@ type Turned = Rc<dyn Fn(bool, &mut Window, &mut App)>;
 
 /// The module, picture or link last pressed, so it takes the focus back when the person steps back to all of them.
 #[derive(Default)]
-struct Opening {
+pub(crate) struct Opening {
     last: RefCell<Option<SharedString>>,
 }
 
 impl Opening {
-    fn mark(&self, title: &SharedString) {
+    pub(crate) fn mark(&self, title: &SharedString) {
         *self.last.borrow_mut() = Some(title.clone());
     }
 
@@ -60,6 +60,16 @@ impl Opening {
         *last = None;
         true
     }
+}
+
+/// The [`Opening`] a component keeps, to provide round what is pressed to open something in its place.
+pub(crate) fn opening(id: &ElementId, window: &mut Window, cx: &mut App) -> Rc<Opening> {
+    window
+        .use_keyed_state((id.clone(), "opened"), cx, |_, _| {
+            Rc::new(Opening::default())
+        })
+        .read(cx)
+        .clone()
 }
 
 /// Focus to `focus` where it went with what was open (the web's `focusLost`): at once where nothing has it, and
@@ -183,12 +193,7 @@ impl ParentElement for ControlCenter {
 
 impl RenderOnce for ControlCenter {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let opened = window
-            .use_keyed_state((self.id.clone(), "opened"), cx, |_, _| {
-                Rc::new(Opening::default())
-            })
-            .read(cx)
-            .clone();
+        let opened = opening(&self.id, window, cx);
         // `Fit`: the panel is as tall as what is open, to the whole pixel (`offsetHeight`), from the frame after it
         // is measured.
         let height = window

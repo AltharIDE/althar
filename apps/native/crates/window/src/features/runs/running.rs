@@ -172,6 +172,11 @@ impl Running {
         }))
     }
 
+    /// Whose page a run opens in: the task's, or the project's.
+    pub fn owner(&self) -> &str {
+        self.0.task_id.as_ref().unwrap_or(&self.0.project_id)
+    }
+
     pub fn set_shown(&self, shown: bool) {
         self.0.repositories.set_shown(shown);
     }
