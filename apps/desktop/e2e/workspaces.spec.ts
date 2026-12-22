@@ -215,6 +215,17 @@ test('checks an SSH workspace, isolates its window and local services, and recon
     })
     await remote.still()
     await remote.screenshot({ path: 'test-results/homes-flow-07-back-to-home.png' })
+    // This window sets goals there, where the workspace takes them from a socket: said as another connection's, not the person's.
+    await remote.getByRole('region', { name: 'Running', exact: true }).getByRole('button', { name: 'Work over SSH', exact: true }).click()
+    await expect(remote.getByRole('heading', { name: 'Work over SSH', level: 1 })).toBeVisible()
+    const composer = remote.getByRole('textbox', { name: /^(Tell .* something|Add to the queue|Send now)/ })
+    await composer.fill('/goal Keep the checks green')
+    await composer.press('Enter')
+    const goal = remote.getByRole('region', { name: 'Goal' })
+    await expect(goal.getByRole('status')).toHaveText('Active')
+    await expect(remote.getByText(/Keep the checks green/).first()).toBeVisible()
+    await remote.still()
+    await remote.screenshot({ path: 'test-results/homes-flow-08-goal.png' })
   } finally {
     await app.close()
     daemon.kill('SIGTERM')
