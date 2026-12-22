@@ -9,7 +9,7 @@ import { test } from '@playwright/test'
 import { repository } from '../tests/repository'
 import { expect, type Win } from './driver/driver'
 import { ELECTRON } from './driver/electron'
-import { openFirstProject, say, startTask, toConversation } from './driver/flows'
+import { openFirstProject, say, shown, startTask, toConversation } from './driver/flows'
 import { apart, launchWithPage } from './driver/page'
 
 /*
@@ -51,11 +51,11 @@ const PAGE = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewp
 </script>
 </body></html>`
 
-/** What is said in the conversation once the lead's message ends with its screenshot's words. */
-const leadSaid = async (page: Win) => {
-  const main = page.getByRole('main')
-  await expect(main).toContainText('page_screenshot: A screenshot of')
-  return (await main.textContent()) ?? ''
+/** What the lead said that has `words` in it, as it is on show. */
+const leadSaid = async (page: Win, words: RegExp) => {
+  const said = shown(page, words).last()
+  await expect(said).toBeAttached()
+  return (await said.textContent()) ?? ''
 }
 
 test('a lead opens the page beside its task, reads it, types and clicks, and its screenshot is the page beside the thread', async () => {
@@ -80,24 +80,26 @@ test('a lead opens the page beside its task, reads it, types and clicks, and its
 
     // Asked, the lead opens the page beside its conversation, as Run's card would, with nothing open there before.
     await say(page, `[lead:page] page: ${address} shot: ${shot}`)
-    const said = await leadSaid(page)
+    await leadSaid(page, /^page_screenshot: A screenshot of/)
     const panel = page.getByRole('complementary', { name: 'Page' })
     await expect(panel.getByRole('textbox', { name: 'Address' })).toHaveValue(address.replace('http://', '').replace(/\/$/, ''))
 
     // What the lead read: the page, with references; and what it did, with the real mouse, which the page trusts.
     // (A web address in the thread is a link, which says where it opens.)
-    expect(said).toMatch(/page_open: Opened http:\/\/localhost:\d+\/.* \(“Refunds”\), beside the conversation, on screen\./)
-    expect(said).not.toContain('still loading')
-    expect(said).toMatch(/textbox "Note" \[ref=e\d+\]/)
-    expect(said).toMatch(/button "Approve" \[ref=e\d+\]/)
-    expect(said).toContain('status: Approved: Refund approved')
+    const opened = await leadSaid(page, /^page_open: /)
+    expect(opened).toMatch(/page_open: Opened http:\/\/localhost:\d+\/.* \(“Refunds”\), beside the conversation, on screen\./)
+    expect(opened).not.toContain('still loading')
+    expect(await leadSaid(page, /textbox "Note"/)).toMatch(/textbox "Note" \[ref=e\d+\]/)
+    const button = await leadSaid(page, /button "Approve"/)
+    expect(button).toMatch(/button "Approve" \[ref=e\d+\]/)
+    await leadSaid(page, /status: Approved: Refund approved/)
     expect(await inside.run<string>('document.getElementById("status").textContent')).toBe('Approved: Refund approved')
     expect(await inside.run<string>('document.getElementById("note").value')).toBe('Refund approved')
 
     // Its screenshot is the page as it shows beside the thread, at 1×.
     expect(await inside.drawn()).not.toBeNull()
     expect(await apart(readFileSync(shot), await inside.picture())).toBeLessThan(0.01)
-    expect(said).toContain(`as drawn beside the conversation`)
+    await leadSaid(page, /as drawn beside the conversation/)
 
     // From here, as a tool of the runtime's would, through the main process's bridge, for the task's own page.
     const owner = await inside.owner()
@@ -127,7 +129,7 @@ test('a lead opens the page beside its task, reads it, types and clicks, and its
 
     // A reference from an old snapshot that left the page says so in words.
     await inside.run('document.getElementById("approve").remove()')
-    const approve = /button "Approve" \[ref=(e\d+)\]/.exec(said)?.[1] ?? 'e1'
+    const approve = /button "Approve" \[ref=(e\d+)\]/.exec(button)?.[1] ?? 'e1'
     const stale = await inside.drive(owner, { op: 'click', target: { ref: approve }, button: 'left', double: false })
     expect(stale.error).toContain('isn’t on the page any more')
 
