@@ -90,11 +90,7 @@ fn said_copied() -> El {
 pub(super) fn line_to_run(id: &ElementId, value: &str) -> El {
     el(&STYLES, "lineToRun")
         .tag("span")
-        .child(
-            el(&STYLES, "lineToRunText")
-                .tag("code")
-                .styling(Code::new().child(as_code_shows(value))),
-        )
+        .child(Code::el(as_code_shows(value)).class(&STYLES, "lineToRunText"))
         .element(CopyButton::new(sub(id, "copy"), value.to_string()).ghost(true))
         .child(said_copied())
 }

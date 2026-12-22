@@ -644,4 +644,115 @@ mod tests {
         .unwrap();
         assert_eq!(call.result.fields[0].1, "In progress");
     }
+
+    // `packages/ui/tests/thread/External/External.test.tsx`: what comes from outside, as far as it is known.
+    mod drawn {
+        use gpui_kit::{VisualTestContext, accesskit::Role};
+
+        use super::*;
+        use crate::flow_test::{after, app, names, open, says, texts};
+
+        /// The row pressed, and opened.
+        fn press_row(cx: &mut VisualTestContext) {
+            let row = names(Role::Button, cx).remove(0);
+            crate::flow_test::press(Role::Button, &row, cx);
+            after(std::time::Duration::from_millis(400), cx);
+        }
+
+        #[test]
+        fn a_search_says_what_was_searched_for_and_does_not_open() {
+            let mut app = app();
+            let cx = open(&mut app, |_, _| {
+                let props = WebSearchProps {
+                    query: "acp compaction".into(),
+                    ..WebSearchProps::default()
+                };
+                WebSearch::new("search", props).into_any_element()
+            });
+            assert!(says("acp compaction", cx));
+            assert!(names(Role::Button, cx).is_empty());
+            assert!(!says("results", cx));
+        }
+
+        #[test]
+        fn a_search_says_how_many_it_found_and_opens_to_them() {
+            let mut app = app();
+            let cx = open(&mut app, |_, _| {
+                let props = WebSearchProps {
+                    query: "acp".into(),
+                    results: Some(vec![SearchResult {
+                        title: "Agent Client Protocol".into(),
+                        host: "agentclientprotocol.com".into(),
+                        ..SearchResult::default()
+                    }]),
+                    ..WebSearchProps::default()
+                };
+                WebSearch::new("search", props).into_any_element()
+            });
+            assert!(says("1 results", cx));
+            assert!(!says("Agent Client Protocol", cx));
+            press_row(cx);
+            assert!(says("Agent Client Protocol", cx));
+        }
+
+        fn page(url: &'static str) -> WebFetch {
+            let props = WebFetchProps {
+                url: url.into(),
+                ..WebFetchProps::default()
+            };
+            WebFetch::new("page", props)
+        }
+
+        #[test]
+        fn a_page_is_named_by_its_path_beside_its_host_and_opens_to_the_link_out() {
+            let mut app = app();
+            let cx = open(&mut app, |_, _| {
+                page("https://effect.website/docs/schema").into_any_element()
+            });
+            assert!(says("/docs/schema", cx) && says("effect.website", cx));
+            press_row(cx);
+            assert_eq!(names(Role::Link, cx).len(), 1);
+            assert!(says("effect.website/docs/schema", cx), "{:?}", texts(cx));
+        }
+
+        #[test]
+        fn a_page_is_named_by_its_host_where_it_is_the_hosts_front_page() {
+            let mut app = app();
+            let cx = open(&mut app, |_, _| {
+                page("https://effect.website").into_any_element()
+            });
+            let said = texts(cx);
+            let hosts = said.iter().filter(|line| *line == "effect.website").count();
+            assert_eq!(hosts, 2, "{said:?}");
+        }
+
+        #[test]
+        fn a_sub_agent_without_its_model_shows_what_it_was_asked_and_how_far_it_is() {
+            use althar_kit::foundations::vocabulary::ToolState;
+
+            use crate::sub_agents::{SubAgent, SubAgents};
+
+            let mut app = app();
+            let cx = open(&mut app, |_, _| {
+                let list = vec![SubAgent {
+                    id: "a".into(),
+                    label: "Find the readers".into(),
+                    state: ToolState::Running,
+                    meta: "Explore · 2 calls".into(),
+                    model: None,
+                    calls: Vec::new(),
+                }];
+                SubAgents::new("agents", list).into_any_element()
+            });
+            assert!(says("Explore · 2 calls", cx));
+            // Said after its words, a box of its own, as Chromium names it.
+            let names = names(Role::Button, cx);
+            assert!(
+                names
+                    .iter()
+                    .any(|name| name.starts_with("Find the readers , running")),
+                "{names:?}"
+            );
+        }
+    }
 }

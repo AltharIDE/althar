@@ -34,6 +34,8 @@ pub struct Line {
     pub plain_placeholder: bool,
     /// What describes it: the message it answers to.
     pub description: Option<String>,
+    /// `text-align: center`, which the input sets its own line by.
+    pub centred: bool,
 }
 
 /// The field's state: what is typed in it.
@@ -72,6 +74,11 @@ pub fn line(
     let id: ElementId = id.into();
     let theme = cx.theme().tokens;
     let state = state_of(&id, value, placeholder, options.masked, window, cx);
+    if options.centred {
+        state.update(cx, |input, cx| {
+            input.set_text_align(gpui_kit::TextAlign::Center, cx)
+        });
+    }
     let focused = state.read(cx).focus_handle(cx).is_focused(window);
     if !focused && state.read(cx).value().as_ref() != value {
         let value = value.to_owned();

@@ -11,9 +11,7 @@
 
 pub mod load;
 pub mod load_peek;
-pub mod peek_rows;
-
-use std::rc::Rc;
+pub use std::rc::Rc;
 
 use gpui_kit::{
     App, ElementId, IntoElement, ParentElement, RenderOnce, SharedString, StyleRefinement, Styled,
@@ -35,11 +33,8 @@ pub use load::{
     percent, strained,
 };
 pub use load_peek::{LoadPeek, LoadPeekProps, OnId, OnPress, level, standing_of};
-pub use peek_rows::{Agents, Figure, LoadReadings, SplitBar, Trace, tabular};
 
 static STYLES: Module = Module::new("chrome/LoadMeter/LoadMeter.module.css");
-/// `LoadPeek.module.css`, which the peek and its readings (`LoadReadings`) are drawn from.
-static PEEK: Module = Module::new("chrome/LoadMeter/LoadPeek.module.css");
 
 /// How many of a meter's steps are lit, and whose.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
