@@ -649,7 +649,10 @@ impl RenderOnce for PartsDrill {
                             go(&self.view, View::Part(one.id.clone())),
                         )
                         .attr("title", one.detail.clone())
-                        .child(one.icon.svg(12.))
+                        .map(|chip| match one.icon {
+                            PartIcon::Brand(brand) => chip.glyph(BrandMark::new(brand).size(11.)),
+                            PartIcon::Icon(icon) => chip.glyph(Icon::new(icon).size(12.)),
+                        })
                         .child(El::new().tag("span").text(one.name.clone())),
                     ),
                 );

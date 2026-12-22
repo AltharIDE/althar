@@ -12,7 +12,6 @@
 //! reduced motion, or `still`, every scene arrives finished.
 //!
 //! - The step is the consumer's to keep ([`Welcome::on_step_change`]): the web's uncontrolled `defaultStep` is not here.
-//! - The dots of `.frame` are drawn as `radial-gradient` has them.
 //! - The scenes are `aria-hidden` and `inert` on the web; GPUI can't leave a subtree out of the tree, so their parts are in
 //!   it. Station's pencil sketch isn't drawn ([`station`]).
 
@@ -23,7 +22,6 @@ mod station;
 use std::{cell::Cell, path::PathBuf, rc::Rc};
 
 use althar_kit::{
-    ActiveTheme as _,
     aria::{Aria, AriaExt as _, Live},
     control::focus_handle,
     css::{El, Module, el},
@@ -40,7 +38,6 @@ use althar_kit::{
         Button, ButtonSize, ButtonVariant, Field, Heading, HeadingLevel, LinkButton, Placement,
         Problem, Skeleton, StepTrack, Tooltip, VisuallyHidden, after_frame, track_of,
     },
-    theme::colour,
 };
 use althar_kit_setup::{
     AgentsAway, RuntimeEntry, Runtimes,
@@ -53,7 +50,7 @@ use althar_words::{
 use gpui_kit::{
     AnyElement, App, ElementId, ExternalPaths, InteractiveElement as _, IntoElement,
     ParentElement as _, RenderOnce, Role, SharedString, StatefulInteractiveElement as _,
-    StyleRefinement, Styled, Window, canvas, div, prelude::FluentBuilder as _, px,
+    StyleRefinement, Styled, Window, canvas, div, prelude::FluentBuilder as _,
 };
 use serde::Deserialize;
 
@@ -1000,7 +997,6 @@ fn scene_fit(
     };
     el(&STYLES, "frame")
         .attr("aria-hidden", "true")
-        .element(dots(cx))
         .element(hears(|fit, size| fit.room = size))
         .child(
             el(&STYLES, "stage")
@@ -1010,35 +1006,4 @@ fn scene_fit(
                 .style("opacity", if measured { "1" } else { "0" })
                 .child(station::station(drawn).element(hears(|fit, size| fit.scene = size))),
         )
-}
-
-/// The drafting table's dots: `radial-gradient(circle, var(--line-2) 0.8px, transparent 1.2px)` every 14px.
-fn dots(cx: &App) -> AnyElement {
-    let ink = colour(cx.theme().tokens.line_2);
-    canvas(
-        |_, _, _| {},
-        move |bounds, _, window, _| {
-            let mut y = 7.;
-            while y - 1. < f32::from(bounds.size.height) {
-                let mut x = 7.;
-                while x - 1. < f32::from(bounds.size.width) {
-                    let at = bounds.origin + gpui_kit::point(px(x - 1.), px(y - 1.));
-                    window.paint_quad(
-                        gpui_kit::fill(
-                            gpui_kit::Bounds::new(at, gpui_kit::size(px(2.), px(2.))),
-                            ink,
-                        )
-                        .corner_radii(px(1.)),
-                    );
-                    x += 14.;
-                }
-                y += 14.;
-            }
-        },
-    )
-    .absolute()
-    .top_0()
-    .left_0()
-    .size_full()
-    .into_any_element()
 }
