@@ -487,7 +487,7 @@ wrap_life_span_handler! {
                     }
                     althar_web::guards::Verdict::SignIn(_) => say(&FromHelper::Outside { page: self.shared.page, url }),
                     althar_web::guards::Verdict::Refuse(refusal) => {
-                        say(&FromHelper::Refused { page: self.shared.page, url, why: refusal.as_str().into() })
+                        say(&FromHelper::Refused { page: self.shared.page, url, why: refusal.as_str().into(), going: false })
                     }
                 },
                 Purpose::Canvas => say(&FromHelper::Popup { page: self.shared.page, url }),

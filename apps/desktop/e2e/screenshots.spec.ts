@@ -4,14 +4,14 @@ import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import type { Shot } from '@althar/runtime'
-import { expect, test } from '@playwright/test'
+import { test } from '@playwright/test'
 
-import { launch } from './support'
+import { expect, launch } from './driver/driver'
+import { listensOn, takeShot } from './driver/served'
 
 /*
  * A screenshot an agent asks for is of a page it names, over HTTP, and
- * stays there: the app's own window draws it, follows a redirect to another
+ * stays there: the app draws it in a page of its own, off screen, follows a redirect to another
  * address it may draw, and refuses a redirect to anything but HTTP — a
  * local file, say. The page that redirects is served here; what it points
  * to, a file on this computer, is never read, so the test needs no network.
@@ -35,19 +35,9 @@ test('a screenshot draws an HTTP page, follows a local redirect, and doesn’t f
   })
   await new Promise<void>((listening) => server.listen(0, '127.0.0.1', listening))
   const at = `http://localhost:${(server.address() as AddressInfo).port}`
-  const { electronApp } = await launch(mkdtempSync(join(tmpdir(), 'althar-screenshots-')), { ALTHAR_NO_RUNTIME: '1' })
+  const app = await launch(mkdtempSync(join(tmpdir(), 'althar-screenshots-')), { ALTHAR_NO_RUNTIME: '1' })
   const take = (path: string) =>
-    electronApp.evaluate(
-      async (_, shot) => {
-        const taken = (globalThis as unknown as { takeScreenshot: (shot: Shot) => Promise<{ title: string; width: number }> })
-          .takeScreenshot
-        return taken(shot).then(
-          ({ title, width }) => ({ title, width }),
-          (error: Error) => ({ error: error.message }),
-        )
-      },
-      { url: `${at}${path}`, width: 640, height: 400, fullPage: false, selector: null, origins: [] } satisfies Shot,
-    )
+    takeShot(app, { url: `${at}${path}`, width: 640, height: 400, fullPage: false, selector: null, origins: [] })
   try {
     expect(await take('/')).toEqual({ title: 'Kestrel', width: 640 })
     // Another address over HTTP is drawn too, as screenshots may be of any page (ADR-097).
@@ -56,7 +46,7 @@ test('a screenshot draws an HTTP page, follows a local redirect, and doesn’t f
     expect(await take('/tofile')).toEqual({ error: "the page didn't load: ERR_UNSAFE_REDIRECT" })
     expect(await take('/framed')).toEqual({ title: 'Framed', width: 640 })
   } finally {
-    await electronApp.close()
+    await app.close()
     server.close()
   }
 })
@@ -110,32 +100,23 @@ test('a canvas’s page drawn for canvas_look never reaches Althar’s own liste
   })
   await new Promise<void>((listening) => canvas.listen(0, '127.0.0.1', listening))
   const at = `http://127.0.0.1:${(canvas.address() as AddressInfo).port}`
-  const { electronApp } = await launch(mkdtempSync(join(tmpdir(), 'althar-canvas-looks-')), { ALTHAR_NO_RUNTIME: '1' })
-  await electronApp.evaluate((_, listened) => (globalThis as unknown as { listenAs: (port: number) => void }).listenAs(listened), port)
+  const app = await launch(mkdtempSync(join(tmpdir(), 'althar-canvas-looks-')), { ALTHAR_NO_RUNTIME: '1' })
+  await listensOn(app, port)
   const take = (path: string, isCanvas: boolean) =>
-    electronApp.evaluate(
-      async (_, shot) => {
-        const taken = (globalThis as unknown as { takeScreenshot: (shot: Shot) => Promise<{ title: string }> }).takeScreenshot
-        return taken(shot).then(
-          ({ title }) => ({ title }),
-          (error: Error) => ({ error: error.message }),
-        )
-      },
-      { url: `${at}${path}`, width: 640, height: 400, fullPage: false, selector: null, origins: [], canvas: isCanvas } satisfies Shot,
-    )
+    takeShot(app, { url: `${at}${path}`, width: 640, height: 400, fullPage: false, selector: null, origins: [], canvas: isCanvas })
   try {
     // As canvas_look draws it: the board is drawn, each of its tries refused, and nothing of it reaches Althar's listener.
-    expect(await take('/board.html', true)).toEqual({ title: 'Board' })
+    expect(await take('/board.html', true)).toEqual({ title: 'Board', width: 640 })
     expect(done).toEqual(['/done?refused,refused,refused'])
     expect(await take('/away.html', true)).toEqual({
       error: `the page went on to ${own}/navigated, one of Althar's own listeners, which a canvas never reaches`,
     })
     expect(reached).toEqual([])
     // Any other screenshot is of any HTTP page, as before (ADR-097): the same page reaches it.
-    expect(await take('/board.html', false)).toEqual({ title: 'Board' })
+    expect(await take('/board.html', false)).toEqual({ title: 'Board', width: 640 })
     expect(reached).toEqual(expect.arrayContaining(['/picture', '/frame', '/fetch']))
   } finally {
-    await electronApp.close()
+    await app.close()
     canvas.close()
     althar.close()
   }
