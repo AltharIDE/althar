@@ -6,7 +6,6 @@ use std::collections::HashSet;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use althar_contract::{CanvasKind, CanvasVersionFacts};
-use gpui_kit::SharedString;
 
 use super::images::{PICTURE_SCHEME, picture_url};
 
@@ -28,11 +27,11 @@ pub fn is_kept(manifest: &str) -> bool {
 }
 
 /// The address of the picture an artifact's latest version is shown by; none where there is none.
-pub fn picture_of(latest: &CanvasVersionFacts) -> Option<SharedString> {
+pub fn picture_of(latest: &CanvasVersionFacts) -> Option<String> {
     match latest.kind {
-        CanvasKind::Picture => Some(picture_url(&latest.entry_sha256, true).into()),
+        CanvasKind::Picture => Some(picture_url(&latest.entry_sha256, true)),
         CanvasKind::Html | CanvasKind::Boards if is_kept(&latest.manifest) => {
-            Some(format!("{PICTURE_SCHEME}://still/{}", latest.manifest).into())
+            Some(format!("{PICTURE_SCHEME}://still/{}", latest.manifest))
         }
         _ => None,
     }

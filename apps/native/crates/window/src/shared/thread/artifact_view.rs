@@ -137,7 +137,7 @@ impl Draws {
             ),
             asks: phase == Some(TaskPhase::Waiting),
             when: latest.map(|latest| ago(&latest.at, self.now).into()),
-            picture: latest.and_then(picture_of),
+            picture: latest.and_then(picture_of).map(Into::into),
             note: latest
                 .and_then(|latest| latest.note.clone())
                 .map(Into::into),

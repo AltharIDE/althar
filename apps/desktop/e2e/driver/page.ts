@@ -70,7 +70,8 @@ export const launchWithPage = async (home: string, options: PageOptions = {}): P
 export const apart = async (one: Buffer, other: Buffer): Promise<number> => {
   const read = (png: Buffer) => sharp(png).removeAlpha().raw().toBuffer({ resolveWithObject: true })
   const [a, b] = await Promise.all([read(one), read(other)])
-  if (a.info.width !== b.info.width || a.info.height !== b.info.height) return 1
+  if (a.info.width !== b.info.width || a.info.height !== b.info.height)
+    throw new Error(`One picture is ${a.info.width}×${a.info.height}, the other ${b.info.width}×${b.info.height}`)
   let differ = 0
   for (let at = 0; at < a.data.length; at += 3)
     if ([0, 1, 2].some((channel) => Math.abs(a.data[at + channel]! - b.data[at + channel]!) > 24)) differ += 1
