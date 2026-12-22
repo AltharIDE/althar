@@ -1,13 +1,13 @@
 //! A task's screen (the renderer's `features/task`): its conversation, what it made, and the steps it went through, under
 //! one header.
 
+pub mod away;
 #[cfg(feature = "views")]
 pub mod background_output;
 #[cfg(feature = "views")]
 pub mod behind;
 #[cfg(feature = "views")]
 pub mod calls_view;
-pub mod away;
 pub mod changes;
 #[cfg(feature = "views")]
 pub mod changes_view;
@@ -18,6 +18,7 @@ pub mod goal;
 pub mod graph;
 #[cfg(feature = "views")]
 pub mod graph_view;
+pub mod helper_work;
 pub mod issues;
 pub mod model;
 pub mod moving;
