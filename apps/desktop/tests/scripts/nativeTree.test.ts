@@ -58,6 +58,40 @@ describe('what is inside a part of the native window', () => {
     ])
     expect(found.map((one) => ('line' in one ? one.line.at : null))).toEqual([1])
   })
+
+  it('takes the lines painted as the part was, scrolled out of its box or not, and no other out of it', () => {
+    const window = { x: 0, y: 0, width: 400, height: 300 }
+    const thread = {
+      path: ['thread'],
+      role: 'region',
+      label: 'Conversation',
+      value: null,
+      description: null,
+      placeholder: null,
+      bounds: { x: 0, y: 100, width: 400, height: 200 },
+      visible: true,
+      from: 1,
+      to: 3,
+    }
+    const tree: Tree = {
+      ...window,
+      scale: 1,
+      appearance: 'light',
+      reducedMotion: false,
+      elements: [thread],
+      texts: [
+        { ...line('Explore the roles', 20, 10, 100), at: 0 },
+        { ...line('Explore the roles', 20, -80, 100), visible: false, at: 1 },
+        { ...line('Explore the roles', 20, 140, 100), at: 2 },
+        { ...line('Explore the roles', 20, 40, 100), at: 3 },
+      ],
+    }
+    const found = resolve(tree, [
+      { by: 'role', role: 'region', options: {} },
+      { by: 'text', text: 'Explore the roles', options: { exact: true } },
+    ])
+    expect(found.map((one) => ('line' in one ? one.line.at : null))).toEqual([1, 2])
+  })
 })
 
 describe('what a conversation scrolled past', () => {
