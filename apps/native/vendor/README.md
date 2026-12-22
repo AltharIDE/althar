@@ -212,10 +212,15 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
 36. **When what is drawn shows, for a motion a test steps** (`gpui`, `test-support` only). A test draws what an event
    or a timer changes at once, where a person's window draws it at the display's next frame, so a motion started a
    fraction of a frame early. `BackgroundExecutor::draw_at` has `now()`, which motions read, answer when what is drawn
-   at a time shows; timers still run on the clock itself. The gallery's motion capture steps frames by it.
+   at a time shows; timers still run on the clock itself, which
+   `clock_now()` reads. The gallery's motion capture steps frames by it.
 37. **Glyphs and SVGs rotated by any angle at paint time** (`gpui`). Patch 16 turns what an element paints by quarters;
    a chevron turning over is at every angle between. `Window::with_paint_rotation` rotates the glyphs and SVGs painted
    in it about a point, composed with the scale and turn they are painted under; boxes, borders and shadows are not.
+38. **What is painted fades along its box by a linear mask** (`gpui`). GPUI has no `mask-image`. `Window::with_paint_fade`
+   takes a box, a side and stops, each a share of that side and how opaque what is painted there is, and the scene
+   cuts each primitive painted in it into strips along whole pixels, each as opaque as the mask is there. Each fades
+   on its own, not as one layer: where two overlap half faded, the lower shows through.
 
 ### What the patches don't do yet
 

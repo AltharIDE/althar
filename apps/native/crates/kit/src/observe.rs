@@ -397,6 +397,24 @@ pub trait ObservePart: gpui_kit::Element + Sized {
         }
     }
 
+    /// A part whose component sizes it itself as it moves (a fold's row): the web, where a script sets its style, lists
+    /// it wherever its size changed, though it changed at once.
+    fn sized_part(self, name: &'static str) -> NamedPart<Self> {
+        #[cfg(feature = "test-support")]
+        {
+            let mut part = self.part(name);
+            part.own = Some(Moves {
+                ran: true,
+                ..part.own.unwrap_or_default()
+            });
+            part
+        }
+        #[cfg(not(feature = "test-support"))]
+        {
+            self.part(name)
+        }
+    }
+
     /// A part that goes round for as long as it's shown (`animation: … infinite`), as it is now ([`Looped`]): the
     /// motion capture samples it, and doesn't wait for it to settle.
     fn looping_part(self, name: &'static str, looped: Looped) -> NamedPart<Self> {

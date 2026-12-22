@@ -434,7 +434,7 @@ mod tests {
         let render: Value = serde_json::from_str(
             r#"{ "$element": "div", "props": {
                    "className": "src/primitives/Kbd/Kbd.stories.module.css#nothing",
-                   "style": { "maskImage": "none" },
+                   "style": { "mixBlendMode": "multiply" },
                    "children": [
                      { "$element": "marquee", "props": {} },
                      { "$element": "Nothing", "module": "src/primitives/Nothing/Nothing.tsx", "props": {} },
@@ -457,7 +457,7 @@ mod tests {
                 "local Row (src/primitives/Kbd/Kbd.stories.tsx)",
                 "class src/primitives/Kbd/Kbd.stories.module.css#nothing",
                 "html <marquee>",
-                "css mask-image: none",
+                "css mix-blend-mode: multiply",
             ]
         );
     }

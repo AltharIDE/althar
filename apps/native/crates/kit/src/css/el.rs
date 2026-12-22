@@ -1269,8 +1269,13 @@ impl Build {
             }
             self.tree().settle(node, &css, vars.clone());
             let pseudo = |name: &str| {
-                let (css, _) =
+                let (mut css, _) =
                     resolve::resolve(&self.tree, node, Some(name), &vars, &self.media, false);
+                // `content: attr(data-words)`: what its element's attribute says, nothing where it hasn't it.
+                if let Some(name) = css.extra.content_of.clone() {
+                    let said = self.tree.node(node).attr(&name).cloned();
+                    Rc::make_mut(&mut css).extra.content = Some(Some(said.unwrap_or_default()));
+                }
                 // `display: none` draws none, whatever `content` an earlier rule gave it.
                 (matches!(css.extra.content, Some(Some(_))) && css.display != Some(Display::None))
                     .then_some(css)
@@ -2469,6 +2474,16 @@ impl Build {
             .into_any_element(),
             _ => element,
         };
+        // `mask-image`: what it paints fades along its box.
+        let element = match &css.extra.fade {
+            Some(Some(fade)) => Masked {
+                child: element,
+                fade: fade.clone(),
+                em: font,
+            }
+            .into_any_element(),
+            _ => element,
+        };
         Some(placed(element, &css, &look))
     }
 }
@@ -2511,6 +2526,70 @@ fn part_name(tree: &Tree, node: u32) -> Option<&'static str> {
     Some(crate::observe::intern(
         own.attr("role").unwrap_or(&own.tag).to_string(),
     ))
+}
+
+/// `child` with what it paints cut to its box and faded along it, as `mask-image: linear-gradient()` fades it.
+struct Masked {
+    child: AnyElement,
+    fade: super::value::Fade,
+    em: f32,
+}
+
+impl Element for Masked {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        (self.child.request_layout(window, cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.child.prepaint(window, cx);
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _: &mut (),
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let side = match self.fade.down {
+            true => bounds.size.height,
+            false => bounds.size.width,
+        };
+        let stops = self.fade.along(f32::from(side), self.em);
+        window.with_content_mask(Some(gpui_kit::ContentMask { bounds }), |window| {
+            window.with_paint_fade(bounds, self.fade.down, stops, |window| {
+                self.child.paint(window, cx)
+            })
+        });
+    }
 }
 
 /// `child` with what it paints cut to its box less `inset` (top, right, bottom, left), as `clip-path: inset()` cuts

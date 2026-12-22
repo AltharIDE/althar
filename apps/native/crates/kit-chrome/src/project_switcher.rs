@@ -888,13 +888,18 @@ mod tests {
         assert!(said.iter().any(|t| t == "Give it a name"), "{said:?}");
     }
 
-    /// `RenamingIt`'s Escape: out of renaming first, back to Rename; the next Escape closes.
+    /// `RenamingIt`'s Escape: out of renaming first, back to Rename; Escapes after it close its tooltip, then the list.
     #[test]
     fn escape_leaves_renaming_before_it_closes() {
         let log = Log::default();
         let mut app = harness::app();
         let cx = harness::open(&mut app, switcher(props(true, true), &log));
         harness::after(tokens::ENTER, cx);
+        harness::keys("escape", cx);
+        harness::after(tokens::EXIT, cx);
+        harness::node(cx, Role::Button, "Rename");
+        // Focus given back to it opens its tooltip, which an Escape shuts before what is under it, as Radix's layers
+        // take one each.
         harness::keys("escape", cx);
         harness::after(tokens::EXIT, cx);
         harness::node(cx, Role::Button, "Rename");

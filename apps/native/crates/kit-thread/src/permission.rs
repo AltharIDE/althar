@@ -28,7 +28,7 @@ use althar_kit::{
         Brand, BrandMark, Icon, IconName,
         vocabulary::{AllowedBy, Decision, PermissionScope},
     },
-    motion::{now, reduced_motion},
+    motion::{heard, now, reduced_motion},
     observe::ObservePart as _,
     primitives::{
         AskAnswered, AskCard, AskFoot, AskNote, Button, ButtonVariant, Caret, CopyButton,
@@ -823,14 +823,13 @@ impl Card<'_> {
 fn framed(id: &ElementId, phase: Option<Phase>, card: AskCard) -> AnyElement {
     let mut frame = el(&STYLES, "card")
         .id(named(id, "frame"))
-        .style("border-radius", "var(--r-lg)");
+        .on(div().id(named(id, "frame")))
+        .style("border-radius", "var(--r-lg)")
+        .finish(|frame| frame.part("card").into_any_element());
     if let Some(phase) = phase {
         frame = frame.class(&STYLES, phase.class());
     }
-    // named inside the frame, so what the frame's keyframes do to it (its beat, its way out) is what is sampled
-    frame
-        .element(card.into_any_element().part("card"))
-        .into_any_element()
+    frame.element(card).into_any_element()
 }
 
 fn scope_value(scope: PermissionScope) -> &'static str {
@@ -1154,7 +1153,7 @@ impl RenderOnce for Permission {
                     if let Some(on) = &on_answer {
                         on(answer, window, cx);
                     }
-                    let at = now(cx);
+                    let at = heard(cx);
                     let answer = answer.clone();
                     kept.update(cx, |kept, _| {
                         kept.answered_here = true;
@@ -1328,7 +1327,7 @@ impl RenderOnce for Permissions {
                       denied: bool,
                       window: &mut Window,
                       cx: &mut App| {
-                    let at = now(cx);
+                    let at = heard(cx);
                     kept.update(cx, |kept, _| {
                         kept.answers = next;
                         kept.answered_here = true;
