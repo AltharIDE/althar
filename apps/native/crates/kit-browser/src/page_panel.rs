@@ -10,6 +10,7 @@
 //! focused, the full address, selected; what was typed and not sent is kept while focus goes and comes back, and
 //! dropped when it is sent, put back with Escape, or the page goes elsewhere while the field is at rest.
 
+use std::cell::Cell;
 use std::rc::Rc;
 
 use althar_kit::{
@@ -103,6 +104,7 @@ pub struct PagePanel {
     on_outside: Option<Act>,
     on_dock: Option<Act>,
     on_close: Option<Act>,
+    asks_address: Option<Rc<Cell<bool>>>,
     line: Option<AnyElement>,
     children: Vec<AnyElement>,
     style: StyleRefinement,
@@ -125,10 +127,17 @@ impl PagePanel {
             on_outside: None,
             on_dock: None,
             on_close: None,
+            asks_address: None,
             line: None,
             children: Vec::new(),
             style: StyleRefinement::default(),
         }
+    }
+
+    /// Gives the address the keys as the panel is next drawn, once this says so; it is let go then.
+    pub fn asks_address(mut self, asks: Rc<Cell<bool>>) -> PagePanel {
+        self.asks_address = Some(asks);
+        self
     }
 
     pub fn on_back(mut self, on: impl Fn(&mut Window, &mut App) + 'static) -> PagePanel {
@@ -366,7 +375,11 @@ impl RenderOnce for PagePanel {
         });
         // Focus coming and going, as the field's own: it shows the full address, selected, or what was typed and not
         // sent, with its caret at the end; at rest it shows the page's address.
-        let focused = input.read(cx).focus_handle(cx).is_focused(window);
+        let handle = input.read(cx).focus_handle(cx);
+        if (self.asks_address.as_ref()).is_some_and(|asks| asks.take()) {
+            window.focus(&handle, cx);
+        }
+        let focused = handle.is_focused(window);
         if focused != kept.read(cx).focused {
             kept.update(cx, |kept, _| {
                 kept.focused = focused;
