@@ -1,28 +1,35 @@
 //! A project's screen (the renderer's `ProjectScreen` and `ProjectView`): its header, and under it the coordinator's
 //! conversation beside its board, each shown or not as the person lays the home out.
 //!
-//! The conversation is drawn by the window's thread view on the coordinator's thread (`views::thread`), standing in for
-//! the project's own thread with its cards until that is ported; the board is the board's own screen.
+//! The conversation is the coordinator's own (`talk_view`); the board is the board's own screen.
 
 use std::collections::HashSet;
 use std::rc::Rc;
 
+use althar_kit::primitives::{Edge, ResizeHandle, ResizeHandleProps};
+use althar_words::words;
 use gpui_kit::{
-    App, AppContext, Context, Entity, IntoElement, Render, Styled, Subscription, Task, Window, div,
+    AnyElement, App, AppContext, Context, Entity, IntoElement, Render, Styled, Subscription, Task,
+    Window, div,
 };
 use jiff::Timestamp;
 
 use super::model::ProjectModel;
 use super::rooms::{HomeRoom, Room, home_of, shown_of, toggled};
+use super::talk_view::TalkScreen;
 use super::view::{On, ProjectIntent, ProjectShown, project};
 use crate::features::board::lanes::{lanes_of, yours_of};
 use crate::features::board::needs::{first_need_of, needs_of};
 use crate::features::board::screen::BoardScreen;
 use crate::navigation::Place;
+use crate::shared::code::bench::{BenchWidth, TALK_BENCH};
 use crate::shared::composer::open_coordinator::{Coordinators, Showing};
 use crate::state::Saved;
+use crate::views::Goes;
 use crate::views::live::{Live, scope};
-use crate::views::{Goes, ThreadScreen};
+
+/// Whether the conversation is on the right of the board, as the person last put it.
+const SWAPPED: &str = "althar.swapped";
 
 pub struct ProjectScreen {
     workspace: String,
@@ -31,17 +38,20 @@ pub struct ProjectScreen {
     model: ProjectModel,
     board: Entity<BoardScreen>,
     /// The coordinator's conversation, made once its thread is known.
-    talk: Option<Entity<ThreadScreen>>,
+    talk: Option<Entity<TalkScreen>>,
     /// Which project's coordinator the window asks for: words said to this one from elsewhere (Home's place to ask) are
     /// taken here, and said in its conversation.
     coordinators: Coordinators,
     /// While it shows, the window knows a screen of this project can take words.
     showing: Option<Showing>,
     goes: Goes,
+    saved: Saved,
     /// The view on show, and the home's layout to come back to from another view.
     room: Room,
     home: HomeRoom,
     swapped: bool,
+    /// The conversation's width beside the board.
+    width: BenchWidth,
     /// The error the person dismissed, until another is said.
     dismissed: Option<String>,
     shown: bool,
@@ -64,7 +74,7 @@ impl ProjectScreen {
         let (scope, telling) = scope(&workspace, cx);
         let model = ProjectModel::new(workspace.clone(), &project_id, &scope);
         let board = {
-            let (live, goes) = (live.clone(), goes.clone());
+            let (live, goes, saved) = (live.clone(), goes.clone(), saved.clone());
             cx.new(|cx| BoardScreen::new(project_id, live, goes, saved, cx))
         };
         let observing = [
@@ -92,10 +102,12 @@ impl ProjectScreen {
             goes,
             room: Room::Both,
             home: HomeRoom::Both,
-            swapped: false,
+            swapped: saved.get(SWAPPED).as_deref() == Some("true"),
+            width: BenchWidth::new(saved.clone(), TALK_BENCH, 1280., &scope),
             dismissed: None,
             shown: false,
             ready: false,
+            saved,
             _telling: telling,
             _observing: observing,
         }
@@ -114,8 +126,12 @@ impl ProjectScreen {
         if self.talk.is_none()
             && let Some(thread_id) = self.model.coordinator_thread_id()
         {
-            let live = self.live.clone();
-            let talk = cx.new(|cx| ThreadScreen::new(thread_id, live, cx));
+            let (live, goes, saved) = (self.live.clone(), self.goes.clone(), self.saved.clone());
+            let conversation = self.model.conversation().clone();
+            let project = self.model.project_id().to_owned();
+            let talk = cx.new(|cx| {
+                TalkScreen::new(&project, &thread_id, conversation, live, goes, saved, cx)
+            });
             self.talk = Some(talk);
         }
         let panes = shown_of(self.room);
@@ -177,6 +193,41 @@ impl ProjectScreen {
         self.ready
     }
 
+    /// The divider between the conversation and the board, which draws the conversation wider or narrower.
+    fn divider(&self, width: f32, cx: &mut Context<ProjectScreen>) -> AnyElement {
+        let me = cx.entity().downgrade();
+        let hears = |then: fn(&BenchWidth, f64)| {
+            let me = me.clone();
+            move |width: f32, _: &mut Window, cx: &mut App| {
+                let _ = me.update(cx, |this, cx| {
+                    then(&this.width, f64::from(width));
+                    cx.notify();
+                });
+            }
+        };
+        let resets = me.clone();
+        ResizeHandle::new(
+            "project-divider",
+            ResizeHandleProps {
+                value: width,
+                min: self.width.min() as f32,
+                max: self.width.max(None) as f32,
+                label: words().app.projects.project_view.width.into(),
+                edge: if self.swapped { Edge::Start } else { Edge::End },
+                ..ResizeHandleProps::default()
+            },
+        )
+        .on_change(hears(|both, width| both.set(width)))
+        .on_commit(hears(|both, width| both.keep(width)))
+        .on_reset(move |_, cx| {
+            let _ = resets.update(cx, |this, cx| {
+                this.width.reset();
+                cx.notify();
+            });
+        })
+        .into_any_element()
+    }
+
     fn asked(&mut self, intent: ProjectIntent, cx: &mut Context<ProjectScreen>) {
         match intent {
             ProjectIntent::Room(room) => {
@@ -189,7 +240,10 @@ impl ProjectScreen {
                 self.home = toggled(self.room, self.home, pane);
                 self.room = self.home.into();
             }
-            ProjectIntent::SwapPanes => self.swapped = !self.swapped,
+            ProjectIntent::SwapPanes => {
+                self.swapped = !self.swapped;
+                self.saved.set(SWAPPED, self.swapped.to_string());
+            }
             ProjectIntent::OpenNeed { thread_id } => self.goes.go(
                 Place::thread(thread_id).in_workspace(self.workspace.clone()),
                 cx,
@@ -206,7 +260,7 @@ impl ProjectScreen {
 }
 
 impl Render for ProjectScreen {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<ProjectScreen>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<ProjectScreen>) -> impl IntoElement {
         let listed = self.model.project();
         let name = self.model.name().unwrap_or_default();
         let ink = listed
@@ -239,6 +293,10 @@ impl Render for ProjectScreen {
             Some(talk) => talk.clone().into_any_element(),
             None => div().size_full().into_any_element(),
         };
+        self.width
+            .resized(f64::from(f32::from(window.viewport_size().width)));
+        let width = self.width.width(None) as f32;
+        let divider = self.divider(width, cx);
         project(
             ProjectShown {
                 name: &name,
@@ -253,6 +311,8 @@ impl Render for ProjectScreen {
                 swapped: self.swapped,
                 keys: self.shown,
                 error: error.as_deref(),
+                talk_width: width,
+                divider: Some(divider),
                 conversation,
                 board: self.board.clone().into_any_element(),
             },
