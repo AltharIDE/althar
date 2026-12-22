@@ -674,7 +674,7 @@ impl RenderOnce for SetupHostKey {
 #[cfg(test)]
 mod tests {
     use althar_kit::{observe, primitives::Code};
-    use gpui_kit::{ParentElement as _, Styled as _, div, px};
+    use gpui_kit::{div, px};
 
     use super::*;
     use crate::harness::{app, frame, open};
