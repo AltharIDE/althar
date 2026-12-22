@@ -17,6 +17,8 @@ use std::sync::Arc;
 use futures_lite::future::{BoxedLocal, FutureExt};
 use serde_json::Value;
 
+use crate::features::report::report_words::ProblemAbout;
+use crate::navigation::At;
 use crate::shared::items::files::Attached;
 use crate::shared::items::images::{PictureType, ReadImage, picture_url};
 use crate::shared::window::preferences::Preferences;
@@ -291,6 +293,9 @@ pub trait Host {
     fn check_for_update(&self) -> BoxedLocal<()> {
         async {}.boxed_local()
     }
+
+    /// Opens Report a problem over the window (`host.reportProblem`): what about, and where the window is.
+    fn report_problem(&self, _about: ProblemAbout, _at: At) {}
 
     /// Whether the person's Althar account is on, a feature not released yet (`useFeature('accounts')`).
     fn accounts(&self) -> bool {

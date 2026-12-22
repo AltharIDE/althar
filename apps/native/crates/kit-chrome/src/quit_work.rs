@@ -165,3 +165,83 @@ impl RenderOnce for QuitWork {
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+
+    use gpui_kit::Role;
+
+    use super::*;
+    use crate::offline::harness;
+
+    fn asked(work: QuitWorkCounts, background: bool) -> QuitWorkProps {
+        QuitWorkProps {
+            work,
+            background,
+            update: None,
+        }
+    }
+
+    /// It names what quitting stops, in the order a person thinks of them.
+    #[test]
+    fn names_what_quitting_stops_in_the_order_a_person_thinks_of_them() {
+        let t = &words().kit.chrome.quit_work;
+        let work = QuitWorkCounts {
+            terminals: 1,
+            leads: 2,
+            ..QuitWorkCounts::default()
+        };
+        let parts = [t.leads(2.), t.terminals(1.)];
+        assert_eq!(stopping_parts(&work, t), parts);
+        assert_eq!(
+            description(&work).to_string(),
+            t.stops(&[&parts[0], &parts[1]])
+        );
+    }
+
+    /// Where nothing could be counted, it says it may stop work.
+    #[test]
+    fn says_it_may_stop_work_where_nothing_could_be_counted() {
+        let t = &words().kit.chrome.quit_work;
+        assert_eq!(
+            description(&QuitWorkCounts::default()).to_string(),
+            t.may_stop
+        );
+    }
+
+    /// Going on in the background is offered only where it can, Cancel first, and each answer is heard.
+    #[test]
+    fn offers_to_keep_working_only_where_althar_stays_in_reach_with_cancel_first() {
+        let t = &words().kit.chrome.quit_work;
+        for (background, answers) in [
+            (false, vec![t.cancel, t.quit]),
+            (true, vec![t.cancel, t.background, t.quit]),
+        ] {
+            let heard = Rc::<RefCell<Vec<&str>>>::default();
+            let hears = heard.clone();
+            let mut app = harness::app();
+            let cx = harness::open(&mut app, move |_, _| {
+                let says = |what: &'static str| {
+                    let heard = hears.clone();
+                    move |_: &mut Window, _: &mut App| heard.borrow_mut().push(what)
+                };
+                QuitWork::new("quit", asked(QuitWorkCounts::default(), background))
+                    .on_cancel(says("cancel"))
+                    .on_background(says("background"))
+                    .on_quit(says("quit"))
+                    .into_any_element()
+            });
+            let named: Vec<String> = harness::nodes(cx)
+                .iter()
+                .filter(|node| node.node.role() == Role::Button)
+                .filter_map(|node| node.node.label().map(str::to_string))
+                .filter(|name| answers.contains(&name.as_str()))
+                .collect();
+            assert_eq!(named, answers);
+            let quit = harness::node(cx, Role::Button, t.quit);
+            harness::click(harness::middle(&quit), cx);
+            assert_eq!(*heard.borrow(), ["quit"]);
+        }
+    }
+}

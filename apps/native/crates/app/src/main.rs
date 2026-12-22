@@ -34,6 +34,7 @@ mod menus;
 mod pages;
 mod places;
 mod quitting;
+mod reports;
 mod signals;
 mod tray;
 mod tunnels;
@@ -56,6 +57,9 @@ use althar_shell::quit::{LastClosed, QuitAnswer, QuitTesting, Quitting, last_clo
 use althar_shell::runtime::{Runtime, RuntimeOptions, ToRuntime};
 use althar_shell::services::{Services, ServicesOptions, packaged};
 use althar_shell::windows::{OPENS_AT, SMALLEST};
+use althar_window::features::quit::QuitDialog;
+use althar_window::features::report::report_words::ProblemAbout;
+use althar_window::features::report::view::ReportDialog;
 use althar_window::features::workspaces::connect::{Connect, Method};
 use althar_window::features::workspaces::connect_view::ConnectWorkspace;
 use althar_window::features::workspaces::manage::Manage;
@@ -267,6 +271,8 @@ fn main() {
             app_quit,
             quit_testing,
             waiting_ask: RefCell::new(None),
+            quit_asked: RefCell::new(None),
+            report: RefCell::new(None),
             zoom: Rc::new(Cell::new(1.0)),
             stores,
             saved: opened.saved,
@@ -402,6 +408,10 @@ pub(crate) struct Shell {
     zoom: Rc<Cell<f32>>,
     /// Quit's question, waiting for the window it is asked in to open.
     waiting_ask: RefCell<Option<WaitingAsk>>,
+    /// The question asked in it now.
+    quit_asked: RefCell<Option<Entity<QuitDialog>>>,
+    /// Report a problem, once it was asked for.
+    report: RefCell<Option<Entity<ReportDialog>>>,
     /// What the window keeps of its own (its tabs, drafts, folds, widths), in the window folder: moved from Electron's
     /// profile on the first launch (`althar_window::state`).
     /// What the window's stores run on.
@@ -465,6 +475,22 @@ impl MenuDoes for Act {
     fn check_for_updates(&self, cx: &mut App) {
         let _ = self.0.check_for_updates(cx);
     }
+    fn report(&self, cx: &mut App) {
+        self.0.forward(cx);
+        let window = self
+            .0
+            .window
+            .borrow()
+            .as_ref()
+            .map(|(_, view)| view.clone());
+        if let Some(window) = window {
+            let at = window.read(cx).navigator().asked().at.clone();
+            let about = ProblemAbout::Asked {
+                from_settings: false,
+            };
+            self.0.report_problem(about, at, cx);
+        }
+    }
     fn bring_forward(&self, cx: &mut App) {
         self.0.forward(cx);
     }
@@ -525,11 +551,11 @@ impl Shell {
         match told {
             QuitTold::Ask(asked, answered) => {
                 self.forward(cx);
-                let window = self.window.borrow().as_ref().map(|(window, _)| *window);
-                match window {
-                    Some(window) => ask_quit_in(window, &asked, answered, cx),
+                let open = self.window.borrow().is_some();
+                match open {
+                    true => self.ask_in_window(&asked, answered, cx),
                     // The window comes forward opened anew: the question waits for it.
-                    None => *self.waiting_ask.borrow_mut() = Some((asked, answered)),
+                    false => *self.waiting_ask.borrow_mut() = Some((asked, answered)),
                 }
             }
             QuitTold::BringForward => self.forward(cx),
@@ -638,7 +664,7 @@ impl Shell {
                 // Quit's question, if it waited for this window, is asked in it now.
                 let waiting = shell.waiting_ask.borrow_mut().take();
                 if let Some((asked, answered)) = waiting {
-                    cx.update(|cx| ask_quit_in(window, &asked, answered, cx));
+                    cx.update(|cx| shell.ask_in_window(&asked, answered, cx));
                 }
                 // Links held until there was a window go to it now.
                 let held = shell.links.borrow_mut().windows_open();
@@ -1208,46 +1234,6 @@ type WaitingAsk = (
     althar_shell::quit::QuitQuestion,
     Box<dyn FnOnce(QuitAnswer) + Send>,
 );
-
-/// Asks Quit's question in `window`, its answer to `answered` once; a window that can't ask is a Cancel.
-fn ask_quit_in(
-    window: AnyWindowHandle,
-    asked: &althar_shell::quit::QuitQuestion,
-    answered: Box<dyn FnOnce(QuitAnswer) + Send>,
-    cx: &mut App,
-) {
-    let (title, detail, answers) = quitting::question(asked);
-    // Cancel is the prompt's cancel, which Escape takes, as the kit's dialog closes on it.
-    let labels = answers
-        .iter()
-        .map(|(label, answer)| match answer {
-            QuitAnswer::Cancel => gpui_kit::PromptButton::cancel(label.clone()),
-            _ => gpui_kit::PromptButton::new(label.clone()),
-        })
-        .collect::<Vec<_>>();
-    let prompt = window.update(cx, |_, window, cx| {
-        window.prompt(
-            gpui_kit::PromptLevel::Warning,
-            &title,
-            Some(&detail),
-            &labels,
-            cx,
-        )
-    });
-    let Ok(prompt) = prompt else {
-        answered(QuitAnswer::Cancel);
-        return;
-    };
-    cx.spawn(async move |_: &mut AsyncApp| {
-        let answer = prompt
-            .await
-            .ok()
-            .and_then(|index| answers.get(index).map(|(_, answer)| *answer))
-            .unwrap_or(QuitAnswer::Cancel);
-        answered(answer);
-    })
-    .detach();
-}
 
 /// This computer's workspace, as attention names it.
 const ATTENTION_HERE: &str = "local";

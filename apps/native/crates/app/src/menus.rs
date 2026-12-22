@@ -7,8 +7,8 @@
 //!
 //! Not as Electron's yet, said rather than approximated:
 //! - Reload and the developer tools, kept for a build from source, have no page to act on in a native window.
-//! - Computers opens the workspaces' popover in Electron (`althar:workspaces-open`), and Report a Problem… the report
-//!   dialog; neither is drawn by the native window yet, so each brings the window forward and goes no further.
+//! - Computers opens the workspaces' popover in Electron (`althar:workspaces-open`): here it brings the window forward and
+//!   goes no further.
 
 use althar_shell::windows::menu::{Does, Item, MenuFor, app_menu, keystroke, shortcuts};
 use gpui_kit::component::input;
@@ -44,6 +44,8 @@ actions!(
 pub trait MenuDoes: 'static {
     fn quit(&self, cx: &mut App);
     fn check_for_updates(&self, cx: &mut App);
+    /// Opens Report a problem over Althar's window.
+    fn report(&self, cx: &mut App);
     /// Brings Althar's window forward, opened where none is.
     fn bring_forward(&self, cx: &mut App);
     /// The window an item acts on: the one in front, else Althar's own (a desktop with no window manager, as a test's
@@ -147,7 +149,7 @@ pub fn install(updates: bool, dev: bool, does: std::rc::Rc<dyn MenuDoes>, cx: &m
     let on = does.clone();
     cx.on_action(move |_: &Workspaces, cx| on.bring_forward(cx));
     let on = does.clone();
-    cx.on_action(move |_: &Report, cx| on.bring_forward(cx));
+    cx.on_action(move |_: &Report, cx| on.report(cx));
     cx.on_action(|_: &HideApp, cx| cx.hide());
     cx.on_action(|_: &HideOthers, cx| cx.hide_other_apps());
     cx.on_action(|_: &ShowAll, cx| cx.unhide_other_apps());

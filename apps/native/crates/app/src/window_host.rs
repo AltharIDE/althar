@@ -22,10 +22,12 @@ use althar_shell::services::{Services, packaged};
 use althar_shell::system::clipboard::token_in;
 use althar_shell::system::open::open_external;
 use althar_shell::system::sounds::{SOUNDS, alert_sounds, play_sound};
+use althar_window::features::report::report_words::ProblemAbout;
 use althar_window::host::{
     AddedFrom, ClonePlace, FoundRepositories, FoundRepository, Host, ImageRefused,
     NotificationsShown, PickFor, StoragePlace, UpdateGlance,
 };
+use althar_window::navigation::At;
 use althar_window::shared::items::files::{Attached, Why};
 use althar_window::shared::items::images::{PictureType, ReadImage, picture_url};
 use althar_window::shared::window::preferences::Preferences;
@@ -476,6 +478,17 @@ impl Host for AppHost {
             }
         }
         .boxed_local()
+    }
+
+    fn report_problem(&self, about: ProblemAbout, at: At) {
+        let shell = self.shell.borrow().clone();
+        self.cx
+            .spawn(async move |cx| {
+                if let Some(shell) = shell.upgrade() {
+                    cx.update(|cx| shell.report_problem(about, at, cx));
+                }
+            })
+            .detach();
     }
 
     fn awake_refused(&self) -> bool {

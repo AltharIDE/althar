@@ -16,6 +16,9 @@ pub mod home;
 pub mod new_project;
 pub mod project;
 pub mod project_settings;
+#[cfg(feature = "views")]
+pub mod quit;
+pub mod report;
 pub mod repositories;
 pub mod rules;
 pub mod settings;

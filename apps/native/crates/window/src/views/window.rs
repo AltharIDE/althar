@@ -420,6 +420,10 @@ impl WindowView {
             Going::Bar(bar) => self.on_bar(bar, cx),
             Going::OpenSettings(section) => self.open_settings(section, cx),
             Going::SignIn { agent, account } => self.sign_in(agent, account, cx),
+            Going::Report(about) => {
+                let at = self.navigator.asked().at.clone();
+                self.host.report_problem(about, at);
+            }
             Going::Usage => {
                 if let Some(end) = self.bar_end() {
                     end.read(cx).open_usage();
