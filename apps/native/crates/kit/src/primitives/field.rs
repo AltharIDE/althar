@@ -286,6 +286,11 @@ impl Field {
     }
 }
 
+/// Provided around a form: set, focus goes to the first field in it that says it lacks something as it is next drawn, as
+/// the web's forms focus their first `[aria-invalid="true"]`; that field puts it back.
+#[derive(Clone, Default)]
+pub struct FirstInvalid(pub Rc<Cell<bool>>);
+
 impl Styled for Field {
     fn style(&mut self) -> &mut StyleRefinement {
         &mut self.style
@@ -568,10 +573,14 @@ impl RenderOnce for Field {
             });
         }
 
-        if let Some(asked) = &self.focus_when
-            && asked.replace(false)
-            && !disabled
-        {
+        // Both are put back, whichever asked.
+        let asked = self
+            .focus_when
+            .as_ref()
+            .is_some_and(|asked| asked.replace(false));
+        let first = self.props.invalid
+            && provided::<FirstInvalid>().is_some_and(|first| first.0.replace(false));
+        if (asked || first) && !disabled {
             kept.focus(cx).focus(window, cx);
             if self.selects {
                 // Once the line is drawn and has the focus, as `field.select()` follows `focus()`.
