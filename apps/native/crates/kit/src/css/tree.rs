@@ -32,7 +32,7 @@ pub struct Node {
     pub states: States,
     /// Its inline style: declarations as CSS writes them, over every rule's but an `!important` one.
     pub inline: Vec<(SharedString, SharedString)>,
-    /// Whether the entrances of it and of what is under it have ended ([`super::El::settled`]).
+    /// Whether the entrances of it and of what is under it end as they come in ([`super::El::settled`]).
     pub settled: bool,
     /// Whether it holds text of its own, for `:empty`.
     pub has_text: bool,

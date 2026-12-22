@@ -354,6 +354,8 @@ struct Kept {
     turning: Option<Turning>,
     /// Whether the title is to be focused as the card lands open.
     lands: bool,
+    /// Whether the page turned to is still to be drawn, which stands as it will: what comes to it later clears in.
+    settles: bool,
     /// The need whose command was copied a moment ago, and which press it was.
     copied: Option<SharedString>,
     copies: usize,
@@ -472,6 +474,7 @@ impl WorkspaceWelcome {
                 drop(stood);
                 kept.turning = (!still).then_some(turning);
                 kept.lands = to == LAST && !still;
+                kept.settles = !still;
                 cx.notify();
             });
             if ends {
@@ -833,6 +836,7 @@ impl RenderOnce for WorkspaceWelcome {
             stands: Stands::default(),
             turning: None,
             lands: false,
+            settles: false,
             copied: None,
             copies: 0,
         });
@@ -985,11 +989,12 @@ impl RenderOnce for WorkspaceWelcome {
         };
         card = card.child(self.head(page, gliding, &turn, &t));
         let mut body = self.page(page, copied.as_ref(), &t, window, cx);
-        // A page turned to stands as it will, coming in as a whole.
         if last.is_some() {
-            body = body
-                .settled()
-                .sampled(if open { "arrival" } else { "body" }, 20 + page as u64);
+            body = body.sampled(if open { "arrival" } else { "body" }, 20 + page as u64);
+        }
+        // A page turned to stands as it will, coming in as a whole.
+        if kept.update(cx, |kept, _| std::mem::take(&mut kept.settles)) {
+            body = body.settled();
         }
         if let Some(comes) = &comes {
             body = body.style("opacity", comes.clone());
