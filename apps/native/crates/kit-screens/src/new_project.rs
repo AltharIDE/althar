@@ -689,6 +689,7 @@ fn findings(
         el(&STYLES, "findingRows")
             .tag("ul")
             .on(div().id(sub(id, "finding-rows")).role(Role::List))
+            .observed()
             .children(rows),
     )
 }
@@ -708,6 +709,7 @@ fn section(id: &ElementId, class: &'static str, name: &'static str, title: Strin
             .id(sub(id, name))
             .role(Role::Region)
             .aria_label(title.clone()))
+        .observed()
         .child(el(&STYLES, "sub").tag("h3").styling(Heading::new(
             sub(id, format!("{name}-title")),
             HeadingLevel::H3,
@@ -739,6 +741,7 @@ fn found_rows(
             .on(div()
                 .id(sub(id, format!("found-{}", one.id)))
                 .role(Role::ListItem))
+            .observed()
             .child(
                 el(&STYLES, "foundMain")
                     .tag("span")
@@ -768,6 +771,7 @@ fn found_rows(
             el(&STYLES, "foundRows")
                 .tag("ul")
                 .on(div().id(sub(id, "found-rows")).role(Role::List))
+                .observed()
                 .children(rows),
         )
         .when(!all && left > 0, |section| {

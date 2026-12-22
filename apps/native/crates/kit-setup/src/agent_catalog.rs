@@ -1055,7 +1055,7 @@ fn catalog_picker(picker: Picker, window: &mut Window, cx: &mut App) -> El {
 
     // The field: the search mark, and the input as the module's `.find input`.
     let focused = field_focus.contains_focused(window, cx);
-    let (escape, walk, label_focus) = (find.clone(), heads.clone(), field_focus.clone());
+    let (walk, label_focus) = (heads.clone(), field_focus.clone());
     let field_host = div()
         .id((id.clone(), "searchbox"))
         .role(Role::SearchInput)
@@ -1067,23 +1067,14 @@ fn catalog_picker(picker: Picker, window: &mut Window, cx: &mut App) -> El {
         .flex_1()
         .min_w(px(0.))
         .track_focus(&field_focus)
-        .capture_key_down(
-            move |event, window, cx| match event.keystroke.key.as_str() {
-                "down" => {
-                    if let Some(head) = walk.first() {
-                        window.focus(head, cx);
-                        cx.stop_propagation();
-                    }
-                }
-                // Escape in the field empties it first; again, it closes the dialog.
-                "escape" if !escape.read(cx).value().is_empty() => {
-                    escape.update(cx, |input, cx| input.set_value("", window, cx));
-                    window.refresh();
-                    cx.stop_propagation();
-                }
-                _ => {}
-            },
-        );
+        .capture_key_down(move |event, window, cx| {
+            if event.keystroke.key == "down"
+                && let Some(head) = walk.first()
+            {
+                window.focus(head, cx);
+                cx.stop_propagation();
+            }
+        });
     let search = el(&PICKER, "find")
         .tag("label")
         .state(State::FocusWithin, focused)
@@ -1215,7 +1206,15 @@ fn catalog_picker(picker: Picker, window: &mut Window, cx: &mut App) -> El {
                 .id(head_id)
                 .pointer(pointer)
                 .on(root)
-                .observed()
+                // `Pressable` doesn't write that it is disabled on its node, as the web's button says it.
+                .finish(move |host| {
+                    host.aria(Aria {
+                        disabled: unavailable,
+                        ..Aria::default()
+                    })
+                    .observe()
+                    .into_any_element()
+                })
                 .child(
                     el(&PICKER, "mark")
                         .tag("span")
@@ -1279,11 +1278,20 @@ fn catalog_picker(picker: Picker, window: &mut Window, cx: &mut App) -> El {
         .size(ButtonSize::Small)
         .icon(IconName::Terminal)
         .on_click(move |_, _, cx| on_connect(None, cx));
+    let escape = find.clone();
     let mut dialog = Dialog::new((id.clone(), "dialog"), t.title, move |window, cx| {
         on_close(window, cx)
     })
     .width(580.)
     .tall(true)
+    // Escape empties the search first; again, it closes the dialog.
+    .on_escape_key_down(move |key, window, cx| {
+        if !escape.read(cx).value().is_empty() {
+            key.prevent_default();
+            escape.update(cx, |input, cx| input.set_value("", window, cx));
+            window.refresh();
+        }
+    })
     .actions([el(&PICKER, "foot")
         .element(refresh)
         .element(custom)
@@ -1488,7 +1496,7 @@ mod drawn {
     use gpui_kit::{TestAppContext, VisualTestContext};
 
     use super::*;
-    use crate::harness::{Count, app, click, nodes, open};
+    use crate::harness::{Count, app, click, frame, keys, nodes, open, painted};
 
     fn goose() -> CatalogAgent {
         CatalogAgent {
@@ -1658,5 +1666,423 @@ mod drawn {
         assert!(named(cx, Role::Button, "Edit").is_none());
         press(cx, "Cancel and remove");
         assert_eq!(*heard.removed.borrow(), ["acp-goose"]);
+    }
+
+    /// The catalog as a test changes it between draws, as the web's `rerender` does.
+    #[derive(Clone)]
+    struct Live {
+        props: Rc<RefCell<AgentCatalogProps>>,
+        heard: Heard,
+        guided: Rc<RefCell<Vec<String>>>,
+        done: Rc<RefCell<Option<Saved>>>,
+    }
+
+    impl Live {
+        fn of(props: AgentCatalogProps) -> Live {
+            Live {
+                props: Rc::new(RefCell::new(props)),
+                heard: Heard::default(),
+                guided: Rc::default(),
+                done: Rc::default(),
+            }
+        }
+
+        fn open<'a>(&self, app: &'a mut TestAppContext) -> &'a mut VisualTestContext {
+            app.update(gpui_kit::base::init);
+            let live = self.clone();
+            let cx = open(app, move |_, _| {
+                let heard = live.heard.clone();
+                let (refreshed, checked, removed, saved) =
+                    (heard.refreshed, heard.checked, heard.removed, heard.saved);
+                let (guided, done) = (live.guided.clone(), live.done.clone());
+                div()
+                    .w(px(720.))
+                    .child(
+                        AgentCatalog::new("catalog", live.props.borrow().clone())
+                            .ids(|| "acp-new".into())
+                            .on_refresh(move |_, _| refreshed.bump())
+                            .on_check(move |id, _, _| checked.borrow_mut().push(id.to_owned()))
+                            .on_remove(move |id, _, _| removed.borrow_mut().push(id.to_owned()))
+                            .on_guide(move |link, _, _| guided.borrow_mut().push(link.to_owned()))
+                            .on_save(move |draft, then, _, _| {
+                                saved.borrow_mut().push(draft.clone());
+                                *done.borrow_mut() = Some(then);
+                            }),
+                    )
+                    .into_any_element()
+            });
+            cx.simulate_resize(gpui_kit::size(px(900.), px(1600.)));
+            frame(cx);
+            cx
+        }
+
+        fn change(&self, change: impl FnOnce(&mut AgentCatalogProps), cx: &mut VisualTestContext) {
+            change(&mut self.props.borrow_mut());
+            cx.update(|window, _| window.refresh());
+            settle(cx);
+        }
+    }
+
+    fn settle(cx: &mut VisualTestContext) {
+        for _ in 0..3 {
+            frame(cx);
+        }
+    }
+
+    fn tap(cx: &mut VisualTestContext, name: &str) {
+        press(cx, name);
+        settle(cx);
+    }
+
+    fn reads(cx: &mut VisualTestContext, words: &str) {
+        let said: String = painted(cx).split_whitespace().collect();
+        let words_: String = words.split_whitespace().collect();
+        assert!(said.contains(&words_), "no {words:?} in {said:?}");
+    }
+
+    fn unread(cx: &mut VisualTestContext, words: &str) {
+        let said: String = painted(cx).split_whitespace().collect();
+        let words_: String = words.split_whitespace().collect();
+        assert!(!said.contains(&words_), "{words:?} in {said:?}");
+    }
+
+    fn field(cx: &mut VisualTestContext, name: &str) -> althar_kit::observe::Node {
+        nodes(cx)
+            .into_iter()
+            .find(|node| {
+                matches!(
+                    node.node.role(),
+                    Role::TextInput | Role::MultilineTextInput | Role::SearchInput
+                ) && node.node.label() == Some(name)
+            })
+            .unwrap_or_else(|| panic!("no field named {name:?}"))
+    }
+
+    /// What is typed in the field, over what it held.
+    fn fill(cx: &mut VisualTestContext, name: &str, value: &str) {
+        let at = field(cx, name).bounds.center();
+        click(at, cx);
+        keys("ctrl-a backspace", cx);
+        cx.simulate_input(value);
+        settle(cx);
+    }
+
+    fn value(cx: &mut VisualTestContext, name: &str) -> String {
+        field(cx, name).node.value().unwrap_or_default().to_owned()
+    }
+
+    fn of(items: Vec<CatalogAgent>) -> AgentCatalogProps {
+        AgentCatalogProps {
+            items,
+            ..AgentCatalogProps::default()
+        }
+    }
+
+    fn agent(id: &str, name: &str, command: Option<&str>) -> CatalogAgent {
+        CatalogAgent {
+            id: id.into(),
+            name: name.into(),
+            command: command.map(Into::into),
+            ..goose()
+        }
+    }
+
+    #[test]
+    fn filters_the_registry_without_saving_or_checking() {
+        let live = Live::of(of(vec![goose()]));
+        let mut app = app();
+        let cx = live.open(&mut app);
+        tap(cx, "Browse agents");
+        assert_eq!(live.heard.refreshed.get(), 1);
+        reads(cx, "Goose");
+        fill(cx, "Search agents", "not-there");
+        reads(cx, "No agents match");
+        assert!(live.heard.saved.borrow().is_empty());
+        assert!(live.heard.checked.borrow().is_empty());
+    }
+
+    #[test]
+    fn says_the_registry_is_empty_and_holds_the_lists_place_while_first_read() {
+        let live = Live::of(of(Vec::new()));
+        let mut app = app();
+        let cx = live.open(&mut app);
+        tap(cx, "Browse agents");
+        reads(cx, "No agents in the registry yet");
+        unread(cx, "No agents match");
+        live.change(|props| props.refreshing = true, cx);
+        unread(cx, "No agents in the registry yet");
+        assert!(
+            nodes(cx)
+                .iter()
+                .any(|node| node.node.role() == Role::Status)
+        );
+        reads(cx, "Browse agents");
+        live.change(
+            |props| {
+                props.refreshing = false;
+                props.problem = Some("The registry could not be reached.".into());
+            },
+            cx,
+        );
+        assert!(nodes(cx).iter().any(|node| node.node.role() == Role::Alert));
+        reads(cx, "could not be reached");
+        unread(cx, "No agents in the registry yet");
+    }
+
+    #[test]
+    fn goes_from_the_search_down_the_agents_and_back_and_empties_the_search_before_it_closes() {
+        let listed = || {
+            of(vec![
+                goose(),
+                agent("kiro", "Kiro", None),
+                agent("pi", "Pi", Some("goose")),
+            ])
+        };
+        let at_search = |cx: &mut VisualTestContext| {
+            tap(cx, "Browse agents");
+            let search = field(cx, "Search agents").bounds.center();
+            click(search, cx);
+        };
+        // Down goes to each agent that can be connected, passing the one that can't: Enter there connects it.
+        for (arrows, form) in [("down", "Connect Goose"), ("down down", "Connect Pi")] {
+            let mut app = app();
+            let cx = Live::of(listed()).open(&mut app);
+            at_search(cx);
+            keys(arrows, cx);
+            keys("enter", cx);
+            settle(cx);
+            assert!(named(cx, Role::Dialog, form).is_some(), "{arrows}");
+        }
+        let mut app = app();
+        let cx = Live::of(listed()).open(&mut app);
+        at_search(cx);
+        keys("down down up up", cx);
+        // Back in the search: what is typed goes in it.
+        cx.simulate_input("pi");
+        settle(cx);
+        assert_eq!(value(cx, "Search agents"), "pi");
+        keys("escape", cx);
+        settle(cx);
+        assert_eq!(value(cx, "Search agents"), "");
+        assert!(named(cx, Role::Dialog, "Connect an agent").is_some());
+    }
+
+    #[test]
+    fn keeps_the_draft_and_puts_a_validation_error_at_the_arguments_field() {
+        let live = Live::of(of(Vec::new()));
+        let mut app = app();
+        let cx = live.open(&mut app);
+        tap(cx, "Add command");
+        fill(cx, "Name", "My agent");
+        fill(cx, "Executable", "/path/to/agent");
+        fill(cx, "Arguments", "not json");
+        tap(cx, "Save connection");
+        // The focus is on it: what is typed goes in it.
+        cx.simulate_input("!");
+        settle(cx);
+        assert!(value(cx, "Arguments").contains('!'));
+        keys("backspace", cx);
+        assert!(nodes(cx).iter().any(|node| node.node.role() == Role::Alert));
+        reads(cx, "Use a JSON array");
+        assert!(live.heard.saved.borrow().is_empty());
+        live.change(|props| props.active = false, cx);
+        assert!(named(cx, Role::Dialog, "Add an agent command").is_none());
+        live.change(|props| props.active = true, cx);
+        assert_eq!(value(cx, "Name"), "My agent");
+        assert_eq!(value(cx, "Arguments"), "not json");
+    }
+
+    #[test]
+    fn keeps_an_unavailable_platform_out_of_connect_and_offers_a_retry_offline() {
+        let mut props = of(vec![agent("goose", "Goose", None)]);
+        props.problem = Some("The registry could not be reached.".into());
+        let live = Live::of(props);
+        let mut app = app();
+        let cx = live.open(&mut app);
+        tap(cx, "Browse agents");
+        let connect = named(cx, Role::Button, "Connect Goose").expect("Connect Goose");
+        assert!(connect.node.is_disabled());
+        assert!(nodes(cx).iter().any(|node| node.node.role() == Role::Alert));
+        reads(cx, "could not be reached");
+        let refresh = named(cx, Role::Button, "Refresh registry").expect("Refresh registry");
+        assert!(!refresh.node.is_disabled());
+    }
+
+    #[test]
+    fn explains_a_qualification_blocker_not_as_a_missing_platform() {
+        let mut blocked = agent("goose", "Goose", None);
+        blocked.problem = Some("This agent’s Script tool bypasses permissions.".into());
+        let live = Live::of(of(vec![blocked]));
+        let mut app = app();
+        let cx = live.open(&mut app);
+        tap(cx, "Browse agents");
+        reads(cx, "This agent’s Script tool bypasses permissions.");
+        unread(cx, "No distribution for this device");
+        let connect = named(cx, Role::Button, "Connect Goose").expect("Connect Goose");
+        assert!(connect.node.is_disabled());
+    }
+
+    #[test]
+    fn opens_a_guide_and_keeps_the_custom_command_while_the_registry_refreshes() {
+        let mut other = agent("other", "Other", Some("goose"));
+        (other.guide, other.version) = (None, None);
+        let mut props = of(vec![goose(), other]);
+        props.refreshing = true;
+        let live = Live::of(props);
+        let mut app = app();
+        let cx = live.open(&mut app);
+        tap(cx, "Browse agents");
+        assert!(
+            nodes(cx)
+                .iter()
+                .any(|node| node.node.role() == Role::Status)
+        );
+        let guides = nodes(cx)
+            .into_iter()
+            .filter(|node| node.node.role() == Role::Button && node.node.label() == Some("Setup"))
+            .count();
+        assert_eq!(guides, 1);
+        tap(cx, "Setup");
+        assert_eq!(*live.guided.borrow(), ["https://example.test/setup"]);
+        tap(cx, "Use a custom command");
+        assert!(named(cx, Role::Dialog, "Add an agent command").is_some());
+        tap(cx, "Close");
+        assert!(
+            nodes(cx)
+                .iter()
+                .all(|node| node.node.role() != Role::Dialog)
+        );
+    }
+
+    #[test]
+    fn edits_a_connection_in_place_after_its_check_failed() {
+        let connection = AcpConnectionDraft {
+            mode: Some("approve".into()),
+            reader_mode: Some("read".into()),
+            mode_option: "mode".into(),
+            effort_option: Some("effort".into()),
+            env: None,
+            ..drafted(Some(&goose()), "acp-goose".into())
+        };
+        let mut props = of(Vec::new());
+        props.connections = vec![SavedAcpConnection {
+            connection: connection.clone(),
+            state: AcpCheckState::Failed,
+            reason: Some("Sign in first.".into()),
+            version: Some("1.2.3".into()),
+        }];
+        let live = Live::of(props);
+        let mut app = app();
+        let cx = live.open(&mut app);
+        reads(cx, "Compatibility check failed · 1.2.3");
+        assert!(nodes(cx).iter().any(|node| node.node.role() == Role::Alert));
+        reads(cx, "Sign in first.");
+        tap(cx, "Edit");
+        assert_eq!(value(cx, "Executable"), "goose");
+        fill(cx, "Executable", " /opt/goose ");
+        fill(cx, "Mode for reading", "");
+        tap(cx, "Save connection");
+        assert_eq!(
+            *live.heard.saved.borrow(),
+            [AcpConnectionDraft {
+                command: "/opt/goose".into(),
+                reader_mode: None,
+                env: Some(BTreeMap::new()),
+                ..connection
+            }]
+        );
+        let done = live.done.borrow_mut().take().expect("what closes it");
+        cx.update(|_, cx| done(cx));
+        settle(cx);
+        assert!(
+            nodes(cx)
+                .iter()
+                .all(|node| node.node.role() != Role::Dialog)
+        );
+    }
+
+    #[test]
+    fn opens_the_advanced_section_at_a_wrong_option_or_variable_and_saves_only_valid_values() {
+        let live = Live::of(of(Vec::new()));
+        let mut app = app();
+        let cx = live.open(&mut app);
+        tap(cx, "Add command");
+        // The field the failed save focuses takes what is typed next.
+        let takes = |cx: &mut VisualTestContext, name: &str| {
+            cx.simulate_input("~");
+            settle(cx);
+            let took = value(cx, name).contains('~');
+            keys("backspace", cx);
+            settle(cx);
+            took
+        };
+        let described = |cx: &mut VisualTestContext, name: &str| {
+            field(cx, name)
+                .node
+                .description()
+                .unwrap_or_default()
+                .to_owned()
+        };
+        tap(cx, "Save connection");
+        assert!(takes(cx, "Name"));
+        fill(cx, "Name", " My agent ");
+        tap(cx, "Save connection");
+        assert!(takes(cx, "Executable"));
+        fill(cx, "Executable", "agent");
+        fill(cx, "Arguments", r#"["acp", 1]"#);
+        tap(cx, "Save connection");
+        assert!(takes(cx, "Arguments"));
+        assert_eq!(
+            described(cx, "Arguments"),
+            "Each argument must be a string in a JSON array."
+        );
+        fill(cx, "Arguments", r#"["acp"]"#);
+        tap(cx, "Session options");
+        fill(cx, "Options to keep fixed", "{");
+        tap(cx, "Session options");
+        tap(cx, "Save connection");
+        assert!(
+            takes(cx, "Options to keep fixed"),
+            "open at it, and focused"
+        );
+        fill(cx, "Options to keep fixed", r#"{"model": 1}"#);
+        tap(cx, "Save connection");
+        assert_eq!(
+            described(cx, "Options to keep fixed"),
+            "Each held option needs a string value."
+        );
+        fill(cx, "Options to keep fixed", r#"{"model": "large"}"#);
+        fill(cx, "Environment variables", "{");
+        tap(cx, "Save connection");
+        assert!(takes(cx, "Environment variables"));
+        assert_eq!(
+            described(cx, "Environment variables"),
+            "Use a JSON object of environment variables and values."
+        );
+        fill(cx, "Environment variables", r#"{"bad-name": "yes"}"#);
+        tap(cx, "Save connection");
+        assert_eq!(
+            described(cx, "Environment variables"),
+            "Each environment variable needs a valid name and a string value."
+        );
+        assert!(live.heard.saved.borrow().is_empty());
+        fill(cx, "Environment variables", r#"{"AGENT_DEBUG": "0"}"#);
+        tap(cx, "Save connection");
+        let saved = live.heard.saved.borrow();
+        assert_eq!(saved.len(), 1);
+        assert_eq!(saved[0].name, "My agent");
+        assert_eq!(saved[0].args, ["acp"]);
+        assert_eq!(
+            saved[0].held.get("model").map(String::as_str),
+            Some("large")
+        );
+        assert_eq!(
+            saved[0]
+                .env
+                .as_ref()
+                .and_then(|env| env.get("AGENT_DEBUG"))
+                .map(String::as_str),
+            Some("0")
+        );
     }
 }

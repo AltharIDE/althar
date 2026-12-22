@@ -420,7 +420,7 @@ impl Anchored {
         Anchored {
             anchor,
             placing,
-            clip: None,
+            clip: boundary(),
             scale: 1.,
             grows_from: None,
             placed: Rc::new(Cell::new(None)),
@@ -458,6 +458,91 @@ impl Anchored {
     pub fn layer(mut self, layer: Option<Layer>) -> Anchored {
         self.layer = layer;
         self
+    }
+}
+
+/// A box as it was last drawn, once it has been.
+type Drawn = Rc<Cell<Option<Bounds<Pixels>>>>;
+
+thread_local! {
+    /// The boxes overlays are kept in, the innermost last: read as an overlay renders.
+    static BOUNDARIES: RefCell<Vec<Drawn>> = const { RefCell::new(Vec::new()) };
+}
+
+/// The box an overlay rendered now is kept in, where a part round it keeps one ([`OverlayBoundary`]).
+pub(crate) fn boundary() -> Option<Bounds<Pixels>> {
+    let kept = BOUNDARIES.with(|kept| kept.borrow().last().and_then(|kept| kept.get()))?;
+    // Its sides alone: a row is shorter than any menu it opens, which stands under it whatever the row's height.
+    Some(Bounds::new(
+        point(kept.origin.x, px(0.)),
+        size(kept.size.width, Pixels::MAX),
+    ))
+}
+
+/// `child`, whose overlays keep within a box of the page (the web's `OverlayBoundary`): shifted into it, and narrowed
+/// where it is narrower than they are. The box is the one last drawn.
+pub struct OverlayBoundary {
+    kept: Rc<Cell<Option<Bounds<Pixels>>>>,
+    child: AnyElement,
+}
+
+impl OverlayBoundary {
+    pub fn new(kept: Rc<Cell<Option<Bounds<Pixels>>>>, child: impl IntoElement) -> OverlayBoundary {
+        OverlayBoundary {
+            kept,
+            child: child.into_any_element(),
+        }
+    }
+}
+
+impl Element for OverlayBoundary {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        BOUNDARIES.with(|kept| kept.borrow_mut().push(self.kept.clone()));
+        let laid = self.child.request_layout(window, cx);
+        BOUNDARIES.with(|kept| kept.borrow_mut().pop());
+        (laid, ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.child.prepaint(window, cx);
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.child.paint(window, cx);
     }
 }
 

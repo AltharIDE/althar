@@ -529,3 +529,97 @@ trait MapSome: Sized {
 }
 
 impl MapSome for El {}
+
+#[cfg(test)]
+mod tests {
+    use std::{cell::RefCell, rc::Rc, time::Duration};
+
+    use gpui_kit::{ParentElement as _, Role, div, px};
+
+    use super::{pulse::INK_WHEEL, *};
+    use crate::harness::{after, app, click, frame, keys, named, open, press};
+
+    type Log = Rc<RefCell<Vec<String>>>;
+
+    /// The web tests' pulse of Kestrel, and what it heard.
+    fn pulse<'a>(
+        app: &'a mut gpui_kit::TestAppContext,
+        renamed: &Log,
+        inks: &Rc<RefCell<Vec<ProjectInk>>>,
+    ) -> &'a mut gpui_kit::VisualTestContext {
+        app.update(gpui_kit::base::init);
+        let (renamed, inks) = (renamed.clone(), inks.clone());
+        let cx = open(app, move |_, _| {
+            let (renamed, inks) = (renamed.clone(), inks.clone());
+            let props = ProjectPulseProps {
+                name: "Kestrel".into(),
+                seed: "proj_1".into(),
+                days: Some(Vec::new()),
+                ..ProjectPulseProps::default()
+            };
+            div()
+                .w(px(640.))
+                .child(
+                    ProjectPulse::new("pulse", props)
+                        .on_rename(move |name, _, _| renamed.borrow_mut().push(name.to_string()))
+                        .on_ink(move |ink, _, _| inks.borrow_mut().push(ink)),
+                )
+                .into_any_element()
+        });
+        frame(cx);
+        cx
+    }
+
+    #[test]
+    fn renames_nothing_when_the_name_typed_is_the_one_it_has() {
+        let renamed = Log::default();
+        let mut app = app();
+        let cx = pulse(&mut app, &renamed, &Rc::default());
+        let field = |cx: &mut gpui_kit::VisualTestContext| {
+            named(cx, Role::TextInput, "Name").expect("the name's field")
+        };
+        click(field(cx).bounds.center(), cx);
+        keys("ctrl-a backspace", cx);
+        cx.simulate_input(" Kestrel ");
+        frame(cx);
+        keys("enter", cx);
+        frame(cx);
+        assert!(renamed.borrow().is_empty());
+        assert_eq!(field(cx).node.value(), Some("Kestrel"));
+    }
+
+    #[test]
+    fn lands_a_roll_and_turns_to_a_dot_pressed_beside_the_wheel() {
+        let inks = Rc::new(RefCell::new(Vec::new()));
+        let mut app = app();
+        let cx = pulse(&mut app, &Log::default(), &inks);
+        let rolling = |cx: &mut gpui_kit::VisualTestContext| {
+            cx.update(|window, _| althar_kit::observe::dom(window))
+                .iter()
+                .any(|element| element.attrs.iter().any(|(name, _)| name == "data-rolling"))
+        };
+        press("Surprise me", cx);
+        assert!(rolling(cx));
+        for _ in 0..4 {
+            after(Duration::from_millis(500), cx);
+        }
+        assert!(!rolling(cx));
+        // The wheel's copies either side are the pointer's alone: buttons in the page with no node of their own. The
+        // strip holds the wheel over and over, so the dot's place in it says which ink it is.
+        let dots: Vec<_> = cx
+            .update(|window, _| althar_kit::observe::dom(window))
+            .into_iter()
+            .filter(|element| element.classes.iter().any(|class| class == "dot"))
+            .collect();
+        // One well inside the window: its ends are faded, under the chevrons.
+        let (at, beside) = dots
+            .iter()
+            .enumerate()
+            .filter(|(_, element)| element.node.is_none() && element.visible)
+            .nth(4)
+            .expect("a dot beside the wheel");
+        inks.borrow_mut().clear();
+        click(beside.bounds.center(), cx);
+        assert_eq!(*inks.borrow(), [INK_WHEEL[at % INK_WHEEL.len()]]);
+    }
+}

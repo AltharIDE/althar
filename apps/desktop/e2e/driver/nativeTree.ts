@@ -257,6 +257,17 @@ const goesOn = (line: Line, next: Line) => {
   )
 }
 
+/** A line as it is read: with what is set among its words, a picker or a link, which is painted apart from it. */
+export const saidOf = (tree: Pick<Tree, 'texts'>, line: Line): string => {
+  if (line.runs === undefined || line.runs.length === 0) return line.text
+  const among = tree.texts.filter((one) => one !== line && holds(line.bounds, centre(one.bounds)))
+  return [...runsOf(line), ...among]
+    .toSorted((one, other) => one.bounds.x - other.bounds.x)
+    .map((one) => one.text)
+    .join(' ')
+    .replace(/ (?=[,.;:!?)])/g, '')
+}
+
 /** The lines painted, one paragraph's together: a line of text wrapped is painted line by line. */
 const paragraphsOf = (texts: ReadonlyArray<Line>): ReadonlyArray<ReadonlyArray<Line>> => {
   const paragraphs: Array<Array<Line>> = []
@@ -291,7 +302,8 @@ const candidatesOf = (tree: Tree, step: Extract<Step, { by: 'role' | 'text' | 'l
   if (step.by === 'role') return byRole(tree, step.role, step.options).map((element) => ({ element }))
   if (step.by === 'text') {
     // A line drawn cut short is found by all it says, as the page's text is whole however it is drawn.
-    const says = (line: Line) => [line.text, line.whole ?? line.text].some((said) => matches(said, step.text, step.options.exact))
+    const says = (line: Line) =>
+      [line.text, line.whole ?? line.text, saidOf(tree, line)].some((said) => matches(said, step.text, step.options.exact))
     // A sentence set over several lines is found whole, where no line of it is what is looked for.
     return paragraphsOf(tree.texts)
       .flatMap((lines) => {

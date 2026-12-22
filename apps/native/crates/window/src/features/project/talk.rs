@@ -24,6 +24,7 @@ use crate::data::models::{Models, Watching};
 use crate::model::{Scope, State};
 use crate::shared::composer::attachments::{Attachments, Outgoing, Said};
 use crate::shared::composer::drafts::draft_key;
+use crate::shared::composer::steers::Steers;
 use crate::shared::conversation::composer::{Composer, Queued as QueuedMessage};
 use crate::shared::conversation::lead::{Choose, Lead};
 use crate::shared::conversation::picks::Picks;
@@ -54,6 +55,7 @@ pub struct TalkModel {
     composing: Composing,
     draft: String,
     status: Watch<Status>,
+    steers: Steers,
     models: Models,
     /// While it shows, it hears the models, read again as it comes up.
     watching: RefCell<Option<Watching>>,
@@ -134,6 +136,7 @@ impl TalkModel {
             cards: Cards::new(workspace.clone(), &conversation, scope),
             plans: Plans::new(workspace.clone(), project_id, room, scope),
             drafting: Drafting::new(workspace.clone(), thread_id, conversation.clone(), scope),
+            steers: Steers::new(&workspace, scope),
             status: workspace.reads().watch(&keys::status(), false, told()),
             models: Models::of(&workspace),
             watching: RefCell::default(),
@@ -157,6 +160,7 @@ impl TalkModel {
     pub fn set_shown(&self, shown: bool) {
         self.shown.set(shown);
         self.status.set_shown(shown);
+        self.steers.set_shown(shown);
         self.live.set_shown(shown);
         self.drafting.set_shown(shown);
         self.plans.set_shown(shown);
@@ -178,6 +182,11 @@ impl TalkModel {
             .is_some_and(|session| session.turn_running);
         self.live
             .read(thread, running, head.map(|head| head.view.version));
+    }
+
+    /// Whether what is sent while the coordinator works steers it.
+    pub fn steers(&self) -> bool {
+        self.steers.now()
     }
 
     /// The cards its agent leaves for the person to press.
