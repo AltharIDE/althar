@@ -22,9 +22,12 @@ use gpui_kit::http_client::{
 /// How many of the pictures this window sent are kept to draw them from (the renderer's `PREVIEWS_KEPT`).
 const SENT_KEPT: usize = 40;
 
-/// The pictures this window read to send, by digest, the newest last. Clones are the same.
+/// A picture's digest, and its bytes.
+type Read = (String, Arc<[u8]>);
+
+/// The pictures this window read to send, the newest last. Clones are the same.
 #[derive(Clone, Default)]
-pub struct Sent(Arc<Mutex<VecDeque<(String, Arc<[u8]>)>>>);
+pub struct Sent(Arc<Mutex<VecDeque<Read>>>);
 
 impl Sent {
     pub fn remember(&self, digest: &str, bytes: Vec<u8>) {
