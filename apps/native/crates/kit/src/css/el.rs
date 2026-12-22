@@ -3877,24 +3877,20 @@ mod tests {
     #[test]
     fn a_tall_buttons_words_stand_in_its_middle() {
         let mut app = app();
-        let cx = app.add_empty_window();
+        let cx = open(&mut app, |_, _| {
+            El::new()
+                .tag("button")
+                .style("height", "40px")
+                .style("padding", "0")
+                .style("line-height", "20px")
+                .text("All four")
+                .into_any_element()
+        });
         cx.update(|window, _| window.keep_painted_text(true));
-        cx.draw(
-            gpui_kit::point(px(0.), px(0.)),
-            gpui_kit::size(px(400.), px(200.)).map(gpui_kit::AvailableSpace::Definite),
-            |_, _| {
-                div().child(
-                    El::new()
-                        .tag("button")
-                        .style("height", "40px")
-                        .style("padding", "0")
-                        .style("line-height", "20px")
-                        .text("All four"),
-                )
-            },
-        );
-        let lines = cx.update(|window, _| window.take_painted_text());
-        assert_eq!(lines[0].bounds.origin.y, px(10.));
+        frame(cx);
+        let line = cx.update(|window, _| crate::observe::painted_text(window).remove(0));
+        let button = line.bounds.origin.y - crate::primitives::harness::inside(0., 0.).y;
+        assert_eq!(button, px(10.));
     }
 
     /// A `<button>` that is `display: block` with no width is as wide as what it holds, not as its container, as

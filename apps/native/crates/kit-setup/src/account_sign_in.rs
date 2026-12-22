@@ -6,7 +6,6 @@ use std::{cell::Cell, rc::Rc};
 use althar_kit::{
     css::{El, Module, el},
     foundations::{IconName, device::device, vocabulary::SignInWay},
-    observe::ObservePart as _,
     primitives::{
         Button, ButtonSize, CopyButton, Field, FieldError, Form, IconButton, IconButtonSize,
         LinkButton, Problem, Provide,
