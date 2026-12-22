@@ -6,7 +6,7 @@
 //! with the last.
 
 use anyhow::{Context as _, Result};
-use gpui::{Backdrop, Bounds, Corners, DevicePixels, ScaledPixels, Size};
+use gpui::{Backdrop, BackdropParams, BackdropPlan, DevicePixels, Size};
 use objc2::{rc::Retained, runtime::ProtocolObject};
 use objc2_foundation::NSString;
 use objc2_metal::{
@@ -20,49 +20,6 @@ use std::ptr::NonNull;
 
 type Texture = Retained<ProtocolObject<dyn MTLTexture>>;
 type Pipeline = Retained<ProtocolObject<dyn MTLRenderPipelineState>>;
-
-/// The widest a blur is drawn, in the pixels it is drawn in: what is wider is drawn smaller.
-const WIDEST: f32 = 4.;
-
-/// Textures are made this many pixels larger than they need be at most, so a box that grows as it opens keeps them.
-const GRAIN: usize = 64;
-
-/// As `BackdropParams` in shaders.metal.
-#[repr(C)]
-#[derive(Clone, Copy, Default)]
-struct Params {
-    source: [f32; 4],
-    size: [f32; 2],
-    direction: [f32; 2],
-    bounds: [f32; 4],
-    content_mask: [f32; 4],
-    rounding: [f32; 4],
-    corner_radii: [f32; 4],
-    rounding_radii: [f32; 4],
-    viewport_size: [f32; 2],
-    sigma: f32,
-    saturation: f32,
-    opacity: f32,
-    pad: [f32; 3],
-}
-
-fn corners(corners: Corners<ScaledPixels>) -> [f32; 4] {
-    [
-        corners.top_left.as_f32(),
-        corners.top_right.as_f32(),
-        corners.bottom_right.as_f32(),
-        corners.bottom_left.as_f32(),
-    ]
-}
-
-fn rectangle(bounds: Bounds<ScaledPixels>) -> [f32; 4] {
-    [
-        bounds.origin.x.as_f32(),
-        bounds.origin.y.as_f32(),
-        bounds.size.width.as_f32(),
-        bounds.size.height.as_f32(),
-    ]
-}
 
 /// What a box's blur is drawn in: what is under it halved, once and again, and the last of them blurred one way.
 #[derive(Default)]
@@ -85,7 +42,7 @@ pub(crate) struct Backdrops {
 /// A box's blur as it was drawn, ready to be laid in it.
 pub(crate) struct Blurred {
     texture: Texture,
-    params: Params,
+    params: BackdropParams,
 }
 
 impl Backdrops {
@@ -142,27 +99,16 @@ impl Backdrops {
         backdrop: &Backdrop,
         size: Size<DevicePixels>,
     ) -> Result<Option<Blurred>> {
-        let viewport = [size.width.0 as f32, size.height.0 as f32];
-        let [x, y, width, height] = rectangle(backdrop.bounds);
-        let (left, top) = (x.max(0.).floor(), y.max(0.).floor());
-        let right = (x + width).min(viewport[0]).ceil();
-        let bottom = (y + height).min(viewport[1]).ceil();
-        if right <= left || bottom <= top {
+        let Some(plan) = backdrop.plan(size) else {
             return Ok(None);
-        }
-
+        };
         let levels = self
             .levels
             .get_mut(index)
             .context("a backdrop past its frame's")?;
-        let mut sigma = backdrop.blur_radius.as_f32();
-        let mut source = [left, top, right - left, bottom - top];
         let mut from: Option<Texture> = None;
-        let mut level = 0;
-        // Halved once at least, so there is something of its own to blur.
-        while level == 0 || sigma > WIDEST {
-            let half = [(source[2] / 2.).ceil(), (source[3] / 2.).ceil()];
-            if let Some(texture) = fitting(&self.device, levels.halved.get(level), half)? {
+        for (level, half) in plan.halves.iter().enumerate() {
+            if let Some(texture) = fitting(&self.device, levels.halved.get(level), *half)? {
                 levels.halved.truncate(level);
                 levels.halved.push(texture);
             }
@@ -171,55 +117,27 @@ impl Backdrops {
                 .get(level)
                 .context("a backdrop's level")?
                 .clone();
-            let params = Params {
-                source,
-                size: half,
-                ..Params::default()
-            };
             pass(
                 command_buffer,
                 &self.halve,
-                &params,
+                &plan.halve(level, false),
                 from.as_deref().unwrap_or(frame),
                 &to,
             )?;
-            (from, source) = (Some(to), [0., 0., half[0], half[1]]);
-            sigma /= 2.;
-            level += 1;
+            from = Some(to);
         }
         let texture = from.context("a backdrop's last level")?;
-        let size = [source[2], source[3]];
-        levels.halved.truncate(level);
-        if let Some(across) = fitting(&self.device, levels.across.as_ref(), size)? {
+        levels.halved.truncate(plan.halves.len());
+        if let Some(across) = fitting(&self.device, levels.across.as_ref(), plan.blurred())? {
             levels.across = Some(across);
         }
         let across = levels.across.as_ref().context("a backdrop's blur")?;
-        for (direction, from, to) in [([1., 0.], &texture, across), ([0., 1.], across, &texture)] {
-            let params = Params {
-                size,
-                direction,
-                sigma: sigma.max(0.1),
-                ..Params::default()
-            };
-            pass(command_buffer, &self.blur, &params, from, to)?;
+        for (down, from, to) in [(false, &texture, across), (true, across, &texture)] {
+            pass(command_buffer, &self.blur, &plan.blur(down), from, to)?;
         }
-        // A half of an odd side covers half a pixel more than the side has.
-        let covers = (1_u32 << level) as f32;
         Ok(Some(Blurred {
             texture,
-            params: Params {
-                source: [left, top, size[0] * covers, size[1] * covers],
-                size,
-                bounds: rectangle(backdrop.bounds),
-                content_mask: rectangle(backdrop.content_mask.bounds),
-                rounding: rectangle(backdrop.rounding.bounds),
-                corner_radii: corners(backdrop.corner_radii),
-                rounding_radii: corners(backdrop.rounding.corner_radii),
-                viewport_size: viewport,
-                saturation: backdrop.saturation,
-                opacity: backdrop.opacity,
-                ..Params::default()
-            },
+            params: plan.draw(),
         }))
     }
 
@@ -240,12 +158,13 @@ fn fitting(
     kept: Option<&Texture>,
     size: [f32; 2],
 ) -> Result<Option<Texture>> {
-    let [width, height] = size.map(|side| (side as usize).max(1).next_multiple_of(GRAIN));
+    let (width, height) = BackdropPlan::texture_size(size);
+    let (width, height) = (width as usize, height as usize);
     if kept.is_some_and(|kept| (kept.width(), kept.height()) == (width, height)) {
         return Ok(None);
     }
     let descriptor = MTLTextureDescriptor::new();
-    // SAFETY: The size is positive, and at most half a render target's and `GRAIN` more, which the device supports.
+    // SAFETY: The size is positive, and at most half a render target's and a little more, which the device supports.
     unsafe {
         descriptor.setWidth(width);
         descriptor.setHeight(height);
@@ -263,7 +182,7 @@ fn fitting(
 fn pass(
     command_buffer: &ProtocolObject<dyn MTLCommandBuffer>,
     pipeline: &ProtocolObject<dyn MTLRenderPipelineState>,
-    params: &Params,
+    params: &BackdropParams,
     from: &ProtocolObject<dyn MTLTexture>,
     to: &ProtocolObject<dyn MTLTexture>,
 ) -> Result<()> {
@@ -292,17 +211,21 @@ fn pass(
 fn encode(
     encoder: &ProtocolObject<dyn MTLRenderCommandEncoder>,
     pipeline: &ProtocolObject<dyn MTLRenderPipelineState>,
-    params: &Params,
+    params: &BackdropParams,
     from: &ProtocolObject<dyn MTLTexture>,
 ) {
     encoder.setRenderPipelineState(pipeline);
     // SAFETY: Metal copies the params, which match the shader's `BackdropParams` at both stages' slot, and retains the
     // texture. The four vertices are made from their indices.
     unsafe {
-        encoder.setVertexBytes_length_atIndex(NonNull::from(params).cast(), size_of::<Params>(), 0);
+        encoder.setVertexBytes_length_atIndex(
+            NonNull::from(params).cast(),
+            size_of::<BackdropParams>(),
+            0,
+        );
         encoder.setFragmentBytes_length_atIndex(
             NonNull::from(params).cast(),
-            size_of::<Params>(),
+            size_of::<BackdropParams>(),
             0,
         );
         encoder.setFragmentTexture_atIndex(Some(from), 0);

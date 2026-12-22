@@ -27,6 +27,18 @@ pub fn addressed(src: &str) -> Option<gpui_kit::Img> {
         .then(|| gpui_kit::img(gpui_kit::SharedUri::from(src.to_owned())))
 }
 
+/// A picture in pixels, whose size is known as it is drawn; of one that moves (a GIF, a WebP), its first frame alone. None
+/// where it can't be read. GPUI reads every frame of a moving one before it shows any, 160 MB for ten seconds at 800 px,
+/// where a browser holds the one on show. Not for the thread that answers the person.
+pub fn still(bytes: &[u8]) -> Option<Arc<RenderImage>> {
+    let mut frame = image::load_from_memory(bytes).ok()?.into_rgba8();
+    // As GPUI holds a frame: blue first.
+    for pixel in frame.as_chunks_mut::<4>().0 {
+        pixel.swap(0, 2);
+    }
+    Some(Arc::new(RenderImage::new(vec![image::Frame::new(frame)])))
+}
+
 /// The SVG document a `data:image/svg+xml` address holds, percent-encoded as the web writes one; none for any other
 /// source.
 pub fn data_svg(src: &str) -> Option<String> {
@@ -235,6 +247,98 @@ impl Global for Drawn {}
 /// How many pictures are kept before they are all let go: far more than a window shows, so only a long session that
 /// has drawn many projects' marks at many sizes ever reaches it.
 const KEPT: usize = 4096;
+
+/// A picture in pixels ([`still`]) as a browser sets an `<img>`: as wide as it is, or as `wide` says, no wider than its
+/// room, and as tall as its width then makes it.
+pub struct Still {
+    image: Arc<RenderImage>,
+    wide: Option<f32>,
+    corner: Pixels,
+}
+
+impl Still {
+    pub fn new(image: Arc<RenderImage>) -> Still {
+        Still {
+            image,
+            wide: None,
+            corner: px(0.),
+        }
+    }
+
+    pub fn wide(mut self, wide: Option<f32>) -> Still {
+        self.wide = wide;
+        self
+    }
+
+    pub fn corner(mut self, corner: Pixels) -> Still {
+        self.corner = corner;
+        self
+    }
+}
+
+impl Element for Still {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        _: &mut App,
+    ) -> (LayoutId, ()) {
+        let pixels = self.image.size(0);
+        let (width, height) = (
+            i32::from(pixels.width).max(1) as f32,
+            i32::from(pixels.height).max(1) as f32,
+        );
+        let wide = self.wide.unwrap_or(width);
+        let laid = window.request_measured_layout(Style::default(), move |known, room, _, _| {
+            let across = match (known.width, room.width) {
+                (Some(known), _) => f32::from(known),
+                (None, AvailableSpace::Definite(room)) => wide.min(f32::from(room)),
+                (None, _) => wide,
+            };
+            let laid = size(px(across), px(across * height / width));
+            crate::text::inline::keeps_its_shape(laid);
+            laid
+        });
+        (laid, ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        _: &mut Window,
+        _: &mut App,
+    ) {
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _: &mut (),
+        _: &mut (),
+        window: &mut Window,
+        _: &mut App,
+    ) {
+        let corners = Corners::all(self.corner);
+        let _ = window.paint_image(bounds, bounds, corners, self.image.clone(), 0, false);
+    }
+}
 
 impl Element for Picture {
     type RequestLayoutState = ();

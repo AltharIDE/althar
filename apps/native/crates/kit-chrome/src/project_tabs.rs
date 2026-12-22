@@ -2306,6 +2306,23 @@ mod tests {
         assert!(studio.bounds.origin.x < home.bounds.origin.x);
     }
 
+    /// Its place before the tabs, given but empty, stands with the bar's gap after it, less its own margin.
+    #[test]
+    fn keeps_the_place_before_the_tabs_while_it_is_empty() {
+        let home_at = |empty: bool| {
+            let mut app = harness::app();
+            let cx = harness::open(&mut app, move |_, _| {
+                let bar = ProjectTabs::new("tabs", props(Some("kestrel")));
+                match empty {
+                    true => bar.start(gpui_kit::Empty).into_any_element(),
+                    false => bar.into_any_element(),
+                }
+            });
+            f32::from(harness::node(cx, Role::Button, "Home").bounds.origin.x)
+        };
+        assert_eq!(home_at(true) - home_at(false), 12.);
+    }
+
     /// A tab is named by its words, and then what is said after them; the one with the window says so.
     #[test]
     fn names_a_tab_by_its_words_and_what_waits_there() {

@@ -445,6 +445,10 @@ impl RenderOnce for Finder {
                 el(&STYLES, "said")
                     .tag("span")
                     .attr("aria-live", "polite")
+                    .element(althar_kit::aria::says(
+                        (id.clone(), "said"),
+                        said.clone().unwrap_or_default(),
+                    ))
                     .when_some(said, |said, words| said.element(VisuallyHidden::new(words))),
             )
             .child(results)
