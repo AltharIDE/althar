@@ -298,8 +298,14 @@ export const launchNative = async (home: string, env: Record<string, string>, op
       const { found } = await one(steps, true)
       return 'element' in found && found.element.focused === true
     }
+    /** A field that doesn't say whether it has focus: pressed, as a person's click gives it. */
+    const unsaid = async () => {
+      const { found } = await one(steps, true)
+      return 'element' in found && found.element.focused === undefined && /input/.test(found.element.role ?? '')
+    }
     // As the keyboard gives it: a click would press it, and put a field's caret where it landed.
     const focus = async () => {
+      if (await unsaid()) return click()
       for (let stop = 0; stop < STOPS; stop++) {
         if (await has()) return
         await hooks.ask('key tab')
@@ -356,6 +362,8 @@ export const launchNative = async (home: string, env: Record<string, string>, op
         state((element) => element.focused),
         not,
       ),
+      toHaveAccessibleDescription: (description, options) =>
+        said(description, () => now((_, found) => ('element' in found ? (found.element.description ?? '') : '')), not, options),
       toHaveAccessibleName: (name, options) =>
         said(name, () => now((tree, found) => ('element' in found ? nameOf(tree, found.element) : '')), not, options),
       toHaveValue: (value, options) =>
@@ -397,6 +405,7 @@ export const launchNative = async (home: string, env: Record<string, string>, op
       boundingBox: async () => boundsOf((await one(steps, false)).found),
       all: async () => resolve(await tree(), steps).map((_, index) => loc([...steps, { by: 'nth', index }])),
       count: async () => resolve(await tree(), steps).length,
+      isChecked: async () => (await attributeNow('aria-checked')()) === 'true',
       isVisible: async () => {
         const now = await standing(steps)
         if (now.endsWith('parts')) throw new Error(`${what()} finds ${now}`)
@@ -417,6 +426,7 @@ export const launchNative = async (home: string, env: Record<string, string>, op
       press: async (chord) => void (await hooks.ask(`key ${keystroke(chord)}`)),
       type: async (words) => void (await hooks.ask(`type ${JSON.stringify(words)}`)),
     },
+    blur: async () => void (await hooks.ask('blur')),
     mouse: {
       move: async (x, y, options) => {
         const from = pointer

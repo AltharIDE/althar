@@ -7,8 +7,9 @@
 use std::rc::Rc;
 
 use althar_kit::{
+    control::focus_handle,
     css::{El, Module, el},
-    dom::safe_href::safe_href,
+    dom::{refocus, safe_href::safe_href},
     foundations::{BrandMark, CodeHost, Icon, IconName, vocabulary::CheckState},
     primitives::{
         Button, ButtonVariant, ChangeCheck, ChangedFile, Checks, Delta, FileChanges, MergeButton,
@@ -245,6 +246,9 @@ impl RenderOnce for AcceptPeek {
             }],
         );
         let wait = |words: String| el(&STYLES, "wait").tag("span").text(words);
+        // Send back, which the note stands in for and gives focus back to (`useRefocus`).
+        let back = focus_handle(&(id.clone(), "back").into(), window, cx);
+        refocus((id.clone(), "refocus"), sending, &back, window, cx);
         let act = |on: &Option<Act>| {
             let on = on.clone();
             move |_: &gpui_kit::ClickEvent, window: &mut Window, cx: &mut App| {
@@ -330,6 +334,7 @@ impl RenderOnce for AcceptPeek {
                 El::new().element(
                     Button::new((id.clone(), "send-back"), text.send_back)
                         .busy(props.sending_back)
+                        .track_focus(&back)
                         .on_click(move |_, _, cx| {
                             opening.update(cx, |kept, _| kept.sending = true)
                         }),

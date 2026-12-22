@@ -16,6 +16,9 @@ pub mod runs_on;
 #[cfg(feature = "views")]
 pub mod screen;
 pub mod search;
+pub mod talk;
+#[cfg(feature = "views")]
+pub mod talk_view;
 pub mod task_ask_of;
 #[cfg(feature = "views")]
 pub mod view;

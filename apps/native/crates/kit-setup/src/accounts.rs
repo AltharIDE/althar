@@ -306,6 +306,9 @@ impl RenderOnce for Accounts {
         let signing_line = move |sheet: &mut Option<AnyElement>| {
             sheet.take().map(|node| {
                 el(&STYLES, "signing")
+                    // `contain: inline-size`, which the engine doesn't read: it takes nothing from the list's width.
+                    .style("width", "0")
+                    .style("min-width", "100%")
                     .tag("li")
                     .on(div()
                         .id((signing_id.clone(), "signing"))

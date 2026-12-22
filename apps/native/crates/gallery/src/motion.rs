@@ -12,12 +12,15 @@ use std::{
     collections::HashMap,
     hash::{DefaultHasher, Hash, Hasher},
     rc::Rc,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use althar_kit::Appearance;
 use anyhow::Result;
-use gpui_kit::{AppContext as _, Bounds, Hsla, Pixels, PlatformInput, Size, TestAppContext};
+use gpui_kit::{
+    AppContext as _, BackgroundExecutor, Bounds, DrawnAt, Hsla, Pixels, PlatformInput, Size,
+    TestAppContext,
+};
 use serde_json::{Value, json};
 
 use althar_kit::observe::{self, Looped, Moves};
@@ -70,9 +73,37 @@ enum Key {
     Kept(u64),
 }
 
+/// The first frame drawn from `now` on, or, `after` it, once what was drawn at `now` has been: the display's, every
+/// 1/60 s, and the one each sample draws.
+fn frame_from(now: Duration, after: bool) -> Duration {
+    // A frame a few nanoseconds from `now`, as 1/60 s falls short of its fraction, is at it.
+    let near = Duration::from_micros(10);
+    let from = if after {
+        now + near
+    } else {
+        now.saturating_sub(near)
+    };
+    let frame = Duration::from_nanos((from.as_nanos() as u64).div_ceil(FRAME_NS) * FRAME_NS);
+    let sample = (0..)
+        .map(|taken| Duration::from_millis(sample_time(taken)))
+        .find(|sample| *sample >= from)
+        .unwrap_or(frame);
+    frame.min(sample).max(now)
+}
+
+/// When the sample `taken` after the first is, in ms.
+fn sample_time(taken: usize) -> u64 {
+    match TIMES.get(taken) {
+        Some(&t) => t,
+        None => TIMES[TIMES.len() - 1] + EVERY * (taken + 1 - TIMES.len()) as u64,
+    }
+}
+
 struct Recorder {
     /// The clock, from the trigger.
     now: Duration,
+    /// The window's clock when the capture's was at the trigger.
+    began: Instant,
     /// Each sample's time, in ms, and what it read.
     samples: Vec<(u64, HashMap<Key, Row>)>,
     /// The order things were first drawn in.
@@ -102,11 +133,7 @@ struct Recorder {
 
 impl Recorder {
     fn next_sample(&self) -> u64 {
-        let taken = self.samples.len();
-        match TIMES.get(taken) {
-            Some(&t) => t,
-            None => TIMES[TIMES.len() - 1] + EVERY * (taken + 1 - TIMES.len()) as u64,
-        }
+        sample_time(self.samples.len())
     }
 
     fn until_sample(&self) -> Duration {
@@ -236,15 +263,33 @@ impl Recorder {
         loop {
             let until = self.until_sample();
             if until > left {
-                tree.apply(&Op::Tick(left))?;
+                self.tick(left, tree)?;
                 self.now += left;
                 return Ok(());
             }
-            tree.apply(&Op::Tick(until))?;
+            self.tick(until, tree)?;
             self.now += until;
             left -= until;
             self.sample(tree)?;
         }
+    }
+
+    /// The window's clock moved on. What a timer changes on the way shows from the first frame drawn after.
+    fn tick(&mut self, by: Duration, tree: &mut Tree) -> Result<()> {
+        self.showing(Some(false), || tree.apply(&Op::Tick(by)))?;
+        Ok(())
+    }
+
+    /// Runs `draw`, a motion it starts told when it shows: at the first frame from then on, or, `Some(true)`, the first
+    /// after; `None`, just then, as a frame that is due.
+    fn showing<R>(&self, after: Option<bool>, draw: impl FnOnce() -> R) -> R {
+        let began = self.began;
+        BackgroundExecutor::draw_at(after.map(|after| -> DrawnAt {
+            Rc::new(move |now| began + frame_from(now.saturating_duration_since(began), after))
+        }));
+        let drawn = draw();
+        BackgroundExecutor::draw_at(None);
+        drawn
     }
 
     /// Whether the last two samples read the same, with nothing asking for a frame.
@@ -350,39 +395,50 @@ fn read(published: &Published) -> Vec<(Key, Row)> {
 struct Sampled<'a, 'b> {
     tree: &'b mut Tree<'a>,
     recorder: &'b mut Recorder,
+    /// Whether nothing was done to the window since the clock last moved.
+    ticked: bool,
 }
 
 impl Host for Sampled<'_, '_> {
+    /// What the play does at a time, and what it starts, shows on the web at the next frame after. Here it is drawn as
+    /// it is done, so a motion it starts is told it is that frame already ([`Recorder::showing`]), while a timer it
+    /// starts runs from now. A frame the clock brought is drawn when it is.
     fn apply(&mut self, op: &Op) -> Result<plays::Done> {
-        let t = (self.recorder.now.as_secs_f64() * 1000.).round();
-        match op {
-            Op::Tick(by) => {
-                self.recorder.advance(*by, self.tree)?;
-                return Ok(plays::Done::default());
-            }
-            Op::Input(PlatformInput::MouseDown(_)) => self
-                .recorder
-                .interactions
-                .push(json!({ "t": t, "kind": "press" })),
-            Op::Input(PlatformInput::MouseUp(_)) => self
-                .recorder
-                .interactions
-                .push(json!({ "t": t, "kind": "release" })),
-            Op::Keystroke(keystroke) => self
-                .recorder
-                .interactions
-                .push(json!({ "t": t, "kind": "key", "key": keystroke.key })),
-            _ => {}
+        if let Op::Tick(by) = op {
+            self.ticked = true;
+            self.recorder.advance(*by, self.tree)?;
+            return Ok(plays::Done::default());
         }
-        let done = self.tree.apply(op)?;
-        if matches!(op, Op::Frame) {
-            self.recorder.watch(self.tree.published());
-        }
+        let now = self.recorder.now;
+        let due = matches!(op, Op::Frame) && self.ticked && frame_from(now, false) == now;
+        self.ticked &= matches!(op, Op::Frame);
+        let tree = &mut *self.tree;
+        let done = (self.recorder).showing((!due).then_some(true), || tree.apply(op))?;
+        self.note(op);
         Ok(done)
     }
 
     fn published(&self) -> &Published {
         self.tree.published()
+    }
+
+    fn next_frame(&self) -> Duration {
+        frame_from(self.recorder.now, true) - self.recorder.now
+    }
+}
+
+impl Sampled<'_, '_> {
+    /// Notes an input among the interactions, and a frame's boxes.
+    fn note(&mut self, op: &Op) {
+        let t = (self.recorder.now.as_secs_f64() * 1000.).round();
+        let said = match op {
+            Op::Input(PlatformInput::MouseDown(_)) => json!({ "t": t, "kind": "press" }),
+            Op::Input(PlatformInput::MouseUp(_)) => json!({ "t": t, "kind": "release" }),
+            Op::Keystroke(keystroke) => json!({ "t": t, "kind": "key", "key": keystroke.key }),
+            Op::Frame => return self.recorder.watch(self.tree.published()),
+            _ => return,
+        };
+        self.recorder.interactions.push(said);
     }
 }
 
@@ -415,6 +471,7 @@ pub fn capture(
     let (window, story_root) = open_in_tree(cx, drawing.clone(), story, shown, viewport, scale)?;
     let mut recorder = Recorder {
         now: Duration::ZERO,
+        began: cx.executor().now(),
         samples: Vec::new(),
         seen: Vec::new(),
         interactions: Vec::new(),
@@ -431,17 +488,12 @@ pub fn capture(
     recorder.sample(&mut tree)?;
     let played = plays::has_play(story)?;
     if played {
-        // The web runs a play's steps at the trigger's time, and what they change is styled at its next frame:
-        // what they set going starts a frame on. Natively a change is drawn as it is made, so the play starts a
-        // frame on, at the next sample's time, and what it sets going starts where the web's does.
-        let first_frame = Duration::from_millis(TIMES[1]);
-        tree.apply(&Op::Tick(first_frame))?;
-        recorder.now += first_frame;
         // The tree stays the play's, with what it last published: a new one has published nothing, and a story
         // that settles during its play, with all the samples taken, would then have no nodes to write.
         let host = Sampled {
             tree: &mut tree,
             recorder: &mut recorder,
+            ticked: false,
         };
         plays::play_in(story, &drawing, story_root, host, viewport)?;
     }
@@ -578,6 +630,12 @@ fn file(
         let mut rest = **drawn.last()?;
         if !stays {
             rest.bounds = rest.laid;
+            // Its laid box is where its own move had taken it: undone too.
+            if let Some(moves) = rest.moves {
+                let size = rest.laid.size;
+                rest.bounds.origin.x -= gpui_kit::px(moves.shift[0]) + size.width * moves.shift[2];
+                rest.bounds.origin.y -= gpui_kit::px(moves.shift[1]) + size.height * moves.shift[3];
+            }
         }
         moving.push((key, rest));
     }
@@ -612,10 +670,13 @@ fn file(
                     // A loop's own scale and opacity are its keyframes', as the web reads a transform's own.
                     // A pseudo-element's are its own transform's alone, as the web reads them: what scales or moves
                     // the part it is in (a panel's entrance) isn't its move.
+                    // One that loops is drawn at its scale, and settles at the size its round starts at.
                     let (scale, opacity) = (
-                        looped
-                            .scale
-                            .unwrap_or(if looped.pseudo { 1. } else { scale }),
+                        match (looped.scale, looped.pseudo || looped.settles) {
+                            (Some(own), true) => own,
+                            (None, _) if looped.pseudo => 1.,
+                            _ => scale * rest.looped.and_then(|looped| looped.scale).unwrap_or(1.),
+                        },
                         row.opacity * looped.opacity.unwrap_or(1.),
                     );
                     // A pseudo-element has no box on the web, which reads only its own transform: how far its
@@ -632,6 +693,19 @@ fn file(
                                     + (now.shift[at + 2] - then.shift[at + 2]) * f32::from(of)
                             };
                             (by(0, size.width), by(1, size.height))
+                        }
+                        // A loop that says where its round starts says its own move from there: what a change of its
+                        // size moves it by too.
+                        true if looped.from != (0., 0.)
+                            && let Some((across, down)) = looped.shift =>
+                        {
+                            let (now, then) = (row.laid.size, rest.laid.size);
+                            (
+                                across * f32::from(now.width)
+                                    + looped.from.0 * f32::from(now.width - then.width),
+                                down * f32::from(now.height)
+                                    + looped.from.1 * f32::from(now.height - then.height),
+                            )
                         }
                         true => {
                             let within = |row: &Row, read: &HashMap<Key, Row>| {
@@ -660,15 +734,18 @@ fn file(
                                 .unwrap_or(now);
                             (now.0 - first.0, now.1 - first.1)
                         }
-                        // A loop's own move is its keyframes' too, from where its round starts: where the web has it
-                        // settle, paused at its start.
-                        false => match looped.shift {
-                            Some((across, down)) => (
-                                across * f32::from(row.bounds.size.width),
-                                down * f32::from(row.bounds.size.height),
-                            ),
-                            None => (here.0 - there.0, here.1 - there.1),
-                        },
+                        // A loop settles where its round starts, paused there: where it was last drawn, less how far
+                        // its keyframes had moved it since.
+                        false => {
+                            let (across, down) = rest
+                                .looped
+                                .and_then(|looped| looped.shift)
+                                .unwrap_or_default();
+                            (
+                                here.0 - there.0 + across * f32::from(rest.bounds.size.width),
+                                here.1 - there.1 + down * f32::from(rest.bounds.size.height),
+                            )
+                        }
                     };
                     entry["opacity"] = json!(round(opacity, 1000.));
                     entry["dx"] = json!(round(dx, 100.));
@@ -684,10 +761,11 @@ fn file(
                         entry["rotate"] = json!(round(degrees, 100.));
                     }
                     // A pseudo-element has no box the web can read; a part turned is boxed as a browser boxes it,
-                    // round its turned corners, and one scaled, scaled.
+                    // round its turned corners, and one a transition scales, scaled: one that loops says the box
+                    // it is drawn in.
                     if !looped.pseudo {
                         let drawn = turned(row.bounds, looped.rotate.unwrap_or(0.));
-                        let drawn = match looped.scale {
+                        let drawn = match looped.scale.filter(|_| looped.settles) {
                             Some(scale) => Bounds::centered_at(
                                 drawn.center(),
                                 gpui_kit::size(drawn.size.width * scale, drawn.size.height * scale),
@@ -774,12 +852,16 @@ fn moves_itself(recorder: &Recorder, key: &Key) -> bool {
             .windows(2)
             .any(|two| two[0].0.looped != two[1].0.looped);
     }
-    // What loops for ever moves of itself, whatever holds it, where its round turns, scales, fades or moves it.
+    // What loops for ever moves of itself, whatever holds it, where its round turns, scales, fades or moves it: one
+    // that moves back as far as what holds it moves on stands where it stood (the words under a sheen).
     if pairs
         .iter()
         .any(|(row, _)| row.looped.is_some_and(|looped| looped != Looped::default()))
     {
-        return pairs.windows(2).any(|two| differ(two[0].0, two[1].0));
+        return pairs.windows(2).any(|two| {
+            differ(two[0].0, two[1].0)
+                || matches!((&two[0].0.moves, &two[1].0.moves), (Some(a), Some(b)) if a.shift != b.shift)
+        });
     }
     // Its own opacity, where its parent's shows it: unknown where the parent is transparent.
     let own: Vec<f32> = held
@@ -1117,6 +1199,7 @@ mod tests {
         let key = Key::Node(1);
         let recorded = |heights: &[f32]| Recorder {
             now: std::time::Duration::ZERO,
+            began: std::time::Instant::now(),
             samples: heights
                 .iter()
                 .enumerate()
@@ -1162,6 +1245,7 @@ mod tests {
         };
         let recorder = Recorder {
             now: Default::default(),
+            began: std::time::Instant::now(),
             samples: vec![
                 sample(0, 0., 0.),
                 sample(16, 112.25, 20.),

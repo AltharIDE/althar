@@ -1,13 +1,11 @@
 //! `thread/TablePanel`: a CSV or TSV in the side panel: as a table, its rows read as the person nears their end, or
 //! its source. One that doesn't read as a table is its source alone, under why.
-//!
-//! Not yet as the web's: the head measures itself (`container-type`) so the row count gives way whole where the
-//! panel is narrow; the SidePanel's head is the kit's, outside the engine's tree, so the count stays.
 
 use std::{rc::Rc, sync::Arc};
 
 use althar_kit::{
     css::{El, Module, el},
+    fonts::Family,
     foundations::IconName,
     primitives::{
         ActionButton, CopyButton, OptionTip, Problem, Segmented, SegmentedOption, SidePanel,
@@ -22,7 +20,7 @@ use althar_kit_reads::{
 use althar_words::{types::TablePanelText, words};
 use gpui_kit::{
     AnyElement, App, ElementId, InteractiveElement as _, IntoElement, ParentElement as _,
-    RenderOnce, ScrollHandle, SharedString, Styled as _, Window, div, px,
+    RenderOnce, ScrollHandle, SharedString, Styled as _, TextRun, Window, div, font, px,
 };
 use serde::Deserialize;
 
@@ -146,6 +144,9 @@ fn reads_on(more: bool, scroll: &ScrollHandle) -> bool {
         )
 }
 
+/// `.path`'s size: `font: 11px var(--mono)`.
+const PATH: f32 = 11.;
+
 /// Its name: the last part of its path.
 fn name_of(path: &str) -> &str {
     path.rsplit('/').next().unwrap_or(path)
@@ -261,7 +262,24 @@ impl RenderOnce for TablePanel {
             );
         }
 
-        let head = el(&STYLES, "path").tag("span").text(props.path.clone());
+        // `max-width: max-content`, which the engine doesn't read: its words as wide as they are set.
+        let wide = {
+            let run = TextRun {
+                len: props.path.len(),
+                font: font(Family::Mono.name()),
+                color: Default::default(),
+                background_color: None,
+                underline: None,
+                strikethrough: None,
+            };
+            let text = window.text_system();
+            text.shape_line(props.path.clone(), px(PATH), &[run], None)
+                .width
+        };
+        let head = el(&STYLES, "path")
+            .tag("span")
+            .style("max-width", format!("{}px", f32::from(wide).ceil()))
+            .text(props.path.clone());
         let count = shown
             .and_then(|shown| shown.total)
             .filter(|_| error.is_none())
@@ -329,6 +347,7 @@ impl RenderOnce for TablePanel {
         })
         .head(SidePanelTitle::new(child("title"), name.clone()))
         .head(head)
+        .head_class(&STYLES, "head")
         .actions(actions);
         if let Some(count) = count {
             panel = panel.head(count);

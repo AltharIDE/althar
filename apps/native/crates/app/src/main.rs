@@ -37,6 +37,7 @@ mod signals;
 mod tray;
 mod tunnels;
 mod updating;
+mod window_host;
 mod zoom;
 
 use std::cell::{Cell, RefCell};
@@ -47,6 +48,7 @@ use std::time::Instant;
 use althar_client::elsewhere::controller::Opening;
 use althar_client::{HERE, Workspaces};
 use althar_shell::links::{DraftLink, HeldLinks, LinkApp, LinkDoes, link_among};
+use althar_shell::preferences::Appearance;
 use althar_shell::preferences::language::{put_language_in_use, saved_language, system_languages};
 use althar_shell::preferences::read_app_preferences;
 use althar_shell::quit::{LastClosed, QuitAnswer, QuitTesting, Quitting, last_closed_does};
@@ -57,6 +59,7 @@ use althar_window::features::workspaces::connect::{Connect, Method};
 use althar_window::features::workspaces::connect_view::ConnectWorkspace;
 use althar_window::features::workspaces::manage::Manage;
 use althar_window::features::workspaces::manage_view::ManageWorkspaces;
+use althar_window::host::Hosted;
 use althar_window::navigation::place::{At, Place};
 use althar_window::state::{self, Saved};
 use althar_window::views::{Ask, Frame, WindowView};
@@ -223,6 +226,20 @@ fn main() {
             stores,
             services.clone(),
         );
+        // Light or dark from the first frame, as Settings › Appearance says.
+        let chosen = match services.preferences().now().appearance {
+            Appearance::Light => "light",
+            Appearance::Dark => "dark",
+            Appearance::System => "system",
+        };
+        window_host::show_appearance(chosen, cx);
+        let kept = Places::here();
+        let data = window_host::DataPlaces {
+            profile: kept.profile,
+            logs: kept.logs,
+            worktrees: kept.worktrees,
+        };
+        let host: Hosted = Rc::new(window_host::AppHost::new(services.clone(), data, cx));
         cx.set_global(chrome.double_click());
         let shell = Rc::new(Shell {
             chrome,
@@ -243,6 +260,7 @@ fn main() {
             links,
             window_hooks,
             _hotkey: RefCell::new(None),
+            host,
         });
         menus::install(packaged(), !packaged(), Rc::new(Act(shell.clone())), cx);
         *shell.edge.borrow_mut() = Some(Edge::start(Rc::new(Act(shell.clone())), in_tray, cx));
@@ -379,6 +397,8 @@ pub(crate) struct Shell {
     window_hooks: Arc<WindowHooks>,
     /// Cmd/Ctrl+Shift+Esc, held from anywhere on the computer.
     _hotkey: RefCell<Option<hotkey::Held>>,
+    /// What the window asks of the app itself: folders, preferences, pages.
+    host: Hosted,
 }
 
 /// What the system says of `althar://` links. A Mac's Info.plist and Linux's desktop files name the scheme as they are
@@ -537,7 +557,7 @@ impl Shell {
             let workspaces = shell.workspaces.clone();
             let saved = shell.saved.clone();
             let zoom = shell.zoom.clone();
-            let view = cx.new(|cx| WindowView::new(workspaces, saved, cx));
+            let view = cx.new(|cx| WindowView::new(workspaces, saved, shell.host.clone(), cx));
             let services = shell.services.clone();
             let asked = shell.clone();
             // Which workspace is in front, for attention: this computer's while the window is active.
@@ -555,9 +575,12 @@ impl Shell {
             // The edge steps aside while it is in front, once the window's own update is over.
             let steps_aside = shell.clone();
             let frame = cx.new(|cx| {
-                cx.observe_window_activation(window, move |_: &mut Frame, window, cx| {
+                cx.observe_window_activation(window, move |frame: &mut Frame, window, cx| {
                     let active = window.is_window_active();
                     hooks.focused(active.then(|| ATTENTION_HERE.to_owned()));
+                    if active {
+                        frame.shown().read(cx).came_forward(cx);
+                    }
                     let shell = steps_aside.clone();
                     cx.defer(move |cx| {
                         let edge = shell.edge.borrow().clone();
@@ -867,7 +890,7 @@ impl Shell {
             }
             let workspaces = self.workspaces.clone();
             let saved = self.saved.clone();
-            let view = cx.new(|cx| WindowView::new(workspaces, saved, cx));
+            let view = cx.new(|cx| WindowView::new(workspaces, saved, self.host.clone(), cx));
             let asked = self.clone();
             let home = Place::on(id.clone(), At::Home { chat: None });
             let elsewhere = self.elsewhere.clone();

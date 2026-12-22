@@ -23,7 +23,7 @@ use gpui_kit::{
 use crate::primitives::handlers::{On, Then};
 use crate::{
     aria::HasPopup,
-    primitives::{Button, IconButton},
+    primitives::{ActionButton, Button, IconButton},
 };
 use serde::Deserialize;
 
@@ -403,6 +403,7 @@ pub struct Anchored {
     placing: Placing,
     clip: Option<Bounds<Pixels>>,
     scale: f32,
+    grows_from: Option<f32>,
     placed: Rc<Cell<Option<Placed>>>,
     layer: Option<Layer>,
     inert: bool,
@@ -421,6 +422,7 @@ impl Anchored {
             placing,
             clip: None,
             scale: 1.,
+            grows_from: None,
             placed: Rc::new(Cell::new(None)),
             layer: None,
             inert: false,
@@ -437,6 +439,12 @@ impl Anchored {
     /// Drawn at `scale` about where it grows from.
     pub fn scale(mut self, scale: f32) -> Anchored {
         self.scale = scale;
+        self
+    }
+
+    /// Grows from its own top, `inset` in from its right edge, rather than from what opened it.
+    pub fn grows_from_top_right(mut self, inset: Option<f32>) -> Anchored {
+        self.grows_from = inset;
         self
     }
 
@@ -519,7 +527,7 @@ impl Element for Anchored {
             layer.bounds.set(Some(scaled_rect(placed, self.scale)));
         }
         let offset = point(px(placed.rect.x), px(placed.rect.y)) - laid.origin;
-        let origin = origin_of(placed);
+        let origin = self.origin(placed);
         let scale = self.scale;
         within(self.layer.as_ref(), || {
             window.with_paint_scale(scale, origin, |window| {
@@ -549,11 +557,24 @@ impl Element for Anchored {
         if let Some(layer) = &self.layer {
             layer.listen(window);
         }
-        let origin = origin_of(placed);
+        let origin = self.origin(placed);
         let scale = self.scale;
         within(self.layer.as_ref(), || {
             window.with_paint_scale(scale, origin, |window| self.child.paint(window, cx))
         });
+    }
+}
+
+impl Anchored {
+    /// Where it grows from, in the window.
+    fn origin(&self, placed: Placed) -> Point<Pixels> {
+        match self.grows_from {
+            Some(inset) => point(
+                px(placed.rect.x + placed.rect.width - inset),
+                px(placed.rect.y),
+            ),
+            None => origin_of(placed),
+        }
     }
 }
 
@@ -907,6 +928,22 @@ impl Opener for Button {
     }
 }
 
+impl Opener for ActionButton {
+    fn opening(self, opening: Opening) -> (AnyElement, bool) {
+        let mut button = self.track_focus(&opening.focus);
+        if let Some(popup) = opening.popup {
+            button = button.has_popup(popup);
+        }
+        if let Some(expanded) = opening.expanded {
+            button = button.expanded(expanded);
+        }
+        if let Some(description) = opening.description {
+            button = button.description(description);
+        }
+        (button.into_any_element(), true)
+    }
+}
+
 /// An icon button has no description of its own: its tooltip is its label, which is already its name.
 impl Opener for IconButton {
     fn opening(self, opening: Opening) -> (AnyElement, bool) {
@@ -973,9 +1010,6 @@ pub struct Kept {
     pub pointed: bool,
     /// What opens it took the focus handle it was given, so focus can go back to it.
     pub trigger_tracks: bool,
-    /// It opened when a timer ran out (a delay after pointing), not in answer to something done: the web draws it
-    /// from the frame after, where what is done is drawn in the frame it is done in.
-    pub timed: bool,
 }
 
 impl Kept {
@@ -995,7 +1029,6 @@ impl Kept {
             timer: None,
             pointed: false,
             trigger_tracks: false,
-            timed: false,
         }
     }
 
@@ -1102,7 +1135,6 @@ impl Changer {
         self.kept.update(cx, |kept, _| {
             kept.timer = None;
             kept.own = next;
-            kept.timed = false;
         });
         if let Some(on) = &self.on_open_change {
             on(next, window, cx);
@@ -1127,7 +1159,6 @@ impl Changer {
                     this.kept.update(cx, |kept, _| kept.pointed = true);
                 }
                 this.change(next, window, cx);
-                this.kept.update(cx, |kept, _| kept.timed = next);
             })
             .ok();
         });

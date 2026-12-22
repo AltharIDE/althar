@@ -49,6 +49,8 @@ pub struct Transform {
     pub x: Len,
     pub y: Len,
     pub scale: f32,
+    /// `scaleX()`, where it isn't a mirror: how wide a box is drawn, against the width it is laid out at.
+    pub across: f32,
     /// `rotate()`, in quarter turns clockwise: -1 for `-90deg`.
     pub turns: i8,
 }
@@ -58,6 +60,7 @@ impl Transform {
         x: Len::Px(0.),
         y: Len::Px(0.),
         scale: 1.,
+        across: 1.,
         turns: 0,
     };
 }
@@ -141,6 +144,8 @@ pub struct Extra {
     pub cursor: Option<CursorStyle>,
     /// `content`: `Some(None)` for `none` and `normal`.
     pub content: Option<Option<SharedString>>,
+    /// `content: attr(data-words)`: the attribute whose value it is, read off the pseudo-element's own element.
+    pub content_attr: Option<SharedString>,
     pub z_index: Option<i32>,
     /// `pointer-events`: whether the pointer reaches it.
     pub pointer_events: Option<bool>,
@@ -375,6 +380,7 @@ fn transform(terms: &[Term], reading: &Reading) -> Option<Transform> {
             ("scale", 2) if number(&args[0]) == number(&args[1]) => {
                 found.scale *= number(&args[0])?
             }
+            ("scalex", 1) if number(&args[0])? >= 0. => found.across *= number(&args[0])?,
             // A move written after a turn is along the turned axes, which isn't read.
             ("translate" | "translatex" | "translatey" | "translate3d", _) if found.turns != 0 => {
                 return None;
@@ -730,14 +736,24 @@ impl Css {
                 None => false,
             },
             "cursor" => set(&mut extra.cursor, ident.and_then(cursor)),
-            "content" => set(
-                &mut extra.content,
-                match one {
-                    Some(Term::Quoted(text)) => Some(Some(text.clone().into())),
-                    Some(Term::Ident(none)) if none == "none" || none == "normal" => Some(None),
+            "content" => {
+                extra.content_attr = match one {
+                    Some(Term::Function(attr, name)) if attr == "attr" => {
+                        Some(name.trim().to_owned().into())
+                    }
                     _ => None,
-                },
-            ),
+                };
+                let read = extra.content_attr.is_some();
+                set(
+                    &mut extra.content,
+                    match one {
+                        Some(Term::Function(..)) if read => Some(Some(SharedString::default())),
+                        Some(Term::Quoted(text)) => Some(Some(text.clone().into())),
+                        Some(Term::Ident(none)) if none == "none" || none == "normal" => Some(None),
+                        _ => None,
+                    },
+                )
+            }
             "z-index" => set(
                 &mut extra.z_index,
                 match one {

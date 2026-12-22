@@ -13,6 +13,8 @@ pub struct Bench {
     pub min: f64,
     pub talk: f64,
     page: bool,
+    /// Where it starts, whatever the window's width.
+    start: Option<f64>,
 }
 
 pub const BENCH: Bench = Bench {
@@ -20,6 +22,7 @@ pub const BENCH: Bench = Bench {
     min: 360.0,
     talk: 420.0,
     page: false,
+    start: None,
 };
 
 /// A web page beside the conversation has a width of its own (ADR-100): it starts at half the window, a page being wider
@@ -29,12 +32,24 @@ pub const PAGE_BENCH: Bench = Bench {
     min: 360.0,
     talk: 440.0,
     page: true,
+    start: None,
+};
+
+/// The conversation beside the board, which keeps at least 480 for its lanes (the project's `useBothWidth`).
+pub const TALK_BENCH: Bench = Bench {
+    key: "althar.both",
+    min: 340.0,
+    talk: 480.0,
+    page: false,
+    start: Some(560.0),
 };
 
 /// A third of the window, between 400 and 520: room for a file's lines without taking the conversation's; for a page, half
 /// of it.
 fn start_of(bench: Bench, window: f64) -> f64 {
-    if bench.page {
+    if let Some(start) = bench.start {
+        start
+    } else if bench.page {
         bench
             .min
             .max((window / 2.0).min(window - bench.talk))
@@ -67,9 +82,10 @@ impl BenchWidth {
         }
     }
 
-    /// The window was resized.
+    /// The window is this wide: told only where it wasn't, so a screen may say it each time it draws.
     pub fn resized(&self, window: f64) {
-        self.window.set(window);
+        self.window
+            .update_if(|was| std::mem::replace(was, window) != window);
     }
 
     pub fn min(&self) -> f64 {

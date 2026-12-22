@@ -8,7 +8,7 @@ use std::rc::Rc;
 
 use althar_kit::{
     css::{El, Module, el},
-    foundations::{BrandMark, Icon, IconName, vocabulary::StuckAnswer},
+    foundations::{Icon, IconName, vocabulary::StuckAnswer},
     primitives::{
         AskAnswered, AskCard, AskFoot, AskNote, Button, ButtonVariant, HeadingLevel, LinkButton,
         Menu, MenuItem, MenuSeparator, Model, ModelInfo, NoteForm, NoteFormText,
@@ -428,12 +428,15 @@ impl RenderOnce for Stuck {
             for model in hand_on.models {
                 let hand_to = hand_to.clone();
                 let picked = model.clone();
-                let mut item = MenuItem::new(model.name.clone())
-                    .on_select(move |_, window, cx| hand_to(picked.clone(), window, cx));
-                if let Some(mark) = model.mark {
-                    item = item.lead(BrandMark::new(mark));
-                }
-                menu = menu.child(item);
+                let shown = Model::new(
+                    (id.clone(), SharedString::from(format!("to-{}", model.id))),
+                    model.clone(),
+                );
+                menu = menu.child(
+                    MenuItem::new(model.name.clone())
+                        .content(shown)
+                        .on_select(move |_, window, cx| hand_to(picked.clone(), window, cx)),
+                );
             }
             if let Some(on_browse) = hand_on.on_browse {
                 if some {
