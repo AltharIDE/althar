@@ -1,6 +1,7 @@
 //! The coordinator's conversation as the project's screen shows it (the renderer's `ProjectView`'s talk column): its
 //! thread, drawn in part, with the plans it proposed as cards, over the composer that tells it something.
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -26,7 +27,7 @@ use gpui_kit::{
 };
 use jiff::Timestamp;
 
-use super::card_view::{CardAct, OnCard, card};
+use super::card_view::{CardAct, Cards, card};
 use super::clear_chat::{ClearKind, cleared_line_shown, command};
 use super::talk::TalkModel;
 use crate::model::Task as Work;
@@ -38,6 +39,7 @@ use crate::shared::composer::composer_commands::{
     ComposerCommand, commands_of, compact_command_of, interrupt_command_of, press_of,
 };
 use crate::shared::composer::kit;
+use crate::shared::composer::plan_it::{AskSession, PlansAsked, plan_it};
 use crate::shared::conversation::Composing;
 use crate::shared::conversation::composer::Sending;
 use crate::shared::models::view::model_choice;
@@ -87,6 +89,9 @@ pub struct TalkScreen {
     parts: PartReads,
     code: CodeBeside,
     answers: BTreeMap<String, Answering>,
+    /// The drafts whose plan the person asked for.
+    asked: Rc<RefCell<PlansAsked>>,
+    saved: Saved,
     earlier: Earlier,
     at_top: bool,
     moving: Rc<std::cell::Cell<bool>>,
@@ -106,6 +111,7 @@ impl TalkScreen {
         cx: &mut Context<TalkScreen>,
     ) -> TalkScreen {
         let workspace = live.read(cx).workspace().clone();
+        let kept = saved.clone();
         let (scope, telling) = scope(&workspace, cx);
         let moving = Rc::new(std::cell::Cell::new(false));
         let ticking = {
@@ -190,6 +196,8 @@ impl TalkScreen {
             made_of: None,
             heard: 0,
             answers: BTreeMap::new(),
+            asked: Rc::default(),
+            saved: kept,
             earlier: Earlier::default(),
             at_top: false,
             moving,
@@ -348,9 +356,7 @@ impl TalkScreen {
                 .detach();
             }
             ThreadAct::StopRun(id) => model.conversation().stop_launch(&id),
-            ThreadAct::RunAgain(runnable) => {
-                model.run_project(&self.project_id, runnable.as_deref())
-            }
+            ThreadAct::RunAgain(runnable) => model.run_project(runnable.as_deref()),
             ThreadAct::OpenUrl(url) => cx.open_url(&url),
             // A task's own: none of these is in the coordinator's thread.
             ThreadAct::TrustBot(_)
@@ -365,21 +371,35 @@ impl TalkScreen {
 
     /// How a task's card is drawn where the coordinator planned it.
     fn draw_card(&self, cx: &mut Context<TalkScreen>) -> DrawCard {
-        let names = self.model.names();
-        let agents = self.model.agents().unwrap_or_default();
         let me = cx.entity().downgrade();
-        let on: OnCard = Rc::new(move |act, _, cx| {
-            let _ = me.update(cx, |this, cx| this.on_card(act, cx));
+        let cards = Rc::new(Cards {
+            project: self
+                .model
+                .head()
+                .map(|head| head.project.name.clone())
+                .unwrap_or_default(),
+            names: Rc::new(self.model.names()),
+            agents: Rc::new(self.model.agents().unwrap_or_default()),
+            models: self.model.models(),
+            saved: self.saved.clone(),
+            plans: self.model.plans().clone(),
+            asked: {
+                let session = self.model.head().and_then(|head| {
+                    head.session.as_ref().map(|session| AskSession {
+                        turn_running: session.turn_running,
+                        turn_ended_at: session.turn_ended_at.clone(),
+                    })
+                });
+                let (asked, items) = (self.asked.clone(), self.model.items());
+                asked.borrow_mut().see(&items, session.as_ref());
+                Rc::new(move |task| asked.borrow().asked(&items, session.as_ref(), task))
+            },
+            now: Timestamp::now(),
+            on: Rc::new(move |act, _, cx| {
+                let _ = me.update(cx, |this, cx| this.on_card(act, cx));
+            }),
         });
-        Rc::new(move |id, task, _, _| {
-            let agent_name = |id: &str| {
-                agents
-                    .iter()
-                    .find(|agent| agent.id == id)
-                    .map_or_else(|| id.to_owned(), |agent| agent.name.clone())
-            };
-            Some(card(id, task, &names, &agent_name, Timestamp::now(), &on))
-        })
+        Rc::new(move |id, task, _, _| Some(card(id, task, &cards)))
     }
 
     fn on_card(&mut self, act: CardAct, cx: &mut Context<TalkScreen>) {
@@ -388,14 +408,24 @@ impl TalkScreen {
                 Place::thread(thread).in_workspace(self.model.workspace().id.clone()),
                 cx,
             ),
-            CardAct::Start(plan) => {
-                let starting = self.model.start_plan(&plan);
-                cx.spawn(async move |_, _| {
-                    starting.await;
+            // The coordinator is asked for it in the person's words, which show in the thread at once.
+            CardAct::PlanDraft { task, title, slug } => {
+                let now = Timestamp::now().as_millisecond() as f64;
+                self.asked
+                    .borrow_mut()
+                    .ask(&self.model.items(), &task, &title, &slug, now);
+                let sending = self
+                    .model
+                    .say(&plan_it(&title, &slug), false, &Default::default());
+                let asked = self.asked.clone();
+                cx.spawn(async move |this, cx| {
+                    if !sending.await {
+                        asked.borrow_mut().unask(&task);
+                        let _ = this.update(cx, |_, cx| cx.notify());
+                    }
                 })
                 .detach();
             }
-            CardAct::Hold(plan) => self.model.hold_plan(&plan),
         }
         cx.notify();
     }

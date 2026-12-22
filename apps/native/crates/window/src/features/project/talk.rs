@@ -17,6 +17,8 @@ use futures_lite::future::{BoxedLocal, FutureExt};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
+use super::plan_card::Plans;
+use super::room::{ProjectRoom, RunRef};
 use crate::data::models::{Models, Watching};
 use crate::model::{Scope, State};
 use crate::shared::composer::attachments::{Attachments, Outgoing, Said};
@@ -54,6 +56,7 @@ pub struct TalkModel {
     /// While it shows, it hears the models, read again as it comes up.
     watching: RefCell<Option<Watching>>,
     live: LiveThread,
+    plans: Plans,
     shown: Cell<bool>,
     /// What a clear takes from the thread, gone from the press until its view is read rewritten: the view's version as
     /// it was pressed on, and what goes, by id.
@@ -122,7 +125,9 @@ impl TalkModel {
             let scope = scope.clone();
             move || scope.changed()
         };
+        let room = ProjectRoom::new(workspace.clone(), project_id, conversation.clone(), scope);
         TalkModel {
+            plans: Plans::new(workspace.clone(), project_id, room, scope),
             status: workspace.reads().watch(&keys::status(), false, told()),
             models: Models::of(&workspace),
             watching: RefCell::default(),
@@ -146,6 +151,7 @@ impl TalkModel {
     pub fn set_shown(&self, shown: bool) {
         self.shown.set(shown);
         self.status.set_shown(shown);
+        self.plans.set_shown(shown);
         *self.watching.borrow_mut() = shown.then(|| {
             let scope = self.scope.clone();
             self.models.watch(move || scope.changed())
@@ -497,8 +503,8 @@ impl TalkModel {
         self.does::<calls::Interrupt>(json!({ "threadId": self.thread_id }));
     }
 
-    /// A press on what its cards hold: under way from the press, its thread's head read again after it.
-    pub fn press<C: Call>(&self, payload: Value) -> BoxedLocal<bool>
+    /// A press on its thread: under way from the press, its thread's head read again after it.
+    fn press<C: Call>(&self, payload: Value) -> BoxedLocal<bool>
     where
         C::Payload: DeserializeOwned,
         C::Success: 'static,
@@ -515,35 +521,16 @@ impl TalkModel {
         self.conversation.go(self.press::<C>(payload));
     }
 
-    /// Starts a plan at once rather than waiting out its countdown.
-    pub fn start_plan(&self, plan_id: &str) -> BoxedLocal<bool> {
-        self.press::<calls::StartPlan>(json!({ "planId": plan_id }))
+    /// Runs one of the project's runnables, its card in this thread.
+    pub fn run_project(&self, runnable_id: Option<&str>) {
+        self.conversation.go(self
+            .plans
+            .room()
+            .run_project(None, runnable_id, &RunRef::default()));
     }
 
-    /// Holds a plan's countdown.
-    pub fn hold_plan(&self, plan_id: &str) {
-        self.does::<calls::HoldPlan>(json!({ "planId": plan_id }));
-    }
-
-    pub fn stop_waiting(&self, task_id: &str, on: &str) {
-        self.does::<calls::StopWaiting>(json!({ "taskId": task_id, "on": on }));
-    }
-
-    pub fn reopen_task(&self, task_id: &str) {
-        self.does::<calls::ReopenTask>(json!({ "taskId": task_id }));
-    }
-
-    /// Discards a draft: whether it went.
-    pub fn discard_task(&self, task_id: &str) -> BoxedLocal<bool> {
-        self.press::<calls::AbandonTask>(json!({ "taskId": task_id }))
-    }
-
-    pub fn run_project(&self, project_id: &str, runnable_id: Option<&str>) {
-        let mut payload =
-            json!({ "projectId": project_id, "taskId": null, "threadId": self.thread_id });
-        if let Some(id) = runnable_id {
-            payload["runnableId"] = json!(id);
-        }
-        self.does::<calls::RunProject>(payload);
+    /// The plans its cards propose, with what the person pressed on them.
+    pub fn plans(&self) -> &Plans {
+        &self.plans
     }
 }

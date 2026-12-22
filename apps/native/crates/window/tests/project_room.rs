@@ -191,7 +191,7 @@ fn holds_changes_and_starts_a_plan_before_it_starts_on_its_own() {
     ]);
     view.run(
         view.room
-            .change_plan("pln1", steps.clone(), Some(Value::Null), None),
+            .change_plan("pln1", steps.clone(), Some(Value::Null), None, None),
     );
     view.run(view.room.hold_plan("pln1"));
     view.run(view.room.start_plan("pln1", None));
