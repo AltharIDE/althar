@@ -175,7 +175,7 @@ pub(super) fn releases(
         )?;
         Some(
             link.text(name)
-                .element(Icon::new(IconName::External).size(11.)),
+                .glyph(Icon::new(IconName::External).size(11.)),
         )
     });
     Some(

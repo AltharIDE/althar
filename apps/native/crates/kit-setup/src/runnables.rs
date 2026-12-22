@@ -266,7 +266,7 @@ fn empty(
         .child(
             el(&EMPTY, "glyph")
                 .tag("span")
-                .element(Icon::new(IconName::Play).size(17.)),
+                .glyph(Icon::new(IconName::Play).size(17.)),
         )
         .child(
             el(&EMPTY, "words")

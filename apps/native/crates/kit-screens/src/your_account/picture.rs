@@ -175,7 +175,7 @@ pub(super) fn picture_edit(
                     el(&STYLES, "pictureVeil")
                         .tag("span")
                         .attr("aria-hidden", "true")
-                        .element(Icon::new(IconName::Image).size(16.))
+                        .glyph(Icon::new(IconName::Image).size(16.))
                         .child(
                             El::new()
                                 .tag("span")

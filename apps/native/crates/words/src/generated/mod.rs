@@ -12,6 +12,8 @@ mod en;
 mod errors;
 mod kit;
 mod main;
+#[cfg(feature = "pseudo")]
+mod pseudo;
 mod tables;
 
 pub use app::*;

@@ -331,7 +331,7 @@ pub(super) fn head(picture: IconName, name: &str, line: &str, tone: Option<Tone>
                 .when(tone == Some(Tone::Away), |one| {
                     one.class(&STYLES, "pictureAway")
                 })
-                .element(Icon::new(picture).size(16.)),
+                .glyph(Icon::new(picture).size(16.)),
         )
         .child(
             el(&STYLES, "names")
@@ -470,7 +470,7 @@ fn release_line(worker: &ComputerWorker, quiet: Quiet) -> Option<(El, String)> {
                 el(&STYLES, "release")
                     .tag("span")
                     .attr("data-tone", tone)
-                    .element(Icon::new(icon).size(12.))
+                    .glyph(Icon::new(icon).size(12.))
                     .text(said.clone()),
                 said,
             )
@@ -532,7 +532,7 @@ fn add_tile(
             el(&TILES, "addCircle")
                 .tag("span")
                 .attr("aria-hidden", "true")
-                .element(Icon::new(IconName::Plus).size(16.)),
+                .glyph(Icon::new(IconName::Plus).size(16.)),
         )
         .child(el(&STYLES, "addWords").tag("span").children(words))
 }

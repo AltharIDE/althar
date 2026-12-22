@@ -415,7 +415,7 @@ impl FootView {
             .child(
                 el(&STYLES, "faint")
                     .tag("span")
-                    .element(Icon::new(IconName::Terminal).size(13.)),
+                    .glyph(Icon::new(IconName::Terminal).size(13.)),
             )
             .child(el(&STYLES, "name").tag("span").text(name));
         if terminal.busy {

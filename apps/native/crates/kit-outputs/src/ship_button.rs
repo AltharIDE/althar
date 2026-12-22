@@ -407,12 +407,12 @@ impl RenderOnce for ShipGuide {
                         .pointer(pointer)
                         .on(root)
                         .observed()
-                        .element(Icon::new(icon_of(stop)).size(14.))
+                        .glyph(Icon::new(icon_of(stop)).size(14.))
                 }
                 _ => el(&STYLES, "mark")
                     .tag("span")
                     .when_some(why, |mark, why| mark.attr("title", why))
-                    .element(Icon::new(icon_of(stop)).size(14.)),
+                    .glyph(Icon::new(icon_of(stop)).size(14.)),
             };
             let said = match no_reviewer && !on {
                 true => t.guide_no_reviewer(&about),
