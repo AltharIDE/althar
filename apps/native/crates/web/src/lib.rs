@@ -22,9 +22,9 @@
 //!   `PagePane`); comments on the page, the run a page shows (stopped, run again, ask the lead), a tab of its own, and
 //!   the setting for how long cookies are kept aren't there yet. A link or a run's address in a conversation opens
 //!   through the window's `features::browser`, which the app answers.
-//! - From the helper: the cursor's custom images, a drag out of the page into another app, and Chromium's sandbox on
-//!   Windows. On Linux pages run in it wherever the system gives a program its own namespaces (the helper's `sandbox`
-//!   says where not), and on macOS by the library CEF brings. What a page holds for assistive technology is said to the window ([`accessible`]),
+//! - From the helper: the cursor's custom images, a drag out of the page into another app: none
+//!   yet. Pages run in Chromium's sandbox, on Linux wherever the system gives a program its own namespaces (the
+//!   helper's `sandbox` says where not). What a page holds for assistive technology is said to the window ([`accessible`]),
 //!   which draws it as nodes of its own over the page; a frame of another site isn't joined to its page's there, and no
 //!   screen reader has been tried. A page has no context menu, as Electron's had none. File pickers are here, asked
 //!   over DevTools ([`web::Web::open`]): CEF 158 never calls the helper's own dialog handler for a windowless page, since Chromium's `FileSelectHelper` ends a request whose page has no
@@ -52,7 +52,8 @@
 //!
 //! - Windows: the helper finds `libcef.dll` through `PATH` ([`process`]), started from a folder that holds no CEF,
 //!   as a package has it. It carries the manifest that says which Windows it was written for (`althar-web-helper`'s
-//!   `build.rs`), and is built without CEF's sandbox (it wants the program built as a DLL). Frames are a mapped file
+//!   `build.rs`); as packaged it is a DLL that CEF's starter program loads, for Chromium's sandbox
+//!   (`scripts/package/windowsHelper.ts`). Frames are a mapped file
 //!   in the temporary folder ([`frames`]), removed as its page closes while both ends still map it, as on the
 //!   others. A page's first frame can come blank there, and a page is slower to have its document than on Linux.
 //! - macOS: the helper loads the framework by path and makes the application CEF asks (`althar-web-helper`'s `main`
