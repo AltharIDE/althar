@@ -1,5 +1,5 @@
 import { execFileSync, spawn } from 'node:child_process'
-import { chmodSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { tmpdir, userInfo } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -8,6 +8,7 @@ import { budget } from '@althar/testing/budget'
 import { test } from '@playwright/test'
 import { expect, launch } from './driver/driver'
 import { openFirstProject, say, startTask } from './driver/flows'
+import { appPath } from './support'
 import { repository } from '../tests/repository'
 
 const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`
@@ -54,7 +55,11 @@ test('checks an SSH workspace, isolates its window and local services, and recon
     daemon.once('close', () => resolve())
     daemon.once('error', () => resolve())
   })
-  const app = await launch(root).catch(async (error: unknown) => {
+  // An editor of the person's, on this computer.
+  const bin = join(root, 'bin')
+  mkdirSync(bin)
+  writeFileSync(join(bin, 'cursor'), '#!/bin/sh\n', { mode: 0o755 })
+  const app = await launch(root, { PATH: `${bin}:${appPath(root)}` }).catch(async (error: unknown) => {
     daemon.kill('SIGTERM')
     await ended
     throw error
@@ -135,6 +140,21 @@ test('checks an SSH workspace, isolates its window and local services, and recon
     ).toBeVisible()
     await say(remote, 'Status check over SSH')
     await expect(remote.getByText('Status check over SSH', { exact: true })).toBeVisible()
+    // A file there opens in this computer's editor, over the same SSH.
+    await app.catchOutside()
+    await say(remote, 'The title is in `README.md:1`.')
+    await remote.getByRole('button', { name: 'Open README.md:1' }).last().click()
+    const file = remote.getByRole('complementary', { name: 'README.md' })
+    await file.getByRole('button', { name: 'Open in Cursor' }).click()
+    const outside: Array<string> = []
+    await expect
+      .poll(async () => {
+        outside.push(...(await app.outside()))
+        return outside.join('\n')
+      })
+      .toMatch(/^cursor:\/\/vscode-remote\/ssh-remote\+.*README\.md:1/m)
+    await remote.keyboard.press('Escape')
+    await expect(file).toHaveCount(0)
     await remote.keep('home-isolation', 'remote-only')
     await app.dropConnection()
     await expect(remote.getByRole('button', { name: 'My VPS, disconnected. Computers', exact: true })).toBeVisible()

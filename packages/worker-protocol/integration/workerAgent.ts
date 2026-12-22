@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { createServer } from 'node:http'
 import { connect as connectTcp, createServer as createTcpServer, type Socket } from 'node:net'
 import type { AddressInfo } from 'node:net'
-import { tmpdir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
@@ -2341,6 +2341,109 @@ const snapshotCheckout = (root: string) => {
     },
   }
 }
+
+void test(
+  'the native worker keeps an idle task’s unpushed edit through an update and the next prompt',
+  { timeout: 45_000, skip: process.platform !== 'linux' || process.env.ALTHAR_TEST_SYSTEMD !== '1' },
+  async (t) => {
+    const { root, pool, home, path } = await fixture(t, workspaceId, { many: true })
+    const folders = join(root, 'workspaces')
+    mkdirSync(folders, { mode: 0o700 })
+    const config = join(root, 'agent-config')
+    // /tmp may be mounted noexec. Check the stand-in can run before putting it first on PATH.
+    const bin = mkdtempSync(join(homedir(), '.althar-test-update-'))
+    t.after(() => rmSync(bin, { recursive: true, force: true }))
+    const agent = join(bin, 'agent')
+    writeFileSync(agent, '#!/bin/sh\nread -r prompt\necho "$prompt"\npwd\ncat README.md\n', { mode: 0o755 })
+    writeFileSync(config, [folders, [projectId, providerId, agent].join('\t'), ''].join('\n'), { mode: 0o600 })
+    // Let the real worker ask its updater, without touching an installed service or downloading a release.
+    const units = join(root, '.config/systemd/user')
+    mkdirSync(units, { recursive: true })
+    writeFileSync(join(units, 'althar-worker-update.service'), '')
+    writeFileSync(
+      join(bin, 'systemctl'),
+      `#!/bin/sh
+case "$*" in
+  *althar-worker-update.service*) ;;
+  *) exec /usr/bin/systemctl "$@" ;;
+esac
+case "$2" in
+  start) cat /proc/sys/kernel/random/uuid > "$HOME/checked" ;;
+  show) echo ActiveState=inactive; echo Result=success
+        if test -f "$HOME/checked"; then echo InvocationID="$(cat "$HOME/checked")"; fi ;;
+esac
+`,
+      { mode: 0o755 },
+    )
+    execFileSync(join(bin, 'systemctl'), ['--user', 'show', 'althar-worker-update.service'], { env: { HOME: root } })
+    writeFileSync(
+      join(bin, 'journalctl'),
+      `#!/bin/sh
+echo '{"step":"update","state":"current","version":"1.0.0"}'
+`,
+      { mode: 0o755 },
+    )
+    const child = spawn(
+      native,
+      [
+        'https://localhost:' + home.port,
+        workspaceId,
+        workerId,
+        path('home-ca.pem'),
+        path('enrolled.pem'),
+        path('enrolled.key'),
+        join(root, 'journal'),
+        '--agent-config',
+        config,
+        '--watch',
+      ],
+      {
+        env: { ...process.env, HOME: root, XDG_CONFIG_HOME: join(root, '.config'), PATH: bin + ':' + process.env.PATH },
+        stdio: ['ignore', 'ignore', 'pipe'],
+      },
+    )
+    let stderr = ''
+    child.stderr.on('data', (chunk: Buffer) => (stderr = (stderr + chunk.toString()).slice(-4096)))
+    t.after(async () => {
+      if (child.exitCode !== null || child.signalCode !== null) return
+      const done = once(child, 'exit')
+      child.kill('SIGTERM')
+      await done
+    })
+    const until = async (done: () => boolean) => {
+      for (const by = Date.now() + 10_000; Date.now() < by; await delay(30)) {
+        if (done()) return
+      }
+      throw new Error(`Worker update ${JSON.stringify(pool.updateOf(workerId))}\n${stderr}`)
+    }
+    await until(() => pool.list(projectId).some((slot) => !slot.busy))
+    const folder = await pool.start(workerId, folderOnly, { checkout: snapshotCheckout(root), keep: true, taskFolder: true })
+    folder.output.resume()
+    const edit = await folder.startCommand({
+      id: 'proc_' + '1'.repeat(32),
+      directory: '',
+      command: 'echo unpushed > README.md',
+      output: () => undefined,
+    })
+    equal((await edit.exit).exitCode, 0)
+    ok(pool.update(workerId))
+    equal(pool.updateOf(workerId)?.state, 'waiting')
+    folder.release!()
+    ok(folder.away!())
+    await until(() => pool.updateOf(workerId)?.state === 'current' && folder.ownsRun())
+    let heard = ''
+    const next = await folder.startHelper!({
+      id: 'proc_' + '2'.repeat(32),
+      directory: '',
+      providerId,
+      output: (bytes) => void (heard += Buffer.from(bytes).toString()),
+    })
+    await next.write!(Buffer.from('Read the edit\n'))
+    equal((await next.exit).exitCode, 0)
+    equal(heard, `Read the edit\n${folder.workspacePath}\nunpushed\n`)
+    equal((await folder.stop()).outcome, AgentRunOutcome.STOPPED)
+  },
+)
 
 void test(
   'the native worker takes up a folder with more commands and terminals than frames name, each where it was',

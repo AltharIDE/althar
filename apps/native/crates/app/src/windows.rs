@@ -358,10 +358,7 @@ impl Shell {
                 return;
             }
             let elsewhere = self.elsewhere.clone();
-            view.on_elsewhere(move |id| {
-                let saved = elsewhere.controller().list().ok()?;
-                saved.into_iter().find(|one| one.id == id)
-            });
+            view.on_elsewhere(move |id| elsewhere.saved_of(id));
             let shell = self.clone();
             let async_cx = cx.to_async();
             view.on_tools_here(move |id| shell.tools_here(id, &async_cx));
@@ -665,7 +662,7 @@ impl Shell {
 
     /// Has a workspace's window, once it is open, go where its opening asked.
     fn tell(self: &Rc<Shell>, id: &str, opening: Opening, cx: &mut App) {
-        let (project, fresh) = (opening.project_id, opening.fresh);
+        let (project, fresh, folder) = (opening.project_id, opening.fresh, opening.folder);
         if project.is_none() && !fresh {
             return;
         }
@@ -681,8 +678,10 @@ impl Shell {
                         };
                         view.go(Place::on(id, at), cx);
                     }
-                    if fresh {
-                        view.new_project(cx);
+                    match folder {
+                        Some(folder) => view.new_project_with(folder, cx),
+                        None if fresh => view.new_project(cx),
+                        None => {}
                     }
                 })
             }
@@ -707,22 +706,6 @@ impl Shell {
                 .detach();
             }
         }
-    }
-
-    /// Shows this computer's window in the place of the one on `on`.
-    pub(crate) fn show_here(self: &Rc<Shell>, on: &str, cx: &mut App) {
-        let Some(from) = self.elsewhere.owner_of(on) else {
-            return;
-        };
-        let opening = Opening {
-            workspace: WindowWorkspace::Local,
-            project_id: None,
-            fresh: false,
-            from,
-            apart: false,
-            folder: None,
-        };
-        self.opened(opening, cx);
     }
 
     /// A window closed: where it was one of Althar's, every workspace it held goes with it. The last one does as

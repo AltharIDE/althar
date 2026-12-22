@@ -119,6 +119,7 @@ pub fn set_up(profile: &Path, cx: &mut App) {
         let cache = data.join("web").join("cache");
         let program = Launch::beside_this(PathBuf::new(), PathBuf::new()).program;
         let web = Web::new(program, cache, std::process::id().to_string());
+        web.through(althar_shell::net::ways_for);
         if let Some(dir) = installer(&data).and_then(|installer| installer.installed()) {
             web.set_cef(dir);
         }
@@ -153,6 +154,7 @@ pub fn set_up(profile: &Path, cx: &mut App) {
     cx.set_global(Pages {
         web: core.web.clone(),
     });
+    crate::stills::set_up(profile, cx);
     if core.diagrams.is_some() {
         draw_diagrams(cx);
     }
@@ -261,6 +263,7 @@ pub fn hear(ask: PagesAsk, runtime: Arc<Runtime>) {
     let Some(core) = CORE.get() else { return };
     match ask {
         PagesAsk::Listening(ports) => {
+            core.web.keep_from_canvases(ports.iter().copied());
             *core
                 .listening
                 .lock()
@@ -918,6 +921,7 @@ impl PageHost for Opening {
         // The page's own, for the board whose Download is pressed in it: known once it is made.
         let drawn: Rc<RefCell<Option<WeakEntity<CanvasPage>>>> = Rc::default();
         let (pressed, downloading) = (drawn.clone(), (canvases.clone(), target.clone()));
+        let manifest = target.manifest.clone();
         let page = cx.new(|cx| {
             CanvasPage::new(
                 core.web.clone(),
@@ -931,6 +935,9 @@ impl PageHost for Opening {
                         if let Some(page) = pressed.borrow().clone() {
                             download_board(page, canvases, target, *board, cx);
                         }
+                    }
+                    if let (ground::News::Drawn, Some(page)) = (&news, pressed.borrow().clone()) {
+                        crate::stills::keep(page, manifest.clone(), cx);
                     }
                     if let Some(news) = said_of(news) {
                         hears(news, cx);
@@ -976,6 +983,22 @@ impl PageHost for Opening {
             cx.new(|cx| FilePage::new(web, bundle, found, ready, drawn, cx))
                 .into(),
         )
+    }
+
+    fn forget_canvas(&self, project_id: &str, canvas_id: &str, cx: &mut App) {
+        let Some(core) = CORE.get() else { return };
+        let (canvases, project, canvas) = (
+            core.canvases.clone(),
+            project_id.to_owned(),
+            canvas_id.to_owned(),
+        );
+        cx.background_executor()
+            .spawn(async move {
+                if let Err(why) = canvases.forget(&project, &canvas) {
+                    eprintln!("a deleted canvas's storage wasn't cleared: {why}");
+                }
+            })
+            .detach();
     }
 
     fn downloads(&self) -> bool {
@@ -1194,8 +1217,14 @@ thread_local! {
 /// The canvas's page on show, and its profile; none where none is open.
 #[cfg(feature = "test-hooks")]
 pub fn canvas_shown(cx: &App) -> Option<(althar_web::protocol::PageId, String)> {
-    let (page, profile) = CANVAS.with(|shown| shown.borrow().clone())?;
-    Some((page.upgrade()?.read(cx).id()?, profile))
+    let (_, profile) = CANVAS.with(|shown| shown.borrow().clone())?;
+    Some((canvas_page(cx)?.read(cx).id()?, profile))
+}
+
+/// The canvas last drawn in its own page, while it is there.
+#[cfg(feature = "test-hooks")]
+pub fn canvas_page(_: &App) -> Option<Entity<CanvasPage>> {
+    CANVAS.with(|shown| shown.borrow().as_ref()?.0.upgrade())
 }
 
 /// What the window does to a canvas drawn here.

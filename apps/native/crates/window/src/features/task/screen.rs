@@ -716,7 +716,7 @@ impl TaskScreen {
             .thread
             .as_ref()
             .is_some_and(|thread| thread.held.read || thread.held.failed || thread.held.missing);
-        held && (self.model.head().is_some() || self.conversation().error().is_some())
+        held && (self.model.head().is_some() || self.model.error().is_some())
     }
 
     /// Whether all of the thread is held.
@@ -1327,7 +1327,9 @@ impl TaskScreen {
             pushing: self
                 .conversation()
                 .busy()
-                .contains(super::model::doing::PUSH),
+                .iter()
+                .filter_map(|which| super::model::doing::pushed(which).map(str::to_owned))
+                .collect(),
             opens_comments: !head.task.files.is_empty(),
             found: None,
             here: None,
@@ -1736,6 +1738,20 @@ impl TaskScreen {
             self.beside = None;
             hide(&head.task.id, cx);
         }
+        self.opened.set_editor({
+            let (me, worktree) = (cx.entity().downgrade(), head.task.worktree.clone());
+            let editor = self.editor(head).is_some();
+            move |path| {
+                let path = crate::shared::items::handed::editor_path(path, worktree.as_deref())
+                    .filter(|_| editor)?;
+                let me = me.clone();
+                Some(Rc::new(move |_: &mut Window, cx: &mut App| {
+                    if let Some(me) = me.upgrade() {
+                        me.read(cx).open_file(Some(path.clone()));
+                    }
+                }))
+            }
+        });
         let (beside, opened) = (self.beside.clone(), self.opened.clone());
         let page = beside.is_some() || opened.is_page();
         let versions = rounds_drawn.versions.clone();
@@ -1826,7 +1842,7 @@ impl TaskScreen {
             on: Rc::new(move |act, _, cx| {
                 let _ = acts.update(cx, |this, cx| this.act(act, cx));
             }),
-            error: self.conversation().error(),
+            error: self.model.error(),
             on_dismiss: Rc::new(move |_, _| dismisses.conversation().dismiss_error()),
         });
         face.class(&STYLES, "graphFace").into_any_element()
@@ -1937,7 +1953,7 @@ impl TaskScreen {
                 .map(|_| shared.after_merge.leave_hint.into()),
             busy: under
                 .into_iter()
-                .find(|(key, _)| busy.contains(key))
+                .find(|(key, _)| busy.contains(*key))
                 .map(|(_, way)| way),
             place: WaysPlace::Header,
         };
@@ -2795,7 +2811,7 @@ impl TaskScreen {
                     .map_or(0, |unshipped| unshipped.commits as u32),
             }),
             busy: self.conversation().busy().contains(presses::ABANDON),
-            error: self.conversation().error().map(Into::into),
+            error: self.model.error().map(Into::into),
             final_: false,
         };
         let named: Vec<(String, String)> = open
@@ -2829,10 +2845,8 @@ impl TaskScreen {
                                 return;
                             }
                             // One its host wouldn't close stays offered, with why.
-                            this.abandoning = this
-                                .conversation()
-                                .error()
-                                .map(|_| Abandoning { abandoned: true });
+                            this.abandoning =
+                                this.model.error().map(|_| Abandoning { abandoned: true });
                             cx.notify();
                         });
                     })
@@ -2876,7 +2890,7 @@ impl TaskScreen {
                     start,
                     default_value: value.into(),
                     busy: self.conversation().busy().contains(presses::ATTACH),
-                    error: self.conversation().error().map(Into::into),
+                    error: self.model.error().map(Into::into),
                 },
             )
             .on_attach(move |pull_request, start, _, cx| {
@@ -3131,7 +3145,7 @@ impl Render for TaskScreen {
         let now = Timestamp::now();
         let Some(head) = self.model.head() else {
             // Its thread's shape while it is read, where it will be; or why it couldn't be.
-            let reading = match self.conversation().error() {
+            let reading = match self.model.error() {
                 None => el(&STYLES, "reading").element(ThreadMeasure::new().child(
                     ThreadSkeleton::new("task-reading", words().app.shared.pending.thread),
                 )),

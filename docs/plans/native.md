@@ -409,8 +409,9 @@ shared):
 | Eight hours with agents working | memory flat after the first hour; no frame over 50 ms |
 | A press while the runtime is busy (an agent streaming, a big diff, a sync) | still one frame |
 
-Memory is measured as each platform counts it: PSS on Linux,
-`phys_footprint` on macOS, the private working set on Windows. The first
+Memory is measured as each platform counts it: on Linux each page once
+without the software graphics driver's files (its full figure printed
+beside), `phys_footprint` on macOS, the private working set on Windows. The first
 real Mac and Windows numbers are a wave-0 gate, since Linux's software
 renderer stands in for a GPU here. Builds measured are the release profile;
 the specs drive a `test-hooks` build at the same optimisation, with the driver
@@ -554,6 +555,24 @@ it is over the budget, where about two thirds is the software graphics driver
 a machine without a graphics card needs. Not yet:
 the artifact's room (saving and downloading a whole version), and a comment on
 part of a canvas's document.
+
+**Left for after the port: two faults of the runtime,** the same in both apps,
+found with a worker on a real machine over SSH (22 December). The runtime
+stays as it is until then.
+
+- *No worker can be added where IPv6 is off.* The workspace listens for its
+  workers, and for their join codes, on `::` alone: `network.ts` (the address
+  of any config but version 1) and `codes.ts` (both the port beside the worker
+  port and the one the system picks), in `packages/runtime/src/api/workerWorkspace`.
+  With no IPv6 on the computer that listen is refused, and `0.0.0.0` is never
+  tried.
+- *Copy to this computer leaves out what a worker hasn't committed,* new files
+  and changed ones, and says nothing of it. The copy is made of the
+  workspace's folder after `fromWorker` (`workspace/workers/workerPush.ts`)
+  brings the worker's work back, and that brings commits alone. `sendScript`
+  (`workerWorkspace/execution.ts`) does say the folder was `dirty`, but
+  `workerSnapshots.ts` never hears it: it should bring those changes too, or
+  say they stayed there.
 
 **Stretch, kept by the owner on 21 December:** resolve the kit's styles when
 the app is built rather than while it runs. The generator would write Rust in

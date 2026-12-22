@@ -2,11 +2,12 @@
 
 use gpui_kit::{
     AnyElement, App, IntoElement, OverflowWrap, ParentElement, Pixels, Refineable, RenderOnce,
-    StyleRefinement, Styled, Window, div, line_height_normal, px,
+    SharedString, StyleRefinement, Styled, Window, div, line_height_normal, px,
 };
 
 use crate::{
     ActiveTheme,
+    css::{El, Module, el},
     fonts::Family,
     text::{Typed as _, inline::Span},
     theme::colour,
@@ -25,7 +26,15 @@ pub struct Code {
     style: StyleRefinement,
 }
 
+static STYLES: Module = Module::new("primitives/Code/Code.module.css");
+
 impl Code {
+    /// A block of code that says `words`, as an element of a tree: what holds it adds its own class to it, as a
+    /// `className` it is given.
+    pub fn el(words: impl Into<SharedString>) -> El {
+        el(&STYLES, "code").tag("code").text(words)
+    }
+
     pub fn new() -> Code {
         Code {
             children: Vec::new(),

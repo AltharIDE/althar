@@ -7,6 +7,7 @@ import { expect, test } from '@playwright/test'
 import { repository } from '../tests/repository'
 import { appKind, expect as expectDriven, launch as launchDriven, type Win } from './driver/driver'
 import { openMadeProject as openDriven, pastTheTour as pastTourDriven, toFirstProject as toFirstDriven } from './driver/flows'
+import { panicNative } from './driver/hooks'
 import { crashNative } from './driver/internals'
 import { posthog, type Sent } from './fakePosthog'
 import { launch, openMadeProject, pastTheTour, still, toFirstProject } from './support'
@@ -21,8 +22,8 @@ import { launch, openMadeProject, pastTheTour, still, toFirstProject } from './s
  * and the page's process is crashed; crashes.spec.ts has a handled error, on either app.
  *
  * The native app is one process with no page: its counterpart crashes it (SIGSEGV), and reads the crash said on the next
- * launch, once, and nothing said of one had while the switch is off. Errors thrown and uncaught, and what is masked in
- * their messages, it doesn't check: nothing outside the app can raise one in it.
+ * launch, once, and nothing said of one had while the switch is off. What it throws and nothing catches is a panic, raised
+ * by its test hooks (driver/hooks.ts): said as it happens, with the same masked, and nothing of it while the switch is off.
  */
 
 /** The crash reports among what PostHog was sent, as which process and what type. */
@@ -159,7 +160,7 @@ const aboutSwitch = async (page: Win) => {
   return page.getByRole('main').getByRole('switch', { name: 'Crash reports' })
 }
 
-test('says the native app’s crash on the next launch, once, and nothing of one had while the switch is off', async () => {
+test('sends the native app’s panics and crash reports, masked, and nothing of one had while the switch is off', async () => {
   test.skip(appKind() !== 'native', 'The native app’s; Electron’s test is above')
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
   const projects = join(home, 'Projects')
@@ -174,6 +175,11 @@ test('says the native app’s crash on the next launch, once, and nothing of one
     await expectDriven(app.window.getByRole('switch', { name: 'Crash reports' })).toHaveAttribute('aria-checked', 'true')
     await expectDriven(app.window.getByRole('dialog')).toHaveCount(0)
     await expectDriven(app.window.getByRole('list', { name: /^Agents on/ })).toBeVisible()
+    // Something thrown that nothing catches, with a path under the home folder in it.
+    await panicNative(app, `Couldn’t read ${home}/Projects/kestrel/app.ts`)
+    await expect.poll(() => crashes(fake.events)).toContain('main panic')
+    expect(JSON.stringify(fake.events)).not.toContain(home)
+    expect(JSON.stringify(fake.events)).toContain('Couldn’t read ~/…/app.ts')
     await crashNative(home)
   } finally {
     await app.close()
@@ -197,12 +203,21 @@ test('says the native app’s crash on the next launch, once, and nothing of one
       .click()
     await app.window.getByRole('button', { name: /Make the project/ }).click()
     await openDriven(app.window)
+    // Once there is a project, its name and its repository's are hidden too.
+    await panicNative(app, 'kestrel’s settings didn’t parse')
+    const values = (from = 0) =>
+      fake.events.slice(from).flatMap((event) => (event.event === '$exception' ? [event.properties.$exception_list?.[0]?.value ?? ''] : []))
+    // A panic says where it was, after its words.
+    await expect
+      .poll(() => values())
+      .toContainEqual(expect.stringMatching(/^\[(project|repository)-1\]’s settings didn’t parse \(at .+\)$/))
     const crashReports = await aboutSwitch(app.window)
     await expectDriven(crashReports).toHaveAttribute('aria-checked', 'true')
     await crashReports.click()
     await expectDriven(crashReports).toHaveAttribute('aria-checked', 'false')
     const kept = () => (JSON.parse(readFileSync(join(home, 'profile', 'desktop.json'), 'utf8')) as { crashReports?: boolean }).crashReports
     await expect.poll(kept).toBe(false)
+    await panicNative(app, 'After the switch went off')
     await crashNative(home)
   } finally {
     await app.close()
@@ -219,6 +234,8 @@ test('says the native app’s crash on the next launch, once, and nothing of one
     await expect
       .poll(() => (JSON.parse(readFileSync(join(home, 'profile', 'desktop.json'), 'utf8')) as { crashReports?: boolean }).crashReports)
       .toBe(true)
+    await panicNative(app, 'After the switch went on again')
+    await expect.poll(() => crashes(fake.events.slice(before))).toContain('main panic')
     await crashNative(home)
   } finally {
     await app.close()
@@ -226,7 +243,12 @@ test('says the native app’s crash on the next launch, once, and nothing of one
   app = await open()
   try {
     await expect.poll(() => crashes(fake.events.slice(before))).toContain('main Native crash')
-    expect(crashes(fake.events.slice(before))).toEqual(['main Native crash'])
+    // The panic and the crash had while it was on, and nothing from while it was off.
+    expect(crashes(fake.events.slice(before))).toEqual(['main panic', 'main Native crash'])
+    const sinceOn = fake.events.slice(before).flatMap((event) => event.properties.$exception_list?.[0]?.value ?? [])
+    expect(sinceOn[0]).toMatch(/^After the switch went on again \(at .+\)$/)
+    expect(JSON.stringify(fake.events)).not.toContain('went off')
+    expect(JSON.stringify(fake.events)).not.toContain(home)
   } finally {
     await app.close()
     await fake.close()

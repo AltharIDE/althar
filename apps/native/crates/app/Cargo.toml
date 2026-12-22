@@ -16,6 +16,8 @@ althar-kit = { path = "../kit" }
 althar-kit-chrome = { path = "../kit-chrome" }
 # The island round a Mac's notch (island.rs) draws the kit's `Island`.
 althar-kit-home = { path = "../kit-home" }
+# The test driver grows a finished task's card (hooks.rs).
+althar-kit-coordinator = { path = "../kit-coordinator", optional = true }
 # The thread's Markdown asks the web helper for its diagrams (pages.rs), in the kit's colours.
 althar-kit-reads = { path = "../kit-reads" }
 althar-kit-thread = { path = "../kit-thread", optional = true }
@@ -46,7 +48,7 @@ png = "=0.18.1"
 # GPUI's X11 platform is.
 global-hotkey = "=0.11.0"
 # The window's icon on X11, which GPUI takes as image's RGBA buffer (in the lock, as GPUI's), made small with its resize.
-image = { version = "=0.25.10", default-features = false }
+image = { version = "=0.25.10", default-features = false, features = ["jpeg"] }
 # When a season's icon ends, as the shell's icons read it.
 jiff.workspace = true
 # The person's languages, as a Mac and Windows list them: the version the tree has already.
@@ -105,6 +107,10 @@ windows-sys = { version = "=0.61.2", features = [
 [target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
 tray-icon = { version = "=0.28.0", default-features = false }
 
+# What the launch tests ask of Windows as it ends a session (tests/launch.rs): why the app holds it.
+[target.'cfg(windows)'.dev-dependencies]
+windows-sys = { version = "=0.61.2", features = ["Win32_System_Shutdown"] }
+
 # The program's icon and what its Properties say, on Windows alone (build.rs): in the lock as GPUI's manifest and pictures
 # have them.
 [target.'cfg(windows)'.build-dependencies]
@@ -116,6 +122,8 @@ image = { version = "=0.25.10", default-features = false, features = ["ico", "pn
 # or stdin, speaking gpui-kit's protocol with the app's own commands besides. A release never has it.
 test-hooks = [
   "dep:althar-kit-thread",
+  "dep:althar-kit-coordinator",
+  "althar-kit-coordinator/test-hooks",
   "gpui-kit/driver",
   "althar-kit/test-support",
   "althar-shell/test-hooks",
