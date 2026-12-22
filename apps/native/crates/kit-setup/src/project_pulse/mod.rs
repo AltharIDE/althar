@@ -277,7 +277,6 @@ impl RenderOnce for ProjectPulse {
 
         // The field: a new one each time what was typed is kept or put back.
         let field_id = sub(&id, format!("name-{reset}-{name}"));
-        let drafting = pulse.read(cx).draft.is_some();
         let mut field = Field::new(field_id)
             .aria_label(said.name)
             .default_value(name.to_string())
