@@ -759,9 +759,10 @@ impl Render for ProjectScreen {
             .map(|lanes| needs_of(lanes, &|id| id.unwrap_or_default().to_owned(), None, &now))
             .unwrap_or_default();
         let first_need = lanes.as_ref().and_then(|lanes| first_need_of(lanes, None));
-        let error = self
-            .model
-            .error()
+        // What failed in the conversation is said over its composer, while that shows: not here too.
+        let said_there = shown_of(self.room).talk && self.model.conversation().error().is_some();
+        let error = (self.model.error())
+            .filter(|_| !said_there)
             .filter(|error| self.dismissed.as_ref() != Some(error));
         let me = cx.entity().downgrade();
         let on: On = Rc::new(move |intent: ProjectIntent, _: &mut Window, cx: &mut App| {

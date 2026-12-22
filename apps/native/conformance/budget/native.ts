@@ -134,6 +134,12 @@ const step = async (one: Step, facts: Facts, hooks: Hooks): Promise<void> => {
     const task = facts.tasks.find((each) => each.title === one.title)
     if (task === undefined) throw cannotTake(one, `No task titled ${one.title} in the seeded profile`)
     await hooks.ask(`open thread ${task.threadId}`)
+  } else if (one.do === 'changed file') {
+    await hooks.ask('click label:"Outputs o"')
+    await hooks.ask('still')
+    await hooks.ask(`click label:"Open the diff of ${one.path}"`)
+    await hooks.ask('still')
+    await hooks.ask('click label:"Rendered"')
   } else {
     await hooks.ask('thread first')
     await hooks.ask('still')

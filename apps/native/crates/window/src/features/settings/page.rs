@@ -13,8 +13,8 @@ use althar_kit_setup::{
 };
 use althar_words::words;
 use gpui_kit::{
-    AnyElement, App, AppContext, Context, Entity, IntoElement, ParentElement, Render, SharedString,
-    Styled, Subscription, Task, Window, div,
+    AnyElement, App, AppContext, Context, Entity, IntoElement, ParentElement, Render, ScrollHandle,
+    SharedString, Styled, Subscription, Task, Window, div,
 };
 
 use super::account_view::{AccountSection, OwnAccount};
@@ -68,6 +68,7 @@ use crate::shared::computers::places::PlacesModel;
 use crate::shared::dictation::dictation;
 use crate::shared::instructions::view::InstructionsSection;
 use crate::shared::models::agents::can_pick;
+use crate::shared::models::browser::Browsing;
 use crate::shared::window::preferences::{PreferenceStore, PreferencesModel};
 use crate::shared::window::update::UpdateModel;
 use crate::shared::words::workspace_name;
@@ -108,6 +109,8 @@ pub struct SettingsState {
     account: Option<Rc<OwnAccount>>,
     /// The agent Agents opens on next: the one asked about.
     to_open: RefCell<Option<String>>,
+    /// How far the page has scrolled, its sections one page.
+    scroll: ScrollHandle,
     _telling: Task<()>,
 }
 
@@ -119,6 +122,11 @@ struct AskedIn {
 }
 
 impl SettingsState {
+    /// Settings was gone to from elsewhere: its page opens at its top.
+    pub fn at_top(&self) {
+        self.scroll.set_offset(Default::default());
+    }
+
     pub fn new(
         live: &Entity<Live>,
         host: Hosted,
@@ -164,6 +172,7 @@ impl SettingsState {
             freeing: RefCell::default(),
             asked: RefCell::default(),
             to_open: RefCell::default(),
+            scroll: ScrollHandle::new(),
             _telling,
         }
     }
@@ -301,6 +310,8 @@ struct Own {
     untested: bool,
     /// The task folders' row is lit: the person was sent there to free space.
     lit: bool,
+    /// Whether what every page kept is being cleared, or was.
+    clearing: draws::Clearing,
 }
 
 /// How Althar looks outside its window: where it shows in other apps, what waits there now, and its icon.
@@ -332,6 +343,8 @@ impl Looks {
 
 /// The settings, on a section.
 pub struct SettingsScreen {
+    /// Every model, behind the presets' pickers.
+    browsing: Browsing,
     section: String,
     state: Entity<SettingsState>,
     goes: Goes,
@@ -448,7 +461,12 @@ impl SettingsScreen {
         let changed = ChangedBy::new(&settings, None, &scope);
         let differing =
             (section == "tasks").then(|| Rc::new(DifferingProjects::new(settings, &scope)));
+        let browsing = {
+            let state = state.read(cx);
+            Browsing::new(&state.workspace, &state.saved, &scope)
+        };
         SettingsScreen {
+            browsing,
             account: OnceCell::new(),
             computers,
             changed: Rc::new(changed),
@@ -794,6 +812,7 @@ impl SettingsScreen {
                     agents: &agents,
                     models: models.as_deref().map_or(&[], Vec::as_slice),
                     saved: &state.saved,
+                    browsing: &self.browsing,
                 };
                 parts.extend(presets.draw());
                 parts
@@ -843,7 +862,25 @@ impl SettingsScreen {
                 }
                 parts
             }
-            "editor-and-browser" => draws::editor_and_browser(model, &state.editors),
+            "editor-and-browser" => {
+                let (own, host) = (self.own.clone(), state.host.clone());
+                let clearing = self.own.read(|own| own.clearing);
+                draws::editor_and_browser(model, &state.editors, clearing, move |_, cx| {
+                    let Some(cleared) = host.clear_pages() else {
+                        return;
+                    };
+                    own.update(|own| own.clearing = draws::Clearing::Clearing);
+                    let own = own.clone();
+                    cx.spawn(async move |_| {
+                        let now = match cleared.await {
+                            true => draws::Clearing::Cleared,
+                            false => draws::Clearing::No,
+                        };
+                        own.update(|own| own.clearing = now);
+                    })
+                    .detach();
+                })
+            }
             "about" => {
                 let (goes, frees) = (self.goes.clone(), self.state.clone());
                 draws::about(
@@ -931,10 +968,14 @@ impl Render for SettingsScreen {
             El::element,
         );
         let title = section_title(&section);
-        let mut layout = SettingsLayout::new("settings", section, title, side, body);
+        let scroll = self.state.read(cx).scroll.clone();
+        let mut layout = SettingsLayout::new("settings", section, title, side, body).scroll(scroll);
         if let Some(banner) = banner {
             layout = layout.banner(banner);
         }
-        div().size_full().child(layout)
+        div()
+            .size_full()
+            .child(layout)
+            .children(self.browsing.over("settings-models"))
     }
 }

@@ -89,6 +89,13 @@ wrap_app! {
     }
 }
 
+/// The port the specs ask for Chromium's debugging on, on this computer alone; none (0) where they ask for none.
+#[cfg(feature = "test-hooks")]
+fn debugging_port() -> std::os::raw::c_int {
+    let asked = std::env::var("ALTHAR_WEB_DEVTOOLS_PORT").ok();
+    asked.and_then(|port| port.parse().ok()).unwrap_or(0)
+}
+
 /// The Ozone platform for this session: Wayland's or X11's where the session has a display, else headless.
 #[cfg(target_os = "linux")]
 fn linux_platform() -> &'static str {
@@ -216,6 +223,8 @@ pub fn run(sandbox: *mut c_void) -> i32 {
         log_severity: LogSeverity::ERROR,
         log_file: path(&cache.join("cef.log")),
         background_color: 0xffff_ffff,
+        #[cfg(feature = "test-hooks")]
+        remote_debugging_port: debugging_port(),
         ..Default::default()
     };
     if initialize(

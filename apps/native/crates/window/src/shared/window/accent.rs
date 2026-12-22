@@ -308,6 +308,15 @@ pub enum SystemAccentState {
     Illegible,
 }
 
+/// The system's accent as it is laid over Althar's (`SystemAccent.tsx`): where Settings › Appearance says so, there is
+/// one, and it keeps contrast.
+pub fn laid_accent(source: &str, accent: Option<Rgb>) -> Option<AccentTokens> {
+    (source == "system")
+        .then_some(accent)
+        .flatten()
+        .and_then(accent_tokens)
+}
+
 /// Where the system's accent stands, for the setting's note.
 pub fn system_accent_state(accent: Option<Rgb>) -> SystemAccentState {
     match accent {

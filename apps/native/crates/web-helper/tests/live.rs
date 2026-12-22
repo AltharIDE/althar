@@ -3430,7 +3430,8 @@ fn a_page_s_cookies_go_as_it_closes_where_the_person_keeps_them_only_until_then(
     *keep.lock().unwrap() = CookieKeep::Quit;
     let folder = cache.path().join("task-0123456789abcdef0123456789abcdef");
     beside.close(owner);
-    std::thread::sleep(Duration::from_millis(500));
+    // Past when the page closed under the setting before would have had it thrown away.
+    std::thread::sleep(Duration::from_millis(2500));
     assert!(folder.is_dir());
     beside.quit();
     assert!(!folder.exists(), "{folder:?}");

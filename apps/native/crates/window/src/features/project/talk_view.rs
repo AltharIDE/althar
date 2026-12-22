@@ -90,7 +90,7 @@ use crate::shared::models::context_meter::{Compacting, Used, context_meter};
 use crate::shared::models::view::{OnChoice, model_choice};
 use crate::shared::tasks::running::{pill_of, run_id_of};
 use crate::shared::thread::artifact_view::newest_in_blocks;
-use crate::shared::thread::blocks::Block;
+use crate::shared::thread::blocks::{Block, held_by_failed};
 use crate::shared::thread::host_view::ThreadHost;
 use crate::shared::thread::view::{
     Answering, DrawAutomation, Draws, PartReads, ThreadAct, althar_mark, earlier_turns, ending_of,
@@ -1257,6 +1257,10 @@ impl Render for TalkScreen {
             .blocks
             .iter()
             .rposition(|block| matches!(block, Block::Turn(_) | Block::Waiting(_)));
+        let held = match head.retryable {
+            Some(true) => held_by_failed(&made.blocks),
+            _ => 0..0,
+        };
         let (me, drawn) = (cx.entity().downgrade(), made.clone());
         let roomed = placed.shown.is_empty();
         let unsent = self.unsent.clone();
@@ -1276,9 +1280,13 @@ impl Render for TalkScreen {
                 return opening;
             }
             match drawn.blocks.get(at - 1) {
-                Some(block) => drawn
-                    .draws
-                    .block(block, Some(at - 1) == last, false, window, cx),
+                Some(block) => drawn.draws.block(
+                    block,
+                    Some(at - 1) == last,
+                    held.contains(&(at - 1)),
+                    window,
+                    cx,
+                ),
                 None => {
                     let mut closing: Vec<Held> = unsent_bring_in(&unsent).into_iter().collect();
                     closing

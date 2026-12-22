@@ -11,6 +11,7 @@ use althar_window::host::*;
 use althar_window::shared::account::cloud_account::Picture;
 use althar_window::shared::computers::worker_host::WorkersHost;
 use althar_window::shared::items::images::ReadImage;
+use althar_window::shared::window::accent::Rgb;
 use althar_window::shared::window::preferences::Preferences;
 use futures_lite::future::BoxedLocal;
 use gpui_kit::App;
@@ -91,6 +92,14 @@ impl Host for ElsewhereHost {
 
     fn set_preference(&self, key: &str, value: Value) -> BoxedLocal<Option<Preferences>> {
         self.here.set_preference(key, value)
+    }
+
+    fn clear_pages(&self) -> Option<BoxedLocal<bool>> {
+        self.here.clear_pages()
+    }
+
+    fn system_accent(&self) -> Option<Rgb> {
+        self.here.system_accent()
     }
 
     fn languages(&self) -> Vec<String> {

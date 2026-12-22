@@ -1,0 +1,651 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 22 Dec 2026 17:41:46 +0000
+Subject: [PATCH 70/70] A large still picture keeps its bytes and one copy as
+ large as it is drawn
+
+A screenshot of 3000 by 3000 was 36 MB decoded and as much again in the
+atlas, however small it was shown. One of more than a million pixels is
+decoded once it is in sight now, off the window's thread, at the size it is
+drawn, and again where it is drawn much larger or smaller.
+---
+ gpui/src/assets.rs       |  91 +++++++----
+ gpui/src/elements/img.rs |   2 +-
+ gpui/src/fitted_image.rs | 338 +++++++++++++++++++++++++++++++++++++++
+ gpui/src/gpui.rs         |   1 +
+ gpui/src/platform.rs     |   6 +-
+ gpui/src/window.rs       |  32 +++-
+ 6 files changed, 432 insertions(+), 38 deletions(-)
+ create mode 100644 gpui/src/fitted_image.rs
+
+diff --git a/gpui/src/assets.rs b/gpui/src/assets.rs
+index 049c3ae..0cd7799 100644
+--- a/gpui/src/assets.rs
++++ b/gpui/src/assets.rs
+@@ -1,6 +1,6 @@
+ use crate::{
+     App, Bounds, DevicePixels, Pixels, Point, Result, SharedString, Size, Window,
+-    animated_image::AnimatedImage, decode_image, size,
++    animated_image::AnimatedImage, decode_image, fitted_image::FittedImage, size,
+ };
+ use smallvec::SmallVec;
+ 
+@@ -52,8 +52,15 @@ pub struct RenderImage {
+     /// The scale factor of this image on render.
+     pub(crate) scale_factor: f32,
+     data: SmallVec<[Frame; 1]>,
+-    /// What plays one that moves, whose frames aren't in `data`: they are decoded as they are shown.
+-    animated: Option<Arc<AnimatedImage>>,
++    /// One whose pixels aren't in `data`, but made from its bytes as they are drawn.
++    source: Option<Source>,
++}
++
++enum Source {
++    /// One that moves.
++    Animated(Arc<AnimatedImage>),
++    /// A large one that stands still.
++    Fitted(Arc<FittedImage>),
+ }
+ 
+ impl PartialEq for RenderImage {
+@@ -73,32 +80,53 @@ impl RenderImage {
+             id: ImageId(NEXT_ID.fetch_add(1, SeqCst)),
+             scale_factor: 1.0,
+             data: data.into(),
+-            animated: None,
++            source: None,
+         }
+     }
+ 
+     pub(crate) fn animated(image: Arc<AnimatedImage>) -> Self {
+         Self {
+-            animated: Some(image),
++            source: Some(Source::Animated(image)),
++            ..Self::new(SmallVec::new())
++        }
++    }
++
++    pub(crate) fn fitted(image: Arc<FittedImage>) -> Self {
++        Self {
++            source: Some(Source::Fitted(image)),
+             ..Self::new(SmallVec::new())
+         }
+     }
+ 
+-    pub(crate) fn animation(&self) -> Option<&Arc<AnimatedImage>> {
+-        self.animated.as_ref()
++    /// Whether its pixels are made as they are drawn: the frame it stands at, or a copy of the size it is drawn at.
++    pub(crate) fn is_made(&self) -> bool {
++        self.source.is_some()
+     }
+ 
+-    /// Reads a picture in pixels, of any format GPUI reads: one that moves decodes its frames as it shows them. Not for the
+-    /// thread that draws.
++    pub(crate) fn is_animated(&self) -> bool {
++        matches!(self.source, Some(Source::Animated(_)))
++    }
++
++    /// The pixels made of it, and how many were made before them; none yet of one that hasn't been drawn.
++    pub(crate) fn held(&self) -> Option<(Arc<Frame>, usize)> {
++        match self.source.as_ref()? {
++            Source::Animated(image) => Some(image.shown()),
++            Source::Fitted(image) => image.copy(),
++        }
++    }
++
++    /// Reads a picture in pixels, of any format GPUI reads: one that moves decodes its frames as it shows them, and a large
++    /// one a copy as large as it is drawn. Not for the thread that draws.
+     pub fn read(bytes: &[u8]) -> Result<Self> {
+         decode_image(bytes, image::guess_format(bytes)?)
+     }
+ 
+-    /// Has one that moves go on to the frame due now, as it is about to be painted in `bounds` with
+-    /// [`Window::paint_image`], and its view drawn again for the next. Returns whether it is to be painted: one that moves
+-    /// isn't where none of it is in sight, so it is neither decoded nor held for it.
++    /// Readies it to be painted with [`Window::paint_image`], all of it in `bounds`: one that moves goes on to the frame due
++    /// now, and a large one is decoded at the size it is drawn; its view is drawn again once there is more to show. Returns
++    /// whether there is anything to paint: of these, there isn't out of sight, where they are neither decoded nor held for
++    /// it, nor until a large one is first decoded.
+     pub fn play(&self, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) -> bool {
+-        let Some(animated) = &self.animated else {
++        let Some(source) = &self.source else {
+             return true;
+         };
+         let viewport = Bounds::new(Point::default(), window.viewport_size());
+@@ -106,28 +134,35 @@ impl RenderImage {
+         if bounds.intersect(&sight).is_empty() {
+             return false;
+         }
+-        match cx.reduce_motion() {
+-            true => animated.stay(),
+-            false => animated.play(window, cx),
++        match source {
++            Source::Animated(image) if cx.reduce_motion() => image.stay(),
++            Source::Animated(image) => image.play(window, cx),
++            Source::Fitted(image) => return image.fit(bounds, window, cx),
+         }
+         true
+     }
+ 
+-    /// Convert this image into a byte slice. One that moves has the frame it stands at, whichever is asked for.
++    /// Convert this image into a byte slice. One that moves has the frame it stands at, whichever is asked for, and a large
++    /// one is decoded for it, on the thread that asks.
+     pub fn as_bytes(&self, frame_index: usize) -> Option<Cow<'_, [u8]>> {
+-        if let Some(animated) = &self.animated {
+-            let (shown, _) = animated.shown();
+-            return Some(Cow::Owned(shown.buffer().as_raw().clone()));
++        match &self.source {
++            Some(Source::Animated(image)) => {
++                Some(Cow::Owned(image.shown().0.buffer().as_raw().clone()))
++            }
++            Some(Source::Fitted(image)) => image.whole().map(Cow::Owned),
++            None => self
++                .data
++                .get(frame_index)
++                .map(|frame| Cow::Borrowed(frame.buffer().as_raw().as_slice())),
+         }
+-        self.data
+-            .get(frame_index)
+-            .map(|frame| Cow::Borrowed(frame.buffer().as_raw().as_slice()))
+     }
+ 
+     /// Get the size of this image, in pixels.
+     pub fn size(&self, frame_index: usize) -> Size<DevicePixels> {
+-        if let Some(animated) = &self.animated {
+-            return animated.size();
++        match &self.source {
++            Some(Source::Animated(image)) => return image.size(),
++            Some(Source::Fitted(image)) => return image.size(),
++            None => {}
+         }
+         self.data
+             .get(frame_index)
+@@ -146,8 +181,8 @@ impl RenderImage {
+ 
+     /// Get the delay of this frame from the previous
+     pub fn delay(&self, frame_index: usize) -> Delay {
+-        if let Some(animated) = &self.animated {
+-            return animated.shown().0.delay();
++        if let Some(Source::Animated(image)) = &self.source {
++            return image.shown().0.delay();
+         }
+         self.data
+             .get(frame_index)
+@@ -157,7 +192,7 @@ impl RenderImage {
+ 
+     /// Get the number of frames for this image: one, for one that moves, whose frames aren't kept.
+     pub fn frame_count(&self) -> usize {
+-        match self.animated {
++        match self.source {
+             Some(_) => 1,
+             None => self.data.len(),
+         }
+diff --git a/gpui/src/elements/img.rs b/gpui/src/elements/img.rs
+index de94dc4..255ad2f 100644
+--- a/gpui/src/elements/img.rs
++++ b/gpui/src/elements/img.rs
+@@ -483,7 +483,7 @@ impl Element for Img {
+                         .object_fit
+                         .get_bounds(bounds, data.size(layout_state.frame_index));
+                     let corner_radii = style.corner_radii_in(bounds.size, window.rem_size());
+-                    if !data.play(bounds.intersect(&new_bounds), window, cx) {
++                    if !data.play(new_bounds, window, cx) {
+                         return;
+                     }
+                     window
+diff --git a/gpui/src/fitted_image.rs b/gpui/src/fitted_image.rs
+new file mode 100644
+index 0000000..ca40419
+--- /dev/null
++++ b/gpui/src/fitted_image.rs
+@@ -0,0 +1,338 @@
++//! A large picture that stands still, as a browser keeps one: its bytes as they came, and one copy of it no larger than it
++//! is drawn.
++//!
++//! A screenshot of 3000 by 3000 is 36 MB decoded, and as much again in the atlas, however small it is shown. It is decoded
++//! off the window's thread once it is first in sight, scaled to the size it is drawn at, and let go whole.
++
++use crate::{App, Bounds, DevicePixels, EntityId, Pixels, Size, Task, Window, WindowId, size};
++use anyhow::{Context as _, Result};
++use futures::{FutureExt as _, future::Shared};
++use image::{
++    DynamicImage, Frame, ImageDecoder as _, ImageFormat, ImageReader, RgbaImage,
++    metadata::Orientation,
++};
++use parking_lot::Mutex;
++use std::{collections::HashMap, io::Cursor, sync::Arc};
++
++/// Pictures of more pixels than this are kept so: 4 MB decoded. A smaller one is decoded as it is read, and kept.
++const LARGE: u64 = 1024 * 1024;
++
++pub(crate) struct FittedImage {
++    bytes: Arc<[u8]>,
++    format: ImageFormat,
++    /// As large as it is, the way up it is drawn.
++    size: Size<DevicePixels>,
++    state: Mutex<State>,
++}
++
++#[derive(Default)]
++struct State {
++    copy: Option<Arc<Frame>>,
++    /// How many copies there were before this one: what tells its tile in the atlas from the last one's.
++    count: usize,
++    making: Option<Shared<Task<()>>>,
++    /// It can't be decoded: it isn't tried again.
++    broken: bool,
++    /// Who draws a view again when the copy it waits for is made: one for each view that shows it.
++    wakes: HashMap<(WindowId, EntityId), Task<()>>,
++}
++
++impl FittedImage {
++    /// The picture of these bytes, or `None` where it is small enough to be kept whole.
++    pub(crate) fn new(bytes: &[u8], format: ImageFormat) -> Result<Option<Arc<Self>>> {
++        let mut decoder = ImageReader::with_format(Cursor::new(bytes), format).into_decoder()?;
++        let (width, height) = decoder.dimensions();
++        if u64::from(width) * u64::from(height) <= LARGE {
++            return Ok(None);
++        }
++        let turned = matches!(
++            decoder.orientation()?,
++            Orientation::Rotate90
++                | Orientation::Rotate270
++                | Orientation::Rotate90FlipH
++                | Orientation::Rotate270FlipH
++        );
++        let (width, height) = if turned {
++            (height, width)
++        } else {
++            (width, height)
++        };
++        Ok(Some(Arc::new(Self {
++            bytes: Arc::from(bytes),
++            format,
++            size: size(width.into(), height.into()),
++            state: Mutex::default(),
++        })))
++    }
++
++    pub(crate) fn size(&self) -> Size<DevicePixels> {
++        self.size
++    }
++
++    /// The copy there is, and how many there were before it.
++    pub(crate) fn copy(&self) -> Option<(Arc<Frame>, usize)> {
++        let state = self.state.lock();
++        state.copy.clone().map(|copy| (copy, state.count))
++    }
++
++    /// All of it, decoded for this alone.
++    pub(crate) fn whole(&self) -> Option<Vec<u8>> {
++        let frame = made(&self.bytes, self.format, self.size).ok()?;
++        Some(frame.into_buffer().into_raw())
++    }
++
++    /// Sees to a copy as large as it is about to be drawn in the current view, all of it in `bounds`, and has that view
++    /// drawn again once it is there. Whether there is one to draw meanwhile.
++    pub(crate) fn fit(
++        self: &Arc<Self>,
++        bounds: Bounds<Pixels>,
++        window: &mut Window,
++        cx: &mut App,
++    ) -> bool {
++        let wanted = self.wanted(bounds.size, window.scale_factor());
++        let mut state = self.state.lock();
++        let suits = state.copy.as_ref().is_some_and(|copy| {
++            let (width, _) = copy.buffer().dimensions();
++            suits(width as f32, wanted.width.0 as f32)
++        });
++        if suits || state.broken {
++            return state.copy.is_some();
++        }
++        let making = match &state.making {
++            Some(making) => making.clone(),
++            None => {
++                let (bytes, format) = (self.bytes.clone(), self.format);
++                let this = Arc::downgrade(self);
++                let task = cx.background_executor().spawn(async move {
++                    let made = made(&bytes, format, wanted);
++                    let Some(this) = this.upgrade() else { return };
++                    let mut state = this.state.lock();
++                    state.making = None;
++                    match made {
++                        Ok(copy) => {
++                            state.count =
++                                state.count.wrapping_add(usize::from(state.copy.is_some()));
++                            state.copy = Some(Arc::new(copy));
++                        }
++                        Err(error) => {
++                            log::error!("an image that can't be decoded: {error}");
++                            state.broken = true;
++                        }
++                    }
++                });
++                let making = task.shared();
++                state.making = Some(making.clone());
++                making
++            }
++        };
++        let view = window.current_view();
++        let key = (window.window_handle().window_id(), view);
++        let task = window.spawn(cx, async move |cx| {
++            making.await;
++            cx.update(|_, cx| cx.notify(view)).ok();
++        });
++        state.wakes.insert(key, task);
++        state.copy.is_some()
++    }
++
++    /// How large a copy is wanted for one drawn `drawn` large: its own shape, and no more than it is.
++    fn wanted(&self, drawn: Size<Pixels>, scale_factor: f32) -> Size<DevicePixels> {
++        let (width, height) = (self.size.width.0 as f32, self.size.height.0 as f32);
++        let share =
++            (f32::from(drawn.width) / width).max(f32::from(drawn.height) / height) * scale_factor;
++        let side = |side: f32| DevicePixels((side * share.min(1.)).ceil().max(1.) as i32);
++        size(side(width), side(height))
++    }
++}
++
++/// Whether a copy this wide does where one of `wanted` is: not one smaller, but for what a box is as it is moved to, nor
++/// one of more than four times the pixels.
++fn suits(width: f32, wanted: f32) -> bool {
++    width >= wanted * 0.95 && width <= wanted * 2.
++}
++
++/// It decoded, upright, and scaled to `size`, blue first as GPUI draws.
++fn made(bytes: &[u8], format: ImageFormat, size: Size<DevicePixels>) -> Result<Frame> {
++    let mut decoder = ImageReader::with_format(Cursor::new(bytes), format)
++        .into_decoder()
++        .context("creating image decoder")?;
++    let orientation = decoder.orientation()?;
++    let mut image = DynamicImage::from_decoder(decoder).context("decoding image")?;
++    image.apply_orientation(orientation);
++    let mut pixels = image.into_rgba8();
++    let (width, height) = (size.width.0 as u32, size.height.0 as u32);
++    if pixels.dimensions() != (width, height) {
++        pixels = scaled(pixels, width, height);
++    }
++    for pixel in pixels.chunks_exact_mut(4) {
++        pixel.swap(0, 2);
++    }
++    Ok(Frame::new(pixels))
++}
++
++/// Each pixel the mean of those it covers, by how much of them shows: what is clear has no colour to give.
++fn scaled(mut pixels: RgbaImage, width: u32, height: u32) -> RgbaImage {
++    let clear = pixels.pixels().any(|pixel| pixel[3] != 255);
++    if clear {
++        for pixel in pixels.pixels_mut() {
++            let alpha = u32::from(pixel[3]);
++            for channel in &mut pixel.0[..3] {
++                *channel = ((u32::from(*channel) * alpha + 127) / 255) as u8;
++            }
++        }
++    }
++    let mut scaled = image::imageops::resize(
++        &pixels,
++        width,
++        height,
++        image::imageops::FilterType::Triangle,
++    );
++    if clear {
++        for pixel in scaled.pixels_mut().filter(|pixel| pixel[3] != 0) {
++            let alpha = u32::from(pixel[3]);
++            for channel in &mut pixel.0[..3] {
++                *channel = ((u32::from(*channel) * 255 + alpha / 2) / alpha).min(255) as u8;
++            }
++        }
++    }
++    scaled
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use crate::{
++        AppContext as _, Context, IntoElement, ParentElement as _, Render, RenderImage,
++        Styled as _, TestAppContext, div, img, px,
++    };
++    use image::{ImageBuffer, Rgba};
++
++    /// Left half red, right half blue.
++    fn png(width: u32, height: u32) -> Vec<u8> {
++        let mut bytes = Vec::new();
++        let image = ImageBuffer::from_fn(width, height, |x, _| match x < width / 2 {
++            true => Rgba([255, 0, 0, 255]),
++            false => Rgba([0, 0, 255, 255]),
++        });
++        DynamicImage::ImageRgba8(image)
++            .write_to(&mut Cursor::new(&mut bytes), ImageFormat::Png)
++            .unwrap();
++        bytes
++    }
++
++    struct Shows {
++        image: Arc<RenderImage>,
++        left: Pixels,
++        width: Pixels,
++    }
++
++    impl Render for Shows {
++        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
++            let image = img(self.image.clone()).absolute().top_0();
++            div()
++                .size_full()
++                .relative()
++                .child(image.left(self.left).w(self.width))
++        }
++    }
++
++    /// It is decoded once it is in sight, at the size it is drawn at the window's scale, and again as it is drawn larger;
++    /// the atlas has the copy alone.
++    #[gpui::test]
++    fn a_large_one_holds_a_copy_as_large_as_it_is_drawn(cx: &mut TestAppContext) {
++        let image = Arc::new(RenderImage::read(&png(2000, 1000)).unwrap());
++        assert_eq!(image.size(0), size(DevicePixels(2000), DevicePixels(1000)));
++        let shows = image.clone();
++        let window = cx.add_window(move |_, _| Shows {
++            image: shows,
++            left: px(-3000.),
++            width: px(200.),
++        });
++        cx.run_until_parked();
++        let copy = || {
++            let (copy, count) = image.held()?;
++            Some((copy.buffer().dimensions(), count))
++        };
++        assert_eq!(copy(), None, "nothing is decoded out of sight");
++        let scale = cx
++            .update_window(window.into(), |_, window, _| window.scale_factor())
++            .unwrap();
++        let wide = |width: f32| {
++            let side = |side: f32| (side * scale).ceil() as u32;
++            (side(width), side(width / 2.))
++        };
++        let put = |left: f32, width: f32, cx: &mut TestAppContext| {
++            window
++                .update(cx, |shows, _, cx| {
++                    (shows.left, shows.width) = (px(left), px(width));
++                    cx.notify();
++                })
++                .unwrap();
++            cx.run_until_parked();
++        };
++        let drawn = |cx: &mut TestAppContext| -> Vec<usize> {
++            let id = image.id;
++            cx.update_window(window.into(), |_, window, _| {
++                (0..9)
++                    .filter(|at| window.has_image_frame_atlas_entry(id, *at))
++                    .collect()
++            })
++            .unwrap()
++        };
++        put(0., 200., cx);
++        assert_eq!((copy(), drawn(cx)), (Some((wide(200.), 0)), vec![0]));
++        // A little larger or smaller, the copy does; much, another is made, and never one larger than it is.
++        put(0., 205., cx);
++        put(0., 120., cx);
++        assert_eq!(copy(), Some((wide(200.), 0)));
++        put(0., 600., cx);
++        assert_eq!((copy(), drawn(cx)), (Some((wide(600.), 1)), vec![1]));
++        put(0., 4000., cx);
++        assert_eq!(copy(), Some(((2000, 1000), 2)));
++        put(0., 100., cx);
++        assert_eq!(copy(), Some((wide(100.), 3)));
++        let (copy, _) = image.held().unwrap();
++        assert_eq!(
++            copy.buffer().get_pixel(5, 5).0,
++            [0, 0, 255, 255],
++            "red, blue first"
++        );
++        // What asks for its bytes has them all.
++        assert_eq!(image.as_bytes(0).unwrap().len(), 2000 * 1000 * 4);
++    }
++
++    #[test]
++    fn a_small_one_is_kept_whole_and_a_broken_one_is_an_error() {
++        assert!(
++            FittedImage::new(&png(1024, 1024), ImageFormat::Png)
++                .unwrap()
++                .is_none()
++        );
++        assert!(
++            FittedImage::new(&png(1025, 1024), ImageFormat::Png)
++                .unwrap()
++                .is_some()
++        );
++        assert!(RenderImage::read(b"not a picture").is_err());
++    }
++
++    /// What is clear gives no colour to what it is scaled with.
++    #[test]
++    fn a_clear_pixel_has_no_colour() {
++        let pixels = ImageBuffer::from_fn(8, 8, |x, _| match x % 2 {
++            0 => Rgba([200, 100, 50, 255]),
++            _ => Rgba([0, 255, 0, 0]),
++        });
++        for pixel in scaled(pixels, 2, 2).pixels() {
++            let [red, green, blue, alpha] = pixel.0;
++            assert!(
++                (198..=202).contains(&red) && (98..=102).contains(&green),
++                "{pixel:?}"
++            );
++            assert!(
++                (47..=53).contains(&blue) && (90..=165).contains(&alpha),
++                "{pixel:?}"
++            );
++        }
++    }
++}
+diff --git a/gpui/src/gpui.rs b/gpui/src/gpui.rs
+index c48cd52..c8850ed 100644
+--- a/gpui/src/gpui.rs
++++ b/gpui/src/gpui.rs
+@@ -36,6 +36,7 @@ mod color;
+ mod element;
+ mod elements;
+ mod executor;
++mod fitted_image;
+ mod geometry;
+ mod gestures;
+ mod global;
+diff --git a/gpui/src/platform.rs b/gpui/src/platform.rs
+index 314658b..0d796ec 100644
+--- a/gpui/src/platform.rs
++++ b/gpui/src/platform.rs
+@@ -37,6 +37,7 @@ pub(crate) type PlatformScreenCaptureFrame =
+     objc2_core_foundation::CFRetained<objc2_core_video::CVImageBuffer>;
+ 
+ use crate::animated_image::{AnimatedFormat, AnimatedImage};
++use crate::fitted_image::FittedImage;
+ use crate::{
+     Action, AnyWindowHandle, App, AsyncWindowContext, BackgroundExecutor, Bounds, Corners,
+     DEFAULT_WINDOW_SIZE, DevicePixels, DispatchEventResult, Edges, ExternalDragPayload, Font,
+@@ -3657,6 +3658,9 @@ pub(crate) fn decode_image(bytes: &[u8], format: image::ImageFormat) -> Result<R
+             Err(error) => log::debug!("an image that can't be animated: {error}"),
+         }
+     }
++    if let Some(image) = FittedImage::new(bytes, format)? {
++        return Ok(RenderImage::fitted(image));
++    }
+     decode_static_image(bytes, format).map(RenderImage::new)
+ }
+ 
+@@ -3900,7 +3904,7 @@ mod image_tests {
+         let render_image = image.to_image_data(SvgRenderer::new(Arc::new(()))).unwrap();
+ 
+         // Its frames are decoded as they are shown, not all kept.
+-        assert!(render_image.animation().is_some());
++        assert!(render_image.is_made());
+         assert_eq!(render_image.frame_count(), 1);
+         assert_eq!(render_image.size(0), size(1.into(), 1.into()));
+         assert_eq!(
+diff --git a/gpui/src/window.rs b/gpui/src/window.rs
+index 8eaf749..b9a8324 100644
+--- a/gpui/src/window.rs
++++ b/gpui/src/window.rs
+@@ -1308,8 +1308,15 @@ impl WindowImageAtlasCache {
+             .entry(data.id)
+             .or_insert_with(|| Arc::downgrade(data));
+         let frame_count = data.frame_count();
+-        let evict_when_inactive = data.animation().is_some()
++        let evict_when_inactive = data.is_animated()
+             || frame_count > 1 && bytes.saturating_mul(frame_count) > self.max_inactive_bytes;
++        // What was made of it before isn't drawn again.
++        if data.is_made() {
++            for (tile, resident) in &mut self.resident_tiles {
++                resident.evict_when_inactive |=
++                    tile.image_id == data.id && tile.frame_index != frame_index;
++            }
++        }
+         self.resident_tiles.insert(
+             params,
+             ResidentImageTile {
+@@ -1334,8 +1341,8 @@ impl WindowImageAtlasCache {
+                 frame_index,
+             })
+             .collect();
+-        // One that moves is drawn in the tile of whichever frame it stands at.
+-        if data.animation().is_some() {
++        // One made as it is drawn is in the tile of whichever stands.
++        if data.is_made() {
+             let tiles = self.resident_tiles.keys();
+             frames.extend(tiles.filter(|tile| tile.image_id == data.id));
+         }
+@@ -6780,14 +6787,23 @@ impl Window {
+             return Ok(());
+         }
+ 
+-        // One that moves is drawn as it stands, in a tile that goes once the next frame's takes its place.
+-        let shown = data.animation().map(|animation| animation.shown());
+-        let frame_index = shown.as_ref().map_or(frame_index, |(_, count)| *count);
++        // One made as it is drawn is drawn as it stands, in a tile that goes once the next one's takes its place.
++        let made = data.held();
++        if made.is_none() && data.is_made() {
++            return Ok(());
++        }
++        let frame_index = made.as_ref().map_or(frame_index, |(_, count)| *count);
+         let params = RenderImageParams {
+             image_id: data.id,
+             frame_index,
+         };
+-        let frame_size = data.size(frame_index);
++        let frame_size = match &made {
++            Some((frame, _)) => {
++                let (width, height) = frame.buffer().dimensions();
++                size(width.into(), height.into())
++            }
++            None => data.size(frame_index),
++        };
+         let tile_bytes = (frame_size.width.0.max(0) as usize)
+             .saturating_mul(frame_size.height.0.max(0) as usize)
+             .saturating_mul(4);
+@@ -6797,7 +6813,7 @@ impl Window {
+             .get_or_insert_with(AtlasKey::from(params), &mut || {
+                 Ok(Some((
+                     frame_size,
+-                    match &shown {
++                    match &made {
+                         Some((frame, _)) => Cow::Borrowed(frame.buffer().as_raw().as_slice()),
+                         None => data
+                             .as_bytes(frame_index)
