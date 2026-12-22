@@ -129,7 +129,7 @@ impl RenderOnce for SettledRow {
             Outcome::Abandoned => text.outcome.abandoned,
         };
         let row = card(&id, Shape::Row, props.current, self.on_open.clone())
-            .class(&STYLES, class_of(outcome))
+            .maybe_class(&STYLES, class_of(outcome))
             .refine(&self.style);
         let title = card_title(&id, props.title, self.on_open, window, cx).class(&STYLES, "title");
         let kind = props.kind.filter(|kind| !kind.is_empty());

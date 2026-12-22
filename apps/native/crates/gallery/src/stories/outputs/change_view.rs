@@ -1,87 +1,191 @@
-//! `outputs/ChangeView`: `<ChangeView branch base? files selected onSelect view onRetry onClose findings? finding?
-//! onFinding? comments? comment? onComment? onEditComment? onRemoveComment? onSendComments? actions? lights? />`.
+//! `outputs/ChangeView`: `<ChangeView branch base? files selected view … />`, with the stories' own `Choosing` (the
+//! chosen file kept, as the app keeps it) and `Reviewed` (the file and the finding you're on kept, each file's diff as
+//! it was read).
 
-use althar_kit_outputs::{ChangeView, ChangeViewProps, CommentSide, QuotedKind};
-use gpui_kit::{AnyElement, App, IntoElement, Window};
-use serde_json::{Value, json};
+use std::rc::Rc;
+
+use althar_kit::{css::El, foundations::picture::Picture};
+use althar_kit_outputs::{ChangeView, ChangeViewMarkdown, ChangeViewProps, FileView};
+use althar_kit_reads::{diff::DiffLine, markdown::FileImage};
+use gpui_kit::{
+    AnyElement, App, ElementId, InteractiveElement as _, IntoElement, ParentElement as _, Role,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
+};
 
 use crate::tree::{Props, Registry};
 
 const MODULE: &str = "src/outputs/ChangeView/ChangeView.tsx";
+const STORIES: &str = "src/outputs/ChangeView/ChangeView.stories.tsx";
 
 pub fn register(registry: &mut Registry) {
     registry.component(MODULE, "ChangeView", change_view);
+    registry.local(STORIES, "Choosing", choosing);
+    registry.local(STORIES, "Reviewed", reviewed);
 }
 
-/// A comment as the web's `onComment` is given it.
-fn written(comment: &althar_kit_outputs::NewComment) -> Value {
-    let lines = &comment.lines;
-    let code: Vec<Value> = lines
-        .code
-        .iter()
-        .map(|line| {
-            let kind = match line.kind {
-                QuotedKind::Added => "added",
-                QuotedKind::Removed => "removed",
-                QuotedKind::Context => "context",
-            };
-            json!({ "kind": kind, "text": line.text.as_ref() })
-        })
-        .collect();
-    let mut said = json!({
-        "path": comment.path.as_ref(),
-        "side": match lines.side { CommentSide::Old => "old", CommentSide::New => "new" },
-        "start": lines.start,
-        "end": lines.end,
-        "code": code,
-        "note": comment.note.as_ref(),
-    });
-    if let Some(under) = lines.under {
-        said["under"] = under.into();
-    }
-    said
+thread_local! {
+    static DATA: crate::data::Data = crate::data::Data::new();
 }
 
-fn change_view(props: &Props, _: &mut Window, _: &mut App) -> AnyElement {
-    let given = ChangeViewProps {
-        under_lights: props.text("lights") == "space",
-        ..props.de::<ChangeViewProps>()
-    };
-    let (on_select, on_close) = (props.handler("onSelect"), props.handler("onClose"));
-    let mut view = ChangeView::new(
-        props.id(),
-        given,
-        move |path, _, _| {
-            if let Some(on) = &on_select {
-                on.call(path.to_owned());
-            }
-        },
-        move |_, _| {
-            if let Some(on) = &on_close {
-                on.call(());
-            }
-        },
+/// The lines of a fixture diff.
+fn lines(reference: &str) -> Option<Vec<DiffLine>> {
+    let value = DATA.with(|data| data.fixture(reference)).ok()?;
+    serde_json::from_value(serde_json::to_value(&value).ok()?).ok()
+}
+
+/// The story's picture standing in for a file's own.
+fn picture(image: &FileImage, _: &mut Window, _: &mut App) -> AnyElement {
+    let svg = format!(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"420\" height=\"90\"><rect width=\"420\" height=\"90\" rx=\"10\" fill=\"#efe9dd\"/><text x=\"20\" y=\"52\" font-family=\"sans-serif\" font-size=\"15\" fill=\"#5f574b\">{}</text></svg>",
+        image.path
     );
+    let id = ElementId::Name(format!("picture-{}", image.path).into());
+    El::new()
+        .tag("img")
+        .id(id.clone())
+        .on(div().id(id).role(Role::Image).aria_label(image.alt.clone()))
+        .observed()
+        .style("width", "420px")
+        .style("height", "90px")
+        .element(div().size_full().child(Picture::new(svg)))
+        .into_any_element()
+}
+
+/// The view as the story gives it, its handlers heard.
+fn view(
+    props: &Props,
+    data: ChangeViewProps,
+    on_select: impl Fn(&SharedString, &mut Window, &mut App) + 'static,
+    on_finding: impl Fn(&SharedString, &mut Window, &mut App) + 'static,
+) -> ChangeView {
+    let on_close = props.handler("onClose");
+    let mut view = ChangeView::new(props.id(), data, on_select, move |_, _| {
+        if let Some(on) = &on_close {
+            on.call(());
+        }
+    });
     if let Some(on) = props.handler("onRetry") {
         view = view.on_retry(move |_, _| on.call(()));
     }
-    if let Some(on) = props.handler("onFinding") {
-        view = view.on_finding(move |id, _, _| on.call(id.to_owned()));
-    }
-    if let Some(on) = props.handler("onComment") {
-        view = view.on_comment(move |comment, _, _| on.call(written(&comment)));
-    }
-    if let Some(on) = props.handler("onEditComment") {
-        view = view.on_edit_comment(move |id, note, _, _| on.call((id, note)));
-    }
-    if let Some(on) = props.handler("onRemoveComment") {
-        view = view.on_remove_comment(move |id, _, _| on.call(id.to_owned()));
-    }
-    if let Some(on) = props.handler("onSendComments") {
-        view = view.on_send_comments(move |_, _| on.call(()));
+    if props.handler("onFinding").is_some() {
+        view = view.on_finding(on_finding);
     }
     if let Some(actions) = props.node("actions") {
         view = view.actions(actions);
     }
-    view.into_any_element()
+    if let Some(markdown) = props.at("markdown") {
+        let open = markdown.handler("open");
+        view = view.markdown(ChangeViewMarkdown {
+            image: Some(Rc::new(picture)),
+            open: open.map(|on| {
+                Rc::new(move |path: &str, _: &mut Window, _: &mut App| {
+                    on.call(path.to_owned());
+                }) as _
+            }),
+        });
+    }
+    view
+}
+
+fn selecting(props: &Props) -> impl Fn(&SharedString, &mut Window, &mut App) + 'static {
+    let on = props.handler("onSelect");
+    move |path, _, _| {
+        if let Some(on) = &on {
+            on.call(path.to_string());
+        }
+    }
+}
+
+fn finding(props: &Props) -> impl Fn(&SharedString, &mut Window, &mut App) + 'static {
+    let on = props.handler("onFinding");
+    move |id, _, _| {
+        if let Some(on) = &on {
+            on.call(id.to_string());
+        }
+    }
+}
+
+fn change_view(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
+    let mut data = props.de::<ChangeViewProps>();
+    // The new and gone story's own state: the file chosen, and its lines with it.
+    if let Some(held) = props.held("selected", "onSelect", window, cx) {
+        data.selected = held.read(cx).clone();
+        if data.selected.as_deref() == Some("docs/hosting.md")
+            && let Some(gone) = lines("thread/diffs#/GONE_README_DIFF")
+        {
+            data.view = Some(FileView::Ready {
+                lines: gone,
+                truncated: false,
+                whole: true,
+            });
+        }
+        return view(
+            props,
+            data,
+            move |path, window, cx| {
+                held.update(cx, |held, _| *held = Some(path.clone()));
+                window.refresh();
+            },
+            finding(props),
+        )
+        .into_any_element();
+    }
+    view(props, data, selecting(props), finding(props)).into_any_element()
+}
+
+fn choosing(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
+    let mut data = props.de::<ChangeViewProps>();
+    let first = data.selected.clone();
+    let chosen = window.use_keyed_state((props.id(), "chosen"), cx, |_, _| first);
+    data.selected = chosen.read(cx).clone();
+    let heard = selecting(props);
+    view(
+        props,
+        data,
+        move |path, window, cx| {
+            heard(path, window, cx);
+            chosen.update(cx, |chosen, _| *chosen = Some(path.clone()));
+            window.refresh();
+        },
+        finding(props),
+    )
+    .into_any_element()
+}
+
+fn reviewed(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
+    let mut data = props.de::<ChangeViewProps>();
+    let (selected, found) = (data.selected.clone(), data.finding.clone());
+    let chosen = window.use_keyed_state((props.id(), "chosen"), cx, |_, _| selected);
+    let on = window.use_keyed_state((props.id(), "finding"), cx, |_, _| found);
+    data.selected = chosen.read(cx).clone();
+    data.finding = on.read(cx).clone();
+    let path = data
+        .selected
+        .clone()
+        .or_else(|| data.files.first().map(|file| file.path.clone()));
+    let read = path.and_then(|path| {
+        let pointer = path.replace('~', "~0").replace('/', "~1");
+        lines(&format!("thread/reviewFindings#/REVIEW_DIFFS/{pointer}"))
+    });
+    data.view = Some(FileView::Ready {
+        lines: read.unwrap_or_default(),
+        truncated: false,
+        whole: false,
+    });
+    let (heard_select, heard_finding) = (selecting(props), finding(props));
+    view(
+        props,
+        data,
+        move |path, window, cx| {
+            heard_select(path, window, cx);
+            chosen.update(cx, |chosen, _| *chosen = Some(path.clone()));
+            window.refresh();
+        },
+        move |id, window, cx| {
+            heard_finding(id, window, cx);
+            on.update(cx, |on, _| *on = Some(id.clone()));
+            window.refresh();
+        },
+    )
+    .into_any_element()
 }

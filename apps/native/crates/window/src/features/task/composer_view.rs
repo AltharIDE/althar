@@ -34,6 +34,7 @@ use super::model::{Composing, TaskModel, doing};
 use super::standing::reviewing_of;
 use crate::features::team::team_change_of;
 use crate::model::Scope;
+use crate::navigation::Place;
 use crate::shared::calls::{is_settleable, takes_done, takes_keep};
 use crate::shared::composer::attachments::{Receiver, takes_images};
 use crate::shared::composer::comments::GatheredComment;
@@ -44,6 +45,8 @@ use crate::shared::composer::composer_commands::{
 use crate::shared::composer::kit;
 use crate::shared::conversation::Hears;
 use crate::shared::conversation::composer::Sending;
+use crate::shared::dictation::view::dictating;
+use crate::shared::dictation::{Destination, Voice, voice_of};
 use crate::shared::items::model::with_queued;
 use crate::shared::merges::merging::MergingRow;
 use crate::shared::merges::pinned_merges::PinnedMerges;
@@ -55,8 +58,8 @@ use crate::shared::thread::kit as thread_kit;
 use crate::shared::words::clock;
 use crate::state::Saved;
 use crate::styles;
-use crate::views::host;
 use crate::views::live::scope;
+use crate::views::{Goes, host};
 
 static STYLES: Module = styles::module("renderer/features/task/Task.module.css");
 static LOCAL: Module = styles::module("renderer/shared/tasks/LocalPlace.module.css");
@@ -79,6 +82,8 @@ const RUNS: &str = "runs";
 pub struct ComposerPane {
     model: Rc<TaskModel>,
     saved: Saved,
+    voice: Option<Voice>,
+    goes: Goes,
     /// Why a goal command wasn't done.
     goal_note: Option<String>,
     /// What is open on the composer's edge, one at a time (the goal, the chip behind it, or a merging pill), and what is on
@@ -109,6 +114,7 @@ impl ComposerPane {
         make: impl FnOnce(&Composing) -> Rc<TaskModel> + 'static,
         workspace: &Rc<althar_client::Workspace>,
         saved: Saved,
+        goes: Goes,
         sent: impl Fn(&mut App) + 'static,
         cx: &mut App,
     ) -> Entity<ComposerPane> {
@@ -119,6 +125,8 @@ impl ComposerPane {
             let model = make(&composing);
             ComposerPane {
                 _hears: composing.hear(model.draft(), &scope),
+                voice: voice_of(&saved, model.draft(), &scope, cx),
+                goes,
                 model,
                 saved: saved.clone(),
                 goal_note: None,
@@ -300,6 +308,23 @@ impl ComposerPane {
             .unwrap_or_else(|| id.to_owned())
     }
 
+    /// Whose what is dictated here is, for the pill that carries it, and the project whose names it spells.
+    fn says_whose(&self, head: &ThreadSnapshot) {
+        let Some(voice) = &self.voice else { return };
+        let text = &words().app.task.view;
+        let workspace = self.model.workspace();
+        // Sent from elsewhere only while its lead is on it; otherwise its own composer starts one.
+        let held = head.session.as_ref().is_some_and(|session| session.held);
+        let to = Destination {
+            to: text.carried_to(&head.task.title),
+            back: Some(Place::thread(&head.thread_id).in_workspace(&workspace.id)),
+            thread: held.then(|| (workspace.clone(), head.thread_id.clone())),
+            send: text.carried_send.to_owned(),
+            take: text.carried_take.to_owned(),
+        };
+        voice.about(Some(to), Some((workspace, &head.project.id)));
+    }
+
     /// A goal command, typed whole or done from the composer's /goal: set, changed, paused, resumed or cleared at once,
     /// never sent to the lead. With attachments it isn't done, and the words stay. False where the words aren't one.
     fn run_goal(&mut self, body: &str, cx: &mut Context<ComposerPane>) -> bool {
@@ -375,7 +400,7 @@ impl ComposerPane {
 
     /// What the composer sends: a goal command is done at once; anything else goes with its images and comments, unless
     /// they can't go yet, when the composer says why and keeps it all.
-    fn submit(&mut self, body: &str, now: bool, cx: &mut Context<ComposerPane>) {
+    pub(super) fn submit(&mut self, body: &str, now: bool, cx: &mut Context<ComposerPane>) {
         if self.run_goal(body, cx) {
             return;
         }
@@ -970,12 +995,13 @@ fn thousands(tokens: f64) -> f64 {
 }
 
 impl Render for ComposerPane {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<ComposerPane>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<ComposerPane>) -> impl IntoElement {
         let text = &words().app.task.view;
         let me = cx.entity().downgrade();
         let Some(head) = self.model.head() else {
             return div().into_any_element();
         };
+        self.says_whose(&head);
         let items = self.model.items();
         self.pinned.show(&items);
         let model = self.model.clone();
@@ -1190,6 +1216,7 @@ impl Render for ComposerPane {
                     .children(pickers),
             );
         }
+        let composer = dictating(composer, self.voice.as_ref(), &self.goes, window, cx);
         let mut pane = el(&STYLES, "composer").element(composer);
         for one in over {
             pane = pane.element(one);

@@ -1,8 +1,7 @@
 //! `chrome/StatusLine`: `<StatusLine items chosen? onPress onDismiss onNewTerminal newTerminalKbd? />`, and the
 //! drawer it raises with a run's mark and words in its head.
 //!
-//! Not drawn: `DrawerOnARun` (its drawer holds `RunConsole`, of the thread's area, which chrome can't import) and
-//! `DrawerOnATerminal` (an `EchoTerminal` over a terminal session, which the native kit has no emulator for).
+//! Not drawn: `DrawerOnARun` (its drawer holds `RunConsole`, of the thread's area, which chrome can't import).
 
 use althar_kit_chrome::status_line::{RunMark, RunWords, StatusDrawer, StatusItem, StatusLine};
 use gpui_kit::{AnyElement, App, IntoElement, Window};

@@ -9,12 +9,11 @@ use althar_contract::{
     ThreadSnapshot,
 };
 use althar_kit_outputs::{
-    ChangeView, ChangeViewProps, ChangedFileStatus, CommentSide, CommentState, FileView,
-    QuotedKind, ViewedComment, ViewedFile, ViewedFinding,
+    ChangeView, ChangeViewMarkdown, ChangeViewProps, ChangedFileStatus, CommentSide, CommentState,
+    FileView, Lights, QuotedKind, ViewedComment, ViewedFile, ViewedFinding,
 };
 use althar_kit_reads::diff::DiffLine;
 use althar_kit_reads::finding_note::{FindingWeight, NotedFinding, NotedFindingState};
-use althar_kit_reads::markdown::MarkdownFile;
 use gpui_kit::{AnyElement, App, Window};
 use jiff::Timestamp;
 
@@ -64,7 +63,7 @@ fn finding_of(finding: TaskFinding) -> ViewedFinding {
         (Some(at.path.into()), at.line.map(|line| line.get() as u32))
     });
     ViewedFinding {
-        note: NotedFinding {
+        noted: NotedFinding {
             id: finding.id.into(),
             weight: weight_of(finding.severity),
             title: finding.title,
@@ -182,8 +181,14 @@ fn files_of(head: &ThreadSnapshot, untouched: &[String], refused: &[String]) -> 
         if !files.iter().any(|file| file.path == *path) {
             files.push(ViewedFile {
                 path: path.clone().into(),
+                from: None,
+                status: ChangedFileStatus::Modified,
+                add: 0,
+                del: 0,
+                binary: false,
+                uncommitted: false,
+                generated: false,
                 untouched,
-                ..ViewedFile::default()
             });
         }
     }
@@ -243,7 +248,7 @@ pub fn changes(
         }),
         files,
         selected: changes.selected(head).map(Into::into),
-        view: match changes.reading() {
+        view: Some(match changes.reading() {
             Reading::Loading => FileView::Loading,
             Reading::Failed(message) => FileView::Failed {
                 message: Some(message.into()),
@@ -253,14 +258,18 @@ pub fn changes(
                 truncated: diff.truncated,
                 whole: diff.whole == Some(true),
             },
-        },
+        }),
         findings: changes.findings().into_iter().map(finding_of).collect(),
         finding: changes.finding().map(Into::into),
         comments: comments_of(changes, now),
         comment: changes.comment().map(Into::into),
         next_comment_number: Some(changes.gathered() as u32 + 1),
         sending_comments: sending,
-        under_lights: cfg!(target_os = "macos"),
+        lights: if cfg!(target_os = "macos") {
+            Lights::Space
+        } else {
+            Lights::None
+        },
     };
     let does = || changes.clone();
     let (selects, closes, retries, goes) = (does(), does(), does(), does());
@@ -276,9 +285,9 @@ pub fn changes(
     .on_edit_comment(move |id, note, _, _| edits.edit(id, note))
     .on_remove_comment(move |id, _, _| removes.remove(id))
     .on_send_comments(move |_, _| sends.send_comments())
-    .markdown(MarkdownFile {
+    .markdown(ChangeViewMarkdown {
         open,
-        ..MarkdownFile::default()
+        ..ChangeViewMarkdown::default()
     });
     if head.task.phase != Some(TaskPhase::Settled) {
         let adds = does();

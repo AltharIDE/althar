@@ -107,7 +107,7 @@ fn kit_scope(scope: PermissionScope) -> kit::PermissionScope {
 }
 
 /// What the kit's card answered, as the window sends it. An always with no scope holds for exactly what was asked.
-fn answer_of(answer: &KitAnswer) -> PermissionAnswer {
+pub fn answer_of(answer: &KitAnswer) -> PermissionAnswer {
     let scope = match answer.scope {
         Some(kit::PermissionScope::Prefix) => PermissionScope::Prefix,
         Some(kit::PermissionScope::Kind) => PermissionScope::Kind,
@@ -306,18 +306,30 @@ pub fn calls(
             .iter()
             .filter_map(|call| rounds.get(&call.id))
             .sum();
-        let mut stack = Permissions::new(
-            id_of("permissions", &round.to_string()),
-            permissions.iter().map(|call| request_of(call)).collect(),
-            head.project.name.clone(),
-        );
-        for call in &permissions {
-            let held = (call.held == Some(true)).then(|| held(call, head, on));
-            stack = stack.note(call.id.clone(), waited(call, now), held);
-        }
+        let waits: HashMap<String, SharedString> = permissions
+            .iter()
+            .filter_map(|call| Some((call.id.clone(), waited(call, now)?)))
+            .collect();
+        let holding: Vec<AttentionRequest> = permissions
+            .iter()
+            .filter(|call| call.held == Some(true))
+            .map(|call| (*call).clone())
+            .collect();
+        let (ways, of) = (on.clone(), head.clone());
         let on = on.clone();
-        drawn.push(Held::any(stack.focus_on_mount(focus(round)).on_answer(
-            move |request, answer, window, cx| {
+        drawn.push(Held::any(
+            Permissions::new(
+                id_of("permissions", &round.to_string()),
+                permissions.iter().map(|call| request_of(call)).collect(),
+                head.project.name.clone(),
+            )
+            .focus_on_mount(focus(round))
+            .waited(move |request| waits.get(request.id.as_ref()).cloned())
+            .held(move |request| {
+                let call = holding.iter().find(|call| request.id == call.id)?;
+                Some(held(call, &of, &ways))
+            })
+            .on_answer(move |request, answer, window, cx| {
                 on(
                     CallAct::Permission {
                         id: request.id.to_string(),
@@ -326,8 +338,8 @@ pub fn calls(
                     window,
                     cx,
                 )
-            },
-        )));
+            }),
+        ));
         return drawn;
     }
     for call in permissions {

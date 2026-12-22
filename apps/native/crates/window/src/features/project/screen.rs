@@ -6,27 +6,38 @@
 use std::collections::HashSet;
 use std::rc::Rc;
 
+use althar_client::reads::cache::Watch;
+use althar_client::reads::keys;
+use althar_contract::ProjectRepository;
 use althar_kit::primitives::{Edge, ResizeHandle, ResizeHandleProps};
+use althar_store::wire::CollectionKey;
 use althar_words::words;
 use gpui_kit::{
-    AnyElement, App, AppContext, Context, Entity, IntoElement, Keystroke, Render, Styled,
+    AnyElement, AnyView, App, AppContext, Context, Entity, IntoElement, Keystroke, Render, Styled,
     Subscription, Task, Window, div,
 };
 use jiff::Timestamp;
 
 use super::model::ProjectModel;
 use super::rooms::{HomeRoom, Pane, Room, home_of, shown_of, toggled};
+use super::runs::{have_of, runs_of};
 use super::talk_view::{Said, TalkScreen};
 use super::view::{On, ProjectIntent, ProjectShown, project};
 use crate::features::automations::view::AutomationsScreen;
 use crate::features::board::lanes::{lanes_of, yours_of};
 use crate::features::board::needs::{first_need_of, needs_of};
-use crate::features::board::screen::{BoardScreen, Talk};
+use crate::features::board::screen::{BoardScreen, Talk, TeamWays};
+use crate::features::foot::view::{FootAt, FootView};
 use crate::features::project_settings::page::{AskCoordinator, ProjectSettingsScreen};
 use crate::features::runs::model::with_ask;
+use crate::features::runs::running_view::RunsView;
+use crate::features::team::view::{team_dialog, team_not_yet};
+use crate::features::team::{ChangesTeam, TeamOf, TeamStands, team_line};
+use crate::model::Scope;
 use crate::navigation::Place;
 use crate::shared::code::bench::{BenchWidth, TALK_BENCH};
 use crate::shared::composer::open_coordinator::{Coordinators, Showing};
+use crate::shared::ticks::Ticks;
 use crate::state::Saved;
 use crate::views::live::{Live, scope};
 use crate::views::{Goes, taken};
@@ -45,6 +56,13 @@ pub struct Rooms {
 }
 
 pub struct ProjectScreen {
+    scope: Scope,
+    /// What it runs, once its coordinator's thread is known, which holds each run's card.
+    runs: Option<RunsView>,
+    ticks: Ticks,
+    /// A team opened from a card in the conversation or a row of the board, whichever of them shows.
+    team: Option<TeamOf>,
+    _changing: Vec<Subscription>,
     workspace: String,
     live: Entity<Live>,
     model: ProjectModel,
@@ -59,6 +77,10 @@ pub struct ProjectScreen {
     /// Which project's coordinator the window asks for: words said to this one from elsewhere (Home's place to ask) are
     /// taken here, and said in its conversation.
     coordinators: Coordinators,
+    /// What the project runs, its tasks' too, and its terminals, along its foot.
+    foot: Entity<FootView>,
+    /// A new terminal opens in its first repository, by its name.
+    repositories: Watch<Vec<ProjectRepository>>,
     /// While it shows, the window knows a screen of this project can take words.
     showing: Option<Showing>,
     goes: Goes,
@@ -97,6 +119,27 @@ impl ProjectScreen {
             let (live, goes, saved) = (live.clone(), goes.clone(), saved.clone());
             cx.new(|cx| BoardScreen::new(project_id, live, goes, saved, cx))
         };
+        let foot = {
+            cx.new(|cx| {
+                FootView::new(
+                    &workspace,
+                    model.project_id(),
+                    FootAt::default(),
+                    &saved,
+                    None,
+                    // Its card in the coordinator's thread comes with the thread's own Run again.
+                    Rc::new(|_, _| false),
+                    cx,
+                )
+            })
+        };
+        let told = scope.clone();
+        let repositories =
+            workspace
+                .reads()
+                .watch(&keys::repositories(model.project_id()), false, move || {
+                    told.changed()
+                });
         let observing = [
             cx.observe(&live, |this: &mut ProjectScreen, _, cx| {
                 if this.shown {
@@ -118,6 +161,13 @@ impl ProjectScreen {
             cx.observe(&rooms.automations, |_, _, cx| cx.notify()),
         ];
         ProjectScreen {
+            ticks: Ticks::new(&scope),
+            scope: scope.clone(),
+            runs: None,
+            team: None,
+            _changing: vec![cx.subscribe(&board, |this, _, asked: &ChangesTeam, cx| {
+                this.change_team(&asked.task_id, cx)
+            })],
             workspace: workspace.id.clone(),
             live,
             model,
@@ -127,6 +177,8 @@ impl ProjectScreen {
             makes_settings: rooms.settings,
             automations: rooms.automations,
             coordinators,
+            foot,
+            repositories,
             showing: None,
             goes,
             room: Room::Both,
@@ -173,7 +225,37 @@ impl ProjectScreen {
             // Its conversation read, it takes the words that waited for it.
             let reading = cx.observe(&talk, |this, _, cx| this.claim(cx));
             self._saying = Some([saying, reading]);
+            let room = talk.read(cx).model().plans().room().clone();
+            let me = cx.entity().downgrade();
+            self.runs = Some(runs_of(
+                room,
+                &self.live.read(cx).workspace().clone(),
+                self.model.project_id(),
+                &self.saved,
+                self.goes.clone(),
+                Rc::new(move |_, cx| {
+                    let _ = me.update(cx, |this, cx| this.ask_what_runs(cx));
+                }),
+                &self.scope,
+            ));
+            self._changing
+                .push(cx.subscribe(&talk, |this, _, asked: &ChangesTeam, cx| {
+                    this.change_team(&asked.task_id, cx)
+                }));
+            let ways = {
+                let plans = talk.read(cx).model().plans().room().clone();
+                let (starts, holds, names) = (plans.clone(), plans, talk.clone());
+                TeamWays {
+                    start: Rc::new(move |plan| starts.start_plan(plan, None)),
+                    hold: Rc::new(move |plan| holds.hold_plan(plan)),
+                    line: Rc::new(move |plan, cx| team_line(plan, &names.read(cx).model().names())),
+                }
+            };
+            self.board.update(cx, |board, _| board.set_team(ways));
             self.talk = Some(talk);
+        }
+        if let Some(runs) = &self.runs {
+            runs.set_shown(self.shown);
         }
         let panes = shown_of(self.room);
         if let Some(talk) = &self.talk {
@@ -208,6 +290,56 @@ impl ProjectScreen {
         self.claim(cx);
     }
 
+    fn change_team(&mut self, task_id: &str, cx: &mut Context<ProjectScreen>) {
+        self.team = Some(TeamOf::new(task_id));
+        cx.notify();
+    }
+
+    /// The team being changed, over whichever of the conversation and the board shows, and before the board is read.
+    fn draw_team(&mut self, cx: &mut Context<ProjectScreen>) -> Option<AnyElement> {
+        // Saved, or closed: it goes.
+        self.team.take_if(|team| team.closed());
+        let team = self.team.as_ref()?;
+        let workspace = self.live.read(cx).workspace().clone();
+        let (board, error) = {
+            let model = self.board.read(cx).model();
+            (model.board(), model.error())
+        };
+        let tasks = board.as_deref().map(|board| board.tasks.as_slice());
+        let stands = team.stands(&workspace, tasks, error, &self.scope);
+        if let TeamStands::Team(open) = &stands {
+            let task = tasks.and_then(|all| all.iter().find(|one| one.task_id == open.task_id()));
+            let talk = self.talk.as_ref().map(|talk| talk.read(cx).model().clone());
+            let agents = talk.as_ref().and_then(|talk| talk.agents());
+            let models = talk.as_ref().and_then(|talk| talk.models());
+            let dialog = team_dialog(
+                open,
+                task,
+                &agents.unwrap_or_default(),
+                models.as_deref().map_or(&[], Vec::as_slice),
+                &self.saved,
+            );
+            return Some(dialog.into_any_element());
+        }
+        let (project_id, me) = (self.model.project_id().to_owned(), cx.entity().downgrade());
+        let scope = self.scope.clone();
+        let again = move |_: &mut Window, _: &mut App| {
+            // The store reads it again itself, in a moment: another try holds it again.
+            let (at, key) = (workspace.clone(), CollectionKey::open(project_id.clone()));
+            scope.detach(async move {
+                at.synced().hold(key.clone()).await;
+                at.synced().release(&key);
+            });
+        };
+        let dialog = team_not_yet(stands, again, move |_, cx| {
+            let _ = me.update(cx, |this, cx| {
+                this.team = None;
+                cx.notify();
+            });
+        });
+        dialog.map(IntoElement::into_any_element)
+    }
+
     /// Takes what the window asks of this project's coordinator, once its conversation is read: the conversation shows,
     /// and words said to it from elsewhere go as its composer's do, shown at once at the thread's end, on the agent
     /// picked. Those it doesn't take wait in its composer, under the line saying why.
@@ -239,10 +371,50 @@ impl ProjectScreen {
         }
     }
 
+    /// The coordinator's conversation, once its thread is known.
+    pub fn talk(&self) -> Option<&Entity<TalkScreen>> {
+        self.talk.as_ref()
+    }
+
+    /// What is open beside the coordinator's conversation.
+    pub fn beside(&self, cx: &App) -> Option<AnyView> {
+        self.talk.as_ref()?.read(cx).beside().cloned()
+    }
+
+    /// Shows `view` beside the coordinator's conversation: the project goes to its conversation, the board stepping
+    /// aside for it, and comes back to what was there before once it closes, even after Althar starts again. Whether it
+    /// does: not before the conversation is known.
+    pub fn set_beside(&mut self, view: Option<AnyView>, cx: &mut Context<ProjectScreen>) -> bool {
+        let Some(talk) = self.talk.clone() else {
+            return false;
+        };
+        let before = format!("althar.before.{}", self.model.project_id());
+        let opens = view.is_some();
+        let was = talk.read(cx).beside().is_some();
+        talk.update(cx, |talk, cx| talk.set_beside(view, cx));
+        if opens {
+            if self.room != Room::Talk {
+                self.saved.set(&before, self.room.as_str());
+                self.asked(ProjectIntent::Room(Room::Talk), cx);
+            }
+        } else if was {
+            let kept = self.saved.get(&before);
+            self.saved.remove(&before);
+            let back = [Room::Both, Room::Board]
+                .into_iter()
+                .find(|room| kept.as_deref() == Some(room.as_str()));
+            if let Some(back) = back.filter(|_| self.room == Room::Talk) {
+                self.asked(ProjectIntent::Room(back), cx);
+            }
+        }
+        true
+    }
+
     /// It shows, or no longer does: its panes are told, each as the layout shows it.
     pub fn set_shown(&mut self, shown: bool, cx: &mut Context<ProjectScreen>) {
         self.shown = shown;
         self.model.set_shown(shown);
+        self.repositories.set_shown(shown);
         self.follow(cx);
         self.ready = self.board.read(cx).ready();
         cx.notify();
@@ -278,6 +450,12 @@ impl ProjectScreen {
         window: &mut Window,
         cx: &mut Context<ProjectScreen>,
     ) -> bool {
+        // The terminal's key, wherever the focus is: in the terminal too, and in what is typed.
+        if FootView::is_key(keystroke) {
+            let foot = self.foot.clone();
+            foot.update(cx, |foot, cx| foot.pressed(keystroke, window, cx));
+            return true;
+        }
         let modifiers = keystroke.modifiers;
         if modifiers.control || modifiers.alt || modifiers.platform || taken(window, cx) {
             return false;
@@ -294,6 +472,10 @@ impl ProjectScreen {
         let pane = match keystroke.key.as_str() {
             "c" => Pane::Talk,
             "b" => Pane::Board,
+            "t" => {
+                self.asked(ProjectIntent::ToggleFoot, cx);
+                return true;
+            }
             _ => return false,
         };
         self.asked(ProjectIntent::TogglePane(pane), cx);
@@ -351,6 +533,7 @@ impl ProjectScreen {
                 self.swapped = !self.swapped;
                 self.saved.set(SWAPPED, self.swapped.to_string());
             }
+            ProjectIntent::ToggleFoot => self.foot.read(cx).toggle_shown(cx),
             ProjectIntent::OpenNeed { thread_id } => self.goes.go(
                 Place::thread(thread_id).in_workspace(self.workspace.clone()),
                 cx,
@@ -396,6 +579,19 @@ impl Render for ProjectScreen {
         let on: On = Rc::new(move |intent: ProjectIntent, _: &mut Window, cx: &mut App| {
             let _ = me.update(cx, |this, cx| this.asked(intent, cx));
         });
+        let runs = self.runs.as_ref().zip(self.model.conversation().head());
+        let (runs, over) = match runs {
+            Some((runs, head)) => {
+                let going = head.launches.iter().any(|launch| launch.ended.is_none());
+                self.ticks.shown(self.shown, going);
+                let board = self.board.read(cx).model().board();
+                let drawn = runs.draw(have_of(&name, &head, board.as_deref(), &now));
+                let shown = drawn.place.into_iter().chain([drawn.button]).collect();
+                (shown, drawn.over)
+            }
+            None => (Vec::new(), None),
+        };
+        let over = over.or_else(|| self.draw_team(cx));
         let conversation = match &self.talk {
             Some(talk) => talk.clone().into_any_element(),
             None => div().size_full().into_any_element(),
@@ -406,6 +602,15 @@ impl Render for ProjectScreen {
             .as_ref()
             .filter(|_| panes.board && !panes.talk)
             .map(|talk| talk.read(cx).composer().clone().into_any_element());
+        let place = (self.repositories.data())
+            .and_then(|all| all.first().map(|one| one.name.clone()))
+            .unwrap_or_else(|| name.clone());
+        self.foot.update(cx, |foot, _| {
+            foot.set_at(FootAt {
+                task_id: None,
+                place,
+            });
+        });
         self.width
             .resized(f64::from(f32::from(window.viewport_size().width)));
         let width = self.width.width(None) as f32;
@@ -427,6 +632,8 @@ impl Render for ProjectScreen {
                 talk_width: width,
                 divider: Some(divider),
                 conversation,
+                runs,
+                over,
                 docked,
                 board: self.board.clone().into_any_element(),
                 instead: match self.room {
@@ -435,6 +642,8 @@ impl Render for ProjectScreen {
                     _ => None,
                 },
                 automations_need_you: self.automations.read(cx).needs_you(),
+                foot_shown: self.foot.read(cx).shown(cx),
+                foot: self.foot.clone().into_any_element(),
             },
             on,
         )
