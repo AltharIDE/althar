@@ -311,24 +311,44 @@ pub fn hear(ask: PagesAsk, runtime: Arc<Runtime>) {
             let _ = std::thread::Builder::new()
                 .name("screenshot".into())
                 .spawn(move || {
-                    let done = ensure_cef(core).and_then(|()| {
-                        let shot: shots::Shot = serde_json::from_value(shot).map_err(|why| {
-                            format!("Althar couldn't read the screenshot asked for: {why}")
-                        })?;
-                        let listening = core
-                            .listening
-                            .lock()
-                            .unwrap_or_else(|poison| poison.into_inner())
-                            .clone();
-                        let taken = shots::take(&core.web, &shot, &listening, shots::WITHIN)?;
-                        serde_json::to_value(taken).map_err(|why| why.to_string())
-                    });
+                    let done = shot_by(core, shot);
                     runtime.post(ToRuntime::ScreenshotTaken {
                         request_id,
                         answer: answer_of(done),
                     });
                 });
         }
+    }
+}
+
+/// Takes the screenshot asked for. Blocking.
+fn shot_by(core: &Core, shot: serde_json::Value) -> Result<serde_json::Value, String> {
+    ensure_cef(core)?;
+    let shot: shots::Shot = serde_json::from_value(shot)
+        .map_err(|why| format!("Althar couldn't read the screenshot asked for: {why}"))?;
+    let listening = core
+        .listening
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner())
+        .clone();
+    let taken = shots::take(&core.web, &shot, &listening, shots::WITHIN)?;
+    serde_json::to_value(taken).map_err(|why| why.to_string())
+}
+
+/// A screenshot as the runtime asks for one, for the test hooks. Blocking.
+#[cfg(feature = "test-hooks")]
+pub fn shoot(shot: serde_json::Value) -> Result<serde_json::Value, String> {
+    shot_by(CORE.get().ok_or("no web content")?, shot)
+}
+
+/// Althar listens on a port from now on, for the test hooks.
+#[cfg(feature = "test-hooks")]
+pub fn listens(port: u16) {
+    if let Some(core) = CORE.get() {
+        core.web.keep_from_canvases([port]);
+        (core.listening.lock())
+            .unwrap_or_else(|poison| poison.into_inner())
+            .push(port);
     }
 }
 
