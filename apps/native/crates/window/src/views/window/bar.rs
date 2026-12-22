@@ -8,7 +8,7 @@ use althar_contract::ProjectSummary;
 use althar_kit::foundations::ProjectInk;
 use althar_kit::foundations::keys::{command_down, primary_down};
 use althar_kit_chrome::project_tabs::{
-    PageTab, ProjectTab, ProjectTabs, ProjectTabsProps, SettingsTab,
+    AltharTab, PageTab, ProjectTab, ProjectTabs, ProjectTabsProps, SettingsTab,
 };
 use althar_words::words;
 use gpui_kit::prelude::FluentBuilder;
@@ -121,6 +121,18 @@ impl WindowView {
                 self.tabs
                     .change(|kept| tabs::moved(kept, &id, before.as_deref()));
                 self.tabs_kept();
+            }
+            Bar::Althar => {
+                let workspace = self.navigator.asked().workspace.clone();
+                self.go(Place::on(workspace, At::Althar), cx);
+            }
+            Bar::CloseAlthar => {
+                self.news.close();
+                // The tab after it has the window: the first project's, else the home's.
+                if self.navigator.asked().at == At::Althar {
+                    let next = self.open_tabs().into_iter().next();
+                    self.on_bar(Bar::Select(next), cx);
+                }
             }
             Bar::CloseSettings => {
                 self.tabs.change(tabs::settings_closed);
@@ -319,7 +331,15 @@ impl WindowView {
         let on_new = asked.at == At::New;
         let making_id = making.as_ref().map(|making| making.id.clone());
         let settings = on_settings || self.tabs.kept().is_some_and(|kept| kept.settings.is_some());
+        // Althar's own tab, until it's closed; an update with news brings it back, with its dot. On another computer's
+        // home, the app's news is this computer's window's to tell: its tab shows there only while the window is on it.
+        let on_althar = asked.at == At::Althar;
+        let althar = (self.news.tab() && (workspace == HERE || on_althar)).then(|| AltharTab {
+            current: on_althar,
+            news: self.news.unseen(),
+        });
         let props = ProjectTabsProps {
+            althar,
             home: self.home_shows(&open),
             current: (self.current_tab().map(Into::into))
                 .or_else(|| making_id.clone().filter(|_| on_new)),
@@ -336,7 +356,6 @@ impl WindowView {
             lights: self.chrome.lights_in(window),
             controls: self.chrome.controls.clone(),
             maximized: window.is_maximized(),
-            ..ProjectTabsProps::default()
         };
         let says = |going: Going| {
             let goes = self.goes.clone();
@@ -399,6 +418,8 @@ impl WindowView {
             })
             .on_select_settings(says(Going::OpenSettings(None)))
             .on_close_settings(says(Going::Bar(Bar::CloseSettings)))
+            .on_select_althar(says(Going::Bar(Bar::Althar)))
+            .on_close_althar(says(Going::Bar(Bar::CloseAlthar)))
             .when_some(
                 self.workspaces_placed(&workspace, cx),
                 |bar, menu| match menu.leads {

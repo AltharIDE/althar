@@ -5,6 +5,7 @@
 //! workspace's addresses with what came back, folds away under it. Drawn as the workers' update strip is, flat on the
 //! sheet; red where it can't reach, quiet where it only hasn't been heard from yet.
 
+use crate::setup_walk::as_code_shows;
 use std::rc::Rc;
 
 use althar_kit::{
@@ -92,7 +93,7 @@ pub(super) fn line_to_run(id: &ElementId, value: &str) -> El {
         .child(
             el(&STYLES, "lineToRunText")
                 .tag("code")
-                .styling(Code::new().child(value.to_string())),
+                .styling(Code::new().child(as_code_shows(value))),
         )
         .element(CopyButton::new(sub(id, "copy"), value.to_string()).ghost(true))
         .child(said_copied())

@@ -56,6 +56,8 @@ pub enum CardAct {
     ChangeTeam(String),
     /// Its thread.
     Open(String),
+    /// An aside, over the coordinator's conversation where it is still one.
+    OpenAside { task: String, thread: String },
     /// Asks the coordinator for the plan of a draft whose plan didn't come.
     PlanDraft {
         task: String,
@@ -439,6 +441,8 @@ fn plan_card(
                 &cards.saved,
                 Rc::new(move |choice, _, _| plans.choose(&plan, key, &choice)),
             );
+            let opened = pick.on_open_change;
+            let choice = choice.on_open_change(move |open, window, cx| opened(open, window, cx));
             match pick.skip {
                 Some((label, skip)) => choice
                     .in_a_row(Some(label))
@@ -704,7 +708,10 @@ pub fn card(id: &str, card: &TaskCard, cards: &Cards) -> Held {
     // An aside has no steps to show or plan to change: its own card says so, whatever it waits for, but the one counting
     // down to its start.
     if card.scratch == Some(true) && !counts {
-        let opens = cards.does(CardAct::Open(card.thread_id.clone()));
+        let opens = cards.does(CardAct::OpenAside {
+            task: card.task_id.clone(),
+            thread: card.thread_id.clone(),
+        });
         return Held::any(
             AsideCard::new(
                 id_of("aside-card", id),
