@@ -367,6 +367,10 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
     size is known before. `RenderImage::play`, before `Window::paint_image`, says how large it is drawn and has it drawn
     again once it is there: what paints one without it paints nothing. `as_bytes` decodes all of it for whoever asks.
 
+71. **An element hears its hover by every handler bound to it** (`gpui`). A second `on_hover` took the first's place in a
+    release, and stopped a debug build. Each is called now, in the order bound, so a component's own is heard beside the
+    one the kit's CSS engine follows the pointer by.
+
 ### What the patches don't do yet
 
 - **DirectWrite varies a font on `wght` alone**: patch 27 draws the weight asked for; a font's other axes (`opsz`,
