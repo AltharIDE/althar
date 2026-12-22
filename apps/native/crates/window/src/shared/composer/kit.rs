@@ -122,6 +122,7 @@ pub fn queued(message: &Queued) -> QueuedMessage {
     let (pictures, files) = (message.said.pictures.len(), message.said.files.len());
     QueuedMessage {
         id: message.id.clone().into(),
+        r#move: Some(message.r#move.clone().into()),
         text: message.text.clone().into(),
         attached: (pictures + files > 0).then(|| attached_text(pictures, files).into()),
     }
