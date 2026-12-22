@@ -346,6 +346,20 @@ pub fn show_beside(view: Entity<WindowView>, cx: &mut App) {
         view: view.downgrade(),
         panes: HashMap::new(),
     });
+    if let Some(beside) = &core.beside {
+        beside.set_window(true);
+        // A sign-in an agent asks a page for goes to the person's browser.
+        let (outside, asked) = async_channel::unbounded::<String>();
+        beside.set_outside(Arc::new(move |address: &str| {
+            let _ = outside.try_send(address.to_owned());
+        }));
+        cx.spawn(async move |cx: &mut AsyncApp| {
+            while let Ok(address) = asked.recv().await {
+                cx.update(|cx| cx.open_url(&address));
+            }
+        })
+        .detach();
+    }
     let (tell, told) = async_channel::unbounded();
     *core
         .shown
@@ -364,14 +378,21 @@ pub fn show_beside(view: Entity<WindowView>, cx: &mut App) {
     // one asleep wakes), one hidden may sleep past the few kept, and a page comes back beside its conversation as it
     // shows again.
     cx.spawn(async move |cx: &mut AsyncApp| {
-        let mut was: Option<String> = None;
+        // Whose page, and whether in a tab of its own.
+        let mut was: Option<(String, bool)> = None;
         loop {
             cx.background_executor()
-                .timer(std::time::Duration::from_millis(500))
+                .timer(std::time::Duration::from_millis(200))
                 .await;
             let view = shown.upgrade();
             let closed = view.is_none();
-            let now = view.and_then(|view| cx.update(|cx| owner_on_show(&view, cx)));
+            let now = view.and_then(|view| {
+                cx.update(|cx| {
+                    let owner = owner_on_show(&view, cx)?;
+                    let tabbed = view.read(cx).page_tab(cx).is_some();
+                    Some((owner, tabbed))
+                })
+            });
             // Its window closed with none beside it on show.
             if closed && was.is_none() {
                 return;
@@ -388,10 +409,13 @@ pub fn show_beside(view: Entity<WindowView>, cx: &mut App) {
             let woke = cx
                 .background_executor()
                 .spawn(async move {
-                    if let Some(before) = before {
+                    if let Some((before, _)) = before
+                        && (after.as_ref()).is_none_or(|(after, _)| *after != before)
+                    {
                         beside.shown(&before, false);
                     }
-                    after.and_then(|after| {
+                    after.and_then(|(after, tabbed)| {
+                        beside.set_tabbed(&after, tabbed);
                         beside.shown(&after, true);
                         beside.page_of(&after).map(|page| (after, page))
                     })
@@ -421,9 +445,23 @@ pub fn show_beside(view: Entity<WindowView>, cx: &mut App) {
     .detach();
 }
 
-/// Whose page the window has on show: the one in the tab on show, else its conversation's.
+/// Althar's window went: agents drive no page until one opens again.
+pub fn window_closed() {
+    if let Some(beside) = CORE.get().and_then(|core| core.beside.as_ref()) {
+        beside.set_window(false);
+    }
+}
+
+/// Whose page the window has on show: the one in the tab on show, else its conversation's, where it is beside it and the
+/// conversation is the face shown.
 fn owner_on_show(view: &Entity<WindowView>, cx: &App) -> Option<String> {
-    (view.read(cx).page_tab(cx)).or_else(|| Some(Conversation::shown(view, cx)?.owner(cx)))
+    let view_now = view.read(cx);
+    if let Some(owner) = view_now.page_tab(cx) {
+        return Some(owner);
+    }
+    let shown = Conversation::shown(view, cx).filter(|shown| shown.talks(cx))?;
+    let owner = shown.owner(cx);
+    (view_now.pages().place_of(&owner) == Some(Where::Beside)).then_some(owner)
 }
 
 /// The pane beside a task's conversation, where it is a page's.
