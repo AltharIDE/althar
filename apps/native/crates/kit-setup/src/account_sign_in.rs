@@ -430,8 +430,15 @@ impl RenderOnce for AccountSignIn {
             (true, _) => {
                 status_part.element(FieldError::new((id.clone(), "name-error"), said.empty_name))
             }
-            (false, Some(status)) => status_part.text(status),
-            (false, None) => status_part,
+            (false, status) => {
+                let status: SharedString = status.unwrap_or_default();
+                status_part
+                    .element(althar_kit::aria::says(
+                        (id.clone(), "status"),
+                        status.clone(),
+                    ))
+                    .when(!status.is_empty(), |part| part.text(status))
+            }
         };
         let paid = match &step {
             AccountSignInStep::Named { paid, .. } => paid.clone(),

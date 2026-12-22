@@ -346,6 +346,25 @@ impl Kept {
         self.focus(cx).is_focused(window)
     }
 
+    /// `field`, the node that stands for the input to a screen reader, with its text, caret and selection.
+    fn read_by(
+        &self,
+        field: gpui_kit::Stateful<gpui_kit::Div>,
+        window: &Window,
+        cx: &App,
+    ) -> gpui_kit::Stateful<gpui_kit::Div> {
+        match self {
+            Kept::Line(state) => match state.read(cx).accessible_text(window) {
+                Some(text) => field.a11y_synthetic_children(text),
+                None => field,
+            },
+            Kept::Lines(state) => match state.read(cx).accessible_text(window) {
+                Some(text) => field.a11y_synthetic_children(text),
+                None => field,
+            },
+        }
+    }
+
     /// The input's focus: what the field takes.
     fn focus(&self, cx: &App) -> gpui_kit::FocusHandle {
         match self {
@@ -667,6 +686,9 @@ impl RenderOnce for Field {
             })
             .when(!disabled, |field| field.cursor_text());
         field.style().refine(&self.style);
+        if !disabled {
+            field = kept.read_by(field, window, cx);
+        }
         let mut field = field
             .child(TextBaseline { area: self.area })
             .child(

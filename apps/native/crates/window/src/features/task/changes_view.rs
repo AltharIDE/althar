@@ -269,11 +269,8 @@ pub fn changes(
         comment: changes.comment().map(Into::into),
         next_comment_number: Some(changes.gathered() as u32 + 1),
         sending_comments: sending,
-        lights: if cfg!(target_os = "macos") {
-            Lights::Space
-        } else {
-            Lights::None
-        },
+        // Under the window's bar everywhere, as the renderer has it.
+        lights: Lights::Space,
     };
     let does = || changes.clone();
     let (selects, closes, retries, goes) = (does(), does(), does(), does());

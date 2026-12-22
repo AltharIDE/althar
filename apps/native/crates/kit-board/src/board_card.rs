@@ -6,7 +6,7 @@
 //! what it handed back) and one fact. A task an automation's run started says which, quietly, at its foot, as one
 //! another task's lead started says that task. Last, what it offers to do: a strip its width.
 //!
-//! The web's `title` on its cut lines (the whole of them on hover) has no counterpart in GPUI.
+//! Its cut lines have the web's `title`, the whole of them on hover.
 
 use std::rc::Rc;
 
@@ -96,6 +96,8 @@ pub struct BoardCardProps {
     pub why_one_line: bool,
     /// A command it asks to run, said after `why` on the same one line, short: its first command.
     pub command: Option<SharedString>,
+    /// The command whole, said where the pointer rests on the line; without it, `command`.
+    pub command_whole: Option<SharedString>,
     /// What went wrong, where something did: said as a problem, in place of `why`.
     pub problem: Option<SharedString>,
     /// Its steps, where it has some worth seeing.
@@ -131,6 +133,7 @@ pub struct BoardCard {
     corner: Option<AnyElement>,
     on_open: Option<Open>,
     on_open_started_by: Option<Open>,
+    kind_words: Option<SharedString>,
     style: StyleRefinement,
 }
 
@@ -146,6 +149,7 @@ impl BoardCard {
             corner: None,
             on_open: None,
             on_open_started_by: None,
+            kind_words: None,
             style: StyleRefinement::default(),
         }
     }
@@ -182,6 +186,12 @@ impl BoardCard {
 
     pub fn on_open(mut self, open: impl Fn(&mut Window, &mut App) + 'static) -> BoardCard {
         self.on_open = Some(Rc::new(open));
+        self
+    }
+
+    /// The window's own words for what it makes (`text.kind`): Prüfung.
+    pub fn kind_words(mut self, words: impl Into<SharedString>) -> BoardCard {
+        self.kind_words = Some(words.into());
         self
     }
 
@@ -239,6 +249,7 @@ pub fn started_by(id: &ElementId, task: SharedString, on_open: Option<Open>) -> 
     let text = &words().kit.board.board_card;
     let line = el(&STYLES, "from")
         .tag("p")
+        .attr("title", text.started_by(&task))
         .element(Icon::new(IconName::Corner).size(SMALL))
         .child(
             el(&STYLES, "fromLead")
@@ -272,6 +283,7 @@ fn runs_on(id: ElementId, runs_on: BoardRunsOn) -> El {
         },
     )
     .tag("p")
+    .attr("title", said.clone())
     // Shown as the card is hovered or has the focus: a part that moves, named as the web's capture names it.
     .id(id.clone())
     .on(div().id(id))
@@ -301,15 +313,16 @@ impl RenderOnce for BoardCard {
         let id = self.id;
         let props = self.props;
         let status = props.status.unwrap_or(TaskStatus::Running);
-        let own = match props.kind {
-            None => "",
-            Some(TaskKind::Review) => text.kind.review,
-            Some(TaskKind::Change) => text.kind.change,
-            Some(TaskKind::Plain) => text.kind.plain,
+        let own: SharedString = match (self.kind_words, props.kind) {
+            (_, None) => "".into(),
+            (Some(words), _) => words,
+            (None, Some(TaskKind::Review)) => text.kind.review.into(),
+            (None, Some(TaskKind::Change)) => text.kind.change.into(),
+            (None, Some(TaskKind::Plain)) => text.kind.plain.into(),
         };
         let named: SharedString = match props.local {
-            true => text.local(own).into(),
-            false => own.into(),
+            true => text.local(&own).into(),
+            false => own,
         };
         let shell = card(&id, Shape::Card, props.current, self.on_open.clone())
             .class(&STYLES, "card")
@@ -354,7 +367,10 @@ impl RenderOnce for BoardCard {
                 El::new().element(
                     Problem::new(
                         (id.clone(), "problem"),
-                        el(&STYLES, "clamp").tag("span").text(problem),
+                        el(&STYLES, "clamp")
+                            .tag("span")
+                            .attr("title", problem.clone())
+                            .text(problem),
                     )
                     .size(ProblemSize::Small),
                 ),
@@ -362,12 +378,17 @@ impl RenderOnce for BoardCard {
             (None, Some(command), why) => Some(
                 el(&STYLES, "asks")
                     .tag("p")
+                    .attr(
+                        "title",
+                        props.command_whole.unwrap_or_else(|| command.clone()),
+                    )
                     .text(format!("{} ", why.unwrap_or_default()))
                     .child(El::new().tag("code").text(first_of(&command))),
             ),
             (None, None, Some(why)) => Some(
                 el(&STYLES, if props.why_one_line { "asks" } else { "why" })
                     .tag("p")
+                    .attr("title", why.clone())
                     .text(why),
             ),
             (None, None, None) => None,
@@ -375,18 +396,21 @@ impl RenderOnce for BoardCard {
         let changes = props.changes.filter(|changes| *changes > 1).map(|changes| {
             let marks = props.marks.iter().enumerate().map(|(at, mark)| {
                 let tone = match mark.tone {
-                    ChangeMarkTone::Signal => "mark markSignal",
-                    ChangeMarkTone::Live => "mark markLive",
-                    ChangeMarkTone::Danger => "mark markDanger",
-                    ChangeMarkTone::Ok => "mark markOk",
+                    ChangeMarkTone::Signal => "mark mark-signal",
+                    ChangeMarkTone::Live => "mark mark-live",
+                    ChangeMarkTone::Danger => "mark mark-danger",
+                    ChangeMarkTone::Ok => "mark mark-ok",
                     ChangeMarkTone::Still => "mark",
                 };
                 el(&STYLES, tone)
                     .tag("span")
+                    .attr("title", mark.says.clone())
                     .on(div()
                         .id((id.clone(), SharedString::from(format!("mark-{at}"))))
                         .role(Role::ListItem))
                     .observed()
+                    .attr("role", "listitem")
+                    .attr("title", mark.says.clone())
                     .inline(VisuallyHidden::new(mark.says.clone()))
             });
             el(&STYLES, "changes")
@@ -412,6 +436,7 @@ impl RenderOnce for BoardCard {
             .map(|toward| {
                 el(&STYLES, "toward")
                     .tag("p")
+                    .attr("title", text.toward(&toward))
                     .child(El::new().tag("span").text("→"))
                     .inline(VisuallyHidden::new(text.toward(&toward)))
                     .child(El::new().tag("code").text(toward))
@@ -419,6 +444,7 @@ impl RenderOnce for BoardCard {
         let from = props.from.filter(|from| !from.is_empty()).map(|from| {
             el(&STYLES, "from")
                 .tag("p")
+                .attr("title", text.from(&from))
                 .element(Icon::new(IconName::Automation).size(SMALL))
                 .child(el(&STYLES, "fromTask").tag("span").text(text.from(&from)))
         });

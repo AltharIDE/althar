@@ -199,6 +199,12 @@ test('this repository’s own README, written mostly in HTML, opens as GitHub dr
       'src',
       /^data:image\/png;base64,/,
     )
+    // Drawn, not only there: as wide as the page, as `width="100%"` has it, and in its own shape (2560 by 800).
+    const shape = async (name: RegExp) => {
+      const box = await changes.getByRole('img', { name }).boundingBox()
+      return box === null ? null : { wide: Math.round(box.width), shape: Math.round((box.width / box.height) * 10) / 10 }
+    }
+    await expect.poll(() => shape(/Building software has never felt so fast/)).toEqual({ wide: 640, shape: 3.2 })
     // Its sections are headings, whatever the README says of itself now.
     const sections = [...readme.matchAll(/^## (.+)$/gm)].map((one) => one[1] ?? '')
     await expect(changes.getByRole('heading', { name: sections[0] ?? '' })).toBeVisible()

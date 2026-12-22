@@ -6,9 +6,12 @@
 
 use gpui_kit::{
     AnyElement, App, Bounds, Element, ElementId, GlobalElementId, InspectorElementId,
-    InteractiveElement, Interactivity, LayoutId, ParentElement, Pixels, Role,
-    StatefulInteractiveElement, StyleRefinement, Styled, Window, accesskit,
+    InteractiveElement, Interactivity, IntoElement, LayoutId, ParentElement, Pixels, Role,
+    SharedString, StatefulInteractiveElement, StyleRefinement, Styled, Window, accesskit, div,
+    prelude::FluentBuilder as _,
 };
+
+use crate::observe::Observe as _;
 
 pub use gpui_kit::accesskit::{AriaCurrent, HasPopup, Live};
 
@@ -45,6 +48,24 @@ pub trait AriaExt: Sized {
 }
 
 impl<E: Element + InteractiveElement> AriaExt for E {}
+
+/// What a live region (`<span aria-live="polite">`) says, for a screen reader alone: nothing of it is painted, and it
+/// takes no room. It stands in what holds it from the start, empty, so the words that come are a change, which is what
+/// is read out. A web's region has no role; a node here needs one to be there at all, so it is a label of its words.
+pub fn says(id: impl Into<ElementId>, words: impl Into<SharedString>) -> impl IntoElement {
+    let words = words.into();
+    div()
+        .id(id)
+        .absolute()
+        .size_0()
+        .role(Role::Label)
+        .when(!words.is_empty(), |region| region.aria_value(words))
+        .aria(Aria {
+            live: Some(Live::Polite),
+            ..Aria::default()
+        })
+        .observe()
+}
 
 impl<E: InteractiveElement> InteractiveElement for WithAria<E> {
     fn interactivity(&mut self) -> &mut Interactivity {
