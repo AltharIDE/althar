@@ -31,6 +31,7 @@ static SWITCH: Module = Module::new("primitives/Switch/Switch.module.css");
 use crate::primitives::handlers::{Asks, On};
 use crate::primitives::reveal::{Reveal, Revealed};
 use crate::primitives::tabbing::Tabbing as _;
+use crate::slot::SlotHandler;
 use crate::{
     ActiveTheme,
     aria::{Aria, AriaExt as _, HasPopup},
@@ -1173,23 +1174,24 @@ fn row(row: Row, window: &mut Window, cx: &mut App) -> AnyElement {
             )
         });
     if !menu.closing {
-        item = Pointer::track(&id, item, window, cx);
         let (moving, leaving) = (menu.clone(), menu.clone());
         let focus_move = focus.clone();
+        // Heard with the pointer's own following: GPUI hears one hover per element.
+        let left: SlotHandler<bool> = Rc::new({
+            let focus = focus.clone();
+            move |hovered: &bool, window: &mut Window, cx: &mut App| {
+                if !*hovered && focus.is_focused(window) {
+                    leaving.content.focus(window, cx);
+                }
+            }
+        });
+        item = Pointer::track_hearing(&id, item, Some(left), window, cx);
         item = item
             // The pointer moving over an item highlights it; over a disabled one, the menu itself.
             .on_mouse_move(move |_, window, cx| match disabled {
                 false if !focus_move.is_focused(window) => focus_move.focus(window, cx),
                 true if !moving.content.is_focused(window) => moving.content.focus(window, cx),
                 _ => {}
-            })
-            .on_hover({
-                let focus = focus.clone();
-                move |hovered, window, cx| {
-                    if !*hovered && focus.is_focused(window) {
-                        leaving.content.focus(window, cx);
-                    }
-                }
             });
         if !disabled {
             let (menu_up, kind_up, radio_up) = (menu.clone(), kind.clone(), radio.clone());
