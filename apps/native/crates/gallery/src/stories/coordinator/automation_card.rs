@@ -1,0 +1,282 @@
+//! `coordinator/AutomationCard`, `AutomationNote` and `AutomationAsk`, wired as the stories' own harnesses wire them
+//! (`Card`, `EventCard`, `Asking`): the choices, the reviewer, the prompt and the time are kept here, and each row's
+//! picker is the composer's. Where a story draws the component itself, the picker says its model's name.
+
+use std::collections::HashMap;
+
+use althar_kit::primitives::ModelInfo;
+use althar_kit_composer::model_pick::{ModelPick, ModelPickProps, ModelPickVariant, Opens};
+use althar_kit_coordinator::{
+    AutomationAsk, AutomationAskProps, AutomationCard, AutomationCardProps, AutomationChoice,
+    AutomationNote, AutomationNoteProps, AutomationPick, AutomationReview, AutomationRole,
+    AutomationTime,
+};
+use gpui_kit::{
+    AnyElement, App, ElementId, Entity, IntoElement, ParentElement as _, SharedString, Window, div,
+};
+
+use crate::{
+    stories::composer::model_pick::{DEFAULT_PINS, effort_for, models},
+    tree::{Props, Registry},
+};
+
+const MODULE: &str = "src/coordinator/AutomationCard/AutomationCard.tsx";
+
+pub fn register(registry: &mut Registry) {
+    registry.component(MODULE, "AutomationCard", card);
+    registry.component(MODULE, "AutomationNote", note);
+    registry.component(MODULE, "AutomationAsk", ask);
+}
+
+/// What the stories' harnesses keep.
+#[derive(Clone, Default)]
+struct Kept {
+    when: Option<SharedString>,
+    ends: Option<SharedString>,
+    review_on: Option<bool>,
+    prompt: Option<SharedString>,
+    time: Option<AutomationTime>,
+    label: SharedString,
+    picked: HashMap<bool, SharedString>,
+    efforts: HashMap<bool, SharedString>,
+}
+
+/// Whether the story draws the card through `Card` or `EventCard`, which wire it.
+fn harness(story: &str) -> bool {
+    ![
+        "changed",
+        "changed-needs-turning-on",
+        "read-only",
+        "all-states",
+    ]
+    .iter()
+    .any(|name| story == format!("coordinator-automationcard--{name}"))
+}
+
+/// The consumer's picker: the composer's own, bordered, for the lead or the reviewer.
+fn picker(id: ElementId, pick: AutomationPick, kept: &Entity<Kept>, cx: &mut App) -> AnyElement {
+    let lead = pick.role == AutomationRole::Lead;
+    let now = kept.read(cx);
+    let list = models();
+    let find = |id: &str| -> ModelInfo {
+        list.iter()
+            .find(|x| x.id.as_ref() == id)
+            .cloned()
+            .unwrap_or_default()
+    };
+    let first = if lead {
+        "claude-opus-5"
+    } else {
+        "gpt-5.2-codex"
+    };
+    let agent = find(now.picked.get(&lead).map_or(first, |id| id.as_ref()));
+    let default = effort_for(&agent, &HashMap::new());
+    let data = ModelPickProps {
+        model: agent,
+        pinned: DEFAULT_PINS.iter().map(|id| find(id)).collect(),
+        effort: now.efforts.get(&lead).cloned().or(default.clone()),
+        default_effort: default,
+        owner: pick.owner,
+        variant: ModelPickVariant::Field,
+        placement: Opens::Below,
+        count: Some(list.len() as f64),
+        ..ModelPickProps::default()
+    };
+    let (change, effort) = (kept.clone(), kept.clone());
+    ModelPick::new((id, if lead { "lead" } else { "review" }), data)
+        .on_change(move |next, window, cx| {
+            change.update(cx, |kept, _| {
+                kept.picked.insert(lead, next);
+            });
+            window.refresh();
+        })
+        .on_effort(move |level, window, cx| {
+            effort.update(cx, |kept, _| {
+                kept.efforts.insert(lead, level);
+            });
+            window.refresh();
+        })
+        .into_any_element()
+}
+
+fn set(kept: &Entity<Kept>, window: &mut Window, cx: &mut App, change: impl FnOnce(&mut Kept)) {
+    kept.update(cx, |kept, _| change(kept));
+    window.refresh();
+}
+
+fn card(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
+    let id = props.id();
+    let story = props.story();
+    let wired = harness(story);
+    let events = story == "coordinator-automationcard--as-something-happens";
+    let kept = window.use_keyed_state((id.clone(), "automation-story"), cx, |_, _| Kept::default());
+    let now = kept.read(cx).clone();
+    let mut data = props.de::<AutomationCardProps>();
+    let mut time = data.time.clone();
+    if wired {
+        if let Some(when) = &now.when {
+            data.when_value = when.clone();
+        }
+        if let Some(ends) = &now.ends {
+            data.ends_value = ends.clone();
+        }
+        if let Some(prompt) = &now.prompt {
+            data.prompt = prompt.clone();
+        }
+        if events {
+            if data.when_value == "issueLabeled" {
+                let at = data.when.len() - 1;
+                data.when.insert(
+                    at,
+                    AutomationChoice {
+                        value: "issueLabeled".into(),
+                        label: format!("When an issue is labelled “{}”", now.label).into(),
+                        group: Some("Issues".into()),
+                        ..AutomationChoice::default()
+                    },
+                );
+            }
+            data.label = Some(now.label.clone());
+        } else {
+            time = now.time.clone().or(time);
+            data.time = time.clone();
+            let when = data.when_value.clone();
+            if let Some(time) = &time
+                && data.when.iter().all(|option| option.value != when)
+            {
+                data.when.push(AutomationChoice {
+                    value: when,
+                    label: format!("Every {} days at {}", time.days.len(), time.at).into(),
+                    ..AutomationChoice::default()
+                });
+            }
+            let was = data.review.as_ref().and_then(|review| review.was.clone());
+            let on = now
+                .review_on
+                .unwrap_or_else(|| data.review.as_ref().is_some_and(|review| review.on));
+            data.review = (data.ends_value != "review").then_some(AutomationReview { on, was });
+        }
+    }
+    let states = kept.clone();
+    let pick_id = id.clone();
+    let mut built = AutomationCard::new(id, data, move |pick, _, cx| {
+        if wired {
+            picker(pick_id.clone(), pick, &states, cx)
+        } else {
+            div().child("Claude Opus 5").into_any_element()
+        }
+    });
+    let limits: Vec<(SharedString, SharedString)> = props.get("limits").unwrap_or_default();
+    built = built.limits(
+        limits
+            .into_iter()
+            .map(|(key, value)| (key, value.into_any_element())),
+    );
+    if wired && !events {
+        let (when, ends, add, skip, prompt, timed) = (
+            kept.clone(),
+            kept.clone(),
+            kept.clone(),
+            kept.clone(),
+            kept.clone(),
+            kept.clone(),
+        );
+        built = built
+            .on_when_change(move |value, window, cx| {
+                set(&when, window, cx, |kept| kept.when = Some(value));
+            })
+            .on_ends_change(move |value, window, cx| {
+                set(&ends, window, cx, |kept| kept.ends = Some(value));
+            })
+            .on_add_reviewer(move |window, cx| {
+                set(&add, window, cx, |kept| kept.review_on = Some(true));
+            })
+            .on_skip_reviewer(move |window, cx| {
+                set(&skip, window, cx, |kept| kept.review_on = Some(false));
+            })
+            .on_time_change(move |chosen, window, cx| {
+                set(&timed, window, cx, |kept| {
+                    kept.time = Some(chosen);
+                    kept.when = Some("own".into());
+                });
+            });
+        if props.handler("onPromptChange").is_some() {
+            built = built.on_prompt_change(move |value, window, cx| {
+                set(&prompt, window, cx, |kept| kept.prompt = Some(value));
+            });
+        }
+    } else {
+        if events {
+            let (when, labelled) = (kept.clone(), kept.clone());
+            built = built
+                .on_when_change(move |value, window, cx| {
+                    set(&when, window, cx, |kept| kept.when = Some(value));
+                })
+                .on_label_change(move |_, chosen, window, cx| {
+                    set(&labelled, window, cx, |kept| {
+                        kept.label = chosen;
+                        kept.when = Some("issueLabeled".into());
+                    });
+                });
+        }
+        if let Some(on) = props.handler("onEndsChange") {
+            built = built.on_ends_change(move |value, _, _| on.call(value.to_string()));
+        }
+        if let Some(review) = props.at("review") {
+            if let Some(on) = review.handler("onAdd") {
+                built = built.on_add_reviewer(move |_, _| on.call(()));
+            }
+            if let Some(on) = review.handler("onSkip") {
+                built = built.on_skip_reviewer(move |_, _| on.call(()));
+            }
+        }
+        if let Some(on) = props.handler("onPromptChange") {
+            built = built.on_prompt_change(move |value, _, _| on.call(value.to_string()));
+        }
+    }
+    if let Some(on) = props.handler("onTryOnce") {
+        built = built.on_try_once(move |_, _| on.call(()));
+    }
+    if let Some(on) = props.handler("onTurnOn") {
+        built = built.on_turn_on(move |_, _| on.call(()));
+    }
+    if let Some(on) = props.handler("onUndo") {
+        built = built.on_undo(move |_, _| on.call(()));
+    }
+    if let Some(on) = props.handler("onOpen") {
+        built = built.on_open(move |_, _| on.call(()));
+    }
+    built.into_any_element()
+}
+
+fn note(props: &Props, _: &mut Window, _: &mut App) -> AnyElement {
+    let mut note = AutomationNote::new(props.id(), props.de::<AutomationNoteProps>());
+    if let Some(on) = props.handler("onOpen") {
+        note = note.on_open(move |_, _| on.call(()));
+    }
+    if let Some(on) = props.handler("onTurnOff") {
+        note = note.on_turn_off(move |_, _| on.call(()));
+    }
+    if let Some(on) = props.handler("onTurnOn") {
+        note = note.on_turn_on(move |_, _| on.call(()));
+    }
+    note.into_any_element()
+}
+
+fn ask(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
+    let asking = props.story().contains("--asks-to-");
+    let done = window.use_keyed_state((props.id(), "asking-story"), cx, |_, _| false);
+    let mut data = props.de::<AutomationAskProps>();
+    data.done |= asking && *done.read(cx);
+    let mut ask = AutomationAsk::new(props.id(), data);
+    if let Some(on) = props.handler("onAnswer") {
+        ask = ask.on_answer(move |window, cx| {
+            on.call(());
+            if asking {
+                done.update(cx, |done, _| *done = true);
+                window.refresh();
+            }
+        });
+    }
+    ask.into_any_element()
+}

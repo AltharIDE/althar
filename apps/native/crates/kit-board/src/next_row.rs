@@ -181,7 +181,7 @@ impl RenderOnce for NextRow {
         };
         let kind = props.kind.filter(|kind| !kind.is_empty());
         let row = card(&id, Shape::Row, props.current, self.on_open.clone())
-            .class(&STYLES, "next")
+            .maybe_class(&STYLES, "next")
             .refine(&self.style);
         let title = card_title(&id, props.title, self.on_open, window, cx).class(&STYLES, "title");
         let place = el(&STYLES, "place")

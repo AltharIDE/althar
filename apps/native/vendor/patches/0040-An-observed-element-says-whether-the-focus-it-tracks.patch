@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Tue, 22 Dec 2026 02:49:54 +0000
-Subject: [PATCH 36/36] An observed element says whether the focus it tracks is
+Subject: [PATCH 40/41] An observed element says whether the focus it tracks is
  on it
 
 A test's element read as unfocused, or not known, unless its handle was given after it was observed: one that tracks
@@ -76,7 +76,7 @@ index ed9ad8d..d0892d2 100644
          self.inner
              .paint(id, inspector, bounds, layout, &mut paint.0, window, cx);
 diff --git a/gpui/src/elements/div.rs b/gpui/src/elements/div.rs
-index 8f0520e..6bcc676 100644
+index 73e9e5d..7039f4e 100644
 --- a/gpui/src/elements/div.rs
 +++ b/gpui/src/elements/div.rs
 @@ -89,6 +89,11 @@ impl<T: 'static> DragMoveEvent<T> {

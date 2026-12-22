@@ -6,7 +6,7 @@ use althar_kit_composer::{
     comments::{CommentChip, ComposerComment},
     composer::{
         AddedBy, AddedFile, Composer, ComposerFile, ComposerHandlers, ComposerImage, ComposerProps,
-        Dictation, DictationInput, QueuedMessage, SharedHistory,
+        Dictation, DictationInput, FailedRecording, QueuedMessage, SharedHistory,
         history::{ComposerStep, put_back},
     },
     context_ring::{ContextRing, ContextRingProps},
@@ -415,6 +415,7 @@ fn example(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
                 window.refresh();
             })),
         },
+        on_open_inputs: None,
         on_choose_input: match &given {
             Some(given) => given.handler("onChooseInput").map(|on| {
                 Rc::new(
@@ -535,6 +536,7 @@ pub fn composer(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement 
         on_remove_file: with_id(props.handler("onRemoveFile")),
         on_start_dictation: plain(dictation.as_ref().and_then(|d| d.handler("onStart"))),
         on_stop_dictation: plain(dictation.as_ref().and_then(|d| d.handler("onStop"))),
+        on_open_inputs: None,
         on_choose_input: dictation
             .as_ref()
             .and_then(|d| d.handler("onChooseInput"))
@@ -707,7 +709,7 @@ fn send_while_dictating(props: &Props, window: &mut Window, cx: &mut App) -> Any
         elapsed: (now.phase == Phase::Recording).then(|| clock(now.seconds).into()),
         levels: Some(voice(now.tick)),
         busy: now.phase == Phase::Writing,
-        failed: now.failed.then_some(serde::de::IgnoredAny),
+        failed: now.failed.then_some(FailedRecording(1)),
         kbd: Some("⌘⇧D".into()),
         ..Dictation::default()
     };

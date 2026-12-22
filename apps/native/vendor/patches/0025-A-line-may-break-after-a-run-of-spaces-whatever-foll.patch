@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Mon, 21 Dec 2026 17:47:50 +0000
-Subject: [PATCH 25/40] A line may break after a run of spaces, whatever
+Subject: [PATCH 25/41] A line may break after a run of spaces, whatever
  follows
 
 UAX #14 keeps a full stop, a comma, a slash or a closing bracket with the word
@@ -13,7 +13,7 @@ under overflow-wrap: anywhere.
  1 file changed, 34 insertions(+), 6 deletions(-)
 
 diff --git a/gpui/src/text_system/line_wrapper.rs b/gpui/src/text_system/line_wrapper.rs
-index 84748ce..405e4cc 100644
+index 0a4cc6c..68916ef 100644
 --- a/gpui/src/text_system/line_wrapper.rs
 +++ b/gpui/src/text_system/line_wrapper.rs
 @@ -688,12 +688,14 @@ pub fn ascii_line_break(earlier: Option<char>, before: char, after: char) -> Opt
@@ -51,7 +51,7 @@ index 84748ce..405e4cc 100644
          if breaks_here {
              breaks.push(offset);
          }
-@@ -1249,6 +1255,10 @@ mod tests {
+@@ -1250,6 +1256,10 @@ mod tests {
              ("aaa αβγδε", "aaa αβγδ", 4),
              ("aaa a\u{a0}b", "aaa a\u{a0}", 4),
              ("aaa 你好！", "aaa 你好", 7),
@@ -62,7 +62,7 @@ index 84748ce..405e4cc 100644
          ] {
              let wrap_width = fitting_prefix
                  .chars()
-@@ -1268,6 +1278,24 @@ mod tests {
+@@ -1269,6 +1279,24 @@ mod tests {
          }
      }
  

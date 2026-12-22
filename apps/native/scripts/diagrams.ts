@@ -34,7 +34,13 @@ const sources = () => {
   const read = (value: unknown): void => {
     if (typeof value === 'string') {
       for (const [, source] of value.matchAll(/^```mermaid[ \t]*\n([\s\S]*?)\n```[ \t]*$/gm)) found.add(source!)
-    } else if (value !== null && typeof value === 'object') Object.values(value).forEach(read)
+    } else if (value !== null && typeof value === 'object') {
+      // A markdown file read as a diff's lines: the file as it is now.
+      if (Array.isArray(value) && value.every((line) => typeof line?.kind === 'string')) {
+        read(value.flatMap((line) => (line.kind === 'removed' || line.kind === 'hunk' ? [] : [line.text])).join('\n'))
+      }
+      Object.values(value).forEach(read)
+    }
   }
   for (const folder of ['stories', 'fixtures']) {
     for (const file of readdirSync(join(data, folder), { recursive: true, encoding: 'utf8' })) {
