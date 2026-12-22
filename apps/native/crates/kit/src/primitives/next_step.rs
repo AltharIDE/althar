@@ -13,6 +13,7 @@ use gpui_kit::{
 use crate::{
     ActiveTheme,
     control::edge,
+    css::{El, Module, el},
     foundations::{Icon, IconName},
     primitives::{
         Button, ButtonSize, ButtonVariant, SplitButton, handlers::Then, overlay::OpenWith,
@@ -57,29 +58,30 @@ impl Styled for NextSteps {
 impl RenderOnce for NextSteps {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let line = colour(cx.theme().tokens.line);
-        let mut steps = div()
-            .flex()
-            .min_w(px(0.))
-            .border_t(px(1.))
-            .border_color(line)
-            .overflow_hidden();
-        steps.style().refine(&self.style);
+        let steps = el(&STYLES, "steps").refine(&self.style);
         // `.step + .step { box-shadow: inset 1px 0 0 var(--line) }`: a hairline between two, under what each shows.
-        steps.children(self.children.into_iter().enumerate().map(|(index, step)| {
-            div()
-                .flex()
-                .flex_1()
-                .min_w(px(0.))
-                .when(index > 0, |part| {
-                    part.shadow(vec![gpui_kit::BoxShadow {
-                        offset: gpui_kit::point(px(1.), px(0.)),
-                        ..edge(0., line)
-                    }])
-                })
-                .child(step)
-        }))
+        self.children
+            .into_iter()
+            .enumerate()
+            .fold(steps, |steps, (index, step)| {
+                steps.element(
+                    div()
+                        .flex()
+                        .flex_1()
+                        .min_w(px(0.))
+                        .when(index > 0, |part| {
+                            part.shadow(vec![gpui_kit::BoxShadow {
+                                offset: gpui_kit::point(px(1.), px(0.)),
+                                ..edge(0., line)
+                            }])
+                        })
+                        .child(step),
+                )
+            })
     }
 }
+
+static STYLES: Module = Module::new("primitives/NextStep/NextStep.module.css");
 
 type MakeMenu = Box<dyn FnOnce(OpenWith) -> AnyElement>;
 
@@ -178,29 +180,29 @@ impl Styled for NextStep {
 }
 
 impl RenderOnce for NextStep {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
-        let theme = cx.theme().tokens;
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        let Some(on_press) = self.on_press else {
+            // `.words`: the card's own link, its words and an arrow. Its elements are the web's, so a card's rule
+            // for its strip reaches the arrow (`.card:hover .strip svg`).
+            return el(
+                &STYLES,
+                match self.signal {
+                    true => "step words signal",
+                    false => "step words",
+                },
+            )
+            .tag("span")
+            .refine(&self.style)
+            .text(self.words)
+            .child(
+                El::new()
+                    .tag("svg")
+                    .styling(Icon::new(IconName::Arrow).size(11.)),
+            )
+            .into_any_element();
+        };
         let mut step = div().flex().flex_1().min_w(px(0.));
         step.style().refine(&self.style);
-        let Some(on_press) = self.on_press else {
-            // `.words`: the card's own link, its words and an arrow.
-            return step
-                .items_center()
-                .justify_center()
-                .gap(px(4.))
-                .h(px(36.))
-                .px(px(14.))
-                .whitespace_nowrap()
-                .text_size(px(12.))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(colour(match self.signal {
-                    true => theme.signal,
-                    false => theme.t_2,
-                }))
-                .child(self.words)
-                .child(Icon::new(IconName::Arrow).size(11.))
-                .into_any_element();
-        };
         let words = match (self.busy, self.doing) {
             (true, Some(doing)) => doing,
             _ => self.words,
