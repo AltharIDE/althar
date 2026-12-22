@@ -12,7 +12,7 @@ use althar_kit::{
     forced::{self, Kind},
     foundations::{
         Icon, IconName,
-        picture::Picture,
+        picture::{Picture, addressed},
         vocabulary::{AttachmentKind, Delivery},
     },
     observe::ObservePart as _,
@@ -24,6 +24,7 @@ use althar_kit_reads::{
     shell::{ImageRef, thread_shell},
 };
 use althar_words::words;
+use gpui_kit::StyledImage as _;
 use gpui_kit::{
     AnyElement, App, ElementId, InteractiveElement as _, IntoElement, ParentElement as _,
     RenderOnce, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
@@ -434,6 +435,21 @@ fn thumb(a: &MessageAttachment) -> El {
     let shown = a.thumb.as_ref().or(a.src.as_ref());
     let svg = shown.and_then(|src| svg_of(src));
     let area = el(&STYLES, "imageArea").tag("span");
+    if let Some(shot) = shown.and_then(|src| addressed(src)) {
+        let whole = whole(a.width, a.height);
+        let fit = if whole {
+            gpui_kit::ObjectFit::Contain
+        } else {
+            gpui_kit::ObjectFit::Cover
+        };
+        return area.attr("data-drawn", "true").child(
+            el(&STYLES, "thumb")
+                .tag("img")
+                .when(whole, |thumb| thumb.attr("data-whole", "true"))
+                .style("position", "relative")
+                .element(shot.absolute().size_full().object_fit(fit)),
+        );
+    }
     let Some(svg) = svg else {
         return area.element(Icon::new(IconName::Image).size(16.));
     };

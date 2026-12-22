@@ -1734,14 +1734,19 @@ impl Draws {
             Block::TaskAsk { id, ask } => {
                 vec![cards_view::task_ask(id, ask, &self.cards, &self.on)]
             }
+            Block::Review { id, review } => cards_view::reviewed_with(id, review, window, cx)
+                .into_iter()
+                .chain([cards_view::review(id, review, &self.cards)])
+                .collect(),
+            Block::ModelMove { id, r#move } => {
+                vec![cards_view::model_move(id, r#move, &self.cards, &self.names)]
+            }
             Block::Setting { id, change } => vec![cards_view::setting(id, change, &self.cards)],
             // A step's report is a task's, and its thread draws it in its rounds.
-            // kit: coordinator/{AutomationCard,PresetOffer} and thread/{ReviewDraft,SmallChange,ModelMove} once ported
+            // kit: coordinator/{AutomationCard,PresetOffer} and thread/SmallChange once ported
             Block::Step(_)
-            | Block::Review { .. }
             | Block::Automation { .. }
             | Block::SmallChange { .. }
-            | Block::ModelMove { .. }
             | Block::Artifact { .. } => Vec::new(),
         }
     }

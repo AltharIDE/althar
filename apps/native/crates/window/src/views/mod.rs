@@ -59,6 +59,13 @@ pub enum Going {
     Bar(Bar),
     /// Althar's settings, on a section or the one their tab was last on.
     OpenSettings(Option<String>),
+    /// An agent's page in Settings with its sign-in started: the account's, where one is named.
+    SignIn {
+        agent: String,
+        account: Option<String>,
+    },
+    /// The plans' peek, from the finder.
+    Usage,
 }
 
 /// What is pressed on the window's bar, of its tabs.

@@ -10,8 +10,8 @@ use althar_client::reads::keys;
 use althar_contract::{BoardTask, Status};
 use althar_kit::primitives::Problem;
 use gpui_kit::{
-    App, Context, Entity, IntoElement, ParentElement, Render, SharedString, Styled, Subscription,
-    Task, Window, div,
+    App, Context, Entity, EventEmitter, IntoElement, ParentElement, Render, SharedString, Styled,
+    Subscription, Task, Window, div,
 };
 use jiff::Timestamp;
 
@@ -21,7 +21,7 @@ use super::folds::{BoardPlace, folds, keep_folds};
 use super::lanes::lanes_of;
 use super::model::BoardModel;
 use super::running_order::{keep_running_order, running_order};
-use super::view::{BoardIntent, BoardShown, On, Shelf, board};
+use super::view::{BoardIntent, BoardShown, Closing, On, Shelf, board};
 use crate::data::merges::Merges;
 use crate::model::Scope;
 use crate::navigation::Place;
@@ -189,13 +189,21 @@ impl BoardScreen {
                     self.run(actions.send_back(&task, &note, true));
                 }
             }
-            // Closing a settled task's pull request, the project's conversation and its places come with the project's
-            // screen around the board.
-            BoardIntent::ClosePullRequest { .. } | BoardIntent::Talk | BoardIntent::Places => {}
+            BoardIntent::ClosePullRequest { task_id, url } => {
+                self.run(self.model.close_pull_request(&task_id, &url))
+            }
+            BoardIntent::Talk => cx.emit(Talk),
+            // This computer's load comes with its meter, in the window's bar.
+            BoardIntent::Places => {}
         }
         cx.notify();
     }
 }
+
+/// The person asked to talk to the coordinator, from Up next with nothing on it (`onTalk`).
+pub struct Talk;
+
+impl EventEmitter<Talk> for BoardScreen {}
 
 impl Render for BoardScreen {
     fn render(&mut self, _: &mut Window, cx: &mut Context<BoardScreen>) -> impl IntoElement {
@@ -246,6 +254,7 @@ impl Render for BoardScreen {
         let on: On = Rc::new(move |intent: BoardIntent, _: &mut Window, cx: &mut App| {
             let _ = me.update(cx, |this, cx| this.asked(intent, cx));
         });
+        let closing = self.model.closing();
         let (older_error, line_failed) = (self.model.older_error(), self.model.line_failed());
         page.child(div().flex_1().min_h_0().child(board(
             &BoardShown {
@@ -262,8 +271,12 @@ impl Render for BoardScreen {
                 current: None,
                 can_sign_in: false,
                 shelf: self.shelf,
-                closing: None,
-                can_talk: false,
+                closing: Some(Closing {
+                    busy: closing.busy.as_deref(),
+                    failed:
+                        (closing.failed.as_ref()).map(|(task, why)| (task.as_str(), why.as_str())),
+                }),
+                can_talk: true,
                 can_see_places: false,
             },
             on,

@@ -238,6 +238,28 @@ pub fn project_tracker(project_id: &str) -> Read<Option<althar_contract::Project
     )
 }
 
+/// A project's automations (`['automations', projectId]`).
+pub fn automations(project_id: &str) -> Read<althar_contract::AutomationsSnapshot> {
+    Read::call::<calls::GetAutomations>(
+        ReadKey::new("automations").of(project_id.to_owned()),
+        althar_contract::GetAutomationsPayload {
+            project_id: project_id.to_owned(),
+            ..Default::default()
+        },
+    )
+}
+
+/// One automation, as its own page has it (`['automation', automationId]`).
+pub fn automation(automation_id: &str) -> Read<althar_contract::AutomationSnapshot> {
+    Read::call::<calls::GetAutomation>(
+        ReadKey::new("automation").of(automation_id.to_owned()),
+        althar_contract::GetAutomationPayload {
+            automation_id: automation_id.to_owned(),
+            ..Default::default()
+        },
+    )
+}
+
 /// Where a project's artifacts go in git (`['artifactsPlace', projectId]`).
 pub fn artifacts_place(project_id: &str) -> Read<althar_contract::ArtifactsPlace> {
     Read::call::<calls::GetArtifactsPlace>(
@@ -441,3 +463,21 @@ pub fn document(thread_id: &str, path: &str, version: &str) -> Read<althar_contr
 
 /// How long what a thread's parts read is kept once nothing shows it.
 const FIVE_MINUTES: u64 = 5 * 60_000;
+
+/// How much of each plan is left (`['planUsage']`), as last read; the feed keeps it whole as it changes.
+pub fn plan_usage() -> Read<althar_contract::PlanUsage> {
+    Read::call::<calls::GetPlanUsage>(
+        ReadKey::new("planUsage"),
+        althar_contract::GetPlanUsagePayload::default(),
+    )
+}
+
+/// How many agents work at once on this computer, and how many may for now (`['places']`).
+pub fn places() -> Read<althar_contract::Places> {
+    Read::call::<calls::GetPlaces>(ReadKey::new("places"), NoPayload)
+}
+
+/// The workspace's workers (`['workers']`), each as it stands now.
+pub fn workers() -> Read<althar_contract::WorkspaceWorkers> {
+    Read::call::<calls::GetWorkers>(ReadKey::new("workers"), NoPayload)
+}

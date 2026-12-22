@@ -27,7 +27,7 @@ use super::card::{
     AsideState, COUNTDOWN, IssueRef, LaunchStep, aside_state_of, from_of, launch_steps, open_seats,
     pull_request_of, status_of, status_text, step_label,
 };
-use super::drafting_card::{Drafting, Placed, phase_of};
+use super::drafting_card::{Drafting, Ended, Placed, ended_of, phase_of};
 use super::plan_card::{Plans, counting};
 use super::runs_on::{LaunchPlace, PlaceKind};
 use crate::shared::models::Choice;
@@ -278,7 +278,7 @@ fn kit_issue(issue: IssueRef) -> IssueRefProps {
 }
 
 /// A name both the wire and the kit give.
-fn kit_end(end: TaskEnd) -> KitEnd {
+pub(crate) fn kit_end(end: TaskEnd) -> KitEnd {
     kit::named(end.as_str()).unwrap_or(KitEnd::DraftPr)
 }
 
@@ -602,16 +602,14 @@ fn kit_phase(phase: super::drafting_card::LaunchPhase) -> LaunchPhase {
 /// A task's card while the coordinator drafts it: the plan card's own, filling in as the draft is written. Hold is its one
 /// action, until its plan didn't come, when it can be asked for or the task discarded.
 pub fn drafting(draft: &Draft, cards: &Cards) -> Held {
-    let discarded = draft.discarded.is_some()
-        || draft
-            .task_id
-            .as_deref()
-            .is_some_and(|task| cards.plans.discarding(task));
-    let ended = if discarded {
-        Some(LaunchEnded::Discarded)
-    } else {
-        draft.unplanned.is_some().then_some(LaunchEnded::Unplanned)
-    };
+    let discarding = draft
+        .task_id
+        .as_deref()
+        .is_some_and(|task| cards.plans.discarding(task));
+    let ended = ended_of(draft, discarding).map(|ended| match ended {
+        Ended::Discarded => LaunchEnded::Discarded,
+        Ended::Unplanned => LaunchEnded::Unplanned,
+    });
     let step = |key: PlanStepKey, who: Option<&DraftStep>| LaunchStep {
         id: key,
         label: step_label(key, false),
@@ -675,7 +673,7 @@ pub fn drafting(draft: &Draft, cards: &Cards) -> Held {
         draft.task_id.clone(),
         draft.slug.clone(),
         draft.title.clone(),
-        discarded,
+        ended == Some(LaunchEnded::Discarded),
     ) {
         let (plans, id) = (cards.plans.clone(), task.clone());
         launch = launch.on_discard(move |_, _| plans.discard(&id));

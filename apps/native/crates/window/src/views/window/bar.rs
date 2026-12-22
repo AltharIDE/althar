@@ -360,5 +360,10 @@ impl WindowView {
                     ))
                 },
             )
+            .when_some(self.bar_end(), |bar, end| {
+                (end.read(cx).parts())
+                    .into_iter()
+                    .fold(bar, ProjectTabs::end)
+            })
     }
 }
