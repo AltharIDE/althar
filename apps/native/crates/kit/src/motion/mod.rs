@@ -120,6 +120,12 @@ pub fn now(cx: &App) -> Instant {
     cx.background_executor().now()
 }
 
+/// When what is happening now is heard, for what goes on a while after it: the time itself, where [`now`] is, for a
+/// motion a test steps, when what is drawn now shows.
+pub fn heard(cx: &App) -> Instant {
+    cx.background_executor().clock_now()
+}
+
 /// Whether the person asked for less motion: the kit reads it as it draws, so a change shows at the next frame.
 pub fn reduced_motion(cx: &App) -> bool {
     cx.reduce_motion()
