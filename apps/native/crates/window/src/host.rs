@@ -11,7 +11,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 use std::sync::Arc;
 
 use futures_lite::future::{BoxedLocal, FutureExt};
@@ -20,7 +20,6 @@ use serde_json::Value;
 use crate::shared::items::files::Attached;
 use crate::shared::items::images::{PictureType, ReadImage, picture_url};
 use crate::shared::window::preferences::Preferences;
-use crate::shared::window::update::UpdateGlance;
 
 /// A repository found where people keep code: known by the shell's id and where it is, never by its path.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -277,6 +276,14 @@ pub trait Host {
         false
     }
 
+    /// Althar's own update, as a window shows it (`host.update.glance`); none where the app doesn't update itself.
+    fn update(&self) -> Option<UpdateGlance> {
+        None
+    }
+
+    /// Tells `told`, while it is held, as what [`Host::update`] says changes (`host.update.onChange`).
+    fn hear_update(&self, _told: Weak<dyn Fn()>) {}
+
     /// Whether the person's Althar account is on, a feature not released yet (`useFeature('accounts')`).
     fn accounts(&self) -> bool {
         self.feature(Feature::Accounts)
@@ -313,17 +320,13 @@ pub trait Host {
 
     fn close_report(&self, _report_id: &str) {}
 
-    /// Where Althar's own update stands; none where the app doesn't update.
-    fn update(&self) -> Option<UpdateGlance> {
-        None
-    }
-
-    /// Looks for an update now, and says what it found; done once it was looked for.
+    /// Looks for an update now, and says what it found; done once it was looked for
+    /// (`host.update.check`).
     fn check_update(&self) -> BoxedLocal<()> {
         async {}.boxed_local()
     }
 
-    /// Restarts into the update ready; done where it didn't.
+    /// Restarts into the update in place, while no work runs (`host.update.restart`); done where it didn't.
     fn restart_into_update(&self) -> BoxedLocal<()> {
         async {}.boxed_local()
     }
@@ -372,6 +375,19 @@ pub enum SentReport {
     Sent,
     Saved(String),
     Failed(Option<String>),
+}
+
+/// What a window shows of Althar's own update: only one that is ready.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct UpdateGlance {
+    /// The version ready to install.
+    pub ready: Option<String>,
+    /// Work runs, so Althar won't restart into it now; it installs as Althar quits.
+    pub working: bool,
+    /// A restart the person asked for is under way.
+    pub restarting: bool,
+    /// Why the restart they asked for didn't happen.
+    pub failed: Option<String>,
 }
 
 /// A host for a test: what it says, and the rest on their defaults.

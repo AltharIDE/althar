@@ -533,18 +533,24 @@ tray's sheet and the edge show their screen, and the island stands round the
 notch. Pages and canvases show beside conversations through CEF, fetched the
 first time one opens: links, dragging, assistive technology, runs on workers
 through a tunnel, a canvas of boards on its ground with each board's download.
-Pages run in Chromium's sandbox on Linux and macOS; on Windows the helper is
-built for it (CEF's starter with the helper as its DLL), but its processes
-aren't held in yet. The shell hears the microphone and writes speech down with
-the desktop's own speech process, over pipes; the window has the port
-(`althar_client::dictation`), and its screens for it are still to port.
-Packages for the three systems are made, installed, updated and removed in CI,
-as is WSL with a real distribution. Nobody has yet seen a real notch, heard a
-screen reader, or spoken into a real microphone on macOS or Windows. Memory
-with ten tasks open is over the budget on Linux, where about half is the
-software graphics driver a machine without a graphics card needs. Not yet: the
-artifact's room (saving and downloading a whole version), a comment on part of
-a canvas, and computer use.
+Pages run in Chromium's sandbox on all three; on Windows that takes CEF's
+starter with the helper as its DLL, and leave for the sandbox to read both and
+CEF's folder. A thread's mermaid diagrams are drawn in the helper too, in a
+page that reaches nothing. The shell hears the microphone and writes speech
+down with the desktop's own speech process, over pipes; the window has the
+port (`althar_client::dictation`), and its screens for it are still to port.
+The person's terminals are drawn (`crates/terminal`, on `alacritty_terminal`)
+and tied to the foot's store; the bar and its drawer are still to port. A task
+uses this computer through the desktop's own driver process, over pipes, asked
+for and stopped in its conversation. Packages for the three systems are made,
+installed, updated and removed in CI, as is WSL with a real distribution.
+Nobody has yet seen a real notch, heard a screen reader, spoken into a real
+microphone on macOS or Windows, or let a task use a real screen. With ten
+tasks open the window side holds 27% of Electron's memory on macOS; on Linux
+it is over the budget, where about two thirds is the software graphics driver
+a machine without a graphics card needs; Windows isn't measured yet. Not yet:
+the artifact's room (saving and downloading a whole version), and a comment on
+part of a canvas's document.
 
 **Stretch, kept by the owner on 21 December:** resolve the kit's styles when
 the app is built rather than while it runs. The generator would write Rust in

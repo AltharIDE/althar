@@ -2,7 +2,8 @@
 //! which a screen reaches only through a press (`Workspace::press`). One for each workspace the app is connected to
 //! (`Workspaces`).
 
-use std::cell::Ref;
+use std::cell::{Ref, RefCell};
+use std::rc::Rc;
 use std::sync::Arc;
 
 use althar_contract::{ApiError, Call, CallKind};
@@ -205,5 +206,31 @@ impl Workspace {
             }
         };
         self.synced.press(stored, send)
+    }
+
+    /// The same, with what the workspace answered, for a press whose answer the screen needs.
+    pub fn press_for<C>(&self, press: Press<C>) -> BoxedLocal<Result<C::Success, Failed>>
+    where
+        C: Call + 'static,
+        C::Success: 'static,
+    {
+        debug_assert_eq!(
+            C::RULES.kind,
+            CallKind::Command,
+            "only a command is pressed"
+        );
+        let (stored, command) = press.into_parts();
+        let answered = Rc::new(RefCell::new(None));
+        let (answer, calls) = (answered.clone(), self.calls.clone());
+        let send = async move {
+            *answer.borrow_mut() = Some(calls.call::<C>(command).await?);
+            Ok(())
+        };
+        let pressed = self.synced.press(stored, send.boxed_local());
+        async move {
+            pressed.await?;
+            answered.borrow_mut().take().ok_or_else(Failed::not_sent)
+        }
+        .boxed_local()
     }
 }

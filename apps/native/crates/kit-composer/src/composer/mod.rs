@@ -1784,6 +1784,11 @@ impl RecButton {
     }
 }
 
+/// A picture as the composer draws it: an address the app serves, or a story's.
+fn drawn(src: &str) -> Option<gpui_kit::Img> {
+    althar_kit::foundations::picture::addressed(src).or_else(|| svg_data(src).map(gpui_kit::img))
+}
+
 /// An image a `data:` URL holds in SVG, as the stories give one: its bytes, drawn as GPUI draws an SVG. Another kind of
 /// source (a file, a remote URL) is the consumer's to read and give as one of these until the app hands images over.
 fn svg_data(src: &str) -> Option<std::sync::Arc<gpui_kit::Image>> {
@@ -1833,7 +1838,7 @@ fn picture(image: &ComposerImage, item: &ElementId, named: bool) -> El {
             host.role(Role::Image).aria_label(image.name.clone())
         })
     };
-    let shown = match image.src.as_deref().and_then(svg_data) {
+    let shown = match image.src.as_deref().and_then(drawn) {
         Some(picture) => el(&STYLES, "imageThumb")
             .tag("img")
             .attr("src", image.src.clone().unwrap_or_default())
@@ -1841,7 +1846,7 @@ fn picture(image: &ComposerImage, item: &ElementId, named: bool) -> El {
             .on(host("thumb"))
             .element(
                 // Out of flow, so its own size takes no part in the box's: the box is `.imageThumb`'s.
-                gpui_kit::img(picture)
+                picture
                     .absolute()
                     .size_full()
                     .object_fit(gpui_kit::ObjectFit::Cover),

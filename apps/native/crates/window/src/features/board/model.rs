@@ -9,8 +9,8 @@ use std::sync::Arc;
 
 use althar_client::{Failed, Press, Workspace, command_id};
 use althar_contract::{
-    ApiError, BoardSnapshot, InterruptPayload, LineOldestFirstPayload, MoveInLinePayload,
-    StartAnywayPayload, calls,
+    ApiError, BoardSnapshot, ClosePullRequestPayload, InterruptPayload, LineOldestFirstPayload,
+    MoveInLinePayload, StartAnywayPayload, calls,
 };
 use althar_store::screens::Board;
 use althar_store::store::{Edit, Press as StorePress, Shown};
@@ -32,6 +32,14 @@ use crate::model::{Scope, State};
 struct Said {
     older_error: Option<String>,
     line_failed: Option<String>,
+}
+
+/// Closing settled tasks' pull requests from their rows: the task whose one closes now, and the last whose close failed,
+/// with why.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ClosingPullRequests {
+    pub busy: Option<String>,
+    pub failed: Option<(String, String)>,
 }
 
 /// A task started anyway, as shown from the press until the workspace says so: at work, out of Up next.
@@ -61,6 +69,7 @@ pub struct BoardModel {
     actions: WorkActions,
     arrived: Rc<Arrived>,
     said: State<Said>,
+    closing: State<ClosingPullRequests>,
     /// A page of older settled tasks is being read.
     loading: Rc<Cell<bool>>,
     shown: bool,
@@ -85,6 +94,7 @@ impl BoardModel {
             project_id: project_id.to_owned(),
             arrived,
             said: State::new(Said::default(), scope),
+            closing: State::new(ClosingPullRequests::default(), scope),
             loading: Rc::default(),
             shown: false,
             made: RefCell::new(None),
@@ -333,6 +343,45 @@ impl BoardModel {
             }
             .boxed_local(),
         )
+    }
+
+    pub fn closing(&self) -> ClosingPullRequests {
+        self.closing.read(Clone::clone)
+    }
+
+    /// Closes a settled task's pull request still open on its host, as an abandoned task's left open is: only the pull
+    /// request goes, its branch on the host stays. What the host refused is said on the row, which still says it is
+    /// open, as it is.
+    pub fn close_pull_request(&self, task_id: &str, url: &str) -> BoxedLocal<bool> {
+        self.closing.update(|closing| {
+            *closing = ClosingPullRequests {
+                busy: Some(task_id.to_owned()),
+                failed: None,
+            }
+        });
+        let closed =
+            self.workspace
+                .calls()
+                .call::<calls::ClosePullRequest>(ClosePullRequestPayload {
+                    command_id: command_id(),
+                    task_id: task_id.to_owned(),
+                    url: url.to_owned(),
+                    delete_branch: false,
+                    extra: Default::default(),
+                });
+        let (closing, task_id) = (self.closing.clone(), task_id.to_owned());
+        async move {
+            let went = closed.await;
+            let done = went.is_ok();
+            closing.update(|closing| {
+                closing.busy = None;
+                if let Err(failure) = went {
+                    closing.failed = Some((task_id, failure.words()));
+                }
+            });
+            done
+        }
+        .boxed_local()
     }
 
     /// What went wrong: an action's, else why the board's cards couldn't be read.

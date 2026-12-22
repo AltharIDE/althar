@@ -35,7 +35,7 @@ use crate::{
     ActiveTheme,
     aria::{Aria, AriaExt as _, HasPopup},
     control::{Pointer, eased, edge, focus_handle, shadows},
-    css::{Module, State, el},
+    css::{El, Module, State, el},
     fonts::Family,
     forced::{self, Kind},
     foundations::{Icon, IconName},
@@ -515,7 +515,8 @@ impl RenderOnce for Menu {
                 .role(Role::Menu)
                 .aria_label(props.label.clone())
                 .when_some(props.note.clone(), |menu, note| menu.aria_description(note))
-                .track_focus(&content)
+                // Going, it takes no pointer (`inert` below): nor its focus from a press through it.
+                .when(shown, |menu| menu.track_focus(&content))
                 .track_scroll(menu.reveal.scroll())
                 .root_type(cx.theme())
                 .flex()
@@ -581,7 +582,7 @@ impl RenderOnce for Menu {
 struct Said;
 
 impl RenderOnce for Said {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
         let Some(menu) = provided::<MenuCx>() else {
             return div().into_any_element();
         };
@@ -591,21 +592,19 @@ impl RenderOnce for Said {
             .iter()
             .find(|entry| entry.focus.is_focused(window))
             .and_then(|entry| entry.description.clone());
-        let theme = cx.theme().tokens;
         match said {
             None => div().into_any_element(),
-            Some(said) => div()
-                .mt(px(4.))
-                .mx(px(-5.))
-                .px(px(13.))
-                .pt(px(7.))
-                .pb(px(5.))
-                .border_t_1()
-                .border_color(colour(theme.line))
-                .text_size(px(11.))
-                .line_height(Line::Times(1.45))
-                .text_color(colour(theme.t_3))
-                .child(said)
+            // Read out as each item's own description, so what it says in sight is hidden from what reads.
+            Some(said) => El::new()
+                .tag("div")
+                .attr("aria-hidden", "true")
+                .style("margin", "4px -5px 0")
+                .style("padding", "7px 13px 5px")
+                .style("border-top", "1px solid var(--line)")
+                .style("font-size", "11px")
+                .style("line-height", "1.45")
+                .style("color", "var(--t-3)")
+                .text(said)
                 .into_any_element(),
         }
     }
@@ -848,6 +847,7 @@ impl RenderOnce for MenuRadioGroup {
 pub struct MenuRadioItem {
     value: SharedString,
     label: SharedString,
+    content: Option<AnyElement>,
     props: ItemProps,
     lead: Option<AnyElement>,
 }
@@ -857,9 +857,16 @@ impl MenuRadioItem {
         MenuRadioItem {
             value: value.into(),
             label: label.into(),
+            content: None,
             props: ItemProps::default(),
             lead: None,
         }
+    }
+
+    /// What it shows in place of its label, which stays its name: a folder as code.
+    pub fn content(mut self, content: impl IntoElement) -> MenuRadioItem {
+        self.content = Some(content.into_any_element());
+        self
     }
 
     pub fn props(mut self, props: ItemProps) -> MenuRadioItem {
@@ -898,7 +905,9 @@ impl RenderOnce for MenuRadioItem {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         row(
             Row {
-                label: self.label.clone().into_any_element(),
+                label: self
+                    .content
+                    .unwrap_or_else(|| self.label.clone().into_any_element()),
                 label_text: self.label,
                 props: self.props,
                 lead: self.lead,

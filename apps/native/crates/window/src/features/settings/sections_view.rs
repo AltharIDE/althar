@@ -36,7 +36,7 @@ use crate::views::{Goes, Going};
 static STYLES: Module = Module::new("renderer/features/settings/setting/Settings.module.css");
 
 const WEBSITE: &str = "https://althar.ai";
-pub(super) const CHANGELOG: &str = "https://althar.ai/changelog";
+const CHANGELOG: &str = "https://althar.ai/changelog";
 const COMMUNITY: &str = "https://discord.gg/QA2g8MwKda";
 
 /// The most agents the person can have work at once (the contract's `MOST_AT_ONCE`).

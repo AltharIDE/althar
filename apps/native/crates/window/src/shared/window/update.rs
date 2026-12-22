@@ -6,20 +6,8 @@
 use std::rc::Rc;
 
 use crate::host::Hosted;
+pub use crate::host::UpdateGlance;
 use crate::model::{Scope, State};
-
-/// What the app says of its update: only one that is ready, never the checking and downloading before.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct UpdateGlance {
-    /// The version ready to install; none while there is none.
-    pub ready: Option<String>,
-    /// Work runs, so Althar won't restart into it now; it installs as Althar quits.
-    pub working: bool,
-    /// A restart the person asked for is under way.
-    pub restarting: bool,
-    /// Why the restart they asked for didn't happen.
-    pub failed: Option<String>,
-}
 
 /// An update ready to install.
 #[derive(Clone, Debug, PartialEq, Eq)]

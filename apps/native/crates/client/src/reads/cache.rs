@@ -192,6 +192,8 @@ struct Entry {
     read_at: u64,
     failed: Option<Failed>,
     reading: bool,
+    /// Which read is under way: one let go of for a newer answer lands nowhere ([`Reads::read_over`]).
+    turn: u64,
     stale: bool,
     stale_after: Option<u64>,
     kept_for: Option<u64>,
@@ -210,6 +212,7 @@ impl Entry {
             read_at: 0,
             failed: None,
             reading: false,
+            turn: 0,
             stale: false,
             stale_after,
             kept_for,
@@ -431,6 +434,25 @@ impl Reads {
         }
     }
 
+    /// Lets go of a read under way, which may have begun before a change was kept, so what it answers is dropped; the
+    /// read is out of date, and read again at once where a screen shows it or something waits on it (`cancelQueries`,
+    /// then `invalidateQueries`).
+    pub fn read_over(&self, key: &ReadKey, lane: Lane) {
+        let read = {
+            let mut entries = self.inner.entries.borrow_mut();
+            let Some(entry) = entries.get_mut(key) else {
+                return;
+            };
+            entry.reading = false;
+            entry.turn += 1;
+            entry.stale = true;
+            entry.fetch.is_some() && (entry.shown() || !entry.waiting.is_empty())
+        };
+        if read {
+            self.read_now(key, lane);
+        }
+    }
+
     /// Reads it again now where it is held, a read under way being that one (`refetchQueries`).
     pub fn refetch(&self, key: &ReadKey, lane: Lane) {
         let read = {
@@ -526,7 +548,7 @@ impl Reads {
 
     /// Begins a read of `key`, which nothing is reading.
     fn read_now(&self, key: &ReadKey, lane: Lane) {
-        let fetch = {
+        let (fetch, turn) = {
             let mut entries = self.inner.entries.borrow_mut();
             let Some(entry) = entries.get_mut(key) else {
                 return;
@@ -535,7 +557,7 @@ impl Reads {
                 return;
             };
             entry.reading = true;
-            fetch
+            (fetch, entry.turn)
         };
         self.tell(&ReadEvent::Began(key.clone()));
         self.tell_watchers(key);
@@ -547,19 +569,22 @@ impl Reads {
                 let answer = read.await;
                 let Some(inner) = me.upgrade() else { return };
                 let reads = Reads { inner };
-                reads.landed(&key, answer);
+                reads.landed(&key, turn, answer);
             }
             .boxed_local(),
         );
     }
 
-    fn landed(&self, key: &ReadKey, answer: Result<Rc<dyn Any>, Failed>) {
+    fn landed(&self, key: &ReadKey, turn: u64, answer: Result<Rc<dyn Any>, Failed>) {
         let now = self.inner.runtime.clock.now();
         let (waiting, told, ok) = {
             let mut entries = self.inner.entries.borrow_mut();
             let Some(entry) = entries.get_mut(key) else {
                 return;
             };
+            if entry.turn != turn {
+                return;
+            }
             entry.reading = false;
             let ok = answer.is_ok();
             match &answer {

@@ -245,6 +245,8 @@ pub struct Css {
     pub letter_spacing: Option<Len>,
     pub tabular: Option<bool>,
     pub underline: Option<bool>,
+    /// `text-decoration-line: line-through`.
+    pub line_through: Option<bool>,
     /// `text-decoration-color`: a colour, or `None` for `currentColor`, each run's own. It goes with the element's
     /// own line, as its thickness does: neither inherits.
     pub decoration_colour: Option<Option<Hsla>>,
@@ -532,10 +534,14 @@ impl Css {
             "scale" => self.scale = None,
             "text-decoration" => {
                 self.underline = None;
+                self.line_through = None;
                 self.decoration_colour = None;
                 self.decoration_thickness = None;
             }
-            "text-decoration-line" => self.underline = None,
+            "text-decoration-line" => {
+                self.underline = None;
+                self.line_through = None;
+            }
             "text-decoration-color" => self.decoration_colour = None,
             "text-decoration-thickness" => self.decoration_thickness = None,
             "text-overflow" => self.ellipsis = None,
@@ -1121,6 +1127,11 @@ impl Css {
                 } else if colour.is_some() || thickness.is_some() {
                     return false;
                 }
+                self.line_through = Some(
+                    terms
+                        .iter()
+                        .any(|term| *term == Term::Ident("line-through".into())),
+                );
                 self.underline = Some(
                     terms
                         .iter()
@@ -1701,6 +1712,23 @@ impl Css {
         if let Some(underline) = self.underline {
             let offset = self.underline_offset.flatten().and_then(|len| len.px(em));
             div.text_style().underline = underline.then(|| self.underlined(em, offset));
+        }
+        if let Some(through) = self.line_through {
+            // A tenth of the font's size, as Chromium's `auto` thickness is, and never under a pixel.
+            let scale = DEVICE.get();
+            let thickness = match self
+                .decoration_thickness
+                .flatten()
+                .and_then(|len| len.px(em))
+            {
+                Some(length) => (length * scale).round(),
+                None => em * scale / 10.,
+            }
+            .max(1.);
+            div.text_style().strikethrough = through.then(|| gpui_kit::StrikethroughStyle {
+                thickness: px(thickness.floor() / scale),
+                color: self.decoration_colour.flatten(),
+            });
         }
         if let Some(nowrap) = self.nowrap {
             div.text_style().white_space = Some(if nowrap {

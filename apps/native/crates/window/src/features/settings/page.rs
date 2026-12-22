@@ -1,27 +1,29 @@
 //! The page of Althar's settings (the renderer's `SettingsPage.tsx`): down the side, the quick settings' cards and every
 //! section; beside them the section open, on a sheet of its own.
 
+use std::cell::RefCell;
 use std::rc::Rc;
 
 use althar_client::{HERE, Workspace};
 use althar_contract::{Product, SignIn};
 use althar_kit::css::El;
-use althar_kit::foundations::{Icon, IconName, mod_key};
-use althar_kit_setup::control_center::{ControlGrid, ControlPlace, ControlToggle};
+use althar_kit::foundations::{IconName, mod_key};
 use althar_kit_setup::{
     SettingsGroup, SettingsLayout, SettingsNav, SettingsNavProps, SettingsNavText, SettingsSection,
 };
 use althar_words::words;
 use gpui_kit::{
-    AnyElement, App, AppContext, Context, ElementId, Entity, IntoElement, ParentElement, Render,
-    SharedString, Styled, Subscription, Task, Window, div,
+    AnyElement, App, AppContext, Context, Entity, IntoElement, ParentElement, Render, SharedString,
+    Styled, Subscription, Task, Window, div,
 };
 
 use super::agent_tools::Tool;
 use super::agents_view::Agents;
-use super::cards::{Quick, cards_of, turn};
 use super::choices::Choices;
 use super::code_hosts_view::{OnWalk, code_hosts, walking};
+use super::presets::PresetsModel;
+use super::presets_view::PresetsShown;
+use super::quick_view::quick_cards;
 use super::sections::{groups_for, section_title};
 use super::sections_view as draws;
 use super::storage::StorageModel;
@@ -38,9 +40,11 @@ use crate::model::{Scope, State};
 use crate::navigation::tabs::{FIRST_SECTION, settings_section_of};
 use crate::shared::code::open_in::{EditorChoice, EditorList};
 use crate::shared::instructions::view::InstructionsSection;
+use crate::shared::models::agents::can_pick;
 use crate::shared::window::preferences::{PreferenceStore, PreferencesModel};
 use crate::shared::window::update::UpdateModel;
 use crate::shared::words::workspace_name;
+use crate::state::Saved;
 use crate::views::live::{Live, scope};
 use crate::views::{Goes, Going};
 
@@ -58,10 +62,23 @@ pub struct SettingsState {
     models: Models,
     _models: Watching,
     editors: Rc<EditorList>,
+    presets: Rc<PresetsModel>,
+    saved: Saved,
     instructions: Entity<InstructionsSection>,
     /// The workspace, by name, where the window is on another computer's.
     elsewhere: Option<String>,
+    /// The sign-in asked for from elsewhere in the window, until it starts.
+    asked: RefCell<Option<AskedIn>>,
+    /// The agent Agents opens on next: the one asked about.
+    to_open: RefCell<Option<String>>,
     _telling: Task<()>,
+}
+
+/// A sign-in asked for, and how many times the agents had been read then.
+struct AskedIn {
+    agent_id: String,
+    account_id: Option<String>,
+    at: u64,
 }
 
 /// The editor files open in, as the preferences keep it.
@@ -82,6 +99,7 @@ impl SettingsState {
         live: &Entity<Live>,
         host: Hosted,
         store: &Rc<PreferenceStore>,
+        saved: Saved,
         elsewhere: Option<String>,
         cx: &mut Context<SettingsState>,
     ) -> SettingsState {
@@ -91,13 +109,15 @@ impl SettingsState {
         let update = UpdateModel::new(host.clone(), &scope);
         let writing = workspace.clone();
         let start = StartModel::new(workspace.clone(), &scope, true, false);
-        let models = Models::new(&workspace);
+        let models = Models::of(&workspace);
         let told = scope.clone();
         SettingsState {
             _models: models.watch(move || told.changed()),
             models,
             accounts: AccountSignIn::new(start.clone(), host.clone(), &scope),
             choices: Rc::new(Choices::new(workspace.clone(), &scope)),
+            presets: PresetsModel::new(workspace.clone(), &scope),
+            saved,
             connections: ConnectionsModel::new(workspace.clone(), &scope, true),
             start,
             editors: Rc::new(EditorList::new(
@@ -112,7 +132,61 @@ impl SettingsState {
             workspace,
             host,
             elsewhere,
+            asked: RefCell::default(),
+            to_open: RefCell::default(),
             _telling,
+        }
+    }
+
+    /// Asked to sign an agent in again: its page opens with its sign-in started, the account's where one is named, once
+    /// the agents are read again. A read already under way would take a sign-in in Terminal as done.
+    pub fn sign_in(&self, agent_id: String, account_id: Option<String>) {
+        *self.to_open.borrow_mut() = Some(agent_id.clone());
+        *self.asked.borrow_mut() = Some(AskedIn {
+            agent_id,
+            account_id,
+            at: self.start.checked(),
+        });
+        self.start.recheck();
+    }
+
+    /// Starts the sign-in asked for, once the agents are read as they stand now.
+    fn start_asked(&self) {
+        let ready = self
+            .asked
+            .borrow()
+            .as_ref()
+            .is_some_and(|asked| self.start.checked() > asked.at);
+        if !ready {
+            return;
+        }
+        let Some(asked) = self.asked.take() else {
+            return;
+        };
+        let Some(agent) = self.start.agent(&asked.agent_id) else {
+            return;
+        };
+        if !agent.installed || agent.problem.is_some() {
+            return;
+        }
+        // The account asked for, else the one signed out, else one a provider within it refused, else its first.
+        let accounts = &agent.accounts;
+        let account = accounts
+            .iter()
+            .find(|one| Some(&one.id) == asked.account_id.as_ref())
+            .or_else(|| accounts.iter().find(|one| one.sign_in == SignIn::SignedOut))
+            .or_else(|| {
+                accounts.iter().find(|one| {
+                    one.providers
+                        .iter()
+                        .flatten()
+                        .any(|provider| provider.refused_at.is_some())
+                })
+            })
+            .or(accounts.first());
+        match account {
+            Some(account) => self.accounts.again(&agent.id, &account.id),
+            None => self.accounts.add(&agent.id),
         }
     }
 
@@ -170,54 +244,6 @@ struct Own {
     /// A test notification was sent from here, or the last couldn't be.
     sent: bool,
     untested: bool,
-}
-
-/// A card's name was pressed: the section it is in.
-pub type OnSection = Rc<dyn Fn(&'static str, &mut App)>;
-
-/// What is changed most often, as round switches (`QuickCards.tsx`): two to a row, or one under another down the side of the
-/// Settings tab.
-pub fn round_cards(
-    model: &PreferencesModel,
-    host: &Hosted,
-    side: bool,
-    on_section: OnSection,
-) -> ControlGrid {
-    let mut cards = ControlGrid::new()
-        .row(28.)
-        .columns(if side { 2 } else { 4 });
-    for (i, card) in (0u32..).zip(cards_of(&model.now())) {
-        let row = 1 + if side { i } else { i / 2 } * 2;
-        let (turning, host) = (model.clone(), host.clone());
-        let (opens, section) = (on_section.clone(), card.section);
-        let quick = card.quick;
-        let place = if side { "card" } else { "quick-card" };
-        cards = cards.child(
-            ControlToggle::new(
-                (ElementId::from(place), card.key),
-                card.title,
-                card.on,
-                Icon::new(match quick {
-                    Quick::Awake => IconName::Cup,
-                    Quick::Notify => IconName::Bell,
-                    Quick::Sound => IconName::Sound,
-                    Quick::Load => IconName::Load,
-                })
-                .size(16.),
-            )
-            .opens_name(format!("{} {}", card.title, card.line))
-            .line(SharedString::from(card.line))
-            .place(Some(ControlPlace {
-                column: if side || i % 2 == 0 { (1, 3) } else { (3, 5) },
-                row: Some((row, row + 2)),
-            }))
-            .on_change(move |on, _, _| {
-                turn(&turning, quick, on, &host.sounds(), host.platform());
-            })
-            .on_open(move |_, _, cx| opens(section, cx)),
-        );
-    }
-    cards
 }
 
 /// The settings, on a section.
@@ -299,6 +325,9 @@ impl SettingsScreen {
             let instructions = self.state.read(cx).instructions.clone();
             instructions.read(cx).set_shown(shown);
         }
+        if self.section == "tasks" {
+            self.state.read(cx).presets.set_shown(shown);
+        }
     }
 
     pub fn ready(&self) -> bool {
@@ -319,7 +348,7 @@ impl SettingsScreen {
         let state = self.state.read(cx);
         let model = &state.preferences;
         let goes = self.goes.clone();
-        let cards = round_cards(
+        let cards = quick_cards(
             model,
             &state.host,
             true,
@@ -428,7 +457,21 @@ impl SettingsScreen {
                     None => code_hosts(&state.connections, &self.on_walk(cx)),
                 }
             }
-            "tasks" => draws::tasks(&state.choices, state.remote(), &mod_key("Enter")),
+            "tasks" => {
+                let mut parts = draws::tasks(&state.choices, state.remote(), &mod_key("Enter"));
+                let agents: Vec<_> = (state.start.agents().into_iter().flatten())
+                    .filter(can_pick)
+                    .collect();
+                let models = state.models.known();
+                let presets = PresetsShown {
+                    model: &state.presets,
+                    agents: &agents,
+                    models: models.as_deref().map_or(&[], Vec::as_slice),
+                    saved: &state.saved,
+                };
+                parts.extend(presets.draw());
+                parts
+            }
             "pull-requests" => draws::pull_requests(&state.choices, state.author()),
             "this-mac" => draws::this_mac(
                 model,
@@ -508,7 +551,14 @@ impl Render for SettingsScreen {
     fn render(&mut self, _: &mut Window, cx: &mut Context<SettingsScreen>) -> impl IntoElement {
         let side = self.side(cx);
         // As the page's `.body` sets its sections apart.
-        self.state.read(cx).accounts.look();
+        let state = self.state.read(cx);
+        state.accounts.look();
+        state.start_asked();
+        if self.section == "agents"
+            && let Some(agent) = state.to_open.take()
+        {
+            self.own.update(|own| own.opened = Some(agent));
+        }
         let body = self.body(cx).into_iter().fold(
             El::new().style("display", "grid").style("gap", "30px"),
             El::element,

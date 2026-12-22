@@ -15,6 +15,7 @@ pub mod move_task;
 use std::{cell::Cell, rc::Rc};
 
 use althar_kit::{
+    css::{El, Module, el},
     foundations::{Icon, IconName},
     primitives::{
         Align, Descriptions, Menu, MenuItem, MenuRadioGroup, MenuRadioItem, MenuSegment,
@@ -28,6 +29,8 @@ use gpui_kit::{
 use serde::Deserialize;
 
 use crate::chrome_button::ChromeButton;
+
+static STYLES: Module = Module::new("chrome/TaskMenu/TaskMenu.module.css");
 
 type Act = Rc<dyn Fn(&mut Window, &mut App)>;
 /// A handler given what changed.
@@ -248,6 +251,11 @@ impl RenderOnce for TaskMenu {
             let copied = toward.clone();
             into.push(
                 MenuItem::new(format!("{} {}", said(&o.into, t.into), toward))
+                    .content(
+                        El::new()
+                            .text(format!("{} ", said(&o.into, t.into)))
+                            .child(el(&STYLES, "branch").tag("code").text(toward.clone())),
+                    )
                     .icon(IconName::Branch)
                     .description(said(&o.into_about, t.into_about))
                     .on_select(move |_, _, cx| {

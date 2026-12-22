@@ -430,7 +430,7 @@ impl<S: Head> Conversation<S> {
     }
 
     /// Runs `press` to its end on the scope, nothing holding it: a press goes whether or not its screen stays.
-    pub(crate) fn go(&self, press: BoxedLocal<bool>) {
+    pub fn go(&self, press: BoxedLocal<bool>) {
         self.inner.talking.scope().detach(async move {
             press.await;
         });
@@ -830,6 +830,38 @@ impl<S: Head> Conversation<S> {
 
     pub fn discard_issue_draft(&self, draft_id: &str) {
         let call = self.call::<calls::DiscardIssueDraft>(json!({ "draftId": draft_id }));
+        self.go(self.act(PRESS, call));
+    }
+
+    /// Changes a review its lead drafted of someone else's pull request, as `edit` says: its verdict, its summary, or
+    /// comments of it, kept or reworded.
+    pub fn change_review_draft(&self, draft_id: &str, mut edit: Value) -> BoxedLocal<bool> {
+        edit["draftId"] = json!(draft_id);
+        self.act(PRESS, self.call::<calls::ChangeReviewDraft>(edit))
+    }
+
+    /// Posts a review as its card showed it (`revision`), which Althar refuses where it changed since. With the
+    /// `automation` that drafted it, its next reviews post themselves, once this one went.
+    pub fn post_review(&self, draft_id: &str, revision: Option<i64>, automation: Option<&str>) {
+        let mut post = json!({ "draftId": draft_id });
+        if let Some(revision) = revision {
+            post["revision"] = json!(revision);
+        }
+        let post = self.call::<calls::PostReviewDraft>(post);
+        let then = automation.map(|id| {
+            self.call::<calls::SetAutomationPostsReviews>(json!({ "automationId": id, "on": true }))
+        });
+        self.go(self.act(PRESS, async move {
+            post.await?;
+            match then {
+                Some(then) => then.await,
+                None => Ok(()),
+            }
+        }));
+    }
+
+    pub fn discard_review(&self, draft_id: &str) {
+        let call = self.call::<calls::DiscardReviewDraft>(json!({ "draftId": draft_id }));
         self.go(self.act(PRESS, call));
     }
 

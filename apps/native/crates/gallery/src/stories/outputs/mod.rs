@@ -5,12 +5,15 @@
 
 pub mod change_set;
 pub mod change_track;
+pub mod change_view;
 pub mod checks_wait;
 pub mod line_comments;
 pub mod merge_needs;
 pub mod no_outputs;
+pub mod post_screenshots;
 pub mod ship_button;
 pub mod usage;
+pub mod what_it_made;
 
 use crate::tree::Registry;
 
@@ -18,9 +21,12 @@ pub fn register(registry: &mut Registry) {
     change_set::register(registry);
     checks_wait::register(registry);
     change_track::register(registry);
+    change_view::register(registry);
     line_comments::register(registry);
     merge_needs::register(registry);
     no_outputs::register(registry);
+    post_screenshots::register(registry);
     ship_button::register(registry);
     usage::register(registry);
+    what_it_made::register(registry);
 }
