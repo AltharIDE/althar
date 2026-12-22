@@ -497,6 +497,6 @@ mod tests {
     #[test]
     fn says_what_it_does_not_read() {
         assert!(Selector::read("li:hover").is_err());
-        assert!(Selector::read("li:nth-child(2)").is_err());
+        assert!(Selector::read("li:nth-child(2n + 1)").is_err());
     }
 }
