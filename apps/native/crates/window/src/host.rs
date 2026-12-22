@@ -9,11 +9,14 @@
 //!
 //! A porter adds the members their modules use, as the renderer's `Host` has them, one method each, with its doc.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::rc::Rc;
 
 use futures_lite::future::{BoxedLocal, FutureExt};
+use serde_json::Value;
+
+use crate::shared::window::preferences::Preferences;
 
 /// A repository found where people keep code: known by the shell's id and where it is, never by its path.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -72,6 +75,38 @@ impl Platform {
     }
 }
 
+/// Whether the system shows Althar's notifications, as far as it has said (`NotificationsState`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NotificationsShown {
+    Allowed,
+    Refused,
+    Unknown,
+}
+
+/// A place Althar keeps its data in (`StoragePlace`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum StoragePlace {
+    Profile,
+    Logs,
+    Worktrees,
+}
+
+impl StoragePlace {
+    pub const ALL: [StoragePlace; 3] = [
+        StoragePlace::Profile,
+        StoragePlace::Logs,
+        StoragePlace::Worktrees,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            StoragePlace::Profile => "profile",
+            StoragePlace::Logs => "logs",
+            StoragePlace::Worktrees => "worktrees",
+        }
+    }
+}
+
 /// What the window asks of the shell.
 pub trait Host {
     /// The system the app runs on (`host.platform`).
@@ -119,14 +154,55 @@ pub trait Host {
         None
     }
 
-    /// Whether crash reports are sent (`host.preferences().crashReports`).
-    fn crash_reports(&self) -> bool {
+    /// The app's own preferences, as kept (`host.preferences`).
+    fn preferences(&self) -> Preferences {
+        Preferences::default()
+    }
+
+    /// Keeps one, by its key, and acts on it (`host.setPreference`): all of them as kept; none where it wasn't.
+    fn set_preference(&self, _key: &str, _value: Value) -> BoxedLocal<Option<Preferences>> {
+        async { None }.boxed_local()
+    }
+
+    /// The languages Althar's words can be in, by tag (`host.languages`).
+    fn languages(&self) -> Vec<String> {
+        Vec::new()
+    }
+
+    /// This Mac's alert sounds, by name (`host.sounds`); none off a Mac.
+    fn sounds(&self) -> Vec<String> {
+        Vec::new()
+    }
+
+    /// Plays one once, as a notification would (`host.playSound`).
+    fn play_sound(&self, _sound: &str) {}
+
+    /// Whether the system refused to keep this computer awake when Althar last asked (`host.awake.refused`).
+    fn awake_refused(&self) -> bool {
         false
     }
 
-    /// Turns crash reports on or off (`host.setPreference('crashReports', on)`); false where it wasn't kept.
-    fn set_crash_reports(&self, _on: bool) -> bool {
+    /// Whether the system shows Althar's notifications (`host.notifications.state`); none where it has no such setting.
+    fn notifications(&self) -> Option<NotificationsShown> {
+        None
+    }
+
+    /// Opens the system's settings for them (`host.notifications.openSettings`).
+    fn open_notification_settings(&self) {}
+
+    /// Sends a notification now, as Althar's would (`host.notifications.test`); false where it couldn't.
+    fn test_notification(&self) -> bool {
         false
+    }
+
+    /// Where Althar keeps its data on this computer (`host.storage.places`).
+    fn storage_places(&self) -> Vec<(StoragePlace, String)> {
+        Vec::new()
+    }
+
+    /// Shows one in the system's file manager (`host.storage.show`), or why it couldn't.
+    fn show_storage(&self, _place: StoragePlace) -> Result<(), String> {
+        Ok(())
     }
 
     /// The person's shell asks nothing be sent (`host.doNotTrack`).
@@ -153,6 +229,11 @@ pub struct FakeHost {
     pub clipboard: Rc<RefCell<Option<String>>>,
     /// The pages opened in the person's browser.
     pub opened: Rc<RefCell<Vec<String>>>,
+    /// The preferences as kept, and each change asked for.
+    pub preferences: Rc<RefCell<Preferences>>,
+    pub set: Rc<RefCell<Vec<(String, Value)>>>,
+    /// No change is kept, as with a disk that is full.
+    pub keeps_nothing: Rc<Cell<bool>>,
 }
 
 impl Host for FakeHost {
@@ -180,6 +261,20 @@ impl Host for FakeHost {
 
     fn open_page(&self, url: &str) {
         self.opened.borrow_mut().push(url.to_owned());
+    }
+
+    fn preferences(&self) -> Preferences {
+        self.preferences.borrow().clone()
+    }
+
+    fn set_preference(&self, key: &str, value: Value) -> BoxedLocal<Option<Preferences>> {
+        self.set.borrow_mut().push((key.to_owned(), value.clone()));
+        if self.keeps_nothing.get() {
+            return async { None }.boxed_local();
+        }
+        let now = self.preferences.borrow().with(key, &value);
+        *self.preferences.borrow_mut() = now.clone();
+        async { Some(now) }.boxed_local()
     }
 
     fn clipboard_token(&self) -> Option<String> {
