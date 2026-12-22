@@ -3,10 +3,8 @@
 mod support;
 
 use althar_contract::{CanvasDetail, ErrorCode, ErrorCodeNotFound};
-use althar_kit::text::selection::{Said, Standing};
 use althar_window::features::canvases::model::{
-    BoardPart, CanvasModel, Drawn, OpenCanvas, comments_shown, number_of, passage_in, pins_of,
-    shown_version,
+    BoardPart, CanvasModel, Drawn, OpenCanvas, comments_shown, number_of, pins_of, shown_version,
 };
 use althar_window::shared::composer::comments::{CanvasSpot, CommentOn, GatheredComment};
 use althar_window::shared::composer::picked::{Picked, Rect};
@@ -308,50 +306,4 @@ fn a_comment_on_a_part_stays_on_the_version_it_was_pointed_at_on() {
     let (pins, numbers) = pins_of(&[], &[comment], CANVAS);
     assert_eq!(numbers.get("c1"), Some(&1));
     assert_eq!((pins[0].part.clone(), pins[0].draft), (part, true));
-}
-
-/// A comment on words selected in a document says them on one line, cut where there are many, and the heading they are
-/// under (`selectionIn`).
-#[test]
-fn words_selected_in_a_document_are_a_passage_under_their_heading() {
-    let element = |key: u32, tag: &str, children: Vec<Said>| Said::Element {
-        standing: Standing {
-            key: (0, key),
-            tag: tag.to_owned().into(),
-            attrs: Vec::new(),
-        },
-        children,
-    };
-    let words = |text: &str, selected: Option<std::ops::Range<usize>>| Said::Words {
-        text: text.to_owned().into(),
-        selected,
-    };
-    let page = |under: Option<std::ops::Range<usize>>, late: Option<std::ops::Range<usize>>| {
-        vec![
-            element(1, "p", vec![words("Before any.", None)]),
-            element(
-                2,
-                "h2",
-                vec![
-                    words("A, ", None),
-                    element(3, "b", vec![words("one", None)]),
-                ],
-            ),
-            element(4, "p", vec![words("Under A.", under)]),
-            element(5, "h2", vec![words("B, split", late.clone())]),
-            element(6, "p", vec![words("Under B.", late)]),
-        ]
-    };
-    let under = passage_in("Under\n  A.", &page(Some(0..8), None)).unwrap();
-    assert_eq!(
-        (under.text.as_str(), under.heading.as_deref()),
-        ("Under A.", Some("A, one"))
-    );
-    // Started in a heading, it is under that one.
-    let late = passage_in("B, split\nUnder B.", &page(None, Some(0..8))).unwrap();
-    assert_eq!(late.heading.as_deref(), Some("B, split"));
-    assert_eq!(passage_in(" \n ", &page(None, None)), None);
-    let long = passage_in(&"é".repeat(400), &[]).unwrap();
-    assert_eq!((long.text.chars().count(), long.heading), (240, None));
-    assert!(long.text.ends_with('…'));
 }

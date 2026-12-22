@@ -82,6 +82,9 @@ jobs:
           sudo apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64
           scripts/crossCheck.sh windows --locked -p althar-native
         working-directory: apps/native
+      # The window's models without its views, as their own tests build them: none reaches for GPUI.
+      - run: cargo clippy --locked -p althar-window --no-default-features -- -D warnings
+        working-directory: apps/native
 
   # The crates on GPUI, built and tested on each platform the app ships on, so a wave is checked on macOS and Windows
   # without a person at each (docs/plans/native.md, open question 8). Run by hand or from claude/native-ci until they

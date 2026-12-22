@@ -128,12 +128,20 @@ impl RenderOnce for CallCard {
                 El::new().element(
                     Problem::new(
                         (id.clone(), "problem"),
-                        el(&STYLES, "clamp").tag("span").text(problem),
+                        el(&STYLES, "clamp")
+                            .tag("span")
+                            .attr("title", problem.clone())
+                            .text(problem),
                     )
                     .size(ProblemSize::Small),
                 ),
             ),
-            (None, Some(because)) => Some(el(&STYLES, "because").tag("p").text(because)),
+            (None, Some(because)) => Some(
+                el(&STYLES, "because")
+                    .tag("p")
+                    .attr("title", because.clone())
+                    .text(because),
+            ),
             (None, None) => None,
         };
         let options = (!props.options.is_empty()).then(|| {

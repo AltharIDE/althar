@@ -22,6 +22,9 @@ pub enum Purpose {
     /// An offscreen screenshot: nothing kept, nothing granted, nothing downloaded; no frame of it goes where `allowed`
     /// doesn't.
     Shot,
+    /// A run on a worker, in a window of its own: nothing kept, granted, opened or downloaded, and no request of it, not
+    /// only of its frames, goes where `allowed` doesn't.
+    Preview,
     /// An HTML canvas (`althar-canvas://`): no request reaches one of Althar's own listeners.
     Canvas,
 }

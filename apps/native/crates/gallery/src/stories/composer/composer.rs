@@ -368,9 +368,12 @@ fn example(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
                                 host.images.push(ComposerImage {
                                     id: format!("added-{}", host.added).into(),
                                     name: file.name.clone(),
+                                    src: shot_before(),
                                     ..ComposerImage::default()
                                 });
                             } else {
+                                // Of no kind and with no extension, it is a folder, as a drop gives it.
+                                let folder = file.folder || !file.name.contains('.');
                                 let size = if file.size < 1024 {
                                     format!("{} B", file.size)
                                 } else {
@@ -379,12 +382,12 @@ fn example(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
                                 host.files.push(ComposerFile {
                                     id: format!("file-{}", host.added).into(),
                                     name: file.name.clone(),
-                                    meta: Some(if file.folder {
+                                    meta: Some(if folder {
                                         "3 files · 2 KB".into()
                                     } else {
                                         size.into()
                                     }),
-                                    folder: file.folder,
+                                    folder,
                                     ..ComposerFile::default()
                                 });
                             }

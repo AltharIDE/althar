@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Tue, 22 Dec 2026 15:25:39 +0000
-Subject: [PATCH 61/63] Text on Linux is corrected as Skia corrects it, and
+Subject: [PATCH 61/65] Text on Linux is corrected as Skia corrects it, and
  icons aren't
 
 A glyph's coverage went through DirectWrite's contrast and gamma on every
@@ -54,10 +54,10 @@ index 88a550a..ab2532f 100644
              );
          });
 diff --git a/gpui/src/scene.rs b/gpui/src/scene.rs
-index 7233f31..e45c842 100644
+index 01cce1f..103a764 100644
 --- a/gpui/src/scene.rs
 +++ b/gpui/src/scene.rs
-@@ -246,7 +246,7 @@ impl Scene {
+@@ -247,7 +247,7 @@ impl Scene {
          mut sprite: MonochromeSprite,
          mut animation: SpriteAnimation,
      ) {
@@ -66,7 +66,7 @@ index 7233f31..e45c842 100644
          animation.base_color = sprite.color;
          if self.try_insert_primitive(sprite.into()) {
              self.animations.push(animation);
-@@ -700,8 +700,7 @@ impl Scene {
+@@ -705,8 +705,7 @@ impl Scene {
                  PaintOperation::Primitive(primitive) => {
                      // Animation ids index the scene they were inserted into.
                      if let Primitive::MonochromeSprite(sprite) = primitive
@@ -76,7 +76,7 @@ index 7233f31..e45c842 100644
                      {
                          self.insert_animated_sprite(*sprite, *animation);
                      } else {
-@@ -757,7 +756,7 @@ impl Scene {
+@@ -773,7 +772,7 @@ impl Scene {
          // Sorting moved the sprites, so animations learn where theirs ended up.
          if !self.animations.is_empty() {
              for (index, sprite) in self.monochrome_sprites.iter().enumerate() {
@@ -85,7 +85,7 @@ index 7233f31..e45c842 100644
                      animation.sprite_index = index;
                  }
              }
-@@ -1908,14 +1907,37 @@ pub struct MonochromeSprite {
+@@ -1926,14 +1925,37 @@ pub struct MonochromeSprite {
  /// Refers to an animation of the scene a sprite is inserted into.
  ///
  /// A single `u32` so it fits the sprite's existing padding and leaves the
@@ -127,10 +127,10 @@ index 7233f31..e45c842 100644
  
  impl Default for SpriteAnimationId {
 diff --git a/gpui/src/window.rs b/gpui/src/window.rs
-index 94925d1..e57b9ca 100644
+index dec2e3e..01f4f1d 100644
 --- a/gpui/src/window.rs
 +++ b/gpui/src/window.rs
-@@ -6650,7 +6650,7 @@ impl Window {
+@@ -6727,7 +6727,7 @@ impl Window {
  
          let sprite = MonochromeSprite {
              order: 0,
