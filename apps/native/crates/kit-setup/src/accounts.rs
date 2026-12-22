@@ -1,6 +1,6 @@
 //! `setup/Accounts`: the accounts one agent can use, in the order new conversations try them.
 
-use std::rc::Rc;
+use std::{cell::Cell, rc::Rc};
 
 use althar_kit::{
     css::{El, Module, el},
@@ -668,6 +668,7 @@ fn rename_form(
     cx: &mut App,
 ) -> AnyElement {
     let t = &words().kit.setup.accounts;
+    let leaving = renaming.clone();
     let kept = window.use_keyed_state((id.clone(), "value"), cx, |_, _| (name.clone(), false));
     let (_, empty) = kept.read(cx).clone();
     let (submitting, typing) = (kept.clone(), kept);
@@ -685,7 +686,14 @@ fn rename_form(
             cx.notify();
         });
     });
+    // Renaming starts in the field, chosen from the menu, its name chosen whole.
+    let shown = window.use_keyed_state((id.clone(), "shown"), cx, |_, _| false);
+    let asked = Rc::new(Cell::new(!*shown.read(cx)));
+    shown.update(cx, |shown, _| *shown = true);
     let field = Field::new((id.clone(), "field"))
+        .focus_when(asked)
+        .selects_on_focus()
+        .attr("data-own-escape", "")
         .aria_label(t.name_field)
         .default_value(name.to_string())
         .invalid(empty)
@@ -698,6 +706,19 @@ fn rename_form(
         });
     let form = el(&STYLES, "rename")
         .tag("form")
+        .id((id.clone(), "form"))
+        // Escape leaves the name as it was.
+        .on(div()
+            .id((id.clone(), "form"))
+            .on_key_down(move |event, _, cx| {
+                if event.keystroke.key == "escape" {
+                    cx.stop_propagation();
+                    leaving.update(cx, |renaming, cx| {
+                        *renaming = false;
+                        cx.notify();
+                    });
+                }
+            }))
         .child(el(&STYLES, "renameField").tag("input").styling(field))
         .when(empty, |form| {
             form.element(FieldError::new((id, "error"), t.empty_name))

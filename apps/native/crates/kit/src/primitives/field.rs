@@ -9,7 +9,9 @@ use gpui_kit::{
     ParentElement, Pixels, Refineable, RenderOnce, Role, SharedString, Size,
     StatefulInteractiveElement, Style, StyleRefinement, Styled, Subscription, TextStyleRefinement,
     Window,
-    base::input::{Input, InputEditorStyle, InputEvent, InputState, Textarea, TextareaState},
+    base::input::{
+        Input, InputEditorStyle, InputEvent, InputState, SelectAll, Textarea, TextareaState,
+    },
     baseline_in_line, div,
     prelude::FluentBuilder as _,
     px,
@@ -100,6 +102,7 @@ pub struct Field {
     forced: Forced,
     attrs: Vec<(SharedString, SharedString)>,
     given_on: Option<SharedString>,
+    selects: bool,
     /// What the consumer sets on the root, as a `className` or a `style` does.
     style: StyleRefinement,
 }
@@ -133,6 +136,7 @@ impl Field {
             focus_when: None,
             attrs: Vec::new(),
             given_on: None,
+            selects: false,
             forced: forced::take(Kind::new(if area { "textarea" } else { "input" })),
             style: StyleRefinement::default(),
         }
@@ -205,6 +209,12 @@ impl Field {
     /// The words that describe it, as `aria-describedby` points at them: why what's in it will not do.
     pub fn description(mut self, description: impl Into<SharedString>) -> Field {
         self.description = Some(description.into());
+        self
+    }
+
+    /// What it holds chosen whole when [`focus_when`](Field::focus_when) gives it the focus, so typing replaces it.
+    pub fn selects_on_focus(mut self) -> Field {
+        self.selects = true;
         self
     }
 
@@ -471,6 +481,12 @@ impl RenderOnce for Field {
             && !disabled
         {
             kept.focus(cx).focus(window, cx);
+            if self.selects {
+                // Once the line is drawn and has the focus, as `field.select()` follows `focus()`.
+                window.on_next_frame(|window, cx| {
+                    window.dispatch_action(Box::new(SelectAll), cx);
+                });
+            }
         }
         let hovered = window.use_keyed_state((self.id.clone(), "hovered"), cx, |_, _| false);
         let hover = (*hovered.read(cx) || self.forced.hover) && !disabled;
