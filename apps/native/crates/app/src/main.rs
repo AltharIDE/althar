@@ -105,8 +105,12 @@ fn main() {
     // What the services need of the window: what is in front, a notification clicked, what waits.
     let (told, telling) = async_channel::unbounded();
     let window_hooks = Arc::new(WindowHooks::new(told));
+    let (update_told, update_telling) = async_channel::unbounded();
     let services = Services::start(ServicesOptions {
         hooks: Some(window_hooks.clone()),
+        update_changed: Some(Arc::new(move |_| {
+            let _ = update_told.try_send(());
+        })),
         ..ServicesOptions::here(
             started,
             althar_shell::VERSION,
@@ -248,7 +252,14 @@ fn main() {
         let sent = pictures::Sent::default();
         let store = Store::new(data.profile.join("artifacts"));
         pictures::serve(sent.clone(), store, workspaces.clone(), cx);
-        let host: Hosted = Rc::new(window_host::AppHost::new(services.clone(), data, sent, cx));
+        let app_host = Rc::new(window_host::AppHost::new(
+            services.clone(),
+            data,
+            sent,
+            update_telling,
+            cx,
+        ));
+        let host: Hosted = app_host.clone();
         cx.set_global(chrome.double_click());
         let shell = Rc::new(Shell {
             chrome,
@@ -273,6 +284,7 @@ fn main() {
             _hotkey: RefCell::new(None),
             host,
         });
+        app_host.meet(&shell);
         menus::install(packaged(), !packaged(), Rc::new(Act(shell.clone())), cx);
         *shell.edge.borrow_mut() = Some(Edge::start(Rc::new(Act(shell.clone())), in_tray, cx));
         {
@@ -458,7 +470,7 @@ impl MenuDoes for Act {
         self.0.ask_quit(cx);
     }
     fn check_for_updates(&self, cx: &mut App) {
-        self.0.check_for_updates(cx);
+        let _ = self.0.check_for_updates(cx);
     }
     fn bring_forward(&self, cx: &mut App) {
         self.0.forward(cx);

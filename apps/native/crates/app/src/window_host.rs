@@ -2,7 +2,9 @@
 //! system's picker, the repositories found where people keep code, each handed over as a grant and never by its path; the
 //! app's preferences a screen changes; and pages for the person's browser.
 
+use std::cell::RefCell;
 use std::path::{Path, PathBuf};
+use std::rc::{Rc, Weak};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -22,16 +24,17 @@ use althar_shell::system::open::open_external;
 use althar_shell::system::sounds::{SOUNDS, alert_sounds, play_sound};
 use althar_window::host::{
     AddedFrom, ClonePlace, FoundRepositories, FoundRepository, Host, ImageRefused,
-    NotificationsShown, PickFor, StoragePlace,
+    NotificationsShown, PickFor, StoragePlace, UpdateGlance,
 };
 use althar_window::shared::items::files::{Attached, Why};
 use althar_window::shared::items::images::{PictureType, ReadImage, picture_url};
 use althar_window::shared::window::preferences::Preferences;
 use althar_words::words;
 use futures_lite::future::{BoxedLocal, FutureExt};
-use gpui_kit::{App, AsyncApp, PathPromptOptions, SharedString};
+use gpui_kit::{App, AsyncApp, PathPromptOptions, SharedString, Task};
 use serde_json::Value;
 
+use crate::Shell;
 use crate::pictures::Sent;
 
 /// How long the runtime may take to grant a folder: it only keeps it, unless it is still starting.
@@ -61,6 +64,9 @@ pub fn show_appearance(chosen: &str, cx: &mut App) {
     Theme::set(shows, cx);
 }
 
+/// Who hears something move, while they stand.
+type Hearers = Rc<RefCell<Vec<Weak<dyn Fn()>>>>;
+
 pub struct AppHost {
     services: Arc<Services>,
     places: DataPlaces,
@@ -68,18 +74,52 @@ pub struct AppHost {
     found: Arc<FoundIds>,
     /// What the window reads to send, which it draws from its own bytes until the store has them.
     sent: Sent,
+    /// The app itself, once it is made: what quits it, for a restart into an update.
+    shell: RefCell<Weak<Shell>>,
+    /// Who hears the update move, while they stand.
+    update_heard: Hearers,
+    _update: Task<()>,
     cx: AsyncApp,
 }
 
 impl AppHost {
-    pub fn new(services: Arc<Services>, places: DataPlaces, sent: Sent, cx: &App) -> AppHost {
+    /// The window's host; `update` says each time what a window shows of Althar's update changed.
+    pub fn new(
+        services: Arc<Services>,
+        places: DataPlaces,
+        sent: Sent,
+        update: async_channel::Receiver<()>,
+        cx: &App,
+    ) -> AppHost {
+        let update_heard = Hearers::default();
+        let hears = update_heard.clone();
+        let _update = cx.spawn(async move |_| {
+            while update.recv().await.is_ok() {
+                let told: Vec<Rc<dyn Fn()>> = {
+                    let mut hears = hears.borrow_mut();
+                    hears.retain(|one| one.strong_count() > 0);
+                    hears.iter().filter_map(Weak::upgrade).collect()
+                };
+                for one in told {
+                    one();
+                }
+            }
+        });
         AppHost {
+            shell: RefCell::default(),
+            update_heard,
+            _update,
             services,
             places,
             found: Arc::new(FoundIds::default()),
             sent,
             cx: cx.to_async(),
         }
+    }
+
+    /// The app, once it is made.
+    pub(crate) fn meet(&self, shell: &Rc<Shell>) {
+        *self.shell.borrow_mut() = Rc::downgrade(shell);
     }
 
     /// Work that touches the disk or waits on the runtime, off the window's thread.
@@ -402,6 +442,46 @@ impl Host for AppHost {
                 let _ = play_sound(&sound, Path::new(SOUNDS), cfg!(target_os = "macos"));
             })
             .detach();
+    }
+
+    fn update(&self) -> Option<UpdateGlance> {
+        let glance = self.services.updates().glance()?;
+        Some(UpdateGlance {
+            ready: glance.ready,
+            working: glance.working,
+            restarting: glance.restarting,
+            failed: glance.failed,
+        })
+    }
+
+    fn hear_update(&self, told: Weak<dyn Fn()>) {
+        self.update_heard.borrow_mut().push(told);
+    }
+
+    fn restart_into_update(&self) {
+        // Asked from inside a press: done once that is over.
+        let shell = self.shell.borrow().clone();
+        self.cx
+            .spawn(async move |cx| {
+                if let Some(shell) = shell.upgrade() {
+                    cx.update(|cx| shell.restart_into_update(cx));
+                }
+            })
+            .detach();
+    }
+
+    fn check_for_update(&self) -> BoxedLocal<()> {
+        let (shell, cx) = (self.shell.borrow().clone(), self.cx.clone());
+        async move {
+            let checking = shell
+                .upgrade()
+                .map(|shell| cx.update(|cx| shell.check_for_updates(cx)));
+            if let Some(checking) = checking {
+                // Closed, once what it found is said.
+                let _ = checking.recv().await;
+            }
+        }
+        .boxed_local()
     }
 
     fn awake_refused(&self) -> bool {
