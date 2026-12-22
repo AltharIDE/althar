@@ -480,7 +480,7 @@ impl RenderOnce for CloudPage {
                         ),
                 ),
             )
-            .child(el(&TILES, "foot").child(el(&TILES, "danger").styling(leave)))
+            .child(el(&TILES, "foot").element(leave.class(&TILES, "danger")))
     }
 }
 

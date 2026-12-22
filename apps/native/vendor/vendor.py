@@ -83,6 +83,14 @@ CRATES = [
         [],
         [],
     ),
+    # X11's and Wayland's windows and clipboards.
+    (
+        "gpui_platform_linux",
+        "0.3.0",
+        "661f1ddbc3dd778f083f4bdffc931dfc13ad02c6d4c1b6b434c4b85dbcf12f51",
+        [],
+        [],
+    ),
     (
         "gpui_platform_windows",
         "0.3.0",

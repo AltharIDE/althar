@@ -5,7 +5,8 @@
  *
  * A program's code is read in by the page, and the system maps those around it too, so a few functions here and there
  * hold nearly all of it in memory. functions.txt lists those that ran (record.ts); here they are found among what is
- * linked and named to the linker, in the list's order. One that is no longer there, or is new, is left where it was.
+ * linked and named to the linker, in the list's order. One that is new is left where it was, and
+ * a build that has lost half of the list fails.
  */
 import { spawnSync } from 'node:child_process'
 import { readFileSync, writeFileSync } from 'node:fs'
@@ -37,8 +38,9 @@ const found = [...new Set(stdout.split('\n'))].flatMap((symbol) => {
   return place === undefined ? [] : [{ symbol, place }]
 })
 const met = new Set(found.map(({ place }) => place)).size
-if (met === 0) throw new Error('None of the functions listed in functions.txt is in what is linked.')
+// Cargo shows it as a warning of the build, so each says how much of the list still holds.
 console.error(`Side by side: ${found.length} functions, for ${met} of the ${places.size} listed.`)
+if (met < places.size / 2) throw new Error('Less than half of functions.txt is in what is linked: record it anew, `bun run order`.')
 
 const order = join(process.env.TMPDIR ?? tmpdir(), `althar-order-${process.pid}.txt`)
 writeFileSync(

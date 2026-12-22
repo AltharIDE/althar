@@ -7,8 +7,8 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use althar_window::shared::items::model::{
-    Accepting, Message, NewestReads, Queued, Sendings, Session, id_of, is_sending, reading_now,
-    user_message, waiting,
+    Accepting, Message, NewestReads, Queued, Sendings, Session, id_of, is_sending,
+    reading_locally_of, reading_now, user_message, waiting,
 };
 use serde_json::json;
 use thread_fixtures::*;
@@ -328,4 +328,40 @@ fn the_composer_queue_has_what_waits_read_now_while_the_person_sends_or_the_agen
         None
     ));
     assert!(!reading_now(Some(idle), true, true, None));
+}
+
+/// A press shows what was said by its command's id, and the store's message of it comes by an id of its own.
+#[test]
+fn a_message_of_a_press_keeps_its_identity_and_is_being_read_until_a_session_claims_it_or_none_comes()
+ {
+    let said = |id: &str, input: serde_json::Value| -> althar_contract::ThreadItem {
+        serde_json::from_value(json!({
+            "id": id, "kind": "user_message", "sequence": 3, "agentId": null,
+            "createdAt": "2026-06-10T10:00:00.000Z",
+            "content": { "text": "Why does it wait?", "links": [], "pictures": [], "files": [] },
+            "input": input,
+        }))
+        .unwrap_or_else(|failed| panic!("a message: {failed}"))
+    };
+    let mut sendings = Sendings::default();
+    let copy = said(
+        "cmd-1",
+        json!({ "state": "delivered", "interrupting": false }),
+    );
+    let waits = said("m-9", json!({ "state": "queued", "interrupting": false }));
+    let now = [held(1), waits.clone()];
+    sendings.followed(&[held(1), copy], &now);
+    assert_eq!(sendings.message_move(&waits), "message:cmd-1");
+    // No session yet, and the runtime takes it now: it shows as being read, never as queued.
+    let accepting = Some(Accepting::Now);
+    let queued = |sendings: &Sendings| {
+        let shown = sendings.queue_shown(None, true, accepting, &now);
+        sendings.queued_of(&now, shown, reading_locally_of(None, accepting, false))
+    };
+    assert_eq!(queued_text(&queued(&sendings)), Vec::<&str>::new());
+    // None came: it waits in the queue, moved by the same.
+    sendings.release(&["message:cmd-1".to_owned()]);
+    let waiting = queued(&sendings);
+    assert_eq!(queued_text(&waiting), ["Why does it wait?"]);
+    assert_eq!(waiting[0].r#move, "message:cmd-1");
 }
