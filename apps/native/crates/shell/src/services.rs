@@ -544,6 +544,21 @@ impl Services {
             .and_then(|value| work_in(&value))
     }
 
+    /// Tells the runtime a folder the person chose, and gives the grant the window opens it by (Electron's
+    /// `runtime.allowFolder`), waiting at most `wait`; none where the runtime isn't there or refused it. Blocking.
+    pub fn allow_folder(&self, path: &Path, wait: Duration) -> Option<String> {
+        let runtime = self.runtime()?;
+        let path = path.to_str()?.to_owned();
+        self.asks
+            .ask_value(
+                |request_id| ToRuntime::AllowFolder { request_id, path },
+                |message| runtime.post(message),
+                wait,
+            )?
+            .as_str()
+            .map(str::to_owned)
+    }
+
     /// The person changed a preference (Settings' `set`): the system, attention and the runtime follow, as main's
     /// `changed` has them.
     pub fn preference_changed(&self, key: &str, now: &AppPreferences, packaged: bool) {

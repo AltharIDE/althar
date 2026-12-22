@@ -27,6 +27,8 @@ use gpui_kit::{
 use super::style::{self, EDGE, GAP, colour, theme};
 use super::{Goes, Going, HomeScreen, Live, ProjectScreen, SettingsScreen, ThreadScreen};
 use crate::features::finder::screen::FinderOverlay;
+use crate::features::start::screen::StartScreen;
+use crate::host::Hosted;
 use crate::model::Scope;
 use crate::models::home::name_of;
 use crate::navigation::tabs::{self, TabPlace, Tabs};
@@ -115,6 +117,10 @@ pub struct WindowView {
     tabs: Tabs,
     /// What the window keeps on disk, for the screens that keep the person's habits (the board's lanes and order).
     saved: Saved,
+    /// What the screens ask of the app itself.
+    host: Hosted,
+    /// The first screen, while this computer has no project yet, and over the one made on its way until it opens it.
+    start: Option<(Entity<StartScreen>, Subscription)>,
     /// Which project's coordinator is asked for, in each workspace: Home says words to one, its project's screen takes
     /// them.
     coordinators: HashMap<String, Coordinators>,
@@ -150,6 +156,7 @@ impl WindowView {
     pub fn new(
         workspaces: Rc<Workspaces>,
         saved: Saved,
+        host: Hosted,
         cx: &mut Context<WindowView>,
     ) -> WindowView {
         let me = cx.entity().downgrade();
@@ -177,6 +184,8 @@ impl WindowView {
             navigator: Navigator::new(),
             tabs: Tabs::new(saved.clone()),
             saved,
+            host,
+            start: None,
             coordinators: HashMap::new(),
             finders: HashMap::new(),
             screens: HashMap::new(),
@@ -283,6 +292,12 @@ impl WindowView {
             }
             None => false,
         };
+        // Gone elsewhere from the first screen, its project made: it is over.
+        if !matches!(place.at, At::Home { .. })
+            && let Some((start, _)) = &self.start
+        {
+            start.clone().update(cx, |start, cx| start.left(cx));
+        }
         let now = self.now(cx);
         self.keep_tab(&place, cx);
         self.navigator.go(place, now, ready);
@@ -536,10 +551,54 @@ impl WindowView {
     /// The store moved, or a screen with it: a place opening may show now, and the first screen may be drawn.
     fn moved(&mut self, cx: &mut Context<WindowView>) {
         self.seed_tabs(cx);
+        self.begin(cx);
         if self.navigator.opening() {
             self.look(cx);
         }
         self.first_screen(cx);
+    }
+
+    /// The first screen, made once this computer's projects are read and there is none, and let go once it is over.
+    fn begin(&mut self, cx: &mut Context<WindowView>) {
+        if let Some((start, _)) = &self.start {
+            if start.read(cx).ended() {
+                self.start = None;
+                cx.notify();
+            }
+            return;
+        }
+        // Not ported: a person with no project but chats with none has the home (`useChatsKept`).
+        if self.navigator.asked().workspace != HERE
+            || self
+                .projects_of(HERE, cx)
+                .is_none_or(|projects| !projects.is_empty())
+        {
+            return;
+        }
+        let Some(live) = self.live_of(HERE).cloned() else {
+            return;
+        };
+        let (host, goes, saved) = (self.host.clone(), self.goes.clone(), self.saved.clone());
+        let start = cx.new(|cx| StartScreen::new(live, host, goes, saved, cx));
+        let observing = cx.observe(&start, |this: &mut WindowView, _, cx| this.moved(cx));
+        self.start = Some((start, observing));
+        cx.notify();
+    }
+
+    /// The first screen, where the window is on it: this computer's home, before there is a project.
+    pub fn starting(&self) -> Option<&Entity<StartScreen>> {
+        let asked = self.navigator.asked();
+        (asked.workspace == HERE && matches!(asked.at, At::Home { .. }))
+            .then_some(self.start.as_ref())
+            .flatten()
+            .map(|(start, _)| start)
+    }
+
+    /// The window came back to the front.
+    pub fn came_forward(&self, cx: &App) {
+        if let Some(start) = self.starting() {
+            start.read(cx).came_forward();
+        }
     }
 
     fn look(&mut self, cx: &mut Context<WindowView>) {
@@ -572,7 +631,8 @@ impl WindowView {
             .navigator
             .shown()
             .and_then(|key| self.screens.get(key))
-            .is_some_and(|screen| screen.ready(cx));
+            .is_some_and(|screen| screen.ready(cx))
+            || self.starting().is_some();
         if shown && let Some(then) = self.first_screen.take() {
             cx.defer(then);
         }
@@ -1027,6 +1087,10 @@ impl Render for WindowView {
         let workspace = self.navigator.asked().workspace.clone();
         if let Some(opening) = self.opening(&workspace) {
             return root.child(opening);
+        }
+        // Before there is a project the window is all page.
+        if let Some(start) = self.starting() {
+            return root.child(start.clone());
         }
         // Where the bar has the workspaces' chip, it says these itself, with Reconnect beside it.
         let standing = self

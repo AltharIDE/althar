@@ -15,10 +15,11 @@ use althar_kit::{
     aria::{Aria, AriaExt as _},
     control::focus_handle,
     css::{El, Module, State, el},
+    dom::focus_quietly,
     forced::{self, Kind},
     foundations::{Icon, IconName, device::device, mod_key},
     observe::Observe as _,
-    primitives::{Button, ButtonSize, Path, Pressable, spoken_path},
+    primitives::{Button, ButtonSize, Path, Pressable, after_frame, spoken_path},
     theme::colour,
 };
 use althar_words::{types::RepositoryPickText, words};
@@ -104,6 +105,7 @@ pub struct RepositoryPick {
     props: RepositoryPickProps,
     on_pick: Option<Pick>,
     on_add: Option<Add>,
+    focus_when: Option<Rc<Cell<bool>>>,
     style: StyleRefinement,
 }
 
@@ -114,6 +116,7 @@ impl RepositoryPick {
             props: RepositoryPickProps::default(),
             on_pick: None,
             on_add: None,
+            focus_when: None,
             style: StyleRefinement::default(),
         }
     }
@@ -135,6 +138,13 @@ impl RepositoryPick {
     /// Asks for a folder to add; without it, only those found are offered.
     pub fn on_add(mut self, on_add: impl Fn(&mut Window, &mut App) + 'static) -> RepositoryPick {
         self.on_add = Some(Rc::new(on_add));
+        self
+    }
+
+    /// Focus goes into its field as it is next drawn after `asked` is set, where there is anything to find; drawing it
+    /// puts `asked` back.
+    pub fn focus_when(mut self, asked: Rc<Cell<bool>>) -> RepositoryPick {
+        self.focus_when = Some(asked);
         self
     }
 }
@@ -178,6 +188,12 @@ impl RenderOnce for RepositoryPick {
         });
         let typed: SharedString = find.read(cx).value();
         let field_focus: FocusHandle = find.read(cx).focus_handle(cx);
+        if self.focus_when.is_some_and(|asked| asked.take()) && !disabled {
+            let field = field_focus.clone();
+            after_frame(window, cx, move |window, cx| {
+                focus_quietly(&field, None, window, cx);
+            });
+        }
         let shown: Vec<&RepositoryChoice> = repositories
             .iter()
             .flatten()
