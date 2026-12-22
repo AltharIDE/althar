@@ -53,10 +53,9 @@ use crate::features::browser::host::{opens, reopens};
 use crate::features::browser::opener::{ConversationRuns, PageRun, run_cards_of};
 use crate::features::canvases::arrivals::Arrivals;
 use crate::features::canvases::model::OpenCanvas;
-use crate::features::canvases::opening::ask_to_open;
 use crate::features::canvases::view::{CanvasDraft, CanvasScreen};
 use crate::features::task::composer_view::{AsideParts, RUNS, merging_back, merging_pills};
-use crate::features::task::screen::{TaskScreen, open_artifacts};
+use crate::features::task::screen::{TaskScreen, opens_artifact};
 use crate::features::team::ChangesTeam;
 use crate::models::Earlier;
 use crate::navigation::{At, Place, place::ProjectSearch};
@@ -704,11 +703,15 @@ impl TalkScreen {
             key: self.model.draft().to_owned(),
         };
         let (live, me) = (self.live.clone(), cx.weak_entity());
+        let (goes, artifact) = (self.goes.clone(), id.clone());
+        let (workspace, project) = (self.model.workspace().id.clone(), self.project_id.clone());
         let screen = cx.new(|cx| {
             let close = move |_: &mut Window, cx: &mut App| {
                 let _ = me.update(cx, |this, cx| this.set_beside(None, cx));
             };
-            CanvasScreen::new(live, open, Some(draft), close, cx)
+            CanvasScreen::new(live, open, Some(draft), close, cx).on_artifact(move |_, cx| {
+                opens_artifact(&goes, &workspace, project.clone(), &artifact, cx)
+            })
         });
         self.set_beside(Some(screen.into()), cx);
         self.canvas = Some(id);
@@ -818,8 +821,7 @@ impl TalkScreen {
                 artifact,
             } => {
                 let workspace = model.workspace().id.clone();
-                ask_to_open(&workspace, &project_id, &artifact);
-                open_artifacts(&self.goes, &workspace, project_id, cx);
+                opens_artifact(&self.goes, &workspace, project_id, &artifact, cx);
             }
             // A task's own: none of these is in the coordinator's thread.
             ThreadAct::TrustBot(_)

@@ -656,11 +656,15 @@ impl TaskScreen {
             key: self.model.draft().to_owned(),
         };
         let (live, me) = (self.live.clone(), cx.weak_entity());
+        let (goes, workspace, artifact) = (self.goes.clone(), self.workspace.clone(), id.clone());
+        let project = self.project.clone().unwrap_or_default();
         let screen = cx.new(|cx| {
             let close = move |_: &mut Window, cx: &mut App| {
                 let _ = me.update(cx, |this, cx| this.set_beside(None, cx));
             };
-            CanvasScreen::new(live, open, Some(draft), close, cx)
+            CanvasScreen::new(live, open, Some(draft), close, cx).on_artifact(move |_, cx| {
+                opens_artifact(&goes, &workspace, project.clone(), &artifact, cx)
+            })
         });
         self.set_beside(Some(screen.clone().into()), cx);
         self.canvas = Some(id);
@@ -1014,8 +1018,7 @@ impl TaskScreen {
                 project_id,
                 artifact,
             } => {
-                ask_to_open(&self.workspace, &project_id, &artifact);
-                open_artifacts(&self.goes, &self.workspace, project_id, cx);
+                opens_artifact(&self.goes, &self.workspace, project_id, &artifact, cx);
             }
         }
         cx.notify();
@@ -3131,6 +3134,18 @@ pub fn open_artifacts(goes: &Goes, workspace: &str, project_id: String, cx: &mut
         },
     );
     goes.go(place, cx);
+}
+
+/// Opens an artifact as itself, in its project's artifacts.
+pub fn opens_artifact(
+    goes: &Goes,
+    workspace: &str,
+    project_id: String,
+    artifact: &str,
+    cx: &mut App,
+) {
+    ask_to_open(workspace, &project_id, artifact);
+    open_artifacts(goes, workspace, project_id, cx);
 }
 
 /// The task's window: its bar, the face under it, and what is open over both.

@@ -43,11 +43,20 @@ test('a lead draws the project’s canvases, the person comments, the lead draws
     await expect(page.getByRole('button', { name: 'Open Checkout funnel beside the conversation' })).toBeVisible()
     const panel = page.getByRole('complementary', { name: 'Sign-in page' })
     await expect(panel).toBeVisible()
-    // Its name and close float on the page, drawn in its own view: never in the task's header, and no head of its own.
-    await expect(page.getByRole('button', { name: 'Close the panel' })).toHaveCount(0)
-    await expect(page.getByRole('button', { name: 'Open Sign-in page', exact: true })).toHaveCount(0)
+    // Its name and close float on the page: never in the task's header, and no head of its own. Electron's page is a view
+    // over the window, so its chip is drawn in the page; the native window draws its own over the page.
+    const chipInPage = app.kind === 'electron'
+    const close = panel.getByRole('button', { name: 'Close the panel' })
+    const chipDrawn = () =>
+      chipInPage
+        ? expect.poll(() => canvas.run<boolean>(`document.querySelector('althar-chip')?.hidden === false`).catch(() => false)).toBe(true)
+        : expect(close).toBeVisible()
     await expect.poll(() => canvas.shown()).not.toBeNull()
-    await expect.poll(() => canvas.run<boolean>(`document.querySelector('althar-chip')?.hidden === false`).catch(() => false)).toBe(true)
+    await chipDrawn()
+    if (chipInPage) {
+      await expect(page.getByRole('button', { name: 'Close the panel' })).toHaveCount(0)
+      await expect(page.getByRole('button', { name: 'Open Sign-in page', exact: true })).toHaveCount(0)
+    }
 
     // It is a view of its own at its version's address, in the project's canvas partition, its style from a file beside it.
     await expect.poll(async () => (await canvas.shown())?.address).toMatch(/^althar-canvas:\/\/[0-9a-f]{32}\/v1\/$/)
@@ -77,15 +86,21 @@ test('a lead draws the project’s canvases, the person comments, the lead draws
         document.getElementById('tip').showPopover()
         document.getElementById('modal').showModal()
       })()`)
-    await expect
-      .poll(() =>
-        canvas.run<boolean>(`document.querySelector('#modal > althar-chip')?.matches(':popover-open') === true`).catch(() => false),
-      )
-      .toBe(true)
+    if (chipInPage)
+      await expect
+        .poll(() =>
+          canvas.run<boolean>(`document.querySelector('#modal > althar-chip')?.matches(':popover-open') === true`).catch(() => false),
+        )
+        .toBe(true)
+    else await expect(close).toBeVisible()
     await canvas.screenshot({ path: 'test-results/canvas-page-modal.png' }, panel)
     // The modal closed, the chip comes back out over the page's popover; opened again, back in it.
-    const chipIn = (where: string) =>
-      expect.poll(() => canvas.run<boolean>(`document.querySelector('${where} > althar-chip') !== null`).catch(() => false)).toBe(true)
+    // The native window's chip is over the page, whatever it opens: there, what it opens is waited for.
+    const chipIn = async (where: string) => {
+      const there = chipInPage ? `document.querySelector('${where} > althar-chip') !== null` : `document.querySelector('${where}') !== null`
+      await expect.poll(() => canvas.run<boolean>(there).catch(() => false)).toBe(true)
+      if (!chipInPage) await expect(close).toBeVisible()
+    }
     await canvas.run(`document.getElementById('modal').close()`)
     await chipIn('html')
     await canvas.run(`document.getElementById('modal').showModal()`)
@@ -106,6 +121,7 @@ test('a lead draws the project’s canvases, the person comments, the lead draws
     await canvas.run(`document.getElementById('second').setAttribute('open', 'still')`)
     await chipIn('#first')
     const pressClose = async () => {
+      if (!chipInPage) return close.click()
       const chipBox = await canvas.run<{ readonly right: number; readonly top: number; readonly height: number }>(
         `(() => { const r = document.querySelector('althar-chip').getBoundingClientRect(); return { right: r.right, top: r.top, height: r.height } })()`,
       )
@@ -117,7 +133,8 @@ test('a lead draws the project’s canvases, the person comments, the lead draws
     // chip still goes inside the topmost, and its close still closes the canvas.
     await page.getByRole('button', { name: 'Open Sign-in page beside the conversation' }).click()
     await expect(panel).toBeVisible()
-    await expect.poll(() => canvas.run<boolean>(`document.querySelector('althar-chip')?.hidden === false`).catch(() => false)).toBe(true)
+    await chipDrawn()
+    await expect.poll(() => canvas.shown()).not.toBeNull()
     await canvas.reloadWith(
       `addEventListener('DOMContentLoaded', () => {
       const whole = 'width:100vw;height:100vh;max-width:none;max-height:none;margin:0;border:0'
@@ -235,8 +252,9 @@ test('a lead draws the project’s canvases, the person comments, the lead draws
     const words = chat.getByPlaceholder('Ask about it, or say what to change')
     await words.click()
     await words.fill('Make the button calmer.')
-    await words.press('Enter')
-    await expect(chat.getByText('Make the button calmer.')).toBeVisible()
+    // Its chat may be ready by now, its own composer in the place of the first with what was written, and the caret.
+    await page.keyboard.press('Enter')
+    await expect(chat.getByRole('article', { name: 'You' }).filter({ hasText: 'Make the button calmer.' })).toBeVisible()
     await expect(chat.getByPlaceholder('Ask about it, or say what to change')).toHaveCount(0)
     await expect(page.getByRole('complementary', { name: 'Sign-in page' })).toBeVisible()
     await canvas.screenshot({ path: 'test-results/canvas-artifact-chat.png' })
@@ -287,8 +305,9 @@ test('a coordinator aside opens canvases and files over the board', async () => 
     const doc = page.getByRole('complementary', { name: 'Sign-in, three directions' })
     await expect(doc.getByRole('button', { name: 'Open Sign-in, three directions', exact: true })).toBeVisible()
     const thread = page.getByRole('region', { name: 'Thread', exact: true })
-    const answer = thread.getByRole('paragraph').filter({ hasText: 'The repository also has' })
-    const readme = answer.getByRole('button', { name: 'Open README.md', exact: true })
+    // In the answer that has just come, the thread's last.
+    await expect(thread.getByText(/The repository also has/)).toBeVisible()
+    const readme = thread.getByRole('button', { name: 'Open README.md', exact: true }).last()
     await expect(readme).toBeVisible()
     await expect(thread).not.toHaveAttribute('aria-busy', 'true')
     await readme.scrollIntoViewIfNeeded()
