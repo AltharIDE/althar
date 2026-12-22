@@ -122,6 +122,13 @@ pub fn set_up(profile: &Path, cx: &mut App) {
     });
 }
 
+/// Has pages reach runs on workers through this computer's runtime.
+pub fn reach_through(runtime: Arc<Runtime>) {
+    if let Some(beside) = CORE.get().and_then(|core| core.beside.as_ref()) {
+        beside.set_tunnels(crate::tunnels::tunnels(runtime));
+    }
+}
+
 /// What fetches CEF into `data`, where this platform has one.
 fn installer(data: &Path) -> Option<Installer> {
     let pin = this_pin()?.clone();

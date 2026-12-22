@@ -35,6 +35,7 @@ mod places;
 mod quitting;
 mod signals;
 mod tray;
+mod tunnels;
 mod updating;
 mod zoom;
 
@@ -525,6 +526,7 @@ impl Shell {
         };
         if !cx.has_global::<pages::Pages>() {
             pages::set_up(&Places::here().profile, cx);
+            pages::reach_through(self.here.runtime().clone());
         }
         let shell = self.clone();
         let opening = gpui_kit::open_window(options, cx, move |window, cx| {

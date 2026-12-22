@@ -21,6 +21,9 @@ sha2 = "=0.11.3"
 tar = "=0.4.47"
 # The shell's HTTP client: the app hands in an agent that goes through the system's proxy and trusts its certificates
 # (althar_shell::net::agent_for); a test hands in a plain one.
+getrandom = "=0.4.4"
+# A request's head and an answer's, through the tunnel to a run on a worker (`tunnels::loopback`).
+httparse = "=1.10.1"
 url = "=2.5.9"
 ureq = { version = "=3.6.0", default-features = false }
 

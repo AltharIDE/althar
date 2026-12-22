@@ -947,6 +947,228 @@ fn the_runtime_s_page_calls_are_carried_out_on_its_owner_s_page() {
     web.stop();
 }
 
+/// A page reaches a run on a worker through its tunnel: the page, what it reads, where its app sends it on and its live
+/// reload's WebSocket carry the tunnel's secret, back and forward and all; a site elsewhere that points at the tunnel gets
+/// nothing of it; and it closes with the page.
+#[test]
+fn a_page_reaches_a_run_on_a_worker_through_a_tunnel_of_its_own() {
+    use althar_web::beside::{Beside, PageMove};
+    use althar_web::tunnels::Tunnels;
+    use althar_web::tunnels::loopback::{OpenFailed, Whole, Worker, WorkerSocket};
+    use std::io::{Read, Write};
+    use std::net::TcpStream;
+
+    /// The run is what listens on this port here.
+    struct Here(u16);
+    impl Worker for Here {
+        fn open(&self) -> Result<WorkerSocket, OpenFailed> {
+            let socket = TcpStream::connect(("127.0.0.1", self.0)).unwrap();
+            let (read, close) = (socket.try_clone().unwrap(), socket.try_clone().unwrap());
+            Ok(WorkerSocket {
+                read: Box::new(read),
+                write: Box::new(socket),
+                close: Arc::new(move || {
+                    let _ = close.shutdown(std::net::Shutdown::Both);
+                }),
+            })
+        }
+        fn whole(&self, _: &str, _: &str) -> Option<Result<Whole, OpenFailed>> {
+            None
+        }
+    }
+
+    let cache = tempfile::tempdir().unwrap();
+    let Some(web) = web_for("tunnel", cache.path()) else {
+        eprintln!("skipped: ALTHAR_CEF_DIR doesn't hold CEF");
+        return;
+    };
+    // The run's app: `/` goes on to `/app`, which reads a script and opens a WebSocket.
+    let (server, port) = listener();
+    let asked: Arc<Mutex<Vec<String>>> = Arc::default();
+    let hearing = asked.clone();
+    std::thread::spawn(move || {
+        for stream in server.incoming() {
+            let Ok(mut stream) = stream else { continue };
+            let asked = hearing.clone();
+            std::thread::spawn(move || {
+                loop {
+                    let mut head = Vec::new();
+                    let mut byte = [0u8; 1];
+                    while !head.ends_with(b"\r\n\r\n") {
+                        match stream.read(&mut byte) {
+                            Ok(1) => head.push(byte[0]),
+                            _ => return,
+                        }
+                    }
+                    let head = String::from_utf8_lossy(&head).into_owned();
+                    let path = head.split(' ').nth(1).unwrap_or("/").to_owned();
+                    asked.lock().unwrap().push(path.clone());
+                    let (kind, body) = match path.as_str() {
+                        "/" => {
+                            let _ = stream.write_all(
+                                b"HTTP/1.1 302 Found\r\nLocation: /app\r\nContent-Length: 0\r\n\r\n",
+                            );
+                            continue;
+                        }
+                        "/hmr" => {
+                            let key = head
+                                .lines()
+                                .find_map(|line| {
+                                    let (name, value) = line.split_once(':')?;
+                                    name.eq_ignore_ascii_case("sec-websocket-key")
+                                        .then(|| value.trim().to_owned())
+                                })
+                                .unwrap_or_default();
+                            // The one key a page may be sent this accept for is worked out by the page's own: SHA-1.
+                            let accept = accept_of(&key);
+                            let _ = write!(
+                                stream,
+                                "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Accept: {accept}\r\n\r\n"
+                            );
+                            let _ = stream.write_all(b"\x81\x02ok");
+                            let _ = stream.read(&mut byte);
+                            return;
+                        }
+                        "/app.js" => (
+                            "text/javascript",
+                            "document.title='ran';new WebSocket(location.origin.replace('http','ws')+'/hmr').onmessage=e=>document.title+=' and heard '+e.data",
+                        ),
+                        _ => (
+                            "text/html",
+                            "<title>App</title><script type=module src=/app.js></script>",
+                        ),
+                    };
+                    let _ = write!(
+                        stream,
+                        "HTTP/1.1 200 OK\r\nContent-Type: {kind}\r\nContent-Length: {}\r\n\r\n{body}",
+                        body.len()
+                    );
+                }
+            });
+        }
+    });
+    let beside = Beside::new(web.clone(), String::new());
+    beside.set_tunnels(Tunnels::new(move |_| Arc::new(Here(port))));
+    let owner = "task_0123456789abcdef0123456789abcdef";
+    let run = "althar-preview://proc_0123456789abcdef0123456789abcdef.proj_0123456789abcdef0123456789abcdef/";
+    let until = |what: &str, there: &dyn Fn(&str, &str) -> bool| -> (String, String) {
+        let by = Instant::now() + WAIT;
+        loop {
+            let state = beside.state(owner);
+            if let Some(state) = &state
+                && !state.loading
+                && there(&state.address, &state.title)
+            {
+                return (state.address.clone(), state.title.clone());
+            }
+            assert!(Instant::now() < by, "{what}: {state:?}");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    };
+    beside.person_open(owner, run).unwrap();
+    let (address, _) = until("the run", &|_, title| title == "ran and heard ok");
+    assert!(address.starts_with("http://127.0.0.1:") && address.ends_with("/app"));
+    let tunnel = address.trim_end_matches("/app").to_owned();
+
+    // A site elsewhere, whose link to the tunnel gets nothing of it: refused there.
+    let link = format!("<title>Site</title><a id=in href='{tunnel}/linked'>in</a>");
+    let site = serve(Box::leak(link.into_boxed_str()));
+    beside.person_open(owner, &site).unwrap();
+    until("the site", &|_, title| title == "Site");
+    let page = beside.page_of(owner).unwrap();
+    let devtools = web.devtools(page).unwrap();
+    let evaluate = |script: &str| {
+        devtools
+            .call(
+                "Runtime.evaluate",
+                json!({ "expression": script, "returnByValue": true, "awaitPromise": true, "userGesture": true }),
+                WAIT,
+            )
+            .unwrap()["result"]["value"]
+            .clone()
+    };
+    let before = asked.lock().unwrap().len();
+    // Refused by the tunnel, so the run's app never hears of either.
+    evaluate(&format!(
+        "fetch('{tunnel}/read',{{mode:'no-cors'}}).catch(()=>0)"
+    ));
+    evaluate("document.getElementById('in').click()");
+    until("refused", &|address, _| address.ends_with("/linked"));
+    assert_eq!(asked.lock().unwrap()[before..], [] as [String; 0]);
+
+    // Back to the run by the bar, as Althar's own move.
+    beside.person_open(owner, &format!("{tunnel}/app")).unwrap();
+    until("typed", &|_, title| title == "ran and heard ok");
+    beside.person_move(owner, PageMove::Reload);
+    std::thread::sleep(Duration::from_millis(300));
+    until("again", &|_, title| title == "ran and heard ok");
+
+    beside.close(owner);
+    let host = tunnel.trim_start_matches("http://").to_owned();
+    let by = Instant::now() + WAIT;
+    while TcpStream::connect(&host).is_ok() {
+        assert!(Instant::now() < by, "the tunnel stayed open");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    web.stop();
+}
+
+/// What a WebSocket's server answers its page's key with (RFC 6455).
+fn accept_of(key: &str) -> String {
+    let bytes = sha1(format!("{key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11").as_bytes());
+    base64::engine::general_purpose::STANDARD.encode(bytes)
+}
+
+/// SHA-1, which a WebSocket's handshake is made with and nothing else here is.
+fn sha1(message: &[u8]) -> [u8; 20] {
+    let mut hash: [u32; 5] = [
+        0x6745_2301,
+        0xefcd_ab89,
+        0x98ba_dcfe,
+        0x1032_5476,
+        0xc3d2_e1f0,
+    ];
+    let mut padded = message.to_vec();
+    padded.push(0x80);
+    while padded.len() % 64 != 56 {
+        padded.push(0);
+    }
+    padded.extend((message.len() as u64 * 8).to_be_bytes());
+    for block in padded.chunks(64) {
+        let mut words = [0u32; 80];
+        for (word, bytes) in words.iter_mut().zip(block.chunks(4)) {
+            *word = u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
+        }
+        for at in 16..80 {
+            words[at] =
+                (words[at - 3] ^ words[at - 8] ^ words[at - 14] ^ words[at - 16]).rotate_left(1);
+        }
+        let [mut a, mut b, mut c, mut d, mut e] = hash;
+        for (at, word) in words.iter().enumerate() {
+            let (mix, add) = match at / 20 {
+                0 => ((b & c) | (!b & d), 0x5a82_7999),
+                1 => (b ^ c ^ d, 0x6ed9_eba1),
+                2 => ((b & c) | (b & d) | (c & d), 0x8f1b_bcdc_u32),
+                _ => (b ^ c ^ d, 0xca62_c1d6),
+            };
+            let next = (a.rotate_left(5))
+                .wrapping_add(mix)
+                .wrapping_add(e)
+                .wrapping_add(add)
+                .wrapping_add(*word);
+            (e, d, c, b, a) = (d, c, b.rotate_left(30), a, next);
+        }
+        for (sum, part) in hash.iter_mut().zip([a, b, c, d, e]) {
+            *sum = sum.wrapping_add(part);
+        }
+    }
+    let mut out = [0u8; 20];
+    for (bytes, word) in out.chunks_mut(4).zip(hash) {
+        bytes.copy_from_slice(&word.to_be_bytes());
+    }
+    out
+}
+
 /// What a page holds is said for assistive technology once something listens: its parts by role and name, where they show,
 /// what changes in them as it changes, and nothing once nothing listens.
 #[test]
@@ -1132,8 +1354,13 @@ fn a_page_drags_what_it_has_and_takes_files_dropped_on_it() {
     };
 
     // The button held, words are selected as the pointer passes over them.
-    pull((21.0, 150.0), (143.0, 150.0));
-    mouse(MouseKind::Up, 143.0, 150.0);
+    // To just inside their end, which each system's own font puts elsewhere: past it, the nearest place is the tray's.
+    let end = evaluate("words.getBoundingClientRect().right")
+        .as_f64()
+        .unwrap() as f32
+        - 2.0;
+    pull((21.0, 150.0), (end, 150.0));
+    mouse(MouseKind::Up, end, 150.0);
     until("selected", "getSelection().toString()", "one two three");
     evaluate("getSelection().removeAllRanges()");
 

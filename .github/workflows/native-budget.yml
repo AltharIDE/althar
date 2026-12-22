@@ -55,6 +55,10 @@ jobs:
       - run: cargo build --locked --release -p althar-native --features test-hooks
       - run: bun run build
         working-directory: apps/desktop
+      # The driver reads the store with `node:sqlite`, which the Bun the repository is pinned to lacks.
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
       - name: Electron
         run: sudo -E env "PATH=$PATH" "HOME=$HOME" bun run budget ${{ matrix.scenario }} --settle 40 --samples 3 --shots
       - name: The native app

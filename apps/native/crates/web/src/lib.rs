@@ -10,8 +10,9 @@
 //! # What Electron did that isn't here yet
 //!
 //! - From pages.ts: the comment overlay's marks and pins, what an action set going (`aftermath`), network logs
-//!   beyond failed loads, refusals and downloads, and the worker previews and tunnels (`workerPreview*.ts`,
-//!   `workerTunnels.ts`, which go through the workspace's connection). Here: the agents' calls, yielding to the
+//!   beyond failed loads, refusals and downloads, and the run a page on a tunnel shows. Runs on workers are reached
+//!   through [`tunnels`]; the window a run opens in for a workspace on another computer (`workerPreview.ts`) isn't here.
+//!   Here: the agents' calls, yielding to the
 //!   person, dialogs, the viewport's emulation (a device's size, drawn smaller to fit its place in the window),
 //!   console logs, sleep and wake, downloads refused and offered to the person's browser, permissions refused, each
 //!   owner's profile on disk, and what the person does from the page's bar ([`beside::Beside::state`] and the calls
@@ -91,4 +92,5 @@ pub mod process;
 pub mod protocol;
 pub mod rules;
 pub mod shots;
+pub mod tunnels;
 pub mod web;
