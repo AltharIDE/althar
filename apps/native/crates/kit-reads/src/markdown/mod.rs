@@ -113,6 +113,7 @@ pub struct Markdown {
     props: MarkdownProps,
     file: Option<Rc<MarkdownFile>>,
     marks: Option<Rc<MarkdownMarks>>,
+    class: Option<(&'static Module, &'static str)>,
     style: StyleRefinement,
 }
 
@@ -135,8 +136,16 @@ impl Markdown {
             props,
             file: None,
             marks: None,
+            class: None,
             style: StyleRefinement::default(),
         }
+    }
+
+    /// A class of the consumer's module on its root, as its `className`: what it sets of the type is what the words
+    /// inherit.
+    pub fn class(mut self, module: &'static Module, class: &'static str) -> Markdown {
+        self.class = Some((module, class));
+        self
     }
 
     /// Only the top-level blocks from `from` up to `to`.
@@ -216,6 +225,9 @@ impl RenderOnce for Markdown {
             .when(self.file.is_some(), |root| root.class(&STYLES, "file"))
             .when(props.streaming, |root| root.attr("aria-busy", "true"))
             .refine(&self.style);
+        if let Some((module, class)) = self.class {
+            root = root.class(module, class);
+        }
         match &self.marks {
             None => {
                 for block in &blocks[from..to] {
