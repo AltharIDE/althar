@@ -23,11 +23,12 @@ use althar_kit_chrome::abandon_task::{
 };
 use althar_kit_chrome::attach_pull_request::{AttachPullRequest, AttachPullRequestProps};
 use althar_kit_chrome::back_crumb::{BackCrumb, BackCrumbProps};
-use althar_kit_chrome::task_header::{TaskHeader, TaskHeaderProps, TaskHeaderStep};
+use althar_kit_chrome::task_header::{HeaderWaits, TaskHeader, TaskHeaderProps, TaskHeaderStep};
 use althar_kit_chrome::task_menu::{
     AllowEverythingProps, ConflictsProps, ShelfProps, ShelfTo, TaskConflicts, TaskMenu,
     TaskMenuHandlers, TaskMenuProps,
 };
+use althar_kit_chrome::task_waits::{TaskWaitedBy, WaitedByTask, WaitsForTask};
 use althar_kit_chrome::title_bar::{Lights, TitleBar, TitleBarProps};
 use althar_kit_outputs::{NoOutputs, NoOutputsProps};
 use althar_kit_reads::shell::ThreadShellProvider;
@@ -60,6 +61,7 @@ use super::standing::{
     waits_as_read,
 };
 use super::stuck_view::StuckBy;
+use crate::features::team::{ChangeTeam, team_change_of, view::team_dialog};
 use crate::models::{Earlier, task_of_thread};
 use crate::navigation::Place;
 use crate::shared::calls::reply_of;
@@ -68,6 +70,7 @@ use crate::shared::code::view::CodeBeside;
 use crate::shared::conversation::Conversation;
 use crate::shared::models::catalog::ModelPrefs;
 use crate::shared::tasks::TaskStatus;
+use crate::shared::tasks::{Waiting, open_blockers};
 use crate::shared::thread::kit;
 use crate::shared::thread::view::{Answering, Draws, PartReads, ThreadAct, earlier_turns};
 use crate::shared::ticks::Ticks;
@@ -136,6 +139,8 @@ pub struct TaskScreen {
     fixing: Vec<String>,
     renaming: bool,
     abandoning: Option<Abandoning>,
+    /// Its team, while its dialog is open.
+    team: Option<ChangeTeam>,
     attaching: Option<String>,
     earlier: Earlier,
     at_top: bool,
@@ -237,6 +242,7 @@ impl TaskScreen {
             fixing: Vec::new(),
             renaming: false,
             abandoning: None,
+            team: None,
             attaching: None,
             earlier: Earlier::default(),
             at_top: false,
@@ -277,10 +283,20 @@ impl TaskScreen {
         self.shown = shown;
         self.model.set_shown(shown);
         self.ticks.shown(shown, false);
-        self.holds
-            .set(if shown { vec![self.key()] } else { Vec::new() });
+        self.hold();
         self.refresh(cx);
         cx.notify();
+    }
+
+    /// What the screen holds while it shows: its thread, and, once it says whose it is, its project's open board, which
+    /// has what its team can change.
+    fn hold(&mut self) {
+        let mut keys = Vec::new();
+        if self.shown {
+            keys.push(self.key());
+            keys.extend(self.project.clone().map(CollectionKey::open));
+        }
+        self.holds.set(keys);
     }
 
     /// Shows `view` beside the conversation, or nothing.
@@ -833,6 +849,54 @@ impl TaskScreen {
         })
     }
 
+    /// Opens another task, by its thread.
+    fn opens(&self, thread_id: &str) -> impl Fn(&mut Window, &mut App) + 'static {
+        let (goes, place) = (
+            self.goes.clone(),
+            Place::thread(thread_id.to_owned()).in_workspace(self.model.workspace().id.clone()),
+        );
+        move |_, cx| goes.go(place.clone(), cx)
+    }
+
+    /// What waits for it.
+    fn waited_by(&self, head: &ThreadSnapshot) -> Vec<WaitedByTask> {
+        let meta = words().app.shared.blockers.starts_once;
+        head.task
+            .waited_by
+            .iter()
+            .flatten()
+            .map(|one| {
+                WaitedByTask::new(one.task_id.clone(), one.title.clone(), meta)
+                    .on_open(self.opens(&one.thread_id))
+            })
+            .collect()
+    }
+
+    /// What it waits for, while it waits: each opens, and can be let go of, or reopened where it was abandoned.
+    fn waits(&self, head: &ThreadSnapshot) -> Option<Vec<WaitsForTask>> {
+        let waiting = Waiting {
+            phase: head.task.phase,
+            waits_for: head.task.waits_for.as_deref(),
+        };
+        if open_blockers(waiting).is_empty() {
+            return None;
+        }
+        let list = head.task.waits_for.iter().flatten().map(|one| {
+            let (reopens, stops) = (self.model.clone(), self.model.clone());
+            let (reopened, stopped) = (one.task_id.clone(), one.task_id.clone());
+            WaitsForTask::new(
+                one.task_id.clone(),
+                one.title.clone(),
+                kit::named(one.stands.as_str())
+                    .unwrap_or(althar_kit::foundations::BlockerStands::Planned),
+            )
+            .on_open(self.opens(&one.thread_id))
+            .on_reopen(move |_, _| reopens.reopen_blocker(&reopened))
+            .on_stop_waiting(move |_, _| stops.stop_waiting(&stopped))
+        });
+        Some(list.collect())
+    }
+
     /// How its finished work is settled, inside where it stands.
     fn settling(&self, head: &ThreadSnapshot) -> Option<SettleWays> {
         let way = Ways::of(head);
@@ -976,6 +1040,18 @@ impl TaskScreen {
             on_make_change: (task.to_change == Some(true))
                 .then(|| does(TaskModel::make_change))
                 .flatten(),
+            on_change_team: self
+                .model
+                .on_board(&task.id)
+                .is_some_and(|task| team_change_of(&task).is_some())
+                .then(|| {
+                    here(|this, cx| {
+                        let task = this.model.head().map(|head| head.task.id.clone());
+                        this.team = task.and_then(|task| this.model.change_team(&task));
+                        cx.notify();
+                    })
+                })
+                .flatten(),
             on_save_preset: Some(Rc::new(move |_: &mut Window, _: &mut App| {
                 saves.save_preset(&title)
             })),
@@ -1114,8 +1190,29 @@ impl TaskScreen {
             });
         })
         .action(self.menu(head, cx));
+        let waited_by = self.waited_by(head);
+        let waits = self.waits(head);
+        // Finished and the person's to settle: Done and Keep for later, inside where it stands; else who waits for it.
         if let Some(settling) = self.settling(head) {
             header = header.beside(settling);
+        } else if waits.is_none() && !waited_by.is_empty() {
+            header = header.beside(TaskWaitedBy::new("task-waited-by", waited_by.clone()));
+        }
+        if let Some(waits_for) = waits {
+            let plan = head
+                .task
+                .plan_id
+                .clone()
+                .filter(|_| head.task.actions.contains(&TaskAction::Start));
+            let starts = self.model.clone();
+            header = header.waits(HeaderWaits {
+                waits_for,
+                waited_by,
+                on_start_now: plan.map(|plan| {
+                    Rc::new(move |_: &mut Window, _: &mut App| starts.start_plan(&plan))
+                        as Rc<dyn Fn(&mut Window, &mut App)>
+                }),
+            });
         }
         let (backs, renames, edits) = (me.clone(), self.model.clone(), me);
         let crumb = BackCrumb::new("task-crumb", head.project.name.clone(), move |_, cx| {
@@ -1389,6 +1486,7 @@ impl TaskScreen {
         }
         // Never while something is typed, or with something else open.
         if self.abandoning.is_some()
+            || self.team.is_some()
             || self.attaching.is_some()
             || self.renaming
             || taken(window, cx)
@@ -1461,7 +1559,10 @@ impl Render for TaskScreen {
                 cx,
             );
         };
-        self.project = Some(head.project.id.clone());
+        if self.project.as_deref() != Some(head.project.id.as_str()) {
+            self.project = Some(head.project.id.clone());
+            self.hold();
+        }
         self.open(&head);
         self.ticks.shown(self.shown, self.model.moves(&head));
         let items = self.model.items();
@@ -1478,6 +1579,19 @@ impl Render for TaskScreen {
                 .map(IntoElement::into_any_element),
         );
         over.extend(self.attach_dialog(cx).map(IntoElement::into_any_element));
+        // Saved, or closed: it goes.
+        self.team.take_if(|team| team.closed());
+        if let Some(team) = &self.team {
+            let models = self.model.models();
+            let dialog = team_dialog(
+                team,
+                self.model.on_board(team.task_id()).as_ref(),
+                &self.model.agents().unwrap_or_default(),
+                models.as_deref().map_or(&[], Vec::as_slice),
+                &self.saved,
+            );
+            over.push(dialog.into_any_element());
+        }
         window_of(face, over, Some(bar.into_any_element()), &self.focus, cx)
     }
 }

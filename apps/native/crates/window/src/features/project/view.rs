@@ -175,7 +175,8 @@ fn header(shown: &ProjectShown<'_>, on: &On) -> ProjectHeader {
         .on_room(move |room, window, cx| tell(ProjectIntent::Room(room_from(room)), window, cx));
     // Home's layout, from ⋯: each pane a check, then which side the conversation is on.
     let (toggle, swap) = (on.clone(), on.clone());
-    let mut layout = PaneLayoutGroup::new(PaneLayoutProps {
+    // Away from the home neither pane is checked, and checking one goes back home with it.
+    let layout = PaneLayoutGroup::new(PaneLayoutProps {
         shown: KitShown {
             talk: shown.panes.talk,
             board: shown.panes.board,
@@ -199,10 +200,6 @@ fn header(shown: &ProjectShown<'_>, on: &On) -> ProjectHeader {
         )
     })
     .on_swap(move |window, cx| swap(ProjectIntent::SwapPanes, window, cx));
-    if !(shown.panes.talk || shown.panes.board) {
-        // Away from the home, there is no layout to change.
-        layout = layout.on_toggle(|_, _, _| {});
-    }
     header.panes(layout)
 }
 
