@@ -87,7 +87,7 @@ pub fn tool_call(item: &ThreadItem) -> Option<&althar_contract::ToolCallItemCont
 }
 
 /// What went with a queued message, in words: "2 images", "1 file", "1 image, 2 files".
-fn attached_text(images: usize, files: usize) -> String {
+pub fn attached_text(images: usize, files: usize) -> String {
     let conversation = &words().app.conversation;
     let mut parts = Vec::new();
     if images > 0 {

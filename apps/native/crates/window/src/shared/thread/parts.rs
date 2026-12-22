@@ -144,6 +144,18 @@ pub struct NoticePart {
     pub detail: Option<String>,
 }
 
+/// What of a part says what last changed a document (`document_versions`).
+pub fn version_part(part: &Part) -> crate::shared::items::handed::VersionPart {
+    let tool = part.as_tool();
+    crate::shared::items::handed::VersionPart {
+        kind: part.kind().to_owned(),
+        id: part.id().to_owned(),
+        state: tool.map(|tool| tool.state),
+        tool_kind: tool.map(|tool| tool.tool_kind),
+        touches: tool.map(|tool| tool.touches.clone()).unwrap_or_default(),
+    }
+}
+
 /// What a turn is made of.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Part {

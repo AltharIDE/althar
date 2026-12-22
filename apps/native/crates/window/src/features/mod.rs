@@ -13,4 +13,5 @@ pub mod home;
 pub mod project;
 pub mod start;
 pub mod tabs;
+pub mod task;
 pub mod workspaces;

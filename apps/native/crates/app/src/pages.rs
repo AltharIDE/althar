@@ -19,7 +19,7 @@ use althar_web::protocol::PageId;
 use althar_web::shots;
 use althar_web::web::Web;
 use althar_web_view::PagePane;
-use althar_window::views::{ThreadScreen, WindowView};
+use althar_window::views::{TaskScreen, WindowView};
 use gpui_kit::{App, AppContext, AsyncApp, Entity, Global};
 
 use crate::control::PagesAsk;
@@ -278,7 +278,7 @@ pub fn show_beside(view: Entity<WindowView>, cx: &mut App) {
 }
 
 /// The pane beside a conversation, where it is a page's.
-fn pane_of(thread: &Entity<ThreadScreen>, cx: &App) -> Option<Entity<PagePane>> {
+fn pane_of(thread: &Entity<TaskScreen>, cx: &App) -> Option<Entity<PagePane>> {
     thread
         .read(cx)
         .beside()
@@ -286,11 +286,7 @@ fn pane_of(thread: &Entity<ThreadScreen>, cx: &App) -> Option<Entity<PagePane>> 
 }
 
 /// The pane for `owner`'s page beside `thread`: the one there already, else a new one put there.
-fn pane_beside(
-    thread: &Entity<ThreadScreen>,
-    owner: &str,
-    cx: &mut App,
-) -> Option<Entity<PagePane>> {
+fn pane_beside(thread: &Entity<TaskScreen>, owner: &str, cx: &mut App) -> Option<Entity<PagePane>> {
     if let Some(pane) = pane_of(thread, cx).filter(|pane| pane.read(cx).owner() == owner) {
         return Some(pane);
     }
@@ -345,7 +341,7 @@ fn attach(view: &Entity<WindowView>, owner: &str, page: Option<PageId>, cx: &mut
     )
 )]
 pub fn open_beside(
-    thread: &Entity<ThreadScreen>,
+    thread: &Entity<TaskScreen>,
     url: String,
     owner: &str,
     cx: &mut App,

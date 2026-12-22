@@ -12,7 +12,7 @@ use althar_kit::{
 use gpui_kit::{
     AnyElement, App, ElementId, InteractiveElement as _, IntoElement, ParentElement as _,
     RenderOnce, ScrollHandle, StatefulInteractiveElement as _, Window, div,
-    prelude::FluentBuilder as _,
+    prelude::FluentBuilder as _, px,
 };
 
 use crate::{
@@ -20,6 +20,7 @@ use crate::{
     part::{Held, IntoEl, holding},
     thread::ThreadMeasure,
     thread_navigator::ThreadNavigator,
+    virtual_blocks::{Blocks, VirtualBlocks},
 };
 
 static STYLES: Module = Module::new("thread/TaskFace/TaskFace.module.css");
@@ -35,6 +36,16 @@ pub struct TaskFace {
     unseen: Option<u32>,
     under: bool,
     navigator: Option<ThreadNavigator>,
+    blocks: Option<(Blocks, VirtualBlocks)>,
+}
+
+/// Room over a thread drawn in part, as `.scroll` pads one drawn whole.
+const TOP: f32 = 30.;
+
+/// Room at the thread's end for what floats on the composer's edge: the last of what a thread drawn in part holds
+/// ([`TaskFace::blocks`]), which the face puts there itself for one drawn whole.
+pub fn clear() -> El {
+    el(&STYLES, "clear").attr("aria-hidden", "true")
 }
 
 impl TaskFace {
@@ -48,7 +59,15 @@ impl TaskFace {
             unseen: None,
             under: false,
             navigator: None,
+            blocks: None,
         }
+    }
+
+    /// The thread drawn in part ([`VirtualBlocks`]), which is the scroller itself, in place of one drawn whole: the pill
+    /// that takes the person back to the latest follows it.
+    pub fn blocks(mut self, blocks: &Blocks, drawn: VirtualBlocks) -> TaskFace {
+        self.blocks = Some((blocks.clone(), drawn));
+        self
     }
 
     /// The thread, in the scroller, on the measure.
@@ -108,31 +127,50 @@ impl IntoEl for TaskFace {
             .read(cx)
             .clone();
         let stick = stick_to_bottom((id.clone(), "stick"), &scroll, SLACK, window, cx);
-        let scrolled = self.under && scroll.offset().y < gpui_kit::px(0.);
+        let scrolled = self.under
+            && match &self.blocks {
+                Some((blocks, _)) => blocks.list().scroll_px_offset_for_scrollbar().y < px(0.),
+                None => scroll.offset().y < px(0.),
+            };
+        let at_bottom = match &self.blocks {
+            Some((blocks, _)) => blocks.follows() || blocks.is_empty(),
+            None => stick.at_bottom,
+        };
 
         let mut area =
             el(&STYLES, "scrollArea").when(scrolled, |area| area.attr("data-scrolled", ""));
         if self.under {
             area = area.child(el(&STYLES, "edge").attr("aria-hidden", "true"));
         }
-        let thread = holding(El::new(), self.children);
-        area = area.child(
-            el(&STYLES, if self.under { "scroll fades" } else { "scroll" })
+        let blocks = self.blocks.as_ref().map(|(blocks, _)| blocks.clone());
+        area = area.child(match self.blocks {
+            // The list is the scroller: its room at the end is the last of its blocks (`clear`).
+            Some((_, drawn)) => {
+                // Its room at the top scrolls with its blocks.
+                el(&STYLES, if self.under { "scroll fades" } else { "scroll" })
+                    .style("padding", "0")
+                    .element(drawn.top(TOP))
+            }
+            None => el(&STYLES, if self.under { "scroll fades" } else { "scroll" })
                 .on(div()
                     .id((id.clone(), "scroller"))
                     .overflow_y_scroll()
                     .track_scroll(&scroll))
-                .element(ThreadMeasure::new().child(thread))
+                .element(ThreadMeasure::new().child(holding(El::new(), self.children)))
                 // Room for what floats on the composer's edge; a child of the scroller, so growing it is followed
                 // like the thread growing.
-                .child(el(&STYLES, "clear").attr("aria-hidden", "true")),
-        );
+                .child(clear()),
+        });
         if let Some(navigator) = self.navigator {
             area = area.child(navigator.into_el(window, cx));
         }
-        if !stick.at_bottom {
-            let jump = JumpToLatest::new((id.clone(), "jump"), move |window, cx| {
-                stick.to_bottom(window, cx)
+        if !at_bottom {
+            let jump = JumpToLatest::new((id.clone(), "jump"), move |window, cx| match &blocks {
+                Some(blocks) => {
+                    blocks.to_bottom();
+                    window.refresh();
+                }
+                None => stick.to_bottom(window, cx),
             })
             .count(self.unseen);
             area = area.child(jump.into_el(window, cx).class(&STYLES, "jump"));

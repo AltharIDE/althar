@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use althar_client::Press;
 use althar_contract::calls;
-use althar_contract::{Disposition, SendPayload};
+use althar_contract::{AttachedFile, Disposition, Picture, SendPayload};
 use althar_store::screens::Thread;
 use althar_store::store::{Edit, Made, Shown, ShownById};
 use althar_store::wire::{KeptObject, ObjectKind};
@@ -201,9 +201,15 @@ impl Composer {
                 extra: Default::default(),
             },
             |command_id| {
-                message_on_its_way(thread_id, command_id, &body, after + 1.0)
-                    .into_iter()
-                    .collect()
+                message_on_its_way(
+                    thread_id,
+                    command_id,
+                    &body,
+                    after + 1.0,
+                    &OnItsWay::default(),
+                )
+                .into_iter()
+                .collect()
             },
         );
         Some((press, body))
@@ -221,6 +227,20 @@ impl Composer {
     }
 }
 
+/// How a message on its way stands, as its press shows it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct OnItsWay {
+    /// It waits its turn, in the composer's queue.
+    pub queued: bool,
+    /// It stops what the agent is doing, to be read first.
+    pub interrupting: bool,
+    /// When it was sent, as the wire says a time.
+    pub at: String,
+    /// The images and files that go with it.
+    pub pictures: Vec<Picture>,
+    pub files: Vec<AttachedFile>,
+}
+
 /// A message on its way, as its press shows it: an item of its own, by its command's id, after the last item, until
 /// the workspace's own message of the same words is here.
 pub fn message_on_its_way(
@@ -228,6 +248,7 @@ pub fn message_on_its_way(
     command_id: &str,
     body: &str,
     sequence: f64,
+    sent: &OnItsWay,
 ) -> Option<Edit> {
     let made = KeptObject::from_json(json!({
         "kind": "item",
@@ -239,9 +260,12 @@ pub fn message_on_its_way(
             "kind": "user_message",
             "sequence": sequence,
             "agentId": null,
-            "createdAt": "",
-            "content": { "text": body, "links": [], "pictures": [], "files": [] },
-            "input": null,
+            "createdAt": sent.at,
+            "content": { "text": body, "links": [], "pictures": sent.pictures, "files": sent.files },
+            "input": {
+                "state": if sent.queued { "queued" } else { "delivered" },
+                "interrupting": sent.interrupting,
+            },
         },
     }))
     .ok()
