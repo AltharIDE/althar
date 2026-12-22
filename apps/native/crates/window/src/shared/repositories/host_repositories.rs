@@ -49,7 +49,7 @@ fn service_brand(service: Service) -> Brand {
 }
 
 /// The service a product is an edition of: Bitbucket for Bitbucket Cloud and Data Center alike.
-fn service_of_product(product: Product) -> Service {
+pub fn service_of_product(product: Product) -> Service {
     match product {
         Product::Github => Service::Github,
         Product::Gitlab => Service::Gitlab,

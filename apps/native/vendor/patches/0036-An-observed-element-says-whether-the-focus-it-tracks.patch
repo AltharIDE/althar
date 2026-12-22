@@ -1,0 +1,93 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 22 Dec 2026 02:49:54 +0000
+Subject: [PATCH 36/36] An observed element says whether the focus it tracks is
+ on it
+
+A test's element read as unfocused, or not known, unless its handle was given after it was observed: one that tracks
+its focus itself (`track_focus`) before never said so. `Interactivity::tracked_focus` gives the handle, and
+`ElementSnapshot::focused` reads it where it was told of no other (`test-support` only).
+---
+ gpui-base/src/test_support.rs | 24 ++++++++++++++++--------
+ gpui/src/elements/div.rs      |  5 +++++
+ 2 files changed, 21 insertions(+), 8 deletions(-)
+
+diff --git a/gpui-base/src/test_support.rs b/gpui-base/src/test_support.rs
+index ed9ad8d..d0892d2 100644
+--- a/gpui-base/src/test_support.rs
++++ b/gpui-base/src/test_support.rs
+@@ -494,6 +494,18 @@ impl<E: Element> Observed<E> {
+         }
+     }
+ }
++impl<E: Element + InteractiveElement> Observed<E> {
++    /// Whether it has the keyboard focus: the scope it was told of, else the
++    /// focus the element tracks itself, given before it was observed.
++    fn focused(&mut self, window: &Window, cx: &App) -> Option<bool> {
++        if let Some(focus) = &self.focus {
++            return Some(focus.contains_focused(window, cx));
++        }
++        let own = self.inner.interactivity().tracked_focus()?;
++        Some(own.is_focused(window))
++    }
++}
++
+ impl<E: Element<PrepaintState = Option<Hitbox>> + InteractiveElement> Element for Observed<E> {
+     type RequestLayoutState = E::RequestLayoutState;
+     type PrepaintState = (Option<Hitbox>, Rc<Registration>);
+@@ -526,6 +538,7 @@ impl<E: Element<PrepaintState = Option<Hitbox>> + InteractiveElement> Element fo
+         let mut node = gpui::accesskit::Node::new(role.unwrap_or(gpui::Role::Unknown));
+         self.inner.write_a11y_info(&mut node);
+         let toggled = node.toggled();
++        let focused = self.focused(window, cx);
+         let facts = ElementSnapshot {
+             role,
+             path: global_id.to_vec(),
+@@ -541,10 +554,7 @@ impl<E: Element<PrepaintState = Option<Hitbox>> + InteractiveElement> Element fo
+             // Read focus here as well as in `paint`: a hidden ancestor (for
+             // example a close button revealed on hover) skips painting its
+             // children, yet the element keeps its focus binding.
+-            focused: self
+-                .focus
+-                .as_ref()
+-                .map(|focus| focus.contains_focused(window, cx)),
++            focused,
+             focus_action: node.supports_action(gpui::accesskit::Action::Focus),
+             disabled: node.is_disabled().then_some(true),
+             read_only: node.is_read_only().then_some(true),
+@@ -607,6 +617,7 @@ impl<E: Element<PrepaintState = Option<Hitbox>> + InteractiveElement> Element fo
+         let clipped = bounds
+             .intersect(&window.content_mask().bounds)
+             .intersect(&Bounds::new(Default::default(), window.viewport_size()));
++        let focused = self.focused(window, cx);
+         {
+             let mut facts = paint.1.facts.borrow_mut();
+             let stands = style.visibility != Visibility::Hidden
+@@ -615,10 +626,7 @@ impl<E: Element<PrepaintState = Option<Hitbox>> + InteractiveElement> Element fo
+             let clear = style.opacity.unwrap_or(1.) <= 0.;
+             facts.visible = stands && !clear;
+             facts.transparent = stands && clear;
+-            facts.focused = self
+-                .focus
+-                .as_ref()
+-                .map(|focus| focus.contains_focused(window, cx));
++            facts.focused = focused;
+         }
+         self.inner
+             .paint(id, inspector, bounds, layout, &mut paint.0, window, cx);
+diff --git a/gpui/src/elements/div.rs b/gpui/src/elements/div.rs
+index 8f0520e..6bcc676 100644
+--- a/gpui/src/elements/div.rs
++++ b/gpui/src/elements/div.rs
+@@ -89,6 +89,11 @@ impl<T: 'static> DragMoveEvent<T> {
+ }
+ 
+ impl Interactivity {
++    /// The focus the element tracks (`track_focus`), once it is known.
++    pub fn tracked_focus(&self) -> Option<&FocusHandle> {
++        self.tracked_focus_handle.as_ref()
++    }
++
+     /// Create an `Interactivity`, capturing the caller location in debug mode.
+     #[cfg(any(feature = "inspector", debug_assertions))]
+     #[track_caller]

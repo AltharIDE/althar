@@ -13,8 +13,8 @@ use super::view::{FinderIntent, FinderShown, On, finder};
 use crate::navigation::{At, Place};
 use crate::shared::composer::drafts::Drafts;
 use crate::state::Saved;
-use crate::views::Goes;
 use crate::views::live::{Live, scope};
+use crate::views::{Goes, Going};
 
 pub struct FinderOverlay {
     workspace: String,
@@ -90,12 +90,16 @@ impl FinderOverlay {
                     Place::project(project_id)
                 }
                 Opens::Settings { section } => Place::on(String::new(), At::Settings { section }),
-                // A link, what is copied, a file in the editor, a new project, usage and dictation are the shell's and
+                // On this computer, wherever the finder is open.
+                Opens::NewProject { .. } => {
+                    self.goes.tell(Going::NewProject, cx);
+                    continue;
+                }
+                // A link, what is copied, a file in the editor, usage and dictation are the shell's and
                 // the window's chrome's to do, once they are ported.
                 Opens::External { .. }
                 | Opens::Copy { .. }
                 | Opens::File { .. }
-                | Opens::NewProject { .. }
                 | Opens::Usage
                 | Opens::Dictate => continue,
             };

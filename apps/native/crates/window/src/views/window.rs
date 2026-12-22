@@ -28,7 +28,8 @@ use gpui_kit::{
 
 use super::style::{self, EDGE, GAP, colour, theme};
 use super::{
-    Goes, Going, HomeScreen, Live, ProjectScreen, SettingsScreen, SettingsState, TaskScreen,
+    Goes, Going, HomeScreen, Live, NewProjectScreen, ProjectScreen, SettingsScreen, SettingsState,
+    TaskScreen,
 };
 use crate::features::finder::screen::FinderOverlay;
 use crate::features::start::screen::StartScreen;
@@ -67,6 +68,7 @@ pub enum Screen {
     Board(Entity<ProjectScreen>),
     Thread(Entity<TaskScreen>),
     Settings(Entity<SettingsScreen>),
+    New(Entity<NewProjectScreen>),
 }
 
 impl Screen {
@@ -76,6 +78,7 @@ impl Screen {
             Screen::Board(board) => board.read(cx).ready(),
             Screen::Thread(thread) => thread.read(cx).ready(),
             Screen::Settings(settings) => settings.read(cx).ready(),
+            Screen::New(new) => new.read(cx).ready(),
         }
     }
 
@@ -87,6 +90,8 @@ impl Screen {
             Screen::Settings(settings) => {
                 settings.update(cx, |settings, cx| settings.set_shown(shown, cx))
             }
+            // What it holds is the person's, read on whether it shows or not.
+            Screen::New(_) => {}
         }
     }
 
@@ -96,6 +101,7 @@ impl Screen {
             Screen::Board(board) => board.clone().into(),
             Screen::Thread(thread) => thread.clone().into(),
             Screen::Settings(settings) => settings.clone().into(),
+            Screen::New(new) => new.clone().into(),
         }
     }
 }
@@ -135,6 +141,10 @@ pub struct WindowView {
     preferences: Rc<PreferenceStore>,
     /// What the settings hold from one section to another, in each workspace, while their tab is open.
     settings: HashMap<String, Entity<SettingsState>>,
+    /// The project being made, one a window, while its tab is open: the same whichever tab the person went to meanwhile.
+    new_project: Option<Entity<NewProjectScreen>>,
+    /// It was made, or its tab closed: its page stays until the next one shows, then goes.
+    leaving_new: bool,
     /// Each workspace's finder, once it was opened: drawn over the window, closed or not, so what it says shows.
     finders: HashMap<String, Entity<FinderOverlay>>,
     /// The screens made, by their key: those kept, the one opening, and the one read ahead.
@@ -202,6 +212,8 @@ impl WindowView {
             saved,
             preferences: PreferenceStore::new(host.clone()),
             settings: HashMap::new(),
+            new_project: None,
+            leaving_new: false,
             host,
             start: None,
             coordinators: HashMap::new(),
@@ -302,7 +314,7 @@ impl WindowView {
     pub fn go(&mut self, place: Place, cx: &mut Context<WindowView>) {
         let place = self.not_home(place);
         let Some(key) = key_of(&place) else {
-            // Settings, a new project, a page and Althar's own tab are wave 2's and later screens.
+            // A page and Althar's own tab are later screens.
             return;
         };
         let ready = match self.screen(&key, &place, cx) {
@@ -393,6 +405,47 @@ impl WindowView {
                     self.go(next, cx);
                 }
                 cx.notify();
+            }
+            Going::NewProject => {
+                self.let_new_go();
+                self.go(Place::on(HERE, At::New), cx);
+            }
+            Going::CloseNew => self.close_new(cx),
+            Going::Made(project_id) => {
+                self.leaving_new = true;
+                self.go(Place::project(project_id).in_workspace(HERE), cx);
+            }
+        }
+    }
+
+    /// The new project's tab closes: nothing is made, and where it had the window, the last project's tab has it, else
+    /// the home.
+    fn close_new(&mut self, cx: &mut Context<WindowView>) {
+        let Some(new) = &self.new_project else { return };
+        new.read(cx).close();
+        self.leaving_new = true;
+        if self.navigator.asked().at == At::New {
+            let last = self
+                .navigator
+                .tabs()
+                .iter()
+                .rfind(|tab| tab.workspace == HERE);
+            let next = last.cloned().unwrap_or_else(Self::bare_home);
+            self.go(next, cx);
+        }
+        self.sync(cx);
+        cx.notify();
+    }
+
+    /// The page of a project made or let go goes, once it isn't on show.
+    fn let_new_go(&mut self) {
+        if std::mem::take(&mut self.leaving_new) {
+            self.new_project = None;
+            self.navigator.close_new();
+            if let Some(key) = key_of(&Place::on(HERE, At::New)) {
+                self.screens.remove(&key);
+                self.shown.remove(&key);
+                self.observing.remove(&key);
             }
         }
     }
@@ -706,6 +759,9 @@ impl WindowView {
         if let Some(Screen::Settings(settings)) = self.asked_screen() {
             settings.read(cx).came_forward(cx);
         }
+        if let Some(new) = &self.new_project {
+            new.read(cx).came_forward();
+        }
     }
 
     fn look(&mut self, cx: &mut Context<WindowView>) {
@@ -802,6 +858,12 @@ impl WindowView {
                     let state = self.settings_state(&place.workspace, &live, cx);
                     Screen::Settings(cx.new(|cx| SettingsScreen::new(section, state, goes, cx)))
                 }
+                At::New => {
+                    let (host, saved) = (self.host.clone(), self.saved.clone());
+                    let new = cx.new(|cx| NewProjectScreen::new(live, host, goes, saved, cx));
+                    self.new_project = Some(new.clone());
+                    Screen::New(new)
+                }
                 _ => {
                     let (saved, coordinators) =
                         (self.saved.clone(), self.coordinators_of(place, &live, cx));
@@ -819,6 +881,8 @@ impl WindowView {
             Screen::Settings(settings) => {
                 cx.observe(settings, |this: &mut WindowView, _, cx| this.moved(cx))
             }
+            // Its tab is named and coloured as it is.
+            Screen::New(new) => cx.observe(new, |_: &mut WindowView, _, cx| cx.notify()),
         };
         self.screens.insert(key.to_owned(), screen.clone());
         self.shown.insert(key.to_owned(), false);
@@ -829,6 +893,10 @@ impl WindowView {
     /// Makes the screens kept, opening and read ahead whose workspace is open, lets go of the others, and tells each
     /// whether it shows: the one on show, and the one opening, which reads what it shows meanwhile.
     fn sync(&mut self, cx: &mut Context<WindowView>) {
+        let new = key_of(&Place::on(HERE, At::New));
+        if self.navigator.asked().at != At::New && self.navigator.shown() != new.as_deref() {
+            self.let_new_go();
+        }
         let mut wanted: Vec<(String, Place)> = self
             .navigator
             .kept()
@@ -927,20 +995,45 @@ impl WindowView {
             });
             places.push((project_id.to_owned(), tab.clone()));
         }
+        // The project being made, at the end; once made, its own tab has its id, and stands in its place.
+        let making = self
+            .new_project
+            .as_ref()
+            .filter(|_| workspace == HERE && !self.leaving_new)
+            .and_then(|new| new.read(cx).tab());
+        let making_id = making.as_ref().map(|making| making.id.clone());
+        let has_projects = !tabs.is_empty();
+        if let Some(making) = making {
+            tabs.push(ProjectTab {
+                seed: making.id.clone().into(),
+                id: making.id.clone().into(),
+                name: making.name.into(),
+                ink: making.ink,
+                running: false,
+                yours: 0,
+                fixed: true,
+            });
+            places.push((making.id, Place::on(HERE, At::New)));
+        }
+        let on_new = asked.at == At::New;
         let kept = (workspace == HERE).then(|| self.tabs.kept()).flatten();
         let on_settings = matches!(asked.at, At::Settings { .. });
         let settings_open =
             on_settings || kept.as_ref().is_some_and(|kept| kept.settings.is_some());
         let dismissed = kept.is_some_and(|kept| kept.home == Some(false));
-        let closes_home = workspace == HERE && (!tabs.is_empty() || settings_open);
+        let closes_home = workspace == HERE && (has_projects || on_new || settings_open);
         let props = ProjectTabsProps {
-            home: !dismissed || (home_on && tabs.is_empty()),
+            home: !dismissed || (home_on && !has_projects),
             settings: settings_open.then_some(SettingsTab {
                 current: on_settings,
             }),
             // The home's tab has the window where no project's does.
             current: (!home_on)
-                .then(|| asked.project_id().map(|id| id.to_owned().into()))
+                .then(|| {
+                    let id = asked.project_id().map(str::to_owned);
+                    id.or_else(|| making_id.clone().filter(|_| on_new))
+                        .map(Into::into)
+                })
                 .flatten(),
             tabs,
             lights: self.chrome.lights_in(window),
@@ -951,6 +1044,7 @@ impl WindowView {
         let places = Rc::new(places);
         let (selecting, closing) = (self.goes.clone(), self.goes.clone());
         let closes = places.clone();
+        let starting = self.goes.clone();
         let (opening, open_home) = (self.goes.clone(), home.clone());
         let (homing, settling, unsettling) =
             (self.goes.clone(), self.goes.clone(), self.goes.clone());
@@ -962,6 +1056,10 @@ impl WindowView {
             })
             .on_select_settings(move |_, cx| settling.tell(Going::OpenSettings(None), cx))
             .on_close_settings(move |_, cx| unsettling.tell(Going::CloseSettings, cx))
+            // Projects are made on this computer's workspace; one elsewhere's come with its new project page.
+            .when(workspace == HERE, |bar| {
+                bar.on_new_project(move |_, cx| starting.tell(Going::NewProject, cx))
+            })
             .on_select(move |id, _, cx| {
                 let place = match id {
                     None => return selecting.tell(Going::OpenHome(home.clone()), cx),
@@ -976,7 +1074,11 @@ impl WindowView {
             })
             .on_close(move |id, _, cx| {
                 if let Some((_, place)) = closes.iter().find(|(one, _)| *one == id.as_ref()) {
-                    closing.tell(Going::CloseTab(place.clone()), cx);
+                    let going = match place.at {
+                        At::New => Going::CloseNew,
+                        _ => Going::CloseTab(place.clone()),
+                    };
+                    closing.tell(going, cx);
                 }
             })
             .when_some(

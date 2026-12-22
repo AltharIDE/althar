@@ -494,6 +494,18 @@ impl<E: Element> Observed<E> {
         }
     }
 }
+impl<E: Element + InteractiveElement> Observed<E> {
+    /// Whether it has the keyboard focus: the scope it was told of, else the
+    /// focus the element tracks itself, given before it was observed.
+    fn focused(&mut self, window: &Window, cx: &App) -> Option<bool> {
+        if let Some(focus) = &self.focus {
+            return Some(focus.contains_focused(window, cx));
+        }
+        let own = self.inner.interactivity().tracked_focus()?;
+        Some(own.is_focused(window))
+    }
+}
+
 impl<E: Element<PrepaintState = Option<Hitbox>> + InteractiveElement> Element for Observed<E> {
     type RequestLayoutState = E::RequestLayoutState;
     type PrepaintState = (Option<Hitbox>, Rc<Registration>);
@@ -526,6 +538,7 @@ impl<E: Element<PrepaintState = Option<Hitbox>> + InteractiveElement> Element fo
         let mut node = gpui::accesskit::Node::new(role.unwrap_or(gpui::Role::Unknown));
         self.inner.write_a11y_info(&mut node);
         let toggled = node.toggled();
+        let focused = self.focused(window, cx);
         let facts = ElementSnapshot {
             role,
             path: global_id.to_vec(),
@@ -541,10 +554,7 @@ impl<E: Element<PrepaintState = Option<Hitbox>> + InteractiveElement> Element fo
             // Read focus here as well as in `paint`: a hidden ancestor (for
             // example a close button revealed on hover) skips painting its
             // children, yet the element keeps its focus binding.
-            focused: self
-                .focus
-                .as_ref()
-                .map(|focus| focus.contains_focused(window, cx)),
+            focused,
             focus_action: node.supports_action(gpui::accesskit::Action::Focus),
             disabled: node.is_disabled().then_some(true),
             read_only: node.is_read_only().then_some(true),
@@ -607,6 +617,7 @@ impl<E: Element<PrepaintState = Option<Hitbox>> + InteractiveElement> Element fo
         let clipped = bounds
             .intersect(&window.content_mask().bounds)
             .intersect(&Bounds::new(Default::default(), window.viewport_size()));
+        let focused = self.focused(window, cx);
         {
             let mut facts = paint.1.facts.borrow_mut();
             let stands = style.visibility != Visibility::Hidden
@@ -615,10 +626,7 @@ impl<E: Element<PrepaintState = Option<Hitbox>> + InteractiveElement> Element fo
             let clear = style.opacity.unwrap_or(1.) <= 0.;
             facts.visible = stands && !clear;
             facts.transparent = stands && clear;
-            facts.focused = self
-                .focus
-                .as_ref()
-                .map(|focus| focus.contains_focused(window, cx));
+            facts.focused = focused;
         }
         self.inner
             .paint(id, inspector, bounds, layout, &mut paint.0, window, cx);
