@@ -31,14 +31,13 @@ use gpui_kit::{
     WindowOptions, point, px, size,
 };
 
-use crate::edge::EdgeDoes as _;
 use crate::elsewhere_host::ElsewhereHost;
 #[cfg(feature = "test-hooks")]
 use crate::hooks;
 use crate::places::Places;
 use crate::{
-    ATTENTION_HERE, Act, Shell, ask_quit_in, chrome, computer, dictation, editors_elsewhere,
-    elsewhere, pages, window_host, window_icon, window_size, workspace_updates, zoom,
+    ATTENTION_HERE, Shell, ask_quit_in, chrome, computer, dictation, editors_elsewhere, elsewhere,
+    pages, window_host, window_icon, window_size, workspace_updates, zoom,
 };
 use althar_shell::quit::{LastClosed, last_closed_does};
 use althar_window::host::Hosted;
