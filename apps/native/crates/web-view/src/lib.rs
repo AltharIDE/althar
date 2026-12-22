@@ -746,6 +746,18 @@ impl EntityInputHandler for PageView {
     }
 }
 
+/// The window's shortcuts from anywhere, which a page that has the keys leaves to it: ⇧⌘C to comment on the page, ⇧⌘D to
+/// dictate.
+fn the_window_s(stroke: &gpui_kit::Keystroke) -> bool {
+    let modifiers = &stroke.modifiers;
+    althar_kit::foundations::keys::primary_down(modifiers)
+        && modifiers.shift
+        && !modifiers.alt
+        && ["c", "d"]
+            .iter()
+            .any(|key| stroke.key.eq_ignore_ascii_case(key))
+}
+
 impl Focusable for PageView {
     fn focus_handle(&self, _: &App) -> FocusHandle {
         self.focus.clone()
@@ -993,6 +1005,9 @@ impl Render for PageView {
                     }))
                     .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
                         let stroke = &event.keystroke;
+                        if the_window_s(stroke) {
+                            return;
+                        }
                         this.key(
                             KeyKind::Down,
                             &stroke.key,
