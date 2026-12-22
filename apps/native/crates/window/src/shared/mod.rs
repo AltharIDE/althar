@@ -20,6 +20,7 @@ pub mod instructions;
 pub mod items;
 pub mod merges;
 pub mod models;
+pub mod relay;
 pub mod repositories;
 pub mod tasks;
 pub mod thread;

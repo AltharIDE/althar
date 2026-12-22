@@ -489,9 +489,6 @@ fn tree(window: AnyWindowHandle, cx: &mut AsyncApp) -> Result<Value, String> {
                 .map(|(at, line)| {
                     let mut told = text(line, Bounds::new(Default::default(), viewport));
                     told["at"] = at.into();
-                    if let Some(whole) = observe::whole_of(line) {
-                        told["whole"] = json!(whole.as_ref());
-                    }
                     told
                 })
                 .collect();
@@ -601,6 +598,7 @@ fn text(line: &PaintedText, viewport: Bounds<Pixels>) -> Value {
     json!({
         "runs": runs,
         "text": line.text.as_ref(),
+        "whole": observe::whole_of(line),
         "bounds": bounds(drawn),
         "visible": line.opacity > 0. && shows(drawn, line.content_mask, viewport),
     })

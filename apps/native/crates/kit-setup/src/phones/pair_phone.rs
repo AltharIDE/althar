@@ -18,7 +18,7 @@ use althar_kit::{
         Icon, IconName, Moving, loops,
         picture::{Picture, css},
     },
-    observe::{Looped, Observe as _, ObservePart as _, whole_text},
+    observe::{Looped, Observe as _, ObservePart as _},
     primitives::{Button, ButtonVariant, Code, CopyButton, LinkButton},
     theme::colour,
 };
@@ -144,6 +144,16 @@ fn unbase64url(text: &str) -> Option<Vec<u8>> {
         }
     }
     Some(out)
+}
+
+/// The code, cut short at its row's end by the kit's own text, so all of it is there to be read as the web's is.
+fn cut_short(code: &SharedString) -> El {
+    El::new()
+        .style("display", "block")
+        .style("overflow", "hidden")
+        .style("text-overflow", "ellipsis")
+        .style("white-space", "nowrap")
+        .text(code.clone())
 }
 
 /// The workspace's id and key pin, from inside the code: what its print is drawn from, as the phone draws it.
@@ -563,11 +573,8 @@ impl RenderOnce for PairPhone {
                             .child(
                                 command
                                     .child(
-                                        el(&STYLES, "commandLine").styling(
-                                            Code::new()
-                                                .child(code.clone())
-                                                .children(whole_text(code.clone())),
-                                        ),
+                                        el(&STYLES, "commandLine")
+                                            .styling(Code::new().child(cut_short(&code))),
                                     )
                                     .element(
                                         CopyButton::new(sub("copy"), code)

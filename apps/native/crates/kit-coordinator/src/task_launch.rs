@@ -27,8 +27,9 @@ use althar_kit::{
     primitives::{
         Align, BranchSelect, BranchSelectProps, BranchVariant, Button, ButtonVariant, ClickHandler,
         CountdownRing, LinkButton, LiveDot, Menu, MenuItem, MenuRadioGroup, MenuRadioItem,
-        MenuSeparator, ModelInfo, OpenWith, Opening, OptionTip, Placement, Pressable, Problem,
-        ProblemSize, Segmented, SegmentedOption, Skeleton, TaskGlyph, VisuallyHidden, Width,
+        MenuSeparator, ModelInfo, OpenWith, Opening, OptionTip, OverlayBoundary, Placement,
+        Pressable, Problem, ProblemSize, Segmented, SegmentedOption, Skeleton, TaskGlyph,
+        VisuallyHidden, Width,
     },
     theme::{ActiveTheme as _, colour},
 };
@@ -39,9 +40,9 @@ use althar_words::{
 };
 use gpui_kit::{
     AnyElement, App, Bounds, ClickEvent, ContentMask, Div, ElementId, Entity,
-    InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, RenderOnce, Role,
-    SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Window, canvas, div,
-    fill, point, prelude::FluentBuilder as _, px, size,
+    InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Pixels, RenderOnce,
+    Role, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Window, canvas,
+    div, fill, point, prelude::FluentBuilder as _, px, size,
 };
 use serde::Deserialize;
 
@@ -110,6 +111,8 @@ struct Pressed {
     placed: bool,
     /// The row's left edge in the window, as last drawn.
     row: Rc<Cell<f32>>,
+    /// The row's box, which its menu keeps within.
+    kept: Rc<Cell<Option<Bounds<Pixels>>>>,
 }
 
 /// How long a shut menu takes to fade: moving its anchor sooner drags it along.
@@ -621,9 +624,15 @@ fn row(id: &ElementId, arrivals: &mut Arrivals, key: String, row: Row, cx: &App)
             let left = pressed.read(cx).row.clone();
             let at = pressed.read(cx).x.filter(|_| pressed.read(cx).placed);
             let edge = left.clone();
+            let kept = pressed.read(cx).kept.clone();
+            // Its menu keeps within the row: shifted, and narrowed where the row is narrower than it.
+            let pick = OverlayBoundary::new(kept.clone(), pick);
             body.element(
                 canvas(
-                    move |bounds, _, _| edge.set(f32::from(bounds.origin.x)),
+                    move |bounds, _, _| {
+                        edge.set(f32::from(bounds.origin.x));
+                        kept.set(Some(bounds));
+                    },
                     |_, _, _, _| {},
                 )
                 .absolute()

@@ -252,6 +252,12 @@ export const launchNative = async (home: string, env: Record<string, string>, op
     return only === undefined ? 'absent' : visibleOf(only) ? 'visible' : 'hidden'
   }
 
+  /** Whether a part is laid out past the window's top or bottom, to be scrolled to. */
+  const past = (now: Tree, found: Found) => {
+    const box = boundsOf(found)
+    return (box.y >= now.height || box.y + box.height <= 0) && box.width > 0 && box.height > 0
+  }
+
   /** Wheels over the part's column of the window, a part of its height at a time, until it shows whole; `onwards`, once towards the middle. */
   const toView = async (steps: ReadonlyArray<Step>, onwards = false) => {
     const by = performance.now() + budget.medium
@@ -316,7 +322,7 @@ export const launchNative = async (home: string, env: Record<string, string>, op
     const normal = (said: string) => said.replace(/\s+/g, ' ').trim()
     const text = async () => {
       const { found, tree: now } = await one(steps, false)
-      return textOf(now, found)
+      return contentOf(now, found)
     }
     const attribute = async (name: AriaAttribute) => attributeOf((await one(steps, false)).found, name)
     /** What an assertion looks at each time it looks: the one part as it is now, or what stands in its place. */
@@ -421,9 +427,7 @@ export const launchNative = async (home: string, env: Record<string, string>, op
       const now = await tree()
       const [only, ...others] = resolve(now, steps)
       if (only === undefined || others.length > 0 || visibleOf(only)) return stands()
-      const box = boundsOf(only)
-      const outside = box.y >= now.height || box.y + box.height <= 0
-      return outside && box.width > 0 && box.height > 0 ? 'visible' : stands()
+      return past(now, only) ? 'visible' : stands()
     }
     const counted = async () => String(resolve(await tree(), steps).length)
     const checks = (not: boolean): Expectations => ({
