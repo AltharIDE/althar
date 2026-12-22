@@ -183,6 +183,19 @@ fn agent_line(agent: &AgentFacts) -> String {
     value.agent(&parts.iter().map(String::as_str).collect::<Vec<_>>())
 }
 
+/// Althar's version, and the Electron it runs on: this app runs on none, and says no engine's name for one.
+fn build_of(app: &AppFacts) -> String {
+    match app.electron.as_str() {
+        "native" => app.version.clone(),
+        electron => words()
+            .app
+            .projects
+            .report
+            .value
+            .app(&app.version, electron),
+    }
+}
+
 /// Every item that goes, as See what's sent lists them; the switches decide which of the last ones go.
 pub fn items_of(preview: &ReportPreview) -> Vec<Item> {
     let t = &words().app.projects.report;
@@ -198,7 +211,7 @@ pub fn items_of(preview: &ReportPreview) -> Vec<Item> {
     };
     let app = &preview.app;
     let mut items = vec![
-        item("app", t.item.app, t.value.app(&app.version, &app.electron)),
+        item("app", t.item.app, build_of(app)),
         item("system", t.item.system, t.value.system(&app.os, &app.arch)),
     ];
     match &preview.agents {
@@ -246,4 +259,21 @@ pub fn items_of(preview: &ReportPreview) -> Vec<Item> {
         )
     }));
     items
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn says_no_electron_where_there_is_none() {
+        let app = |electron: &str| AppFacts {
+            version: "0.13.0".into(),
+            electron: electron.into(),
+            os: "Linux 6.8.0".into(),
+            arch: "x64".into(),
+        };
+        assert_eq!(build_of(&app("native")), "0.13.0");
+        assert_eq!(build_of(&app("44.10.0")), "0.13.0, Electron 44.10.0");
+    }
 }

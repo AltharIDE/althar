@@ -123,10 +123,17 @@ impl Styled for Spinner {
 
 /// The ring, its bright quarter where the border's top is, turned `turn` of the way round: a circle's top border runs
 /// between its diagonals, from 225° to 315°.
-fn wheel(bounds: Bounds<Pixels>, track: Hsla, head: Hsla, turn: f32, window: &mut Window) {
+fn wheel(
+    bounds: Bounds<Pixels>,
+    ring: f32,
+    track: Hsla,
+    head: Hsla,
+    turn: f32,
+    window: &mut Window,
+) {
     let side = f32::from(bounds.size.width.min(bounds.size.height));
     let outer = side / 2.;
-    let inner = (outer - RING).max(0.);
+    let inner = (outer - ring).max(0.);
     let centre = bounds.center();
     let start = 1.25 * std::f32::consts::PI + turn * TAU;
     let quarter = TAU / 4.;
@@ -146,12 +153,12 @@ fn wheel(bounds: Bounds<Pixels>, track: Hsla, head: Hsla, turn: f32, window: &mu
 const TURNS: usize = 24;
 
 /// The wheel `turn` of the way round, `side` px across, as a picture.
-fn drawn(side: f32, track: Hsla, head: Hsla, turn: f32) -> Picture {
-    let (middle, radius) = (side / 2., (side - RING) / 2.);
+fn drawn(side: f32, ring: f32, track: Hsla, head: Hsla, turn: f32) -> Picture {
+    let (middle, radius) = (side / 2., (side - ring) / 2.);
     let quarter = radius * TAU / 4.;
     let arc = |ink: Hsla, from: f32, length: f32| {
         format!(
-            r#"<circle cx="{middle}" cy="{middle}" r="{radius}" fill="none" stroke="{}" stroke-width="{RING}" stroke-dasharray="{length} {}" transform="rotate({} {middle} {middle})"/>"#,
+            r#"<circle cx="{middle}" cy="{middle}" r="{radius}" fill="none" stroke="{}" stroke-width="{ring}" stroke-dasharray="{length} {}" transform="rotate({} {middle} {middle})"/>"#,
             css(ink),
             quarter * 4. - length,
             from + turn * 360.,
@@ -181,6 +188,8 @@ impl RenderOnce for Spinner {
         };
         // With less motion it stands still, and still reads as busy: three-quarters dim.
         let side = self.props.size.side();
+        // As a browser draws a border: down to whole device pixels, 1 at a scale of 1 and 3 at 2.
+        let ring = crate::css::el::snapped(RING, window.scale_factor());
         // The scene shows it going round, but while the gallery captures.
         let by_scene = !cx.reduce_motion() && !loops::held() && !loops::sampled();
         let turn = match by_scene {
@@ -190,12 +199,14 @@ impl RenderOnce for Spinner {
         let wheel = match by_scene {
             true => {
                 let turns = (0..TURNS).map(|at| at as f32 / TURNS as f32);
-                let turns = turns.map(|turn| drawn(side, track, head, turn)).collect();
+                let turns = turns
+                    .map(|turn| drawn(side, ring, track, head, turn))
+                    .collect();
                 Flipped::new(self.id.clone(), turns, TURN, window, cx).into_any_element()
             }
             false => canvas(
                 |_, _, _| {},
-                move |bounds, _, window, _| wheel(bounds, track, head, turn, window),
+                move |bounds, _, window, _| wheel(bounds, ring, track, head, turn, window),
             )
             .size_full()
             .into_any_element(),

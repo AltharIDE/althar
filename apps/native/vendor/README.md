@@ -15,6 +15,7 @@ goes ([the plan](../../../docs/plans/native.md), "What GPUI lacks"; [the gates](
 | `gpui-component` | 1.0.0 | the same commit, `crates/component` | Apache-2.0 |
 | `gpui_platform_apple` | 0.3.0 | `gpui`'s commit, `crates/gpui_platform_apple` | Apache-2.0 |
 | `gpui_platform_macos` | 0.3.0 | the same, `crates/gpui_platform_macos` | Apache-2.0 |
+| `gpui_platform_linux` | 0.3.0 | the same, `crates/gpui_platform_linux` | Apache-2.0 |
 | `gpui_platform_windows` | 0.3.0 | the same, `crates/gpui_platform_windows` | Apache-2.0 |
 | `gpui_renderer_d3d11` | 0.3.0 | the same, `crates/gpui_renderer_d3d11` | Apache-2.0 |
 | `taffy` | 0.16.1 | [DioxusLabs/taffy](https://github.com/DioxusLabs/taffy) | MIT |
@@ -394,6 +395,11 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
 75. **A list scrolled to above an item draws what stands there** (`gpui`). `ListState::scroll_to` with an offset over its
     item's top, as one brought in with room above it, left that room blank until the person scrolled. The items before it
     are measured up to the view's top, and the list's place is in the one there.
+
+76. **Files copied in a file manager are pasted as files on Linux** (`gpui_platform_linux`). The clipboard was read as a
+    picture or as text alone, so a file manager's files came as their paths' text. Their list (`text/uri-list`) is read
+    first, on X11 and on Wayland, with the paths as text beside it for a field that takes no files, as on a Mac; one of
+    links is read as text still. A long list dragged in on X11 was cut at 4 KB, and is read whole.
 
 ### What the patches don't do yet
 
