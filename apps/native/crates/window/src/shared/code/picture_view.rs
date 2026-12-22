@@ -9,7 +9,7 @@ use std::sync::Arc;
 use althar_client::Workspace;
 use althar_contract::CodeText;
 use althar_kit::css::El;
-use althar_kit::foundations::picture::{Still, still};
+use althar_kit::foundations::picture::{Raster, raster};
 use althar_kit_reads::markdown::{DrawImage, FileImage};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
@@ -30,8 +30,8 @@ const CORNER: f32 = 6.;
 enum Drawn {
     /// A drawing (SVG), which GPUI draws at the size it is shown.
     Drawing(Arc<Image>),
-    /// One in pixels; of one that moves, its first frame.
-    Still(Arc<RenderImage>),
+    /// One in pixels.
+    Raster(Arc<RenderImage>),
 }
 
 /// A picture as it was last read, made ready to draw once for each read of it.
@@ -54,7 +54,7 @@ fn made_of(media_type: &str, data: &str) -> Option<(SharedString, Drawn)> {
     let bytes = STANDARD.decode(data).ok()?;
     let drawn = match format {
         ImageFormat::Svg => Drawn::Drawing(Arc::new(Image::from_bytes(format, bytes))),
-        _ => Drawn::Still(still(&bytes)?),
+        _ => Drawn::Raster(raster(&bytes)?),
     };
     Some((format!("data:{media_type};base64,{data}").into(), drawn))
 }
@@ -98,7 +98,7 @@ impl Kept {
     fn drop_from(&self, cx: &mut App) {
         match self.decoded.borrow_mut().take().map(|it| it.drawn.clone()) {
             Some(Drawn::Drawing(image)) => image.release_asset(cx),
-            Some(Drawn::Still(image)) => cx.drop_image(image, None),
+            Some(Drawn::Raster(image)) => cx.drop_image(image, None),
             None => {}
         }
     }
@@ -181,8 +181,8 @@ fn drawn(kept: &Rc<Kept>, scope: &Scope, image: &FileImage, cx: &mut App) -> Any
                 _ => drawing,
             })
         }
-        Drawn::Still(picture) => shown.element(
-            Still::new(picture.clone())
+        Drawn::Raster(picture) => shown.element(
+            Raster::new(picture.clone())
                 .wide(match wide {
                     Some(Wide::Px(width)) => Some(width),
                     _ => None,
@@ -239,15 +239,15 @@ mod tests {
         \x21\xf9\x04\x00\x0a\x00\x00\x00\x2c\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02\x4c\x01\x00\x3b";
 
     #[test]
-    fn one_that_moves_holds_its_first_frame_alone() {
+    fn one_that_moves_is_read_at_its_first_frame() {
         let (src, drawn) = made_of("image/gif", &STANDARD.encode(MOVING)).expect("read");
         assert!(src.starts_with("data:image/gif;base64,R0lGOD"));
-        let Drawn::Still(image) = drawn else {
+        let Drawn::Raster(image) = drawn else {
             panic!("a frame of it");
         };
         assert_eq!(image.frame_count(), 1);
         assert_eq!(
-            image.as_bytes(0),
+            image.as_bytes(0).as_deref(),
             Some(&[0, 0, 0xff, 0xff][..]),
             "red, blue first"
         );

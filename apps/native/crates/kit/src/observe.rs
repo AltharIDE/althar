@@ -94,42 +94,6 @@ pub fn modal_layer<'a>(nodes: impl IntoIterator<Item = &'a recording::Node>) -> 
         .min()
 }
 
-#[cfg(feature = "test-support")]
-thread_local! {
-    static LIVE: std::cell::RefCell<Vec<gpui_kit::ElementId>> = const { std::cell::RefCell::new(Vec::new()) };
-}
-
-/// Says that the web has a live region beside the part `id` (a copy button's `<span aria-live>`), which has no node here:
-/// a modal dialog over the page leaves what holds one in the tree, as Radix's `hideOthers` does.
-pub fn live_beside(id: &gpui_kit::ElementId) {
-    #[cfg(feature = "test-support")]
-    if recording::records() {
-        LIVE.with(|live| live.borrow_mut().push(id.clone()));
-    }
-    #[cfg(not(feature = "test-support"))]
-    let _ = id;
-}
-
-/// The parts drawn since last asked that a live region stands beside ([`live_beside`]).
-#[cfg(feature = "test-support")]
-pub fn take_live() -> Vec<gpui_kit::ElementId> {
-    LIVE.with(std::cell::RefCell::take)
-}
-
-/// Whether what stands at `path` holds one of `live`, which is at a path of `paths` under it.
-#[cfg(feature = "test-support")]
-pub fn holds_live<'a>(
-    path: &[gpui_kit::ElementId],
-    live: &[gpui_kit::ElementId],
-    paths: impl IntoIterator<Item = &'a [gpui_kit::ElementId]>,
-) -> bool {
-    paths.into_iter().any(|one| {
-        one.len() > path.len()
-            && one.starts_with(path)
-            && one[path.len()..].iter().any(|id| live.contains(id))
-    })
-}
-
 /// Says what the part observed next is ([`Said`]).
 pub fn say(said: Said) {
     #[cfg(feature = "test-support")]

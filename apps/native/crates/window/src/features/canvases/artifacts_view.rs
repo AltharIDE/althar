@@ -38,7 +38,7 @@ use crate::shared::code::bench::{ARTIFACT_CHAT, BenchWidth};
 use crate::shared::composer::comments::Comments;
 use crate::shared::composer::drafts::draft_key;
 use crate::shared::conversation::live_thread::Composing;
-use crate::shared::items::images::picture_url;
+use crate::shared::items::images::{picture_url, still_url};
 use crate::shared::thread::view::canvas_kind;
 use crate::shared::window::preferences::PreferenceStore;
 use crate::shared::words::ago;
@@ -68,8 +68,11 @@ fn row_of(canvas: &CanvasSummary, now: Timestamp) -> ArtifactRow {
         open_comments: canvas.open_comments.get(),
         fresh: is_new(canvas),
         // A picture is its own; the rest show a drawing of their kind until a picture of them as drawn is kept.
-        picture: (latest.kind == CanvasKind::Picture)
-            .then(|| picture_url(&latest.entry_sha256, true).into()),
+        picture: match latest.kind {
+            CanvasKind::Picture => Some(picture_url(&latest.entry_sha256, true).into()),
+            CanvasKind::Html | CanvasKind::Boards => still_url(&latest.manifest).map(Into::into),
+            _ => None,
+        },
         saved: canvas.saved.as_ref().map(|saved| ArtifactSaved {
             repository: saved.repository.clone().into(),
             path: saved.path.clone().into(),

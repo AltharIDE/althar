@@ -1,4 +1,7 @@
-use crate::{DevicePixels, Pixels, Result, SharedString, Size, size};
+use crate::{
+    App, Bounds, DevicePixels, Pixels, Point, Result, SharedString, Size, Window,
+    animated_image::AnimatedImage, decode_image, fitted_image::FittedImage, size,
+};
 use smallvec::SmallVec;
 
 use image::{Delay, Frame};
@@ -6,7 +9,10 @@ use std::{
     borrow::Cow,
     fmt,
     hash::Hash,
-    sync::atomic::{AtomicUsize, Ordering::SeqCst},
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering::SeqCst},
+    },
 };
 
 /// A source of assets for this app to use.
@@ -46,6 +52,15 @@ pub struct RenderImage {
     /// The scale factor of this image on render.
     pub(crate) scale_factor: f32,
     data: SmallVec<[Frame; 1]>,
+    /// One whose pixels aren't in `data`, but made from its bytes as they are drawn.
+    source: Option<Source>,
+}
+
+enum Source {
+    /// One that moves.
+    Animated(Arc<AnimatedImage>),
+    /// A large one that stands still.
+    Fitted(Arc<FittedImage>),
 }
 
 impl PartialEq for RenderImage {
@@ -65,18 +80,90 @@ impl RenderImage {
             id: ImageId(NEXT_ID.fetch_add(1, SeqCst)),
             scale_factor: 1.0,
             data: data.into(),
+            source: None,
         }
     }
 
-    /// Convert this image into a byte slice.
-    pub fn as_bytes(&self, frame_index: usize) -> Option<&[u8]> {
-        self.data
-            .get(frame_index)
-            .map(|frame| frame.buffer().as_raw().as_slice())
+    pub(crate) fn animated(image: Arc<AnimatedImage>) -> Self {
+        Self {
+            source: Some(Source::Animated(image)),
+            ..Self::new(SmallVec::new())
+        }
+    }
+
+    pub(crate) fn fitted(image: Arc<FittedImage>) -> Self {
+        Self {
+            source: Some(Source::Fitted(image)),
+            ..Self::new(SmallVec::new())
+        }
+    }
+
+    /// Whether its pixels are made as they are drawn: the frame it stands at, or a copy of the size it is drawn at.
+    pub(crate) fn is_made(&self) -> bool {
+        self.source.is_some()
+    }
+
+    pub(crate) fn is_animated(&self) -> bool {
+        matches!(self.source, Some(Source::Animated(_)))
+    }
+
+    /// The pixels made of it, and how many were made before them; none yet of one that hasn't been drawn.
+    pub(crate) fn held(&self) -> Option<(Arc<Frame>, usize)> {
+        match self.source.as_ref()? {
+            Source::Animated(image) => Some(image.shown()),
+            Source::Fitted(image) => image.copy(),
+        }
+    }
+
+    /// Reads a picture in pixels, of any format GPUI reads: one that moves decodes its frames as it shows them, and a large
+    /// one a copy as large as it is drawn. Not for the thread that draws.
+    pub fn read(bytes: &[u8]) -> Result<Self> {
+        decode_image(bytes, image::guess_format(bytes)?)
+    }
+
+    /// Readies it to be painted with [`Window::paint_image`], all of it in `bounds`: one that moves goes on to the frame due
+    /// now, and a large one is decoded at the size it is drawn; its view is drawn again once there is more to show. Returns
+    /// whether there is anything to paint: of these, there isn't out of sight, where they are neither decoded nor held for
+    /// it, nor until a large one is first decoded.
+    pub fn play(&self, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) -> bool {
+        let Some(source) = &self.source else {
+            return true;
+        };
+        let viewport = Bounds::new(Point::default(), window.viewport_size());
+        let sight = window.content_mask().bounds.intersect(&viewport);
+        if bounds.intersect(&sight).is_empty() {
+            return false;
+        }
+        match source {
+            Source::Animated(image) if cx.reduce_motion() => image.stay(),
+            Source::Animated(image) => image.play(window, cx),
+            Source::Fitted(image) => return image.fit(bounds, window, cx),
+        }
+        true
+    }
+
+    /// Convert this image into a byte slice. One that moves has the frame it stands at, whichever is asked for, and a large
+    /// one is decoded for it, on the thread that asks.
+    pub fn as_bytes(&self, frame_index: usize) -> Option<Cow<'_, [u8]>> {
+        match &self.source {
+            Some(Source::Animated(image)) => {
+                Some(Cow::Owned(image.shown().0.buffer().as_raw().clone()))
+            }
+            Some(Source::Fitted(image)) => image.whole().map(Cow::Owned),
+            None => self
+                .data
+                .get(frame_index)
+                .map(|frame| Cow::Borrowed(frame.buffer().as_raw().as_slice())),
+        }
     }
 
     /// Get the size of this image, in pixels.
     pub fn size(&self, frame_index: usize) -> Size<DevicePixels> {
+        match &self.source {
+            Some(Source::Animated(image)) => return image.size(),
+            Some(Source::Fitted(image)) => return image.size(),
+            None => {}
+        }
         self.data
             .get(frame_index)
             .map(|frame| {
@@ -94,15 +181,21 @@ impl RenderImage {
 
     /// Get the delay of this frame from the previous
     pub fn delay(&self, frame_index: usize) -> Delay {
+        if let Some(Source::Animated(image)) = &self.source {
+            return image.shown().0.delay();
+        }
         self.data
             .get(frame_index)
             .map(|frame| frame.delay())
             .unwrap_or(Delay::from_numer_denom_ms(100, 1))
     }
 
-    /// Get the number of frames for this image.
+    /// Get the number of frames for this image: one, for one that moves, whose frames aren't kept.
     pub fn frame_count(&self) -> usize {
-        self.data.len()
+        match self.source {
+            Some(_) => 1,
+            None => self.data.len(),
+        }
     }
 }
 
@@ -110,7 +203,7 @@ impl fmt::Debug for RenderImage {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("ImageData")
             .field("id", &self.id)
-            .field("size", &self.data.first().map(|f| f.buffer().dimensions()))
+            .field("size", &self.size(0))
             .finish()
     }
 }

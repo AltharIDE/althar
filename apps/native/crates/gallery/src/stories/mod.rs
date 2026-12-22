@@ -51,8 +51,8 @@ pub mod setup;
 pub mod thread;
 
 /// What an app the stories are drawn in is given before the first of them: what the kit asks of its host.
-#[cfg_attr(not(feature = "reads"), allow(unused_variables))]
 pub fn prepare(cx: &mut gpui_kit::App) {
+    crate::storybook::pictures::serve(cx);
     #[cfg(feature = "reads")]
     reads::markdown::draw_diagrams(cx);
 }

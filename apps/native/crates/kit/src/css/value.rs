@@ -423,6 +423,11 @@ impl Css {
     fn inherit(&mut self, name: &str) -> bool {
         match name {
             "color" => self.colour = None,
+            // Its parent's, which its style doesn't know: given to it as the tree is resolved.
+            "border-radius" => {
+                self.radius = [None; 4];
+                self.extra.radius_inherited = true;
+            }
             "font" => {
                 self.fonts = None;
                 self.font_size = None;
@@ -515,6 +520,9 @@ impl Css {
             "border-left-width" => self.border[3] = None,
             "border-color" => self.border_colour = None,
             "border-radius" => self.radius = [None; 4],
+            name if corner(name).is_some() => {
+                self.radius[corner(name).expect("a corner")] = None;
+            }
             "background" | "background-color" => {
                 self.background = None;
                 self.background_mixed = false;
@@ -833,7 +841,8 @@ impl Css {
                 slot[first] = Some(start);
                 slot[second] = Some(end);
             }
-            "border" | "border-top" | "border-right" | "border-bottom" | "border-left" => {
+            "border" | "border-top" | "border-right" | "border-bottom" | "border-left" | "border-block"
+            | "border-inline" => {
                 let Some((width, colour)) = border(terms, reading) else {
                     return false;
                 };
@@ -845,6 +854,8 @@ impl Css {
                     "border-right" => &[1],
                     "border-bottom" => &[2],
                     "border-left" => &[3],
+                    "border-block" => &[0, 2],
+                    "border-inline" => &[1, 3],
                     _ => &[0, 1, 2, 3],
                 };
                 for side in sides {
@@ -891,6 +902,13 @@ impl Css {
                     return false;
                 };
                 self.radius = sides.map(Some);
+                self.extra.radius_inherited = false;
+            }
+            name if let Some(corner) = corner(name) => {
+                let Some(radius) = one_length(reading) else {
+                    return false;
+                };
+                self.radius[corner] = Some(radius);
             }
             "background"
                 if terms
@@ -932,6 +950,24 @@ impl Css {
                     return false;
                 };
                 self.backdrop = backdrop;
+            }
+            // Of a `filter`, only what darkens: a wash of black over what it holds, as brightness multiplies.
+            "filter" => {
+                let factor = match terms {
+                    [Term::Ident(none)] if none == "none" => Some(1.),
+                    [Term::Function(name, inner)] if name == "brightness" => {
+                        match self::terms(inner).as_slice() {
+                            [Term::Percent(share)] => Some(share / 100.),
+                            [term] => number_in(term, reading),
+                            _ => None,
+                        }
+                    }
+                    _ => None,
+                };
+                let Some(factor) = factor.filter(|factor| (0. ..=1.).contains(factor)) else {
+                    return false;
+                };
+                self.extra.brightness = Some(factor);
             }
             "opacity" => {
                 let Some(opacity) = one().and_then(|term| number_in(term, reading)) else {
@@ -1861,6 +1897,23 @@ pub fn px_of(value: &str, reading: &Reading) -> Option<f32> {
     }
 }
 
+/// A CSS colour (`#5b4bd6`, `rgba(…)`, `color-mix(in oklab, …, var(--n-1))`) as `theme` has its tokens, where it is
+/// one that asks nothing of an element.
+pub fn colour_in(value: &str, theme: &'static tokens::Theme) -> Option<tokens::Rgba> {
+    let reading = Reading {
+        theme,
+        var: &|_| None,
+        viewport: (0., 0.),
+    };
+    match expand(terms(value), &reading, 0)?.as_slice() {
+        [one] => {
+            let read = gpui_kit::Rgba::from(colour_of(one, &reading)?);
+            Some(tokens::Rgba::new(read.r, read.g, read.b, read.a))
+        }
+        _ => None,
+    }
+}
+
 /// React's style key as CSS names it: `paddingTop` is `padding-top`, `WebkitLineClamp` `-webkit-line-clamp`.
 pub fn kebab(key: &str) -> String {
     if key.starts_with("--") {
@@ -1879,6 +1932,18 @@ pub fn kebab(key: &str) -> String {
         name.insert(0, '-');
     }
     name
+}
+
+/// The corner a radius of its own rounds, from the top left round to the bottom left: the app's lines run from left to
+/// right, so where a line starts is its left.
+fn corner(name: &str) -> Option<usize> {
+    Some(match name {
+        "border-top-left-radius" | "border-start-start-radius" => 0,
+        "border-top-right-radius" | "border-start-end-radius" => 1,
+        "border-bottom-right-radius" | "border-end-end-radius" => 2,
+        "border-bottom-left-radius" | "border-end-start-radius" => 3,
+        _ => return None,
+    })
 }
 
 /// The properties React writes a bare number for as itself, not in px.
@@ -3038,5 +3103,37 @@ mod tests {
         assert_eq!((css.scale, css.unread), (Some(0.96), Vec::new()));
         assert_eq!(read(&[("scale", "0.4")]).scale, Some(0.4));
         assert_eq!(read(&[("scale", "0.4"), ("scale", "none")]).scale, Some(1.));
+    }
+
+    /// A split button's halves: the corners where they meet are square, over the button's own.
+    #[test]
+    fn a_corner_is_rounded_on_its_own() {
+        let half = read(&[
+            ("border-radius", "7px"),
+            ("border-start-end-radius", "0"),
+            ("border-end-end-radius", "0"),
+        ]);
+        let (round, square) = (Some(Len::Px(7.)), Some(Len::Px(0.)));
+        assert_eq!(half.radius, [round, square, square, round]);
+        assert_eq!(half.unread, Vec::<String>::new());
+        let last = read(&[("border-bottom-left-radius", "10px")]);
+        assert_eq!(last.radius, [None, None, None, Some(Len::Px(10.))]);
+    }
+
+    #[test]
+    fn a_line_above_and_below_and_a_picture_darkened_are_read() {
+        let lined = read(&[("border-block", "1px solid red")]);
+        assert_eq!(lined.border, [Some(1.), None, Some(1.), None]);
+        assert_eq!(
+            read(&[("filter", "brightness(0.97)")]).extra.brightness,
+            Some(0.97)
+        );
+        let none = read(&[("filter", "brightness(0.97)"), ("filter", "none")]);
+        assert_eq!(none.extra.brightness, Some(1.));
+        assert_eq!(read(&[("filter", "saturate(0.6)")]).unread.len(), 1);
+        let inherits = read(&[("border-radius", "4px"), ("border-radius", "inherit")]);
+        assert!(inherits.extra.radius_inherited && inherits.radius == [None; 4]);
+        let own = read(&[("border-radius", "inherit"), ("border-radius", "4px")]);
+        assert!(!own.extra.radius_inherited);
     }
 }
