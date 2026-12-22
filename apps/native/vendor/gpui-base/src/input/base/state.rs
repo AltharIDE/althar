@@ -584,6 +584,8 @@ pub struct InputBaseState<M: InputModeKind> {
     /// Overview ruler marks in display rows, kept between frames.
     pub(super) overview_ruler_rows: std::cell::RefCell<OverviewRulerRows>,
     pub(super) scrollbar_placement: ScrollbarPlacement,
+    /// Whether its rows overflowed when last laid out, so its text stands beside a scrollbar.
+    pub(super) beside_scrollbar: bool,
     pub(super) gutter_side: Side,
     pub(super) gutter_order: [GutterColumn; 4],
     /// The widest measured unwrapped line width and what it was measured for.
@@ -1178,6 +1180,7 @@ impl<M: InputModeKind> InputBaseState<M> {
             deferred_scroll_y_f64: None,
             last_synced_handle_y: Cell::new(px(0.)),
             scroll_height_f64: 0.0,
+            beside_scrollbar: false,
             editor_scrollbar_snapshot: Cell::new(None),
             overview_ruler_rows: Default::default(),
             scrollbar_placement: ScrollbarPlacement::default(),

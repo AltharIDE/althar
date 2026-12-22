@@ -1,10 +1,13 @@
 //! The proxies the system's own settings say for an address, as Chromium asked them of it under Electron: macOS' network
 //! settings ([`mac`]) and Windows' internet settings ([`windows`]), each with its proxy script (PAC), found by itself
-//! (WPAD) or by its address, run by the system. Linux's are read once, as the runtime's are (`runtime/proxy.rs`).
+//! (WPAD) or by its address, run by the system; and a Linux desktop's ([`linux`]), whose script the app runs, as no system
+//! does there.
 //!
 //! Each is a list tried in turn: `http://host:port` for one that tunnels, `socks5://host:port`, or [`DIRECT`]. Blocking:
 //! a script is fetched and run. Signing in to a proxy as the system's own account (NTLM, Kerberos) isn't done.
 
+#[cfg(target_os = "linux")]
+pub mod linux;
 #[cfg(target_os = "macos")]
 mod mac;
 #[cfg(windows)]
@@ -26,8 +29,7 @@ pub fn for_address(address: &str) -> Option<Vec<String>> {
 }
 
 /// An answer kept a little while: a page asks for one address many times over, and a script is run for each.
-#[cfg(any(target_os = "macos", windows, test))]
-fn remembered(address: &str, ask: impl Fn(&str) -> Option<Vec<String>>) -> Option<Vec<String>> {
+pub fn remembered(address: &str, ask: impl Fn(&str) -> Option<Vec<String>>) -> Option<Vec<String>> {
     use std::collections::HashMap;
     use std::sync::{Mutex, PoisonError};
     use std::time::{Duration, Instant};
@@ -84,7 +86,7 @@ fn listed(list: &str, scheme: &str) -> Vec<String> {
     own.into_iter().map(http).collect()
 }
 
-#[cfg(any(windows, test))]
+#[cfg(any(target_os = "linux", windows, test))]
 fn words(list: &str) -> impl Iterator<Item = &str> {
     list.split([';', ' ', '\t', '\r', '\n'])
         .filter(|word| !word.is_empty())
@@ -118,7 +120,7 @@ fn passed_over(list: &str, address: &url::Url) -> bool {
 }
 
 /// Whether a pattern whose `*`s are any letters is a host.
-#[cfg(any(windows, test))]
+#[cfg(any(target_os = "linux", windows, test))]
 fn matches(pattern: &str, host: &str) -> bool {
     match pattern.split_once('*') {
         None => pattern == host,

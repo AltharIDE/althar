@@ -16,8 +16,8 @@ mod pieces;
 
 pub use new_repository::{NewRepositoryFields, RepositoryOwner, RepositoryVisibility};
 pub use pieces::{
-    SetupConnectRow, SetupDrop, SetupFixed, SetupLineTone, SetupPick, SetupPicks, SetupSection,
-    SetupSource, SetupStatus, SetupWay, SetupWays, SetupZone, clone_note,
+    SetupConnectRow, SetupDrop, SetupFixed, SetupLineTone, SetupPick, SetupPicks, SetupRow,
+    SetupSection, SetupSource, SetupStatus, SetupWay, SetupWays, SetupZone, clone_note,
 };
 
 use std::rc::Rc;
@@ -854,8 +854,20 @@ mod tests {
     };
     use serde_json::{Value, json};
 
-    use super::{HostedRepository, SetupHost, SetupRepositories, shown};
+    use super::{HostedRepository, SetupHost, SetupRepositories, SetupSection, shown};
     use crate::harness::{Count, app, click, frame, keys, nodes, open};
+
+    /// A section's title is painted and named in the capitals its class asks for.
+    #[test]
+    fn a_sections_title_is_in_capitals() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            SetupSection::new("issues", "Issues").into_any_element()
+        });
+        assert!(lines(cx).contains(&"ISSUES".to_owned()));
+        let heading = of_role(cx, Role::Heading);
+        assert_eq!(heading[0].node.label(), Some("ISSUES"));
+    }
 
     fn github() -> Value {
         json!({ "id": "github", "name": "GitHub", "brand": "github", "thing": "repository", "connected": true, "how": "With a token" })
