@@ -628,8 +628,7 @@ fn element(element: &ElementSnapshot, node: Option<&observe::Node>) -> Value {
         said["number"] = number.into();
     }
     if let Some(node) = node {
-        // The lines painted before it are of what is under it; and what it is seen through.
-        said["from"] = node.lines.start.into();
+        // What it is seen through.
         said["clip"] = bounds(node.clip);
         if let Some(level) = node.node.level() {
             said["level"] = level.into();
@@ -637,6 +636,7 @@ fn element(element: &ElementSnapshot, node: Option<&observe::Node>) -> Value {
         // Where its words begin among the lines painted: what was painted before a dialog is behind it.
         if !node.lines.is_empty() {
             said["from"] = node.lines.start.into();
+            said["to"] = node.lines.end.into();
         }
         // A part whose focus is another's says where that is, there or not.
         if node.focused || node.said.as_ref().is_some_and(|said| said.focus.is_some()) {
@@ -664,7 +664,8 @@ fn role_name(role: gpui_kit::Role) -> String {
         .collect()
 }
 
-/// A line of text as it was painted: its words, its box where it was drawn, and whether any of it shows.
+/// A line of text as it was painted: its words, its box where it was drawn, what it is seen through, and whether any of it
+/// shows.
 fn text(line: &PaintedText, viewport: Bounds<Pixels>) -> Value {
     let drawn = line.paint_scale.map_bounds(line.bounds);
     let runs: Vec<Value> = (observe::runs_of(line).iter())
@@ -685,6 +686,7 @@ fn text(line: &PaintedText, viewport: Bounds<Pixels>) -> Value {
         "text": line.text.as_ref(),
         "whole": observe::whole_of(line),
         "bounds": bounds(drawn),
+        "clip": bounds(line.content_mask),
         "visible": line.opacity > 0. && shows(drawn, line.content_mask, viewport),
     })
 }
