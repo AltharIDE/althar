@@ -448,8 +448,12 @@ impl WindowView {
         let Some(workspace) = self.live().map(|live| live.read(cx).workspace().clone()) else {
             return;
         };
-        let elsewhere = self.name_of(&workspace.id);
-        let name = workspace_name(workspace.id != HERE, elsewhere.as_deref()).title;
+        let name = if workspace.id == HERE {
+            words().app.connections.workspace_menu.this_mac.to_owned()
+        } else {
+            let elsewhere = self.name_of(&workspace.id);
+            workspace_name(true, elsewhere.as_deref()).title
+        };
         let me = cx.entity().downgrade();
         self.phones = Some(cx.new(|cx| {
             PhonesDialog::new(
