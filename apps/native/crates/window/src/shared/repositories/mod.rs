@@ -2,6 +2,7 @@
 //! code host), and the branch a project's tasks work toward.
 
 pub mod found;
+pub mod host_lists;
 pub mod host_repositories;
 pub mod projects_here;
 pub mod remotes;

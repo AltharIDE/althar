@@ -11,25 +11,24 @@ use althar_client::{HERE, Workspace};
 use althar_contract::PlanStep;
 use althar_kit::css::{El, Module, el};
 use althar_kit::foundations::{CodeHost as KitHost, ProjectInk};
-use althar_kit::primitives::{Dialog, Heading, HeadingLevel, LinkButton};
+use althar_kit::primitives::{Heading, HeadingLevel, LinkButton};
 use althar_kit_screens::{
     NewProject, NewProjectFinding, NewProjectFound, NewProjectProps, NewProjectRepository,
     NewProjectSuggestion,
 };
-use althar_kit_setup::{ConnectCardAlign, OtherTools};
+use althar_kit_setup::OtherTools;
 use althar_words::words;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, Context, Entity, ExternalPaths, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Task, Window, div,
+    App, Context, Entity, ExternalPaths, InteractiveElement as _, IntoElement, ParentElement as _,
+    Render, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Task, Window, div,
 };
 
 use super::draft::{DraftError, DraftFix, Way};
 use super::model::{CodeHost, Finding, NewProjectModel, Offered, Shown, Suggestion};
 use super::side_view::{HEIGHT, OnProject, Side};
-use crate::features::connections::flow_view::connect_flow;
-use crate::features::connections::ways::service_name;
+use crate::features::connections::dialog_view::{ConnectDialog, opening_for};
+use crate::features::connections::model::ConnectionsModel;
 use crate::features::elsewhere::model::{At as LookAt, ElsewhereModel};
 use crate::features::elsewhere::tiles_view::tile_of;
 use crate::features::elsewhere::unsent::UnsentBringIns;
@@ -52,7 +51,7 @@ pub fn kit_ink(ink: althar_contract::ProjectInk) -> ProjectInk {
 }
 
 /// The contract's ink for the kit's (`contractInk`).
-fn contract_ink(ink: ProjectInk) -> althar_contract::ProjectInk {
+pub fn contract_ink(ink: ProjectInk) -> althar_contract::ProjectInk {
     althar_contract::ProjectInk::ALL
         .iter()
         .copied()
@@ -131,6 +130,9 @@ pub struct NewProjectScreen {
     elsewhere: Rc<ElsewhereModel>,
     workspace: Rc<Workspace>,
     host: Hosted,
+    /// A folder's host, not connected: its walk in, over the page, as a project's settings open it.
+    dialog: Rc<ConnectDialog>,
+    connections: Rc<ConnectionsModel>,
     goes: Goes,
     /// Folders are held over it.
     over: bool,
@@ -147,7 +149,15 @@ impl NewProjectScreen {
     ) -> NewProjectScreen {
         let workspace = live.read(cx).workspace().clone();
         let (scope, _telling) = scope(&workspace, cx);
+        let connections = ConnectionsModel::new(workspace.clone(), &scope, true);
         NewProjectScreen {
+            dialog: ConnectDialog::new(
+                workspace.clone(),
+                host.clone(),
+                connections.clone(),
+                &scope,
+            ),
+            connections,
             model: NewProjectModel::new(workspace.clone(), host.clone(), &scope),
             elsewhere: Rc::new(ElsewhereModel::new(
                 workspace.clone(),
@@ -191,6 +201,7 @@ impl NewProjectScreen {
     /// The window came back to the front, as from a host's page.
     pub fn came_forward(&self) {
         self.model.came_forward();
+        self.dialog.came_forward();
     }
 
     /// Makes it: the page stays, each part ticking as it is done, until made, so a refusal lands in it.
@@ -292,35 +303,6 @@ impl NewProjectScreen {
         )
     }
 
-    /// A folder's host, not connected: its walk in, over the page.
-    fn connecting(&self) -> Option<AnyElement> {
-        let walk = self.model.connecting().filter(|one| one.over)?.walk;
-        let model = self.model.clone();
-        let title = service_name(walk.service);
-        let mut dialog = Dialog::new("connect-host", title, move |_, _| model.end_connect())
-            .width(480.)
-            .holding(true);
-        if walk.shown().way.is_some() {
-            let (walk, model) = (walk.clone(), self.model.clone());
-            dialog = dialog.on_back(move |_, _| {
-                if !walk.back() {
-                    model.end_connect();
-                }
-            });
-        }
-        Some(
-            dialog
-                .child(connect_flow(
-                    "connect-host-walk",
-                    &walk,
-                    &workspace_name(false, None).name,
-                    false,
-                    ConnectCardAlign::Centre,
-                ))
-                .into_any_element(),
-        )
-    }
-
     fn page(&self, shown: Shown, cx: &mut Context<NewProjectScreen>) -> NewProject {
         let t = &words().app.projects.new_project_view;
         let goes = self.goes.clone();
@@ -389,8 +371,9 @@ impl NewProjectScreen {
             self.model.clone(),
             self.model.clone(),
             self.model.clone(),
-            self.model.clone(),
+            self.dialog.clone(),
         );
+        let list = self.connections.list();
         let findings = shown.findings;
         let (creating, closing) = (cx.entity().downgrade(), self.goes.clone());
         NewProject::new("new-project", props, side)
@@ -401,14 +384,14 @@ impl NewProjectScreen {
             .on_drop(move |paths, _, _| dropping.drop_in(paths))
             .on_add(move |id, _, _| adding.add(id))
             .on_connect(move |id, _, _| {
-                let service = findings.iter().find_map(|finding| match finding {
+                let product = findings.iter().find_map(|finding| match finding {
                     Finding::Unconnected {
-                        id: of, service, ..
-                    } if *of == id.as_ref() => Some(*service),
+                        id: of, product, ..
+                    } if *of == id.as_ref() => Some(*product),
                     _ => None,
                 });
-                if let Some(service) = service {
-                    connecting.connect(service, true);
+                if let Some(product) = product {
+                    connecting.open(opening_for(list.as_ref(), product, Some(id)));
                 }
             })
             .on_create(move |_, cx| {
@@ -451,6 +434,9 @@ impl Render for NewProjectScreen {
                 },
             ))
             .child(el(&STYLES, "window").element(page))
-            .children(self.connecting())
+            .children(
+                self.dialog
+                    .draw("connect-host", &workspace_name(false, None).name),
+            )
     }
 }

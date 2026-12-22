@@ -250,7 +250,76 @@ wrap_resource_request_handler! {
                 }
             }
         }
+
+        fn on_resource_load_complete(
+            &self,
+            _browser: Option<&mut Browser>,
+            _frame: Option<&mut Frame>,
+            request: Option<&mut Request>,
+            response: Option<&mut Response>,
+            status: UrlrequestStatus,
+            _received_content_length: i64,
+        ) {
+            let Some(request) = request else { return };
+            // A load called off isn't a failure.
+            if self.shared.purpose != Purpose::Beside || status == UrlrequestStatus::CANCELED {
+                return;
+            }
+            if response.as_ref().is_some_and(|response| response.error() == Errorcode::ABORTED) {
+                return;
+            }
+            let kind = request.resource_type();
+            let failed = failure_of(status, response);
+            // A page that didn't load at all is said as itself (`FromHelper::Failed`).
+            if kind == ResourceType::MAIN_FRAME && status != UrlrequestStatus::SUCCESS {
+                return;
+            }
+            let url = CefString::from(&request.url()).to_string();
+            let run = {
+                let ways = (self.shared.ways.lock()).unwrap_or_else(|poison| poison.into_inner());
+                !ways.is_empty()
+                    && tunnels::host_of(&url).is_some_and(|host| ways.iter().any(|way| way.host == host))
+            };
+            if failed.is_none() && !run {
+                return;
+            }
+            say(&FromHelper::Fetched {
+                page: self.shared.page,
+                method: CefString::from(&request.method()).to_string(),
+                url,
+                failed,
+                needed: matches!(kind, ResourceType::SCRIPT | ResourceType::STYLESHEET),
+                run,
+            });
+        }
     }
+}
+
+/// An error as Chromium names it, `net::ERR_CONNECTION_REFUSED`.
+fn error_name(error: Errorcode) -> String {
+    let code: sys::cef_errorcode_t = error.into();
+    format!("net::{code:?}")
+}
+
+/// Why a request failed, as the lead reads it in the page's logs: how it ended, or a status of 400 or more, with
+/// the server's words for it where CEF has them.
+fn failure_of(status: UrlrequestStatus, response: Option<&mut Response>) -> Option<String> {
+    let (code, text, error) = response.map_or((0, String::new(), Errorcode::NONE), |response| {
+        (
+            response.status(),
+            CefString::from(&response.status_text()).to_string(),
+            response.error(),
+        )
+    });
+    if status != UrlrequestStatus::SUCCESS {
+        return Some(format!("failed: {}", error_name(error)));
+    }
+    let said = if text.trim().is_empty() {
+        code.to_string()
+    } else {
+        format!("{code} {}", text.trim())
+    };
+    (code >= 400).then(|| format!("answered {said}"))
 }
 
 impl PageRequests {

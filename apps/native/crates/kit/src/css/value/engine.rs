@@ -142,6 +142,8 @@ pub struct Extra {
     /// `outline`: its width and colour; a width of 0 for `none`.
     pub outline: Option<(f32, Option<Hsla>)>,
     pub outline_offset: Option<f32>,
+    /// `scroll-padding-top`, in px: what a scroller keeps clear at its top of what is scrolled into its view.
+    pub scroll_padding_top: Option<f32>,
     pub cursor: Option<CursorStyle>,
     /// `content`: `Some(None)` for `none` and `normal`.
     pub content: Option<Option<SharedString>>,
@@ -732,6 +734,11 @@ impl Css {
             }
             "outline-offset" => set(
                 &mut extra.outline_offset,
+                one.and_then(|term| length(term, reading))
+                    .and_then(|len| len.px(0.)),
+            ),
+            "scroll-padding-top" => set(
+                &mut extra.scroll_padding_top,
                 one.and_then(|term| length(term, reading))
                     .and_then(|len| len.px(0.)),
             ),
