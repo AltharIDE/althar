@@ -1143,7 +1143,7 @@ impl TalkScreen {
                 editor: false,
                 reads: self.parts.clone(),
                 previews: self.model.composing().previews.clone(),
-                pushing: false,
+                pushing: HashSet::new(),
                 opens_comments: false,
                 found: self.found.clone(),
                 here: None,
@@ -1675,7 +1675,7 @@ impl TalkComposer {
         commands_of(vec![
             Some(aside_command_of(asides)),
             // A goal is said to it, for a task, where its home takes goals: one of an older release takes none.
-            (self.model.workspace().calls().can_call("SetThreadGoal")).then(|| {
+            (self.model.workspace().calls().sets_goals()).then(|| {
                 let (me, later) = (me.clone(), cx.to_async());
                 coordinator_goal_of(Rc::new(move |body: &str| {
                     let (me, body) = (me.clone(), body.to_owned());
