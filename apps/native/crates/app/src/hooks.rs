@@ -733,8 +733,9 @@ fn tree(window: AnyWindowHandle, cx: &mut AsyncApp) -> Result<Value, String> {
             window.render_frame(cx);
             let lines = observe::painted_text(window);
             let nodes = observe::nodes(window);
-            // What is under a modal dialog is hidden from assistive technology, as a page's is.
+            // What is under a modal dialog is hidden from assistive technology, as a page's is, but for what is live there.
             let modal = observe::modal_layer(&nodes);
+            let live = observe::live_paths(&nodes, &observe::dom(window));
             let viewport = window.viewport_size();
             // Read before the frame is forgotten, and a line's runs with it.
             let texts: Vec<Value> = (lines.iter().enumerate())
@@ -757,6 +758,7 @@ fn tree(window: AnyWindowHandle, cx: &mut AsyncApp) -> Result<Value, String> {
                     if node
                         .zip(modal)
                         .is_some_and(|(node, modal)| node.layer < modal)
+                        && !live.iter().any(|live| live.starts_with(part.path()))
                     {
                         said["under"] = true.into();
                     }
@@ -812,7 +814,9 @@ fn element(element: &ElementSnapshot, node: Option<&observe::Node>) -> Value {
         said["number"] = number.into();
     }
     if let Some(node) = node {
-        // What it is seen through.
+        // The lines painted before it are of what is under it; and what it is seen through.
+        said["from"] = node.lines.start.into();
+        said["to"] = node.lines.end.into();
         said["clip"] = bounds(node.clip);
         if let Some(level) = node.node.level() {
             said["level"] = level.into();

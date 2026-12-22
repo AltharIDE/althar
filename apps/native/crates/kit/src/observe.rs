@@ -91,6 +91,34 @@ pub fn modal_layer<'a>(nodes: impl IntoIterator<Item = &'a recording::Node>) -> 
         .min()
 }
 
+/// Where what says its news as it comes (`aria-live`) stands: the path of the nearest node each is in, or is. A modal
+/// dialog leaves these and what they are in to a screen reader, as Radix's does on the web, since news still comes there.
+#[cfg(feature = "test-support")]
+pub fn live_paths<'a>(
+    nodes: &'a [recording::Node],
+    dom: &[recording::Dom],
+) -> Vec<&'a [gpui_kit::ElementId]> {
+    let live = |one: &&recording::Dom| {
+        one.attrs
+            .iter()
+            .any(|(name, _)| name.as_ref() == "aria-live")
+    };
+    let stands = |one: &recording::Dom| {
+        let mut at = Some(one);
+        while let Some(here) = at {
+            if here.node.is_some() {
+                return here.node;
+            }
+            at = here.parent.and_then(|parent| dom.get(parent));
+        }
+        None
+    };
+    (dom.iter().filter(live).filter_map(stands))
+        .filter_map(|id| nodes.iter().find(|node| node.id == id))
+        .map(|node| node.path.as_slice())
+        .collect()
+}
+
 /// Says what the part observed next is ([`Said`]).
 pub fn say(said: Said) {
     #[cfg(feature = "test-support")]
