@@ -2685,6 +2685,17 @@ fn record(core: &Core, line: &LineBox, kept: usize, window: &mut Window) {
     joined.text = words.into();
     painted.push(joined.clone());
     #[cfg(feature = "test-support")]
+    if line.ellipsis.is_some() {
+        let start = (line.frags.iter()).find_map(|frag| match &frag.part {
+            Part::Text { range, .. } => Some(range.start),
+            Part::Atom(_) => None,
+        });
+        let whole = start.map_or("", |start| &core.text[start..]);
+        let whole = whole.replace('\u{fffc}', " ");
+        let whole = whole.split_whitespace().collect::<Vec<_>>().join(" ");
+        crate::observe::set_whole(&joined, whole);
+    }
+    #[cfg(feature = "test-support")]
     if line.ellipsis.is_none() && (line.frags.iter()).any(|frag| matches!(frag.part, Part::Atom(_)))
     {
         crate::observe::set_among(&joined, runs(core, line, &joined));

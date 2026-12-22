@@ -146,6 +146,16 @@ fn unbase64url(text: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
+/// The code, cut short at its row's end by the kit's own text, so all of it is there to be read as the web's is.
+fn cut_short(code: &SharedString) -> El {
+    El::new()
+        .style("display", "block")
+        .style("overflow", "hidden")
+        .style("text-overflow", "ellipsis")
+        .style("white-space", "nowrap")
+        .text(code.clone())
+}
+
 /// The workspace's id and key pin, from inside the code: what its print is drawn from, as the phone draws it.
 pub fn seed_of_code(code: &str) -> Option<String> {
     let body = &code[code.find('.').map_or(0, |at| at + 1)..];
@@ -564,7 +574,7 @@ impl RenderOnce for PairPhone {
                                 command
                                     .child(
                                         el(&STYLES, "commandLine")
-                                            .styling(Code::new().child(code.clone())),
+                                            .styling(Code::new().child(cut_short(&code))),
                                     )
                                     .element(
                                         CopyButton::new(sub("copy"), code)

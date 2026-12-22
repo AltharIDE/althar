@@ -4,9 +4,12 @@
 use std::rc::Rc;
 
 use althar_contract::CloudEndedWhy;
+use althar_kit::css::El;
 use althar_kit_chrome::sign_in_ends::{SignInEnds, SignInEndsWords};
 use althar_kit_screens::account_door as kit;
 use althar_kit_screens::your_account::text;
+
+use gpui_kit::ElementId;
 
 use super::cloud_sign_in::{AccountDoorStep, CloudSignIn};
 use super::signed_out::SignedOut;
@@ -31,6 +34,23 @@ pub fn door_step(step: AccountDoorStep) -> kit::AccountDoorStep {
         },
         AccountDoorStep::Failed { said } => Kit::Failed { said: said.into() },
     }
+}
+
+/// The code of a sign-in under way, in place of what started it; none where there is none. `again` asks for a new code.
+pub fn sign_in_code(
+    id: &'static str,
+    sign_in: &Rc<CloudSignIn>,
+    host: &Hosted,
+    again: impl Fn() + 'static,
+) -> Option<El> {
+    let (opens, cancels, host) = (sign_in.clone(), sign_in.clone(), host.clone());
+    kit::sign_in_code_compact(
+        &ElementId::from(id),
+        &door_step(sign_in.step()),
+        move |_, _| open_code_page(&opens, &host),
+        move |_, _| cancels.cancel(),
+        move |_, _| again(),
+    )
 }
 
 /// Opens the page the code is confirmed on, in the person's browser.

@@ -650,11 +650,13 @@ impl WindowView {
             let elsewhere = self.name_of(&workspace.id);
             workspace_name(true, elsewhere.as_deref()).title
         };
+        let host = self.host.clone();
         let me = cx.entity().downgrade();
         self.phones = Some(cx.new(|cx| {
             PhonesDialog::new(
                 workspace,
                 name,
+                host,
                 move |_, cx| {
                     let _ = me.update(cx, |this, cx| {
                         this.phones = None;
