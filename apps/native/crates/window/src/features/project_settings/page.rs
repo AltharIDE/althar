@@ -47,6 +47,7 @@ use crate::features::repositories::model::RepositoriesModel;
 use crate::features::repositories::page_view::RepositoryPage;
 use crate::features::repositories::view::{OnConnect, repositories};
 use crate::features::rules::model::RulesModel;
+use crate::features::rules::view::{Rules, RulesLook};
 use crate::host::Hosted;
 use crate::model::{Scope, State};
 use crate::navigation::Place;
@@ -93,6 +94,7 @@ pub struct ProjectSettingsScreen {
     /// Althar's own settings: whether its seal goes on pull requests.
     althar: Setting,
     tasks: State<TasksLook>,
+    ruling: State<RulesLook>,
     connections: Rc<ConnectionsModel>,
     dialog: Rc<ConnectDialog>,
     instructions: Entity<InstructionsSection>,
@@ -135,6 +137,7 @@ impl ProjectSettingsScreen {
             rules: RulesModel::new(workspace.clone(), project_id, &scope),
             althar: Setting::new(workspace.clone(), &scope, true),
             tasks: State::new(TasksLook::default(), &scope),
+            ruling: State::new(RulesLook::default(), &scope),
             artifacts: ArtifactsModel::new(workspace.clone(), project_id, &scope),
             dialog: ConnectDialog::new(
                 workspace.clone(),
@@ -172,6 +175,7 @@ impl ProjectSettingsScreen {
         section.clone_into(&mut self.section);
         self.look.set(Look::default());
         self.tasks.set(TasksLook::default());
+        self.ruling.set(RulesLook::default());
         if let Some(panel) = self.cloning.update(Option::take) {
             panel.put_away();
         }
@@ -486,6 +490,11 @@ impl Render for ProjectSettingsScreen {
             "code" => self.code(&trackers, list.as_ref()),
             "instructions" => vec![self.instructions.clone().into_any_element()],
             "notes" => self.notes(),
+            "rules" => Rules {
+                model: &self.rules,
+                look: &self.ruling,
+            }
+            .draw(),
             "tasks" => {
                 let me = cx.entity().downgrade();
                 Tasks {
