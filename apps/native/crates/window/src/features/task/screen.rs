@@ -51,7 +51,7 @@ use gpui_kit::{
 use jiff::Timestamp;
 
 use super::calls_view::{CallAct, OnCall, calls};
-use super::composer_view::{ComposerPane, Ways, lead_name};
+use super::composer_view::{AsideParts, ComposerPane, Ways, lead_name};
 use super::computer_view::ComputerHere;
 use super::graph::task_graph_of;
 use super::graph_view;
@@ -204,6 +204,8 @@ pub struct TaskScreen {
     ticks: Ticks,
     /// Shown inside another screen: its conversation alone, with its composer, and no header, faces or keys of its own.
     within: bool,
+    /// Who its lead signs as, where not as itself.
+    signed: Option<SharedString>,
 }
 
 fn kit_status(status: TaskStatus) -> KitStatus {
@@ -315,6 +317,7 @@ impl TaskScreen {
             _telling: telling,
             ticks,
             within: false,
+            signed: None,
         };
         screen.refresh(cx);
         screen
@@ -551,7 +554,14 @@ impl TaskScreen {
     ) -> TaskScreen {
         let mut screen = TaskScreen::new(thread_id, live, goes, saved, cx);
         screen.within = true;
+        (screen.composer).update(cx, |composer, _| composer.within = true);
         screen
+    }
+
+    /// One of a project's coordinator's, with its moves over its composer, its lead signing as the coordinator does.
+    pub fn set_parts(&mut self, parts: AsideParts, cx: &mut Context<TaskScreen>) {
+        self.signed = Some(words().app.conversation.signed.coordinator.into());
+        (self.composer).update(cx, |composer, _| composer.aside = Some(parts));
     }
 
     /// Its composer takes the keys, as it opens.
@@ -775,7 +785,7 @@ impl TaskScreen {
             worktree: head.task.worktree.clone(),
             session: head.session.clone(),
             names: Rc::new(self.model.names()),
-            signed: None,
+            signed: self.signed.clone(),
             card: None,
             small: Some(self.small_change(&me)),
             cards: self.model.cards().clone(),
@@ -1131,6 +1141,7 @@ impl TaskScreen {
             .ending(ending)
             .label(words().app.task.view.thread);
         let mut face = TaskFace::new("task-face")
+            .under(self.within)
             .blocks(&self.blocks, list)
             .composer(self.composer.clone());
         // Code opened since takes a canvas's place, as a canvas opened takes its.
@@ -2023,8 +2034,11 @@ impl Render for TaskScreen {
             Face::Out => self.outputs_face(&head, &items, cx),
             Face::Graph => self.graph_face(&head, &items, now, cx),
         };
-        let foot = self.foot(&head, cx);
-        let mut over: Vec<AnyElement> = vec![foot.into_any_element()];
+        // Inside another screen, the runs along the foot are that screen's.
+        let mut over: Vec<AnyElement> = match self.within {
+            true => Vec::new(),
+            false => vec![self.foot(&head, cx).into_any_element()],
+        };
         over.extend(
             self.abandon_dialog(&head, cx)
                 .map(IntoElement::into_any_element),

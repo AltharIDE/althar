@@ -13,8 +13,8 @@ use althar_kit::primitives::{Edge, ResizeHandle, ResizeHandleProps};
 use althar_store::wire::CollectionKey;
 use althar_words::words;
 use gpui_kit::{
-    AnyElement, AnyView, App, AppContext, Context, Entity, IntoElement, Keystroke, Render, Styled,
-    Subscription, Task, Window, div,
+    AnyElement, AnyView, App, AppContext, Context, Entity, IntoElement, Keystroke, ParentElement,
+    Render, Styled, Subscription, Task, Window, div,
 };
 use jiff::Timestamp;
 
@@ -22,13 +22,13 @@ use super::model::ProjectModel;
 use super::room::ProjectRoom;
 use super::rooms::{HomeRoom, Pane, Room, home_of, shown_of, toggled};
 use super::runs::{have_of, runs_of};
-use super::talk_view::{Said, TalkScreen};
+use super::talk_view::{Said, TalkScreen, move_failed};
 use super::view::{On, ProjectIntent, ProjectShown, project};
 use crate::features::automations::view::AutomationsScreen;
 use crate::features::board::folds::BoardPlace;
 use crate::features::board::lanes::{lanes_of, yours_of};
 use crate::features::board::needs::{first_need_of, needs_of};
-use crate::features::board::screen::{BoardScreen, OpensArtifact, Talk, TeamWays};
+use crate::features::board::screen::{BoardScreen, ClearsAside, OpensArtifact, Talk, TeamWays};
 use crate::features::foot::view::{FootAt, FootView};
 use crate::features::project_settings::page::{AskCoordinator, ProjectSettingsScreen};
 use crate::features::runs::model::with_ask;
@@ -106,7 +106,7 @@ pub struct ProjectScreen {
     ready: bool,
     _saying: Option<[Subscription; 2]>,
     _telling: Task<()>,
-    _observing: [Subscription; 5],
+    _observing: [Subscription; 6],
     _asked: Option<Subscription>,
 }
 
@@ -172,6 +172,15 @@ impl ProjectScreen {
                     talk.update(cx, |talk, cx| talk.focus_composer(cx));
                 }
             }),
+            // An aside cleared from the board's chip goes at once, as from its pill.
+            cx.subscribe(
+                &board,
+                |this: &mut ProjectScreen, _, asked: &ClearsAside, cx| {
+                    if let Some(talk) = &this.talk {
+                        talk.read(cx).asides().clear(std::slice::from_ref(&asked.0));
+                    }
+                },
+            ),
             cx.observe(&rooms.automations, |_, _, cx| cx.notify()),
             // Its room opens; which one of its artifacts shows is the room's to take, once there is one.
             cx.subscribe(
@@ -240,14 +249,16 @@ impl ProjectScreen {
         {
             let (live, goes, saved) = (self.live.clone(), self.goes.clone(), self.saved.clone());
             let conversation = self.model.conversation().clone();
-            let project = self.model.project_id().to_owned();
-            let talk = cx.new(|cx| {
-                TalkScreen::new(&project, &thread_id, conversation, live, goes, saved, cx)
-            });
+            let board = self.board.clone();
+            let talk = cx
+                .new(|cx| TalkScreen::new(&thread_id, conversation, live, goes, saved, board, cx));
             // Said from under the board, the conversation comes back for the answer.
             let saying = cx.subscribe(&talk, |this, _, _: &Said, cx| {
                 let panes = shown_of(this.room);
                 if panes.board && !panes.talk {
+                    if let Some(talk) = &this.talk {
+                        talk.read(cx).asides().back();
+                    }
                     this.asked(ProjectIntent::TogglePane(Pane::Talk), cx);
                 }
             });
@@ -290,18 +301,20 @@ impl ProjectScreen {
         if let Some(talk) = &self.talk {
             // Its composer shows under the board where the conversation doesn't.
             let shows = self.shown && (panes.talk || panes.board);
-            talk.update(cx, |talk, cx| talk.set_shown(shows, cx));
+            talk.update(cx, |talk, cx| {
+                talk.set_docked(panes.board && !panes.talk, cx);
+                talk.set_shown(shows, cx);
+            });
         }
-        // Settings read what trackers the project is on from its board.
+        // Its header's counts, its asides' pills and its settings' trackers are read of its board, on every view.
         let settles = self.room == Room::Settings;
-        let shows = self.shown && (panes.board || settles);
         let place = match panes.talk && panes.board {
             true => BoardPlace::Beside,
             false => BoardPlace::Alone,
         };
         self.board.update(cx, |board, cx| {
             board.set_place(place, cx);
-            board.set_shown(shows, cx);
+            board.set_shown(self.shown, cx);
         });
         if settles && self.settings.is_none() {
             let make = self.makes_settings.clone();
@@ -402,6 +415,9 @@ impl ProjectScreen {
             words.map(|words| talk.say_for(&words))
         });
         if wanted {
+            if let Some(talk) = &self.talk {
+                talk.read(cx).asides().back();
+            }
             self.asked(ProjectIntent::Room(Room::Talk), cx);
         }
     }
@@ -510,6 +526,18 @@ impl ProjectScreen {
             return true;
         }
         let modifiers = keystroke.modifiers;
+        // ⌘J, from anywhere in the window, over the conversation: the search over every one of them.
+        if (modifiers.platform || modifiers.control)
+            && !modifiers.shift
+            && !modifiers.alt
+            && keystroke.key.eq_ignore_ascii_case("j")
+        {
+            let Some(talk) = self.talk.clone().filter(|_| shown_of(self.room).talk) else {
+                return false;
+            };
+            talk.update(cx, |talk, cx| talk.toggle_search(cx));
+            return true;
+        }
         if modifiers.control || modifiers.alt || modifiers.platform || taken(window, cx) {
             return false;
         }
@@ -658,6 +686,9 @@ impl Render for ProjectScreen {
             None => div().size_full().into_any_element(),
         };
         let panes = shown_of(self.room);
+        // Why a move on an aside failed, over the board where the conversation doesn't show.
+        let failed = (self.talk.as_ref().filter(|_| !panes.talk))
+            .and_then(|talk| move_failed(talk.read(cx).asides().moves()));
         let docked = self
             .talk
             .as_ref()
@@ -696,7 +727,13 @@ impl Render for ProjectScreen {
                 runs,
                 over,
                 docked,
-                board: self.board.clone().into_any_element(),
+                board: div()
+                    .size_full()
+                    .flex()
+                    .flex_col()
+                    .children(failed)
+                    .child(div().flex_1().min_h_0().child(self.board.clone()))
+                    .into_any_element(),
                 instead: match self.room {
                     Room::Settings => self.settings.clone().map(IntoElement::into_any_element),
                     Room::Automations => Some(self.automations.clone().into_any_element()),
