@@ -5,6 +5,7 @@
 //! says how one is ported and shown to match.
 
 pub mod automations;
+pub mod coming_next;
 pub mod new_project;
 pub mod not_open;
 pub mod project_repositories;
@@ -13,6 +14,7 @@ pub mod welcome;
 pub mod whats_new;
 
 pub use automations::{AutomationPage, AutomationPageProps, Automations, AutomationsProps};
+pub use coming_next::{ComingNext, RoadmapItem, RoadmapPicture, RoadmapStage};
 pub use new_project::{
     NewProject, NewProjectFinding, NewProjectFound, NewProjectProps, NewProjectRepository,
     NewProjectSuggestion, new_project_text,
