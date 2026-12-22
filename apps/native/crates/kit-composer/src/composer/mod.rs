@@ -454,8 +454,6 @@ struct Field {
     history: Option<SharedHistory>,
     /// The words and caret as last seen, for the history's step from them.
     last: history::ComposerWords,
-    /// A change the history itself made (Undo, Redo), not to record as a step.
-    putting: bool,
 }
 
 impl RenderOnce for Composer {
@@ -498,7 +496,6 @@ impl RenderOnce for Composer {
                 _subscription: None,
                 history: None,
                 last: history::ComposerWords::caret_at_end(p.value.to_string()),
-                putting: false,
             }
         });
         let state = field.read(cx).state.clone();
@@ -573,9 +570,6 @@ impl RenderOnce for Composer {
                     };
                     kept.update(cx, |kept, _| {
                         let before = std::mem::replace(&mut kept.last, now.clone());
-                        if std::mem::take(&mut kept.putting) {
-                            return;
-                        }
                         if let Some(history) = &kept.history {
                             let typing = match now.text.len().cmp(&before.text.len()) {
                                 std::cmp::Ordering::Greater => {
@@ -864,8 +858,16 @@ impl RenderOnce for Composer {
                 .when_some(self.history.clone(), |host, history| {
                     let (redo_history, undo_field, redo_field) =
                         (history.clone(), field.clone(), field.clone());
-                    // The history's alone: the field's own Undo never runs beside it.
-                    host.capture_action(move |_: &Undo, window, cx| {
+                    let (key_history, key_field) = (history.clone(), field.clone());
+                    // The history's alone: the field's own Undo never runs beside it. By either of the keys, as the web
+                    // reads them: the platform's own comes as the action, the other as itself.
+                    host.on_key_down(move |event: &KeyDownEvent, window, cx| {
+                        if let Some(back) = history_key(event) {
+                            cx.stop_propagation();
+                            step_history(&key_history, &key_field, back, dictating, window, cx);
+                        }
+                    })
+                    .capture_action(move |_: &Undo, window, cx| {
                         cx.stop_propagation();
                         step_history(&history, &undo_field, true, dictating, window, cx)
                     })
@@ -2087,7 +2089,6 @@ fn put_words(
     };
     field.update(cx, |kept, _| {
         let before = std::mem::replace(&mut kept.last, words.clone());
-        kept.putting = true;
         if let (true, Some(history)) = (record, &kept.history) {
             history.borrow_mut().wrote(before, words.clone(), None);
         }

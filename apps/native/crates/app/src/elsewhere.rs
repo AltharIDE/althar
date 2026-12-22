@@ -8,9 +8,8 @@
 //! one connection however many follow it, and closed with the last; and the app holds what reaches it (the device's key
 //! sealed with the keyring on a thread of its own, the SSH and TLS it dials), so a window follows a workspace elsewhere
 //! with no local runtime. The person's Althar account itself is still the runtime's; whether it is on (the Accounts
-//! flag, read as the app starts) says whether a paired workspace is dialed through Althar's relay too. A flag turned
-//! off while the app runs takes effect at its next launch: the flags' change isn't heard here yet, so `relays_off`
-//! isn't called.
+//! flag) says whether a paired workspace is dialed through Althar's relay too: turned off while the app runs, those
+//! reached through it are dialed again without (`relays_off`).
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
@@ -399,6 +398,14 @@ impl althar_window::features::workspaces::manage::WorkspacesHost for AppWorkspac
     fn open_apart(&self, id: &str) {
         if let Err(why) = self.go(id, None, true) {
             eprintln!("a workspace didn't open: {why}");
+        }
+    }
+
+    fn open_new(&self, id: &str) {
+        let (id, fresh) = (serde_json::json!(id), serde_json::json!(true));
+        let controller = self.elsewhere.controller();
+        if let Err(why) = controller.open(self.owner, &id, None, Some(&fresh), None, None) {
+            eprintln!("a workspace didn't open on New project: {why}");
         }
     }
 

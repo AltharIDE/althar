@@ -701,7 +701,7 @@ impl RenderOnce for SaveToRepo {
                                 .id(named(&id, "pull-request"))
                                 .role(Role::Link)
                                 .aria_label(label.clone())
-                                .on_click(move |_, _, cx| cx.open_url(&url)))
+                                .on_click(move |_, _, cx| althar_kit::links::open(&url, cx)))
                             .observed()
                             .text(label),
                     )

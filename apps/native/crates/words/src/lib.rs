@@ -12,6 +12,7 @@
 //! sentence takes as an object is a struct of `args`; where it gives back a table of words, that table is a struct of
 //! `types`, its sentences closures over what made it.
 
+pub mod dates;
 mod formats;
 #[rustfmt::skip]
 mod generated;

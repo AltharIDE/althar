@@ -653,6 +653,16 @@ impl InlineLayout {
 
     /// The boxes of a range of the text, one for each line it reaches, in the window: as tall as the line.
     pub fn bounds_of(&self, range: Range<usize>) -> Vec<Bounds<Pixels>> {
+        self.reached(range, false)
+    }
+
+    /// The boxes of the letters of a range of the text, one for each line it reaches, in the window: as tall as its
+    /// fonts, as a browser's `Range.getBoundingClientRect()` reads them.
+    pub fn letters_of(&self, range: Range<usize>) -> Vec<Bounds<Pixels>> {
+        self.reached(range, true)
+    }
+
+    fn reached(&self, range: Range<usize>, letters: bool) -> Vec<Bounds<Pixels>> {
         let core = self.0.borrow();
         let Some((core, laid)) = core.as_ref().and_then(|core| Some((core, core.drawn()?))) else {
             return Vec::new();
@@ -661,22 +671,32 @@ impl InlineLayout {
         for line in &laid.lines {
             let start = core.start_of(line);
             let mut across: Option<Range<Pixels>> = None;
+            let mut down: Option<Range<Pixels>> = None;
             for frag in &line.frags {
+                let mut high = frag.top..frag.top;
                 let (from, to) = match &frag.part {
                     Part::Text {
-                        line, range: held, ..
+                        line,
+                        range: held,
+                        style,
                     } => {
                         let from = range.start.max(held.start);
                         let to = range.end.min(held.end);
                         if from >= to {
                             continue;
                         }
+                        high = core.letters(line, *style, frag.top);
                         (
                             line.x_for_index(from - held.start),
                             line.x_for_index(to - held.start),
                         )
                     }
-                    Part::Atom(_) if range.contains(&core.atom_at(frag)) => (px(0.), frag.width),
+                    Part::Atom(at) if range.contains(&core.atom_at(frag)) => {
+                        if let Kind::Atom(atom) = core.pieces[*at].kind {
+                            high.end += core.atoms[atom].size.height;
+                        }
+                        (px(0.), frag.width)
+                    }
                     Part::Atom(_) => continue,
                 };
                 let (from, to) = (start + frag.x + from, start + frag.x + to);
@@ -684,11 +704,19 @@ impl InlineLayout {
                     Some(across) => across.start.min(from)..across.end.max(to),
                     None => from..to,
                 });
+                down = Some(match down {
+                    Some(down) => down.start.min(high.start)..down.end.max(high.end),
+                    None => high,
+                });
             }
-            if let Some(across) = across {
+            if let Some((across, down)) = across.zip(down) {
+                let down = match letters {
+                    true => down,
+                    false => px(0.)..line.height,
+                };
                 found.push(Bounds::new(
-                    core.origin + point(across.start, line.top),
-                    size(across.end - across.start, line.height),
+                    core.origin + point(across.start, line.top + down.start),
+                    size(across.end - across.start, down.end - down.start),
                 ));
             }
         }
@@ -2390,6 +2418,19 @@ impl Core {
         }
     }
 
+    /// Where words of a line stand down it, `top` being the top of their fragment: as tall as their font's ascent and
+    /// descent.
+    fn letters(&self, shaped: &ShapedLine, style: usize, top: Pixels) -> Range<Pixels> {
+        let style = &self.styles[style];
+        let above = baseline_in_line(
+            style.line_height * self.scale,
+            shaped.ascent * self.scale,
+            shaped.descent * self.scale,
+        ) / self.scale;
+        let top = top + above - style.ascent;
+        top..top + style.ascent + style.descent
+    }
+
     /// A span's box on a line, in the window: its content area and its padding and border around it.
     fn box_bounds(&self, line: &LineBox, held: &BoxFrag) -> Bounds<Pixels> {
         let span = &self.spans[held.span];
@@ -2866,12 +2907,7 @@ mod tests {
                                 if from >= to {
                                     continue;
                                 }
-                                let style = &self.styles[*style];
-                                let above = baseline_in_line(
-                                    style.line_height * self.scale,
-                                    shaped.ascent * self.scale,
-                                    shaped.descent * self.scale,
-                                ) / self.scale;
+                                let high = self.letters(shaped, *style, frag.top);
                                 let (from, to) = (
                                     shaped.x_for_index(from - range.start),
                                     shaped.x_for_index(to - range.start),
@@ -2879,9 +2915,8 @@ mod tests {
                                 rects.push(rect(
                                     "text",
                                     Bounds::new(
-                                        start
-                                            + point(frag.x + from, frag.top + above - style.ascent),
-                                        size(to - from, style.ascent + style.descent),
+                                        start + point(frag.x + from, high.start),
+                                        size(to - from, high.end - high.start),
                                     ),
                                 ));
                             }

@@ -214,8 +214,12 @@ impl RenderOnce for BackCrumb {
                 let level = props.title_level;
                 let heading = {
                     let id = id.clone();
-                    // Named by its words, as Chromium names a heading.
-                    let name = shown.clone();
+                    // Named by what it holds, as Chromium names a heading: its words, or the button that renames it.
+                    let name: SharedString = match &self.on_rename {
+                        None => shown.clone(),
+                        Some(_) => t.rename_named(t.rename, &title).into(),
+                    };
+                    let whole = title.clone();
                     move |inside: El| match level {
                         None => el(&STYLES, "title").tag("span").child(inside),
                         Some(level) => el(&STYLES, "title")
@@ -227,6 +231,7 @@ impl RenderOnce for BackCrumb {
                                 5 => "h5",
                                 _ => "h6",
                             })
+                            .attr("title", whole.clone())
                             .on(div()
                                 .id((id.clone(), "heading"))
                                 .role(Role::Heading)
