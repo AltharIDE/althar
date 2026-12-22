@@ -139,13 +139,13 @@ impl BenchWidth {
 
     /// While it is dragged.
     pub fn set(&self, next: f64) {
-        self.starts.set(false);
+        self.unmeasured.set(false);
         self.width.set(next);
     }
 
     /// Once a move ends: the width is kept.
     pub fn keep(&self, next: f64) {
-        self.starts.set(false);
+        self.unmeasured.set(false);
         self.width.set(next);
         self.saved.set(self.bench.key, next.to_string());
     }
