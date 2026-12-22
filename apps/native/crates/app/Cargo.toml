@@ -107,6 +107,10 @@ windows-sys = { version = "=0.61.2", features = [
 [target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
 tray-icon = { version = "=0.28.0", default-features = false }
 
+# What the launch tests ask of Windows as it ends a session (tests/launch.rs): why the app holds it.
+[target.'cfg(windows)'.dev-dependencies]
+windows-sys = { version = "=0.61.2", features = ["Win32_System_Shutdown"] }
+
 # The program's icon and what its Properties say, on Windows alone (build.rs): in the lock as GPUI's manifest and pictures
 # have them.
 [target.'cfg(windows)'.build-dependencies]

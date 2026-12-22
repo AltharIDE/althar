@@ -35,6 +35,7 @@ vi.mock('@althar/runtime/workerWorkspace', async () => {
       setAsideOn: giving('setAsideOn'),
       tornOn: giving('tornOn'),
       release: () => '0.11.2',
+      resumeOf: asking('resumeOf', 'ready'),
       bar: asking('bar', undefined),
       pushBranch: asking('pushBranch', E.succeed('pushed')),
       checkRepository: asking('checkRepository', E.succeed({ fetches: true })),
@@ -95,6 +96,7 @@ it.effect('gives the transport what the runtime gave its workers before it loade
       // None yet: nothing of a task is on a worker, so the workspace pushes its own copy and starts its reviewer itself.
       assert.strictEqual(transport.given.size, 0)
       assert.isUndefined(execution.release())
+      assert.isUndefined(execution.resumeOf('wrk_1', 'ws_1'))
       execution.bar(folder)
       assert.strictEqual(yield* execution.pushBranch(push), 'here')
       assert.isString(yield* Effect.flip(execution.checkRepository('wrk_1', push.url)))
@@ -105,11 +107,13 @@ it.effect('gives the transport what the runtime gave its workers before it loade
       yield* execution.admin.code('Hermes')
       assert.deepStrictEqual(transport.given, allGiven())
       assert.strictEqual(execution.release(), '0.11.2')
+      assert.strictEqual(execution.resumeOf('wrk_1', 'ws_1'), 'ready')
       execution.bar(folder)
       assert.strictEqual(yield* execution.pushBranch(push), 'pushed')
       assert.deepStrictEqual(yield* execution.checkRepository('wrk_1', push.url, 'Authorization: x'), { fetches: true })
       assert.deepStrictEqual(yield* Effect.scoped(execution.openReviewer(reviewer)), { reviewer: true } as never)
       assert.deepStrictEqual(transport.asked, [
+        ['resumeOf', ['wrk_1', 'ws_1']],
         ['bar', folder],
         ['pushBranch', push],
         ['checkRepository', ['wrk_1', push.url, 'Authorization: x']],

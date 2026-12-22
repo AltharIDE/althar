@@ -552,8 +552,14 @@ impl RenderOnce for EdgePlaces {
                     .element(option.picture)
                     // The web's `<input>` is the label's first child, laid over the whole card (`inset: 0` of
                     // `.place`, the nearest placed box). GPUI places an absolute element in its parent, so it
-                    // stands here, in the card itself.
-                    .child(input)
+                    // stands here, in the card itself, in a label of its own, as a radio is found in one.
+                    .child(
+                        el(&STYLES, "")
+                            .tag("label")
+                            .style("position", "absolute")
+                            .style("inset", "0")
+                            .child(input),
+                    )
                     .child(
                         el(&STYLES, "placeWords")
                             .tag("label")

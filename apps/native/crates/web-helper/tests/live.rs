@@ -817,41 +817,46 @@ fn no_socket_of_a_canvas_reaches_althar_s_listeners_and_every_other_goes_through
 
     /// A WebSocket's server on every address of this computer's, which says who came.
     fn sockets(came: Arc<Mutex<Vec<String>>>) -> u16 {
-        let listener = std::net::TcpListener::bind("[::]:0")
-            .or_else(|_| std::net::TcpListener::bind("0.0.0.0:0"))
-            .unwrap();
+        let listener = std::net::TcpListener::bind("0.0.0.0:0").unwrap();
         let port = listener.local_addr().unwrap().port();
-        std::thread::spawn(move || {
-            for stream in listener.incoming() {
-                let (Ok(mut stream), came) = (stream, came.clone()) else {
-                    continue;
-                };
-                std::thread::spawn(move || {
-                    came.lock().unwrap().push("came".to_owned());
-                    let mut head = Vec::new();
-                    let mut byte = [0u8; 1];
-                    while !head.ends_with(b"\r\n\r\n") && stream.read(&mut byte).unwrap_or(0) == 1 {
-                        head.push(byte[0]);
-                    }
-                    let head = String::from_utf8_lossy(&head).into_owned();
-                    let line = head.lines().next().unwrap_or("nothing said").to_owned();
-                    came.lock().unwrap().push(line);
-                    let key = head.lines().find_map(|line| {
-                        let (name, value) = line.split_once(':')?;
-                        (name.eq_ignore_ascii_case("sec-websocket-key"))
-                            .then(|| value.trim().to_owned())
+        // IPv6's own, where this system has it.
+        let sixth = std::net::TcpListener::bind(("::1", port)).ok();
+        for listener in std::iter::once(listener).chain(sixth) {
+            let came = came.clone();
+            std::thread::spawn(move || {
+                for stream in listener.incoming() {
+                    let (Ok(mut stream), came) = (stream, came.clone()) else {
+                        continue;
+                    };
+                    std::thread::spawn(move || {
+                        came.lock().unwrap().push("came".to_owned());
+                        let mut head = Vec::new();
+                        let mut byte = [0u8; 1];
+                        while !head.ends_with(b"\r\n\r\n")
+                            && stream.read(&mut byte).unwrap_or(0) == 1
+                        {
+                            head.push(byte[0]);
+                        }
+                        let head = String::from_utf8_lossy(&head).into_owned();
+                        let line = head.lines().next().unwrap_or("nothing said").to_owned();
+                        came.lock().unwrap().push(line);
+                        let key = head.lines().find_map(|line| {
+                            let (name, value) = line.split_once(':')?;
+                            (name.eq_ignore_ascii_case("sec-websocket-key"))
+                                .then(|| value.trim().to_owned())
+                        });
+                        if let Some(key) = key {
+                            let _ = write!(
+                                stream,
+                                "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Accept: {}\r\n\r\n",
+                                accept_of(&key)
+                            );
+                            let _ = stream.read(&mut byte);
+                        }
                     });
-                    if let Some(key) = key {
-                        let _ = write!(
-                            stream,
-                            "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Accept: {}\r\n\r\n",
-                            accept_of(&key)
-                        );
-                        let _ = stream.read(&mut byte);
-                    }
-                });
-            }
-        });
+                }
+            });
+        }
         port
     }
 
@@ -939,7 +944,9 @@ fn no_socket_of_a_canvas_reaches_althar_s_listeners_and_every_other_goes_through
     });
     let said: Vec<String> = serde_json::from_str(&said).unwrap();
     for one in &said {
-        let wanted = if one.contains(" althar ") {
+        // Windows connects nothing to the unspecified address, whoever listens.
+        let nowhere = cfg!(windows) && one.contains(" 0.0.0.0 ");
+        let wanted = if nowhere || one.contains(" althar ") {
             "refused"
         } else {
             "open"
