@@ -6,18 +6,26 @@ use std::collections::{BTreeMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use althar_contract::{CoordinatorSnapshot, ThreadItem};
+use althar_client::reads::cache::Watch;
+use althar_client::reads::keys;
+use althar_contract::{
+    CoordinatorSnapshot, FinderQuery, FinderQueryKind, PlanStep, PlanStepKey, SearchDocuments,
+    TaskPhase, ThreadItem, ThreadSnapshot,
+};
 use althar_kit::css::{Module, el};
-use althar_kit::primitives::{LinkButton, Problem};
+use althar_kit::foundations::{Icon, IconName};
+use althar_kit::primitives::{IconButton, IconButtonSize, LinkButton, Problem};
 use althar_kit_composer::composer::{Composer, ComposerHandlers, ComposerProps};
 use althar_kit_composer::context_ring::{ContextRing, ContextRingProps};
 use althar_kit_reads::shell::ThreadShellProvider;
+use althar_kit_thread::asides::{Aside as KitAside, AsideMoves as KitMoves, AsidePill};
 use althar_kit_thread::clear_chat::{ClearChatDialog, ClearKind as KitClear, ClearedLine};
 use althar_kit_thread::part::Held;
 use althar_kit_thread::task_face::{TaskFace, clear};
 use althar_kit_thread::thread::ThreadMeasure;
 use althar_kit_thread::thread_skeleton::ThreadSkeleton;
 use althar_kit_thread::virtual_blocks::{Block as KitBlock, Blocks, Ending, VirtualBlocks};
+use althar_kit_thread::you::You;
 use althar_store::screens::Thread;
 use althar_store::wire::CollectionKey;
 use althar_words::words;
@@ -27,13 +35,21 @@ use gpui_kit::{
 };
 use jiff::Timestamp;
 
+use super::asides::{
+    Aside, AsideOpen, COORDINATOR, Keep, asides_of, asides_text, glimpse_of, opens_in_place,
+    passages_of, with_open_aside,
+};
+use super::asides_model::{AsideMoves, AsideWays, AsidesModel, Seen, Unsaid};
 use super::card_view::{CardAct, Cards, card, drafting};
 use super::clear_chat::{ClearKind, cleared_line_shown, command};
 use super::drafting_card::Placed;
 use super::talk::TalkModel;
+use crate::features::board::lanes::{Task as BoardedTask, lanes_of};
+use crate::features::board::screen::BoardScreen;
 use crate::features::browser::host::opens;
 use crate::features::browser::opener::{ConversationRuns, PageRun, run_cards_of};
-use crate::features::task::screen::open_artifacts;
+use crate::features::task::composer_view::AsideParts;
+use crate::features::task::screen::{TaskScreen, open_artifacts};
 use crate::features::team::ChangesTeam;
 use crate::models::Earlier;
 use crate::navigation::{At, Place, place::ProjectSearch};
@@ -41,7 +57,8 @@ use crate::shared::cards::run_of::RunOpen;
 use crate::shared::code::view::{CodeBeside, PickedEditor};
 use crate::shared::composer::attachments::{Receiver, takes_images};
 use crate::shared::composer::composer_commands::{
-    ComposerCommand, commands_of, compact_command_of, interrupt_command_of, press_of,
+    ComposerCommand, aside_command_of, commands_of, compact_command_of, interrupt_command_of,
+    press_of,
 };
 use crate::shared::composer::kit;
 use crate::shared::composer::plan_it::{AskSession, PlansAsked, plan_it};
@@ -49,21 +66,23 @@ use crate::shared::conversation::composer::Sending;
 use crate::shared::conversation::{Composing, Hears};
 use crate::shared::dictation::view::dictating;
 use crate::shared::dictation::{Destination, Voice, voice_of};
+use crate::shared::models::choice::Choice;
 use crate::shared::models::view::model_choice;
 use crate::shared::thread::artifact_view::newest_in_blocks;
 use crate::shared::thread::blocks::Block;
 use crate::shared::thread::kit as thread_kit;
 use crate::shared::thread::view::{
-    Answering, Draws, PartReads, ThreadAct, earlier_turns, ending_of,
+    Answering, Draws, PartReads, ThreadAct, althar_mark, earlier_turns, ending_of,
 };
 use crate::shared::ticks::Ticks;
-use crate::shared::words::{MINUTE, SECOND};
+use crate::shared::words::{MINUTE, SECOND, ago};
 use crate::state::Saved;
 use crate::styles;
 use crate::views::live::{Holds, Live, scope};
 use crate::views::{Goes, Going, host};
 
 static STYLES: Module = styles::module("renderer/features/project/Project.module.css");
+static ASIDES: Module = styles::module("renderer/features/project/Asides.module.css");
 
 /// What its blocks were last made of.
 #[derive(PartialEq)]
@@ -99,6 +118,19 @@ pub struct TalkScreen {
     holds: Holds,
     model: Rc<TalkModel>,
     composer: Entity<TalkComposer>,
+    /// Which conversation the pane shows: the coordinator's, or an aside's in its place.
+    asides: AsidesModel,
+    board: Entity<BoardScreen>,
+    /// The board's chats on Scratch and every task on it, as the person's moves leave them; none before it is read.
+    boarded: Option<Boarded>,
+    /// The aside open in the coordinator's place, by its thread.
+    aside: Option<(String, Entity<TaskScreen>)>,
+    /// The first words of a new aside, as its thread shows them until it has them.
+    first: Blocks,
+    /// The search over every conversation, and what it reads of what was said in them.
+    searching: bool,
+    passages: Option<Watch<SearchDocuments>>,
+    scope: crate::model::Scope,
     thread: Option<Arc<Thread>>,
     shown: bool,
     blocks: Blocks,
@@ -114,24 +146,38 @@ pub struct TalkScreen {
     earlier: Earlier,
     at_top: bool,
     ticks: Ticks,
-    _observing: [Subscription; 2],
+    _observing: [Subscription; 3],
     _telling: Task<()>,
+}
+
+/// What the asides are read from of the board.
+struct Boarded {
+    board: Rc<althar_contract::BoardSnapshot>,
+    scratch: Vec<BoardedTask>,
+    tasks: Vec<BoardedTask>,
 }
 
 impl TalkScreen {
     pub fn new(
-        project_id: &str,
         thread_id: &str,
         conversation: crate::shared::conversation::Conversation<CoordinatorSnapshot>,
         live: Entity<Live>,
         goes: Goes,
         saved: Saved,
+        board: Entity<BoardScreen>,
         cx: &mut Context<TalkScreen>,
     ) -> TalkScreen {
+        let project_id = &board.read(cx).project_id().to_owned();
         let workspace = live.read(cx).workspace().clone();
         let kept = saved.clone();
         let (scope, telling) = scope(&workspace, cx);
         let ticks = Ticks::new(&scope);
+        let asides = AsidesModel::new(
+            workspace.clone(),
+            project_id,
+            ways(project_id, &workspace.id, &goes, cx),
+            &scope,
+        );
         let composer = {
             let (at, project, thread) = (
                 workspace.clone(),
@@ -139,7 +185,7 @@ impl TalkScreen {
                 thread_id.to_owned(),
             );
             let me = cx.entity().downgrade();
-            let (scope, going) = (scope.clone(), goes.clone());
+            let (scope, going, asides) = (scope.clone(), goes.clone(), asides.clone());
             cx.new(|cx| {
                 let (own, telling) = self::scope(&workspace, cx);
                 let composing = Composing::of(&saved, &own);
@@ -158,6 +204,8 @@ impl TalkScreen {
                     model,
                     saved: saved.clone(),
                     asking: None,
+                    asides,
+                    docked: false,
                     sent: Rc::new(move |cx: &mut App| {
                         let _ = me.update(cx, |this: &mut TalkScreen, cx| {
                             this.blocks.to_bottom();
@@ -185,7 +233,14 @@ impl TalkScreen {
                 this.heard += 1;
                 if this.shown {
                     this.composer.update(cx, |_, cx| cx.notify());
+                    if let Some((_, aside)) = &this.aside {
+                        aside.update(cx, |_, cx| cx.notify());
+                    }
                 }
+            }),
+            cx.observe(&board, |this: &mut TalkScreen, _, cx| {
+                this.see_board(cx);
+                cx.notify();
             }),
         ];
         let mut screen = TalkScreen {
@@ -203,6 +258,14 @@ impl TalkScreen {
             goes,
             model,
             composer,
+            asides,
+            board,
+            boarded: None,
+            aside: None,
+            first: Blocks::new(),
+            searching: false,
+            passages: None,
+            scope: scope.clone(),
             thread: None,
             shown: false,
             blocks,
@@ -218,6 +281,7 @@ impl TalkScreen {
             _observing: observing,
             _telling: telling,
         };
+        screen.see_board(cx);
         screen.refresh(cx);
         screen
     }
@@ -229,6 +293,245 @@ impl TalkScreen {
     /// Its composer, which shows under the board where the conversation is hidden.
     pub fn composer(&self) -> &Entity<TalkComposer> {
         &self.composer
+    }
+
+    pub fn asides(&self) -> &AsidesModel {
+        &self.asides
+    }
+
+    /// Its composer is under the board, the conversation hidden: it tells the coordinator, whatever aside was open.
+    pub fn set_docked(&self, docked: bool, cx: &mut App) {
+        self.composer.update(cx, |composer, cx| {
+            if composer.docked != docked {
+                composer.docked = docked;
+                cx.notify();
+            }
+        });
+    }
+
+    /// ⌘J: the search over every conversation opens, or shuts.
+    pub fn toggle_search(&mut self, cx: &mut Context<TalkScreen>) {
+        self.searching = !self.searching;
+        if !self.searching {
+            self.passages = None;
+        }
+        cx.notify();
+    }
+
+    /// What the asides are read from, as the board has it now.
+    fn see_board(&mut self, cx: &App) {
+        let board = self.board.read(cx).model();
+        let Some(snapshot) = board.board() else {
+            return;
+        };
+        let (merging, queuing) = (board.actions().merging(), board.actions().queuing());
+        let scratch = lanes_of(&snapshot, &merging, &queuing).scratch;
+        let tasks = match &self.boarded {
+            Some(was) if Rc::ptr_eq(&was.board, &snapshot) => return self.see_scratch(scratch),
+            _ => (snapshot.tasks.iter().cloned())
+                .map(BoardedTask::from)
+                .collect(),
+        };
+        self.boarded = Some(Boarded {
+            board: snapshot,
+            scratch,
+            tasks,
+        });
+        self.see();
+    }
+
+    fn see_scratch(&mut self, scratch: Vec<BoardedTask>) {
+        if let Some(boarded) = &mut self.boarded {
+            boarded.scratch = scratch;
+        }
+        self.see();
+    }
+
+    fn see(&self) {
+        let lead = (self.model.head())
+            .and_then(|head| self.model.chosen(&head))
+            .map(lead_of);
+        let Some(boarded) = &self.boarded else {
+            return self.asides.see(Seen {
+                lead,
+                ..Seen::default()
+            });
+        };
+        self.asides.see(Seen {
+            lead,
+            board: Some(boarded.board.clone()),
+            scratch: boarded.scratch.clone(),
+            tasks: boarded.tasks.clone(),
+        });
+    }
+
+    /// Reads what was said that matches what is typed in the search; nothing typed, nothing of it.
+    fn search(&mut self, words: &str, cx: &mut Context<TalkScreen>) {
+        let words = words.trim();
+        self.passages = (!words.is_empty()).then(|| {
+            let told = self.scope.clone();
+            let wanted = FinderQuery {
+                text: words.to_owned(),
+                kinds: Some(vec![FinderQueryKind::Said]),
+                project_id: Some(self.project_id.clone()),
+                ..FinderQuery::default()
+            };
+            let workspace = self.model.workspace();
+            (workspace.reads()).watch(&keys::search_documents(&wanted), true, move || {
+                told.changed()
+            })
+        });
+        cx.notify();
+    }
+
+    /// The pill floating over the conversation: who it is with, first the coordinator, then its asides.
+    fn pill(
+        &self,
+        open: &AsideOpen,
+        now: Timestamp,
+        cx: &mut Context<TalkScreen>,
+    ) -> Option<AsidePill> {
+        let boarded = self.boarded.as_ref()?;
+        let scratch = with_open_aside(&boarded.scratch, open, &boarded.tasks);
+        let (first, title) = (self.asides.first(), self.asides.title());
+        let asides = asides_of(
+            &scratch,
+            now.as_millisecond(),
+            &Keep {
+                open: open.task_id(),
+                first: first.as_deref(),
+                title: title.as_deref(),
+            },
+        );
+        let passages = (self.passages.as_ref().and_then(Watch::data))
+            .map(|said| passages_of(&said.documents, Some(&self.project_id)));
+        let words_of = |id: Option<&str>| -> Vec<SharedString> {
+            let said = passages
+                .as_ref()
+                .and_then(|all| all.get(&id.map(str::to_owned)));
+            (said.into_iter().flatten()).map(Into::into).collect()
+        };
+        let dated = |one: &Aside| -> KitAside {
+            let task = scratch.iter().find(|task| task.task_id == one.id);
+            let at = task.map(|task| {
+                let last = task.latest.as_ref();
+                ago(last.map_or(&task.created_at, |latest| &latest.at), now)
+            });
+            KitAside {
+                id: one.id.clone().into(),
+                title: one.title.clone().into(),
+                by_agent: None,
+                said: one.said.clone().map(Into::into),
+                words: words_of(Some(&one.id)),
+                ago: at.filter(|at| !at.is_empty()).map(Into::into),
+                running: one.running,
+            }
+        };
+        let me = cx.entity().downgrade();
+        let (picks, news) = (self.asides.clone(), self.asides.clone());
+        let (clears, clears_older) = (self.asides.clone(), self.asides.clone());
+        let searches = me.clone();
+        let mut pill = AsidePill::new(
+            "conversations",
+            |_, _| althar_mark("pill-mark"),
+            asides.recent.iter().map(dated).collect(),
+            open.task_id().map(|id| id.to_owned().into()),
+            move |id, _, _| picks.pick(id.as_deref()),
+            move |_, _| news.begin(None),
+        )
+        .older(asides.older.iter().map(dated).collect())
+        .on_clear(move |id, _, _| clears.clear(&[id.to_string()]))
+        .on_clear_older(move |ids, _, _| {
+            let ids: Vec<String> = ids.iter().map(ToString::to_string).collect();
+            clears_older.clear(&ids)
+        })
+        .coordinator_words(words_of(None))
+        .search_kbd("⌘J")
+        .searching(self.searching)
+        .on_searching_change(move |searching, _, cx| {
+            let _ = me.update(cx, |this, cx| {
+                this.searching = searching;
+                if !searching {
+                    this.passages = None;
+                }
+                cx.notify();
+            });
+        })
+        .on_search(move |words, _, cx| {
+            let _ = searches.update(cx, |this, cx| this.search(&words, cx));
+        });
+        pill = pill.absolute().top_0().left_0();
+        Some(pill)
+    }
+
+    /// An aside open in the coordinator's place: its conversation and composer, as on its own screen, with its move to the
+    /// board over the composer, and why a move on an aside failed over it.
+    fn aside_conversation(
+        &mut self,
+        thread_id: &str,
+        cx: &mut Context<TalkScreen>,
+    ) -> Entity<TaskScreen> {
+        if let Some((open, aside)) = &self.aside
+            && open == thread_id
+        {
+            return aside.clone();
+        }
+        if let Some((_, was)) = self.aside.take() {
+            was.update(cx, |was, cx| was.set_shown(false, cx));
+        }
+        let (live, goes, saved) = (self.live.clone(), self.goes.clone(), self.saved.clone());
+        let (shown, asides) = (self.shown, self.asides.clone());
+        let aside = cx.new(|cx| {
+            let mut aside = TaskScreen::aside(thread_id.to_owned(), live, goes, saved, cx);
+            aside.set_parts(
+                AsideParts {
+                    moves: Rc::new({
+                        let asides = asides.clone();
+                        move |head| moves_of(&asides, head)
+                    }),
+                    failed: Rc::new(move || move_failed(asides.moves())),
+                },
+                cx,
+            );
+            aside.set_shown(shown, cx);
+            aside
+        });
+        self.aside = Some((thread_id.to_owned(), aside.clone()));
+        aside
+    }
+
+    /// A new aside, before its thread has the person's words: what they said, over the composer that starts it.
+    fn new_aside(&self) -> TaskFace {
+        let said: Rc<Vec<(String, String)>> = Rc::new(
+            (self.asides.items().iter())
+                .filter_map(|item| match item {
+                    ThreadItem::UserMessageItem(said) => {
+                        Some((said.id.clone(), said.content.text.clone()))
+                    }
+                    _ => None,
+                })
+                .collect(),
+        );
+        self.first.set(
+            (said.iter().map(|(id, _)| id.clone()))
+                .chain(["end".to_owned()])
+                .map(|key| KitBlock {
+                    key: key.into(),
+                    ..KitBlock::default()
+                })
+                .collect(),
+        );
+        let list = VirtualBlocks::new(&self.first, move |at, _, _| match said.get(at) {
+            Some((id, words)) => vec![Held::any(
+                You::new(SharedString::from(id.clone())).said(words.clone()),
+            )],
+            None => vec![Held::El(clear())],
+        })
+        .label(asides_text().new_placeholder);
+        TaskFace::new("new-aside-face")
+            .under(true)
+            .blocks(&self.first, list)
+            .composer(self.composer.clone())
     }
 
     fn key(&self) -> CollectionKey {
@@ -243,6 +546,9 @@ impl TalkScreen {
         self.shown = shown;
         self.model.set_shown(shown);
         self.ticks.shown(shown, false);
+        if let Some((_, aside)) = &self.aside {
+            aside.update(cx, |aside, cx| aside.set_shown(shown, cx));
+        }
         self.holds
             .set(if shown { vec![self.key()] } else { Vec::new() });
         self.refresh(cx);
@@ -477,6 +783,18 @@ impl TalkScreen {
                 Place::thread(thread).in_workspace(self.model.workspace().id.clone()),
                 cx,
             ),
+            // An aside opens where its pill does, over the coordinator's conversation, waiting on the person or not; one that
+            // left Scratch, or was cleared, opens as a task.
+            CardAct::OpenAside { task, thread } => {
+                let here = (self.boarded.as_ref()).is_some_and(|boarded| {
+                    (boarded.tasks.iter()).any(|one| one.task_id == task && opens_in_place(one))
+                });
+                if here {
+                    self.asides.pick(Some(&task));
+                } else {
+                    self.on_card(CardAct::Open(thread), cx);
+                }
+            }
             // The coordinator is asked for it in the person's words, which show in the thread at once.
             CardAct::PlanDraft { task, title, slug } => {
                 let now = Timestamp::now().as_millisecond() as f64;
@@ -607,9 +925,29 @@ impl Render for TalkScreen {
             .into_any_element();
         };
         self.ticks.shown(self.shown, self.model.moves(&head));
+        self.see();
+        let open = self.asides.open();
+        let now = Timestamp::now();
+        let pill = self.pill(&open, now, cx);
+        let under = |face: AnyElement| {
+            let pane = div().relative().size_full().flex().flex_col().child(face);
+            pane.children(pill).into_any_element()
+        };
+        match &open {
+            AsideOpen::Aside { thread_id, .. } => {
+                let aside = self.aside_conversation(thread_id, cx);
+                return under(aside.into_any_element());
+            }
+            AsideOpen::New { .. } => {
+                let face = self.new_aside();
+                let face = el(&STYLES, "coordinatorFace").element(face);
+                return under(face.into_any_element());
+            }
+            AsideOpen::Coordinator => {}
+        }
         // With a stand-in for each draft that is a task, its card not read yet, where it will be.
         let placed = self.model.drafting().placed(&self.model.items());
-        let made = self.made(&head, &placed, Timestamp::now(), cx);
+        let made = self.made(&head, &placed, now, cx);
         let count = made.blocks.len();
         let earlier = (
             self.earlier.reading(),
@@ -664,10 +1002,101 @@ impl Render for TalkScreen {
         if let Some(beside) = &self.beside {
             face = face.panel(div().size_full().child(beside.clone()).into_any_element());
         }
-        el(&STYLES, "coordinatorFace")
-            .element(ThreadShellProvider::new(self.code.shell(), face))
-            .into_any_element()
+        under(
+            el(&STYLES, "coordinatorFace")
+                .element(ThreadShellProvider::new(self.code.shell(), face))
+                .into_any_element(),
+        )
     }
+}
+
+/// The coordinator's composer's pick, as who leads a new aside.
+fn lead_of(choice: Choice) -> PlanStep {
+    PlanStep {
+        agent_id: choice.agent_id,
+        effort: Some(choice.effort),
+        key: PlanStepKey::Implement,
+        model: choice.model,
+        skipped: false,
+        extra: Default::default(),
+    }
+}
+
+/// Where a press on an aside takes the person: a task made of it, and back from it where it wasn't made after all, while
+/// they are still on it.
+fn ways(project_id: &str, workspace: &str, goes: &Goes, cx: &App) -> AsideWays {
+    let place = {
+        let workspace = workspace.to_owned();
+        move |thread: &str| Place::thread(thread).in_workspace(workspace.clone())
+    };
+    let home = Place::project(project_id).in_workspace(workspace);
+    let tells = |make: Rc<dyn Fn(&str) -> Going>| -> Rc<dyn Fn(&str)> {
+        let (goes, later) = (goes.clone(), cx.to_async());
+        Rc::new(move |thread: &str| {
+            let (goes, going) = (goes.clone(), make(thread));
+            later
+                .spawn(async move |cx| cx.update(|cx| goes.tell(going, cx)))
+                .detach();
+        })
+    };
+    let there = place.clone();
+    AsideWays {
+        on_task: tells(Rc::new(move |thread| Going::To(place(thread)))),
+        on_task_refused: tells(Rc::new(move |thread| Going::Back {
+            from: there(thread),
+            to: home.clone(),
+        })),
+    }
+}
+
+/// An open aside's move to the board, over its composer, once the board has it: when it was asked, or that it quotes the
+/// coordinator.
+fn moves_of(asides: &AsidesModel, head: &ThreadSnapshot) -> Option<AnyElement> {
+    let task = &head.task;
+    if task.scratch != Some(true) || task.phase == Some(TaskPhase::Settled) || !asides.movable() {
+        return None;
+    }
+    // What the person first asked, as its request or, started with +, its first message.
+    let first = head.items.iter().find_map(|item| match item {
+        ThreadItem::UserMessageItem(said) => Some(said),
+        _ => None,
+    });
+    let asked = (task.request.as_deref()).or(first.map(|said| said.content.text.as_str()));
+    let at = (first.map(|said| said.created_at.as_str())).or(task.started_at.as_deref());
+    let (moves, id) = (asides.clone(), task.id.clone());
+    let mut shown = KitMoves::new("aside-moves", move |_, _| moves.make_task(&id));
+    if asked.is_some_and(|asked| asked.starts_with("> ")) {
+        shown = shown.note(asides_text().quoting);
+    } else if let Some(at) = at {
+        shown = shown.note(asides_text().asked(&ago(at, Timestamp::now())));
+    }
+    Some(shown.into_any_element())
+}
+
+/// Why the person's last move on an aside failed, until they dismiss it.
+pub fn move_failed(moves: &AsideMoves) -> Option<AnyElement> {
+    let failed = moves.failed()?;
+    let dismisses = moves.clone();
+    let dismiss = LinkButton::new("aside-dismiss", asides_text().dismiss)
+        .on_click(move |_, _, _| dismisses.dismiss());
+    Some(
+        el(&STYLES, "failure")
+            .element(Problem::new("aside-failed", failed).action(dismiss))
+            .into_any_element(),
+    )
+}
+
+/// What a new aside quotes of the coordinator, over the composer, with a way to drop it.
+fn quoted(asides: &AsidesModel, quote: &str) -> impl IntoElement + use<> {
+    let drops = asides.clone();
+    el(&ASIDES, "quote")
+        .element(Icon::new(IconName::Quote).size(12.))
+        .child(el(&ASIDES, "quoteText").text(glimpse_of(quote)))
+        .element(
+            IconButton::new("drop-quote", IconName::Close, asides_text().drop_quote)
+                .size(IconButtonSize::Small)
+                .on_click(move |_, _, _| drops.drop_quote()),
+        )
 }
 
 /// Where the cleared view begins, at the top of the thread: the conversation from before it, and its Undo.
@@ -693,12 +1122,56 @@ pub struct TalkComposer {
     goes: Goes,
     /// What the question about clearing the chat is open on.
     asking: Option<ClearKind>,
+    asides: AsidesModel,
+    /// It is under the board, the conversation hidden.
+    docked: bool,
     sent: Rc<dyn Fn(&mut App)>,
     _telling: Task<()>,
     _hears: Hears,
 }
 
 impl TalkComposer {
+    /// Who it tells: the conversation open, or, under the board with the conversation hidden, the coordinator always.
+    fn talking_to(&self) -> AsideOpen {
+        match self.docked {
+            true => COORDINATOR,
+            false => self.asides.open(),
+        }
+    }
+
+    /// The person's first words in a new aside, sent to it, which opens; they come back where they couldn't go, the line
+    /// over the composer saying why.
+    fn start_aside(&self, body: &str, cx: &mut Context<TalkComposer>) {
+        if body.trim().is_empty() {
+            return;
+        }
+        let model = self.model.clone();
+        model.composing().drafts.sent(model.draft());
+        // Its picks as the aside's agent names them; what comes back is as the person wrote it.
+        let saying = self.asides.say(&model.composer().said_as(body));
+        let (body, moves) = (body.to_owned(), self.asides.moves().clone());
+        cx.spawn(async move |_, _| {
+            let Err(unsaid) = saying.await else { return };
+            let back = |now: &str| match now.is_empty() {
+                true => body.clone(),
+                false => now.to_owned(),
+            };
+            (model.composing().drafts).set_text(model.draft(), back);
+            if let Unsaid::Failed(failed) = unsaid {
+                moves.start_failed(&failed.words());
+            }
+        })
+        .detach();
+    }
+
+    /// `/aside` with words: a new aside opens, and the words are its first, as + and then typing them would do.
+    fn start_aside_from(&self, words: &str, cx: &mut Context<TalkComposer>) {
+        self.asides.begin(None);
+        if matches!(self.asides.open(), AsideOpen::New { .. }) {
+            self.start_aside(words, cx);
+        }
+    }
+
     /// Whose what is dictated here is, for the pill that carries it, and the project whose names it spells.
     fn says_whose(&self, head: &CoordinatorSnapshot) {
         let Some(voice) = &self.voice else { return };
@@ -747,6 +1220,11 @@ impl TalkComposer {
             return;
         };
         let asks = command(body, head.view.forgettable);
+        if !asks.is_command() && matches!(self.talking_to(), AsideOpen::New { .. }) {
+            self.start_aside(body, cx);
+            cx.notify();
+            return;
+        }
         if asks.is_command() {
             if let super::clear_chat::Command::Asks(asking) = asks {
                 self.asking = asking;
@@ -783,7 +1261,19 @@ impl TalkComposer {
             .as_ref()
             .is_some_and(|session| session.turn_running);
         let (compacts, stops) = (self.model.clone(), self.model.clone());
+        let asides = {
+            let (me, later) = (me.clone(), cx.to_async());
+            Rc::new(move |words: &str| {
+                let (me, words) = (me.clone(), words.to_owned());
+                later
+                    .spawn(async move |cx| {
+                        let _ = me.update(cx, |this, cx| this.start_aside_from(&words, cx));
+                    })
+                    .detach();
+            })
+        };
         commands_of(vec![
+            Some(aside_command_of(asides)),
             compact_command_of(
                 head.session.as_ref(),
                 Rc::new(move || compacts.conversation().compact()),
@@ -849,6 +1339,7 @@ impl TalkComposer {
         let session = head.session.as_ref();
         let held = session.is_some_and(|session| session.held);
         let mut lines: Vec<AnyElement> = Vec::new();
+        lines.extend(move_failed(self.asides.moves()));
         if let Some(error) = self.model.conversation().error() {
             let dismisses = self.model.clone();
             lines.push(
@@ -905,21 +1396,37 @@ impl Render for TalkComposer {
         let items = self.model.items();
         let model = self.model.clone();
         let session = head.session.as_ref();
-        let busy = session.is_some_and(|session| session.turn_running);
+        // A new aside: its first words go to it, on the lead its picker shows, with nothing of the coordinator's on it.
+        let talking = self.talking_to();
+        let new = matches!(talking, AsideOpen::New { .. });
+        let lead = (new.then(|| self.asides.lead()).flatten()).map(|lead| {
+            Choice::new(
+                &lead.agent_id,
+                lead.model.as_deref(),
+                lead.effort.flatten().as_deref(),
+            )
+        });
+        let busy = !new && session.is_some_and(|session| session.turn_running);
         let receiver = self.receiver(&head);
-        model
-            .composer()
-            .set_agent(model.receiving(&head).as_deref());
+        model.composer().set_agent(
+            (lead.as_ref().map(|lead| lead.agent_id.clone()))
+                .or_else(|| model.receiving(&head))
+                .as_deref(),
+        );
         let drafts = model.composing().drafts.clone();
         let draft = model.draft().to_owned();
-        let queued = Rc::new(model.queued(&head, &items));
+        let queued = Rc::new(match new {
+            true => Vec::new(),
+            false => model.queued(&head, &items),
+        });
         let (images, files, note) = kit::attachments(&model.images().props(&receiver));
         let props = ComposerProps {
             value: drafts.text(&draft).into(),
-            placeholder: if busy {
-                text.placeholder_busy.into()
-            } else {
-                text.placeholder.into()
+            placeholder: match &talking {
+                AsideOpen::New { quote: None, .. } => asides_text().new_placeholder.into(),
+                AsideOpen::New { .. } => asides_text().quote_placeholder.into(),
+                _ if busy => text.placeholder_busy.into(),
+                _ => text.placeholder.into(),
             },
             busy,
             queued: queued.iter().map(kit::queued).collect(),
@@ -981,17 +1488,24 @@ impl Render for TalkComposer {
             .takes_focus(move || asks.composing().drafts.take_focus(asks.draft()))
             .handlers(handlers)
             .history(kit::history(&drafts.history(&draft)))
-            .commands(
-                self.commands(&head, &me, cx)
-                    .iter()
+            .commands(match new {
+                true => Vec::new(),
+                false => (self.commands(&head, &me, cx).iter())
                     .map(kit::command)
                     .collect(),
-            )
+            })
             .picks(model.composer().picks().iter().map(kit::picks).collect());
         if let Some(notice) = self.notice(&head) {
             composer = composer.notice(notice);
         }
-        if let Some(session) = session
+        if let AsideOpen::New {
+            quote: Some(quote), ..
+        } = &talking
+        {
+            composer = composer.above(quoted(&self.asides, quote));
+        }
+        // A new aside has used nothing of the coordinator's context.
+        if let Some(session) = session.filter(|_| !new)
             && let Some(context) = session
                 .context
                 .as_ref()
@@ -1021,18 +1535,26 @@ impl Render for TalkComposer {
             );
         }
         if let Some(agents) = model.agents().filter(|agents| !agents.is_empty())
-            && let Some(choice) = model.chosen(&head)
+            && let Some(choice) = lead.or_else(|| model.chosen(&head))
         {
             let known = model.models();
-            let picks = model.clone();
+            let (picks, asides) = (model.clone(), self.asides.clone());
             composer = composer.picker(model_choice(
                 "coordinator-model",
-                text.coordinator,
+                if new {
+                    asides_text().lead
+                } else {
+                    text.coordinator
+                },
                 known.as_ref().map_or(&[][..], |known| known.as_slice()),
                 &agents,
                 &choice,
                 &self.saved,
                 Rc::new(move |choice, _, _| {
+                    // A new aside's pick is its own: the coordinator's stays as it was.
+                    if new {
+                        return asides.choose(lead_of(choice));
+                    }
                     let session = picks.conversation().session();
                     picks.lead().choose(session.as_ref(), choice);
                 }),

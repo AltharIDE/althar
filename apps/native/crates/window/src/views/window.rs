@@ -517,6 +517,11 @@ impl WindowView {
     fn going(&mut self, going: Going, cx: &mut Context<WindowView>) {
         match going {
             Going::To(place) => self.go(place, cx),
+            Going::Back { from, to } => {
+                if self.navigator.asked().at == from.at {
+                    self.go(to, cx);
+                }
+            }
             Going::Rests(place) => self.rests(Reach::Pointer, place, cx),
             Going::Pressed(place) => self.pressed(place, cx),
             Going::Focused(place) => self.rests(Reach::Focus, Some(place), cx),
