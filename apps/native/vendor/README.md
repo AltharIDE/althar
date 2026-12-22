@@ -230,6 +230,10 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
    opacity by itself, so one at 18% was drawn at 3%: a link's line was hardly there on Linux and in the gallery. Metal
    has it right.
 
+42. **A text area's rows run to its edge, and its placeholder wraps** (`gpui-base`). Every input that wraps kept 10px
+   free at the end of its rows for the caret, so a text area broke lines a browser doesn't; now only a code editor
+   does. A placeholder was one line however long, cut at the field's edge.
+
 ### What the patches don't do yet
 
 - **DirectWrite varies a font on `wght` alone**: patch 27 draws the weight asked for; a font's other axes (`opsz`,
