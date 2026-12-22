@@ -8,6 +8,7 @@ pub mod lead;
 pub mod live_thread;
 pub mod model;
 pub mod picks;
+#[cfg(feature = "views")]
 pub mod quote_selected;
 
 pub use lead::{Lead, Saying};

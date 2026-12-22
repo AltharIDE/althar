@@ -31,14 +31,13 @@ use gpui_kit::{
     WindowOptions, point, px, size,
 };
 
-use crate::edge::EdgeDoes as _;
 use crate::elsewhere_host::ElsewhereHost;
 #[cfg(feature = "test-hooks")]
 use crate::hooks;
 use crate::places::Places;
 use crate::{
-    ATTENTION_HERE, Act, Shell, ask_quit_in, chrome, computer, dictation, editors_elsewhere,
-    elsewhere, pages, window_host, window_icon, window_size, workspace_updates, zoom,
+    ATTENTION_HERE, Shell, ask_quit_in, chrome, computer, dictation, editors_elsewhere, elsewhere,
+    pages, window_host, window_icon, window_size, workspace_updates, zoom,
 };
 use althar_shell::quit::{LastClosed, last_closed_does};
 use althar_window::host::Hosted;
@@ -258,8 +257,18 @@ impl Shell {
     /// What every window needs of the app, set as each opens.
     fn set_up_windows(self: &Rc<Shell>, cx: &mut App) {
         dictation::set_up(&Places::here().profile, cx);
-        let opens = Act(self.clone());
-        computer::set_up(move |thread, cx| opens.open_thread(thread, cx), cx);
+        let opens = self.clone();
+        computer::set_up(
+            move |thread, cx| {
+                let thread = thread.to_owned();
+                opens.forward_here(cx);
+                opens.on_here(
+                    move |view, cx| view.update(cx, |view, cx| view.go_to_asking(&thread, cx)),
+                    cx,
+                );
+            },
+            cx,
+        );
         let (elsewhere, workspaces) = (self.elsewhere.clone(), self.workspaces.clone());
         let async_cx = cx.to_async();
         let editors = move |id: &str| {

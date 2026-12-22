@@ -284,3 +284,23 @@ fn a_cleared_aside_has_left_scratch_where_the_workspace_says_so() {
     assert!(left_scratch(&on_scratch("ready", "open")));
     assert!(left_scratch(&card(Value::Null)));
 }
+
+/// What an aside asks itself (computer use) shows where it is open, so the window stays there, and goes to the thread
+/// from anywhere else (`asked.ts`).
+#[test]
+fn an_open_aside_is_on_its_own_thread_alone() {
+    let open = AsideOpen::Aside {
+        task_id: "tsk_1".into(),
+        thread_id: "thr_1".into(),
+    };
+    assert!(open.is_on("thr_1"));
+    assert!(!open.is_on("thr_2"));
+    assert!(!COORDINATOR.is_on("thr_1"));
+    let new = |thread_id: Option<&str>| AsideOpen::New {
+        task_id: "tsk_1".into(),
+        thread_id: thread_id.map(str::to_owned),
+        quote: None,
+    };
+    assert!(new(Some("thr_1")).is_on("thr_1"));
+    assert!(!new(None).is_on("thr_1"));
+}

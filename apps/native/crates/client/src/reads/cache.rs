@@ -419,6 +419,28 @@ impl Reads {
         self.reading(read, lane, true)
     }
 
+    /// Reads it as it is from now, and what it read: one under way, which may have begun before what is asked about, lands
+    /// first, and it is read once more. Those asked meanwhile share that one, so changes that keep coming never hold it up.
+    pub fn fetch_since<T: 'static>(
+        &self,
+        read: &Read<T>,
+        lane: Lane,
+    ) -> BoxedLocal<Result<Rc<T>, Failed>> {
+        let under_way = (self.inner.entries.borrow())
+            .get(&read.key)
+            .is_some_and(|entry| entry.reading);
+        let first = self.fetch(read, lane);
+        if !under_way {
+            return first;
+        }
+        let (reads, read) = (self.clone(), read.clone());
+        async move {
+            let _ = first.await;
+            reads.fetch(&read, lane).await
+        }
+        .boxed_local()
+    }
+
     /// Reads it ahead where nothing is kept of it, or it is out of date, nobody waiting on it (`prefetchQuery`): what
     /// a hover reads before the click that opens it.
     pub fn read_ahead<T: 'static>(&self, read: &Read<T>) {

@@ -1,0 +1,49 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 22 Dec 2026 15:54:44 +0000
+Subject: [PATCH 67/67] An input gives its text, caret and selection to the
+ element that stands for it
+
+---
+ gpui-base/src/input/base/a11y_text.rs | 21 +++++++++++++++++++++
+ 1 file changed, 21 insertions(+)
+
+diff --git a/gpui-base/src/input/base/a11y_text.rs b/gpui-base/src/input/base/a11y_text.rs
+index 4b381f6..8d2c72d 100644
+--- a/gpui-base/src/input/base/a11y_text.rs
++++ b/gpui-base/src/input/base/a11y_text.rs
+@@ -51,6 +51,10 @@ impl<M: InputModeKind> InputBaseState<M> {
+         if !window.is_a11y_active() || !accessibility.value_exposed() || self.masked {
+             return None;
+         }
++        self.text_runs(full_text, window)
++    }
++
++    fn text_runs(&self, full_text: Option<&str>, window: &Window) -> Option<A11yTextRuns> {
+         let range = self.selected_range();
+         let selection = if self.is_selection_reversed() {
+             (range.end, range.start)
+@@ -76,6 +80,23 @@ impl<M: InputModeKind> InputBaseState<M> {
+     }
+ }
+ 
++impl<M: InputModeKind> InputBaseState<M> {
++    /// What gives an assistive client this field's text, caret and selection, for an element that is the field to it in
++    /// this input's place: made in [`gpui::Element::a11y_synthetic_children`]. None with no client, nor for a masked
++    /// field, nor one with more text than is read whole.
++    pub fn accessible_text(
++        &self,
++        window: &Window,
++    ) -> Option<impl FnOnce(&mut gpui::A11ySubtreeBuilder) + 'static> {
++        if !window.is_a11y_active() || self.masked || !self.exposes_full_accessibility_text() {
++            return None;
++        }
++        let text = self.text.to_string();
++        let runs = self.text_runs(Some(&text), window)?;
++        Some(move |builder: &mut gpui::A11ySubtreeBuilder| runs.push(builder))
++    }
++}
++
+ fn capture_excerpt(
+     text: &Rope,
+     (anchor, focus): (usize, usize),

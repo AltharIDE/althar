@@ -270,6 +270,7 @@ fn main() {
     application.run(move |cx: &mut App| {
         // Asked before anything else, as a Mac says it in the event being heard now.
         let background = packaged() && althar_shell::preferences::login::opened_at_login(&argv);
+        watch_lag(services.log().clone(), cx);
         gpui_kit::base::init(cx);
         // A field's caret rests, showing, once nothing was typed for ten seconds, as GTK's does: each blink draws the window.
         let blink = gpui_kit::base::input::CursorBlink::default();
@@ -1298,6 +1299,23 @@ fn window_size() -> Option<(f32, f32)> {
     let asked = std::env::var("ALTHAR_WINDOW_SIZE").ok()?;
     let (width, height) = asked.split_once('x')?;
     Some((width.trim().parse().ok()?, height.trim().parse().ok()?))
+}
+
+/// How often this thread is asked for a turn, to hear how late it gives one.
+const LAG_LOOKS: std::time::Duration = std::time::Duration::from_millis(50);
+
+/// Says in main.log each few seconds in which this thread, which draws every window, ran late (`lag.ts`).
+fn watch_lag(log: althar_shell::diagnostics::logs::MainLog, cx: &App) {
+    let meter = althar_shell::diagnostics::lag::LagMeter::default();
+    meter.watch(log);
+    cx.spawn(async move |cx| {
+        loop {
+            let asked = std::time::Instant::now();
+            cx.background_executor().timer(LAG_LOOKS).await;
+            meter.ran_late(asked.elapsed().saturating_sub(LAG_LOOKS));
+        }
+    })
+    .detach();
 }
 
 #[cfg(test)]
