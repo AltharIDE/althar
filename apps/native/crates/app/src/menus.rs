@@ -44,6 +44,8 @@ actions!(
 pub trait MenuDoes: 'static {
     fn quit(&self, cx: &mut App);
     fn check_for_updates(&self, cx: &mut App);
+    /// Report a problem, in Althar's window, brought forward.
+    fn report(&self, cx: &mut App);
     /// Brings Althar's window forward, opened where none is.
     fn bring_forward(&self, cx: &mut App);
     /// The window an item acts on: the one in front, else Althar's own (a desktop with no window manager, as a test's
@@ -147,7 +149,7 @@ pub fn install(updates: bool, dev: bool, does: std::rc::Rc<dyn MenuDoes>, cx: &m
     let on = does.clone();
     cx.on_action(move |_: &Workspaces, cx| on.bring_forward(cx));
     let on = does.clone();
-    cx.on_action(move |_: &Report, cx| on.bring_forward(cx));
+    cx.on_action(move |_: &Report, cx| on.report(cx));
     cx.on_action(|_: &HideApp, cx| cx.hide());
     cx.on_action(|_: &HideOthers, cx| cx.hide_other_apps());
     cx.on_action(|_: &ShowAll, cx| cx.unhide_other_apps());
