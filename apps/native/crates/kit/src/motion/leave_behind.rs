@@ -38,6 +38,9 @@ pub struct Leaving<T> {
 /// since when, from what, and to what.
 struct Kept<T> {
     last: Option<(T, Transform)>,
+    /// When it was last drawn live, and what it was drawn with at the frame before.
+    at: Instant,
+    before: Option<(Instant, (T, Transform))>,
     gone: Option<Gone>,
 }
 
@@ -67,11 +70,17 @@ pub fn leave_behind<T: Clone + 'static>(
     let now = cx.background_executor().now();
     let state = window.use_keyed_state(id.into(), cx, |_, _| Kept::<T> {
         last: None,
+        at: now,
+        before: None,
         gone: None,
     });
     if let Some(value) = live {
         state.update(cx, |it, _| {
-            it.last = Some((value.clone(), showing));
+            let last = it.last.replace((value.clone(), showing));
+            if it.at != now {
+                it.before = last.map(|last| (it.at, last));
+                it.at = now;
+            }
             it.gone = None;
         });
         return Some(Leaving {
@@ -85,6 +94,15 @@ pub fn leave_behind<T: Clone + 'static>(
     state.read(cx).last.as_ref()?;
     let retired = retired(cx);
     let left = state.update(cx, |it, _| {
+        // It goes from what the last frame showed of it, as a change made between two frames does on the web: where it
+        // was drawn live at this one's time already, from the one before.
+        if it.gone.is_none()
+            && it.at == now
+            && let Some((at, before)) = it.before.take()
+            && now.saturating_duration_since(at) <= Duration::from_millis(20)
+        {
+            it.last = Some(before);
+        }
         let (value, from) = it.last.clone()?;
         let gone = *it.gone.get_or_insert(Gone {
             since: now,

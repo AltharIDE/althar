@@ -702,8 +702,7 @@ fn settings(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
                     )
                     .on_click(|_, _, _| {}),
                 )
-                // A link after a link stands 2px after it (`.link + .link`), where the first takes the row's end.
-                .child(div().flex().ml(px(2.)).child(
+                .child(
                     ControlLink::new(
                         sub("coauthor-link"),
                         "Co-author",
@@ -719,7 +718,7 @@ fn settings(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
                     )
                     .off(!credit)
                     .on_click(opens("coauthor")),
-                ));
+                );
             vec![grid.into_any_element(), foot.into_any_element()]
         }
     };

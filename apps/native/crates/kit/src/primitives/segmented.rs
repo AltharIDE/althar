@@ -283,6 +283,9 @@ impl RenderOnce for Segmented {
             (kept.options.clone(), kept.group.clone())
         });
 
+        // As it was before this value, as the web has the class once a slide is under way: the options the slide starts
+        // with ease as they do at rest, and those of a value chosen while it slides, in time with it.
+        let slid = kept.read(cx).sliding;
         // The selection: where the chosen option was laid out (as the last frame left it), and, sliding, how far it
         // has come.
         let spot = checked.and_then(|checked| {
@@ -338,6 +341,7 @@ impl RenderOnce for Segmented {
                     .id((id.clone(), "indicator"))
                     .style("left", format!("{left}px"))
                     .style("width", format!("{width}px"))
+                    .style("transition", "none")
                     .into_any_element()
                     .map(|indicator| match sliding {
                         true => indicator.sized_part("indicator"),
@@ -390,8 +394,7 @@ impl RenderOnce for Segmented {
             .fold(el(&STYLES, "group"), |group, (module, class)| {
                 group.class(module, class)
             })
-            // No `.sliding`: the slide is worked out here, and on the web an option's colours have started to ease,
-            // over `--fast`, by the time the class is there.
+            .when(slid && sliding, |group| group.class(&STYLES, "sliding"))
             .id(id.clone())
             .on(div()
                 .id(id.clone())

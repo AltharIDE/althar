@@ -626,9 +626,10 @@ fn resolve_intrinsic_track_sizes<Tree: LayoutPartialTree>(
                             //
                             // However, in practice browsers only seem to apply this rule if the item is not a scroll container
                             // (note that overflow:hidden counts as a scroll container), giving the automatic minimum size of scroll
-                            // containers (zero) precedence over the min-content contributions.
+                            // containers (zero) precedence over the min-content contributions. Nor does Chromium
+                            // apply it to an item with a least size of its own (`min-width: 0`).
                             AvailableSpace::MinContent | AvailableSpace::MaxContent
-                                if !item.overflow.get(axis).is_scroll_container() =>
+                                if item.takes_min_content_as_minimum(axis) =>
                             {
                                 let axis_minimum_size = item_sizer.minimum_contribution(item, axis_tracks);
                                 let axis_min_content_size = item_sizer.min_content_contribution(item, axis_tracks);
@@ -722,9 +723,10 @@ fn resolve_intrinsic_track_sizes<Tree: LayoutPartialTree>(
             //
             // However, in practice browsers only seem to apply this rule if the item is not a scroll container (note that overflow:hidden counts as
             // a scroll container), giving the automatic minimum size of scroll containers (zero) precedence over the min-content contributions.
+            // Nor does Chromium apply it to an item with a least size of its own (`min-width: 0`).
             let space = match axis_available_grid_space {
                 AvailableSpace::MinContent | AvailableSpace::MaxContent
-                    if !item.overflow.get(axis).is_scroll_container() =>
+                    if item.takes_min_content_as_minimum(axis) =>
                 {
                     let axis_minimum_size = item_sizer.minimum_contribution(item, axis_tracks);
                     let axis_min_content_size = item_sizer.min_content_contribution(item, axis_tracks);

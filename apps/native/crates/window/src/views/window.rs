@@ -37,6 +37,7 @@ use althar_kit_screens::not_open::{
 };
 
 mod bar;
+mod links;
 
 use super::style::{self, EDGE, GAP, colour, theme};
 use super::{
@@ -56,6 +57,7 @@ use crate::features::quit::{QuitAsked, QuitSaid};
 use crate::features::report::words::About;
 use crate::features::start::screen::StartScreen;
 use crate::features::tabs::bar_end::BarEnd;
+use crate::features::tabs::link_drafts::Links;
 use crate::features::workspaces::window_workspace::Away;
 use crate::host::{Hosted, ToolsHere};
 use crate::model::Scope;
@@ -195,6 +197,8 @@ pub struct WindowView {
     around: Entity<Around>,
     /// Pair a phone, while it is open.
     phones: Option<Entity<PhonesDialog>>,
+    /// The links that draft a task, and what is said of the last.
+    links: Links,
     /// Where each task was opened from, and whether a tab opens the place gone to next.
     origins: Origins,
     by_tab: bool,
@@ -291,6 +295,7 @@ impl WindowView {
             origins: Origins::default(),
             by_tab: false,
             phones: None,
+            links: Links::default(),
             around: cx.new(|cx| Around::new(runtime, host.clone(), cx)),
             preferences: PreferenceStore::new(host.clone()),
             settings: HashMap::new(),
@@ -440,6 +445,11 @@ impl WindowView {
             self.lives.insert(id.to_owned(), (live, observing));
             self.sync(cx);
             self.moved(cx);
+            if id == HERE {
+                for link in self.links.waited() {
+                    self.follow_link(link, cx);
+                }
+            }
         }
         cx.notify();
     }
@@ -1806,6 +1816,7 @@ impl Render for WindowView {
                     .map(|finder| div().absolute().top_0().left_0().size_full().child(finder)),
             )
             .children(self.phones.clone())
+            .children(self.link_refused(cx))
             .children(self.dictation.clone())
             .children(
                 (self.placing.as_ref())
