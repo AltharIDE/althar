@@ -111,7 +111,7 @@ index 044ab8d..32c076d 100644
                  point(left, origin.y + line_height * row as f32),
                  size(to - from, line_height),
 diff --git a/gpui/src/window.rs b/gpui/src/window.rs
-index a4d7f8d..94cc4c5 100644
+index b8446a7..7487876 100644
 --- a/gpui/src/window.rs
 +++ b/gpui/src/window.rs
 @@ -1854,6 +1854,8 @@ pub struct KeptInteractive {

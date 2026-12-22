@@ -11818,6 +11818,7 @@ mod tests {
                                 color: Some(hsla(0.25, 0.5, 0.75, 0.5)),
                                 wavy,
                                 offset: None,
+                                line: Default::default(),
                             };
                             let bounds = Bounds::new(
                                 point(snap(origin), snap(-origin)),
