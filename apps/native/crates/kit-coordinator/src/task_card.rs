@@ -75,7 +75,6 @@ pub struct TaskCardWords {
     pub status: std::collections::BTreeMap<String, SharedString>,
 }
 
-type OnJump = Rc<dyn Fn(&mut Window, &mut App)>;
 type OnOpen = Rc<dyn Fn(&str, &mut Window, &mut App)>;
 
 /// The card.
@@ -301,6 +300,8 @@ pub struct TaskMarkProps {
     #[serde(default)]
     pub last: bool,
 }
+
+type OnJump = Rc<dyn Fn(&mut Window, &mut App)>;
 
 /// The line that marks where a task changed.
 #[derive(IntoElement)]
