@@ -6,17 +6,15 @@ import { DatabaseSync } from 'node:sqlite'
 import { expect, type Locator, type Page, test } from '@playwright/test'
 
 import { repository } from '../tests/repository'
-import { holdRuntime, launch, openFirstProject, say, shown, startTask, still } from './support'
+import { holdRuntime, launch, openFirstProject, say, shown, still } from './support'
 
 /*
  * Asides (docs/decisions/tasks.md, "Asides"), in a real window with the fake
- * agent: pills over the coordinator's conversation, the coordinator first and
- * its turns signed so. One is started from the coordinator's composer, opens
- * in its place with a composer and moves of its own, and leaves for the board
- * made a task, by the person's word or once its agent changes the
- * repository, the coordinator's conversation keeping a line of each; words
- * the coordinator said, selected, start one about them. The screenshots are
- * this change's evidence (test-results/asides-*.png).
+ * agent, where the page itself is measured: one pill, one element, from + to
+ * its answer; one cleared gone in the frame it is pressed; and words the
+ * coordinator said, selected, which start one about them. What the person
+ * does with them otherwise is asidesInPlace.spec.ts, on the shared driver.
+ * The screenshots are this change's evidence (test-results/asides-*.png).
  */
 
 /** The conversation's column, from the bar over it down, at 1×. */
@@ -68,7 +66,7 @@ const startAside = async (page: Page, words: string) => {
   await box.press('Enter')
 }
 
-test('asides: started beside the coordinator, opened in its place with a composer of their own, made a task and noted', async () => {
+test('words the coordinator said, selected, start an aside about them, quoted over the composer', async () => {
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
   const projects = join(home, 'Projects')
   mkdirSync(projects)
@@ -76,49 +74,10 @@ test('asides: started beside the coordinator, opened in its place with a compose
   try {
     await openFirstProject(electronApp, page, repository(projects))
     const pills = page.getByRole('tablist', { name: 'Conversations' }).filter({ visible: true })
-    const coordinator = pills.getByRole('tab', { name: 'Coordinator' })
-    await expect(coordinator).toHaveAttribute('aria-selected', 'true')
-
-    // The coordinator answers, its turn signed Coordinator rather than with its model.
     await say(page, 'What does the checkout retry do?')
     const answer = page.getByRole('article', { name: 'Coordinator' }).filter({ visible: true }).last()
     await expect(answer).toBeVisible()
     await expect(answer.getByRole('button', { name: 'Copy' })).toBeAttached()
-
-    // A new aside, from +: the coordinator's composer starts it, and it opens in the coordinator's place.
-    await startAside(page, 'Which file holds the retry?\n[lead:finish] [lead:answered]')
-    const aside = pills.getByRole('tab', { name: 'Which file holds the retry?' })
-    await expect(aside).toHaveAttribute('aria-selected', 'true')
-    await expect(shown(page, 'Which file holds the retry?').first()).toBeVisible()
-    // Its moves over its composer, which is a task's own.
-    const makeTask = page.getByRole('button', { name: 'Make it a task' })
-    await expect(makeTask).toBeVisible()
-    await expect(page.getByRole('article', { name: 'Coordinator' }).filter({ visible: true }).first()).toBeVisible()
-    await shoot(page, pills, 'open')
-
-    // Made a task: it opens as one. Back, it left the pills for the board, and the coordinator's conversation keeps a line of it.
-    await makeTask.click()
-    await page.getByRole('button', { name: /^Back to / }).click()
-    await expect(aside).toHaveCount(0)
-    await expect(coordinator).toHaveAttribute('aria-selected', 'true')
-    const line = shown(page, 'An aside became a task: Which file holds the retry?')
-    await expect(line).toBeVisible()
-    await expect(page.getByRole('region', { name: 'The project’s work' }).getByText('Which file holds the retry?')).toBeVisible()
-    await line.scrollIntoViewIfNeeded()
-    await shoot(page, pills, 'made-a-task')
-
-    // ⌘J, from anywhere in the window, opens the search over every conversation; Escape shuts it.
-    await page.keyboard.press('ControlOrMeta+j')
-    const search = page.getByRole('combobox', { name: 'Search conversations' })
-    await expect(search).toBeFocused()
-    await shoot(page, pills, 'search')
-    await page.keyboard.press('Escape')
-    await expect(search).toHaveCount(0)
-
-    // One whose agent changes the repository goes to the board by itself.
-    await startAside(page, 'Shorten the retry wait\n[lead:finish] [lead:edit]')
-    await expect(shown(page, 'An aside became a task: Shorten the retry wait')).toBeVisible()
-    await expect(pills.getByRole('tab', { name: 'Shorten the retry wait' })).toHaveCount(0)
 
     // Words the coordinator said, selected, start an aside about them, quoted over the composer.
     await still(page)
@@ -178,45 +137,6 @@ test('a new aside is one pill from + on, named by its first words, and a plain r
     await expect(page.getByText(/isn.t there any more/)).toHaveCount(0)
     await expect(page.getByRole('alert').filter({ visible: true })).toHaveCount(0)
     await expect(page.getByText('What it checked')).toHaveCount(0)
-  } finally {
-    await electronApp.close()
-  }
-})
-
-test('an aside answers while the task slot is occupied and another task waits in Up next', async () => {
-  const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
-  const projects = join(home, 'Projects')
-  mkdirSync(projects)
-  const { electronApp, page } = await launch(home)
-  try {
-    await openFirstProject(electronApp, page, repository(projects))
-    await page.getByRole('button', { name: /^Althar settings/ }).click()
-    const slider = page.getByRole('dialog', { name: 'Quick settings' }).getByRole('slider', { name: 'Agents at once' })
-    await slider.focus()
-    await page.keyboard.press('Home')
-    await expect(slider).toHaveAttribute('aria-valuenow', '1')
-    await page.keyboard.press('Escape')
-    await page
-      .getByRole('navigation', { name: 'Projects' })
-      .getByRole('button', { name: /^kestrel/ })
-      .click()
-    await startTask(page, 'Keep the one task place', '[lead:wait]')
-    await startTask(page, 'Wait for the task place', '[lead:wait]')
-    const queued = page.getByText(/^Waiting · 1 agent busy$/)
-    await expect(queued).toBeVisible()
-    await startAside(page, 'Hi')
-    const pills = page.getByRole('tablist', { name: 'Conversations' }).filter({ visible: true })
-    await expect(pills.getByRole('tab', { name: 'Hi', exact: true })).toHaveAttribute('aria-selected', 'true')
-    await expect(page.getByRole('article', { name: 'Coordinator' }).filter({ visible: true }).filter({ hasText: 'echo:' })).toBeVisible()
-    await expect(page.getByRole('button', { name: /^Waiting for a place/ })).toHaveCount(0)
-    await expect(
-      page.getByRole('region', { name: 'Up next', exact: true }).getByRole('button', { name: 'Wait for the task place', exact: true }),
-    ).toBeVisible()
-    await expect(
-      page.getByRole('region', { name: 'Running', exact: true }).getByRole('button', { name: 'Keep the one task place', exact: true }),
-    ).toBeVisible()
-    await expect(page.getByRole('alert').filter({ visible: true })).toHaveCount(0)
-    await shoot(page, pills, 'full-task-queue')
   } finally {
     await electronApp.close()
   }
@@ -319,52 +239,6 @@ test('an aside’s × clears it in the frame it is pressed, for good, and Make i
     await expect(work).toHaveCount(0)
     // Through every read of the board since, the cleared one never came back.
     expect(await clearedBack(), await details()).toBe(false)
-  } finally {
-    await electronApp.close()
-  }
-})
-
-test('a new aside’s picker is its own: its first words go on what it shows, and the coordinator’s pick stays as it was', async () => {
-  const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
-  const projects = join(home, 'Projects')
-  mkdirSync(projects)
-  const { electronApp, page } = await launch(home)
-  try {
-    await openFirstProject(electronApp, page, repository(projects))
-    const pills = page.getByRole('tablist', { name: 'Conversations' }).filter({ visible: true })
-    const coordinator = pills.getByRole('tab', { name: 'Coordinator', exact: true })
-    // The coordinator has a session of its own, held: what its picker sets goes to it.
-    await say(page, 'What does the checkout retry do?')
-    await expect(page.getByRole('article', { name: 'Coordinator' }).filter({ visible: true }).last()).toBeVisible()
-    const coordinatorPick = page.getByRole('button', { name: /^Coordinator:/ }).filter({ visible: true })
-    const before = (await coordinatorPick.getAttribute('aria-label')) ?? ''
-    expect(before).not.toMatch(/High$/)
-
-    // + over it: the composer's picker is the new aside's lead's, and the person picks High there.
-    await page.getByRole('button', { name: 'New aside' }).click()
-    await expect(pills.getByRole('tab', { name: 'New aside' })).toHaveAttribute('aria-selected', 'true')
-    const asidePick = page.getByRole('button', { name: /^Lead:/ }).filter({ visible: true })
-    await asidePick.click()
-    await page.getByRole('radio', { name: 'High' }).click()
-    await page.keyboard.press('Escape')
-    await expect(asidePick).toHaveAttribute('aria-label', /High$/)
-    await shoot(page, pills, 'new-pick')
-    const box = page.getByRole('textbox', { name: /^Ask on the side/ })
-    await box.click()
-    await box.fill('Hi')
-    await box.press('Enter')
-
-    // Its first words went on High: its lead says so in its own conversation, and its composer shows it.
-    await expect(pills.getByRole('tab', { name: 'Hi', exact: true })).toHaveAttribute('aria-selected', 'true')
-    await expect(shown(page, 'Changed the effort to high')).toBeVisible()
-    await expect(page.getByRole('button', { name: /^Lead:/ }).filter({ visible: true })).toHaveAttribute('aria-label', /High$/)
-
-    // The coordinator's own pick is as it was, and nothing changed in its conversation.
-    await coordinator.click()
-    await expect(coordinator).toHaveAttribute('aria-selected', 'true')
-    await expect(coordinatorPick).toHaveAttribute('aria-label', before)
-    await expect(shown(page, 'Changed the effort to high')).toHaveCount(0)
-    await expect(page.getByRole('alert').filter({ visible: true })).toHaveCount(0)
   } finally {
     await electronApp.close()
   }

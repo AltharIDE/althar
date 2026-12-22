@@ -3,6 +3,9 @@
 //! [`model`]'s; the panel is [`view`]'s, and a page or boards are drawn in the app's web content
 //! ([`super::browser::host::PageHost::canvas`]).
 
+#[cfg(feature = "views")]
+pub mod actions;
 pub mod model;
+pub mod save;
 #[cfg(feature = "views")]
 pub mod view;

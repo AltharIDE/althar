@@ -330,6 +330,9 @@ pub enum FromHelper {
         page: PageId,
         request: u64,
         url: String,
+        /// The part of the file it asks for (its `Range` header), where it asks for one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        range: Option<String>,
     },
     /// A request the page made that was refused, and why (blocked, not allowed).
     Refused {

@@ -103,6 +103,18 @@ pub struct TaskGraph {
     pub said_at: BTreeMap<String, String>,
 }
 
+impl TaskGraph {
+    /// The report of a review that found something and waits on nothing: its card opens on what it found, in the code.
+    pub fn findings(&self, id: &str) -> Option<String> {
+        let facts = self.facts.get(id)?;
+        let report = facts.report.as_ref()?;
+        (facts.step.key == StepKey::Review
+            && facts.calls.is_empty()
+            && !report.content.findings.is_empty())
+        .then(|| report.id.clone())
+    }
+}
+
 fn minutes_between(from: &str, to: &str) -> Option<i64> {
     let at = |iso: &str| iso.parse::<jiff::Timestamp>().ok();
     let ms = at(to)?.as_millisecond() - at(from)?.as_millisecond();

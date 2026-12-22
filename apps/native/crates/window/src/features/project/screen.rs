@@ -13,20 +13,22 @@ use althar_kit::primitives::{Edge, ResizeHandle, ResizeHandleProps};
 use althar_store::wire::CollectionKey;
 use althar_words::words;
 use gpui_kit::{
-    AnyElement, AnyView, App, AppContext, Context, Entity, IntoElement, Keystroke, Render, Styled,
-    Subscription, Task, Window, div,
+    AnyElement, AnyView, App, AppContext, Context, Entity, IntoElement, Keystroke, ParentElement,
+    Render, Styled, Subscription, Task, Window, div,
 };
 use jiff::Timestamp;
 
 use super::model::ProjectModel;
+use super::room::ProjectRoom;
 use super::rooms::{HomeRoom, Pane, Room, home_of, shown_of, toggled};
 use super::runs::{have_of, runs_of};
-use super::talk_view::{Said, TalkScreen};
+use super::talk_view::{Said, TalkScreen, move_failed};
 use super::view::{On, ProjectIntent, ProjectShown, project};
 use crate::features::automations::view::AutomationsScreen;
+use crate::features::board::folds::BoardPlace;
 use crate::features::board::lanes::{lanes_of, yours_of};
 use crate::features::board::needs::{first_need_of, needs_of};
-use crate::features::board::screen::{BoardScreen, Talk, TeamWays};
+use crate::features::board::screen::{BoardScreen, ClearsAside, OpensArtifact, Talk, TeamWays};
 use crate::features::foot::view::{FootAt, FootView};
 use crate::features::project_settings::page::{AskCoordinator, ProjectSettingsScreen};
 use crate::features::runs::model::with_ask;
@@ -34,10 +36,12 @@ use crate::features::runs::running_view::RunsView;
 use crate::features::team::view::{team_dialog, team_not_yet};
 use crate::features::team::{ChangesTeam, TeamOf, TeamStands, team_line};
 use crate::model::Scope;
-use crate::navigation::Place;
+use crate::navigation::tabs::Tabs;
+use crate::navigation::{Place, place::ProjectSearch};
 use crate::shared::code::bench::{BenchWidth, TALK_BENCH};
 use crate::shared::composer::open_coordinator::{Coordinators, Showing};
 use crate::shared::ticks::Ticks;
+use crate::shared::window::preferences::PreferenceStore;
 use crate::state::Saved;
 use crate::views::live::{Live, scope};
 use crate::views::{Goes, taken};
@@ -53,6 +57,10 @@ pub type MakesSettings =
 pub struct Rooms {
     pub settings: MakesSettings,
     pub automations: Entity<AutomationsScreen>,
+    /// The window's tabs, which keep the view each project was last on.
+    pub tabs: Tabs,
+    /// What the person set for this computer.
+    pub preferences: Rc<PreferenceStore>,
 }
 
 pub struct ProjectScreen {
@@ -88,6 +96,10 @@ pub struct ProjectScreen {
     /// The view on show, and the home's layout to come back to from another view.
     room: Room,
     home: HomeRoom,
+    tabs: Tabs,
+    preferences: Rc<PreferenceStore>,
+    /// The visit whose address it took what it asks of, of the times its place was shown.
+    visit: u32,
     swapped: bool,
     /// The conversation's width beside the board.
     width: BenchWidth,
@@ -98,7 +110,7 @@ pub struct ProjectScreen {
     ready: bool,
     _saying: Option<[Subscription; 2]>,
     _telling: Task<()>,
-    _observing: [Subscription; 4],
+    _observing: [Subscription; 6],
     _asked: Option<Subscription>,
 }
 
@@ -117,7 +129,13 @@ impl ProjectScreen {
         let model = ProjectModel::new(workspace.clone(), &project_id, &scope);
         let board = {
             let (live, goes, saved) = (live.clone(), goes.clone(), saved.clone());
-            cx.new(|cx| BoardScreen::new(project_id, live, goes, saved, cx))
+            let room = ProjectRoom::new(
+                workspace.clone(),
+                &project_id,
+                model.conversation().clone(),
+                &scope,
+            );
+            cx.new(|cx| BoardScreen::new(project_id, live, goes, saved, room, cx))
         };
         let foot = {
             cx.new(|cx| {
@@ -158,8 +176,30 @@ impl ProjectScreen {
                     talk.update(cx, |talk, cx| talk.focus_composer(cx));
                 }
             }),
+            // An aside cleared from the board's chip goes at once, as from its pill.
+            cx.subscribe(
+                &board,
+                |this: &mut ProjectScreen, _, asked: &ClearsAside, cx| {
+                    if let Some(talk) = &this.talk {
+                        talk.read(cx).asides().clear(std::slice::from_ref(&asked.0));
+                    }
+                },
+            ),
             cx.observe(&rooms.automations, |_, _, cx| cx.notify()),
+            // Its room opens; which one of its artifacts shows is the room's to take, once there is one.
+            cx.subscribe(
+                &board,
+                |this: &mut ProjectScreen, _, _: &OpensArtifact, cx| {
+                    this.asked(ProjectIntent::Room(Room::Artifacts), cx)
+                },
+            ),
         ];
+        // The view it was last on, unless its address asks for one.
+        let room = rooms
+            .tabs
+            .kept()
+            .and_then(|kept| room_of(kept.rooms.get(model.project_id())?))
+            .unwrap_or(Room::Both);
         ProjectScreen {
             ticks: Ticks::new(&scope),
             scope: scope.clone(),
@@ -181,8 +221,11 @@ impl ProjectScreen {
             repositories,
             showing: None,
             goes,
-            room: Room::Both,
-            home: HomeRoom::Both,
+            room,
+            home: home_of(room).unwrap_or(HomeRoom::Both),
+            tabs: rooms.tabs,
+            preferences: rooms.preferences,
+            visit: 0,
             swapped: saved.get(SWAPPED).as_deref() == Some("true"),
             width: BenchWidth::new(saved.clone(), TALK_BENCH, 1280., &scope),
             dismissed: None,
@@ -211,14 +254,27 @@ impl ProjectScreen {
         {
             let (live, goes, saved) = (self.live.clone(), self.goes.clone(), self.saved.clone());
             let conversation = self.model.conversation().clone();
-            let project = self.model.project_id().to_owned();
+            let board = self.board.clone();
+            let preferences = self.preferences.clone();
             let talk = cx.new(|cx| {
-                TalkScreen::new(&project, &thread_id, conversation, live, goes, saved, cx)
+                TalkScreen::new(
+                    &thread_id,
+                    conversation,
+                    live,
+                    goes,
+                    saved,
+                    &preferences,
+                    board,
+                    cx,
+                )
             });
             // Said from under the board, the conversation comes back for the answer.
             let saying = cx.subscribe(&talk, |this, _, _: &Said, cx| {
                 let panes = shown_of(this.room);
                 if panes.board && !panes.talk {
+                    if let Some(talk) = &this.talk {
+                        talk.read(cx).asides().back();
+                    }
                     this.asked(ProjectIntent::TogglePane(Pane::Talk), cx);
                 }
             });
@@ -261,13 +317,21 @@ impl ProjectScreen {
         if let Some(talk) = &self.talk {
             // Its composer shows under the board where the conversation doesn't.
             let shows = self.shown && (panes.talk || panes.board);
-            talk.update(cx, |talk, cx| talk.set_shown(shows, cx));
+            talk.update(cx, |talk, cx| {
+                talk.set_docked(panes.board && !panes.talk, cx);
+                talk.set_shown(shows, cx);
+            });
         }
-        // Settings read what trackers the project is on from its board.
+        // Its header's counts, its asides' pills and its settings' trackers are read of its board, on every view.
         let settles = self.room == Room::Settings;
-        let shows = self.shown && (panes.board || settles);
-        self.board
-            .update(cx, |board, cx| board.set_shown(shows, cx));
+        let place = match panes.talk && panes.board {
+            true => BoardPlace::Beside,
+            false => BoardPlace::Alone,
+        };
+        self.board.update(cx, |board, cx| {
+            board.set_place(place, cx);
+            board.set_shown(self.shown, cx);
+        });
         if settles && self.settings.is_none() {
             let make = self.makes_settings.clone();
             let settings = make(self.model.project_id(), self.board.clone(), cx);
@@ -367,6 +431,9 @@ impl ProjectScreen {
             words.map(|words| talk.say_for(&words))
         });
         if wanted {
+            if let Some(talk) = &self.talk {
+                talk.read(cx).asides().back();
+            }
             self.asked(ProjectIntent::Room(Room::Talk), cx);
         }
     }
@@ -431,6 +498,24 @@ impl ProjectScreen {
         }
     }
 
+    /// What its address asks, taken anew at each visit: a room, of its settings a section, and of its automations the one
+    /// open.
+    pub fn visited(&mut self, search: &ProjectSearch, visit: u32, cx: &mut Context<ProjectScreen>) {
+        if std::mem::replace(&mut self.visit, visit) == visit {
+            return;
+        }
+        if let Some(room) = search.room.as_deref().and_then(room_of) {
+            self.asked(ProjectIntent::Room(room), cx);
+        }
+        if let (Some(section), Some(settings)) = (&search.section, &self.settings) {
+            settings.update(cx, |settings, cx| settings.open(section, cx));
+        }
+        if let Some(automation) = &search.automation {
+            self.automations
+                .update(cx, |all, cx| all.open(automation, cx));
+        }
+    }
+
     /// The window came back to the front.
     pub fn came_forward(&self, cx: &App) {
         if let Some(settings) = &self.settings {
@@ -457,6 +542,18 @@ impl ProjectScreen {
             return true;
         }
         let modifiers = keystroke.modifiers;
+        // ⌘J, from anywhere in the window, over the conversation: the search over every one of them.
+        if (modifiers.platform || modifiers.control)
+            && !modifiers.shift
+            && !modifiers.alt
+            && keystroke.key.eq_ignore_ascii_case("j")
+        {
+            let Some(talk) = self.talk.clone().filter(|_| shown_of(self.room).talk) else {
+                return false;
+            };
+            talk.update(cx, |talk, cx| talk.toggle_search(cx));
+            return true;
+        }
         if modifiers.control || modifiers.alt || modifiers.platform || taken(window, cx) {
             return false;
         }
@@ -544,9 +641,17 @@ impl ProjectScreen {
             }
             ProjectIntent::DismissError => self.dismissed = self.model.error(),
         }
+        self.tabs.view(self.model.project_id(), self.room.as_str());
         self.follow(cx);
         cx.notify();
     }
+}
+
+/// The view an address or the tabs name, if they name one.
+fn room_of(name: impl AsRef<str>) -> Option<Room> {
+    Room::ALL
+        .into_iter()
+        .find(|room| room.as_str() == name.as_ref())
 }
 
 impl Render for ProjectScreen {
@@ -597,6 +702,9 @@ impl Render for ProjectScreen {
             None => div().size_full().into_any_element(),
         };
         let panes = shown_of(self.room);
+        // Why a move on an aside failed, over the board where the conversation doesn't show.
+        let failed = (self.talk.as_ref().filter(|_| !panes.talk))
+            .and_then(|talk| move_failed(talk.read(cx).asides().moves()));
         let docked = self
             .talk
             .as_ref()
@@ -635,7 +743,13 @@ impl Render for ProjectScreen {
                 runs,
                 over,
                 docked,
-                board: self.board.clone().into_any_element(),
+                board: div()
+                    .size_full()
+                    .flex()
+                    .flex_col()
+                    .children(failed)
+                    .child(div().flex_1().min_h_0().child(self.board.clone()))
+                    .into_any_element(),
                 instead: match self.room {
                     Room::Settings => self.settings.clone().map(IntoElement::into_any_element),
                     Room::Automations => Some(self.automations.clone().into_any_element()),

@@ -148,6 +148,8 @@ pub fn said_of(stuck: &StuckStep) -> StuckArgs<'_> {
 pub struct HandOn {
     pub models: Vec<ModelInfo>,
     pub count: usize,
+    /// The model left out, by its key: the one that failed it.
+    pub without: Option<String>,
     catalog: Catalog,
 }
 
@@ -193,6 +195,7 @@ impl HandOn {
         Some(HandOn {
             models,
             count: left.models.len(),
+            without: without.map(|failed| failed.id.clone()),
             catalog: left,
         })
     }
