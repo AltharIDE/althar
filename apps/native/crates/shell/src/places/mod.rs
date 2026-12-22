@@ -1,0 +1,4 @@
+//! The folders the window hands the runtime (apps/desktop/src/main/places): the repositories found where people keep code
+//! ([`repositories`]). Each goes to the runtime as a grant (`Services::allow_folder`), and the window never has its path.
+
+pub mod repositories;

@@ -12,76 +12,19 @@
 
 use althar_contract::{
     AccessLineRepositoryState, AccessNeed, AccessReason, ConnectPlace, ConnectionCheck,
-    ConnectionList, ConnectionSummary, HeardConnectPlace, HeardConnectionSummary,
-    HeardProductOption, Product, Service,
+    ConnectionList, ConnectionSummary, Service,
 };
 use althar_words::{types::AppProjectsFirstConnections, words};
 use indexmap::IndexMap;
 
+use crate::features::connections::ways::{
+    SERVICES, connections_in, hosts_code, places_in, products_of, service_brand, service_name,
+    service_of,
+};
 use crate::shared::words::Brand;
 
 fn text() -> &'static AppProjectsFirstConnections {
     &words().app.projects.first_connections
-}
-
-/// The services, in the order they are offered (`features/connections/ways.ts`' `SERVICES`).
-// features/connections/ways.ts once ported.
-const SERVICES: [Service; 7] = [
-    Service::Github,
-    Service::Gitlab,
-    Service::Bitbucket,
-    Service::Linear,
-    Service::Jira,
-    Service::Trello,
-    Service::Clickup,
-];
-
-/// A service's name (`serviceName`).
-// features/connections/ways.ts once ported.
-fn service_name(service: Service) -> &'static str {
-    match service {
-        Service::Github => "GitHub",
-        Service::Gitlab => "GitLab",
-        Service::Bitbucket => "Bitbucket",
-        Service::Linear => "Linear",
-        Service::Jira => "Jira",
-        Service::Trello => "Trello",
-        Service::Clickup => "ClickUp",
-    }
-}
-
-/// A service's mark (`serviceBrand`).
-// features/connections/ways.ts once ported.
-fn service_brand(service: Service) -> Brand {
-    match service {
-        Service::Github => Brand::GitHub,
-        Service::Gitlab => Brand::GitLab,
-        Service::Bitbucket => Brand::Bitbucket,
-        Service::Linear => Brand::Linear,
-        Service::Jira => Brand::Jira,
-        Service::Trello => Brand::Trello,
-        Service::Clickup => Brand::ClickUp,
-    }
-}
-
-/// It hosts code, rather than tracking issues (`hostsCode`).
-// features/connections/ways.ts once ported.
-fn hosts_code(service: Service) -> bool {
-    matches!(
-        service,
-        Service::Github | Service::Gitlab | Service::Bitbucket
-    )
-}
-
-/// The service a product is an edition of, as the list says (`serviceOf`).
-// features/connections/ways.ts once ported.
-fn service_of(products: &[HeardProductOption], product: Product) -> Option<Service> {
-    products.iter().find_map(|option| match option {
-        HeardProductOption::ProductOption(option) if option.product == product => {
-            Some(option.service)
-        }
-        _ => None,
-    })
 }
 
 /// A service the card offers to connect.
@@ -133,41 +76,21 @@ impl Default for May {
     }
 }
 
-fn connections_of(list: &ConnectionList) -> impl Iterator<Item = &ConnectionSummary> {
-    list.connections
-        .iter()
-        .filter_map(|connection| match connection {
-            HeardConnectionSummary::ConnectionSummary(connection) => Some(connection),
-            _ => None,
-        })
-}
-
-fn places_of(list: &ConnectionList) -> impl Iterator<Item = &ConnectPlace> {
-    list.places.iter().filter_map(|place| match place {
-        HeardConnectPlace::ConnectPlace(place) => Some(place),
-        _ => None,
-    })
-}
-
 /// What the card offers a project, from the connections: where its code is and isn't connected, the hosts where it names
 /// none, and the trackers while none is connected; only what this window may connect (`may`): on another computer's home,
 /// what the home lets it connect from here.
 pub fn first_connections_of(list: &ConnectionList, project: &str, may: May) -> FirstConnections {
     let offered: Vec<Service> = SERVICES
         .into_iter()
-        .filter(|service| {
-            list.products.iter().any(|product| {
-                matches!(product, HeardProductOption::ProductOption(product) if product.service == *service)
-            })
-        })
+        .filter(|service| products_of(list).any(|product| product.service == *service))
         .collect();
-    let connected: Vec<Service> = connections_of(list)
-        .filter_map(|connection| service_of(&list.products, connection.product))
+    let connected: Vec<Service> = connections_in(list)
+        .filter_map(|connection| service_of(list, connection.product))
         .collect();
-    let place = places_of(list).find(|one| one.project == project);
-    let home = place.and_then(|place| service_of(&list.products, place.product));
+    let place = places_in(list).find(|one| one.project == project);
+    let home = place.and_then(|place| service_of(list, place.product));
     let workspace_connected = place.is_some_and(|place| {
-        connections_of(list).any(|one| one.product == place.product && one.web_url == place.web_url)
+        connections_in(list).any(|one| one.product == place.product && one.web_url == place.web_url)
     });
     let any_host = connected.iter().any(|service| hosts_code(*service));
     FirstConnections {
@@ -212,12 +135,12 @@ pub struct CodeConnection<'a> {
 /// The connections that reach a project's code, one for each host its repositories are on, with the repositories there:
 /// what each one's check is asked of.
 pub fn code_connections_of<'a>(list: &'a ConnectionList, project: &str) -> Vec<CodeConnection<'a>> {
-    places_of(list)
+    places_in(list)
         .filter(|place| place.project == project)
         .filter_map(|place| {
-            let connection = connections_of(list)
+            let connection = connections_in(list)
                 .find(|one| one.product == place.product && one.web_url == place.web_url)?;
-            let service = service_of(&list.products, connection.product)?;
+            let service = service_of(list, connection.product)?;
             Some(CodeConnection {
                 connection,
                 place,
