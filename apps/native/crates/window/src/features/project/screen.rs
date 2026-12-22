@@ -20,7 +20,7 @@ use super::talk_view::{Said, TalkScreen};
 use super::view::{On, ProjectIntent, ProjectShown, project};
 use crate::features::board::lanes::{lanes_of, yours_of};
 use crate::features::board::needs::{first_need_of, needs_of};
-use crate::features::board::screen::BoardScreen;
+use crate::features::board::screen::{BoardScreen, Talk};
 use crate::features::project_settings::page::ProjectSettingsScreen;
 use crate::navigation::Place;
 use crate::shared::code::bench::{BenchWidth, TALK_BENCH};
@@ -66,7 +66,7 @@ pub struct ProjectScreen {
     ready: bool,
     _saying: Option<[Subscription; 2]>,
     _telling: Task<()>,
-    _observing: [Subscription; 2],
+    _observing: [Subscription; 3],
 }
 
 impl ProjectScreen {
@@ -97,6 +97,12 @@ impl ProjectScreen {
             cx.observe(&board, |this: &mut ProjectScreen, board, cx| {
                 this.ready = board.read(cx).ready();
                 cx.notify();
+            }),
+            // Asked from the board, the coordinator's composer takes the keys, whichever pane it is under.
+            cx.subscribe(&board, |this: &mut ProjectScreen, _, _: &Talk, cx| {
+                if let Some(talk) = this.talk.clone() {
+                    talk.update(cx, |talk, cx| talk.focus_composer(cx));
+                }
             }),
         ];
         ProjectScreen {
