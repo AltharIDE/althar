@@ -376,7 +376,13 @@ impl<'a, C: Cdp> Agent<'a, C> {
                 if *replace {
                     self.done("selectAll", &target).map_err(|why| why.why)?;
                 }
-                self.cdp("Input.insertText", json!({ "text": text }))?;
+                #[cfg(feature = "test-hooks")]
+                let held = crate::held::text();
+                #[cfg(not(feature = "test-hooks"))]
+                let held = false;
+                if !held {
+                    self.cdp("Input.insertText", json!({ "text": text }))?;
+                }
                 // Where real typing didn't take (a field that ignores inserted text), the value is set as typing would.
                 let now = self.ask("valueOf", &[target_json(&target)])?;
                 if !now

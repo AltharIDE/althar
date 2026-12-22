@@ -643,6 +643,15 @@ impl Opening {
     }
 }
 
+/// The page on show: in the tab on show, else beside the conversation.
+#[cfg(feature = "test-hooks")]
+pub fn on_show(view: &Entity<WindowView>, cx: &mut App) -> Option<Entity<PagePane>> {
+    match view.read(cx).page_tab(cx) {
+        Some(owner) => tabbed_pane(&owner, cx),
+        None => Conversation::shown(view, cx)?.pane(cx),
+    }
+}
+
 /// The pane of `owner`'s page, where it shows in its tab.
 fn tabbed_pane(owner: &str, cx: &mut App) -> Option<Entity<PagePane>> {
     let at = PageTabs::of(cx)?.pages(cx).place_of(owner);
