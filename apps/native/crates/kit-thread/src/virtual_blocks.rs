@@ -28,8 +28,9 @@ use althar_kit::{
     },
 };
 use gpui_kit::{
-    AnyElement, App, FollowMode, Global, IntoElement, ListAlignment, ListOffset, ListState,
-    ParentElement as _, RenderOnce, SharedString, Styled as _, Window, div, list, px,
+    AnyElement, App, FollowMode, Global, InteractiveElement as _, IntoElement, ListAlignment,
+    ListOffset, ListState, ParentElement as _, RenderOnce, Role, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Window, div, list, px,
 };
 
 use crate::part::{Held, holding};
@@ -233,6 +234,8 @@ pub struct VirtualBlocks {
     render: RenderBlock,
     ending: EndingOf,
     wide: bool,
+    label: Option<SharedString>,
+    top: f32,
 }
 
 impl VirtualBlocks {
@@ -246,7 +249,21 @@ impl VirtualBlocks {
             render: Rc::new(render),
             ending: Rc::new(|_| Ending::default()),
             wide: false,
+            label: None,
+            top: 0.,
         }
+    }
+
+    /// The thread's name, for assistive technology, as [`Thread`](crate::thread::Thread) has it.
+    pub fn label(mut self, label: impl Into<SharedString>) -> VirtualBlocks {
+        self.label = Some(label.into());
+        self
+    }
+
+    /// Room over its first block, in px, which scrolls with it.
+    pub fn top(mut self, top: f32) -> VirtualBlocks {
+        self.top = top;
+        self
     }
 
     /// How each block ends, which the block after it is spaced against.
@@ -297,11 +314,22 @@ fn block(at: usize, held: Vec<Held>, before: Option<Ending>, wide: bool) -> AnyE
 impl RenderOnce for VirtualBlocks {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         let (render, ending, wide) = (self.render, self.ending, self.wide);
-        list(self.blocks.0.list.clone(), move |at, window, cx| {
+        let drawn = list(self.blocks.0.list.clone(), move |at, window, cx| {
             let before = at.checked_sub(1).map(|before| ending(before));
             block(at, render(at, window, cx), before, wide)
         })
         .size_full()
+        .pt(px(self.top));
+        match self.label {
+            None => drawn.into_any_element(),
+            Some(label) => div()
+                .id("thread")
+                .role(Role::Region)
+                .aria_label(label)
+                .size_full()
+                .child(drawn)
+                .into_any_element(),
+        }
     }
 }
 

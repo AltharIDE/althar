@@ -64,6 +64,14 @@ impl Failed {
         }
     }
 
+    /// What the window itself says of a press the workspace answered without doing it, in its own words.
+    pub fn said(words: &str) -> Failed {
+        Failed {
+            error: ApiError::request_failed(words.to_owned()),
+            came: Came::Answered,
+        }
+    }
+
     pub fn error(&self) -> &ApiError {
         &self.error
     }

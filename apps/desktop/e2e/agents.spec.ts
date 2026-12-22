@@ -2,11 +2,12 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { expect, test } from '@playwright/test'
+import { test } from '@playwright/test'
 
 import { deviceWords } from '@althar/ui/device'
 import { repository } from '../tests/repository'
-import { launch, openFirstProject, pastTheTour, still } from './support'
+import { expect, launch } from './driver/driver'
+import { openFirstProject, pastTheTour } from './driver/flows'
 
 /*
  * Every agent Althar runs, as the window shows them all: Claude Code and
@@ -22,7 +23,8 @@ const here = deviceWords(process.platform).this
 test('shows every agent: those on this computer first, the rest to download or install', async () => {
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
   const repo = repository(home)
-  const { electronApp, page } = await launch(home, { ALTHAR_FAKE_EVERY_AGENT: '1' })
+  const app = await launch(home, { ALTHAR_FAKE_EVERY_AGENT: '1' })
+  const page = app.window
   try {
     // The first screen: the two installed agents and native Copilot in rows, the other eight in tiles.
     await pastTheTour(page)
@@ -43,11 +45,11 @@ test('shows every agent: those on this computer first, the rest to download or i
     await copilot.getByRole('button', { name: 'Continue', exact: true }).click()
     await expect(copilot.getByText('Enter your GitHub Enterprise hostname, such as company.ghe.com.')).toBeVisible()
     await copilot.getByRole('button', { name: 'Cancel signing in' }).click()
-    await still(page)
+    await page.still()
     await page.screenshot({ path: 'test-results/agents-start.png', animations: 'disabled' })
 
     // Settings, once there is a project: a module for each on this computer, the rest under More agents to install.
-    await openFirstProject(electronApp, page, repo)
+    await openFirstProject(app, repo)
     await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
     await page.keyboard.press('ControlOrMeta+Shift+Comma')
     await page.getByRole('navigation', { name: 'Settings' }).getByRole('button', { name: 'Agents' }).click()
@@ -83,6 +85,6 @@ test('shows every agent: those on this computer first, the rest to download or i
     await expect(settings.getByRole('button', { name: 'Install it yourself' })).toBeVisible()
     await page.screenshot({ path: 'test-results/agents-settings-junie.png', animations: 'disabled' })
   } finally {
-    await electronApp.close()
+    await app.close()
   }
 })

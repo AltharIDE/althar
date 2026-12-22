@@ -12,21 +12,23 @@
 //! Every press here goes the same way ([`Conversation::act`]): the line over the composer is cleared, the press is under
 //! way by its key, the call goes, what failed is said there in words (`Failed::words`), and the head is read again.
 
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 
-use althar_client::reads::{Read, Watch};
-use althar_client::{Failed, Press, Workspace, command_id};
+use althar_client::reads::{Heard, Read, Watch};
+use althar_client::{Failed, Hearing, Press, Workspace, command_id};
 use althar_contract::{
-    Call, CoordinatorSnapshot, CoordinatorSnapshotAccepting, FieldAnswer, Lane, SendPayload,
-    SessionSummary, ThreadSnapshot, calls,
+    Call, ContextUse, CoordinatorSnapshot, CoordinatorSnapshotAccepting, FieldAnswer,
+    HeardLiveLaneEvent, Lane, SendPayload, SessionSummary, ThreadSnapshot, calls,
 };
 use futures_lite::future::{BoxedLocal, FutureExt};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
-use crate::model::{Scope, State};
-use crate::models::thread::message_on_its_way;
+use crate::model::{Scope, State, Task};
+use crate::models::thread::{OnItsWay, message_on_its_way};
+use crate::shared::composer::attachments::{Outgoing, sent_with};
 use crate::shared::models::{Choice, running_on, upcoming_on};
 
 /// What the person sends, or hands over with: the one press `pending` is of.
@@ -41,6 +43,41 @@ pub trait Head: 'static {
     fn session(&self) -> Option<&SessionSummary>;
     /// The runtime's placement for a new message.
     fn accepting(&self) -> Option<&CoordinatorSnapshotAccepting>;
+    /// The task it is of, whose own card moves its head too, as a task it waits for does.
+    fn task_id(&self) -> Option<&str> {
+        None
+    }
+    /// The head with what happens now in it, where it says that and this moves it: what its agent and Althar leave
+    /// running, how full its agent's context is.
+    fn heard(&self, _event: &HeardLiveLaneEvent) -> Option<Self>
+    where
+        Self: Sized,
+    {
+        None
+    }
+}
+
+/// A session with what happens now on its thread in it: how full its agent's context is, and what it left running.
+fn session_heard(
+    session: Option<&SessionSummary>,
+    thread_id: &str,
+    event: &HeardLiveLaneEvent,
+) -> Option<SessionSummary> {
+    let mut next = session?.clone();
+    match event {
+        HeardLiveLaneEvent::Context(event) if event.thread_id == thread_id => {
+            next.context = Some(ContextUse {
+                used: event.used,
+                size: event.size,
+                ..ContextUse::default()
+            });
+        }
+        HeardLiveLaneEvent::Background(event) if event.thread_id == thread_id => {
+            next.background = event.background.clone();
+        }
+        _ => return None,
+    }
+    Some(next)
 }
 
 impl Head for ThreadSnapshot {
@@ -53,6 +90,30 @@ impl Head for ThreadSnapshot {
     fn accepting(&self) -> Option<&CoordinatorSnapshotAccepting> {
         self.accepting.as_ref()
     }
+    fn task_id(&self) -> Option<&str> {
+        Some(&self.task.id)
+    }
+    fn heard(&self, event: &HeardLiveLaneEvent) -> Option<ThreadSnapshot> {
+        // What Althar runs of the project, whole each time: this task's, which the pill over the composer shows.
+        if let HeardLiveLaneEvent::Launches(event) = event {
+            if event.project_id != self.project.id {
+                return None;
+            }
+            let mut next = self.clone();
+            next.task.launches = event
+                .launches
+                .iter()
+                .filter(|launch| launch.task_id.as_ref() == Some(&self.task.id))
+                .cloned()
+                .collect();
+            return Some(next);
+        }
+        let session = session_heard(self.session.as_ref(), &self.thread_id, event)?;
+        Some(ThreadSnapshot {
+            session: Some(session),
+            ..self.clone()
+        })
+    }
 }
 
 impl Head for CoordinatorSnapshot {
@@ -64,6 +125,13 @@ impl Head for CoordinatorSnapshot {
     }
     fn accepting(&self) -> Option<&CoordinatorSnapshotAccepting> {
         self.accepting.as_ref()
+    }
+    fn heard(&self, event: &HeardLiveLaneEvent) -> Option<CoordinatorSnapshot> {
+        let session = session_heard(self.session.as_ref(), &self.thread_id, event)?;
+        Some(CoordinatorSnapshot {
+            session: Some(session),
+            ..self.clone()
+        })
     }
 }
 
@@ -109,10 +177,27 @@ struct Inner<S: Head> {
     of: ConversationOf<S>,
     head: Watch<S>,
     talking: State<Talking>,
+    shown: Cell<bool>,
+    /// The changes heard are gathered a moment before its head is read for them.
+    gathering: RefCell<Option<Task>>,
+    /// Its listener on the feed, and on what happens now.
+    hearing: Cell<Option<u64>>,
+    _now: RefCell<Option<Hearing>>,
 }
 
+impl<S: Head> Drop for Inner<S> {
+    fn drop(&mut self) {
+        if let Some(id) = self.hearing.take() {
+            self.workspace.feed().unlisten(id);
+        }
+    }
+}
+
+/// How long changes are gathered before the head is read for them, in milliseconds.
+pub const GATHER: u64 = 25;
+
 /// A command's payload, with its command's id made by the window.
-fn command<C: Call>(mut payload: Value) -> Result<C::Payload, Failed>
+pub(crate) fn command<C: Call>(mut payload: Value) -> Result<C::Payload, Failed>
 where
     C::Payload: DeserializeOwned,
 {
@@ -133,18 +218,92 @@ impl<S: Head> Conversation<S> {
         let head = workspace
             .reads()
             .watch(&of.head, shown, move || told.changed());
-        Conversation {
+        let conversation = Conversation {
             inner: Rc::new(Inner {
                 workspace,
                 of,
                 head,
                 talking: State::new(Talking::default(), scope),
+                shown: Cell::new(shown),
+                gathering: RefCell::new(None),
+                hearing: Cell::new(None),
+                _now: RefCell::new(None),
             }),
+        };
+        conversation.hear();
+        conversation
+    }
+
+    /// Hears what moves its head, while it shows: a change of its thread other than an item's, which the store has, or
+    /// of its task's card, read for once gathered; and what happens now in it, put in the head as it comes.
+    fn hear(&self) {
+        let heard_by = |inner: &Weak<Inner<S>>| {
+            inner
+                .upgrade()
+                .filter(|inner| inner.shown.get())
+                .map(|inner| Conversation { inner })
+        };
+        let weak = Rc::downgrade(&self.inner);
+        let id = self.inner.workspace.feed().listen(move |heard| {
+            let Heard::Changed { touching, .. } = heard else {
+                return;
+            };
+            let Some(conversation) = heard_by(&weak) else {
+                return;
+            };
+            let thread = conversation.thread_id();
+            let own = thread.is_some()
+                && touching.thread_id == thread
+                && touching.aggregate_type != "thread_item";
+            let card = touching.aggregate_type == "card"
+                && conversation
+                    .head()
+                    .is_some_and(|head| head.task_id() == Some(touching.aggregate_id.as_str()));
+            if own || card {
+                conversation.gather();
+            }
+        });
+        self.inner.hearing.set(Some(id));
+        let weak = Rc::downgrade(&self.inner);
+        let now = self.inner.workspace.live().listen(move |event| {
+            let Some(conversation) = heard_by(&weak) else {
+                return;
+            };
+            if let Some(next) = conversation.head().and_then(|head| head.heard(event)) {
+                let inner = &conversation.inner;
+                inner
+                    .workspace
+                    .reads()
+                    .set::<S>(&inner.of.head.key, move |_| Some(next));
+            }
+        });
+        *self.inner._now.borrow_mut() = Some(now);
+    }
+
+    /// Reads its head in a moment, once for the changes gathered meanwhile.
+    fn gather(&self) {
+        let mut gathering = self.inner.gathering.borrow_mut();
+        if gathering.is_some() {
+            return;
         }
+        let scope = self.inner.talking.scope().clone();
+        let weak = Rc::downgrade(&self.inner);
+        let clock = scope.clone();
+        *gathering = Some(scope.spawn(async move {
+            clock.sleep(GATHER).await;
+            let Some(inner) = weak.upgrade() else { return };
+            let done = inner.gathering.borrow_mut().take();
+            // It runs to its end though it is no longer held.
+            if let Some(done) = done {
+                done.detach();
+            }
+            Conversation { inner }.read_head().await;
+        }));
     }
 
     /// Shown or hidden with its screen: hidden, its head goes behind, and is read again as it shows.
     pub fn set_shown(&self, shown: bool) {
+        self.inner.shown.set(shown);
         self.inner.head.set_shown(shown);
     }
 
@@ -256,7 +415,7 @@ impl<S: Head> Conversation<S> {
     }
 
     /// A call of the workspace's, as a press's send.
-    fn call<C: Call>(&self, payload: Value) -> BoxedLocal<Result<(), Failed>>
+    pub(crate) fn call<C: Call>(&self, payload: Value) -> BoxedLocal<Result<(), Failed>>
     where
         C::Payload: DeserializeOwned,
         C::Success: 'static,
@@ -270,7 +429,7 @@ impl<S: Head> Conversation<S> {
     }
 
     /// Runs `press` to its end on the scope, nothing holding it: a press goes whether or not its screen stays.
-    fn go(&self, press: BoxedLocal<bool>) {
+    pub(crate) fn go(&self, press: BoxedLocal<bool>) {
         self.inner.talking.scope().detach(async move {
             press.await;
         });
@@ -279,6 +438,21 @@ impl<S: Head> Conversation<S> {
     /// What the person says, shown at once after the thread's last item as the window's copy until the store's arrives,
     /// and gone again if Althar doesn't take it: whether it has it. `after` is the sequence of the last item held.
     pub fn say(&self, body: &str, now: bool, after: f64) -> BoxedLocal<bool> {
+        self.say_with(body, now, after, &Outgoing::default(), None, None)
+    }
+
+    /// The same, with what goes with it (`outgoing`), `first` done before it goes, where a task is reopened for it, and
+    /// `then` once Althar has it, which starts the lead that reads it: one that doesn't start is said, and what was said
+    /// waits in the queue for the next.
+    pub fn say_with(
+        &self,
+        body: &str,
+        now: bool,
+        after: f64,
+        outgoing: &Outgoing,
+        first: Option<BoxedLocal<Result<(), Failed>>>,
+        then: Option<BoxedLocal<Result<(), Failed>>>,
+    ) -> BoxedLocal<bool> {
         let Some(thread_id) = self.thread_id() else {
             return async { false }.boxed_local();
         };
@@ -287,21 +461,40 @@ impl<S: Head> Conversation<S> {
         } else {
             "after_current"
         };
-        let made = command::<calls::Send>(json!({
-            "threadId": thread_id, "body": body, "disposition": disposition,
-        }));
+        let made = command::<calls::Send>(with_outgoing(
+            json!({ "threadId": thread_id, "body": body, "disposition": disposition }),
+            outgoing,
+        ));
         let Ok(payload) = made else {
             return async { false }.boxed_local();
         };
         let thread = thread_id.clone();
         let words = body.to_owned();
+        // Where the runtime says it will wait, or a turn runs, it is in the queue from its first frame.
+        let head = self.head();
+        let waits = !now
+            && head.as_ref().is_some_and(|head| {
+                head.session().is_some_and(|session| session.turn_running)
+                    || head.accepting() == Some(&CoordinatorSnapshotAccepting::Queued)
+            });
+        let sent = OnItsWay {
+            queued: waits,
+            interrupting: now
+                && head
+                    .and_then(|head| head.session().map(|session| session.turn_running))
+                    .unwrap_or_default(),
+            pictures: outgoing.pictures.clone(),
+            files: outgoing.attached.clone(),
+            // The time of day, which the runtime's clock, counting from the window's start, doesn't say.
+            at: jiff::Timestamp::now().to_string(),
+        };
         let press = Press::<calls::Send>::new(
             move |command_id| SendPayload {
                 command_id: command_id.to_owned(),
                 ..payload.clone()
             },
             move |command_id| {
-                message_on_its_way(&thread, command_id, &words, after + 1.0)
+                message_on_its_way(&thread, command_id, &words, after + 1.0, &sent)
                     .into_iter()
                     .collect()
             },
@@ -312,13 +505,36 @@ impl<S: Head> Conversation<S> {
         });
         let pressed = self.inner.workspace.press(press);
         let conversation = self.clone();
-        self.act(SEND, async move {
-            let sent = pressed.await;
+        let has = Rc::new(Cell::new(false));
+        let taken = has.clone();
+        let accepted = outgoing.on_accepted.clone();
+        let acting = self.act(SEND, async move {
+            let sent = match first {
+                Some(first) => first.await,
+                None => Ok(()),
+            };
+            let sent = match sent {
+                Ok(()) => pressed.await,
+                Err(failed) => Err(failed),
+            };
             conversation.inner.talking.update(|talking| {
                 talking.sending.remove(&sending);
             });
-            sent
-        })
+            sent?;
+            taken.set(true);
+            if let Some(accepted) = accepted {
+                accepted();
+            }
+            match then {
+                Some(then) => then.await,
+                None => Ok(()),
+            }
+        });
+        async move {
+            acting.await;
+            has.get()
+        }
+        .boxed_local()
     }
 
     /// Says something now, interrupting the agent: after what it is doing, it reads this first.
@@ -603,4 +819,26 @@ pub fn start_of(thread_id: &str, choice: &Choice, body: Option<&str>) -> Value {
         start["body"] = json!(body);
     }
     start
+}
+
+/// A send's payload with what goes with it: its images, files, comments and its being dictated, each only where it has
+/// any.
+fn with_outgoing(mut payload: Value, outgoing: &Outgoing) -> Value {
+    let with = sent_with(Some(outgoing));
+    if !with.images.is_empty() {
+        payload["images"] = json!(with.images);
+    }
+    if !with.files.is_empty() {
+        payload["files"] = json!(with.files);
+    }
+    if with.dictated {
+        payload["dictated"] = json!(true);
+    }
+    if !with.comments.is_empty() {
+        payload["comments"] = json!(with.comments);
+    }
+    if !with.canvas_comments.is_empty() {
+        payload["canvasComments"] = json!(with.canvas_comments);
+    }
+    payload
 }

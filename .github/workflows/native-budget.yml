@@ -1,0 +1,79 @@
+name: native-budget
+
+# The native app's memory beside Electron's (docs/plans/native.md, "C4. Budgets"; apps/native/conformance/budget): the
+# same seeded profile, each app brought to the same screen, what its window side holds sampled once it is still, and
+# the native app held to 45% of Electron's, and to 220 MB with ten tasks open. On Linux, where each page can be counted
+# once among an app's own processes (so it runs as root, which alone may tell pages apart). The figures are the run's
+# summary, and its artifact.
+#
+# Run by hand, from the branch the native port is checked from, and nightly once this is on main.
+on:
+  workflow_dispatch:
+  push:
+    branches: [claude/native-ci]
+  schedule:
+    - cron: '41 3 * * *'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-budget-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  memory:
+    name: Memory beside Electron's (${{ matrix.scenario }})
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario: [thread-282, ten-tasks]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: apps/native
+        shell: bash
+    env:
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - uses: actions/checkout@v5
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .node-version
+      - uses: ./.github/actions/electron
+      - run: >-
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends libxkbcommon-dev libxkbcommon-x11-dev
+          libwayland-dev libx11-xcb-dev libxcb1-dev libfontconfig-dev libfreetype-dev libzstd-dev xvfb xauth
+          mesa-vulkan-drivers xdotool imagemagick
+      # Chromium's own sandbox, as the end-to-end run lets it start.
+      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - run: rustup show
+      - run: cargo build --locked --release -p althar-native --features test-hooks
+      - run: bun run build
+        working-directory: apps/desktop
+      - name: Electron
+        run: sudo -E env "PATH=$PATH" "HOME=$HOME" bun run budget ${{ matrix.scenario }} --settle 40 --samples 3 --shots
+      - name: The native app
+        run: >-
+          sudo -E env "PATH=$PATH" "HOME=$HOME" bun run budget ${{ matrix.scenario }} --app native --settle 40 --samples 3
+          --shots --node "$(command -v node)"
+      - name: Held to the budget
+        run: |
+          set -o pipefail
+          { echo '```'; bun run budget --compare ${{ matrix.scenario }}; } 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
+      - if: ${{ !cancelled() }}
+        run: echo '```' >> "$GITHUB_STEP_SUMMARY"
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v6
+        with:
+          name: native-budget-${{ matrix.scenario }}
+          path: |
+            apps/native/conformance/out/budget/${{ matrix.scenario }}/*.json
+            apps/native/conformance/out/budget/${{ matrix.scenario }}/*.png
+            apps/native/conformance/out/budget/${{ matrix.scenario }}/*.log
+          if-no-files-found: ignore
+          retention-days: 14

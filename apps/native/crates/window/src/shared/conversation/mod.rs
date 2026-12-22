@@ -8,4 +8,4 @@ pub mod model;
 pub mod picks;
 
 pub use lead::{Lead, Saying};
-pub use model::{Conversation, ConversationOf, Head};
+pub use model::{Conversation, ConversationOf, Head, start_of};

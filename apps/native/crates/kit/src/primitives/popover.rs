@@ -12,7 +12,7 @@ use althar_tokens as tokens;
 use gpui_kit::{
     AnyElement, App, ElementId, InteractiveElement, IntoElement, KeyDownEvent, MouseDownEvent,
     ParentElement, Refineable, RenderOnce, Role, SharedString, StatefulInteractiveElement,
-    StyleRefinement, Styled, Window, div, prelude::FluentBuilder as _, px,
+    StyleRefinement, Styled, Window, div, point, prelude::FluentBuilder as _, px,
 };
 use serde::Deserialize;
 
@@ -21,7 +21,7 @@ use crate::{
     ActiveTheme,
     aria::HasPopup,
     control::shadows,
-    motion::Pop,
+    motion::{Moved, Pop},
     observe::Observe,
     primitives::overlay::{
         Align, Anchored, Change, Changer, EscapeKey, Kept, MakeOpener, OnEscapeKeyDown,
@@ -99,6 +99,9 @@ pub struct Popover {
     part: &'static str,
     return_focus: Option<crate::primitives::handlers::Asks>,
     anchor_only: bool,
+    /// A consumer's own `from` keyframe: how far in from its right edge it grows from, and how far it starts from
+    /// its place.
+    entrance: Option<(f32, f32)>,
     style: StyleRefinement,
 }
 
@@ -123,6 +126,7 @@ impl Popover {
             part: "panel",
             return_focus: None,
             anchor_only: false,
+            entrance: None,
             style: StyleRefinement::default(),
         }
     }
@@ -158,6 +162,14 @@ impl Popover {
 
     pub fn width(mut self, width: f32) -> Popover {
         self.props.width = Some(width);
+        self
+    }
+
+    /// Enters as a consumer's class says, in place of growing from what opened it: from a point of its own top,
+    /// `inset` in from its right edge, starting `dy` from its place (`transform: scale(…) translateY(dy)`). It
+    /// shuts as any popover does.
+    pub fn entrance(mut self, inset: f32, dy: f32) -> Popover {
+        self.entrance = Some((inset, dy));
         self
     }
 
@@ -370,6 +382,7 @@ impl RenderOnce for Popover {
         let hover = props.hover;
         let (hover_open, hover_close) = self.delays;
         let part = self.part;
+        let entrance = self.entrance;
         // Whether the pointer is on the panel: where one move takes it there from the button, the panel hears it
         // come before the button hears it go, and that going shuts nothing.
         let on_panel = window
@@ -509,16 +522,27 @@ impl RenderOnce for Popover {
                 part: Some(part),
                 ..Default::default()
             });
-            Anchored::new(
-                anchor,
-                Placing::new(props.placement, props.align),
-                panel.observe(),
-            )
-            .scale(pop.scale)
-            .placed(placed)
-            .layer(layer)
-            .inert(!shown)
-            .into_any_element()
+            // A consumer's entrance moves it too, by a fraction of a pixel as it goes.
+            let entrance = entrance.filter(|_| shown);
+            let drawn = match entrance {
+                Some((_, dy)) => {
+                    let dy = dy * (1. - pop.opacity);
+                    Moved::new(
+                        panel.observe().into_any_element(),
+                        point(px(0.), px(dy)),
+                        1.,
+                    )
+                    .into_any_element()
+                }
+                None => panel.observe().into_any_element(),
+            };
+            Anchored::new(anchor, Placing::new(props.placement, props.align), drawn)
+                .scale(pop.scale)
+                .grows_from_top_right(entrance.map(|(inset, _)| inset))
+                .placed(placed)
+                .layer(layer)
+                .inert(!shown)
+                .into_any_element()
         });
 
         WithOverlay::new(trigger, panel, tokens::Z_POPOVER)
