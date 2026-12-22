@@ -10,8 +10,9 @@ use std::rc::Rc;
 use althar_client::reads::Watch;
 use althar_client::{Read, ReadKey, Workspace};
 use althar_contract::{
-    CanvasAnchor, CanvasAnchorElement, CanvasAnchorWhole, CanvasDetail, CanvasKind, CanvasSummary,
-    CanvasText, CanvasVersionFacts, GetCanvasPayload, ReadCanvasTextPayload, calls,
+    CanvasAnchor, CanvasAnchorElement, CanvasAnchorPassage, CanvasAnchorWhole, CanvasDetail,
+    CanvasKind, CanvasSummary, CanvasText, CanvasVersionFacts, GetCanvasPayload,
+    ReadCanvasTextPayload, calls,
 };
 
 use super::artifacts::see_canvas;
@@ -114,6 +115,13 @@ pub struct BoardPart {
     pub page: String,
     pub board: String,
     pub selector: String,
+}
+
+/// The words selected in a document, and the heading they are under: what a comment on them is on.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Passage {
+    pub text: String,
+    pub heading: Option<String>,
 }
 
 /// A comment's place on a board, where it is on one.
@@ -424,12 +432,26 @@ impl CanvasModel {
             .map(|version| version.title.clone())
     }
 
-    /// A comment on all of the version shown, for the conversation's draft.
-    pub fn whole_comment(&self, note: &str) -> Option<GatheredComment> {
+    /// A comment on words of the document shown, for the conversation's draft.
+    pub fn passage_comment(&self, note: &str, passage: &Passage) -> Option<GatheredComment> {
+        let anchor = CanvasAnchor::Passage(CanvasAnchorPassage {
+            heading: passage.heading.clone(),
+            text: passage.text.clone(),
+            ..Default::default()
+        });
+        self.commented(note, Some(anchor))
+    }
+
+    fn commented(&self, note: &str, anchor: Option<CanvasAnchor>) -> Option<GatheredComment> {
         Some(GatheredComment::new(
             &format!("canvas-{}", althar_client::command_id()),
             note,
-            CommentOn::Canvas(self.spot(None)?),
+            CommentOn::Canvas(self.spot(anchor)?),
         ))
+    }
+
+    /// A comment on all of the version shown, for the conversation's draft.
+    pub fn whole_comment(&self, note: &str) -> Option<GatheredComment> {
+        self.commented(note, None)
     }
 }

@@ -544,11 +544,7 @@ impl RenderOnce for ModelBrowser {
         // The columns: a heading to a column that has something in it.
         let cols = el(&STYLES, "cols")
             .attr("aria-hidden", "true")
-            .child(
-                el(&STYLES, "colModel")
-                    .tag("span")
-                    .text(base.columns.model.clone()),
-            )
+            .child(El::new().tag("span").text(base.columns.model.clone()))
             .child(
                 el(&STYLES, "colAgent")
                     .tag("span")
@@ -561,11 +557,7 @@ impl RenderOnce for ModelBrowser {
                         .text(base.columns.context.clone()),
                 )
             })
-            .child(
-                el(&STYLES, "colEffort")
-                    .tag("span")
-                    .text(base.columns.effort.clone()),
-            )
+            .child(El::new().tag("span").text(base.columns.effort.clone()))
             .child(El::new().tag("span"));
 
         // The rows.

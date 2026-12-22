@@ -51,6 +51,10 @@ impl<M: InputModeKind> InputBaseState<M> {
         if !window.is_a11y_active() || !accessibility.value_exposed() || self.masked {
             return None;
         }
+        self.text_runs(full_text, window)
+    }
+
+    fn text_runs(&self, full_text: Option<&str>, window: &Window) -> Option<A11yTextRuns> {
         let range = self.selected_range();
         let selection = if self.is_selection_reversed() {
             (range.end, range.start)
@@ -73,6 +77,23 @@ impl<M: InputModeKind> InputBaseState<M> {
         A11yTextRuns::capture(text, Some(selection), scale, |bytes| {
             has_layout.then(|| self.range_to_bounds(&bytes)).flatten()
         })
+    }
+}
+
+impl<M: InputModeKind> InputBaseState<M> {
+    /// What gives an assistive client this field's text, caret and selection, for an element that is the field to it in
+    /// this input's place: made in [`gpui::Element::a11y_synthetic_children`]. None with no client, nor for a masked
+    /// field, nor one with more text than is read whole.
+    pub fn accessible_text(
+        &self,
+        window: &Window,
+    ) -> Option<impl FnOnce(&mut gpui::A11ySubtreeBuilder) + 'static> {
+        if !window.is_a11y_active() || self.masked || !self.exposes_full_accessibility_text() {
+            return None;
+        }
+        let text = self.text.to_string();
+        let runs = self.text_runs(Some(&text), window)?;
+        Some(move |builder: &mut gpui::A11ySubtreeBuilder| runs.push(builder))
     }
 }
 

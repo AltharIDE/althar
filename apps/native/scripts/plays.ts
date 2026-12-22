@@ -1183,7 +1183,7 @@ const expectation = (
     const given = args.map((arg) => exprOf(arg, env, run))
     // `toHaveAttribute(name, value)`, its value worked out from the page.
     if (matcher === 'toHaveAttribute' && given.length === 2)
-      out.push({ expect: { do: [subject, 'getAttribute', [given[0]!]] }, to: 'toBe', args: [given[1]!], ...not })
+      out.push({ expect: { do: [subject, 'getAttribute', [given[0]!]] }, to: 'toEqual', args: [given[1]!], ...not })
     else if (ANY_VALUE.test(matcher)) out.push({ expect: subject, to: matcher, args: given, ...not })
     else throw why
   } catch (error) {
@@ -2603,6 +2603,16 @@ const callMethod = (owner: V, method: string, args: readonly TS.Expression[], en
       ),
     )
     return { k: 'static', v: undefined }
+  }
+  // A picture's own size, which a play gives one whose picture the web's test page never loads.
+  if (owner.k === 'static' && owner.v === Object && method === 'defineProperty') {
+    const [picture, name, given] = args.map((arg) => evaluate(arg, env, run, out))
+    const side = name?.k === 'static' ? { naturalWidth: 'width', naturalHeight: 'height' }[String(name.v)] : undefined
+    const size = given?.k === 'static' ? (given.v as { value?: unknown }).value : undefined
+    if ((picture?.k === 'el' || picture?.k === 'js') && side !== undefined && typeof size === 'number') {
+      out.push({ do: 'natural', target: elementOf(picture, method) as Json, [side]: size })
+      return { k: 'static', v: undefined }
+    }
   }
   // A function of a value the play has (`Array.from`), given what only the page has.
   if (owner.k === 'static') return unported(`${method}() of what the page has`)

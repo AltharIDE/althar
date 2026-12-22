@@ -401,6 +401,11 @@ impl TalkScreen {
         &self.asides
     }
 
+    /// Whether the aside on `thread` shows here: what it asks is in view, and the window need not go to it.
+    pub fn shows_aside(&self, thread: &str, cx: &App) -> bool {
+        !self.composer.read(cx).docked && self.asides.open().is_on(thread)
+    }
+
     /// Its composer is under the board, the conversation hidden: it tells the coordinator, whatever aside was open.
     pub fn set_docked(&self, docked: bool, cx: &mut App) {
         self.composer.update(cx, |composer, cx| {
@@ -1114,6 +1119,7 @@ impl TalkScreen {
         let cards = self.cards(placed, cx);
         let made = Rc::new(Made {
             draws: Rc::new(Draws {
+                own_app: None,
                 newest_artifacts: newest_in_blocks(&blocks),
                 thread_id: self.model.thread_id().to_owned(),
                 task_id: None,
@@ -1252,6 +1258,7 @@ impl Render for TalkScreen {
             .iter()
             .rposition(|block| matches!(block, Block::Turn(_) | Block::Waiting(_)));
         let (me, drawn) = (cx.entity().downgrade(), made.clone());
+        let roomed = placed.shown.is_empty();
         let unsent = self.unsent.clone();
         let list = VirtualBlocks::new(&self.blocks, move |at, window, cx| {
             if at == 0 {
@@ -1288,6 +1295,7 @@ impl Render for TalkScreen {
                 made.blocks.get(at - 1).map(ending_of).unwrap_or_default()
             }
         })
+        .roomed(roomed)
         .label(words().app.projects.project_view.conversation);
         let face = TaskFace::new("coordinator-face")
             .under(true)
