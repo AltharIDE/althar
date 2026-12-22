@@ -115,6 +115,31 @@ impl TaskCard {
     }
 }
 
+/// Where a spec has said so: each card of a task that isn't at work stands 40px taller, as one does when a line comes
+/// under its title (the specs' `grow cards`).
+#[cfg(feature = "test-hooks")]
+pub struct GrownCards;
+
+#[cfg(feature = "test-hooks")]
+impl gpui_kit::Global for GrownCards {}
+
+/// The card as a spec needs it: said to be at work while its task runs, and grown where asked.
+#[cfg(feature = "test-hooks")]
+fn hooked(
+    card: althar_kit::css::el::El,
+    task: &SharedString,
+    status: TaskStatus,
+    cx: &App,
+) -> althar_kit::css::el::El {
+    if status == TaskStatus::Running {
+        card.attr("data-at-work", task.clone())
+    } else if cx.has_global::<GrownCards>() {
+        card.style("padding-bottom", "40px")
+    } else {
+        card
+    }
+}
+
 fn status_class(status: TaskStatus) -> &'static str {
     match status {
         TaskStatus::Running => "running",
@@ -127,7 +152,8 @@ fn status_class(status: TaskStatus) -> &'static str {
 }
 
 impl RenderOnce for TaskCard {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+    #[cfg_attr(not(feature = "test-hooks"), allow(unused_variables))]
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let text = &words().kit.coordinator.task_card;
         let id = self.id;
         let props = self.props;
@@ -246,8 +272,10 @@ impl RenderOnce for TaskCard {
                 .fresh(props.fresh),
             )
         });
-        el(&STYLES, "card")
-            .tag("article")
+        let card = el(&STYLES, "card");
+        #[cfg(feature = "test-hooks")]
+        let card = hooked(card, &props.task, status, cx);
+        card.tag("article")
             .class(&STYLES, status_class(status))
             .when(props.fresh, |card| card.class(&STYLES, "fresh"))
             .when(props.found, |card| card.class(&STYLES, "found"))

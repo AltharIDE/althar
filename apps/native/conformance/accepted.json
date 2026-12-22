@@ -7,13 +7,6 @@
     "by": "native-kit-reads"
   },
   {
-    "case": "setup-repositorymap--stays-here/*@*",
-    "component": "RepositoryMap",
-    "rules": ["play"],
-    "reason": "The play's second step walks the DOM by CSS (querySelectorAll), which the play translator can't say (scripts/plays.ts), so the native play stops at it whatever the port draws; every other rule passes",
-    "by": "native-kit-setup-places"
-  },
-  {
     "case": "setup-edgemini--round-the-notch/*@*",
     "component": "EdgeMini",
     "rules": ["play"],
