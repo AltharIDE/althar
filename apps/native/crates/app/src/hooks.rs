@@ -54,6 +54,7 @@
 //! - `motion reduce|full`: reduces motion or lets it play, as a page's `prefers-reduced-motion` does;
 //! - `kept <key>`, `keep <key> <value>`: what the window keeps under a key between launches, as a page's `localStorage`;
 //! - `conversation [px]`: how far down the conversation on show is scrolled, a task's or a project's, or scrolls it there;
+//! - `conversation end`, `conversation by <px>`: brings it to its end, or scrolls it that far;
 //! - `put away`: has the windows count as put away until the app brings itself forward (GPUI hides none);
 //! - `windows`: Althar's windows, parked ones among them, each by the name a line starts with to act on it
 //!   (`@<name> tree`); `@tray` is the tray's sheet, or the island. A line that names none acts on the one on show, and
@@ -91,10 +92,20 @@
 //! - `save into <path>`: the folder what is saved goes in from now on, under the name its dialog offers
 //!   (`dialog.showSaveDialog` replaced);
 //! - `save picture <address> <name>`: saves a picture of Althar's, by its address, as Download on it does;
-//! - `saves`: where each save was offered to go, in order.
+//! - `saves`: where each save was offered to go, in order;
+//! - `frames`: how many frames the window has drawn and presented;
+//! - `moving <x> <y> <width> <height> <ms>`: what keeps changing in that box of the window over `ms`;
+//! - `listen <card>`, `heard`: what animates in the conversation and which of its blocks move, but the card of that name;
+//! - `words watch <word>`, `words seen`: each line painted on any frame since that held the word;
+//! - `dock`: the picture last put on the Dock;
+//! - `grow cards`: each card of a task that isn't at work grows, as one does when a line comes under its title;
+//! - `panic <message>`: a panic on a thread of its own, as a bug in the app would be one.
+//!
+//! `ALTHAR_WINDOW_CLOCK` fixes the window's clock from its first screen (watch.rs).
 
 mod app;
 mod hold;
+mod watch;
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -132,6 +143,9 @@ use crate::edge::Edge;
 
 pub use app::came_forward;
 pub use hold::Holds;
+pub use watch::fix_clock;
+#[cfg(target_os = "macos")]
+pub use watch::put_on_dock;
 
 /// How long a command that waits waits, unless it says.
 const WAIT: Duration = Duration::from_secs(30);
@@ -620,6 +634,33 @@ async fn run(
         return said(files(line.trim(), window, cx));
     }
     let answer = match words.as_slice() {
+        ["frames"] => cx
+            .update(|cx| window.update(cx, |_, window, _| window.frames_presented()))
+            .map(|presented| {
+                let drawn = althar_window::views::DRAWN.load(Ordering::Relaxed);
+                json!({ "drawn": drawn, "presented": presented })
+            })
+            .map_err(|why| why.to_string()),
+        ["moving", asked @ ..] => watch::moving(window, asked, cx).await,
+        ["listen", ..] => {
+            let card = line.trim().trim_start_matches("listen ").to_owned();
+            watch::listen(window, card, cx)
+        }
+        ["heard"] => watch::heard(),
+        ["words", "watch", word] => watch::watch_words(window, (*word).to_owned(), cx),
+        ["words", "seen"] => Ok(watch::words_seen()),
+        ["dock"] => Ok(watch::dock()),
+        ["grow", "cards"] => {
+            cx.update(|cx| {
+                cx.set_global(althar_kit_coordinator::GrownCards);
+                cx.refresh_windows();
+            });
+            Ok(json!({}))
+        }
+        ["panic", ..] => {
+            let message = line.trim().trim_start_matches("panic ").to_owned();
+            Ok(watch::panic(message))
+        }
         ["clipboard"] => Ok(json!({
             "text": cx.update(|cx| cx.read_from_clipboard().and_then(|held| held.text())),
         })),
@@ -680,6 +721,11 @@ async fn run(
         },
         ["thread", "end"] => end(view, cx),
         ["conversation"] => conversation(view, cx),
+        ["conversation", "end"] => scroll(view, None, cx),
+        ["conversation", "by", by] => match by.parse::<f32>() {
+            Ok(by) => scroll(view, Some(by), cx),
+            Err(_) => Err(format!("a distance in px, not {by}")),
+        },
         ["conversation", at] => match at.parse::<f32>() {
             Ok(at) => cx.update(|cx| match view.read(cx).shown_list(cx) {
                 Some(list) => {
@@ -1804,6 +1850,24 @@ fn end(view: &Entity<WindowView>, cx: &mut AsyncApp) -> Result<Value, String> {
         cx.notify();
     });
     Ok(cx.update(|cx| state(view, cx)))
+}
+
+/// `conversation end`, `conversation by <px>`: the conversation on show, a task's or a project's, brought to its end,
+/// or scrolled that far, as a wheel does.
+fn scroll(view: &Entity<WindowView>, by: Option<f32>, cx: &mut AsyncApp) -> Result<Value, String> {
+    cx.update(|cx| {
+        let list = view
+            .read(cx)
+            .shown_list(cx)
+            .ok_or("no conversation on show")?;
+        match by {
+            Some(by) => list.scroll_by(px(by)),
+            None => list.scroll_to_end(),
+        }
+        view.update(cx, |_, cx| cx.notify());
+        cx.refresh_windows();
+        Ok(json!({}))
+    })
 }
 
 /// How long what moves is waited for, once nothing else is awaited: longer than any motion that ends.
