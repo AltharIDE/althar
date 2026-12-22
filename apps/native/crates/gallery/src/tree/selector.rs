@@ -298,16 +298,16 @@ impl Forcer for CellForcer {
             let key = (self.at.clone(), *index);
             counts.now.insert(key.clone(), ordinal);
             // The parts made are the elements of their kind the frame before drew, in their order; where there are
-            // fewer or more, the elements alone are forced ([`Forcer::on`]).
+            // fewer or more, the elements alone are forced ([`Forcer::on`]), or, where one isn't known from one frame
+            // to the next, the part its place among those made says.
             let known = self.picked[slot].as_ref();
-            let here = match rule.pick.place {
-                _ if known.is_some() => known.is_some_and(|picked| {
-                    counts.before.get(&key) == Some(&picked.of)
-                        && picked.ordinals.contains(&ordinal)
-                }),
-                None => true,
-                Some(Place::Nth(nth)) => ordinal == nth,
-                Some(Place::Last) => counts.before.get(&key) == Some(&ordinal),
+            let same = known.is_some_and(|picked| counts.before.get(&key) == Some(&picked.of));
+            let here = match (known, rule.pick.place) {
+                (Some(picked), _) if same => picked.ordinals.contains(&ordinal),
+                (Some(picked), _) if picked.kept.len() == picked.ordinals.len() => false,
+                (_, None) => true,
+                (_, Some(Place::Nth(nth))) => ordinal == nth,
+                (_, Some(Place::Last)) => counts.before.get(&key) == Some(&ordinal),
             };
             if here && !self.held {
                 forced = forced.or(rule.state.forced());
