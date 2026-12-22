@@ -47,7 +47,7 @@ use super::{
 use crate::features::automations::view::AutomationsScreen;
 use crate::features::browser::pages::Pages;
 use crate::features::browser::tab_view::PageTabScreen;
-use crate::features::finder::screen::FinderOverlay;
+use crate::features::finder::screen::{FinderOverlay, OpenedFor};
 use crate::features::home::kept_chats::KeptChats;
 use crate::features::news::{News, view::NewsScreen};
 use crate::features::phones::view::PhonesDialog;
@@ -1487,8 +1487,18 @@ impl WindowView {
             finder.update(cx, |finder, cx| finder.toggle(&place, &live, cx));
         } else {
             let (goes, host, saved) = (self.goes.clone(), self.host.clone(), self.saved.clone());
-            let finder =
-                cx.new(|cx| FinderOverlay::new(live, goes, host, saved, &place, false, cx));
+            let preferences = self.preferences.clone();
+            let finder = cx.new(|cx| {
+                FinderOverlay::new(
+                    live,
+                    goes,
+                    host,
+                    saved,
+                    &preferences,
+                    OpenedFor::Going(&place),
+                    cx,
+                )
+            });
             self.finders.insert(place.workspace.clone(), finder);
         }
         cx.notify();
@@ -1501,7 +1511,18 @@ impl WindowView {
             return;
         };
         let (goes, host, saved) = (self.goes.clone(), self.host.clone(), self.saved.clone());
-        let finder = cx.new(|cx| FinderOverlay::new(live, goes, host, saved, &place, true, cx));
+        let preferences = self.preferences.clone();
+        let finder = cx.new(|cx| {
+            FinderOverlay::new(
+                live,
+                goes,
+                host,
+                saved,
+                &preferences,
+                OpenedFor::Placing(&place),
+                cx,
+            )
+        });
         self.placing = Some((place.workspace, finder));
         cx.notify();
     }
