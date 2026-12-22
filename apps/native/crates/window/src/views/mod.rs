@@ -149,10 +149,11 @@ pub fn opener(
         })
 }
 
-/// Whether what has the focus takes what is typed: a screen's keys leave it alone.
+/// Whether what has the focus takes the keys itself, a field being typed in, a dialog or a menu: a screen's leave it alone.
 pub fn typing(window: &gpui_kit::Window) -> bool {
-    window
-        .context_stack()
-        .iter()
-        .any(|context| context.contains("Input"))
+    window.context_stack().iter().any(|context| {
+        ["Input", "Dialog", "Popover", "PopoverContent", "Menu"]
+            .iter()
+            .any(|taking| context.contains(taking))
+    })
 }

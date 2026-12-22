@@ -11,6 +11,7 @@ use althar_kit::primitives::{LinkButton, Problem};
 use althar_kit_composer::composer::{Composer, ComposerHandlers, ComposerProps};
 use althar_kit_composer::context_ring::{ContextRing, ContextRingProps};
 use althar_kit_reads::shell::ThreadShellProvider;
+use althar_kit_thread::clear_chat::{ClearChatDialog, ClearKind as KitClear, ClearedLine};
 use althar_kit_thread::part::Held;
 use althar_kit_thread::task_face::{TaskFace, clear};
 use althar_kit_thread::thread::ThreadMeasure;
@@ -25,7 +26,7 @@ use gpui_kit::{
 };
 use jiff::Timestamp;
 
-use super::clear_chat::{ClearKind, command};
+use super::clear_chat::{ClearKind, cleared_line_shown, command};
 use super::talk::TalkModel;
 use crate::model::Task as Work;
 use crate::models::Earlier;
@@ -33,7 +34,7 @@ use crate::navigation::{At, Place, place::ProjectSearch};
 use crate::shared::code::view::CodeBeside;
 use crate::shared::composer::attachments::{Receiver, takes_images};
 use crate::shared::composer::composer_commands::{
-    ComposerCommand, commands_of, compact_command_of, interrupt_command_of,
+    ComposerCommand, commands_of, compact_command_of, interrupt_command_of, press_of,
 };
 use crate::shared::composer::kit;
 use crate::shared::conversation::Composing;
@@ -465,6 +466,10 @@ impl Render for TalkScreen {
             self.earlier.reading(),
             self.earlier.failed().map(str::to_owned),
         );
+        // Where a cleared view begins: none while there is more of it to read before.
+        let view = &head.view;
+        let cleared = cleared_line_shown(view.cleared, self.model.earlier(), view.earlier_open)
+            .then(|| (self.model.clone(), view.earlier_open));
         // The thread's last turn or wait: a failed one has its ways out.
         let last = made
             .blocks
@@ -474,9 +479,11 @@ impl Render for TalkScreen {
         let list = VirtualBlocks::new(&self.blocks, move |at, window, cx| {
             if at == 0 {
                 let me = me.clone();
-                return earlier_turns(&earlier, move |cx| {
+                let mut opening = earlier_turns(&earlier, move |cx| {
                     let _ = me.update(cx, |this, cx| this.read_earlier(cx));
                 });
+                opening.extend(cleared.as_ref().map(cleared_line));
+                return opening;
             }
             match drawn.blocks.get(at - 1) {
                 Some(block) => drawn
@@ -501,6 +508,18 @@ impl Render for TalkScreen {
             .element(ThreadShellProvider::new(self.code.shell(), face))
             .into_any_element()
     }
+}
+
+/// Where the cleared view begins, at the top of the thread: the conversation from before it, and its Undo.
+fn cleared_line((model, open): &(Rc<TalkModel>, bool)) -> Held {
+    let (shows, backs, undoes) = (model.clone(), model.clone(), model.clone());
+    Held::any(ClearedLine::new(
+        "cleared-line",
+        *open,
+        move |_, _| shows.show_earlier(true),
+        move |_, _| backs.show_earlier(false),
+        move |_, _| undoes.undo_clear(),
+    ))
 }
 
 /// What is done with a message or an attachment of the composer's, by its id.
@@ -572,7 +591,13 @@ impl TalkComposer {
         cx.notify();
     }
 
-    fn commands(&self, head: &CoordinatorSnapshot) -> Vec<ComposerCommand> {
+    fn commands(
+        &self,
+        head: &CoordinatorSnapshot,
+        me: &WeakEntity<TalkComposer>,
+        cx: &mut App,
+    ) -> Vec<ComposerCommand> {
+        let clears = &words().app.conversation.composer_commands.clear;
         let busy = head
             .session
             .as_ref()
@@ -588,7 +613,53 @@ impl TalkComposer {
                 words().app.projects.project_view.coordinator_in_sentence,
                 Rc::new(move || stops.interrupt()),
             ),
+            head.view.forgettable.then(|| {
+                let (me, later) = (me.clone(), cx.to_async());
+                let asks = Rc::new(move || {
+                    let me = me.clone();
+                    // Heard on this pane once the command has run.
+                    later
+                        .spawn(async move |cx| {
+                            let _ = me.update(cx, |this, cx| this.ask(ClearKind::View, cx));
+                        })
+                        .detach();
+                });
+                press_of("clear", clears.does, "remove", asks, None)
+            }),
         ])
+    }
+
+    /// Asks whether to clear the chat, opened on `kind`.
+    fn ask(&mut self, kind: ClearKind, cx: &mut Context<TalkComposer>) {
+        self.asking = Some(kind);
+        cx.notify();
+    }
+
+    /// The question about clearing the chat, while it is asked.
+    fn clear_dialog(
+        &self,
+        head: &CoordinatorSnapshot,
+        me: &WeakEntity<TalkComposer>,
+    ) -> Option<ClearChatDialog> {
+        let asking = self.asking?;
+        let (model, closes) = (self.model.clone(), me.clone());
+        Some(
+            ClearChatDialog::new(
+                "clear-chat",
+                head.view.clearable,
+                move |kind, _, _| model.clear(kind == KitClear::Forget),
+                move |_, cx| {
+                    let _ = closes.update(cx, |this, cx| {
+                        this.asking = None;
+                        cx.notify();
+                    });
+                },
+            )
+            .start_on(match asking {
+                ClearKind::View => KitClear::View,
+                ClearKind::Forget => KitClear::Forget,
+            }),
+        )
     }
 
     /// The lines about who answers, and what went wrong, on the composer's edge.
@@ -720,7 +791,12 @@ impl Render for TalkComposer {
         };
         let mut composer = Composer::new("coordinator-composer", props)
             .handlers(handlers)
-            .commands(self.commands(&head).iter().map(kit::command).collect())
+            .commands(
+                self.commands(&head, &me, cx)
+                    .iter()
+                    .map(kit::command)
+                    .collect(),
+            )
             .picks(model.composer().picks().iter().map(kit::picks).collect());
         if let Some(notice) = self.notice(&head) {
             composer = composer.notice(notice);
@@ -745,7 +821,13 @@ impl Render for TalkComposer {
                         ))),
                         ..ContextRingProps::default()
                     })
-                    .on_compact(move |_, _| compacts.conversation().compact()),
+                    .on_compact(move |_, _| compacts.conversation().compact())
+                    .on_clear({
+                        let me = me.clone();
+                        move |_, cx| {
+                            let _ = me.update(cx, |this, cx| this.ask(ClearKind::Forget, cx));
+                        }
+                    }),
             );
         }
         if let Some(agents) = model.agents().filter(|agents| !agents.is_empty())
@@ -766,6 +848,10 @@ impl Render for TalkComposer {
                 }),
             ));
         }
-        el(&STYLES, "composer").element(composer).into_any_element()
+        let mut drawn = el(&STYLES, "composer").element(composer);
+        if let Some(dialog) = self.clear_dialog(&head, &me) {
+            drawn = drawn.element(dialog);
+        }
+        drawn.into_any_element()
     }
 }
