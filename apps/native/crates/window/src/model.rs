@@ -64,6 +64,11 @@ impl Scope {
         self.runtime.clock.sleep(ms)
     }
 
+    /// How its view is told, for what outlives it to tell it while it is there: what several screens share.
+    pub fn hearing(&self) -> Weak<dyn Fn()> {
+        Rc::downgrade(&self.changed)
+    }
+
     /// Tells the view a model on it changed.
     pub fn changed(&self) {
         (self.changed)();

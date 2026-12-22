@@ -2,7 +2,7 @@
 //! on one sheet, a host to connect where a choice would be, a fact where a choice would be, the three ways its code
 //! comes in with the room under them, and what was chosen.
 
-use std::rc::Rc;
+use std::{cell::Cell, rc::Rc};
 
 use althar_kit::{
     aria::{Aria, AriaExt as _},
@@ -435,6 +435,7 @@ pub struct SetupWays {
     /// The hosts a clone comes from: those connected, else all Althar works with.
     hosts: Vec<SetupHost>,
     min_height: f32,
+    focus_when: Option<Rc<Cell<bool>>>,
     on_way: Option<OnWay>,
     children: Vec<AnyElement>,
     text: ProjectSetupText,
@@ -452,6 +453,7 @@ impl SetupWays {
             way,
             hosts,
             min_height,
+            focus_when: None,
             on_way: None,
             children: Vec::new(),
             text: project_setup_text(),
@@ -460,6 +462,13 @@ impl SetupWays {
 
     pub fn on_way(mut self, on: impl Fn(SetupWay, &mut Window, &mut App) + 'static) -> SetupWays {
         self.on_way = Some(Rc::new(on));
+        self
+    }
+
+    /// Focus goes to the way chosen as it is next drawn after `asked` is set, as when what had it under the three went;
+    /// drawing it puts `asked` back.
+    pub fn focus_when(mut self, asked: Rc<Cell<bool>>) -> SetupWays {
+        self.focus_when = Some(asked);
         self
     }
 
@@ -504,6 +513,13 @@ impl RenderOnce for SetupWays {
             .collect();
         let focuses: Rc<Vec<FocusHandle>> =
             Rc::new(ids.iter().map(|id| focus_handle(id, window, cx)).collect());
+
+        if self.focus_when.is_some_and(|asked| asked.replace(false))
+            && let Some(at) = WAYS.iter().position(|one| *one == way)
+        {
+            let chosen = focuses[at].clone();
+            window.on_next_frame(move |window, cx| chosen.focus(window, cx));
+        }
 
         // A radio group's arrows move the choice, as a native one's do.
         let (walk, moved) = (focuses.clone(), self.on_way.clone());

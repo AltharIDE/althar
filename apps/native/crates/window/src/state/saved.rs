@@ -6,6 +6,7 @@
 //! Reads come from memory; a change is said at once to whoever listens (another window of the app, as the renderer's
 //! `storage` event), and written to disk behind it, never on the thread that answers the person.
 
+use std::any::{Any, TypeId};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
@@ -24,6 +25,8 @@ struct Inner {
     listeners: RefCell<Vec<(u64, Listener)>>,
     next: RefCell<u64>,
     writer: Option<Writer>,
+    /// What is made once over it, by its type ([`Saved::once`]).
+    made: RefCell<BTreeMap<TypeId, Rc<dyn Any>>>,
 }
 
 /// What the window keeps by key. Clones are the same.
@@ -46,8 +49,25 @@ impl Saved {
                 listeners: RefCell::new(Vec::new()),
                 next: RefCell::new(0),
                 writer,
+                made: RefCell::default(),
             }),
         }
+    }
+
+    /// The one `T` over what is kept here, `make` making it the first time it is asked for: the renderer's
+    /// module-level state, the same for every screen, kept as long as the app is.
+    pub fn once<T: Clone + 'static>(&self, make: impl FnOnce() -> T) -> T {
+        let of = TypeId::of::<T>();
+        let known = self.inner.made.borrow().get(&of).cloned();
+        if let Some(known) = known.and_then(|known| known.downcast_ref::<T>().cloned()) {
+            return known;
+        }
+        let made = make();
+        self.inner
+            .made
+            .borrow_mut()
+            .insert(of, Rc::new(made.clone()));
+        made
     }
 
     /// The text kept under `key` (`getItem`).

@@ -12,9 +12,9 @@
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 
-use althar_client::{Calls, command_id};
+use althar_client::{Calls, Failed, Workspace, command_id};
 use althar_contract::{
     BoardTask, ChangeSummary, ChangeSummaryState, MergeNeedKind, MergePayload, MergePayloadHow,
     TaskPhase, calls,
@@ -184,7 +184,7 @@ struct Inner {
 /// What the runtime answered a merge, for whoever waits on it.
 #[derive(Default)]
 struct Answered {
-    said: Option<Result<(), String>>,
+    said: Option<Result<(), Failed>>,
     waker: Option<std::task::Waker>,
 }
 
@@ -215,7 +215,54 @@ fn press_of(one: &Pressed) -> String {
     format!("{} {}", one.task_id, one.at)
 }
 
+/// How a screen that shows them is told, while it is there.
+type Telling = Weak<dyn Fn()>;
+
+/// A workspace's merges, and the screens that show them.
+struct Shared {
+    workspace: Weak<Workspace>,
+    inner: Rc<RefCell<Inner>>,
+    screens: Rc<RefCell<Vec<Telling>>>,
+}
+
+thread_local! {
+    static SHARED: RefCell<Vec<Shared>> = const { RefCell::new(Vec::new()) };
+}
+
 impl Merges {
+    /// A workspace's merges, the same for every screen in the window: pressed on one, a merge shows on all of them.
+    pub fn of(workspace: &Rc<Workspace>, scope: &Scope) -> Merges {
+        SHARED.with(|shared| {
+            let mut shared = shared.borrow_mut();
+            shared.retain(|one| one.workspace.strong_count() > 0);
+            let at = shared
+                .iter()
+                .position(|one| std::ptr::eq(one.workspace.as_ptr(), Rc::as_ptr(workspace)))
+                .unwrap_or_else(|| {
+                    shared.push(Shared {
+                        workspace: Rc::downgrade(workspace),
+                        inner: Rc::default(),
+                        screens: Rc::default(),
+                    });
+                    shared.len() - 1
+                });
+            let one = &shared[at];
+            one.screens.borrow_mut().push(scope.hearing());
+            let screens = one.screens.clone();
+            Merges {
+                scope: Scope::new(scope.runtime().clone(), move || {
+                    let telling: Vec<Rc<dyn Fn()>> = {
+                        let mut screens = screens.borrow_mut();
+                        screens.retain(|screen| screen.strong_count() > 0);
+                        screens.iter().filter_map(Weak::upgrade).collect()
+                    };
+                    telling.iter().for_each(|tell| tell());
+                }),
+                inner: one.inner.clone(),
+            }
+        })
+    }
+
     pub fn new(scope: &Scope) -> Merges {
         Merges {
             scope: scope.clone(),
@@ -229,9 +276,14 @@ impl Merges {
         drop(self.merging_of(calls, merge));
     }
 
-    /// The same, saying once the runtime answered whether it took the merge, and why where it refused: the merge goes
-    /// on whether or not what this gives is waited on.
+    /// The same, saying once the runtime answered whether it took the merge, and why where it refused, in words.
     pub fn merging_of(&self, calls: &Calls, merge: Merge) -> BoxedLocal<Result<(), String>> {
+        let sent = self.sending(calls, merge);
+        async move { sent.await.map_err(|failed| failed.words()) }.boxed_local()
+    }
+
+    /// The same, with the refusal itself: the merge goes on whether or not what this gives is waited on.
+    pub fn sending(&self, calls: &Calls, merge: Merge) -> BoxedLocal<Result<(), Failed>> {
         let answered: Rc<RefCell<Answered>> = Rc::default();
         let at = self.scope.now();
         let index = {
@@ -273,10 +325,9 @@ impl Merges {
                         Ok(())
                     }
                     Err(failed) => {
-                        let why = failed.words();
                         one.status = Status::Error;
-                        one.error = Some(why.clone());
-                        Err(why)
+                        one.error = Some(failed.words());
+                        Err(failed)
                     }
                 };
                 let mut answered = said_to.borrow_mut();

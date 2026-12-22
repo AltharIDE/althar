@@ -14,6 +14,9 @@
 //! - `thread end`: or there at once;
 //! - `page open <url>`, `page link <url>`: opens a page beside the conversation on show, whatever the setting, or as a link
 //!   pressed in it goes; `page state`, `page eval <script>`, `page close`: what it shows, what a script says in it, gone;
+//! - `canvas open <id> [version]`: opens a canvas beside the conversation on show, answered once it is drawn;
+//! - `dictate [ms]`: hears the microphone for `ms` (500) and writes down what was said, as the window's dictation would:
+//!   how many moments it heard, how loud the loudest was, and the words;
 //! - `still [ms]`: answered once nothing moves (no place opening, no read under way), or fails after `ms`;
 //! - `workspaces`: the workspaces saved, how each window's stands, and the window on show;
 //! - `check <ssh target> [launcher] [profile]`: checks a host over SSH, as Add a workspace does, for the window on show: its check's id;
@@ -53,7 +56,10 @@ use althar_window::navigation::{At, Place};
 use althar_window::views::{Screen, TaskScreen, WindowView};
 use gpui_kit::driver::Session;
 use gpui_kit::test::{ElementSnapshot, TestQueryExt, TestWindowExt};
-use gpui_kit::{AnyWindowHandle, App, AsyncApp, Bounds, Entity, PaintedText, Pixels, Window, px};
+use gpui_kit::{
+    AnyWindowHandle, App, AppContext as _, AsyncApp, Bounds, Entity, PaintedText, Pixels, Window,
+    px,
+};
 use serde_json::{Value, json};
 
 use crate::Shell;
@@ -81,6 +87,8 @@ pub fn chosen_folders() -> Option<Vec<PathBuf>> {
 
 /// Starts the driver where `ALTHAR_DRIVER` asks for one.
 pub fn start(window: AnyWindowHandle, shell: Rc<Shell>, edge: Option<Rc<Edge>>, cx: &mut App) {
+    // Only the frame a `tree` is read from: what an app draws besides would be kept for ever.
+    observe::record(false);
     let Some(asked) = std::env::var("ALTHAR_DRIVER")
         .ok()
         .filter(|asked| !asked.is_empty())
@@ -103,8 +111,6 @@ pub fn start(window: AnyWindowHandle, shell: Rc<Shell>, edge: Option<Rc<Edge>>, 
         eprintln!("the driver can't listen: {error}");
         return;
     }
-    // Only the frame a `tree` is read from: what an app draws besides would be kept for ever.
-    observe::record(false);
     let mut session = Session::new();
     session.add_window(window);
     cx.spawn(async move |cx: &mut AsyncApp| {
@@ -385,7 +391,15 @@ async fn run(
         ["page", "link", url] => page_link(view, url, cx).await,
         ["page", "state"] => Ok(cx.update(page_state)),
         ["page", "eval", ..] => page_eval(line.splitn(3, ' ').nth(2).unwrap_or(""), cx).await,
+        ["page", "accessible"] => page_accessible(cx).await,
         ["page", "close"] => page_close(view, cx),
+        ["canvas", "open", id] => canvas_open(view, id, None, cx).await,
+        ["canvas", "open", id, version] => canvas_open(view, id, version.parse().ok(), cx).await,
+        ["dictate"] => dictate(500, cx).await,
+        ["dictate", ms] => match ms.parse() {
+            Ok(ms) => dictate(ms, cx).await,
+            Err(_) => Err(format!("a time in ms, not {ms}")),
+        },
         ["agent", owner, ..] => agent(owner, line.splitn(3, ' ').nth(2).unwrap_or(""), cx).await,
         _ => {
             return cx
@@ -504,8 +518,9 @@ fn element(element: &ElementSnapshot, node: Option<&observe::Node>) -> Value {
         if let Some(level) = node.node.level() {
             said["level"] = level.into();
         }
-        if node.focused {
-            said["focused"] = true.into();
+        // A part whose focus is another's says where that is, there or not.
+        if node.focused || node.said.as_ref().is_some_and(|said| said.focus.is_some()) {
+            said["focused"] = node.focused.into();
         }
         if let Some(kit) = &node.said {
             said["attrs"] = kit
@@ -577,6 +592,7 @@ fn shows_itself(view: &WindowView, cx: &App) -> bool {
             Screen::Board(board) => board.read(cx).ready(),
             Screen::Thread(thread) => thread.read(cx).ready(),
             Screen::Settings(settings) => settings.read(cx).ready(),
+            Screen::New(new) => new.read(cx).ready(),
         })
 }
 
@@ -789,6 +805,134 @@ async fn page_drawn(
             return Err("the page didn't draw".into());
         }
         cx.background_executor().timer(LOOK).await;
+    }
+}
+
+/// `canvas open <id> [version]`: opens one of the project's canvases beside the conversation on show, and is answered
+/// once what is on it is there to be looked at, or with why it isn't.
+async fn canvas_open(
+    view: &Entity<WindowView>,
+    id: &str,
+    version: Option<u32>,
+    cx: &mut AsyncApp,
+) -> Result<Value, String> {
+    use althar_window::features::canvases::{model::OpenCanvas, view::CanvasScreen};
+    let (thread, live) = cx
+        .update(|cx| {
+            let view = view.read(cx);
+            Some((view.shown_thread()?, view.live()?.clone()))
+        })
+        .ok_or("no conversation on show")?;
+    let open = OpenCanvas {
+        canvas_id: id.to_owned(),
+        version,
+        follow: false,
+    };
+    let canvas = cx.update(|cx| {
+        let closed = thread.downgrade();
+        let canvas = cx.new(|cx| {
+            let close = move |_: &mut Window, cx: &mut App| {
+                let _ = closed.update(cx, |thread, cx| thread.set_beside(None, cx));
+            };
+            CanvasScreen::new(live, open, None, close, cx)
+        });
+        thread.update(cx, |thread, cx| {
+            thread.set_beside(Some(canvas.clone().into()), cx);
+        });
+        canvas
+    });
+    let by = cx.background_executor().now() + Duration::from_secs(60);
+    loop {
+        let (drawn, failed, said) = cx.update(|cx| {
+            let canvas = canvas.read(cx);
+            let model = canvas.model();
+            let version = model.version();
+            let said = json!({ "canvas": {
+                "version": version.as_ref().map(|version| version.number.get()),
+                "title": version.map(|version| version.title),
+                "latest": model.latest(),
+                "newer": model.newer(),
+            } });
+            (canvas.is_drawn(), model.failed(), said)
+        });
+        if drawn {
+            return Ok(said);
+        }
+        if let Some(why) = failed {
+            return Err(why);
+        }
+        if cx.background_executor().now() >= by {
+            return Err("the canvas didn't draw".into());
+        }
+        cx.background_executor()
+            .timer(Duration::from_millis(50))
+            .await;
+    }
+}
+
+/// `dictate [ms]`: dictation from the microphone to its words, through the port the window has it by.
+async fn dictate(ms: u64, cx: &mut AsyncApp) -> Result<Value, String> {
+    let dictation = cx
+        .update(|cx| althar_window::shared::dictation::dictation(cx))
+        .ok_or("no dictation")?;
+    if !dictation.allow().await {
+        return Err("the system doesn't let Althar use the microphone".into());
+    }
+    let (tell, frames) = async_channel::unbounded();
+    let recording = (dictation.record(None, tell).await).map_err(|why| format!("{why:?}"))?;
+    cx.background_executor()
+        .timer(Duration::from_millis(ms))
+        .await;
+    let samples = recording.stop();
+    let mut heard = Vec::new();
+    while let Ok(frame) = frames.try_recv() {
+        heard.push(frame);
+    }
+    let loudest = heard.iter().fold(0f32, |most, frame| most.max(frame.rms));
+    let seconds = samples.len() as f64 / f64::from(althar_client::dictation::RATE);
+    let words = dictation.transcribe(samples).await?;
+    let microphones: Vec<String> = (dictation.microphones().await.into_iter())
+        .map(|one| one.label)
+        .collect();
+    Ok(json!({
+        "moments": heard.len(), "loudest": loudest, "seconds": seconds, "words": words, "microphones": microphones,
+    }))
+}
+
+/// `page accessible`: what the page says it holds for assistive technology, each part with its role and name, from now
+/// on drawn over it as nodes of the window's (so `find` finds them).
+async fn page_accessible(cx: &mut AsyncApp) -> Result<Value, String> {
+    use althar_web::accessible::Part;
+    fn outline(part: &Part, deep: usize, into: &mut Vec<Value>) {
+        into.push(json!({
+            "deep": deep, "role": part.role, "name": part.name, "value": part.value, "focused": part.focused,
+            "x": part.place.x, "y": part.place.y, "width": part.place.width, "height": part.place.height,
+        }));
+        for child in &part.children {
+            outline(child, deep + 1, into);
+        }
+    }
+    let page = cx
+        .update(|cx| {
+            PAGE.with(|shown| shown.borrow().clone())?
+                .read(cx)
+                .page()
+                .cloned()
+        })
+        .ok_or("no page open")?;
+    let by = cx.background_executor().now() + Duration::from_secs(10);
+    loop {
+        if let Some(said) = cx.update(|cx| page.update(cx, |page, cx| page.accessible(cx))) {
+            let mut parts = Vec::new();
+            outline(&said, 0, &mut parts);
+            return Ok(json!({ "parts": parts }));
+        }
+        if cx.background_executor().now() >= by {
+            return Err("the page said nothing of itself".into());
+        }
+        cx.background_executor()
+            .timer(Duration::from_millis(50))
+            .await;
     }
 }
 

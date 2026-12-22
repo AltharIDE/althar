@@ -26,6 +26,7 @@ use crate::shared::composer::composer_commands::{
     interrupt_command_of, press_of, rename_command_of, run_command_of,
 };
 use crate::shared::composer::kit;
+use crate::shared::conversation::Hears;
 use crate::shared::conversation::composer::Sending;
 use crate::shared::items::model::with_queued;
 use crate::shared::models::view::model_choice;
@@ -49,6 +50,7 @@ pub struct ComposerPane {
     /// The person's message is sent: the thread follows it to its end.
     sent: Rc<dyn Fn(&mut App)>,
     _telling: Task<()>,
+    _hears: Hears,
 }
 
 impl ComposerPane {
@@ -64,9 +66,11 @@ impl ComposerPane {
         let workspace = workspace.clone();
         cx.new(|cx| {
             let (scope, telling) = scope(&workspace, cx);
-            let composing = Composing::new(&saved, &scope);
+            let composing = Composing::of(&saved, &scope);
+            let model = make(&composing);
             ComposerPane {
-                model: make(&composing),
+                _hears: composing.hear(model.draft(), &scope),
+                model,
                 saved,
                 goal_note: None,
                 goal_open: false,
@@ -679,7 +683,9 @@ impl Render for ComposerPane {
             )),
             ..ComposerHandlers::default()
         };
+        let asks = model.clone();
         let mut composer = Composer::new("task-composer", props)
+            .takes_focus(move || asks.composing().drafts.take_focus(asks.draft()))
             .handlers(handlers)
             .commands(
                 self.commands(&head, &me, cx)
@@ -691,7 +697,9 @@ impl Render for ComposerPane {
         if let Some(notice) = self.notice(&head, &items) {
             composer = composer.notice(notice);
         }
-        if let Some(goal) = self.goal(&head, &me) {
+        // /goal picked shows the goal itself where it is typed: its line over the composer steps aside.
+        let commanding = drafts.text(&draft).starts_with("/goal ");
+        if let Some(goal) = self.goal(&head, &me).filter(|_| !commanding) {
             composer = composer.above(goal);
         }
         if let Some(session) = session
