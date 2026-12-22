@@ -83,7 +83,7 @@ fn inline(agent: &ComputerAgent) -> El {
     el(&STYLES, "inline")
         .tag("span")
         .when_some(agent.mark, |one, mark| {
-            one.element(BrandMark::new(mark).size(13.))
+            one.glyph(BrandMark::new(mark).size(13.))
         })
         .text(agent.name.clone())
 }
