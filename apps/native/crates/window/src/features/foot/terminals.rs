@@ -38,6 +38,11 @@ impl Terminals {
         self.terminal(id, cx).session()
     }
 
+    /// The terminal `id` as it was last drawn.
+    pub fn kept(&self, id: &str) -> Option<Terminal> {
+        Some(self.kept.borrow().get(id)?.1.clone())
+    }
+
     /// The terminal `id` as it is drawn. Those the store has let go of are let go of here.
     pub fn terminal(&self, id: &str, cx: &mut App) -> Terminal {
         let session = self.store.session_of(id);

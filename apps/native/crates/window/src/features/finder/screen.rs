@@ -4,12 +4,17 @@
 
 use std::rc::Rc;
 
-use gpui_kit::{App, Context, Entity, IntoElement, Render, Subscription, Task, Window};
+use althar_client::HERE;
+use althar_kit::foundations::mod_key;
+use gpui_kit::{
+    App, ClipboardItem, Context, Entity, IntoElement, Render, Subscription, Task, Window,
+};
 use jiff::Timestamp;
 
-use super::entries::Borrowed;
+use super::entries::{Borrowed, settings_sections};
 use super::finder::{FinderFrom, FinderModel, FinderOpen, Opens};
 use super::view::{FinderIntent, FinderShown, On, finder};
+use crate::host::Hosted;
 use crate::models::thread::project_of_thread;
 use crate::navigation::{At, Place};
 use crate::shared::composer::drafts::{Drafts, draft_key};
@@ -23,6 +28,7 @@ pub struct FinderOverlay {
     workspace: String,
     model: FinderModel,
     goes: Goes,
+    host: Hosted,
     dictations: Dictations,
     _telling: Task<()>,
     _observing: Subscription,
@@ -34,6 +40,7 @@ impl FinderOverlay {
     pub fn new(
         live: Entity<Live>,
         goes: Goes,
+        host: Hosted,
         saved: Saved,
         at: &Place,
         placing: bool,
@@ -44,13 +51,15 @@ impl FinderOverlay {
         let open = FinderOpen {
             from: from(at, &live, cx),
             placing,
-            remote: false,
+            remote: workspace.id != HERE,
             https_answers: false,
             dictation: dictation(cx).is_some(),
-            // The settings' sections and the window's keys, once Settings and the window's shortcuts are ported.
             borrowed: Borrowed {
+                sections: settings_sections(),
+                home_key: mod_key("1"),
+                new_project_key: mod_key("N"),
+                usage_key: mod_key("U"),
                 dictate_key: shortcut(),
-                ..Borrowed::default()
             },
             now: Rc::new(|| Timestamp::now().as_millisecond() as f64),
             drafts: Drafts::of(&saved, &scope),
@@ -60,6 +69,7 @@ impl FinderOverlay {
             workspace: workspace.id.clone(),
             model: FinderModel::new(workspace, &saved, open, &scope),
             goes,
+            host,
             dictations,
             _telling: telling,
             _observing: cx.observe(&live, |this: &mut FinderOverlay, _, cx| {
@@ -103,7 +113,10 @@ impl FinderOverlay {
                         .place_loose(&draft_key::coordinator(&project_id));
                     Place::project(project_id)
                 }
-                Opens::Settings { section } => Place::on(String::new(), At::Settings { section }),
+                Opens::Settings { section } => {
+                    self.goes.tell(Going::OpenSettings(Some(section)), cx);
+                    continue;
+                }
                 // On this computer, wherever the finder is open.
                 Opens::NewProject { .. } => {
                     self.goes.tell(Going::Bar(Bar::NewProject(Vec::new())), cx);
@@ -117,9 +130,16 @@ impl FinderOverlay {
                     self.goes.tell(Going::Dictate, cx);
                     continue;
                 }
-                // A link, what is copied, and a file in the editor are the shell's and the window's chrome's to do,
-                // once they are ported.
-                Opens::External { .. } | Opens::Copy { .. } | Opens::File { .. } => continue,
+                Opens::External { url } => {
+                    self.host.open_page(&url);
+                    continue;
+                }
+                Opens::Copy { text } => {
+                    cx.write_to_clipboard(ClipboardItem::new_string(text));
+                    continue;
+                }
+                // A file in the editor, once the window opens one from anywhere.
+                Opens::File { .. } => continue,
             };
             self.goes.go(place.in_workspace(self.workspace.clone()), cx);
         }

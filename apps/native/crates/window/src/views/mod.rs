@@ -68,6 +68,10 @@ pub enum Going {
     },
     /// The plans' peek, from the finder.
     Usage,
+    /// The load meter's peek, from what else says how this computer's agents stand.
+    Load,
+    /// The workspaces' menu opened or shut.
+    Workspaces(bool),
     /// Pair a phone with the window's workspace.
     PairPhone,
     /// Report a problem, about what asks for it.
@@ -223,5 +227,6 @@ pub fn taken(window: &gpui_kit::Window, cx: &gpui_kit::App) -> bool {
         || window
             .context_stack()
             .iter()
-            .any(|context| context.contains("Input"))
+            // A terminal's keys are its shell's.
+            .any(|context| context.contains("Input") || context.contains("AltharTerminal"))
 }

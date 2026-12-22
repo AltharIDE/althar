@@ -128,6 +128,18 @@ fn shows_nothing_before_it_is_read_then_the_projects_and_the_stores_cards_across
     assert_eq!(view.model.error(), None);
 }
 
+/// A launch whose projects land after everything the store had said: nothing but the read itself says to look again.
+#[test]
+fn shows_once_its_projects_are_read_though_the_store_says_nothing_more_first() {
+    let mut view = view();
+    view.model.set_shown(true);
+    idle(&view.opened);
+    assert!(view.model.home().is_none());
+    view.model.read_moved();
+    idle(&view.opened);
+    assert!(view.model.home().is_some());
+}
+
 #[test]
 fn holds_every_projects_open_cards_while_it_shows_and_lets_them_go_as_it_hides() {
     let mut view = view();
