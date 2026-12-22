@@ -12,8 +12,8 @@ use std::sync::Arc;
 use althar_client::reads::{Watch, keys};
 use althar_contract::{
     AppSettings, AttachmentKind, AttentionRequestKind, ConnectionList, HeardAttentionRequest,
-    Launch, NoticeItemContentStepKind, ProjectList, TaskAction, TaskKind, TaskPhase, ThreadItem,
-    ThreadSnapshot,
+    Launch, NoticeItemContentStepKind, ProjectList, Service, TaskAction, TaskKind, TaskPhase,
+    ThreadItem, ThreadSnapshot,
 };
 use althar_kit::css::{El, Module, el};
 use althar_kit::foundations::TaskStatus as KitStatus;
@@ -90,6 +90,8 @@ use crate::features::browser::host::opens;
 use crate::features::browser::opener::{ConversationRuns, PageRun, run_cards_of};
 use crate::features::canvases::model::OpenCanvas;
 use crate::features::canvases::view::{CanvasDraft, CanvasScreen};
+use crate::features::connections::panel_view::connect_panel;
+use crate::features::connections::walk::{Connect, Opens as Walks};
 use crate::features::foot::view::{FootAt, FootView};
 use crate::features::project::worker_placement::{worker_name, worker_name_of};
 use crate::features::report::words::About;
@@ -98,6 +100,7 @@ use crate::features::runs::model::{RunsModel, with_ask};
 use crate::features::runs::running::{Have, Running, RunsFor};
 use crate::features::runs::running_view::{RunsDrawn, RunsView};
 use crate::features::team::{ChangeTeam, can_hold, team_change_of, view::team_dialog};
+use crate::host::Hosted;
 use crate::model::{Scope, State};
 use crate::models::{Earlier, task_of_thread};
 use crate::navigation::ProjectSearch;
@@ -246,6 +249,9 @@ pub struct TaskScreen {
     /// Its one repository, only on this computer, being put on a host.
     putting: State<Option<Rc<PutOnHost>>>,
     connections: Watch<ConnectionList>,
+    /// A service being connected beside its outputs.
+    connecting: State<Option<Rc<Connect>>>,
+    host: Hosted,
     /// Every model a stuck step can be handed to, over the window.
     browsing: Option<Browsing>,
     browser: ModelsBrowser,
@@ -295,6 +301,7 @@ impl TaskScreen {
         goes: Goes,
         saved: Saved,
         preferences: &Rc<PreferenceStore>,
+        host: Hosted,
         cx: &mut Context<TaskScreen>,
     ) -> TaskScreen {
         let workspace = live.read(cx).workspace().clone();
@@ -435,6 +442,8 @@ impl TaskScreen {
             helpers,
             putting: State::new(None, &own_scope),
             connections,
+            connecting: State::new(None, &own_scope),
+            host,
             browsing: None,
             browser,
             moving: None,
@@ -2294,18 +2303,51 @@ impl TaskScreen {
             hosts: choices.hosts,
             putting: self.putting.read(Clone::clone),
             on_put: Rc::new(move |id, _, cx| {
-                let _ = me.update(cx, |this, cx| this.put_on_host(id, cx));
+                let _ = me.update(cx, |this, _| this.put_on_host(id));
             }),
         })
     }
 
-    /// Opens the form that puts its repository on a host connected; else connects it, in Settings.
-    // kit: the connect panel beside its outputs once ported: until then, the code hosts in Settings.
-    fn put_on_host(&mut self, id: &str, cx: &mut Context<TaskScreen>) {
+    /// Connects a service beside its outputs.
+    fn connect(&self, service: Service) {
+        let connecting = self.connecting.downgrade();
+        let walk = Connect::new(
+            self.model.workspace().clone(),
+            self.host.clone(),
+            Walks {
+                service,
+                again: None,
+                server: false,
+            },
+            &self.scope,
+            move || {
+                if let Some(connecting) = connecting.upgrade() {
+                    end_walk(&connecting);
+                }
+            },
+        );
+        end_walk(&self.connecting);
+        self.connecting
+            .update(|connecting| *connecting = Some(walk));
+    }
+
+    /// The window came back to the front: a walk in looks at what was brought.
+    pub fn came_forward(&self) {
+        if let Some(walk) = self.connecting.read(Clone::clone) {
+            walk.came_forward();
+        }
+    }
+
+    /// Opens the form that puts its repository on a host connected; else connects it beside them.
+    fn put_on_host(&self, id: &str) {
         let list = self.connections.data();
         let choices = host_choices(list.as_deref());
         let Some(connection) = choices.ready.iter().find(|one| one.id == id) else {
-            return self.settings("code-hosts", cx);
+            // One to connect first, by its service.
+            if let Ok(service) = serde_json::from_value(serde_json::Value::from(id)) {
+                self.connect(service);
+            }
+            return;
         };
         let Some(head) = self.model.head() else {
             return;
@@ -2386,10 +2428,16 @@ impl TaskScreen {
                 cx.notify();
             });
         });
-        let goes = self.goes.clone();
         let place = workspace_name(self.workspace != althar_client::HERE, None).name;
         let put_on = self.put_on(head, cx);
-        face.element(outputs(&Shown {
+        let connecting = self.connecting.read(Clone::clone);
+        let home = workspace_name(self.workspace != althar_client::HERE, None).title;
+        let connects = cx.entity().downgrade();
+        let face = match connecting {
+            Some(_) => el(&STYLES, "withPanel"),
+            None => face,
+        };
+        let face = face.element(outputs(&Shown {
             put_on,
             head,
             items,
@@ -2403,9 +2451,23 @@ impl TaskScreen {
             }),
             tell,
             on_connect: Rc::new(move |_, cx| {
-                goes.tell(Going::OpenSettings(Some("code-hosts".into())), cx)
+                let _ = connects.update(cx, |this, _| {
+                    let head = this.model.head();
+                    if let Some(host) = head.as_ref().and_then(|head| head.host.as_ref()) {
+                        this.connect(service_of_product(host.product));
+                    }
+                });
             }),
-        }))
+        }));
+        match connecting {
+            Some(walk) => {
+                let connecting = self.connecting.clone();
+                face.element(connect_panel(&walk, &home, move |_, _| {
+                    end_walk(&connecting);
+                }))
+            }
+            None => face,
+        }
         .into_any_element()
     }
 
@@ -2816,6 +2878,13 @@ impl Render for TaskScreen {
             .is_some_and(|settings| settings.post_team_reviews);
         let under = reach(&head, &self.model, posts_itself);
         window_of(face, over, bar, under, &self.focus, cx)
+    }
+}
+
+/// Ends a walk in to a service, taken out before it closes, as closing it says it changed.
+fn end_walk(connecting: &State<Option<Rc<Connect>>>) {
+    if let Some(walk) = connecting.update(Option::take) {
+        walk.close();
     }
 }
 
