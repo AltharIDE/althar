@@ -14,7 +14,7 @@ use std::collections::HashMap;
 
 use althar_kit::observe;
 use anyhow::{Context as _, Result, bail};
-use gpui_kit::{Bounds, Hsla, PaintedText, Pixels, Rgba, accesskit, point, size};
+use gpui_kit::{Bounds, Hsla, PaintedText, Pixels, Rgba, accesskit, point, px, size};
 use serde::Serialize;
 use serde_json::Value;
 
@@ -275,9 +275,12 @@ pub struct Line {
     /// descent below, each rounded to a pixel as Chromium rounds them, where it was drawn.
     bounds: Bounds<Pixels>,
     color: Hsla,
-    /// Whether any of it shows inside the window, its clip, and an opacity above nothing.
+    /// Whether more than a sliver of it shows inside the window, its clip, and an opacity above nothing.
     visible: bool,
 }
+
+/// Clipped away, as the web's reader has it: what is left of a line is this or less across.
+const GONE: Pixels = px(1.);
 
 /// The lines GPUI painted, as `case.json` gives them.
 pub fn painted(lines: Vec<PaintedText>, viewport: Bounds<Pixels>) -> Vec<Line> {
@@ -315,9 +318,7 @@ pub fn painted(lines: Vec<PaintedText>, viewport: Bounds<Pixels>) -> Vec<Line> {
                 text: line.text.to_string(),
                 bounds: drawn,
                 color: line.color,
-                visible: shows.size.width > Pixels::ZERO
-                    && shows.size.height > Pixels::ZERO
-                    && line.opacity > 0.,
+                visible: shows.size.width > GONE && shows.size.height > GONE && line.opacity > 0.,
             }
         })
         .collect()

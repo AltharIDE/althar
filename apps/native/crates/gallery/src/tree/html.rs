@@ -874,6 +874,27 @@ pub fn inline_level(element: &Element, at: &Scope) -> bool {
     }
 }
 
+/// What of a kit component's root's CSS places it, as the export found it.
+fn placing_css(element: &Element, at: &Scope) -> Css {
+    let mut css = Css::default();
+    if let Some(placing) = &element.placing {
+        let drawing = at.drawing();
+        let var = |name: &str| at.var(name);
+        css.read_text(
+            placing,
+            &Reading {
+                theme: drawing.appearance.tokens(),
+                var: &var,
+                viewport: (
+                    f32::from(drawing.frame.viewport.width),
+                    f32::from(drawing.frame.viewport.height),
+                ),
+            },
+        );
+    }
+    css
+}
+
 /// The box an inline-level element sits in where a component lays it out ([`super::draw`]), as wide as it is: with what
 /// of its root's CSS places it among its parent's children (how it grows and aligns in a flex parent, how wide it is),
 /// so a flex parent places it as it would its root. An HTML element's is its own CSS; a kit component's, its root's as
@@ -881,25 +902,7 @@ pub fn inline_level(element: &Element, at: &Scope) -> bool {
 pub fn placing(element: &Element, at: &Scope, window: &Window) -> Div {
     let css = match &element.kind {
         ElementKind::Html => read(element, at).css,
-        _ => {
-            let mut css = Css::default();
-            if let Some(placing) = &element.placing {
-                let drawing = at.drawing();
-                let var = |name: &str| at.var(name);
-                css.read_text(
-                    placing,
-                    &Reading {
-                        theme: drawing.appearance.tokens(),
-                        var: &var,
-                        viewport: (
-                            f32::from(drawing.frame.viewport.width),
-                            f32::from(drawing.frame.viewport.height),
-                        ),
-                    },
-                );
-            }
-            css
-        }
+        _ => placing_css(element, at),
     };
     let item = Css {
         grow: css.grow,
@@ -1029,14 +1032,12 @@ fn flow(mut inline: Inline, nodes: Vec<Node>, size: f32) -> Inline {
             continue;
         }
         let Some(element) = node.element().filter(|element| element.is_html()) else {
-            // A kit component is a box in the line. Its root's `vertical-align` is the component's own on the
-            // web, which a native component can't say to the line it stands in: the one that sets it is said here.
-            let align = match node.element().map(|element| &*element.name) {
-                Some("ProjectMark") => VerticalAlign::Middle,
-                // `.cite`: `vertical-align: 4px`.
-                Some("Cite") => VerticalAlign::Raised(px(4.)),
-                _ => VerticalAlign::Baseline,
-            };
+            // A kit component is a box in the line. Its root's `vertical-align` is the component's own on the web, which
+            // a native component can't say to the line it stands in: the export says it.
+            let align = node
+                .element()
+                .and_then(|element| placing_css(element, node.scope()).vertical_align)
+                .map_or(VerticalAlign::Baseline, |align| align.of(size, size * 1.2));
             inline = inline.atom_with(Atom::new(node).vertical_align(align));
             continue;
         };

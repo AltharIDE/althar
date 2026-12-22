@@ -11,6 +11,7 @@ use althar_contract::{
     CloudAccount, Lane, NewRelayKeyPayload, RelayReach, RelayReachState, SetRelayReachPayload,
     calls,
 };
+use althar_words::dates;
 use althar_words::words;
 use futures_lite::future::BoxedLocal;
 use jiff::Timestamp;
@@ -31,7 +32,7 @@ pub fn missed_when(at: i64, now: Timestamp, zone: &TimeZone) -> String {
     };
     let text = &words().app.connections.relay;
     let there = then.to_zoned_datetime(zone.clone());
-    let time = there.strftime("%-H:%M").to_string();
+    let time = dates::time(there.time());
     if there.date() == now.to_zoned_datetime(zone.clone()).date() {
         return text.missed_today(&time);
     }

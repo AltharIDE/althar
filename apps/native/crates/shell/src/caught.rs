@@ -64,9 +64,11 @@ pub fn notifications() -> Vec<Caught> {
         .collect()
 }
 
-/// Clicks the last notification caught; whether there was one.
-pub fn click_notification() -> bool {
-    let last = held(&SHOWN).last().map(|(id, _)| *id);
+/// Clicks the last notification caught, or the last of a title; whether there was one.
+pub fn click_notification(title: Option<&str>) -> bool {
+    let last = (held(&SHOWN).iter())
+        .rfind(|(_, one)| title.is_none_or(|title| one.title == title))
+        .map(|(id, _)| *id);
     let heard = held(&HEARD).clone();
     match (last, heard) {
         (Some(id), Some(heard)) => {

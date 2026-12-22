@@ -156,6 +156,8 @@ struct Recorder {
     gone: HashSet<u64>,
     /// How many nodes went and came again.
     again: u64,
+    /// The items drawn on as they leave their list ([`Recorder::left`]).
+    leaving: HashSet<Key>,
 }
 
 impl Recorder {
@@ -234,6 +236,11 @@ impl Recorder {
                 if *seen == was {
                     *seen = key.clone();
                 }
+            }
+        }
+        for (part, key) in published.parts.iter().zip(part_keys(published)) {
+            if part.left {
+                self.leaving.insert(key);
             }
         }
     }
@@ -575,11 +582,7 @@ impl Host for Sampled<'_, '_> {
         // first waits, as each act of user-event's does.
         if self.recorder.samples.is_empty() {
             match op {
-                Op::Focus(_) | Op::Frame | Op::Park => {
-                    // What the focus starts shows from the frame after the first, as anything the play does.
-                    let tree = &mut *self.tree;
-                    return self.recorder.showing(Some(true), || tree.apply(op));
-                }
+                Op::Focus(_) | Op::Frame | Op::Park => return self.tree.apply(op),
                 _ => self.recorder.sample(self.tree)?,
             }
         }
@@ -669,6 +672,7 @@ pub fn capture(
         here: HashSet::new(),
         gone: HashSet::new(),
         again: 0,
+        leaving: Default::default(),
     };
     // The trigger: the story's first frame, sampled once its play has done what it does before it waits.
     let mut tree = Tree::new(cx, window);
@@ -864,7 +868,10 @@ fn file(
                 rest.bounds.origin -= point(whole(0, size.width), whole(1, size.height));
             }
             // In something still scaled as it went (a card that shrinks away), it is read there, its own move alone undone.
-            if let (Some(moves), Some(last)) = (rest.moves, drawn.last()) {
+            // What left its list is scaled by the list, itself.
+            if let (Some(moves), Some(last)) = (rest.moves, drawn.last())
+                && !recorder.leaving.contains(key)
+            {
                 let side = f32::from(last.laid.size.width) * moves.scale;
                 let around = f32::from(last.bounds.size.width) / side.max(f32::EPSILON);
                 if side > 0. && (around - 1.).abs() > 0.0005 {
@@ -1333,9 +1340,9 @@ fn moves_as_styled(pairs: &[(&Row, Option<&Row>)]) -> Option<bool> {
         (f32::from(size.width), f32::from(size.height))
     };
     let (width, height) = size(row);
-    let changed = said.iter().any(|(_, other)| {
+    let changed = said.iter().any(|(moves, other)| {
         let (wide, tall) = size(other);
-        !near(wide, width) || !near(tall, height) || colours(other) != ink
+        !near(wide, width) || !near(tall, height) || (!moves.sized && colours(other) != ink)
     });
     Some(moved || (ran && changed))
 }
@@ -1520,6 +1527,7 @@ mod tests {
             here: Default::default(),
             gone: Default::default(),
             again: 0,
+            leaving: Default::default(),
         };
         assert!(!moves_itself(&recorded(&[100., 300., 300., 300.]), &key));
         assert!(moves_itself(&recorded(&[100., 200., 300., 300.]), &key));
@@ -1576,6 +1584,7 @@ mod tests {
             here: Default::default(),
             gone: Default::default(),
             again: 0,
+            leaving: Default::default(),
         };
         assert!(moves_itself(&recorder, &fold));
         assert!(!moves_itself(&recorder, &under));

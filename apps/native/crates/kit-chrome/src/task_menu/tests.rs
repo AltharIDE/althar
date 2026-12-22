@@ -243,3 +243,67 @@ fn has_no_button_with_nothing_to_do() {
     });
     assert!(!harness::has(cx, Role::Button, "More for this task"));
 }
+
+/// Rename puts the cursor in the title's field, and the menu going doesn't take it back: Escape there puts the title back.
+#[test]
+fn renaming_leaves_the_cursor_in_the_titles_field_once_the_menu_has_gone() {
+    use crate::back_crumb::BackCrumb;
+    let editing = Rc::new(Cell::new(false));
+    let mut app = harness::app();
+    let edits = editing.clone();
+    let cx = harness::open(&mut app, move |_, _| {
+        let (renames, ends) = (edits.clone(), edits.clone());
+        let handlers = TaskMenuHandlers {
+            on_rename: Some(Rc::new(move |window, _| {
+                renames.set(true);
+                window.refresh();
+            })),
+            ..TaskMenuHandlers::default()
+        };
+        let crumb = BackCrumb::new("crumb", "Kestrel", |_, _| {})
+            .title("Add a retry")
+            .editing(edits.get())
+            .on_rename(|_, _, _| {})
+            .on_editing_change(move |on, window, _| {
+                ends.set(on);
+                window.refresh();
+            });
+        gpui_kit::div()
+            .child(crumb)
+            .child(TaskMenu::new("menu", TaskMenuProps::default()).handlers(handlers))
+            .into_any_element()
+    });
+    harness::press(cx, Role::Button, "More for this task");
+    harness::press(cx, Role::MenuItem, "Rename");
+    harness::settle(cx);
+    assert!(editing.get());
+    harness::keys("escape", cx);
+    harness::settle(cx);
+    assert!(!editing.get());
+}
+
+#[test]
+fn says_what_opens_its_folder_as_it_is_given() {
+    let mut app = harness::app();
+    let props = TaskMenuProps {
+        default_open: true,
+        editor: Some("Files".into()),
+        text: TaskMenuTextOverride {
+            open: Some("Show in Files".into()),
+            ..TaskMenuTextOverride::default()
+        },
+        ..TaskMenuProps::default()
+    };
+    let calls = Calls::default();
+    let handlers = TaskMenuHandlers {
+        on_open: act(&calls, "open"),
+        ..TaskMenuHandlers::default()
+    };
+    let cx = harness::open(&mut app, move |_, _| {
+        TaskMenu::new("menu", props.clone())
+            .handlers(handlers.clone())
+            .into_any_element()
+    });
+    harness::press(cx, Role::MenuItem, "Show in Files");
+    assert_eq!(calls.get(), vec!["open"]);
+}

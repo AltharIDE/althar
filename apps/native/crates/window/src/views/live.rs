@@ -15,6 +15,9 @@ use althar_client::Workspace;
 pub struct Live {
     workspace: Rc<Workspace>,
     listener: ListenerId,
+    /// The titles agents gave the workspace's tasks, which type themselves in.
+    renames: AgentRenames,
+    following: u64,
     _hearing: Task<()>,
 }
 
@@ -35,8 +38,12 @@ impl Live {
                     }
                 }
             });
+            let renames = AgentRenames::new();
+            let following = renames.follow(workspace.feed());
             Live {
                 workspace,
+                renames,
+                following,
                 listener,
                 _hearing: hearing,
             }
@@ -46,15 +53,22 @@ impl Live {
     pub fn workspace(&self) -> &Rc<Workspace> {
         &self.workspace
     }
+
+    /// The title an agent last gave a task, while it is still its title.
+    pub fn agent_rename(&self, task_id: &str) -> Option<String> {
+        self.renames.of(Some(task_id))
+    }
 }
 
 impl Drop for Live {
     fn drop(&mut self) {
         self.workspace.synced().unsubscribe(self.listener);
+        self.workspace.feed().unlisten(self.following);
     }
 }
 
 pub use crate::data::Holds;
+use crate::data::agent_renames::AgentRenames;
 
 /// The scope a view's models run on: the workspace's runtime, and a change of any of them notifies the view, once for
 /// however many came before it next draws. The task it gives runs while the view holds it.

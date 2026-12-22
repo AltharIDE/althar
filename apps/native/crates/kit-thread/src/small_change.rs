@@ -24,7 +24,7 @@ use althar_kit::{
         MergeTarget, OpenWith, Opening, Placement,
     },
 };
-use althar_words::{types::SmallChangeText, words};
+use althar_words::{dates, types::SmallChangeText, words};
 use gpui_kit::{
     AnyElement, App, ElementId, InteractiveElement as _, IntoElement, ParentElement as _,
     RenderOnce, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
@@ -213,12 +213,7 @@ fn when(iso: Option<&str>) -> String {
             Err(_) => return String::new(),
         },
     };
-    let hour = match time.hour() % 12 {
-        0 => 12,
-        hour => hour,
-    };
-    let half = if time.hour() < 12 { "AM" } else { "PM" };
-    format!("{hour}:{:02}\u{202f}{half}", time.minute())
+    dates::time(time)
 }
 
 /// The parts that say something, with a dot between.
@@ -786,9 +781,10 @@ mod tests {
 
     #[test]
     fn says_a_time_by_the_clocks_hour_and_minute() {
-        assert_eq!(when(Some("2026-11-06T14:03:00")), "2:03\u{202f}PM");
-        assert_eq!(when(Some("2026-11-06T00:07:00")), "12:07\u{202f}AM");
-        assert_eq!(when(Some("2026-11-06T12:00:00")), "12:00\u{202f}PM");
+        dates::write_in("en-US");
+        assert_eq!(when(Some("2026-11-06T14:03:00")), "2:03 PM");
+        assert_eq!(when(Some("2026-11-06T00:07:00")), "12:07 AM");
+        assert_eq!(when(Some("2026-11-06T12:00:00")), "12:00 PM");
         assert_eq!(when(Some("soon")), "");
         assert_eq!(when(None), "");
     }
@@ -802,14 +798,15 @@ mod tests {
 
     #[test]
     fn a_ready_change_waits_at_merge_with_its_review_dashed_after_it() {
+        dates::write_in("en-US");
         let stops = route(&props(READY), &text());
         assert_eq!(
             keys(&stops),
             [Key::Change, Key::Checks, Key::Merge, Key::Review]
         );
-        assert_eq!(stops[0].sub, "6 files · 2:03\u{202f}PM");
+        assert_eq!(stops[0].sub, "6 files · 2:03 PM");
         assert_eq!(stops[0].at, At::Done);
-        assert_eq!(stops[1].sub, "Passed · 2:12\u{202f}PM");
+        assert_eq!(stops[1].sub, "Passed · 2:12 PM");
         assert_eq!((stops[2].sub.as_str(), stops[2].at), ("Ready", At::Now));
         assert_eq!(
             (stops[3].sub.as_str(), stops[3].at, stops[3].later),
@@ -819,6 +816,7 @@ mod tests {
 
     #[test]
     fn just_started_its_lead_is_at_the_change_and_checks_are_to_come() {
+        dates::write_in("en-US");
         let mut props = props(READY);
         props.changed = SmallChangeChanged::default();
         props.checks.state = ChecksState::Waiting;
@@ -826,7 +824,7 @@ mod tests {
         let stops = route(&props, &text());
         assert_eq!(
             (stops[0].sub.as_str(), stops[0].at),
-            ("Started 1:58\u{202f}PM", At::Now)
+            ("Started 1:58 PM", At::Now)
         );
         assert_eq!((stops[1].sub.as_str(), stops[1].at), ("", At::Todo));
         assert_eq!((stops[2].sub.as_str(), stops[2].at), ("", At::Todo));
@@ -873,6 +871,7 @@ mod tests {
 
     #[test]
     fn what_a_review_found_waits_in_violet_and_left_as_is_is_done() {
+        dates::write_in("en-US");
         let mut props = props(READY);
         props.merge = SmallChangeMerge {
             state: MergeState::Merged,
@@ -881,10 +880,7 @@ mod tests {
         props.review.state = ReviewState::Found;
         props.review.findings = 2.;
         let stops = route(&props, &text());
-        assert_eq!(
-            (stops[2].sub.as_str(), stops[2].at),
-            ("2:15\u{202f}PM", At::Done)
-        );
+        assert_eq!((stops[2].sub.as_str(), stops[2].at), ("2:15 PM", At::Done));
         assert_eq!((stops[3].sub.as_str(), stops[3].at), ("2 found", At::Found));
         props.review.state = ReviewState::Left;
         let left = &route(&props, &text())[3];

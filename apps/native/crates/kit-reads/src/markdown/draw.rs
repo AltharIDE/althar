@@ -250,7 +250,7 @@ impl Drawing<'_> {
                 let plain = !(held.platform || held.control || held.shift || held.alt);
                 match &open {
                     Some(open) if plain => open(href.clone(), window, cx),
-                    _ => cx.open_url(&href),
+                    _ => althar_kit::links::open(&href, cx),
                 }
             });
         let in_link = std::mem::replace(&mut self.in_link, true);

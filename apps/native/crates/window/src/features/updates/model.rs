@@ -5,13 +5,16 @@
 use std::rc::Rc;
 
 use althar_client::Workspace;
+#[cfg(feature = "views")]
 use althar_client::elsewhere::model::newer;
 use althar_client::reads::cache::Watch;
 use althar_client::reads::keys;
 use althar_contract::{Lane, WorkspaceWorkers};
+#[cfg(feature = "views")]
 use althar_kit_screens::update_workspace::WorkspaceUpdateOffer;
 
 use super::hidden::{Kind, hidden_at, hide};
+#[cfg(feature = "views")]
 use crate::features::workspaces::updating::WorkspaceUpdating;
 use crate::host::{Hosted, UpdateGlance};
 use crate::model::{Scope, State, Task};
@@ -27,6 +30,7 @@ const WATCHING: u64 = 3_000;
 /// How long the bar says where updates put aside still are.
 const STILL: u64 = 4_000;
 
+#[cfg(feature = "views")]
 /// The update of the window's workspace, as the bar's row says it.
 pub struct Home {
     pub name: String,
@@ -44,8 +48,10 @@ pub struct UpdatesModel {
     workers: Rc<Watch<WorkspaceWorkers>>,
     pub updates: WorkerUpdates,
     release: WorkerRelease,
+    #[cfg(feature = "views")]
     /// The update of the window's workspace, where that's another computer, and the release it runs.
     home: State<Option<(Rc<WorkspaceUpdating>, String)>>,
+    #[cfg(feature = "views")]
     /// Its restart stops its tasks: the row asks first.
     asking: State<bool>,
     /// The update last put aside with none left, said for a moment.
@@ -77,7 +83,9 @@ impl UpdatesModel {
             _host: hearing,
             updates,
             release: WorkerRelease::new(host.workers(), scope),
+            #[cfg(feature = "views")]
             home: State::new(None, scope),
+            #[cfg(feature = "views")]
             asking: State::new(false, scope),
             still: State::new(None, scope),
             checking: State::new(false, scope),
@@ -130,6 +138,7 @@ impl UpdatesModel {
         self.scope.detach(self.host.restart_into_update());
     }
 
+    #[cfg(feature = "views")]
     /// The window's workspace is another computer's, on `release`: whether a newer one is out is asked, and, where it
     /// is, what updating would change.
     pub fn look_home(&self, updating: &Rc<WorkspaceUpdating>, release: &str) {
@@ -149,6 +158,7 @@ impl UpdatesModel {
         }
     }
 
+    #[cfg(feature = "views")]
     /// The window's workspace's update, where that's another computer.
     pub fn home(&self) -> Option<Home> {
         let (updating, release) = self.home.cloned()?;
@@ -161,6 +171,7 @@ impl UpdatesModel {
         })
     }
 
+    #[cfg(feature = "views")]
     /// Its press: a busy workspace is asked about first, in the row.
     pub fn ask_home(&self, asking: bool) {
         self.asking.set(asking);
@@ -183,7 +194,10 @@ impl UpdatesModel {
     fn version(&self, kind: Kind) -> String {
         match kind {
             Kind::App => self.app().and_then(|glance| glance.ready),
+            #[cfg(feature = "views")]
             Kind::Workspace => self.home().and_then(|home| home.updating.newest()),
+            #[cfg(not(feature = "views"))]
+            Kind::Workspace => None,
             Kind::Workers => self.newest(),
         }
         .unwrap_or_default()

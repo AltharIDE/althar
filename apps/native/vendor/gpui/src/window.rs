@@ -4,23 +4,23 @@ use crate::DebugFrameOverlayMode;
 use crate::Inspector;
 #[cfg(feature = "profiler")]
 use crate::profiler;
-use crate::subscription::SingleSubscriberSet;
 use crate::stacking::StackMark;
+use crate::subscription::SingleSubscriberSet;
 use crate::taffy::TaffyLayoutEngine;
 use crate::{
     Action, AnyDrag, AnyElement, AnyImageCache, AnyTooltip, AnyView, App, AppContext, Arena, Asset,
-    AsyncWindowContext, AtlasKey, AtlasTextureId, AtlasTile, AvailableSpace, Background,
-    BorderStyle, Bounds, BoxShadow, Capslock, Context, Corners, CursorHideMode, CursorStyle,
-    Decorations, DevicePixels, DispatchActionListener, DispatchNodeId, DispatchTree, DisplayId,
-    Edges, Effect, Entity, EntityId, EventEmitter, FileDropEvent, FontId, Global, GlobalElementId,
-    GlyphId, GpuSpecs, Hsla, ImageId, InputHandler, InputPreference, IsZero, KeyBinding,
-    KeyContext, KeyDownEvent, KeyEvent, Keystroke, KeystrokeEvent, LayoutId, LetterSpacing,
-    LineLayoutIndex, LoopMotion, Modifiers, ModifiersChangedEvent, MonochromeSprite, MouseButton,
-    MouseEvent, MouseMoveEvent, MouseUpEvent, PaintedLoop, PaintedPath, Path, PathHash, Pixels,
-    PlatformAtlas, PlatformDisplay, PlatformInput, PlatformInputHandler, PlatformWindow, Point,
-    PolychromeSprite, Priority, PromptButton, PromptLevel, Quad, Radians, Render,
-    RenderGlyphParams, RenderImage, RenderImageParams, RenderSvgParams, Replay, ResizeEdge, Rgba,
-    RoundedClip, Rounding, SMOOTH_SVG_SCALE_FACTOR, SUBPIXEL_VARIANTS_X, SUBPIXEL_VARIANTS_Y,
+    AsyncWindowContext, AtlasKey, AtlasTextureId, AtlasTile, AvailableSpace, Backdrop,
+    BackdropFilter, Background, BorderStyle, Bounds, BoxShadow, Capslock, Context, Corners,
+    CursorHideMode, CursorStyle, Decorations, DevicePixels, DispatchActionListener, DispatchNodeId,
+    DispatchTree, DisplayId, Edges, Effect, Entity, EntityId, EventEmitter, FileDropEvent, FontId,
+    Global, GlobalElementId, GlyphId, GpuSpecs, Hsla, ImageId, InputHandler, InputPreference,
+    IsZero, KeyBinding, KeyContext, KeyDownEvent, KeyEvent, Keystroke, KeystrokeEvent, LayoutId,
+    LetterSpacing, LineLayoutIndex, LoopMotion, Modifiers, ModifiersChangedEvent, MonochromeSprite,
+    MouseButton, MouseEvent, MouseMoveEvent, MouseUpEvent, PaintedLoop, PaintedPath, Path,
+    PathHash, Pixels, PlatformAtlas, PlatformDisplay, PlatformInput, PlatformInputHandler,
+    PlatformWindow, Point, PolychromeSprite, Priority, PromptButton, PromptLevel, Quad, Radians,
+    Render, RenderGlyphParams, RenderImage, RenderImageParams, RenderSvgParams, Replay, ResizeEdge,
+    Rgba, RoundedClip, Rounding, SMOOTH_SVG_SCALE_FACTOR, SUBPIXEL_VARIANTS_X, SUBPIXEL_VARIANTS_Y,
     ScaledPixels, Scene, Shadow, SharedString, Size, SpriteAnimation, SpriteAnimationId,
     StrikethroughStyle, Style, SubpixelSprite, Subscription, SystemWindowTab,
     SystemWindowTabController, TabStopMap, Task, TextInputConfiguration, TextInputStateChange,
@@ -6173,6 +6173,37 @@ impl Window {
         }
     }
 
+    /// Shows what is painted under `bounds` so far blurred, within `corner_radii`, as CSS's
+    /// `backdrop-filter: blur() saturate()` does. What is painted there after shows over it.
+    ///
+    /// Each one costs the frames that show it a pass over the box and a few smaller ones, and textures kept while it
+    /// shows; a frame with none costs nothing. As a paint fade ([`Self::with_paint_fade`]) can't cut one, it is whole
+    /// there.
+    pub fn paint_backdrop(
+        &mut self,
+        bounds: Bounds<Pixels>,
+        corner_radii: Corners<Pixels>,
+        backdrop: BackdropFilter,
+    ) {
+        self.invalidator.debug_assert_paint();
+        let scale = self.painted_scale_factor();
+        let opacity = self.element_opacity();
+        if opacity <= 0. || backdrop.blur <= Pixels::ZERO {
+            return;
+        }
+        let primitive = Backdrop {
+            order: 0,
+            blur_radius: backdrop.blur.scale(scale),
+            bounds: self.painted_bounds(bounds),
+            content_mask: self.snapped_content_mask(),
+            corner_radii: corner_radii.scale(scale),
+            rounding: Rounding::default(),
+            saturation: backdrop.saturation,
+            opacity,
+        };
+        self.next_frame.scene.insert_primitive(primitive);
+    }
+
     /// Paint the inset shadows from `shadows` into the scene at the current z-index. Should
     /// be called after the element's background so the shadow layers on top of the fill.
     /// Drop shadows are skipped; paint those with [`Self::paint_drop_shadows`] before the background.
@@ -6696,7 +6727,7 @@ impl Window {
 
         let sprite = MonochromeSprite {
             order: 0,
-            animation: SpriteAnimationId::NONE,
+            animation: SpriteAnimationId::NONE.of_a_shape(),
             bounds: final_bounds,
             content_mask,
             color: color.opacity(element_opacity),
@@ -7435,7 +7466,10 @@ impl Window {
         let old_modality = self.last_input_modality;
         self.last_input_modality = match &event {
             PlatformInput::KeyDown(_) => InputModality::Keyboard,
-            PlatformInput::MouseMove(_) | PlatformInput::MouseDown(_) => InputModality::Mouse,
+            // A file dragged in from another app comes with no mouse moves of its own.
+            PlatformInput::MouseMove(_)
+            | PlatformInput::MouseDown(_)
+            | PlatformInput::FileDrop(_) => InputModality::Mouse,
             PlatformInput::Touch(_) => InputModality::Touch,
             _ => self.last_input_modality,
         };
@@ -11228,6 +11262,53 @@ mod tests {
         path: PathBuf,
         observed_drag_moves: Rc<RefCell<Vec<Point<Pixels>>>>,
         observed_drops: Rc<RefCell<Vec<PathBuf>>>,
+    }
+
+    /// A file dragged in from another app comes with no mouse moves of its own, so what is under it is found though the
+    /// last thing the person did was type.
+    #[gpui::test]
+    fn a_file_is_dropped_after_typing(cx: &mut TestAppContext) {
+        struct Target(Rc<RefCell<Vec<PathBuf>>>);
+
+        impl Render for Target {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let dropped = self.0.clone();
+                div()
+                    .size_full()
+                    .on_drop(move |paths: &ExternalPaths, _, _| {
+                        dropped.borrow_mut().extend(paths.paths().to_vec());
+                    })
+            }
+        }
+
+        let dropped = Rc::new(RefCell::new(Vec::new()));
+        let window = cx.add_window({
+            let dropped = dropped.clone();
+            move |_, _| Target(dropped)
+        });
+        let position = point(px(10.), px(10.));
+        let path = PathBuf::from("/tmp/notes.md");
+        cx.update_window(window.into(), |_, window, cx| {
+            window.draw(cx).clear(cx);
+            for event in [
+                PlatformInput::KeyDown(crate::KeyDownEvent {
+                    keystroke: Keystroke::parse("a").unwrap(),
+                    is_held: false,
+                    prefer_character_input: false,
+                }),
+                PlatformInput::FileDrop(FileDropEvent::Entered {
+                    position,
+                    paths: ExternalPaths([path.clone()].into_iter().collect()),
+                }),
+                PlatformInput::FileDrop(FileDropEvent::Pending { position }),
+                PlatformInput::FileDrop(FileDropEvent::Submit { position }),
+            ] {
+                window.dispatch_event(event, cx);
+                window.draw(cx).clear(cx);
+            }
+        })
+        .unwrap();
+        assert_eq!(*dropped.borrow(), [path]);
     }
 
     struct FileDropExitView(Rc<Cell<usize>>);
