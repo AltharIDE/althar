@@ -53,7 +53,7 @@ use crate::shared::words::{MINUTE, SECOND};
 use crate::state::Saved;
 use crate::styles;
 use crate::views::live::{Holds, Live, scope};
-use crate::views::{Goes, host};
+use crate::views::{Goes, Going, host};
 
 static STYLES: Module = styles::module("renderer/features/project/Project.module.css");
 
@@ -306,9 +306,10 @@ impl TalkScreen {
         match act {
             ThreadAct::TryAgain => model.conversation().try_again(),
             ThreadAct::Compact => model.conversation().compact(),
-            ThreadAct::SignIn(_) => self.go(
-                At::Settings {
-                    section: "agents".into(),
+            ThreadAct::SignIn(agent) => self.goes.tell(
+                Going::SignIn {
+                    agent,
+                    account: None,
                 },
                 cx,
             ),
